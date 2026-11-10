@@ -189,13 +189,13 @@ public sealed class DependencyAuditTests
         var root = new JsonObject
         {
             ["version"] = 3,
-            ["targets"] = new JsonObject { ["net8.0"] = target },
+            ["targets"] = new JsonObject { ["net10.0"] = target },
             ["packageFolders"] = new JsonObject(),
             ["project"] = new JsonObject
             {
                 ["frameworks"] = new JsonObject
                 {
-                    ["net8.0"] = new JsonObject { ["dependencies"] = dependencies, ["frameworkReferences"] = references },
+                    ["net10.0"] = new JsonObject { ["dependencies"] = dependencies, ["frameworkReferences"] = references },
                 },
             },
         };

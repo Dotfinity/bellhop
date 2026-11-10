@@ -1,6 +1,6 @@
 # Bellhop
 
-Bellhop is a background-job and scheduling library for .NET 8+. It is built to be easy to set up, easy to use, and easy to configure when you need to, and to fix the things people complain about in Hangfire and TickerQ.
+Bellhop is a background-job and scheduling library for .NET 10 and later. It is built to be easy to set up, easy to use, and easy to configure when you need to, and to fix the things people complain about in Hangfire and TickerQ.
 
 > **Status:** building the M1 core preview. Nothing is released yet; see the [roadmap](ROADMAP.md).
 

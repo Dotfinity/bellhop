@@ -34,16 +34,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up .NET 8 and the SDK from global.json
+      - name: Set up the SDK from global.json
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-          dotnet-version: 8.0.x
 
       - name: NFR-44 vulnerability scan (restore with NuGet audit)
         run: dotnet restore Bellhop.slnx
 
-      - name: TECH-1 TECH-3 build for net8.0 and net10.0 with trim analysis
+      - name: TECH-1 TECH-3 build for net10.0 with trim analysis
         run: dotnet build Bellhop.slnx --no-restore -c "$CONFIGURATION"
 
       - name: TECH-1 pack every first-party package

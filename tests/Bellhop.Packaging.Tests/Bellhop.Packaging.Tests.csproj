@@ -1,8 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- One framework only: the fixture may pack, and two parallel runs would pack over each other. -->
-    <TargetFrameworks>net10.0</TargetFrameworks>
     <RootNamespace>Bellhop.Packaging.Tests</RootNamespace>
   </PropertyGroup>
 

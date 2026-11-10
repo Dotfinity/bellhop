@@ -109,7 +109,7 @@ because everything downstream inherits it.
 # Mechanics
 
 ## Project
-- Stack: C# on .NET 8 and .NET 10 (both targeted), xUnit v3 on Microsoft.Testing.Platform, AwesomeAssertions.
+- Stack: C# on .NET 10 (the only target; .NET 8 reached end of support on 2026-11-10), xUnit v3 on Microsoft.Testing.Platform, AwesomeAssertions.
 - Build: `dotnet build Bellhop.slnx` (warnings are errors; the core has trim analysis on).
 - Test: `dotnet test --solution Bellhop.slnx`; filter with `-- --filter-trait "Req=TECH-1"`.
 - Gate: `bash eng/gate.sh` runs exactly what CI runs (audit, build, pack, every test with the package checks). Run it before every commit.

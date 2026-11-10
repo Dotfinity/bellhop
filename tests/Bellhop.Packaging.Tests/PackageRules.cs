@@ -10,7 +10,8 @@ public sealed record PublicType(string Namespace, string Name, bool IsStaticClas
 /// <summary>Each rule returns one sentence per violation; empty means it holds.</summary>
 public static partial class PackageRules
 {
-    public static readonly IReadOnlyList<string> RequiredFrameworks = ["net8.0", "net10.0"];
+    // Supported .NET versions only. Add a version here when it ships; remove one when it leaves support.
+    public static readonly IReadOnlyList<string> RequiredFrameworks = ["net10.0"];
 
     /// <summary>Registration extension classes may live in the namespace they extend, so AddBellhop needs no using.</summary>
     public static readonly IReadOnlyList<string> RegistrationNamespaces =
@@ -31,6 +32,11 @@ public static partial class PackageRules
             yield return $"{package.Id} does not target {framework}; it declares [{string.Join(", ", declared)}].";
         }
     }
+
+    public static IEnumerable<string> UnsupportedFrameworks(PackageInfo package) =>
+        package.AllFrameworks
+            .Where(f => !IsNetFramework(f) && !RequiredFrameworks.Contains(f, StringComparer.OrdinalIgnoreCase))
+            .Select(f => $"{package.Id} targets {f}, which is not a supported framework ({string.Join(", ", RequiredFrameworks)}).");
 
     public static IEnumerable<string> NetFrameworkTargets(PackageInfo package) =>
         package.AllFrameworks

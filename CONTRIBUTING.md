@@ -14,11 +14,11 @@ Run the gate. It is the same sequence CI runs:
 bash eng/gate.sh
 ```
 
-It restores with the NuGet vulnerability audit, builds for net8.0 and net10.0 with warnings as errors and trim analysis on the core, packs every package, and runs every test, including the package checks over the packed output.
+It restores with the NuGet vulnerability audit, builds for net10.0 with warnings as errors and trim analysis on the core, packs every package, and runs every test, including the package checks over the packed output.
 
 Every package under `src/` is a first-party package, and the gate holds each one to these rules:
 
-- It targets net8.0 and net10.0, and no .NET Framework.
+- It targets net10.0 and nothing else: no .NET Framework, and no framework that is out of support.
 - Its id is `Bellhop` or `Bellhop.<Area>`, and its public types are in the `Bellhop` namespace or under it.
 - It declares the MIT licence and has the same version as every other first-party package. It depends on other first-party packages at exactly that version.
 - It does not depend on a distributed-lock library. Coordination lives in the job store.

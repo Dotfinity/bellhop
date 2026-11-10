@@ -4,7 +4,7 @@
 
   <!-- Only *.Tests projects are test executables, so a shared helper library here stays a library. -->
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
+    <TargetFrameworks>net10.0</TargetFrameworks>
     <IsBellhopTestProject>$(MSBuildProjectName.EndsWith('.Tests'))</IsBellhopTestProject>
   </PropertyGroup>
 

@@ -152,7 +152,7 @@ public static class DependencyAudit
         element.TryGetProperty(property, out var value) &&
         string.Equals(value.GetString(), "All", StringComparison.OrdinalIgnoreCase);
 
-    // Current SDKs key targets by alias (net8.0), older ones by the long name.
+    // Current SDKs key targets by alias (net10.0), older ones by the long name.
     private static JsonElement FindTarget(JsonElement targets, string alias)
     {
         if (targets.TryGetProperty(alias, out var target))

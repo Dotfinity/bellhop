@@ -13,11 +13,11 @@ public sealed class PackageRulesTests
         var core = Nuspec.Package();
         var store = Nuspec.Package(id: "Bellhop.PostgreSql", groups:
         [
-            ("net8.0", [("Bellhop", "[0.1.0-preview.1]")]),
             ("net10.0", [("Bellhop", "[0.1.0-preview.1]")]),
         ]);
 
         PackageRules.MissingFrameworks(store).Should().BeEmpty();
+        PackageRules.UnsupportedFrameworks(store).Should().BeEmpty();
         PackageRules.NetFrameworkTargets(store).Should().BeEmpty();
         PackageRules.VersionViolations([core, store]).Should().BeEmpty();
         PackageRules.PackageIdViolations(store).Should().BeEmpty();
@@ -26,13 +26,26 @@ public sealed class PackageRulesTests
 
     [Theory]
     [Trait("Req", "TECH-1")]
-    [InlineData("net8.0", "net10.0")]
-    [InlineData("net10.0", "net8.0")]
-    public void PackageLeavingOutAFramework_Fails(string only, string missing)
+    [InlineData("net8.0")]
+    [InlineData("net9.0")]
+    [InlineData("netstandard2.0")]
+    public void PackageWithoutNet10_Fails(string only)
     {
         var package = Nuspec.Package(libFrameworks: [only]);
 
-        PackageRules.MissingFrameworks(package).Should().ContainSingle().Which.Should().Contain(missing);
+        PackageRules.MissingFrameworks(package).Should().ContainSingle().Which.Should().Contain("net10.0");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-1")]
+    [InlineData("net8.0")]
+    [InlineData("net9.0")]
+    [InlineData("netstandard2.0")]
+    public void PackageAlsoTargetingAnUnsupportedFramework_Fails(string extra)
+    {
+        var package = Nuspec.Package(libFrameworks: ["net10.0", extra]);
+
+        PackageRules.UnsupportedFrameworks(package).Should().ContainSingle().Which.Should().Contain(extra);
     }
 
     [Fact]
@@ -41,7 +54,7 @@ public sealed class PackageRulesTests
     {
         var package = PackageInfo.Parse(
             """<package><metadata><id>Bellhop.Cli</id><version>1.0.0</version></metadata></package>""",
-            ["tools/net8.0/any/Bellhop.Cli.dll", "tools/net10.0/any/Bellhop.Cli.dll"]);
+            ["tools/net10.0/any/Bellhop.Cli.dll"]);
 
         PackageRules.MissingFrameworks(package).Should().BeEmpty();
     }
@@ -50,7 +63,9 @@ public sealed class PackageRulesTests
     [Trait("Req", "TECH-1")]
     public void FrameworkDeclaredOnlyInADependencyGroup_Counts()
     {
-        var package = Nuspec.Package(libFrameworks: ["net8.0"], groups: [("net8.0", []), (".NETCoreApp10.0", [])]);
+        var package = PackageInfo.Parse(
+            """<package><metadata><id>Bellhop</id><version>1.0.0</version><dependencies><group targetFramework=".NETCoreApp10.0" /></dependencies></metadata></package>""",
+            ["content/readme.txt"]);
 
         PackageRules.MissingFrameworks(package).Should().BeEmpty();
     }
@@ -62,7 +77,7 @@ public sealed class PackageRulesTests
     [InlineData(".NETFramework4.8")]
     public void PackageTargetingNetFramework_Fails(string framework)
     {
-        var package = Nuspec.Package(groups: [("net8.0", []), ("net10.0", []), (framework, [])]);
+        var package = Nuspec.Package(groups: [("net10.0", []), (framework, [])]);
 
         PackageRules.NetFrameworkTargets(package).Should().ContainSingle();
     }
@@ -76,7 +91,7 @@ public sealed class PackageRulesTests
     {
         var package = PackageInfo.Parse(
             """<package><metadata><id>Bellhop</id><version>1.0.0</version></metadata></package>""",
-            ["lib/net8.0/Bellhop.dll", "lib/net10.0/Bellhop.dll", entry]);
+            ["lib/net10.0/Bellhop.dll", entry]);
 
         PackageRules.NetFrameworkTargets(package).Should().ContainSingle();
     }
@@ -96,23 +111,24 @@ public sealed class PackageRulesTests
     {
         var package = PackageInfo.Parse(
             """<package><metadata><id>Bellhop</id><version>1.0.0</version></metadata></package>""",
-            ["lib/net8.0/Bellhop.dll", "lib/net10.0/Bellhop.dll", "analyzers/dotnet/cs/Bellhop.Analyzers.dll"]);
+            ["lib/net10.0/Bellhop.dll", "analyzers/dotnet/cs/Bellhop.Analyzers.dll"]);
 
         PackageRules.MissingFrameworks(package).Should().BeEmpty();
+        PackageRules.UnsupportedFrameworks(package).Should().BeEmpty();
         PackageRules.NetFrameworkTargets(package).Should().BeEmpty();
     }
 
     [Theory]
     [Trait("Req", "TECH-8")]
     [Trait("Req", "TECH-51")]
-    [InlineData("runtimes/any/lib/net8.0/Npgsql.dll")]
-    [InlineData("lib/net8.0/DistributedLock.Core.dll")]
+    [InlineData("runtimes/any/lib/net10.0/Npgsql.dll")]
+    [InlineData("lib/net10.0/DistributedLock.Core.dll")]
     [InlineData("analyzers/dotnet/cs/Acme.Analyzers.dll")]
     public void ThirdPartyAssemblyBundledIntoAPackage_Fails(string entry)
     {
         var package = PackageInfo.Parse(
             """<package><metadata><id>Bellhop</id><version>1.0.0</version></metadata></package>""",
-            ["lib/net8.0/Bellhop.dll", "lib/net10.0/Bellhop.dll", "lib/net10.0/de/Bellhop.resources.dll", entry]);
+            ["lib/net10.0/Bellhop.dll", "lib/net10.0/de/Bellhop.resources.dll", entry]);
 
         PackageRules.BundledAssemblyViolations(package).Should().ContainSingle().Which.Should().Contain(entry);
     }
@@ -123,7 +139,7 @@ public sealed class PackageRulesTests
     {
         var package = PackageInfo.Parse(
             """<package><metadata><id>Bellhop.Cli</id><version>1.0.0</version></metadata></package>""",
-            ["tools/net8.0/any/Bellhop.Cli.dll", "tools/net8.0/any/System.CommandLine.dll"]);
+            ["tools/net10.0/any/Bellhop.Cli.dll", "tools/net10.0/any/System.CommandLine.dll"]);
 
         PackageRules.BundledAssemblyViolations(package).Should().BeEmpty();
     }
@@ -159,8 +175,7 @@ public sealed class PackageRulesTests
         var core = Nuspec.Package(version: "0.1.0");
         var store = Nuspec.Package(id: "Bellhop.PostgreSql", version: "0.1.0", groups:
         [
-            ("net8.0", [("Bellhop", range)]),
-            ("net10.0", [("Bellhop", "[0.1.0]")]),
+            ("net10.0", [("Bellhop", range)]),
         ]);
 
         PackageRules.VersionViolations([core, store]).Should().ContainSingle().Which.Should().Contain("must be exactly \"[0.1.0]\"");
@@ -170,7 +185,7 @@ public sealed class PackageRulesTests
     [Trait("Req", "TECH-50")]
     public void ThirdPartyDependencyWithAMinimumVersion_IsAllowed()
     {
-        var store = Nuspec.Package(id: "Bellhop.PostgreSql", groups: [("net8.0", [("Npgsql", "9.0.0")]), ("net10.0", [])]);
+        var store = Nuspec.Package(id: "Bellhop.PostgreSql", groups: [("net10.0", [("Npgsql", "9.0.0")])]);
 
         PackageRules.VersionViolations([store]).Should().BeEmpty();
     }

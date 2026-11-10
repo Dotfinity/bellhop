@@ -18,8 +18,13 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
 
     [Fact]
     [Trait("Req", "TECH-1")]
-    public void EveryPackage_TargetsNet8AndNet10() =>
+    public void EveryPackage_TargetsEverySupportedFramework() =>
         Packages.SelectMany(PackageRules.MissingFrameworks).Should().BeEmpty();
+
+    [Fact]
+    [Trait("Req", "TECH-1")]
+    public void NoPackage_TargetsAnUnsupportedFramework() =>
+        Packages.SelectMany(PackageRules.UnsupportedFrameworks).Should().BeEmpty();
 
     [Fact]
     [Trait("Req", "TECH-2")]

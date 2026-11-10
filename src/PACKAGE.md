@@ -1,6 +1,6 @@
 # Bellhop
 
-Background jobs and scheduling for .NET 8 and later: fire-and-forget, delayed and recurring jobs, with retries, dead letters, leases and crash recovery.
+Background jobs and scheduling for .NET 10 and later: fire-and-forget, delayed and recurring jobs, with retries, dead letters, leases and crash recovery.
 
 > This is a preview of the M1 core. See the [roadmap](https://github.com/Dotfinity/bellhop/blob/main/ROADMAP.md).
 
