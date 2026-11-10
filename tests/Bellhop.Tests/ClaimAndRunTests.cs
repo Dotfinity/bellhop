@@ -300,7 +300,11 @@ public sealed class ClaimAndRunTests
                 await node.RunUntilAsync(() => gate.Running == 1, "the handler started", TimeSpan.FromMilliseconds(100));
                 var claimedAtNode = node.Clock.GetUtcNow();
                 var claimed = observed.Job(id);
-                claimed.LeaseExpiresAt.Should().BeOnOrBefore(storeClock.GetUtcNow() + lease).And.BeOnOrAfter(storeClock.GetUtcNow() + lease - TimeSpan.FromMilliseconds(100));
+                // The clock may have moved on several steps before the test saw the handler start, so the claim's own
+                // store time, recorded with it, is the reference.
+                var claimedAtStore = observed.History(id).Single(t => t.Reason == JobTransitionReason.Claimed).At;
+                claimed.LeaseExpiresAt.Should().Be(claimedAtStore + lease);
+                claimedAtStore.Should().BeOnOrBefore(storeClock.GetUtcNow());
 
                 await node.RunUntilAsync(() => renewals.Count >= 30, "ten leases' worth of renewals", TimeSpan.FromSeconds(1));
 
