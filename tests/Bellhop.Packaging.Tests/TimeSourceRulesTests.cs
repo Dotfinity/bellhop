@@ -56,6 +56,7 @@ public sealed class TimeSourceRulesTests
             "M:System.Threading.Tasks.Task.WaitAny(System.Threading.Tasks.Task[],System.TimeSpan)",
             "M:System.Threading.SpinWait.SpinUntil(System.Func{System.Boolean},System.Int32)",
             "M:System.Threading.Thread.Join(System.TimeSpan)",
+            "P:System.TimeProvider.System",
         ];
 
         BannedIds().Should().Contain(required);
@@ -101,7 +102,8 @@ public sealed class TimeSourceRulesTests
     [Fact]
     [Trait("Req", "TECH-12")]
     public void TimeProviderOverloads_AreNotBanned() =>
-        BannedIds().Should().NotContain(id => id.Contains("TimeProvider", StringComparison.Ordinal));
+        BannedIds().Should().NotContain(id => id.Contains("System.TimeProvider)", StringComparison.Ordinal)
+            || id.Contains("System.TimeProvider,", StringComparison.Ordinal));
 
     [Fact]
     [Trait("Req", "TECH-12")]

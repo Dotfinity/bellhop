@@ -3,6 +3,7 @@ P:System.DateTime.UtcNow;Read time from the injected TimeProvider
 P:System.DateTime.Today;Read time from the injected TimeProvider
 P:System.DateTimeOffset.Now;Read time from the injected TimeProvider
 P:System.DateTimeOffset.UtcNow;Read time from the injected TimeProvider
+P:System.TimeProvider.System;Take the TimeProvider from DI; the one default registration may be suppressed with a reason
 P:System.Environment.TickCount;Use TimeProvider.GetTimestamp
 P:System.Environment.TickCount64;Use TimeProvider.GetTimestamp
 T:System.Diagnostics.Stopwatch;Use TimeProvider.GetTimestamp and GetElapsedTime
