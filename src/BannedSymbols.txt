@@ -1,0 +1,29 @@
+P:System.DateTime.Now;Read time from the injected TimeProvider
+P:System.DateTime.UtcNow;Read time from the injected TimeProvider
+P:System.DateTime.Today;Read time from the injected TimeProvider
+P:System.DateTimeOffset.Now;Read time from the injected TimeProvider
+P:System.DateTimeOffset.UtcNow;Read time from the injected TimeProvider
+P:System.Environment.TickCount;Use TimeProvider.GetTimestamp
+P:System.Environment.TickCount64;Use TimeProvider.GetTimestamp
+T:System.Diagnostics.Stopwatch;Use TimeProvider.GetTimestamp and GetElapsedTime
+T:System.Threading.Timer;Use TimeProvider.CreateTimer
+T:System.Timers.Timer;Use TimeProvider.CreateTimer
+M:System.Threading.PeriodicTimer.#ctor(System.TimeSpan);Pass the TimeProvider
+M:System.Threading.Thread.Sleep(System.Int32);Await Task.Delay with the TimeProvider
+M:System.Threading.Thread.Sleep(System.TimeSpan);Await Task.Delay with the TimeProvider
+M:System.Threading.Tasks.Task.Delay(System.Int32);Pass the TimeProvider
+M:System.Threading.Tasks.Task.Delay(System.Int32,System.Threading.CancellationToken);Pass the TimeProvider
+M:System.Threading.Tasks.Task.Delay(System.TimeSpan);Pass the TimeProvider
+M:System.Threading.Tasks.Task.Delay(System.TimeSpan,System.Threading.CancellationToken);Pass the TimeProvider
+M:System.Threading.Tasks.Task.WaitAsync(System.TimeSpan);Pass the TimeProvider
+M:System.Threading.Tasks.Task.WaitAsync(System.TimeSpan,System.Threading.CancellationToken);Pass the TimeProvider
+M:System.Threading.Tasks.Task`1.WaitAsync(System.TimeSpan);Pass the TimeProvider
+M:System.Threading.Tasks.Task`1.WaitAsync(System.TimeSpan,System.Threading.CancellationToken);Pass the TimeProvider
+M:System.Threading.Tasks.Task.Wait(System.Int32);Await WaitAsync with the TimeProvider
+M:System.Threading.Tasks.Task.Wait(System.Int32,System.Threading.CancellationToken);Await WaitAsync with the TimeProvider
+M:System.Threading.Tasks.Task.Wait(System.TimeSpan);Await WaitAsync with the TimeProvider
+M:System.Threading.Tasks.Task.Wait(System.TimeSpan,System.Threading.CancellationToken);Await WaitAsync with the TimeProvider
+M:System.Threading.CancellationTokenSource.#ctor(System.Int32);Pass the TimeProvider
+M:System.Threading.CancellationTokenSource.#ctor(System.TimeSpan);Pass the TimeProvider
+M:System.Threading.CancellationTokenSource.CancelAfter(System.Int32);Create the source with the TimeProvider instead; CancelAfter on such a source may be suppressed with a reason
+M:System.Threading.CancellationTokenSource.CancelAfter(System.TimeSpan);Create the source with the TimeProvider instead; CancelAfter on such a source may be suppressed with a reason
