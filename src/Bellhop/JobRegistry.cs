@@ -82,6 +82,16 @@ internal sealed class JobRegistry
     public ICollection<JobRegistration> Registrations => _byType.Values;
 
     /// <summary>
+    /// Every name and alias this node has a handler for that a store can keep. A name no store can keep was never
+    /// stored, so leaving it out loses nothing.
+    /// </summary>
+    public List<string> HandledNames() =>
+        Registrations
+            .SelectMany(r => r.StoredNames)
+            .Where(name => NewJob.FindIdentifierProblem(name, NewJob.MaxNameLength) is null)
+            .ToList();
+
+    /// <summary>
     /// Registers a job type with its handler. Registering the same pair again is a no-op; anything that would make
     /// one stored name mean two things fails with a message naming both sides.
     /// </summary>

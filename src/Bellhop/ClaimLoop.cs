@@ -50,11 +50,7 @@ internal sealed class ClaimLoop(
             return;
         }
 
-        // A name no store can keep was never stored, so leaving it out of the claim loses nothing.
-        var names = jobs.Registrations
-            .SelectMany(r => r.StoredNames)
-            .Where(name => NewJob.FindIdentifierProblem(name, NewJob.MaxNameLength) is null)
-            .ToList();
+        var names = jobs.HandledNames();
         if (names.Count == 0)
         {
             BellhopLog.NothingToClaim(logger);
