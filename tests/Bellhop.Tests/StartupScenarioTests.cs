@@ -71,6 +71,7 @@ public sealed class StartupScenarioTests
     [InlineData("Bellhop:PollInterval", "30", "Bellhop:PollInterval is 30.00:00:00; it must be at most 1 day. A bare number is read as days: write 00:00:30 for 30 seconds.")]
     [InlineData("Bellhop:PollInterval", "00:00:00", "Bellhop:PollInterval is 00:00:00; it must be greater than zero. Set a positive duration*")]
     [InlineData("Bellhop:Worker:Concurrency", "0", "Bellhop:Worker:Concurrency is 0; it must be at least 1. Remove it for the node default.")]
+    [InlineData("Bellhop:Worker:Queues:0", "line\nbreak", "Bellhop:Worker:Queues:0 is not a valid queue name. The text holds a control character at position 4.")]
     public async Task InvalidOption_FailsTheStart_WithAMessageNamingTheOptionAndTheFix(string key, string value, string message)
     {
         using var node = TestNode.Create(bellhop => bellhop.AddWorker(), configuration: new Dictionary<string, string?> { [key] = value });

@@ -136,6 +136,11 @@ internal sealed class BellhopWorkerOptionsValidator : IValidateOptions<BellhopWo
                 {
                     failures.Add($"{Section}:{nameof(BellhopWorkerOptions.Queues)}:{i} is {JobMetadataRules.Quote(queue)}; a queue name must not be blank or start or end with whitespace.");
                 }
+                else if (NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is { } problem)
+                {
+                    // Not quoted: it may hold control characters.
+                    failures.Add($"{Section}:{nameof(BellhopWorkerOptions.Queues)}:{i} is not a valid queue name. {problem}");
+                }
                 else if (!seen.Add(queue))
                 {
                     failures.Add($"{Section}:{nameof(BellhopWorkerOptions.Queues)} lists \"{queue}\" more than once; list each queue once, in the order to drain them.");
