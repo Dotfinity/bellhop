@@ -18,6 +18,13 @@ public sealed class BellhopOptions
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
 
     /// <summary>
+    /// How long a worker's claim on a job lasts without a renewal; 60 seconds by default, at least 1 second and at most
+    /// 1 day. The worker renews it every LeaseDuration / 3 while the handler runs. It is also how long a job whose node
+    /// crashed waits before it can run again, and so the window in which a job may run twice.
+    /// </summary>
+    public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
     /// Whether the node applies the store's embedded schema migrations when it starts; true by default, in every
     /// environment. When false, a node runs on the expected schema or the one before it and fails to start on an
     /// older one, whose message says where the store's migration script is.

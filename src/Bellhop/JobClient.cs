@@ -10,6 +10,7 @@ internal sealed class JobClient(
     JobRegistry jobs,
     JobPayloads payloads,
     NodeStore node,
+    NodeIdentity identity,
     IOptions<BellhopOptions> bellhopOptions,
     ILogger<JobClient> logger) : IJobClient
 {
@@ -87,7 +88,7 @@ internal sealed class JobClient(
 
         var request = new NewJob(registration.Name, payload, queue, options?.Priority ?? metadata.Priority ?? 0, at, delay);
         var id = await CallStoreAsync(
-            async () => await store.CreateJobAsync(request, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+            async () => await store.CreateJobAsync(request, identity.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no id from CreateJobAsync; it must return the new job's id."),
             registration.Name,
             queue,

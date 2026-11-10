@@ -33,4 +33,15 @@ public sealed class JobInfo
 
     /// <summary>Gets when a failed job is enqueued again, by the store's clock; null when it is not waiting for a retry.</summary>
     public DateTimeOffset? RetryAt { get; init; }
+
+    /// <summary>Gets the number of the job's latest attempt, counted when a worker claims it; 0 before its first claim.</summary>
+    public int Attempt { get; init; }
+
+    /// <summary>Gets the id of the node whose worker holds the job's lease; null when the job is not processing.</summary>
+    public string? LeaseOwner { get; init; }
+
+    /// <summary>
+    /// Gets when the job's lease ends unless it is renewed, by the store's clock; null when the job is not processing.
+    /// </summary>
+    public DateTimeOffset? LeaseExpiresAt { get; init; }
 }

@@ -12,7 +12,7 @@ public sealed class StartupSequenceTests
     public async Task ValidStart_RunsEveryStepInTheFixedOrder_ThenRuns()
     {
         using var node = TestNode.Create(
-            bellhop => bellhop.AddWorker(),
+            bellhop => bellhop.AddWorker().AddJob<PlainJob, PlainJobHandler>(),
             storedVersion: 1,
             expectedVersion: 2,
             services: (services, events) => services.AddStepInEveryStage(events));

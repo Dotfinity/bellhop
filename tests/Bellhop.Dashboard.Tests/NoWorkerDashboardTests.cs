@@ -1,0 +1,116 @@
+using System.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Bellhop.Dashboard.Tests;
+
+public sealed class NoWorkerDashboardTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    [Trait("Req", "SCN-120")]
+    [Trait("Req", "REQ-20")]
+    public async Task WebApiWithTheClientAHandlerAndTheDashboard_ButNoWorker_NeverClaimsOrRunsTheJob()
+    {
+        var clock = new MovableClock();
+        var store = new ClaimCountingStore(new InMemoryJobStore(clock));
+        var handlers = new HandlerCount();
+        await using var app = TestApp.Create(
+            "Production",
+            a => a.MapBellhopDashboard(TestApp.Path).RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
+            bellhop: b => b.UseStore(store).AddClient().AddJob<WebJob, WebJobHandler>(),
+            services: (services, _) => services.AddSingleton<TimeProvider>(clock).AddSingleton(handlers),
+            recordingStore: false);
+        await app.StartAsync();
+        (await app.GetAsync("/jobs/api/access", new Principal("vic", "view"))).StatusCode.Should().Be(HttpStatusCode.OK, "the dashboard is mapped and served");
+
+        var j = await app.App.Services.GetRequiredService<IJobClient>().EnqueueAsync(new WebJob(), ct: Ct);
+        for (var i = 0; i < 100; i++)
+        {
+            clock.Now = clock.Now.AddDays(30);
+            await Task.Delay(1, Ct);
+        }
+
+        (await store.GetJobAsync(j, Ct))!.State.Should().Be(JobState.Enqueued);
+        store.Claims.Should().Be(0, "the web API makes no claim call");
+        handlers.Constructed.Should().Be(0, "its handler is never constructed");
+    }
+
+    public sealed record WebJob : IJob;
+
+    public sealed class HandlerCount
+    {
+        private int _constructed;
+
+        public int Constructed => Volatile.Read(ref _constructed);
+
+        public void Add() => Interlocked.Increment(ref _constructed);
+    }
+
+    public sealed class WebJobHandler : IJobHandler<WebJob>
+    {
+        public WebJobHandler(HandlerCount count) => count.Add();
+
+        public Task HandleAsync(WebJob job, JobContext ctx, CancellationToken ct) => Task.CompletedTask;
+    }
+
+    private sealed class MovableClock : TimeProvider
+    {
+        private long _ticks = new DateTimeOffset(2026, 11, 10, 9, 0, 0, TimeSpan.Zero).UtcTicks;
+
+        public DateTimeOffset Now
+        {
+            get => new(Interlocked.Read(ref _ticks), TimeSpan.Zero);
+            set => Interlocked.Exchange(ref _ticks, value.UtcTicks);
+        }
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    /// <summary>Passes every call to the in-memory store and counts the claims.</summary>
+    private sealed class ClaimCountingStore(IJobStore inner) : IJobStore
+    {
+        private int _claims;
+
+        public int Claims => Volatile.Read(ref _claims);
+
+        public Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _claims);
+            return inner.ClaimJobAsync(claim, ct);
+        }
+
+        public Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct) => inner.GetUtcNowAsync(ct);
+
+        public Task<StoreSchema> GetSchemaAsync(CancellationToken ct) => inner.GetSchemaAsync(ct);
+
+        public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct) => inner.MigrateAsync(ct);
+
+        public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => inner.GetCapabilitiesAsync(ct);
+
+        public Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct) => inner.CreateJobAsync(job, node, ct);
+
+        public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => inner.GetJobAsync(jobId, ct);
+
+        public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct) =>
+            inner.PromoteDueJobsAsync(maxCount, node, ct);
+
+        public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
+            inner.RenewLeaseAsync(jobId, leaseToken, leaseDuration, ct);
+
+        public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
+            inner.MarkJobSucceededAsync(jobId, leaseToken, node, ct);
+
+        public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) => inner.GetJobHistoryAsync(jobId, ct);
+
+        public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
+
+        public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.RemoveAsync(jobId, index, value, ct);
+
+        public Task<IReadOnlyList<JobId>> QueryAsync(string index, string value, JobIndexPage page, CancellationToken ct) =>
+            inner.QueryAsync(index, value, page, ct);
+
+        public Task<long> CountAsync(string index, string value, CancellationToken ct) => inner.CountAsync(index, value, ct);
+    }
+}

@@ -292,8 +292,7 @@ internal sealed class BellhopHostedService(
         var workerText = "not registered";
         if (worker is not null)
         {
-            var concurrency = worker.Options.Concurrency?.ToString(CultureInfo.InvariantCulture) ?? "node default";
-            workerText = $"queues {string.Join(", ", worker.Queues)}; concurrency {concurrency}";
+            workerText = $"queues {string.Join(", ", worker.Queues)}; concurrency {worker.DescribeConcurrency()}";
         }
 
         var recurring = DeclaredRecurringJobs();

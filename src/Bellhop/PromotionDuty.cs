@@ -13,7 +13,7 @@ namespace Bellhop;
 /// full batch. The node's clock only paces it; whether a job is due is the store's decision. While the store keeps
 /// failing, only the first failure and then one a minute are warnings, so an outage does not flood the log.
 /// </remarks>
-internal sealed class PromotionDuty(IOptions<BellhopOptions> options, TimeProvider time, ILogger<PromotionDuty> logger) : IDisposable
+internal sealed class PromotionDuty(IOptions<BellhopOptions> options, NodeIdentity node, TimeProvider time, ILogger<PromotionDuty> logger) : IDisposable
 {
     public const int BatchSize = 1000;
 
@@ -107,7 +107,7 @@ internal sealed class PromotionDuty(IOptions<BellhopOptions> options, TimeProvid
     /// <returns>Whether a full batch moved, so more jobs may be due now.</returns>
     private async Task<bool> PromoteAsync(IJobStore store, CancellationToken stopping)
     {
-        var promoted = await store.PromoteDueJobsAsync(BatchSize, stopping).ConfigureAwait(false)
+        var promoted = await store.PromoteDueJobsAsync(BatchSize, node.Id, stopping).ConfigureAwait(false)
             ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no list from PromoteDueJobsAsync; it must return the jobs it moved.");
         if (promoted.Count > 0)

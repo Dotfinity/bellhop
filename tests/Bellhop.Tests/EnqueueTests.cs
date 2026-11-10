@@ -19,7 +19,7 @@ public sealed class EnqueueTests
     public async Task Enqueue_StoresTheJobEnqueued_WithItsNamePayloadAndQueue(bool worker)
     {
         var storeClock = new FakeTimeProvider(JobNode.Start.AddHours(3));
-        await using var node = await JobNode.StartAsync(new InMemoryJobStore(storeClock), worker);
+        await using var node = await JobNode.StartAsync(new InMemoryJobStore(storeClock), worker, claims: false);
 
         var id = await node.Client.EnqueueAsync(new PlainJob("ada@example.com", 2), ct: Ct);
 
@@ -143,6 +143,7 @@ public sealed class EnqueueTests
             await using var node = await JobNode.StartAsync(
                 new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)),
                 worker: random.Chance(),
+                claims: false,
                 configure: bellhop =>
                 {
                     void Fluent(JobMetadataBuilder job)
@@ -680,11 +681,21 @@ public sealed class EnqueueTests
 
         public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => _inner.GetCapabilitiesAsync(ct);
 
-        public Task<JobId> CreateJobAsync(NewJob job, CancellationToken ct) => Task.FromResult<JobId>(null!);
+        public Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct) => Task.FromResult<JobId>(null!);
 
         public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => _inner.GetJobAsync(jobId, ct);
 
-        public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, CancellationToken ct) => _inner.PromoteDueJobsAsync(maxCount, ct);
+        public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct) => _inner.PromoteDueJobsAsync(maxCount, node, ct);
+
+        public Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct) => _inner.ClaimJobAsync(claim, ct);
+
+        public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
+            _inner.RenewLeaseAsync(jobId, leaseToken, leaseDuration, ct);
+
+        public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
+            _inner.MarkJobSucceededAsync(jobId, leaseToken, node, ct);
+
+        public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) => _inner.GetJobHistoryAsync(jobId, ct);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.AddAsync(jobId, index, value, ct);
 

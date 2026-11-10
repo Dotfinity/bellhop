@@ -17,6 +17,9 @@ internal sealed class JobNode : IAsyncDisposable
 {
     public static readonly DateTimeOffset Start = new(2026, 11, 10, 9, 0, 0, TimeSpan.Zero);
 
+    /// <summary>The queue a worker started without claims drains: no test job is ever in it.</summary>
+    public const string NoClaimsQueue = "no-jobs-here";
+
     private JobNode(IHost host, ObservedStore store, FakeTimeProvider clock, CapturingLoggerProvider logs)
     {
         Host = host;
@@ -39,15 +42,24 @@ internal sealed class JobNode : IAsyncDisposable
 
     public TimeSpan PollInterval => Host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.PollInterval;
 
+    public TimeSpan LeaseDuration => Host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.LeaseDuration;
+
+    /// <summary>The node's id, as claims and transitions record it.</summary>
+    public string Id => Host.Services.GetRequiredService<NodeIdentity>().Id;
+
+    /// <param name="claims">
+    /// False gives the worker only <see cref="NoClaimsQueue"/> to drain, so it runs its duties but claims no job.
+    /// </param>
     public static async Task<JobNode> StartAsync(
         IJobStore store,
         bool worker = false,
         bool client = true,
         Action<BellhopBuilder>? configure = null,
         IDictionary<string, string?>? configuration = null,
-        DateTimeOffset? clock = null)
+        DateTimeOffset? clock = null,
+        bool claims = true)
     {
-        var node = Create(store, worker, client, configure, configuration, clock);
+        var node = Create(store, worker, client, configure, configuration, clock, claims);
         await node.Host.StartAsync(TestContext.Current.CancellationToken);
         return node;
     }
@@ -59,7 +71,8 @@ internal sealed class JobNode : IAsyncDisposable
         bool client = true,
         Action<BellhopBuilder>? configure = null,
         IDictionary<string, string?>? configuration = null,
-        DateTimeOffset? clock = null)
+        DateTimeOffset? clock = null,
+        bool claims = true)
     {
         var observed = store as ObservedStore ?? new ObservedStore(store);
         var nodeClock = new FakeTimeProvider(clock ?? Start);
@@ -78,7 +91,7 @@ internal sealed class JobNode : IAsyncDisposable
                 .AddJob<BareJob, NoopHandler<BareJob>>();
             if (worker)
             {
-                bellhop.AddWorker();
+                bellhop.AddWorker(claims ? null : o => o.Queues = [NoClaimsQueue]);
             }
             else if (client)
             {
@@ -169,12 +182,39 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 {
     private int _promoteCalls;
     private int _capabilityReads;
+    private int _claimCalls;
+    private int _renewCalls;
+    private int _completionCalls;
 
     public IJobStore Inner => inner;
 
     public int PromoteCalls => Volatile.Read(ref _promoteCalls);
 
     public int CapabilityReads => Volatile.Read(ref _capabilityReads);
+
+    public int ClaimCalls => Volatile.Read(ref _claimCalls);
+
+    public int RenewCalls => Volatile.Read(ref _renewCalls);
+
+    public int CompletionCalls => Volatile.Read(ref _completionCalls);
+
+    /// <summary>Thrown by ClaimJobAsync instead of claiming.</summary>
+    public Exception? ClaimFailure { get; set; }
+
+    /// <summary>Thrown by RenewLeaseAsync instead of renewing.</summary>
+    public Exception? RenewFailure { get; set; }
+
+    /// <summary>Thrown by MarkJobSucceededAsync instead of marking the job.</summary>
+    public Exception? CompletionFailure { get; set; }
+
+    /// <summary>Called with each claim's result, once the inner store has answered.</summary>
+    public Action<ClaimedJob?>? OnClaim { get; set; }
+
+    /// <summary>Called with each renewal's job and result, once the inner store has answered.</summary>
+    public Action<JobId, DateTimeOffset?>? OnRenew { get; set; }
+
+    /// <summary>Called on each completion, before the inner store marks the job.</summary>
+    public Action<JobId>? OnCompletion { get; set; }
 
     /// <summary>The capabilities to report instead of the inner store's.</summary>
     public StoreCapabilities? Capabilities { get; init; }
@@ -206,7 +246,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return Capabilities ?? await inner.GetCapabilitiesAsync(ct);
     }
 
-    public async Task<JobId> CreateJobAsync(NewJob job, CancellationToken ct)
+    public async Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct)
     {
         if (HoldCreation is { } hold)
         {
@@ -218,13 +258,13 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             throw failure;
         }
 
-        return await inner.CreateJobAsync(job, ct);
+        return await inner.CreateJobAsync(job, node, ct);
     }
 
     public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) =>
         ReadFailure is { } failure ? Task.FromException<JobInfo?>(failure) : inner.GetJobAsync(jobId, ct);
 
-    public async Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, CancellationToken ct)
+    public async Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
     {
         try
         {
@@ -234,13 +274,65 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
                 throw failure;
             }
 
-            return await inner.PromoteDueJobsAsync(maxCount, ct);
+            return await inner.PromoteDueJobsAsync(maxCount, node, ct);
         }
         finally
         {
             Interlocked.Increment(ref _promoteCalls);
         }
     }
+
+    public async Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _claimCalls);
+        if (ClaimFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        var claimed = await inner.ClaimJobAsync(claim, ct);
+        OnClaim?.Invoke(claimed);
+        return claimed;
+    }
+
+    public async Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
+    {
+        try
+        {
+            if (RenewFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            var renewed = await inner.RenewLeaseAsync(jobId, leaseToken, leaseDuration, ct);
+            OnRenew?.Invoke(jobId, renewed);
+            return renewed;
+        }
+        finally
+        {
+            Interlocked.Increment(ref _renewCalls);
+        }
+    }
+
+    public async Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
+    {
+        try
+        {
+            OnCompletion?.Invoke(jobId);
+            if (CompletionFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            return await inner.MarkJobSucceededAsync(jobId, leaseToken, node, ct);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _completionCalls);
+        }
+    }
+
+    public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) => inner.GetJobHistoryAsync(jobId, ct);
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

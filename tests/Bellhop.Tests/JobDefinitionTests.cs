@@ -67,7 +67,7 @@ public sealed class JobDefinitionTests
     {
         var handler = new PlainJobHandler();
         var job = new PlainJob("a@example.com", 2);
-        var context = new JobContext();
+        var context = JobContext.CreateForTest();
         using var cancellation = new CancellationTokenSource();
 
         await InvokeThroughContract(handler, job, context, cancellation.Token);
@@ -83,7 +83,7 @@ public sealed class JobDefinitionTests
     public async Task HandleAsync_ResultHandler_ReturnsTheResult()
     {
         var handler = new SumJobHandler();
-        var context = new JobContext();
+        var context = JobContext.CreateForTest();
 
         var result = await InvokeThroughContract(handler, new SumJob(2, 3), context, TestContext.Current.CancellationToken);
 

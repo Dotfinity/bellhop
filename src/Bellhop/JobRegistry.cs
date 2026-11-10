@@ -15,6 +15,7 @@ internal sealed class JobRegistration
         Type? resultType,
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type handlerType,
         Type handlerServiceType,
+        MethodInfo handleMethod,
         JobMetadata attributeMetadata)
     {
         Name = name;
@@ -24,6 +25,7 @@ internal sealed class JobRegistration
         ResultType = resultType;
         HandlerType = handlerType;
         HandlerServiceType = handlerServiceType;
+        HandleMethod = handleMethod;
         AttributeMetadata = attributeMetadata;
     }
 
@@ -46,6 +48,12 @@ internal sealed class JobRegistration
     /// <summary>The closed IJobHandler interface the handler is resolved as.</summary>
     public Type HandlerServiceType { get; }
 
+    /// <summary>HandleAsync of <see cref="HandlerServiceType"/>, which every execution calls.</summary>
+    public MethodInfo HandleMethod { get; }
+
+    /// <summary>The name and its aliases: every name a stored job of this type can have.</summary>
+    public IEnumerable<string> StoredNames => Aliases.Prepend(Name);
+
     public JobMetadata AttributeMetadata { get; }
 }
 
@@ -61,6 +69,10 @@ internal sealed class JobRegistry
 {
     private const DynamicallyAccessedMemberTypes HandlerMembers =
         DynamicallyAccessedMemberTypes.Interfaces | DynamicallyAccessedMemberTypes.PublicConstructors;
+
+    // The open methods, kept by the trimmer because they are named here; each registration closes one over its types.
+    private static readonly MethodInfo PlainHandleMethod = typeof(IJobHandler<>).GetMethod(nameof(IJobHandler<IJob>.HandleAsync))!;
+    private static readonly MethodInfo ResultHandleMethod = typeof(IJobHandler<,>).GetMethod(nameof(IJobHandler<IJob>.HandleAsync))!;
 
     private readonly object _gate = new();
     private readonly ConcurrentDictionary<string, JobRegistration> _byName = new(StringComparer.Ordinal);
@@ -82,6 +94,8 @@ internal sealed class JobRegistry
 
         var resultType = GetResultType(jobType);
         var handlerServiceType = GetHandlerServiceType(jobType, resultType, handlerType);
+        var handleMethod = (MethodInfo)MethodBase.GetMethodFromHandle(
+            (resultType is null ? PlainHandleMethod : ResultHandleMethod).MethodHandle, handlerServiceType.TypeHandle)!;
         var (name, aliases, display) = GetIdentity(jobType);
         var attributeMetadata = JobMetadata.FromAttributes(jobType);
 
@@ -107,7 +121,7 @@ internal sealed class JobRegistry
             }
 
             var registration = new JobRegistration(
-                name, aliases, display, jobType, resultType, handlerType, handlerServiceType, attributeMetadata);
+                name, aliases, display, jobType, resultType, handlerType, handlerServiceType, handleMethod, attributeMetadata);
 
             foreach (var identifier in aliases.Prepend(name))
             {

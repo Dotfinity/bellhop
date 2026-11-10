@@ -52,6 +52,10 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
     // Longer is almost always the bare-number trap ("30" is 30 days), and a timer cannot wait past about 49 days.
     private static readonly TimeSpan MaxPollInterval = TimeSpan.FromDays(1);
 
+    // Shorter than a store round trip, renewals could not keep up; longer has the same traps as PollInterval.
+    private static readonly TimeSpan MinLeaseDuration = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan MaxLeaseDuration = TimeSpan.FromDays(1);
+
     public ValidateOptionsResult Validate(string? name, BellhopOptions options)
     {
         if (options.PollInterval <= TimeSpan.Zero)
@@ -68,6 +72,21 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PollInterval)} is " +
                 $"{options.PollInterval.ToString("c", CultureInfo.InvariantCulture)}; it must be at most 1 day. " +
                 "A bare number is read as days: write 00:00:30 for 30 seconds.");
+        }
+
+        const string Lease = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.LeaseDuration)}";
+        if (options.LeaseDuration < MinLeaseDuration)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{Lease} is {options.LeaseDuration.ToString("c", CultureInfo.InvariantCulture)}; it must be at least 1 second. " +
+                "Set a duration such as 00:01:00, or remove it for the 60-second default.");
+        }
+
+        if (options.LeaseDuration > MaxLeaseDuration)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{Lease} is {options.LeaseDuration.ToString("c", CultureInfo.InvariantCulture)}; it must be at most 1 day. " +
+                "A bare number is read as days: write 00:01:00 for 60 seconds.");
         }
 
         const string Soft = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PayloadSoftLimit)}";

@@ -15,6 +15,11 @@ namespace Bellhop;
 /// call cancelled before it starts throws <see cref="OperationCanceledException"/> and changes nothing; one that fails
 /// or is cancelled after it started may have made its change.
 /// </para>
+/// <para>
+/// Every change of a job's state is recorded in its history (<see cref="GetJobHistoryAsync"/>) in the same atomic step
+/// as the change, with the store's time, the node that made it and the reason each member names. A node is identified
+/// by the id Bellhop gives it: 1 to <see cref="JobTransition.MaxNodeLength"/> characters with no control character.
+/// </para>
 /// </remarks>
 public interface IJobStore : IJobIndex
 {
@@ -59,7 +64,8 @@ public interface IJobStore : IJobIndex
     Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct);
 
     /// <summary>
-    /// Stores a new job and gives it a new id. Reads the store's clock once and changes nothing but the new job.
+    /// Stores a new job and gives it a new id. Reads the store's clock once and changes nothing but the new job, whose
+    /// history it starts with one transition to the state it was stored in, reason <see cref="JobTransitionReason.Created"/>.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -75,12 +81,14 @@ public interface IJobStore : IJobIndex
     /// </para>
     /// </remarks>
     /// <param name="job">The job to store.</param>
+    /// <param name="node">The id of the node that creates it.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>The new job's id, once the job is stored.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="job"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The store's current time plus the delay is not a representable time.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobId> CreateJobAsync(NewJob job, CancellationToken ct);
+    Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct);
 
     /// <summary>Reads one job. Changes nothing.</summary>
     /// <param name="jobId">The job's id.</param>
@@ -93,7 +101,8 @@ public interface IJobStore : IJobIndex
     /// <summary>
     /// Moves due jobs to <see cref="JobState.Enqueued"/>: <see cref="JobState.Scheduled"/> jobs whose scheduledAt, and
     /// <see cref="JobState.Failed"/> jobs whose retryAt, is not later than the store's current time. Reads the store's
-    /// clock once; changes only the state and retryAt of the jobs it moves.
+    /// clock once; changes only the state and retryAt of the jobs it moves, and records each move with reason
+    /// <see cref="JobTransitionReason.Promoted"/>.
     /// </summary>
     /// <remarks>
     /// The earliest due jobs move first. Each job moves in one atomic step that first checks it is still in the state
@@ -101,9 +110,86 @@ public interface IJobStore : IJobIndex
     /// caller has to be chosen to promote. A call that fails or is cancelled after it started may have moved some jobs.
     /// </remarks>
     /// <param name="maxCount">The most jobs to move, at least 1.</param>
+    /// <param name="node">The id of the node that promotes them.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>The ids of the jobs this call moved; fewer than <paramref name="maxCount"/>, possibly none, when no more were due.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, CancellationToken ct);
+    Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Claims the next <see cref="JobState.Enqueued"/> job in one of the claim's queues whose name is one of the claim's
+    /// names, for the claiming node. Reads the store's clock once. The job becomes <see cref="JobState.Processing"/> with
+    /// the node as its lease owner, a new lease token, its attempt number increased by one and its lease ending at the
+    /// store's time plus <see cref="JobClaim.LeaseDuration"/>; the move is recorded with reason
+    /// <see cref="JobTransitionReason.Claimed"/>. Nothing else changes.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The queues are searched in the claim's order, and within a queue the job enqueued first is claimed first.
+    /// </para>
+    /// <para>
+    /// The check and the claim are one atomic step, so callers on any number of nodes at once never claim the same job:
+    /// a job has one lease owner at a time. A store never issues the same lease token twice, so a token identifies one
+    /// claim. A call whose outcome is unknown may have claimed a job that no caller runs; its lease then ends without
+    /// renewals.
+    /// </para>
+    /// </remarks>
+    /// <param name="claim">What the node can run, and the lease it takes.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The claimed job with its lease token, or null when no job matches.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="claim"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct);
+
+    /// <summary>
+    /// Renews the lease of a <see cref="JobState.Processing"/> job held under the given lease token: the lease ends at
+    /// the store's time plus <paramref name="leaseDuration"/>, or stays where it was if that is later. Reads the store's
+    /// clock once, changes nothing else, and records no transition, because the state does not change.
+    /// </summary>
+    /// <remarks>
+    /// A lease that has already ended is still renewed while the job is processing under the same token: only another
+    /// claim or a change of state ends a run's hold on its job.
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim being renewed.</param>
+    /// <param name="leaseDuration">How long the lease lasts from now, by the store's clock.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// When the lease now ends, by the store's clock; null, with nothing changed, when the job is unknown, not
+    /// processing, or held under another token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="leaseDuration"/> is not positive.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct);
+
+    /// <summary>
+    /// Marks a <see cref="JobState.Processing"/> job held under the given lease token <see cref="JobState.Succeeded"/>,
+    /// ends its lease, and records the move with reason <see cref="JobTransitionReason.Succeeded"/>. Reads the store's
+    /// clock once.
+    /// </summary>
+    /// <remarks>A call whose outcome is unknown may have marked the job; repeating it then returns false.</remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim whose run succeeded.</param>
+    /// <param name="node">The id of the node that ran it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// True when the job was marked; false, with nothing changed, when it is unknown, not processing, or held under
+    /// another token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, CancellationToken ct);
+
+    /// <summary>Reads a job's history: every change of its state, oldest first. Changes nothing.</summary>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The transitions, or null when the store has no job with that id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct);
 }

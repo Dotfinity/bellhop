@@ -52,6 +52,9 @@ public static class BellhopServiceCollectionExtensions
         services.TryAddSingleton(_ => CreateDefaultSerializer());
         services.TryAddSingleton<JobPayloads>();
         services.TryAddSingleton<NodeStore>();
+        services.TryAddSingleton<NodeIdentity>();
+        services.TryAddSingleton<JobContextAccessor>();
+        services.TryAddSingleton<IJobContextAccessor>(provider => provider.GetRequiredService<JobContextAccessor>());
         registration.AddStoreServices(services);
         services.TryAddSingleton(_ => BuildTooling.FromEntryAssembly());
 

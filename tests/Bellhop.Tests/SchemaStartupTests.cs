@@ -374,11 +374,21 @@ public sealed class SchemaStartupTests
 
         public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => Task.FromResult(StoreCapabilities.None);
 
-        public Task<JobId> CreateJobAsync(NewJob job, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
+        public Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
 
         public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => Task.FromResult<JobInfo?>(null);
 
-        public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<JobId>>([]);
+        public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct) => Task.FromResult<IReadOnlyList<JobId>>([]);
+
+        public Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct) => Task.FromResult<ClaimedJob?>(null);
+
+        public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
+            Task.FromResult<DateTimeOffset?>(null);
+
+        public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) => Task.FromResult(false);
+
+        public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<JobTransition>?>(null);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 

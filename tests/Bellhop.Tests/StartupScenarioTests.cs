@@ -13,7 +13,7 @@ public sealed class StartupScenarioTests
     [Trait("Req", "REQ-18")]
     public async Task NoStoreInProduction_RunsOnMemory_WithExactlyOneWarning()
     {
-        using var node = TestNode.Create(bellhop => bellhop.AddWorker(), environment: "Production");
+        using var node = TestNode.Create(bellhop => bellhop.AddWorker().AddJob<PlainJob, PlainJobHandler>(), environment: "Production");
 
         await node.StartAsync();
 

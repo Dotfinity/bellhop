@@ -50,16 +50,31 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => Task.FromResult(StoreCapabilities.None);
 
-    public Task<JobId> CreateJobAsync(NewJob job, CancellationToken ct) =>
+    public Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct) =>
         throw new NotSupportedException("The recording store keeps no jobs.");
 
     public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => Task.FromResult<JobInfo?>(null);
 
-    public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, CancellationToken ct)
+    public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
     {
         _recorder.Write($"store {nameof(PromoteDueJobsAsync)}");
         return Task.FromResult<IReadOnlyList<JobId>>([]);
     }
+
+    public Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct)
+    {
+        _recorder.Write($"store {nameof(ClaimJobAsync)}");
+        return Task.FromResult<ClaimedJob?>(null);
+    }
+
+    public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
+        Record<DateTimeOffset?>(nameof(RenewLeaseAsync));
+
+    public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
+        Record<bool>(nameof(MarkJobSucceededAsync));
+
+    public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) =>
+        Record<IReadOnlyList<JobTransition>?>(nameof(GetJobHistoryAsync));
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 

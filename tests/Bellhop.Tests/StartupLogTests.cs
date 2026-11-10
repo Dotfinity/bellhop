@@ -198,7 +198,7 @@ public sealed class StartupLogTests
         await node.StartAsync();
 
         node.Logged("NodeRunning").Should().ContainSingle().Which.Message.Should()
-            .Contain("Worker: queues default; concurrency node default")
+            .Contain($"Worker: queues default; concurrency {2 * Environment.ProcessorCount} (2 × {Environment.ProcessorCount} processors)")
             .And.Contain("Jobs: 0 registered")
             .And.Contain("Recurring: none declared");
         await node.StopAsync();
