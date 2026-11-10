@@ -373,6 +373,28 @@ public sealed class EnqueueTests
 
     [Fact]
     [Trait("Req", "REQ-120")]
+    public async Task StartCancelledAfterTheNodeWasMarkedRunning_LeavesTheClientRefusing()
+    {
+        using var start = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
+        var builder = HostingTesting.Builder();
+        builder.Services.AddBellhop(bellhop => bellhop
+            .UseStore(store)
+            .AddWorker()
+            .AddJob<PlainJob, PlainJobHandler>());
+        builder.Services.AddSingleton<INodeStartupStep>(new CancellingStep(start));
+        using var host = builder.Build();
+
+        await FluentActions.Awaiting(() => host.StartAsync(start.Token)).Should().ThrowAsync<OperationCanceledException>();
+
+        host.Node().State.Should().Be(NodeState.StartupFailed);
+        await FluentActions.Awaiting(() => host.Services.GetRequiredService<IJobClient>().EnqueueAsync(new PlainJob("a", 1), ct: Ct))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("The Bellhop node is not running*");
+        (await store.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-120")]
     public async Task StoreFailure_IsLoggedWithItsEventIdAndThrownToTheCaller()
     {
         var failure = new IOException("connection reset");
@@ -515,6 +537,18 @@ public sealed class EnqueueTests
     {
         var job = await node.Client.GetAsync(id, Ct);
         (job!.Queue, job.Priority).Should().Be((queue, priority));
+    }
+
+    /// <summary>Cancels the host's start in the last stage, so the start fails at the worker's start.</summary>
+    private sealed class CancellingStep(CancellationTokenSource start) : INodeStartupStep
+    {
+        public NodeStartupStage Stage => NodeStartupStage.Reconcile;
+
+        public Task RunAsync(IJobStore? store, CancellationToken ct)
+        {
+            start.Cancel();
+            return Task.CompletedTask;
+        }
     }
 
     private sealed class SignupService(IJobClient jobs)

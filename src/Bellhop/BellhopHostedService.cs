@@ -57,6 +57,7 @@ internal sealed class BellhopHostedService(
         catch (Exception exception)
         {
             Volatile.Write(ref _state, (int)NodeState.StartupFailed);
+            nodeStore.StartFailed();
 
             // Only a cancellation the host asked for is not a failure; a client's timeout also surfaces as one.
             if (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
