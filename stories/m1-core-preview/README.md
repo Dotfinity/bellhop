@@ -41,7 +41,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 28 | [ST-028 Emit OpenTelemetry traces and metrics](028-tracing-and-metrics.md) | ST-010, ST-014, ST-018, ST-026, ST-021 | 18 | not started |
 | 29 | [ST-029 Create and migrate the PostgreSQL schema](029-postgres-schema.md) | ST-016 | 12 | not started |
 | 30 | [ST-030 Run jobs and recurring jobs on PostgreSQL](030-postgres-jobs.md) | ST-029, ST-021, ST-026, ST-027 | 19 | not started |
-| 31 | [ST-031 Mount the dashboard and protect it](031-dashboard-access.md) | ST-006 | 6 | not started |
+| 31 | [ST-031 Mount the dashboard and protect it](../completed/m1-core-preview/031-dashboard-access.md) | ST-006 | 6 | done (2026-11-10) |
 | 32 | [ST-032 Build the dashboard shell, overview page and live updates](032-dashboard-shell.md) | ST-031, ST-015, ST-030 | 20 | not started |
 | 33 | [ST-033 Browse jobs on the jobs list and job detail pages](033-dashboard-jobs.md) | ST-032 | 21 | not started |
 | 34 | [ST-034 Operate recurring jobs, dead letters and queues from the dashboard](034-dashboard-operate.md) | ST-033 | 22 | not started |
