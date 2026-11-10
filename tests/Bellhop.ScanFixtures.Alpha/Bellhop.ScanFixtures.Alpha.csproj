@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- One of two assemblies an assembly scan is tested across; Beta handles a job declared here. -->
+  <PropertyGroup>
+    <RootNamespace>Bellhop.ScanFixtures.Alpha</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Bellhop\Bellhop.csproj" />
+  </ItemGroup>
+
+</Project>

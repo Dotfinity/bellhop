@@ -13,6 +13,10 @@ public sealed class RegistrationIoTests
         (bellhop, _) => bellhop.AddClient(),
         (bellhop, random) => bellhop.AddWorker(w => w.Concurrency = random.Next(1, 9)),
         (bellhop, random) => bellhop.Configure(o => o.PollInterval = TimeSpan.FromSeconds(random.Next(1, 60))),
+        (bellhop, _) => bellhop.AddJob<PlainJob, PlainJobHandler>(),
+        (bellhop, _) => bellhop.AddJobsFromAssemblyContaining<ScanFixtures.Beta.BetaJob>(),
+        (bellhop, random) => bellhop.AddRecurring<PlainJob>($"recurring-{random.Next()}", Cron.Daily(random.Next(24))),
+        (bellhop, random) => bellhop.ConfigureJob<PlainJob>(job => job.Priority(random.Next(10))),
     ];
 
     [Fact]
@@ -123,6 +127,9 @@ public sealed class RegistrationIoTests
             {
                 bellhop.UseStore(_ => new RecordingJobStore(events));
             }
+
+            // Fluent calls above may target PlainJob, which must be registered for the host to start.
+            bellhop.AddJob<PlainJob, PlainJobHandler>();
         });
 
         return builder.Build();

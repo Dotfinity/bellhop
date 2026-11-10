@@ -78,7 +78,7 @@ public sealed class JobMetadataTests
         metadata.Timeout.Should().Be(TimeSpan.FromSeconds(30));
         metadata.DuplicatePolicy.Should().Be(DuplicatePolicy.Error);
         metadata.ConcurrencyKey.Should().Be("smtp");
-        metadata.Recurring.ToDictionary(r => r.Key, r => r.Value.ToString()).Should().BeEquivalentTo(new Dictionary<string, string>
+        metadata.Recurring.ToDictionary(r => r.Key, r => r.Value.Schedule.ToString()).Should().BeEquivalentTo(new Dictionary<string, string>
         {
             ["nightly"] = "0 3 * * *",
             ["hourly"] = "0 * * * *",
@@ -236,14 +236,14 @@ public sealed class JobMetadataTests
             effective.ConcurrencyKey.Should().Be(fluent.ConcurrencyKey ?? attribute.ConcurrencyKey);
             foreach (var name in attribute.Recurring.Keys.Union(fluent.Recurring.Keys))
             {
-                if (fluent.Recurring.TryGetValue(name, out var schedule))
+                if (fluent.Recurring.TryGetValue(name, out var definition))
                 {
-                    effective.Recurring[name].Should().BeSameAs(schedule);
+                    effective.Recurring[name].Schedule.Should().BeSameAs(definition.Schedule);
                 }
                 else
                 {
                     // Each registry reads the attributes itself, so only the text is the same.
-                    effective.Recurring[name].ToString().Should().Be(attribute.Recurring[name].ToString());
+                    effective.Recurring[name].Schedule.ToString().Should().Be(attribute.Recurring[name].Schedule.ToString());
                 }
             }
         });
@@ -266,10 +266,10 @@ public sealed class JobMetadataTests
 
     private static JobMetadata RandomMetadata(Random random)
     {
-        var recurring = new Dictionary<string, ISchedule>(StringComparer.Ordinal);
+        var recurring = new Dictionary<string, RecurringDefinition>(StringComparer.Ordinal);
         for (var i = random.Next(4); i > 0; i--)
         {
-            recurring[random.Pick(["nightly", "hourly", "weekly", "r1"])] = Cron.Daily(hour: random.Next(24));
+            recurring[random.Pick(["nightly", "hourly", "weekly", "r1"])] = new RecurringDefinition(Cron.Daily(hour: random.Next(24)));
         }
 
         return new JobMetadata
@@ -316,9 +316,9 @@ public sealed class JobMetadataTests
             builder.Concurrency(key);
         }
 
-        foreach (var (name, schedule) in values.Recurring)
+        foreach (var (name, definition) in values.Recurring)
         {
-            builder.Recurring(name, schedule);
+            builder.Recurring(name, definition.Schedule);
         }
     }
 }

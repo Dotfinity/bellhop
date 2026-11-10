@@ -11,9 +11,9 @@ public sealed class RecurringScheduleTests
     {
         var metadata = RegisteredMetadata(typeof(ScheduleFormsJob));
 
-        metadata.Recurring["nightly"].Should().BeOfType<CronSchedule>().Which.Expression.Should().Be("30 0 3 * * *");
-        metadata.Recurring["quarter-hourly"].Should().BeOfType<IntervalSchedule>().Which.Interval.Should().Be(TimeSpan.FromMinutes(15));
-        Occurrences(metadata.Recurring["nightly"], At(2026, 1, 1), 1).Should().Equal(At(2026, 1, 1, 3, 0, 30));
+        metadata.Recurring["nightly"].Schedule.Should().BeOfType<CronSchedule>().Which.Expression.Should().Be("30 0 3 * * *");
+        metadata.Recurring["quarter-hourly"].Schedule.Should().BeOfType<IntervalSchedule>().Which.Interval.Should().Be(TimeSpan.FromMinutes(15));
+        Occurrences(metadata.Recurring["nightly"].Schedule, At(2026, 1, 1), 1).Should().Equal(At(2026, 1, 1, 3, 0, 30));
     }
 
     [Fact]
@@ -41,9 +41,9 @@ public sealed class RecurringScheduleTests
         registry.Configure(typeof(AttributedJob)).Recurring("nightly", calendar).Recurring("holidays", calendar);
 
         var recurring = registry.GetMetadata(registration).Recurring;
-        recurring["holidays"].Should().BeSameAs(calendar);
-        recurring["nightly"].Should().BeSameAs(calendar, "a fluent definition replaces the attribute's of the same name");
-        recurring["hourly"].ToString().Should().Be("0 * * * *");
+        recurring["holidays"].Schedule.Should().BeSameAs(calendar);
+        recurring["nightly"].Schedule.Should().BeSameAs(calendar, "a fluent definition replaces the attribute's of the same name");
+        recurring["hourly"].Schedule.ToString().Should().Be("0 * * * *");
     }
 
     [Fact]

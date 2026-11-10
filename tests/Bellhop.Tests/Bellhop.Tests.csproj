@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bellhop\Bellhop.csproj" />
+    <ProjectReference Include="..\Bellhop.ScanFixtures.Beta\Bellhop.ScanFixtures.Beta.csproj" />
   </ItemGroup>
 
 </Project>

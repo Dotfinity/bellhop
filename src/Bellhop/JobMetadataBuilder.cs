@@ -77,13 +77,13 @@ public sealed class JobMetadataBuilder
     }
 
     // The public fluent form of [Recurring] is AddRecurring on the AddBellhop builder, which lands here.
-    internal JobMetadataBuilder Recurring(string name, ISchedule schedule)
+    internal JobMetadataBuilder Recurring(string name, ISchedule schedule, object? job = null, RecurringJobOptions? options = null)
     {
         RequireIdentifier(name, nameof(name));
         ArgumentNullException.ThrowIfNull(schedule);
-        var recurring = new Dictionary<string, ISchedule>(Metadata.Recurring, StringComparer.Ordinal)
+        var recurring = new Dictionary<string, RecurringDefinition>(Metadata.Recurring, StringComparer.Ordinal)
         {
-            [name] = schedule,
+            [name] = new RecurringDefinition(schedule, job, options),
         };
         Metadata = Metadata with { Recurring = recurring.AsReadOnly() };
         return this;

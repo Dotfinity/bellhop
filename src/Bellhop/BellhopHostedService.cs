@@ -30,6 +30,12 @@ internal sealed class BellhopHostedService(
         BellhopLog.NodeStarting(logger);
         try
         {
+            var problems = registration.Jobs.FindConfigurationProblems();
+            if (problems.Count > 0)
+            {
+                throw new InvalidOperationException($"Bellhop's jobs are not registered correctly: {string.Join(" ", problems)}");
+            }
+
             Store = services.GetRequiredService<IJobStore>();
 
             if (registration.HasWorker)

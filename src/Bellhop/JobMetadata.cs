@@ -24,8 +24,9 @@ internal sealed record JobMetadata
 
     public string? ConcurrencyKey { get; init; }
 
-    /// <summary>Recurring definitions by recurring name, each with its schedule.</summary>
-    public IReadOnlyDictionary<string, ISchedule> Recurring { get; init; } = ReadOnlyDictionary<string, ISchedule>.Empty;
+    /// <summary>Recurring definitions by recurring name.</summary>
+    public IReadOnlyDictionary<string, RecurringDefinition> Recurring { get; init; } =
+        ReadOnlyDictionary<string, RecurringDefinition>.Empty;
 
     /// <summary>
     /// Every value set here wins over <paramref name="fallback"/>. Recurring definitions merge by name, because
@@ -33,10 +34,10 @@ internal sealed record JobMetadata
     /// </summary>
     public JobMetadata Over(JobMetadata fallback)
     {
-        var recurring = new Dictionary<string, ISchedule>(fallback.Recurring, StringComparer.Ordinal);
-        foreach (var (name, schedule) in Recurring)
+        var recurring = new Dictionary<string, RecurringDefinition>(fallback.Recurring, StringComparer.Ordinal);
+        foreach (var (name, definition) in Recurring)
         {
-            recurring[name] = schedule;
+            recurring[name] = definition;
         }
 
         return new JobMetadata
@@ -86,7 +87,7 @@ internal sealed record JobMetadata
             problems.Add($"[Concurrency] has the invalid key {JobMetadataRules.Quote(concurrency.Key)}.");
         }
 
-        var recurring = new Dictionary<string, ISchedule>(StringComparer.Ordinal);
+        var recurring = new Dictionary<string, RecurringDefinition>(StringComparer.Ordinal);
         foreach (var definition in jobType.GetCustomAttributes<RecurringAttribute>(inherit: false))
         {
             if (!JobMetadataRules.IsValidIdentifier(definition.Name))
@@ -101,7 +102,7 @@ internal sealed record JobMetadata
             {
                 problems.Add($"[Recurring(\"{definition.Name}\")] has an invalid schedule: {problem}");
             }
-            else if (!recurring.TryAdd(definition.Name, schedule))
+            else if (!recurring.TryAdd(definition.Name, new RecurringDefinition(schedule)))
             {
                 problems.Add($"[Recurring(\"{definition.Name}\")] is declared more than once.");
             }
@@ -141,6 +142,15 @@ internal sealed record JobMetadata
             return false;
         }
     }
+}
+
+/// <summary>
+/// A recurring job declared in code: its schedule, the payload each run gets (null for none) and how the schedule
+/// is evaluated.
+/// </summary>
+internal sealed record RecurringDefinition(ISchedule Schedule, object? Job = null, RecurringJobOptions? Options = null)
+{
+    public RecurringJobOptions Options { get; } = Options ?? RecurringJobOptions.Default;
 }
 
 internal static class JobMetadataRules

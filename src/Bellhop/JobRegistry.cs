@@ -150,6 +150,37 @@ internal sealed class JobRegistry
             : registration.AttributeMetadata;
     }
 
+    /// <summary>
+    /// Problems that show only once every registration call has run: fluent configuration of a job type that was never
+    /// registered, and one recurring name declared by two job types. Empty when there are none.
+    /// </summary>
+    public IReadOnlyList<string> FindConfigurationProblems()
+    {
+        var problems = new List<string>();
+        foreach (var jobType in _fluent.Keys.Where(t => !_byType.ContainsKey(t)).OrderBy(t => t.FullName, StringComparer.Ordinal))
+        {
+            problems.Add(
+                $"{jobType.FullName} is configured with ConfigureJob or AddRecurring but is not registered; " +
+                $"register it with AddJob<{jobType.Name}, THandler>() or AddJobsFromAssemblyContaining<T>().");
+        }
+
+        var owners = new Dictionary<string, Type>(StringComparer.Ordinal);
+        foreach (var registration in _byType.Values.OrderBy(r => r.JobType.FullName, StringComparer.Ordinal))
+        {
+            foreach (var name in GetMetadata(registration).Recurring.Keys.Order(StringComparer.Ordinal))
+            {
+                if (!owners.TryAdd(name, registration.JobType))
+                {
+                    problems.Add(
+                        $"The recurring job \"{name}\" is declared by both {owners[name].FullName} and " +
+                        $"{registration.JobType.FullName}; give each recurring job its own name.");
+                }
+            }
+        }
+
+        return problems;
+    }
+
     private static Type? GetResultType([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type jobType)
     {
         if (jobType.ContainsGenericParameters)

@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -123,4 +125,173 @@ public sealed class BellhopBuilder
 
         return AddClient();
     }
+
+    /// <summary>
+    /// Registers a job type with its handler: the job's stable name goes into the name table, and the handler is
+    /// registered as a scoped service, so each execution gets its own. Registering the same pair again changes nothing.
+    /// </summary>
+    /// <typeparam name="TJob">The job type, implementing IJob or IJob&lt;TResult&gt;.</typeparam>
+    /// <typeparam name="THandler">Its handler, implementing the matching IJobHandler interface.</typeparam>
+    /// <returns>This builder.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The types do not form a job and its handler, the job type already has another handler, or its name or an alias
+    /// is already used by another job type.
+    /// </exception>
+    public BellhopBuilder AddJob<
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] TJob,
+        [DynamicallyAccessedMembers(HandlerMembers)] THandler>()
+        where TJob : notnull
+        where THandler : class
+    {
+        AddJob(typeof(TJob), typeof(THandler));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers every handler in the assembly that contains <typeparamref name="T"/>, with the job type it handles,
+    /// as <see cref="AddJob{TJob, THandler}"/> does. Call it once per assembly; a handler may handle a job type from
+    /// another assembly. A job type with no handler in the scanned assemblies is not registered, so this node cannot
+    /// create or run it.
+    /// </summary>
+    /// <typeparam name="T">Any type in the assembly to scan.</typeparam>
+    /// <returns>This builder.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// A type of the assembly cannot be loaded, or a handler cannot be registered (see <see cref="AddJob{TJob, THandler}"/>).
+    /// </exception>
+    [RequiresUnreferencedCode("Scanning finds handlers by reflection, and trimming can remove them. Register each job with AddJob<TJob, THandler>() in a trimmed application.")]
+    public BellhopBuilder AddJobsFromAssemblyContaining<T>()
+    {
+        var assembly = typeof(T).Assembly;
+        Type[] types;
+        try
+        {
+            types = assembly.GetTypes();
+        }
+        catch (ReflectionTypeLoadException exception)
+        {
+            var reasons = exception.LoaderExceptions.OfType<Exception>().Select(e => e.Message).Distinct(StringComparer.Ordinal);
+            throw new InvalidOperationException(
+                $"Bellhop cannot scan {assembly.FullName} for job handlers, because some of its types cannot be loaded: " +
+                $"{string.Join(" ", reasons)}",
+                exception);
+        }
+
+        foreach (var handler in types.Where(IsHandlerClass).OrderBy(t => t.FullName, StringComparer.Ordinal))
+        {
+            foreach (var handled in handler.GetInterfaces().Where(IsHandlerInterface))
+            {
+                AddJob(handled.GetGenericArguments()[0], handler);
+            }
+        }
+
+        return this;
+    }
+
+    /// <summary>
+    /// Sets a job type's metadata in code. A value set here wins over the same value set by an attribute on the job
+    /// type, whether it is called before or after the type is registered. The type must be registered by the time the
+    /// host starts, or the start fails.
+    /// </summary>
+    /// <typeparam name="TJob">The job type.</typeparam>
+    /// <param name="configure">Sets the metadata.</param>
+    /// <returns>This builder.</returns>
+    public BellhopBuilder ConfigureJob<TJob>(Action<JobMetadataBuilder> configure)
+        where TJob : notnull
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        configure(_registration.Jobs.Configure(typeof(TJob)));
+        return this;
+    }
+
+    /// <summary>
+    /// Declares a recurring job of <typeparamref name="TJob"/> in code. A declaration with the same name in a
+    /// [Recurring] attribute on the job type is replaced by this one. The job type must be registered by the time the
+    /// host starts, and no other job type may declare the same recurring name, or the start fails.
+    /// </summary>
+    /// <typeparam name="TJob">The registered job type each run creates.</typeparam>
+    /// <param name="name">The recurring job's name, unique among recurring jobs.</param>
+    /// <param name="schedule">When it occurs, such as <c>Cron.Daily(3)</c> or <c>Schedule.Every(...)</c>.</param>
+    /// <param name="job">The payload each run gets, or null for none.</param>
+    /// <param name="options">How the schedule is evaluated; UTC when null.</param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentException">The name is blank or padded, or the time zone is invalid.</exception>
+    /// <exception cref="InvalidOperationException">This job type already declares a recurring job with the name in code.</exception>
+    public BellhopBuilder AddRecurring<TJob>(string name, ISchedule schedule, TJob? job = default, RecurringJobOptions? options = null)
+        where TJob : notnull
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+        if (!JobMetadataRules.IsValidIdentifier(name))
+        {
+            throw new ArgumentException(
+                $"{JobMetadataRules.Quote(name)} is not a valid recurring job name: it must not be blank or start or end with whitespace.",
+                nameof(name));
+        }
+
+        options ??= RecurringJobOptions.Default;
+        try
+        {
+            ScheduleTimeZone.Resolve(options.TimeMode, options.TimeZone);
+        }
+        catch (ArgumentException exception)
+        {
+            throw new ArgumentException($"The recurring job \"{name}\" has invalid options: {exception.Message}", nameof(options), exception);
+        }
+
+        var metadata = _registration.Jobs.Configure(typeof(TJob));
+        if (metadata.Metadata.Recurring.ContainsKey(name))
+        {
+            throw new InvalidOperationException(
+                $"AddRecurring was called twice for the recurring job \"{name}\" of {typeof(TJob).FullName}; declare it once.");
+        }
+
+        metadata.Recurring(name, schedule, job, options);
+        return this;
+    }
+
+    /// <summary>
+    /// Declares a recurring job of <typeparamref name="TJob"/> in code, with its schedule as text: a cron expression of
+    /// 5 or 6 fields, or <c>@every</c> and an interval such as <c>@every 00:15:00</c>. Otherwise as
+    /// <see cref="AddRecurring{TJob}(string, ISchedule, TJob, RecurringJobOptions)"/>.
+    /// </summary>
+    /// <typeparam name="TJob">The registered job type each run creates.</typeparam>
+    /// <param name="name">The recurring job's name, unique among recurring jobs.</param>
+    /// <param name="schedule">The schedule's text.</param>
+    /// <param name="job">The payload each run gets, or null for none.</param>
+    /// <param name="options">How the schedule is evaluated; UTC when null.</param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentException">The schedule cannot be read, the name is blank or padded, or the time zone is invalid.</exception>
+    /// <exception cref="InvalidOperationException">This job type already declares a recurring job with the name in code.</exception>
+    public BellhopBuilder AddRecurring<TJob>(string name, string schedule, TJob? job = default, RecurringJobOptions? options = null)
+        where TJob : notnull
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+        ISchedule parsed;
+        try
+        {
+            parsed = Schedule.Parse(schedule);
+        }
+        catch (FormatException exception)
+        {
+            throw new ArgumentException($"The recurring job {JobMetadataRules.Quote(name)} has an invalid schedule: {exception.Message}", nameof(schedule), exception);
+        }
+
+        return AddRecurring(name, parsed, job, options);
+    }
+
+    private const DynamicallyAccessedMemberTypes HandlerMembers =
+        DynamicallyAccessedMemberTypes.Interfaces | DynamicallyAccessedMemberTypes.PublicConstructors;
+
+    private void AddJob(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type jobType,
+        [DynamicallyAccessedMembers(HandlerMembers)] Type handlerType)
+    {
+        var registration = _registration.Jobs.Register(jobType, handlerType);
+        Services.TryAddScoped(registration.HandlerServiceType, registration.HandlerType);
+    }
+
+    private static bool IsHandlerClass(Type type) => type is { IsClass: true, IsAbstract: false, ContainsGenericParameters: false };
+
+    private static bool IsHandlerInterface(Type type) =>
+        type.IsGenericType &&
+        (type.GetGenericTypeDefinition() == typeof(IJobHandler<>) || type.GetGenericTypeDefinition() == typeof(IJobHandler<,>));
 }
