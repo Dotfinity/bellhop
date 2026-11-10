@@ -152,4 +152,126 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### Decisions and trade-offs
+
+- **Open question 1 (REQ-60, REQ-183): both are Bellhop options, `Bellhop:NodeLostAfter` and `Bellhop:UnroutableAfter`, 5 minutes each by default.**
+  - They are cluster-wide rules, like LeaseDuration (ST-008), not something one worker chooses. NodeLostAfter is also read on nodes without the worker (dashboard REQ-341, integrations REQ-404), so it cannot live in AddWorker's options.
+  - Each must be from 1 second to 1 day, with messages in REQ-9's form; past a day is almost always the bare-number trap (`"5"` is 5 days).
+  - They are not checked against LeaseDuration. A cross-check would make the defaults fail as soon as someone raises LeaseDuration. Instead the heartbeat interval adapts (next point).
+- **Heartbeat interval: LeaseDuration / 3, or NodeLostAfter / 3 when that is shorter.** This reuses the jobs term HeartbeatInterval, so no new option is needed. The `/ 3` part means a node always gets at least three heartbeats within NodeLostAfter, so one late heartbeat does not lose it.
+- **Open question 2 (REQ-60, REQ-124):**
+  - **Only worker nodes publish a heartbeat.** Every reader the specs name counts worker nodes: REQ-124, REQ-125, hosting REQ-44, dashboard REQ-341. Hosting REQ-40 keeps everything else off client-only nodes, so a web API never writes to the store on a timer. ST-071 (nodes page, M2) can add client nodes with a flag on the record if it needs them.
+  - **A node that stops gracefully leaves its record and counts until NodeLostAfter has passed since its last heartbeat**, the same as a node that is killed.
+    - REQ-341's notes say NodeLostAfter "keeps a rolling deploy from flashing the banner", and AC-3 says a node that "has not yet been lost" still counts. That only holds if a stopped node keeps counting.
+    - The cost is that an Unroutable verdict can lag up to NodeLostAfter behind the last node with the handler stopping. The specs ask for that.
+  - **NodeLostAfter is judged on the store's clock.** The store stamps each heartbeat and judges liveness in the same atomic step as the sweep. Nodes' clocks disagree, and INV-105 already puts claims and due times on that clock.
+  - A node is alive while `store time − last heartbeat < NodeLostAfter`. At exactly NodeLostAfter it is lost, which is what ST-032's banner test expects. `NodeRecord.IsAliveAt` is the one definition, for ST-015 and ST-032 too.
+- **Open question 3 (REQ-124): "enqueued for" counts from when the job last entered Enqueued.** That covers creation, promotion and the return from Unroutable, and later recovery and requeue (ST-013, ST-020).
+  - Counting from creation would park a job scheduled a day ahead as soon as it was promoted.
+  - The model agrees: `NodeStart` resets `longWait` on the return.
+  - The contract defines the start as "its latest transition to Enqueued, as its history records it", so stores need no new public field. The in-memory store keeps `EnqueuedAt` internally.
+- **The return from Unroutable (REQ-125) happens in every heartbeat, in the same store step that records it.**
+  - A node that is marked running returns at once, in its first pass, the jobs it has handlers for.
+  - So does a node that comes back after its heartbeats failed for longer than NodeLostAfter. Otherwise a node that was only partitioned would leave its jobs parked for ever.
+  - A repeated heartbeat whose answer was lost finds nothing more to return, so the call is idempotent.
+  - The call is not batched. A node that starts with the handler for 100,000 parked jobs returns them in one store step. That is fine in memory; see "Where to look hardest" for PostgreSQL.
+- **The sweep:**
+  - It is one atomic store call that reads the live records and marks the jobs. So a heartbeat or claim racing it can never leave a job parked that a live node lists.
+  - It runs on every worker node with no leader, like promotion. It moves the jobs that have waited longest first, in batches of 1,000, and a full batch runs again at once.
+  - It runs only after the node's own heartbeat in that pass got through. Otherwise a node starting with a handler could park its own jobs before its record existed, or a cut-off node could judge a cluster it cannot see. A node whose heartbeat fails marks nothing.
+  - Heartbeat and sweep share one loop for that ordering. The trade-off is that a sweep that hangs also delays the next heartbeat; the store's own timeout bounds that.
+- **"Lists a handler" means the name or an alias, whatever queues the node drains**, as REQ-124 says. A node that has the handler but does not drain the job's queue keeps the job routable, so it waits Enqueued. The tests use exactly that to model a backlog.
+- **Store contract: 15 → 18 members** (TECH-31's target is under 25).
+  - `RecordHeartbeatAsync(NodeHeartbeat, ct)` returns the ids it enqueued again.
+  - `MarkUnroutableJobsAsync(unroutableAfter, nodeLostAfter, maxCount, node, ct)` returns the jobs it marked, as JobInfo, so each warning can name the job.
+  - `GetNodesAsync(ct)` returns every record, live or lost, ordered by node id. It has no caller in the engine yet. It makes REQ-60 observable now, and it is what ST-015 (REQ-44) and ST-032 (REQ-341, with "the time the last worker was seen") read.
+  - The public types are `NodeHeartbeat` (validated like JobClaim; it may list no names, since a worker without jobs is still a running worker) and `NodeRecord` (`Node`, `Names`, `LastHeartbeatAt`, `IsAliveAt`).
+  - `JobTransitionReason` gains `Unroutable` (Enqueued → Unroutable, recorded with the sweeping node) and `HandlerRegistered` (Unroutable → Enqueued, recorded with the node that has the handler).
+  - A store written against ST-008's contract no longer compiles. M1 is a preview (hosting REQ-36).
+- **Event ids:**
+  - 1012 NodeHeartbeatFailed (Warning, through FailureStreak: the first failure, then once a minute), 1013 NodeHeartbeatStillFailing (Debug) and 1014 NodeHeartbeatRecovered (Information).
+  - 2040 JobUnroutable (Warning, one per job, with its id, name, queue and UnroutableAfter, and a hint to check the name for a typo).
+  - 2041 UnroutableJobsReturned (Information, with the count).
+  - 2042 UnroutableSweepFailed (Warning), 2043 UnroutableSweepStillFailing (Debug) and 2044 UnroutableSweepRecovered (Information).
+- **Stopping:** the worker stops promotion, then the heartbeat duty, then the claim loop, so the duties stop before the wait for long jobs.
+- **Files of other stories:**
+  - `JobRegistry.HandledNames` replaces ST-008's inline list in ClaimLoop (refactor commit). The claim and the heartbeat must never disagree about what a node can run.
+  - ST-008's `LongRunningHandler_HasItsLeaseRenewedEveryThirdOfTheLease` read the clock when the handler was seen to start, and allowed one 100 ms clock step since the claim. With one more background loop per worker, it failed in 3 of 4 full-suite runs. It is fixed in its own commit (`fix: ... (ST-008)`) to read the times in the store's claim callback. The lease behaviour it checks did not change.
+  - Every test store, and the build-tooling sample's store, gained the three members. `ObservedStore` counts heartbeats and sweeps and can fail either.
+
+### What was verified
+
+- `bash eng/gate.sh` passes with 887 tests, against 856 before. The trim analyzer and the package checks stay clean.
+  - The fix commit was gated on its own (856 tests).
+  - The core suite then ran 4 more times in a row with no failure.
+- `stories.py coverage tests` reports nothing for ST-012. Every owned item has a tagged test; the only warnings are ST-001's existing inspection items.
+- **REQ-60:**
+  - The default is 5 minutes and `Bellhop:NodeLostAfter = 00:02:00` gives 2 minutes. With each, a record counts at NodeLostAfter − 1 tick (the sweep leaves the job alone) and is lost at exactly NodeLostAfter (the job is marked).
+  - A node that heartbeats every 20 s for more than four days is never lost and its job is never marked.
+  - With hosts on one store: a worker with the handler that is stopped, or whose heartbeats start failing, keeps the job Enqueued until exactly NodeLostAfter after its last heartbeat. Another worker then marks it.
+  - A stopped worker sends no more heartbeats and its record stays.
+  - The heartbeat interval is 20 s with the defaults, 10 s with NodeLostAfter 30 s, and 100 s with a 10-minute lease.
+  - Out-of-range values of both options fail the start with REQ-9 messages.
+- **REQ-183:** the default is 5 minutes and `00:01:00` gives 1 minute. A job is untouched at exactly UnroutableAfter and marked one tick later. A job scheduled a day ahead waits the whole UnroutableAfter after its promotion.
+- **REQ-124:**
+  - A misspelt name (`sned-welcome-email`) is marked by the worker once UnroutableAfter has passed.
+  - `IJobClient.GetAsync` reads it as Unroutable with everything else unchanged.
+  - Its history is Created then Unroutable, with the store's time, the worker's id and the reason.
+  - It has no retryAt and no attempt, a job inserted at attempt 2 keeps attempt 2, and a 2040 warning names it.
+  - A job listed under its name or an alias by a live node is never marked over 48 hours.
+  - Jobs two hours behind a backlog on a concurrency-1 worker are never marked, and then run.
+  - A rolling deploy that replaces the node with the handler, with a 4-minute gap, never parks the job.
+  - With only client and dashboard nodes running for 100 hours, nothing is marked and no heartbeat or sweep call is made (hosting REQ-40).
+  - The sweep marks the jobs that waited longest first, up to its count, and each job once.
+  - While its heartbeat fails, a node makes no sweep call, and the failure and the recovery of both heartbeat and sweep are logged.
+- **REQ-125 / SCN-111:**
+  - A heartbeat returns exactly the Unroutable jobs it lists, recorded HandlerRegistered with that node and the store's time. Repeating it returns nothing.
+  - The returned job waits a whole UnroutableAfter again, and can be claimed.
+  - With hosts: a worker without the handler and a client node with it leave the job Unroutable. A worker with the alias returns it in its first pass, then claims and runs it.
+  - SCN-111's history is exactly Created, Unroutable (the sweeping node), HandlerRegistered, Claimed and Succeeded (the new node), at attempt 1.
+- **Properties:**
+  - A store-level model over 60 seeds × 150 random creates, heartbeats with random handler sets, sweeps with random counts, claims and clock moves matches every job's state and full history exactly (REQ-124, REQ-125, REQ-123, INV-116).
+  - A host-level property over 8 seeds × 24 steps starts and stops worker and client nodes with random handler sets, enqueues random names and moves the store's clock. After each step:
+    - no Unroutable job's name is listed by a running worker;
+    - every claim and return was made by a node with the handler;
+    - every change was made by a worker node;
+    - histories chain;
+    - nothing is ever Failed or DeadLettered.
+- **Guarding tests shown to fail without what they guard**, by temporary edits that were then reverted:
+  - a node counted alive at exactly NodeLostAfter: 4 tests fail;
+  - a heartbeat that returns nothing: 4 tests fail. The host property did not catch this at first, because the random runs too seldom started a worker with a handler for a parked job. Its operation weights were changed until it did (seed 3).
+  - a sweep that ignores live nodes: 9 tests fail.
+- **Must keep holding:** ST-008's claim, concurrency, lease, history and SCN-120 tests and ST-007's promotion tests pass, the lease test after its own fix above.
+
+### Assumed
+
+- **ST-029 / ST-030:**
+  - PostgreSQL implements the sweep as one statement or transaction that reads the live records and moves the jobs, and records each transition in it.
+  - It keeps a per-job "entered Enqueued at" column, or reads the latest transition, for the wait.
+  - It indexes Unroutable jobs by name for the heartbeat's return.
+- **Node records are never removed by this story.** Each worker process start adds one, since a node id has a random suffix. The in-memory store lives as long as its process. A pruning rule for SQL stores belongs with retention cleanup (ST-021) or node samples (ST-071), and must keep the newest worker's record for ST-032's "last seen".
+- ST-013, ST-020 and later stories that put a job back in Enqueued restart its UnroutableAfter wait, as promotion and the return do here.
+- ST-015 counts alive worker nodes with `GetNodesAsync` and `NodeRecord.IsAliveAt` on the store's time. ST-032 does the same for the banner.
+- ST-022 adds the declared recurring names, and their definition hashes, to `NodeHeartbeat` (recurring REQ-205 and REQ-241 notes).
+- ST-018 cancels Unroutable jobs (REQ-134). Recurring REQ-240 cancels a superseded one.
+- The owner puts these answers into the specs with refiner-requirements:
+  - the option names and their range;
+  - worker-only heartbeats;
+  - stopped nodes counting until NodeLostAfter;
+  - store-clock liveness;
+  - the wait counted from the latest entry to Enqueued;
+  - the return on every heartbeat.
+
+### Where to look hardest
+
+- **`HeartbeatDuty`'s ordering.** The sweep runs only after this pass's heartbeat got through, so a node never parks a job it lists itself.
+  - A clock jump larger than NodeLostAfter between heartbeats (for example after a long process pause) can still park a job briefly before the next heartbeat returns it. The tests had to move the store's clock a minute at a time for that reason.
+  - That flip is recorded in the history and the 2040 warning. It is correct by the sentence, but it is noise.
+- **`MarkUnroutableJobsAsync`'s atomicity.** The live-record read and the job writes must be one step in every store, or a heartbeat landing in between would park a job a live node can run.
+- **The unbatched return in `RecordHeartbeatAsync`.** A single heartbeat can move a large number of parked jobs, and while it runs it holds up that node's heartbeat.
+- **Queues are ignored when deciding "routable".** A job in a queue no worker drains, but whose name a worker handles, stays Enqueued for ever and nothing surfaces it. That is the spec as written; the dashboard (ST-032, ST-033) is where it would show.
+- **Stopped nodes count for NodeLostAfter.** For 5 minutes after the last node with a handler stops, nothing is parked. That is intended, and it is the same window the banner uses.
+- **2040 is one Warning per job.** A burst of thousands of jobs under a misspelt name logs thousands of warnings, once each.
+- **Public names that NFR-20 will freeze:** `NodeHeartbeat`, `NodeRecord.IsAliveAt`, `JobTransitionReason.Unroutable` and `HandlerRegistered`, `BellhopOptions.NodeLostAfter` and `UnroutableAfter`, and the three store members.

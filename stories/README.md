@@ -43,7 +43,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 9 | [ST-009 Order claims by queue and priority, and pause queues or all processing](completed/m1-core-preview/009-queues-and-pauses.md) | m1-core-preview | M1 | ST-008 | 8 | done (2026-11-10) |
 | 10 | [ST-010 Hook into execution: middleware, parameters and job events](completed/m1-core-preview/010-execution-pipeline.md) | m1-core-preview | M1 | ST-008 | 8 | done (2026-11-10) |
 | 11 | [ST-011 Retry failing jobs and dead-letter them](m1-core-preview/011-retries-and-dead-letters.md) | m1-core-preview | M1 | ST-008, ST-010 | 9 | not started |
-| 12 | [ST-012 Track worker nodes and mark jobs no worker can handle as unroutable](m1-core-preview/012-worker-nodes-and-unroutable.md) | m1-core-preview | M1 | ST-008 | 8 | not started |
+| 12 | [ST-012 Track worker nodes and mark jobs no worker can handle as unroutable](m1-core-preview/012-worker-nodes-and-unroutable.md) | m1-core-preview | M1 | ST-008 | 8 | in progress |
 | 13 | [ST-013 Renew leases and recover jobs from lost nodes](m1-core-preview/013-leases-and-recovery.md) | m1-core-preview | M1 | ST-011, ST-012, ST-009 | 10 | not started |
 | 14 | [ST-014 Time out handlers that run too long](m1-core-preview/014-timeouts.md) | m1-core-preview | M1 | ST-013 | 11 | not started |
 | 15 | [ST-015 Report node health](m1-core-preview/015-health-check.md) | m1-core-preview | M1 | ST-011, ST-012 | 10 | not started |
