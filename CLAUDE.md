@@ -115,6 +115,21 @@ because everything downstream inherits it.
 - Gate: `bash eng/gate.sh` runs exactly what CI runs (audit, build, pack, every test with the package checks). Run it before every commit.
 - Packages: every project under `src/` is a first-party package and must pass the package checks in `tests/Bellhop.Packaging.Tests`. Package versions live in `Directory.Packages.props`.
 
+## Conventions
+- Time comes from the injected `TimeProvider`; `src/BannedSymbols.txt` lists the
+  banned BCL calls and the replacement for each.
+- Logging goes through the `BellhopLog` catalogue (`[LoggerMessage]`, stable event
+  ids: node events 1000s, job events 2000s). A new event takes a free id in its
+  range; `LogCatalogueTests` fails on a clash.
+- The cancellation parameter is named `ct`.
+- Tests use xUnit v3 with AwesomeAssertions only: no mocking or data-generation
+  libraries. Test doubles are hand-written (`Recording*`, `Fake*`, `ManualClock`);
+  the host helper `JobNode` lives in `tests/Bellhop.Tests/JobTesting.cs`. Time is
+  driven with `FakeTimeProvider`; every call takes
+  `TestContext.Current.CancellationToken`.
+- Every test carries `[Trait("Req", "<id>")]` for the spec items it proves; an
+  untagged test counts as uncovered.
+
 ## Stories
 - `stories/` holds stories and bugs; epics get a named sub folder.
 - Filename `NNN-short-slug.md` with Title, Context, Acceptance criteria, Notes.
@@ -139,10 +154,10 @@ because everything downstream inherits it.
 
 ## Workflow
 
-1) write code
-2) write tests
-3) test
-4) do code review
-5) do security review
+1) write code: `csharp-code-writer` agent
+2) write tests: `csharp-test-writer` agent
+3) test: `bash eng/gate.sh`
+4) do code review: `dotnet-code-reviewer` agent
+5) do security review: `/security-review`
 6) fix findings
 7) commit changes and start next story
