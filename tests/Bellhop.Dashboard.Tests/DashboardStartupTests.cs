@@ -234,21 +234,64 @@ public sealed class DashboardStartupTests
 
     [Fact]
     [Trait("Req", "REQ-301")]
-    public async Task FallbackPolicy_CountsAsARequirement()
+    public async Task FallbackPolicy_CountsAsARequirement_ThatGrantsViewOnly()
     {
         await using var app = TestApp.Create(
             "Production",
-            a => a.MapBellhopDashboard(TestApp.Path),
+            a => a.MapBellhopDashboard(TestApp.Path).WithOperateProbe(),
             services: (s, _) => s.AddAuthorizationBuilder().SetFallbackPolicy(new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
-                .RequireClaim(TestAuth.ClaimType, TestAuth.Staff).Build()));
+                .RequireClaim(TestAuth.ClaimType, TestAuth.Staff).Build()),
+            recordingStore: false);
 
         await app.StartAsync();
 
         app.State.Should().Be(NodeState.Running);
+        var staff = new Principal("olga", TestAuth.Staff);
         (await app.GetAsync("/jobs/api/access")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await app.GetAsync("/jobs/api/access", new Principal("vic"))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await Json.ReadAsync(await app.GetAsync("/jobs/api/access", new Principal("olga", TestAuth.Staff))))
-            .GetProperty("permission").GetString().Should().Be("operate");
+        (await Json.ReadAsync(await app.GetAsync("/jobs/api/access", staff))).GetProperty("permission").GetString().Should().Be("view");
+        (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, staff)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.WrittenAsync()).Should().Be(0);
+
+        var warning = app.Logged("DashboardProtectedOnlyByFallbackPolicy").Should().ContainSingle().Subject;
+        warning.Level.Should().Be(LogLevel.Warning);
+        warning.EventId.Id.Should().Be(3004);
+        warning.Message.Should().Contain("/jobs").And.Contain("fallback authorization policy").And.Contain("never operate");
+        app.Order.IndexOf("log DashboardProtectedOnlyByFallbackPolicy").Should().BeLessThan(app.Order.IndexOf("log NodeRunning"));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-301")]
+    [Trait("Req", "INV-301")]
+    public async Task FallbackPolicyRequiringAnyUser_DoesNotLetEverySignedInUserOperate()
+    {
+        await using var app = TestApp.Create(
+            "Production",
+            a => a.MapBellhopDashboard(TestApp.Path).WithOperateProbe(),
+            services: (s, _) => s.AddAuthorizationBuilder().SetFallbackPolicy(new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+                .RequireAuthenticatedUser().Build()),
+            recordingStore: false);
+        await app.StartAsync();
+
+        (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, new Principal("customer"))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.WrittenAsync()).Should().Be(0);
+        app.Logged("DashboardProtectedOnlyByFallbackPolicy").Should().ContainSingle();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-301")]
+    public async Task FallbackPolicy_WithTheDashboardsOwnRequirement_IsNotUsedAndLogsNoWarning()
+    {
+        await using var app = TestApp.Create(
+            "Production",
+            a => a.MapBellhopDashboard(TestApp.Path).RequireAuthorization(TestAuth.StaffPolicy).WithOperateProbe(),
+            services: (s, _) => s.AddAuthorizationBuilder().SetFallbackPolicy(new Microsoft.AspNetCore.Authorization.AuthorizationPolicyBuilder()
+                .RequireAuthenticatedUser().Build()),
+            recordingStore: false);
+        await app.StartAsync();
+
+        (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, new Principal("olga", TestAuth.Staff))).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        app.Logged("DashboardProtectedOnlyByFallbackPolicy").Should().BeEmpty();
     }
 
     [Fact]

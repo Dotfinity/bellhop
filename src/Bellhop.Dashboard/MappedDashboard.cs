@@ -126,6 +126,11 @@ internal sealed class MappedDashboard : IMappedDashboard
             DashboardLog.OpenInDevelopment(_logger, display);
         }
 
+        if (rules.Any(r => r.UsesFallbackPolicy))
+        {
+            DashboardLog.ProtectedOnlyByFallbackPolicy(_logger, display);
+        }
+
         if (rules.Any(r => r.AnonymousGrant == DashboardPermission.View))
         {
             var operators = !rules.Any(r => r.HasRequirement)
@@ -210,7 +215,11 @@ internal sealed class MappedDashboard : IMappedDashboard
             }
             else if (result.Succeeded)
             {
-                var granted = await PermissionByPoliciesAsync(context, settings.Policies).ConfigureAwait(false);
+                // The host's fallback policy protects every endpoint, often only by requiring a signed-in user, so it
+                // is no choice of who may operate the dashboard.
+                var granted = rules.UsesFallbackPolicy
+                    ? DashboardPermission.View
+                    : await PermissionByPoliciesAsync(context, settings.Policies).ConfigureAwait(false);
                 permission = granted > permission ? granted : permission;
             }
             else

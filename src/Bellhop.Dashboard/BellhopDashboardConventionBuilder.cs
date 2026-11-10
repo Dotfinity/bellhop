@@ -10,7 +10,8 @@ namespace Bellhop.Dashboard;
 /// Outside Development the host does not start unless the dashboard has an authorization requirement or
 /// AllowAnonymous() was called. A signed-in request that passes the requirement has operate permission, unless
 /// <see cref="RequirePermissionPolicies"/> grants view and operate by separate policies; a request that is not signed
-/// in gets no more than anonymous requests do, even where the requirement lets it through. AllowAnonymous() lets
+/// in gets no more than anonymous requests do, even where the requirement lets it through. The host's fallback
+/// authorization policy protects a dashboard with no requirement of its own, but grants view only. AllowAnonymous() lets
 /// anonymous requests view the dashboard, never operate; in Development a dashboard with no requirement is open to
 /// anonymous requests with operate permission. Configure the dashboard before the host starts.
 /// </remarks>

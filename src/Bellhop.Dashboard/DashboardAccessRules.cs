@@ -27,7 +27,7 @@ internal sealed record DashboardSettings(bool IsDevelopment, bool HasFallbackPol
 /// A request must pass an authorization requirement for more than the anonymous grant: the endpoint's own, or the
 /// host's fallback policy where the endpoint has none and does not allow anonymous requests.
 /// </param>
-/// <param name="UsesFallbackPolicy">The requirement is the host's fallback policy.</param>
+/// <param name="UsesFallbackPolicy">The requirement is the host's fallback policy, which grants view, never operate.</param>
 /// <param name="AnonymousGrant">What every request has, signed in or not.</param>
 /// <param name="Refused">The endpoint is open to anonymous requests outside Development without AllowAnonymous().</param>
 internal sealed record DashboardAccessRules(bool HasRequirement, bool UsesFallbackPolicy, DashboardPermission AnonymousGrant, bool Refused)
@@ -65,7 +65,7 @@ internal sealed record DashboardAccessRules(bool HasRequirement, bool UsesFallba
         }
         else
         {
-            parts.Add(UsesFallbackPolicy ? "authorization required by the fallback policy" : "authorization required");
+            parts.Add(UsesFallbackPolicy ? "authorization required by the fallback policy: requests that pass it can view" : "authorization required");
             if (settings.Policies is { } policies)
             {
                 parts.Add($"view policy {policies.View}, operate policy {policies.Operate}");

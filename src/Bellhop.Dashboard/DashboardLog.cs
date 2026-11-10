@@ -24,4 +24,11 @@ internal static partial class DashboardLog
     [LoggerMessage(EventId = 3003, EventName = "DashboardRequestRefused", Level = LogLevel.Debug,
         Message = "The Bellhop dashboard refused {Method} {RequestPath} with {StatusCode}: {Reason}")]
     public static partial void RequestRefused(ILogger logger, string method, string requestPath, int statusCode, string reason);
+
+    [LoggerMessage(EventId = 3004, EventName = "DashboardProtectedOnlyByFallbackPolicy", Level = LogLevel.Warning,
+        Message = "The Bellhop dashboard at {Path} has no authorization requirement of its own and is protected only by the " +
+            "host's fallback authorization policy, so every request that passes that policy can view every page and JSON API " +
+            "read, though never operate. Add RequireAuthorization or RequirePermissionPolicies to the dashboard to choose who " +
+            "can view and operate it.")]
+    public static partial void ProtectedOnlyByFallbackPolicy(ILogger logger, string path);
 }
