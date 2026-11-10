@@ -45,6 +45,10 @@ public sealed class BellhopBuilder
     /// Uses the store the factory creates. The factory runs when the host starts, never while services are
     /// registered. Bellhop uses one store: configuring a second one throws.
     /// </summary>
+    /// <remarks>
+    /// The host owns the store and disposes it with itself. It disposes it once for each of IJobStore and IJobIndex
+    /// that was resolved, so a disposable store must, as IDisposable requires, ignore every call after the first.
+    /// </remarks>
     /// <param name="factory">Creates the store from the application's services.</param>
     /// <returns>This builder.</returns>
     /// <exception cref="InvalidOperationException">A store is already configured.</exception>
@@ -65,7 +69,7 @@ public sealed class BellhopBuilder
     public BellhopBuilder UseStore(IJobStore store)
     {
         ArgumentNullException.ThrowIfNull(store);
-        _registration.UseStore(_ => store, $"the store instance {store.GetType().FullName}");
+        _registration.UseStore(Services, store, $"the store instance {store.GetType().FullName}");
         return this;
     }
 

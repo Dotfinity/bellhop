@@ -50,8 +50,7 @@ public static class BellhopServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
 #pragma warning restore RS0030
         services.TryAddSingleton(_ => CreateDefaultSerializer());
-        services.TryAddSingleton(registration.CreateStore);
-        services.TryAddSingleton<IJobIndex>(provider => provider.GetRequiredService<IJobStore>());
+        registration.AddStoreServices(services);
         services.TryAddSingleton(_ => BuildTooling.FromEntryAssembly());
 
         services.AddOptions<BellhopOptions>().ValidateOnStart();

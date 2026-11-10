@@ -90,6 +90,43 @@ public sealed class StoreSelectionTests
 
     [Fact]
     [Trait("Req", "REQ-15")]
+    public async Task StoreInstance_IsNotDisposedByTheHostsThatShareIt()
+    {
+        var store = new DisposableJobStore();
+        var first = HostingTesting.Build(bellhop => bellhop.UseStore(store).AddWorker());
+        using var second = HostingTesting.Build(bellhop => bellhop.UseStore(store).AddClient());
+        await first.StartAsync(TestContext.Current.CancellationToken);
+        await second.StartAsync(TestContext.Current.CancellationToken);
+        first.Services.GetRequiredService<IJobIndex>().Should().BeSameAs(store);
+        second.Services.GetRequiredService<IJobIndex>().Should().BeSameAs(store);
+
+        await first.StopAsync(TestContext.Current.CancellationToken);
+        first.Dispose();
+
+        store.Disposals.Should().Be(0, "the application owns a store it gave to UseStore");
+        second.Services.GetRequiredService<IJobStore>().Should().BeSameAs(store);
+        await second.StopAsync(TestContext.Current.CancellationToken);
+        second.Dispose();
+        store.Disposals.Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task StoreFromAFactory_IsDisposedOnce_WithTheHost()
+    {
+        DisposableJobStore? created = null;
+        var host = HostingTesting.Build(bellhop => bellhop.UseStore(_ => created = new DisposableJobStore()).AddWorker());
+        await host.StartAsync(TestContext.Current.CancellationToken);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+        created!.Disposals.Should().Be(0, "stopping is not disposing");
+
+        host.Dispose();
+
+        created.Disposals.Should().Be(1);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
     public void SecondStore_FailsRegistration_NamingBoth()
     {
         var services = new ServiceCollection();
@@ -136,4 +173,23 @@ public sealed class StoreSelectionTests
         FluentActions.Invoking(() => new ServiceCollection().AddBellhop(bellhop => bellhop.UseStore((Func<IServiceProvider, IJobStore>)null!)))
             .Should().Throw<ArgumentNullException>();
     }
+}
+
+/// <summary>A store that counts how often it is disposed.</summary>
+internal sealed class DisposableJobStore : IJobStore, IDisposable
+{
+    public int Disposals { get; private set; }
+
+    public void Dispose() => Disposals++;
+
+    public Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct) => Task.FromResult(DateTimeOffset.UnixEpoch);
+
+    public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
+
+    public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
+
+    public Task<long> CountAsync(string index, string value, CancellationToken ct) => Task.FromResult(0L);
+
+    public Task<IReadOnlyList<JobId>> QueryAsync(string index, string value, JobIndexPage page, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<JobId>>([]);
 }
