@@ -88,15 +88,8 @@ internal sealed class BellhopHostedService(
     /// <exception cref="InvalidOperationException">The schema is newer, or too old with AutoMigrate off.</exception>
     internal static bool IsMigrationDue(StoreSchema schema, bool autoMigrate)
     {
+        ThrowIfNewer(schema);
         var (stored, expected) = (schema.StoredVersion, schema.ExpectedVersion);
-        if (stored > expected)
-        {
-            throw new InvalidOperationException(
-                $"The store's schema is version {stored}, newer than version {expected}, which this version of Bellhop " +
-                "expects: the library is older than the schema. A newer node has migrated the store; run this " +
-                "application with that node's Bellhop version or later.");
-        }
-
         if (stored == expected)
         {
             return false;
@@ -119,6 +112,17 @@ internal sealed class BellhopHostedService(
             (expected > 1 ? $" or {expected - 1}" : string.Empty) +
             $", and {BellhopOptions.SectionName}:{nameof(BellhopOptions.AutoMigrate)} is false. Apply {script}, then " +
             $"restart; or set {BellhopOptions.SectionName}:{nameof(BellhopOptions.AutoMigrate)} to true to migrate at startup.");
+    }
+
+    private static void ThrowIfNewer(StoreSchema schema)
+    {
+        if (schema.StoredVersion > schema.ExpectedVersion)
+        {
+            throw new InvalidOperationException(
+                $"The store's schema is version {schema.StoredVersion}, newer than version {schema.ExpectedVersion}, " +
+                "which this version of Bellhop expects: the library is older than the schema. A newer node has migrated " +
+                "the store; run this application with that node's Bellhop version or later.");
+        }
     }
 
     private async Task StartNodeAsync(CancellationToken ct)
@@ -217,8 +221,10 @@ internal sealed class BellhopHostedService(
         var migrations = DescribeMigrations(applied);
         BellhopLog.SchemaMigrated(logger, before.StoredVersion, reached, migrations);
 
+        // A newer node may have migrated past this node's version meanwhile: a newer schema, not a short migration.
         var after = await ReadSchemaAsync(store, ct).ConfigureAwait(false);
-        if (after.StoredVersion != after.ExpectedVersion)
+        ThrowIfNewer(after);
+        if (after.StoredVersion < after.ExpectedVersion)
         {
             throw new InvalidOperationException(
                 $"Bellhop migrated the store's schema, but the store reports version {after.StoredVersion} afterwards, " +

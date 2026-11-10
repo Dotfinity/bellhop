@@ -287,6 +287,25 @@ public sealed class SchemaStartupTests
         await node.StopAsync();
     }
 
+    [Fact]
+    [Trait("Req", "REQ-43")]
+    [Trait("Req", "REQ-22")]
+    public async Task NewerNodeMigratesPastTheExpectedVersion_WhileThisNodeStarts_FailsTheStart_AsANewerSchema()
+    {
+        using var node = TestNode.Create(
+            bellhop => bellhop.AddWorker(),
+            store: events => new RecordingJobStore(events, 1, 2) { MigratedMeanwhileTo = 3 },
+            services: (services, events) => services.AddStep(NodeStartupStage.Reconcile, events));
+
+        var failure = await node.StartFailsAsync();
+
+        failure.Message.Should().StartWith(
+            "The store's schema is version 3, newer than version 2, which this version of Bellhop expects: the library is older than the schema.");
+        node.Order.Should().NotContain("step Reconcile");
+        node.Node.State.Should().Be(NodeState.StartupFailed);
+        node.WorkerIsRunning.Should().BeFalse();
+    }
+
     [Theory]
     [Trait("Req", "REQ-43")]
     [InlineData(true)]
