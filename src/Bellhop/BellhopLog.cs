@@ -89,6 +89,16 @@ internal static partial class BellhopLog
     public static partial void JobsPromoted(ILogger logger, int count);
 
     [LoggerMessage(EventId = 2011, EventName = "PromotionFailed", Level = LogLevel.Warning,
-        Message = "Bellhop could not move due jobs to enqueued; it tries again in {Interval}. Due jobs wait until a promotion succeeds.")]
-    public static partial void PromotionFailed(ILogger logger, TimeSpan interval, Exception exception);
+        Message = "Bellhop could not move due jobs to enqueued (failed passes in a row: {FailedPasses}); it tries again " +
+            "every {Interval}. Due jobs wait until a promotion succeeds. While the failures last, they are logged at Debug as " +
+            "PromotionStillFailing, and here again once a minute.")]
+    public static partial void PromotionFailed(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2012, EventName = "PromotionStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not move due jobs to enqueued (failed passes in a row: {FailedPasses}); it tries again in {Interval}.")]
+    public static partial void PromotionStillFailing(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2013, EventName = "PromotionRecovered", Level = LogLevel.Information,
+        Message = "Bellhop moves due jobs to enqueued again, after {FailedPasses} failed passes in a row.")]
+    public static partial void PromotionRecovered(ILogger logger, int failedPasses);
 }

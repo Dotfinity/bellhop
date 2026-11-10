@@ -218,20 +218,59 @@ public sealed class PromotionTests
 
         await node.RunPromotionAsync();
 
-        var logged = node.Logged("PromotionFailed");
-        logged.Should().HaveCountGreaterThanOrEqualTo(2);
-        logged.Should().AllSatisfy(entry =>
-        {
-            entry.EventId.Id.Should().Be(2011);
-            entry.Level.Should().Be(LogLevel.Warning);
-            entry.Exception.Should().BeSameAs(failure);
-            entry.Message.Should().Contain("00:00:01");
-        });
+        var warnings = node.Logged("PromotionFailed");
+        warnings.Should().HaveCountLessThanOrEqualTo(
+            (int)((node.Clock.GetUtcNow() - T) / PromotionDuty.RepeatedWarningInterval) + 1, "repeats within a minute are not warnings");
+        var first = warnings[0];
+        first.EventId.Id.Should().Be(2011);
+        first.Level.Should().Be(LogLevel.Warning);
+        first.Exception.Should().BeSameAs(failure);
+        first.Message.Should().Contain("failed passes in a row: 1").And.Contain("00:00:01");
+        node.Logged("PromotionStillFailing").Should().NotBeEmpty("the next interval tried again")
+            .And.AllSatisfy(entry =>
+            {
+                entry.EventId.Id.Should().Be(2012);
+                entry.Level.Should().Be(LogLevel.Debug);
+                entry.Exception.Should().BeSameAs(failure);
+            });
         (await node.Client.GetAsync(id, Ct))!.State.Should().Be(JobState.Scheduled);
 
         store.PromoteFailure = null;
         await node.RunPromotionAsync();
         (await node.Client.GetAsync(id, Ct))!.State.Should().Be(JobState.Enqueued, "the duty keeps running after a failure");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-122")]
+    public async Task StoreThatKeepsFailing_IsWarnedAboutOnceAMinute_AndItsRecoveryIsLogged()
+    {
+        var failure = new IOException("connection reset");
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(T))) { PromoteFailure = failure };
+        await using var node = await JobNode.StartAsync(store, worker: true, clock: T);
+
+        while (node.Clock.GetUtcNow() < T.AddMinutes(5))
+        {
+            await node.RunPromotionAsync();
+        }
+
+        var elapsed = node.Clock.GetUtcNow() - T;
+        var warnings = node.Logged("PromotionFailed");
+        warnings.Should().HaveCountGreaterThanOrEqualTo(2, "a failure that lasts is warned about again")
+            .And.HaveCountLessThanOrEqualTo((int)(elapsed / PromotionDuty.RepeatedWarningInterval) + 1, "at most once a minute");
+        warnings.Should().AllSatisfy(entry => entry.Level.Should().Be(LogLevel.Warning));
+        warnings[1].Message.Should().NotContain("in a row: 1)", "the repeat counts every failed pass so far");
+        node.Logged("PromotionStillFailing").Count.Should().BeGreaterThan(warnings.Count * 10, "one pass a second fails meanwhile");
+
+        store.PromoteFailure = null;
+        await node.RunPromotionAsync();
+        var recovered = node.Logged("PromotionRecovered").Should().ContainSingle().Which;
+        recovered.EventId.Id.Should().Be(2013);
+        recovered.Level.Should().Be(LogLevel.Information);
+
+        store.PromoteFailure = failure;
+        await node.RunPromotionAsync();
+        node.Logged("PromotionFailed").Should().HaveCount(warnings.Count + 1, "a new failure after the recovery warns at once")
+            .And.Subject.Last().Message.Should().Contain("in a row: 1)");
     }
 
     [Fact]
