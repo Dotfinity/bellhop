@@ -1,6 +1,4 @@
 using System.Reflection;
-using System.Reflection.Metadata;
-using System.Reflection.PortableExecutable;
 using System.Text.Json.Nodes;
 
 namespace Bellhop.Tests;
@@ -119,7 +117,7 @@ public sealed class PayloadTypeSafetyTests
             "System.Reflection.Metadata.TypeName.TryParse",
         ];
 
-        var referenced = ReferencedMembers(typeof(IJob).Assembly.Location);
+        var referenced = CoreAssembly.ReferencedMembers();
 
         referenced.Should().NotBeEmpty();
         referenced.Should().NotIntersectWith(banned);
@@ -209,35 +207,4 @@ public sealed class PayloadTypeSafetyTests
 
     private static Type HandlerFor(Type jobType) =>
         jobType == typeof(SumJob) ? typeof(SumJobHandler) : Handlers.Noop(jobType);
-
-    private static HashSet<string> ReferencedMembers(string assemblyPath)
-    {
-        using var stream = File.OpenRead(assemblyPath);
-        using var pe = new PEReader(stream);
-        var reader = pe.GetMetadataReader();
-        var members = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var handle in reader.MemberReferences)
-        {
-            var member = reader.GetMemberReference(handle);
-            var parent = member.Parent.Kind switch
-            {
-                HandleKind.TypeReference => TypeName(reader, (TypeReferenceHandle)member.Parent),
-                HandleKind.TypeSpecification => "(generic)",
-                _ => "(other)",
-            };
-            members.Add($"{parent}.{reader.GetString(member.Name)}");
-        }
-
-        return members;
-    }
-
-    private static string TypeName(MetadataReader reader, TypeReferenceHandle handle)
-    {
-        var type = reader.GetTypeReference(handle);
-        var name = reader.GetString(type.Name);
-        return type.ResolutionScope.Kind == HandleKind.TypeReference
-            ? $"{TypeName(reader, (TypeReferenceHandle)type.ResolutionScope)}.{name}"
-            : $"{reader.GetString(type.Namespace)}.{name}";
-    }
 }
