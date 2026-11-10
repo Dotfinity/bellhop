@@ -285,4 +285,112 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### Decisions and trade-offs
+
+- **The sequence lives in `BellhopHostedService.StartAsync`, as ST-005 planned.** The order is: build-tool check (ST-005), the host's ValidateOnStart option validation (it runs before any hosted service starts), the job-registration checks from ST-005, the steps of stage NeedsNoStore, the store connection (the store is created here), `GetSchemaAsync` and the schema decision, the steps of stage ReadsStoredData, the migration when one is due, then on a worker node the steps of stage Reconcile, the three warnings, Running, the worker, and the summary. The schema decision is made before the ReadsStoredData checks, but nothing is written until they have passed, so a check that fails after the schema check still leaves the store untouched (REQ-12's notes).
+- **Startup steps are an internal extension point**: `INodeStartupStep { Stage; RunAsync(store, ct) }`, registered in DI, with stages `NeedsNoStore`, `ReadsStoredData` and `Reconcile`. A step fails the start by throwing. The tests put a recording step in each stage, as AC-3 asks. ST-022 (REQ-210, reconciliation), ST-023 (REQ-236) and ST-031/ST-067 (dashboard checks) register theirs. The interface is internal, so a step in another package (the dashboard, ST-031) needs InternalsVisibleTo or a public version of it. That choice belongs to ST-031. The Redis connection checks (ST-059) belong inside the store's own connect, not here (hosting A-25).
+- **The store contract gains two members (TECH-31), which answers part of ST-016's open question 4.**
+  - `Task<StoreSchema> GetSchemaAsync(ct)` reads the stored version, the version this store release expects and, optionally, where its migration script is. A store with no Bellhop schema reports 0 (hosting A-16).
+  - `Task<IReadOnlyList<SchemaMigration>> MigrateAsync(ct)` applies the embedded migrations from the stored version up to the expected one and returns what it applied (`SchemaMigration(Version, Description)`), for REQ-22's log.
+  - The store, not the core, knows the expected version, because each store package has its own migrations. All packages share one version number, so the store's expected version is the library's.
+  - `StoreSchema` rejects a negative stored version and an expected version below 1, so a store's bad report fails at the boundary. A store returning null from either member fails the start with a message naming the store.
+  - The migration lock (REQ-42, TECH-126) is not in the contract yet. ST-016 adds it, or makes MigrateAsync take it inside.
+  - IJobStore now has 7 methods (TECH-31's target is under 25).
+  - The in-memory store reports version 1 of 1 and applies nothing.
+- **Open question 1 (REQ-23, hosting A-16): a store with no Bellhop schema is never accepted.** With AutoMigrate off, version 0 fails the start under REQ-23, even when the expected version is 1. The "one version older" tolerance exists so that library N+1 runs on schema N during a rolling deploy. Schema N is a real schema. An empty database has no tables, and a node running on it would only fail later, on its first job. With AutoMigrate on, version 0 is migrated like any older version. **Finding for the specs:** the model's `Accepted` (expected or expected − 1) accepts 0 when the expected version is 1, and this delivery does not. REQ-23's sentence or A-16 should say so, through refiner-requirements.
+- **Open question 2 (REQ-23, TECH-47): the store supplies "the path of the migration script".** It is `StoreSchema.MigrationScript`, a text such as `BellhopSchema.GetScript("postgres", fromVersion: 1)` that ST-029 fills in for PostgreSQL. The message reads "Apply the migration script from (that text), then restart; or set Bellhop:AutoMigrate to true…". A store without a script gets "Apply the store's migration script". The core ships no file, the script depends on the store and the stored version, and a documentation link would go stale. The message also says which versions would be accepted.
+- **Open question 3 (REQ-9): which values fail validation.**
+  - The REQ-9 message format is ST-005's: "`<key>` is `<value>`; `<rule>`. `<fix>`.", with the configuration key, so it names the option whether it was set in code or in configuration.
+  - The rules: PollInterval must be greater than zero and at most 1 day. The cap is new: a bare number is read as days, so `PollInterval = 30` meant 30 days, and a timer cannot wait past about 49 days. The message says to write `00:00:30`.
+  - AutoMigrate is a bool: any bound value is valid, and an unreadable one fails the start with the binder's message, which names the key.
+  - The worker options keep ST-005's rules. Each later option's story adds its own rule in the same format.
+  - An invalid option fails the host's start before any hosted service runs, so the node never starts. The host logs it (Error, `HostedServiceStartupFaulted`, "Hosting failed to start", with the exception), so Bellhop does not log it again.
+- **Open question 4 (REQ-22): a migration that fails fails the host's start.**
+  - The node wraps the store's exception in InvalidOperationException. The message names the two versions, says that the migrations applied before the failure stay applied and the next start applies the rest, and points to the inner exception for the cause (such as permissions). It is logged as 1002 NodeStartFailed.
+  - A cancellation the host asked for is passed through unwrapped and not logged, as in ST-005.
+  - After migrating, the node reads the schema again. If the store does not report the expected version, the start fails ("does not run on a schema it did not finish migrating"), which REQ-18's notes require.
+  - Retrying a failed migration is not done here. ST-016's open question 3 may add it.
+- **Open question 5 (REQ-12, REQ-18): the host's start waits until the node is running.** StartAsync awaits the whole sequence. So REQ-9, REQ-23 and REQ-43 fail the host's start, as their sentences say, and every failure reaches the application at startup. The cost shows in ST-016: if the store is unreachable, the host's other services wait too. ST-016's open question 1 decides whether REQ-25's retry moves the sequence into the background. Until then an unreachable store fails the start (logged as 1002, tested).
+- **Open question 6 (REQ-19): the summary is one log entry.** It is event 1004 NodeRunning at Information, logged once after the worker has started. It has seven lines: the header, then Store (type name, stored and expected schema version), Registered (client, worker, alerts, dashboard as yes or no), Worker (queues; concurrency, or "node default"), Jobs (count), Recurring and Dashboard.
+  - It is a structured template, so every part is also a named property.
+  - "One screen" is bounded by listing at most 10 recurring jobs, then "and N more". The summary is always seven lines.
+  - Until their stories exist, alerts and dashboard show "no" and the Dashboard line says "not mapped" (ST-031 adds the path and auth mode, ST-049 the alerts).
+  - Each recurring job shows its name and schedule. Its next run comes from the stored definition, which ST-022 creates, so ST-022 adds it.
+  - A client-only node's recurring line adds "not kept by this node, which has no worker".
+  - The summary is built before the node is marked running. A part that cannot be described (a custom schedule whose ToString throws) therefore fails the start before the worker starts (tested).
+- **Open question 7 (NFR-41): the summary names the store by its type alone.**
+  - It never uses the store's ToString or connection details. Host and database names are not shown, because the core cannot tell them apart from secrets in a store's text. A store package that wants to show them (the Redis server family, ST-059) adds a field that holds no secret.
+  - For the scan, "other secrets" are passwords inside connection strings and the connection strings themselves for now. API keys and basic-auth passwords join the canaries in ST-066 and ST-067.
+  - The scan is case-insensitive, so it also finds a password inside a connection string that was reformatted.
+- **The three warnings** are logged once each, as part of the start, after the reconciliation and just before the node is marked running (hosting A-14). They are not logged by a start that fails, because they describe a node that is about to run.
+  - 1005 InMemoryStoreInUse (Warning) is logged when no store was given (neither UseStore nor UseInMemoryStore), the store in use is an InMemoryJobStore, and the environment is not Development. A missing IHostEnvironment counts as not Development. An application that registers its own InMemoryJobStore as IJobStore in DI, bypassing UseStore, also gets the warning.
+  - 1006 RecurringJobsWithoutWorker (Warning) names up to 10 of the recurring jobs.
+  - 1007 NothingRegistered (Warning) is logged when there is neither a client nor a worker. ST-031 and ST-049 add "dashboard mapped" and "alerts registered" to its condition.
+- **Migration log:** 1008 SchemaMigrated (Information), "from version X to version Y: applied 2 (…), 3 (…)". It is logged whenever MigrateAsync ran, including when it applied nothing because another node had already migrated (ST-016).
+- **Node state.** The node now has an internal state (NotStarted, Starting, Running, StartupFailed, Stopped). ST-015's health check and ST-017's shutdown can read it.
+  - A second StartAsync throws InvalidOperationException instead of starting twice, so the warnings and the summary cannot be logged twice.
+  - StopAsync logs NodeStopping only for a running node. It stops the worker whenever one was started.
+- **AutoMigrate** is `BellhopOptions.AutoMigrate` (`Bellhop:AutoMigrate`), true by default whatever the environment (REQ-21). The REQ-17 property test (ST-005) gained a bool value generator so that it covers the new option.
+- **The NFR-41 scan is suite-wide (Bellhop.Tests).** `HostingTesting.Builder`, which every test host uses, adds canary connection strings to configuration (`ConnectionStrings:Bellhop`, `ConnectionStrings:Default`) and a logger provider that scans every message and exception. Startup tests also scan every start failure they read. Findings go into one static queue, test code only. An xUnit assembly fixture throws on Dispose when it is not empty. I checked by hand that this fails the run: a temporary test that scanned a canary made `dotnet test` exit with code 2, every test reported "[Test Assembly Cleanup Failure]" and the finding was printed. A store whose ToString is a canary connection string is the trap for the summary and the failure messages. Dashboard responses join the scan from ST-031 on. Hosts in other test projects (the build-tool sample) are not scanned.
+
+### What was verified
+
+- `bash eng/gate.sh` passes with 604 tests: 503 in Bellhop.Tests (414 before), plus the package checks and the build-tool conformance tests. The sample app's recording store gained the two schema members, and the conformance tests still see a real start.
+- `stories.py coverage tests` reports nothing for ST-006. Every owned item (REQ-9, 12, 16, 18, 19, 21, 22, 23, 43, 53, 54, SCN-1 to SCN-3, NFR-41) has tagged tests. The only warnings are ST-001's existing inspection items.
+- **REQ-12 order:** one test checks the exact sequence of option validation, the NeedsNoStore step, store creation, the schema read, the ReadsStoredData step, the migration, the re-read, SchemaMigrated, the Reconcile step, WorkerStarted and NodeRunning, all recorded in one list. Other tests show:
+  - an invalid option or a failing NeedsNoStore step (or a job-registration problem) means the store is never created;
+  - a newer schema, a schema too old with AutoMigrate off, or a failing ReadsStoredData step means no migration, no reconciliation, and a stored version that is unchanged;
+  - a client node runs no reconciliation;
+  - a failing reconciliation fails the start with no worker.
+- **REQ-12 / REQ-18 property:** 300 seeded configurations vary the options (valid or not), a failing check (none, NeedsNoStore or ReadsStoredData), the expected schema (1 to 4), the stored schema (0 to expected + 1), AutoMigrate, and worker or client. Each one checks:
+  - the node starts exactly when the options are valid, no check fails and the schema is accepted;
+  - a failed start made no write (migration or reconcile), left the stored version as it was and logged no summary;
+  - a running node migrated exactly when AutoMigrate was on and the schema older, runs on the expected version whenever AutoMigrate is on, reconciled exactly when it is a worker node, and logged the summary after the reconciliation.
+- **REQ-21/22/23/43:**
+  - AutoMigrate's default is true, and with it unset a node migrates in Development, Staging and Production.
+  - AutoMigrate false in code or in configuration applies nothing: one version older runs and two older fails.
+  - Migrations from 0, 1 and 2 up to 3 are applied in order, the store then reports 3, and the log names each one. The expected version applies nothing and logs nothing.
+  - A migration that fails part-way fails the start with the versions and the cause, and keeps what was applied. A migration that stops short fails the start. A host cancellation is not wrapped.
+  - REQ-23: schemas (1 of 3), (0 of 2) and (0 of 1) fail with the script's path, and the exact message is pinned. The accepted combinations are a table of cases.
+  - REQ-43: a newer schema fails, with AutoMigrate on and with it off, naming both versions and "the library is older than the schema", and nothing is migrated.
+- **REQ-16/53/54:** each warning is logged exactly once, before NodeRunning, and not again after the host stops. Covered environments: Production, Staging and a custom name; Development and a configured store (UseInMemoryStore, UseStore) give no warning; recurring jobs declared through AddRecurring or the attribute; a worker or no recurring job, and AddClient or AddWorker, give no warning.
+- **REQ-19:** the exact summary of a worker node; a client-only node; the defaults; 40 recurring jobs (still seven lines, 10 listed and "and 30 more"); no summary after an options, schema or check failure.
+- **"One screen", by inspection.** A typical worker node (3 jobs, 3 recurring, 3 queues) logged this:
+
+  ```text
+  Bellhop node running.
+    Store: InMemoryJobStore, schema version 1 (expected 1)
+    Registered: client yes, worker yes, alerts no, dashboard no
+    Worker: queues critical, default, bulk; concurrency 16
+    Jobs: 3 registered
+    Recurring: 3 declared: digest (@every 01:00:00), hourly (0 * * * *), nightly (0 3 * * *)
+    Dashboard: not mapped
+  ```
+
+  Seven lines, the longest under 100 characters. With the cap of 10 recurring jobs, the Recurring line stays under about 400 characters for typical names.
+- **SCN-1/2/3** each have a scenario test. SCN-1 checks that the only warning logged is InMemoryStoreInUse. SCN-2 checks the exact REQ-9 message, that no store was created and that no worker ran. SCN-3 checks StartupFailed with no WorkerStarted and no summary.
+- **NFR-41:** the scan runs over the whole suite (above). Tests also check that the scanner finds a canary in a message, in an exception and in any case, and that every test host gets the canaries and the scanning provider. With a store whose ToString is a canary connection string, the summary and every captured entry are clean. So are the failures for options, schema too old, schema newer and a failed migration.
+- **Guarding tests shown to fail without what they guard**, by temporary edits that were then reverted:
+  - migrating before the ReadsStoredData checks: the order test, the property and the "check fails after connecting" test fail;
+  - accepting version 0 as one older: the (0 of 1) REQ-23 case and its message test fail;
+  - printing the store with its ToString in the summary: the NFR-41 summary test fails, and the suite-wide scan fails the whole run.
+
+### Assumed
+
+- ST-016 adds the migration lock to the store contract, or inside MigrateAsync. It also decides whether REQ-25's retry runs the sequence in the background, and keeps every test here green.
+- ST-029's PostgreSQL store reports its stored version (0 for an empty database), its expected version and a `MigrationScript` text naming the `BellhopSchema.GetScript` call, and implements MigrateAsync with TECH-46's embedded migrations.
+- ST-022 registers its reconciliation as a `Reconcile` step and REQ-210 as a `NeedsNoStore` step, and puts each recurring job's next run into the summary. ST-023 registers REQ-236 as a `ReadsStoredData` step.
+- ST-031 and ST-049 add "dashboard mapped" and "alerts registered" to the summary and to REQ-54's condition, and ST-031 decides how an ASP.NET Core package registers an internal startup step.
+- ST-008 replaces "node default" in the summary with the effective concurrency once it applies the default.
+- The xUnit assembly fixture keeps failing the run when its Dispose throws. If a runner update changes that, the scan would only print its findings.
+
+### Where to look hardest
+
+- `BellhopHostedService.IsMigrationDue`: the acceptance rule, including the decision that schema version 0 is never accepted (a finding for the specs), and the two messages.
+- `BellhopHostedService.StartNodeAsync`: the schema decision is taken before the ReadsStoredData steps run, but nothing is written until after them. ST-016's lock and re-read have to keep that.
+- The new public surface: `IJobStore.GetSchemaAsync` and `MigrateAsync`, and the `StoreSchema` and `SchemaMigration` records. Every store implements them, and NFR-20 freezes them.
+- The migration failure message keeps the store's exception as its inner exception. A database driver that put a secret into its own message would leak it through log event 1002. The canary scan only covers what the suite's stores throw.
+- The PollInterval cap of 1 day: a new rule that turns a previously accepted configuration (a bare number above 1) into a failed start.
+- `SecretScan` keeps static state in the test project, on purpose, and relies on the assembly fixture to fail the run.
