@@ -2,7 +2,7 @@
 
 Bellhop is a background-job and scheduling library for .NET 8+. It is built to be easy to set up, easy to use, and easy to configure when you need to, and to fix the things people complain about in Hangfire and TickerQ.
 
-> **Status:** design phase. There is no code yet. The requirements are complete and open for review.
+> **Status:** building the M1 core preview. Nothing is released yet; see the [roadmap](ROADMAP.md).
 
 ## What it will do
 
@@ -50,9 +50,19 @@ A job is a plain record with a stable name. The handler is an ordinary class bui
 
 ## Documents
 
-- [requirements.md](requirements.md): principles, requirements, packaging, phasing, open questions and design decisions
+- [ROADMAP.md](ROADMAP.md): the public roadmap, milestone by milestone
+- [specs/](specs/): the requirements, technical specifications and non-functional requirements, with their formal models
+- [stories/](stories/README.md): the implementation plan, in build order, with the decisions made along the way
 - [research.md](research.md): the evidence behind them, covering Hangfire and TickerQ, the Redis landscape, the plugin ecosystem and sources
+
+## Support
+
+Issues are triaged on a best-effort basis; there is no guaranteed response time. Report security problems privately as described in [SECURITY.md](SECURITY.md).
+
+## Contributing
+
+Contributions are welcome under the Developer Certificate of Origin; there is no CLA. See [CONTRIBUTING.md](CONTRIBUTING.md) and [GOVERNANCE.md](GOVERNANCE.md).
 
 ## License
 
-MIT. The license file will be added with the first code.
+[MIT](LICENSE), for every package and every future version.
