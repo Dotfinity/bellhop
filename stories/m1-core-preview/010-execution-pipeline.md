@@ -137,4 +137,151 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### Decisions and trade-offs
+
+- **Open question 1 (REQ-169): OnEnqueued means "a job was created", and each transition raises exactly one event.**
+  - OnEnqueued is raised once per job, for EnqueueAsync and for ScheduleAsync (REQ-120, REQ-121), on the node that created it, before the call returns. Promotion, a retry's promotion, a requeue and a recovery that puts a job back raise no OnEnqueued.
+  - Reason: an observer that counts or audits jobs needs one event per job. Promotion runs on whichever worker gets there first, so "every entry into Enqueued" would scatter one job's events over nodes and count it many times. "The job can run now" is better heard as OnStarted.
+  - OnFailed is raised for every attempt written as Failed that will be tried again: a handler or middleware that threw (REQ-129), a timeout written as a failure (REQ-138), and a failure a recovery writes. The attempt that dead-letters raises OnDeadLettered only, not OnFailed as well. So every transition maps to one event and "once" stays true. integrations REQ-401 counts failures from what the store records, not from these events, so its count is not affected.
+  - A recovery's events (REQ-169's notes) are the events of the transitions the recovering node writes: OnFailed, OnDeadLettered or OnCancelled, raised there. A recovery that only puts the job back to Enqueued raises none, as above. ST-011, ST-013 and ST-018 build these.
+- **Open question 2 (REQ-154): the trace context carried over is the one the running job's JobContext exposes, which is the one stored on the running job.**
+  - A child job created during an execution carries the parent's stored traceparent and tracestate unchanged, so it ends up in the same trace as its parent.
+  - The client copies whatever `JobContext.TraceContext` holds. If ST-028 makes that the consumer span of the execution, children follow it without a change here, and REQ-154 keeps holding.
+  - Outside an execution, the client stores no trace context. It does not capture `Activity.Current`: where an enqueue's trace context comes from is ST-028's producer span (NFR-54). The cost is that, until ST-028, only jobs whose store record was written with a trace context have one.
+  - The stored form is W3C Trace Context text: `NewJob` and `JobInfo` gain `TraceParent` and `TraceState` (strings). Every store can keep text, and it is the format that crosses processes. `NewJob` rejects a traceparent that `ActivityContext.TryParse` refuses, and a tracestate given without a traceparent, longer than 512 characters (`NewJob.MaxTraceStateLength`, the W3C limit) or holding anything but printable ASCII. A stored value that is invalid anyway, written by another writer, is logged as 2054 StoredTraceContextInvalid (Warning, with the job id), and the job runs with no trace context. `JobContext.TraceContext` is parsed with `isRemote: true`.
+  - `JobContext.ParentId` now shows the stored parent. ST-008 had it null until ST-038, but REQ-154 sets it now.
+- **Open question 3 (TECH-27, TECH-28): the public shapes.**
+  - **IJobEvents**: `Task OnEnqueued(JobEvent, CancellationToken)`, and the same for OnStarted, OnSucceeded, OnFailed, OnDeadLettered and OnCancelled. There is also `Task OnRecurringMissed(RecurringMissedEvent, CancellationToken)`. The names are the spec's, with no Async suffix.
+    - Every member is a default interface member that does nothing. An observer implements only what it needs, and a member added later does not break existing observers (NFR-20).
+    - `JobEvent` (sealed, required init properties, so a test can build one): `JobId`, `JobName`, `Queue`, `Attempt` (0 for OnEnqueued), `Node` (the node that made the transition) and `Exception` (for OnFailed and OnDeadLettered, null otherwise). The payload is not included: it is not needed to identify the job, and an observer that wants the job reads it.
+    - `RecurringMissedEvent`: `RecurringJobName`, `MissedInstants` and `Node`. ST-026 may add members, since adding a property is not a breaking change.
+  - **How events are raised**:
+    - Every `IJobEvents` registered in DI, with any lifetime, is resolved from a new async scope created for that one event. They are called one after another in registration order, and each call is awaited.
+    - When `IServiceProviderIsService` says no IJobEvents is registered, no scope is created, so with no observer every transition behaves as before (AC-4).
+    - Awaiting keeps one job's worker events in order (OnStarted before OnSucceeded). The cost is that a slow observer delays what comes after it, and the docs say to keep observers quick.
+    - An observer that throws, returns a faulted task or returns null is logged as 2050 JobEventObserverFailed (Error, with the job id, the event and the observer type), and the next observer is still called.
+    - Observers that cannot be resolved are logged as 2051 JobEventObserversUnresolved (Error), and none is called for that event. A scope that throws when it is disposed is logged as 2052 JobEventScopeDisposalFailed (Error).
+    - The dispatcher never throws, so EnqueueAsync still returns the id, and the job is never changed (INV-136).
+  - **Where events are raised**:
+    - OnEnqueued is raised in the client once CreateJobAsync returned the id, with the caller's token.
+    - OnStarted is raised once the claim answered, after the heartbeat has started (so a slow observer cannot let the lease run out) and before the handler runs. OnSucceeded is raised once the success write returned true, or once a repeated write turned out to have been applied (ST-008's lost answer). Both get the worker's stopping token.
+    - No event is raised for a write that failed, was refused or was given up.
+    - OnEnqueued and the worker's events are raised on different code paths. When one node both creates and runs a job, OnStarted can come before OnEnqueued, and the IJobEvents docs say so.
+    - Events are raised outside the execution, so a job an observer enqueues has no parent.
+  - **Middleware registration**: `BellhopBuilder.UseMiddleware<TMiddleware>()` for every job type, and `UseMiddleware<TMiddleware>(Func<Type, bool> jobTypes)` for the registered job types the predicate accepts.
+    - A predicate covers "this type", "these types" and "every job implementing ITenantJob" with one overload.
+    - The predicate gets the registered job type. It is asked once per job type, when the first job of that type runs on the node, and the answer is cached per instance (a Lazy, so concurrent first executions do not ask twice). A predicate that throws fails the execution of that type, logged as 2022 with the job id.
+    - The middleware type is registered as scoped with TryAdd, so an application's own registration wins.
+    - Adding the same middleware type twice throws `InvalidOperationException`: it would run twice per execution, in an order nobody chose.
+  - **JobExecutionContext**: `Context` (the JobContext the handler gets), `Parameters` (the same instance), `JobType` (registered), `Job` (the payload, read before the pipeline runs), `Services` (the execution scope) and `CancellationToken`. Its constructor is internal. A helper for testing middleware in isolation is ST-027's to add.
+  - **Pipeline**:
+    - The payload is read first, so middleware sees `ctx.Job`. A payload that cannot be read fails the execution before any middleware runs (2022, as before).
+    - Each middleware is resolved from the scope when the execution reaches it, and the handler is resolved in the last step. So a middleware or handler that cannot be created fails through the middleware around it, the way an exception from the handler does.
+  - **A middleware exception counts as the handler throwing.** It is logged as 2022 JobExecutionFailed (whose message now says "its handler or execution middleware threw"), and ST-011's REQ-129 and REQ-131 treat it the same way. The reason: from the store's view, the execution failed either way. Retrying is right for a middleware that failed on something temporary, such as a lock that was not available.
+  - **A middleware that never calls next** ends the execution without the handler, and the job is marked succeeded.
+    - This is how middleware deliberately skips a job (dedupe, feature flags), as in ASP.NET Core. A middleware that wants a failure throws.
+    - It is logged at Debug as 2053 HandlerNotCalled with the job id.
+    - A middleware that calls next twice runs the handler twice in one execution, which is allowed: a retry-inside-the-attempt policy does exactly that.
+  - The spec's names `next` and `JobExecutionDelegate` break CA1716 and CA1711. Both are suppressed where they are declared, with the spec as the reason.
+- **Open question 4 (REQ-169): "once" means at most once.** An event is lost when the node stops between the commit and the call.
+  - Making a missed call later would need the event stored with the transition (an outbox) and a dispatcher that drains it. That means a second write for every transition, or a wider one, in every store.
+  - Notifications that must not be lost already read what the store records (integrations REQ-401, INV-412). So observers stay in-process hooks.
+  - This is not tested automatically, as the story's Tests section says.
+- **Open question 5 (TECH-30): how parameters are serialized and stored, and when they are written.**
+  - **Format**:
+    - Each value is written by the registered `IJobSerializer` as a JSON document, under the type `Set<T>` names, and read under the type `Get<T>` names. One serializer serves payloads and parameters, so a trimmed or AOT application lists its parameter types in its JsonSerializerContext, as it does its job types. IJobSerializer's docs now say so.
+    - Stores keep `IReadOnlyDictionary<string, string>`: each key with its JSON text. `JobInfo.Parameters` exposes it, empty when there are none, and `IJobClient.GetAsync` returns it.
+    - Keys follow the store-text rules: 1 to 200 characters (`JobParameters.MaxKeyLength`), with no control character and no white space at either end. Values must not be empty.
+    - There is no size limit (see Assumed).
+  - `Get<T>` reads the stored text every time, so it returns what the next attempt would read, not the instance that was set.
+  - A missing key: `Get<T>` throws `KeyNotFoundException` naming the key. `TryGet<T>(key, out value)` was added for "if present", because returning default(T) would make an int that was never set look like 0.
+  - A value that cannot be read as T: `InvalidOperationException` naming the key, the type and the serializer. It never quotes the value and does not attach the serializer's exception, because parameters can hold a launch principal or similar, as JobPayloads already handles payloads. `Set<T>` failures are `ArgumentException`s with the same rules. `Set(key, null)` stores JSON `null`.
+  - **When values are written**:
+    - Values set during an execution are written by the write that records the attempt's outcome, in the same atomic step. `MarkJobSucceededAsync` gains `parameters`, where null means "leave them as they are". The node passes null when the execution set nothing, so a store need not rewrite them.
+    - ST-011's failure write should carry them the same way, so a failed attempt can leave something for the next one.
+    - Until ST-011, a failed attempt writes nothing, so its parameters are lost. A test pins this.
+    - Values are not written at once: a write for every Set would put a store round trip inside the handler and need its own fencing.
+    - A stale run's success write is refused by its token, so its parameters never land (INV-128, ST-013).
+    - A value set after the execution ended is not stored.
+  - The parameters are read from the claimed job (`ClaimJobAsync` returns them), so a value written into the store before the claim is visible to middleware and handler.
+  - `JobParameters` is safe across threads (a lock). Middleware and handler share one instance.
+  - **JobContext.CreateForTest** gains an optional `serializer` parameter. Its parameters behave as on a worker. With no serializer given, the reflection-based default is created on first use, so a test that never touches parameters needs no serializer. ST-008 had noted that parameters cannot be supplied until ST-010. The default-serializer factory moved from AddBellhop to internal `DefaultJobSerializer`, so both use the same one.
+- **Open question 6 (REQ-154, REQ-170): jobs created through continuations, chains and batches.**
+  - A continuation's parentId is the job it continues (REQ-170), even when a handler creates it, because its condition is evaluated against that parent.
+  - In a chain, each link continues the previous one, so that one is its parent. The first link, and the jobs of a batch, get the running job as their parent (REQ-154).
+  - All of them carry the running job's trace context.
+  - ST-038 and ST-039 build this. The owner should confirm it into REQ-170's notes.
+- **How the parent is found**: the client reads `IJobContextAccessor` in the caller's flow, before its first await. The AsyncLocal flows into everything the handler or middleware awaits or starts (Task.Run included) and is cleared when the execution ends, so work left running afterwards creates jobs with no parent. Each Bellhop instance has its own accessor, so a handler of one instance enqueueing through another instance's client sets no parent.
+- **Store contract changes** (still 15 methods): `MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct)`. `NewJob` gains `parentId`, `traceParent` and `traceState` as optional constructor parameters. `JobInfo` gains `ParentId`, `TraceParent`, `TraceState` and `Parameters`. CreateJobAsync keeps the parent and trace exactly as given, and ClaimJobAsync returns the parameters. Every test store and the build-tooling sample were updated. This breaks stores written for ST-008's contract; M1 is a preview.
+  - The in-memory store validates the parameters before it takes its lock and keeps a frozen copy. `InsertForTest` gains `parameters`.
+- **Event ids 2050 to 2054**: 2050 JobEventObserverFailed, 2051 JobEventObserversUnresolved, 2052 JobEventScopeDisposalFailed, 2053 HandlerNotCalled (Debug) and 2054 StoredTraceContextInvalid (Warning). They start at 2050 rather than 2039 so they do not clash with stories being built in parallel (ST-009 is next in the 2000s).
+- **Files of other stories**:
+  - ST-008's `JobContextTests` checked that Parameters throw NotSupportedException. They now check that a job enqueued without parameters has none.
+  - ST-004 to ST-008's test stores gained the new MarkJobSucceededAsync parameter, and `ObservedStore` gained `OnCompletionParameters` and `CorruptTraceParent`.
+
+### What was verified
+
+- `bash eng/gate.sh` passes with 902 tests, against 856 before. The trim analyzer and the package checks stay clean, and the core still references only the BCL and Microsoft.Extensions.
+- `stories.py coverage tests` reports nothing for ST-010. The only warnings are ST-001's existing inspection items.
+- **INV-136**:
+  - An observer that throws from every method, synchronously, after an await and as a faulted task: EnqueueAsync returns the id, and the job's history (From, To, Reason) and final state equal the same run on a node without the observer. There are three 2050 entries at Error, each with the job id, the observer type and the event.
+  - With a throwing observer registered first, the second observer still hears all three events.
+  - Observers that cannot be resolved give three 2051 entries with the job id, and the job still succeeds.
+  - A seeded property over 6 cases runs 1 to 6 jobs, about a quarter of them failing, with an observer that throws, faults or returns null at random. Each job's history and state equal those of the same run without observers. Every event was raised once, and every throw was logged.
+- **REQ-169 / TECH-27**:
+  - One observer hears OnEnqueued, OnStarted and OnSucceeded once each, with the job's name, queue and node, attempt 0 and then 1.
+  - Two observers each hear every transition once, in registration order, for an enqueued job and a scheduled one.
+  - A client-only node and a worker on one store: OnEnqueued is raised on the client only and the worker's events on the worker only, each with the node id.
+  - An observer that reads the job through IJobClient sees Enqueued (attempt 0), Processing (1) and Succeeded (1).
+  - A create that fails raises nothing. A success write that keeps failing and is given up raises no OnSucceeded, and neither does one refused because another node ended the job.
+  - With no observer, the history is Created, Claimed, Succeeded, and nothing is logged in 2050 to 2052.
+  - Inspection (automated): IJobEvents is public in the core and has exactly the seven members. Each returns Task and takes a CancellationToken last, and all but OnRecurringMissed take a JobEvent.
+- **TECH-28**:
+  - Middleware A and B run as A, B, handler, B, A on each of three executions.
+  - Middleware filtered to PipeJob runs for four PipeJobs and never for four OtherPipeJobs, and its predicate was asked once per job type.
+  - A scoped dependency is a new instance in each of three executions. Within one execution it is the same instance in the middleware, through `ctx.Services`, and in the handler (INV-122).
+  - A throwing middleware fails the execution as 2022 with the job id; the handler never runs, and the job is not marked succeeded.
+  - A middleware that does not call next ends the execution with the outer middleware unwound, the job Succeeded, and 2053 at Debug with the job id.
+  - Adding the same middleware twice throws, and an application's own registration of the type is kept.
+  - Inspection (automated): `IJobMiddleware` has exactly `Task InvokeAsync(JobExecutionContext ctx, JobExecutionDelegate next)`, and `JobExecutionDelegate` is `Task (JobExecutionContext)`. Every public attribute in the core declares no method but property accessors and none implements IJobMiddleware, so TECH-17's attributes stay data only.
+- **TECH-30**:
+  - Unit: round trips for a string, an int (also read as long), a record with a list, and null. Setting a key again replaces it. Every snapshot holds the JSON text.
+  - Unit: a missing key throws KeyNotFoundException naming it, and TryGet returns false. A wrong type throws InvalidOperationException with the key and the type, without the value and with no inner exception. Invalid keys (empty, blank, padded, line break, NUL, 201 characters) are refused without being quoted.
+  - Unit: 64 concurrent Sets are all kept, and CreateForTest uses the serializer it is given.
+  - Integration: a middleware's value set before next is read by the handler through JobContext, and the handler's value is read by the middleware after next.
+  - Integration: after the execution, IJobClient.GetAsync returns both values as stored JSON. A value written into the store before the claim is read by middleware and handler, and a key nobody touched is kept.
+  - Integration: an execution that sets nothing passes null to the success write and leaves the stored parameters as they were. A failed execution's values are not stored.
+  - At the store: invalid keys or empty values are refused and change nothing, a write under another token stores no parameters, and the store keeps a copy.
+- **REQ-154 / TECH-16**:
+  - A child enqueued by a handler has the parent's id and its exact traceparent and tracestate. The parent's JobContext exposes that context (remote), and the child's JobContext shows the parent id and the same trace context.
+  - Children scheduled with a time and with a delay get the same.
+  - A job enqueued by test code while a handler runs on the same node has no parent and no trace.
+  - Concurrency: 24 handlers held until all 24 run at once each create 10 children: directly, after Task.Yield and Task.Delay, from Task.Run, and scheduled at a time and after a delay. Every one of the 240 children has its own handler's job as parent and that job's traceparent.
+  - The store keeps the parent and trace context it is given. NewJob refuses a malformed traceparent, an all-zero trace id, a tracestate with a line break, a tracestate without a traceparent, and one of 513 characters. A corrupt stored traceparent is logged as 2054 with the job id, and the job runs with no trace context.
+- **Must keep holding**: ST-008's INV-122 and TECH-16 tests, including the TECH-16 member list and the TECH-104 factory tests, pass unchanged apart from the Parameters assertion above.
+- **Guarding tests shown to fail without what they guard**, by temporary edits that were then reverted:
+  - a dispatcher that stops at the first observer that throws: the second-observer test fails;
+  - OnSucceeded raised before the success write: three tests fail (the store-reading observer, the failed write and the refused write).
+- **Flakiness**: the new test classes ran 3 times in a row with no failure, and passed again in two full gates.
+
+### Assumed
+
+- ST-011 writes a failed attempt's parameters with its failure write, raises OnFailed and OnDeadLettered as decided above, and treats a middleware exception as the handler's.
+- ST-013 raises a recovery's events on the recovering node, and ST-018 raises OnCancelled with the token of the call or worker that cancelled.
+- ST-026 raises OnRecurringMissed through the same dispatcher, adding a dispatch for `RecurringMissedEvent` (logging without a job id, or with the recurring name).
+- ST-028 decides where an enqueue made outside an execution gets its trace context, and whether JobContext.TraceContext becomes the consumer span. Either way, the client keeps copying what JobContext exposes.
+- ST-044 adds parameters at enqueue (enqueue middleware). That needs NewJob or CreateJobAsync to carry parameters, which was left out here because nothing creates them yet.
+- ST-029 and ST-030 store the parent, the traceparent and tracestate, and the parameters as a key-to-JSON map (for example jsonb). ST-030 writes them in the success write's statement.
+- Parameter values have no size limit of their own. A large value only makes the success write larger, and a limit like the payload's can be added if one is asked for.
+- The owner puts these answers into the specs with refiner-requirements: the event mapping, at most once, the middleware API and its short-circuit rule, the parameter format and when it is written, the W3C trace text, and the parentId of continuations and batches.
+
+### Where to look hardest
+
+- **`ClaimLoop` now awaits observers**: OnStarted while holding the slot with the heartbeat running, and OnSucceeded after the success write and before the slot comes back. A slow or hanging observer holds a slot. It gets the stopping token, but nothing bounds it.
+- **`JobExecutor`'s pipeline**: the payload is read before middleware runs, middleware and the handler are resolved lazily in the scope, and `handlerCalled` drives 2053. A middleware that keeps `next` and calls it after returning would run the handler after the scope was disposed.
+- **The store contract change**: `MarkJobSucceededAsync` takes the parameters, null meaning unchanged. Every store must apply them in the same atomic step as the state change, and must return them from ClaimJobAsync.
+- **`JobParameters` uses IJobSerializer for arbitrary types.** A custom serializer written only for job types may not handle primitives. Values are read on every Get, so a read inside a hot loop pays for deserialization each time.
+- **OnEnqueued is raised before EnqueueAsync returns, with the caller's token.** A slow observer slows every enqueue, including those in web requests.
+- **Public names that NFR-20 will freeze**: `IJobEvents` member names without Async, `JobEvent`, `RecurringMissedEvent`, `UseMiddleware`, `JobExecutionContext` (with `Job` as `object`), `JobParameters.TryGet`, and `TraceParent`/`TraceState` as strings on `NewJob` and `JobInfo`.
