@@ -46,7 +46,42 @@ public sealed class ScheduleTimeZoneTests
     [InlineData("Local")]
     [InlineData("Mars/Olympus_Mons")]
     [InlineData("../../etc/passwd")]
+    [InlineData("Europe//Berlin")]
+    [InlineData("Europe/./Berlin")]
+    [InlineData("localtime")]
+    [InlineData("posixrules")]
+    [InlineData("Factory")]
+    [InlineData("right/Europe/Berlin")]
+    [InlineData("posix/Europe/Berlin")]
+    [InlineData("CET")]
+    [InlineData("GMT")]
+    [InlineData("US/Eastern")]
     public void IdThatIsNotExactlyAnIanaId_IsRejected(string id)
+    {
+        var act = () => ScheduleTimeZone.Resolve(TimeMode.Local, id);
+
+        act.Should().Throw<ArgumentException>().WithMessage($"\"{id}\" is not an IANA time zone id*").WithParameterName("timeZoneId");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-24")]
+    [InlineData("UTC")]
+    [InlineData("Etc/GMT+5")]
+    [InlineData("America/Argentina/Buenos_Aires")]
+    [InlineData("America/Port-au-Prince")]
+    [InlineData("Antarctica/DumontDUrville")]
+    public void AreaLocationIdOrUtc_IsAccepted(string id)
+    {
+        ScheduleTimeZone.Resolve(TimeMode.Local, id).Id.Should().Be(id);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-24")]
+    [InlineData("Europe")]
+    [InlineData("Europe/")]
+    [InlineData("America/Argentina")]
+    [InlineData("Etc")]
+    public void IdThatNamesADirectoryOfTheZoneData_IsRejectedAsNotAZone(string id)
     {
         var act = () => ScheduleTimeZone.Resolve(TimeMode.Local, id);
 

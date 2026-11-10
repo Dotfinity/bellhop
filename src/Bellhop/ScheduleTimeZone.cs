@@ -1,3 +1,5 @@
+using System.Security;
+
 namespace Bellhop;
 
 /// <summary>Turns a recurring job's time mode and zone into the zone its schedule is evaluated in.</summary>
@@ -7,6 +9,12 @@ namespace Bellhop;
 /// </remarks>
 internal static class ScheduleTimeZone
 {
+    // IANA's zones are "UTC" and Area/Location ids. Linux reads any file of its zone data as a zone, but the rest are
+    // old names that Windows refuses (CET, US/Eastern), variant trees (right/, posix/) and files that are not zones:
+    // "localtime" is the node's own zone. The shape check ignores case only so a miscased id can get a hint.
+    private static readonly string[] Areas =
+        ["Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic", "Australia", "Etc", "Europe", "Indian", "Pacific"];
+
     /// <summary>Gives UTC for <see cref="TimeMode.Utc"/>, and the named IANA zone for <see cref="TimeMode.Local"/>.</summary>
     /// <exception cref="ArgumentException">The combination is not valid; the message says what is wrong.</exception>
     public static TimeZoneInfo Resolve(TimeMode timeMode, string? timeZoneId) => timeMode switch
@@ -28,22 +36,31 @@ internal static class ScheduleTimeZone
     {
         ArgumentNullException.ThrowIfNull(timeZoneId);
 
+        var shaped = HasIanaZoneShape(timeZoneId);
         TimeZoneInfo? zone = null;
         Exception? lookupFailure = null;
-        try
+        if (shaped)
         {
-            zone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
-        }
-        catch (TimeZoneNotFoundException exception)
-        {
-            lookupFailure = exception;
-        }
-        catch (InvalidTimeZoneException exception)
-        {
-            throw new ArgumentException(
-                $"\"{timeZoneId}\" is not an IANA time zone id this host can read: its time zone data is invalid.",
-                nameof(timeZoneId),
-                exception);
+            try
+            {
+                zone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+            }
+            catch (TimeZoneNotFoundException exception)
+            {
+                lookupFailure = exception;
+            }
+            catch (SecurityException exception)
+            {
+                // Linux reports an id that names a directory of the zone data, such as "America/Argentina", this way.
+                lookupFailure = exception;
+            }
+            catch (InvalidTimeZoneException exception)
+            {
+                throw new ArgumentException(
+                    $"\"{timeZoneId}\" is not an IANA time zone id this host can read: its time zone data is invalid.",
+                    nameof(timeZoneId),
+                    exception);
+            }
         }
 
         // Windows matches ids case-insensitively and converts Windows ids; Linux does neither. Only the exact IANA
@@ -66,7 +83,27 @@ internal static class ScheduleTimeZone
                 nameof(timeZoneId));
         }
 
+        if (!shaped)
+        {
+            throw new ArgumentException(
+                $"\"{timeZoneId}\" is not an IANA time zone id: use an Area/Location id such as \"Europe/Berlin\", or \"UTC\".",
+                nameof(timeZoneId));
+        }
+
         throw new ArgumentException(
             $"\"{timeZoneId}\" is not an IANA time zone id known to this host's time zone data.", nameof(timeZoneId), lookupFailure);
+    }
+
+    private static bool HasIanaZoneShape(string id)
+    {
+        if (string.Equals(id, "UTC", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var segments = id.Split('/');
+        return segments.Length >= 2
+            && Areas.Contains(segments[0], StringComparer.OrdinalIgnoreCase)
+            && segments.All(segment => segment.Length > 0 && segment.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '+'));
     }
 }
