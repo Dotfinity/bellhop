@@ -1,0 +1,170 @@
+using System.Collections.Concurrent;
+using Bellhop.Tests;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Bellhop.Dashboard.Tests;
+
+/// <summary>
+/// A web application in an in-process test server, built the way the core's test hosts are: only the configuration a
+/// test adds besides the canary secrets, every log entry and every response scanned for them, and Bellhop's events
+/// and the recording store's calls in one ordered list.
+/// </summary>
+internal sealed class TestApp : IAsyncDisposable
+{
+    public const string Path = "/jobs";
+
+    private readonly Func<RecordingJobStore?> _store;
+    private HttpClient? _client;
+
+    private TestApp(WebApplication app, ConcurrentQueue<string> events, CapturingLoggerProvider logs, Func<RecordingJobStore?> store)
+    {
+        App = app;
+        Events = events;
+        Logs = logs;
+        _store = store;
+    }
+
+    public WebApplication App { get; }
+
+    public ConcurrentQueue<string> Events { get; }
+
+    public CapturingLoggerProvider Logs { get; }
+
+    public List<string> Order => [.. Events];
+
+    /// <summary>The recording store once the node created it; null before, or when the app uses another store.</summary>
+    public RecordingJobStore? Store => _store();
+
+    public NodeState State => App.Node().State;
+
+    /// <summary>A client of the test server whose every response body is scanned for the canary secrets.</summary>
+    public HttpClient Client => _client ??= new HttpClient(new ResponseScanningHandler { InnerHandler = App.GetTestServer().CreateHandler() })
+    {
+        BaseAddress = App.GetTestServer().BaseAddress,
+    };
+
+    /// <summary>
+    /// Builds an application. The dashboard is mapped by <paramref name="map"/> when given; Bellhop uses a recording
+    /// store unless <paramref name="bellhop"/> configures one with <paramref name="recordingStore"/> false.
+    /// </summary>
+    public static TestApp Create(
+        string environment,
+        Func<WebApplication, BellhopDashboardConventionBuilder?>? map = null,
+        Action<BellhopBuilder>? bellhop = null,
+        Action<IServiceCollection, ConcurrentQueue<string>>? services = null,
+        Action<WebApplication>? pipeline = null,
+        bool recordingStore = true,
+        bool addBellhop = true,
+        bool authorization = true)
+    {
+        var events = new ConcurrentQueue<string>();
+        var logs = new CapturingLoggerProvider();
+        var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions { EnvironmentName = environment });
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(SecretScan.CanaryConfiguration);
+        builder.Logging.AddProvider(new SecretScanningLoggerProvider());
+        builder.Logging.AddFilter<SecretScanningLoggerProvider>(null, LogLevel.Trace);
+        builder.Logging.AddProvider(logs);
+        builder.Logging.AddFilter<CapturingLoggerProvider>(null, LogLevel.Trace);
+        builder.Logging.AddProvider(new EventOrderLoggerProvider(events));
+
+        builder.Services.AddRouting();
+        if (authorization)
+        {
+            TestAuth.Add(builder.Services);
+        }
+
+        services?.Invoke(builder.Services, events);
+
+        RecordingJobStore? recording = null;
+        if (addBellhop)
+        {
+            builder.Services.AddBellhop(b =>
+            {
+                if (recordingStore)
+                {
+                    b.UseStore(_ => recording = new RecordingJobStore(events));
+                }
+
+                bellhop?.Invoke(b);
+            });
+        }
+
+        var app = builder.Build();
+        pipeline?.Invoke(app);
+        app.UseRouting();
+        if (authorization)
+        {
+            app.UseAuthentication();
+            app.UseAuthorization();
+        }
+
+        map?.Invoke(app);
+        return new TestApp(app, events, logs, () => recording);
+    }
+
+    public Task StartAsync() => App.StartAsync(TestContext.Current.CancellationToken);
+
+    /// <summary>Starts the host, expects the start to fail, and scans the failure for secrets.</summary>
+    public async Task<Exception> StartFailsAsync()
+    {
+        try
+        {
+            await StartAsync();
+        }
+        catch (Exception exception)
+        {
+            SecretScan.Scan(exception);
+            return exception;
+        }
+
+        throw new InvalidOperationException("The host's start was expected to fail, but it succeeded.");
+    }
+
+    public IReadOnlyList<LogEntry> Logged(string eventName) => [.. Logs.Entries.Where(e => e.EventId.Name == eventName)];
+
+    public Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, Principal? principal = null, string? host = null)
+    {
+        var request = new HttpRequestMessage(method, path);
+        principal?.Apply(request);
+        if (host is not null)
+        {
+            request.Headers.Host = host;
+        }
+
+        return Client.SendAsync(request, TestContext.Current.CancellationToken);
+    }
+
+    public Task<HttpResponseMessage> GetAsync(string path, Principal? principal = null) => SendAsync(HttpMethod.Get, path, principal);
+
+    /// <summary>Every endpoint the dashboards of this app map, as the host serves them.</summary>
+    public IReadOnlyList<RouteEndpoint> DashboardEndpoints() =>
+        ((IEndpointRouteBuilder)App).DataSources
+            .OfType<DashboardEndpointDataSource>()
+            .SelectMany(d => d.Endpoints)
+            .Cast<RouteEndpoint>()
+            .ToList();
+
+    public async ValueTask DisposeAsync()
+    {
+        _client?.Dispose();
+        await App.DisposeAsync();
+    }
+
+    private sealed class ResponseScanningHandler : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            SecretScan.Scan(body, $"The dashboard's response to {request.Method} {request.RequestUri}");
+            SecretScan.Scan(response.Headers.ToString(), $"The headers of the response to {request.Method} {request.RequestUri}");
+            return response;
+        }
+    }
+}

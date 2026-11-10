@@ -1,26 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
-
 namespace Bellhop.Dashboard;
-
-/// <summary>How one dashboard endpoint is protected, read from its metadata once its conventions have run.</summary>
-/// <param name="HasRequirement">RequireAuthorization, or another authorization requirement, is on the endpoint.</param>
-/// <param name="AllowAnonymous">AllowAnonymous() is on the endpoint.</param>
-internal sealed record EndpointProtection(bool HasRequirement, bool AllowAnonymous)
-{
-    public static EndpointProtection From(IEnumerable<object> metadata) => new(
-        metadata.Any(m => m is IAuthorizeData or AuthorizationPolicy or IAuthorizationRequirementData),
-        metadata.Any(m => m is IAllowAnonymous));
-}
-
-/// <summary>The view and operate policies given to RequirePermissionPolicies.</summary>
-internal sealed record PermissionPolicies(string View, string Operate);
-
-/// <summary>What the node's start decided about the whole dashboard; fixed once the dashboard is open.</summary>
-/// <param name="IsDevelopment">The host's environment is Development.</param>
-/// <param name="HasFallbackPolicy">The host has a fallback authorization policy, which protects endpoints with no requirement.</param>
-/// <param name="ReadOnly">ReadOnly() was called.</param>
-/// <param name="Policies">The separate view and operate policies, or null when passing the requirement gives operate.</param>
-internal sealed record DashboardSettings(bool IsDevelopment, bool HasFallbackPolicy, bool ReadOnly, PermissionPolicies? Policies);
 
 /// <summary>Who may use one dashboard endpoint: the access rules every page and JSON API call is judged by.</summary>
 /// <param name="HasRequirement">

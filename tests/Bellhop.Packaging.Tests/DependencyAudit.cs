@@ -3,10 +3,6 @@ using System.Xml.Linq;
 
 namespace Bellhop.Packaging.Tests;
 
-public sealed record ResolvedPackage(string TargetFramework, string Id, string Version, string? Authors);
-
-public sealed record RuntimeDependencies(IReadOnlyList<ResolvedPackage> Packages, IReadOnlyList<string> FrameworkReferences);
-
 /// <summary>Reads project.assets.json rather than the nuspec, which lists only direct dependencies.</summary>
 public static class DependencyAudit
 {

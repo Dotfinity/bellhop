@@ -153,21 +153,3 @@ internal sealed record JobMetadata
         }
     }
 }
-
-/// <summary>
-/// A recurring job declared in code: its schedule, the payload each run gets (null for none) and how the schedule
-/// is evaluated.
-/// </summary>
-internal sealed record RecurringDefinition(ISchedule Schedule, object? Job = null, RecurringJobOptions? Options = null)
-{
-    public RecurringJobOptions Options { get; } = Options ?? RecurringJobOptions.Default;
-}
-
-internal static class JobMetadataRules
-{
-    /// <summary>Names and keys are stored and compared ordinally, so blank or padded ones are refused.</summary>
-    public static bool IsValidIdentifier(string? value) =>
-        !string.IsNullOrWhiteSpace(value) && value.Trim().Length == value.Length;
-
-    public static string Quote(string? value) => value is null ? "null" : $"\"{value}\"";
-}

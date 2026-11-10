@@ -72,38 +72,3 @@ public interface IJobEvents
     /// <returns>A task that completes when the observer is done.</returns>
     Task OnRecurringMissed(RecurringMissedEvent missed, CancellationToken ct) => Task.CompletedTask;
 }
-
-/// <summary>A job's transition, as <see cref="IJobEvents"/> hears of it.</summary>
-public sealed class JobEvent
-{
-    /// <summary>Gets the job's id.</summary>
-    public required JobId JobId { get; init; }
-
-    /// <summary>Gets the job's stable name, as it is stored.</summary>
-    public required string JobName { get; init; }
-
-    /// <summary>Gets the job's queue.</summary>
-    public required string Queue { get; init; }
-
-    /// <summary>Gets the number of the attempt the transition belongs to; 0 for a job that has not been claimed yet.</summary>
-    public required int Attempt { get; init; }
-
-    /// <summary>Gets the id of the node that made the transition, where the event is raised.</summary>
-    public required string Node { get; init; }
-
-    /// <summary>Gets the exception the attempt failed with, for a failure or a dead letter; null otherwise.</summary>
-    public Exception? Exception { get; init; }
-}
-
-/// <summary>A recurring job's missed due instants, as <see cref="IJobEvents.OnRecurringMissed"/> hears of them.</summary>
-public sealed class RecurringMissedEvent
-{
-    /// <summary>Gets the recurring job's name.</summary>
-    public required string RecurringJobName { get; init; }
-
-    /// <summary>Gets the due instants that were missed, oldest first.</summary>
-    public required IReadOnlyList<DateTimeOffset> MissedInstants { get; init; }
-
-    /// <summary>Gets the id of the node whose trigger recorded the miss, where the event is raised.</summary>
-    public required string Node { get; init; }
-}

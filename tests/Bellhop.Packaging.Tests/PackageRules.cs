@@ -2,11 +2,6 @@ using System.Text.RegularExpressions;
 
 namespace Bellhop.Packaging.Tests;
 
-public sealed record PublicType(string Namespace, string Name, bool IsStaticClass)
-{
-    public override string ToString() => string.IsNullOrEmpty(Namespace) ? Name : $"{Namespace}.{Name}";
-}
-
 /// <summary>Each rule returns one sentence per violation; empty means it holds.</summary>
 public static partial class PackageRules
 {

@@ -87,6 +87,3 @@ internal sealed class RetryDecider(IServiceScopeFactory scopes, ILogger<RetryDec
         return RetryBackoff.DefaultDelays;
     }
 }
-
-/// <summary>How a failed attempt ends: retried after <see cref="Delay"/>, or dead-lettered when it is null, and why.</summary>
-internal readonly record struct RetryVerdict(TimeSpan? Delay, JobTransitionReason Reason);
