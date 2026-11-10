@@ -41,24 +41,16 @@ internal sealed class JobExecutor(
                 Parameters: null);
         }
 
-        var metadata = jobs.GetMetadata(registration);
-        var parameters = new JobParameters(serializer, job.Parameters);
-        var context = new JobContext(
-            job.Id,
-            job.Name,
-            job.Attempt,
-            metadata.MaxAttempts ?? JobContext.DefaultMaxAttempts,
-            job.CreatedAt,
-            job.ScheduledAt,
-            job.Queue,
-            JobContext.EmptyTags,
-            job.ParentId,
-            batchId: null,
-            correlationId: null,
-            parameters,
-            ReadTraceContext(job),
-            new JobLogger(loggers.CreateLogger(registration.HandlerType.FullName ?? registration.HandlerType.Name), new JobLogScope(job.Id, job.Name, job.Attempt)),
-            JobContext.DropProgress);
+        JobContext context;
+        try
+        {
+            context = CreateContext(job, registration);
+        }
+        catch (Exception exception)
+        {
+            // Returned, not thrown, so the node holds the slot until the lease ends, as for any failed execution.
+            return new ExecutionOutcome(exception, Parameters: null);
+        }
 
         // Entered before the scope exists, so services the handler's constructor resolves already see the context.
         using var current = accessor.Enter(context);
@@ -102,7 +94,58 @@ internal sealed class JobExecutor(
             BellhopLog.ExecutionScopeDisposalFailed(logger, job.Id, job.Name, exception);
         }
 
-        return new ExecutionOutcome(failure, parameters.TakeChanges());
+        return new ExecutionOutcome(failure, context.Parameters.TakeChanges());
+    }
+
+    private JobContext CreateContext(JobInfo job, JobRegistration registration)
+    {
+        var metadata = jobs.GetMetadata(registration);
+        return new JobContext(
+            job.Id,
+            job.Name,
+            job.Attempt,
+            metadata.MaxAttempts ?? JobContext.DefaultMaxAttempts,
+            job.CreatedAt,
+            job.ScheduledAt,
+            job.Queue,
+            JobContext.EmptyTags,
+            job.ParentId,
+            batchId: null,
+            correlationId: null,
+            new JobParameters(serializer, ReadStoredParameters(job)),
+            ReadTraceContext(job),
+            new JobLogger(loggers.CreateLogger(registration.HandlerType.FullName ?? registration.HandlerType.Name), new JobLogScope(job.Id, job.Name, job.Attempt)),
+            JobContext.DropProgress);
+    }
+
+    // Another writer may have stored entries no store can keep. Kept, they would be written back with any parameter the
+    // run sets, and the store would refuse that success write every time.
+    private IReadOnlyDictionary<string, string> ReadStoredParameters(JobInfo job)
+    {
+        if (job.Parameters is not { } stored)
+        {
+            return JobParameters.None;
+        }
+
+        var valid = new Dictionary<string, string>(StringComparer.Ordinal);
+        var dropped = 0;
+        foreach (var (key, value) in stored)
+        {
+            if (key is null || value is null || JobParameters.FindKeyProblem(key) is not null || JobParameters.FindValueProblem(value) is not null)
+            {
+                dropped++;
+                continue;
+            }
+
+            valid[key] = value;
+        }
+
+        if (dropped > 0)
+        {
+            BellhopLog.StoredParametersInvalid(logger, job.Id, dropped);
+        }
+
+        return valid;
     }
 
     private static Task RunHandlerAsync(JobRegistration registration, JobExecutionContext ctx)

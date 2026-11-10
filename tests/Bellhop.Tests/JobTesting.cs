@@ -210,6 +210,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>The traceparent claimed jobs are handed out with instead of their own, as from a store another writer corrupted.</summary>
     public string? CorruptTraceParent { get; init; }
 
+    /// <summary>
+    /// The parameters claimed jobs are handed out with, from their own, as from a store another writer corrupted or one
+    /// that reads a missing map as null.
+    /// </summary>
+    public Func<IReadOnlyDictionary<string, string>, IReadOnlyDictionary<string, string>?>? CorruptParameters { get; init; }
+
     /// <summary>Called with each claim's result, once the inner store has answered.</summary>
     public Action<ClaimedJob?>? OnClaim { get; set; }
 
@@ -306,7 +312,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
 
         var claimed = await inner.ClaimJobAsync(claim, ct);
-        if (claimed is not null && CorruptTraceParent is { } corrupt)
+        if (claimed is not null && (CorruptTraceParent is not null || CorruptParameters is not null))
         {
             var job = claimed.Job;
             claimed = new ClaimedJob(
@@ -325,9 +331,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
                     LeaseOwner = job.LeaseOwner,
                     LeaseExpiresAt = job.LeaseExpiresAt,
                     ParentId = job.ParentId,
-                    TraceParent = corrupt,
+                    TraceParent = CorruptTraceParent ?? job.TraceParent,
                     TraceState = job.TraceState,
-                    Parameters = job.Parameters,
+                    Parameters = CorruptParameters is { } corrupt ? corrupt(job.Parameters)! : job.Parameters,
                 },
                 claimed.LeaseToken);
         }

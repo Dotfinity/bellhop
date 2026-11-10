@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging;
 
 namespace Bellhop.Tests;
 
@@ -8,6 +9,26 @@ public sealed class JobParametersTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     public sealed record Principal(string Name, IReadOnlyList<string> Roles);
+
+    /// <summary>A stored map that fails when it is read, as one a store hands out lazily over a broken connection.</summary>
+    private sealed class UnreadableParameters : IReadOnlyDictionary<string, string>
+    {
+        public int Count => 1;
+
+        public IEnumerable<string> Keys => throw new InvalidOperationException("the stored map cannot be read");
+
+        public IEnumerable<string> Values => throw new InvalidOperationException("the stored map cannot be read");
+
+        public string this[string key] => throw new InvalidOperationException("the stored map cannot be read");
+
+        public bool ContainsKey(string key) => throw new InvalidOperationException("the stored map cannot be read");
+
+        public bool TryGetValue(string key, out string value) => throw new InvalidOperationException("the stored map cannot be read");
+
+        public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => throw new InvalidOperationException("the stored map cannot be read");
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 
     private sealed class CountingSerializer : IJobSerializer
     {
@@ -208,6 +229,74 @@ public sealed class JobParametersTests
 
         written.Should().Equal([null], "nothing was set, so the success write leaves the parameters alone");
         store.Job(id).Parameters.Should().BeEquivalentTo(new Dictionary<string, string> { ["tenant"] = "\"initech\"" });
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-30")]
+    public async Task StoredParametersNoStoreCanKeep_AreLoggedAndDropped_SoTheSuccessWriteStillLands()
+    {
+        var log = new PipelineLog();
+        var written = new ConcurrentQueue<IReadOnlyDictionary<string, string>?>();
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)))
+        {
+            CorruptParameters = stored => new Dictionary<string, string>(stored)
+            {
+                ["padded "] = "1",
+                ["blank"] = " ",
+                ["nul"] = "\"a\u0000b\"",
+                ["missing"] = null!,
+            },
+        };
+        var inner = (InMemoryJobStore)store.Inner;
+        var id = inner.InsertForTest(
+            new NewJob("PipeJob", """{"Number":1,"ReadKey":"tenant","WriteKey":"handled","WriteValue":7}""", "default"),
+            JobState.Enqueued,
+            parameters: new Dictionary<string, string> { ["tenant"] = "\"initech\"" });
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log));
+        store.OnCompletionParameters = written.Enqueue;
+
+        await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
+
+        log.Reads["handler 1"].Should().Be("initech", "the valid stored parameter is still read");
+        written.Should().ContainSingle().Which.Should().BeEquivalentTo(
+            new Dictionary<string, string> { ["tenant"] = "\"initech\"", ["handled"] = "7" }, "what no store can keep is not written back");
+        var dropped = node.Logged("StoredParametersInvalid").Should().ContainSingle().Subject;
+        (dropped.EventId.Id, dropped.Level).Should().Be((2055, LogLevel.Warning));
+        dropped.Message.Should().Contain(id.Value).And.Contain("4").And.NotContain("padded");
+        node.Logged("JobCompletionFailed").Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-30")]
+    public async Task StoredParametersReadAsNull_CountAsNone()
+    {
+        var log = new PipelineLog();
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start))) { CorruptParameters = _ => null };
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log).AddWorker(o => o.Concurrency = 1));
+
+        var id = await node.Client.EnqueueAsync(new PipeJob(1, ReadKey: "tenant", WriteKey: "handled", WriteValue: 7), ct: Ct);
+        await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
+
+        log.Reads["handler 1"].Should().BeNull();
+        store.Job(id).Parameters.Should().BeEquivalentTo(new Dictionary<string, string> { ["handled"] = "7" });
+        node.Logged("JobRunFailed").Should().BeEmpty();
+        node.Logged("StoredParametersInvalid").Should().BeEmpty("a store that has no map has no invalid parameter");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-30")]
+    public async Task StoredParametersThatCannotBeRead_FailTheExecution_AndNotTheRun()
+    {
+        var log = new PipelineLog();
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start))) { CorruptParameters = _ => new UnreadableParameters() };
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log));
+
+        var id = await node.Client.EnqueueAsync(new PipeJob(1), ct: Ct);
+        await node.RunUntilAsync(() => node.Logged("JobExecutionFailed").Count == 1, "the execution failed");
+
+        node.Logged("JobExecutionFailed").Single().Message.Should().Contain(id.Value);
+        node.Logged("JobRunFailed").Should().BeEmpty("a failed execution keeps its slot until the lease ends");
+        log.Steps.Should().BeEmpty();
     }
 
     [Fact]

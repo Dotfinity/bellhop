@@ -218,4 +218,9 @@ internal static partial class BellhopLog
         Message = "The trace context stored on job {JobId} is not a valid W3C trace context, so the job runs without one. " +
             "Another writer stored it; Bellhop stores only valid ones.")]
     public static partial void StoredTraceContextInvalid(ILogger logger, JobId jobId);
+
+    [LoggerMessage(EventId = 2055, EventName = "StoredParametersInvalid", Level = LogLevel.Warning,
+        Message = "{Count} parameters stored on job {JobId} are not ones a store can keep, so the run does not see them, " +
+            "and a success write that stores parameters leaves them out. Another writer stored them; Bellhop stores only valid ones.")]
+    public static partial void StoredParametersInvalid(ILogger logger, JobId jobId, int count);
 }
