@@ -16,7 +16,7 @@ namespace Bellhop;
 /// they are marked <see langword="required"/> or <see cref="JsonRequiredAttribute"/>. Through a
 /// <see cref="JsonSerializerContext"/>, a missing <see langword="init"/>-only or <see langword="required"/> property
 /// gets the default of its type rather than its initializer, because the generated code sets it in the constructor
-/// call.
+/// call. Options that preserve references are rejected.
 /// </remarks>
 public sealed class SystemTextJsonJobSerializer : IJobSerializer
 {
@@ -39,12 +39,13 @@ public sealed class SystemTextJsonJobSerializer : IJobSerializer
     /// changes to them have no effect. Without a type info resolver, reflection-based metadata is used.
     /// </summary>
     /// <param name="options">The serializer options.</param>
+    /// <exception cref="ArgumentException">The options preserve references.</exception>
     [RequiresUnreferencedCode(ReflectionMessage)]
     [RequiresDynamicCode(ReflectionMessage)]
     public SystemTextJsonJobSerializer(JsonSerializerOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _options = Tolerant(options, options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver());
+        _options = Tolerant(options, options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver(), nameof(options));
     }
 
     /// <summary>
@@ -52,10 +53,11 @@ public sealed class SystemTextJsonJobSerializer : IJobSerializer
     /// the context does not include cannot be written or read.
     /// </summary>
     /// <param name="context">The serializer context.</param>
+    /// <exception cref="ArgumentException">The context's options preserve references.</exception>
     public SystemTextJsonJobSerializer(JsonSerializerContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        _options = Tolerant(context.Options, context);
+        _options = Tolerant(context.Options, context, nameof(context));
     }
 
     /// <inheritdoc />
@@ -74,8 +76,19 @@ public sealed class SystemTextJsonJobSerializer : IJobSerializer
         return JsonSerializer.Deserialize(payload, _options.GetTypeInfo(jobType));
     }
 
-    private static JsonSerializerOptions Tolerant(JsonSerializerOptions options, IJsonTypeInfoResolver resolver)
+    private static JsonSerializerOptions Tolerant(
+        JsonSerializerOptions options, IJsonTypeInfoResolver resolver, string paramName)
     {
+        // Preserve fails a read on any unknown $-prefixed property, and no modifier can relax that.
+        if (options.ReferenceHandler is not null && options.ReferenceHandler != ReferenceHandler.IgnoreCycles)
+        {
+            throw new ArgumentException(
+                "Job payloads cannot preserve references: ReferenceHandler.Preserve writes $id and $ref metadata " +
+                "into stored payloads and fails reads that meet an unknown $-prefixed property. " +
+                "Use ReferenceHandler.IgnoreCycles or no ReferenceHandler.",
+                paramName);
+        }
+
         var tolerant = new JsonSerializerOptions(options)
         {
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,

@@ -92,6 +92,31 @@ public sealed class PayloadVersionToleranceTests
         job.Name.Should().Be("kept");
     }
 
+    [Fact]
+    [Trait("Req", "INV-121")]
+    [Trait("Req", "TECH-6")]
+    public void PreservedReferences_AreRejected_BecauseTheyMakeMetadataPropertiesFailReads()
+    {
+        var options = new JsonSerializerOptions { ReferenceHandler = ReferenceHandler.Preserve };
+
+        var act = () => new SystemTextJsonJobSerializer(options);
+
+        act.Should().Throw<ArgumentException>().WithParameterName("options").WithMessage("*ReferenceHandler*");
+    }
+
+    [Fact]
+    [Trait("Req", "INV-121")]
+    [Trait("Req", "TECH-6")]
+    public void IgnoredCycles_StillReadAnUnknownMetadataProperty()
+    {
+        var serializer = new SystemTextJsonJobSerializer(new JsonSerializerOptions { ReferenceHandler = ReferenceHandler.IgnoreCycles });
+        var (registration, payloads) = Setup<StrictReader>(serializer);
+
+        var job = (StrictReader)payloads.Read(registration, """{"Count":5,"$type":"x","$id":"1"}""");
+
+        job.Count.Should().Be(5);
+    }
+
     [Theory]
     [Trait("Req", "INV-121")]
     [Trait("Req", "INV-120")]
