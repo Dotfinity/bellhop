@@ -176,4 +176,73 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### Decisions and trade-offs
+
+- **Open question 1 (TECH-6, TECH-7, TECH-17, TECH-18): the public shapes.**
+  - Attributes: `[JobName(name, Aliases = string[], Display = string?)]`, `[Queue(name)]`, `[Priority(int)]`, `[Retry(maxAttempts)]` (attempts in total, at least 1), `[Timeout(seconds)]` (whole seconds, because an attribute cannot take a TimeSpan), `[Unique(Policy = DuplicatePolicy.…)]` (Ignore when not given, as REQ-107 says), `[Concurrency(key)]` and `[Recurring(name, schedule)]` (AllowMultiple, because AddRecurring can also be called several times for one type).
+  - Every attribute is sealed, applies to classes and structs, has Inherited = false (metadata belongs to the registered type, and an inherited [JobName] would give two types one name) and only holds values. The values are checked when the type is registered, not when the attribute is read. A bad value fails registration with a message that names the type and the value.
+  - Each attribute carries only what this story needs. Later stories add the members they own: backoff on [Retry] (ST-011), how the unique key is formed on [Unique] (ST-019), Max on [Concurrency] (ST-042), and time mode, zone and policies on [Recurring] (ST-022).
+  - `DuplicatePolicy` (Ignore, Error, ReplaceSchedule) is defined here because [Unique] carries it. EnqueueOptions (TECH-20, ST-007) and ST-019 should use the same enum.
+  - Fluent form: the public `JobMetadataBuilder` with `Queue(string)`, `Priority(int)`, `Retry(int)`, `Timeout(TimeSpan)`, `Unique(DuplicatePolicy = Ignore)` and `Concurrency(string)`, validated the same way as the attributes. It has an internal constructor. ST-005 exposes it from AddBellhop, for example `ConfigureJob<TJob>(Action<JobMetadataBuilder>)`, through `JobRegistry.Configure(type)`, which can be called before or after the type is registered. The fluent form of [Recurring] is AddRecurring (TECH-22). It goes through the builder's internal `Recurring(name, schedule)`, and ST-005 may change that schedule type once ST-003's schedule types exist.
+  - `IJobSerializer` has `string Serialize(object job, Type jobType)` and `object? Deserialize(string payload, Type jobType)`. It works on strings because the stored form is a JSON document: text or jsonb columns, a Redis string, shown in the dashboard. The size limits of ST-007 can measure its UTF-8 bytes. It is synchronous because payloads are at most 1 MB and in memory.
+  - Replacing the serializer: register a singleton `IJobSerializer`. ST-005 should register the default with TryAddSingleton. Microsoft DI returns the last registration, so the application's serializer wins whether it is registered before or after AddBellhop.
+  - Options or a context: construct `new SystemTextJsonJobSerializer(options)` or `new SystemTextJsonJobSerializer(context)` and register it. This is the same mechanism as replacing the serializer, so AddBellhop needs nothing extra. Options are copied, so later changes to them have no effect.
+  - Default options are System.Text.Json's General defaults (PascalCase, case-sensitive), not the Web defaults. A source-generated context also defaults to General, so an application that moves from reflection to a context (Native AOT, ST-085) reads its stored payloads unchanged. With Web defaults, camelCase payloads read through a General context would leave every property at its default without an error.
+- **Open question 2 (TECH-14, TECH-15): a result job's handler implements `IJobHandler<TJob, TResult> where TJob : IJob<TResult>`**, with `Task<TResult> HandleAsync(TJob job, JobContext ctx, CancellationToken ct)`. `IJob<TResult>` does not extend `IJob`, and `IJobHandler<TJob>` requires `TJob : IJob`. So the compiler gives a result job no result-less handler shape. Registration rejects a type that implements both, or two `IJob<T>`, because its handler shape would be ambiguous. Either way each job type has exactly one handler shape.
+- **Open question 3 (REQ-101, INV-120): one name-table entry per name and per alias, compared ordinally and case-sensitively**, the way stores compare text.
+  - Registration fails, and adds nothing, when a name or alias is already used by another type: two types with the same simple name, a name equal to another job's alias, or an alias equal to another job's name. The InvalidOperationException names both types and says whether the clash is a name or an alias. Failing at registration surfaces the clash at startup, before a stored job could be read as the wrong type.
+  - The same job type with the same handler again is a no-op, so an assembly scan plus an explicit AddJob is safe. The same job type with another handler fails, because a job type has one handler.
+  - A blank or padded name or alias fails registration, and so does a name or alias listed twice on one type.
+  - The simple name is `Type.Name`. A nested type is `NestedJob`, without its declaring type. A closed generic job type needs a [JobName], because `Type.Name` (`Envelope`1`) is the same for every type argument. An open generic type is never a job.
+  - The handler must be a concrete class, not an open generic type definition, that implements the matching handler interface for exactly that job type.
+  - Concurrency: registration takes a lock, and lookups are lock-free over concurrent dictionaries. Two concurrent registrations of one name leave exactly one winner, which is tested.
+- **Open question 4 (INV-121): a missing property keeps the value the type declares** (a property initializer or a constructor-parameter default), otherwise the default of its type. A property marked `required` or [JsonRequired] does not fail the read. The default serializer always reads tolerantly, whatever options or context it is given:
+  - a modifier clears IsRequired on every property;
+  - unmapped members are skipped, which overrides the options and a type-level `[JsonUnmappedMemberHandling(Disallow)]`;
+  - on .NET 9 and later, RespectRequiredConstructorParameters is turned off.
+
+  Trade-off: a non-nullable required property can be null after an older payload is read, and the handler has to handle that. An application that wants strict reads writes its own IJobSerializer.
+- **Open question 5 (INV-120, INV-121): an unreadable payload throws the public `JobPayloadException`.** That covers malformed JSON, a property whose type changed, an array, an empty payload, JSON `null`, an undeclared discriminator, and a serializer that returns another type. The exception carries the job name and type and has the serializer's exception as its inner exception. Its message never includes payload content. Write failures throw it too, and they reach the caller of EnqueueAsync (ST-007).
+  - For ST-008 and ST-011, the recommendation is to treat the exception as a failed attempt: retried, then dead-lettered, and logged with a stable EventId and the job id where the job id is known. During a rolling deploy, another node's version of the type may be able to read the payload, and dead-lettering keeps the job so it can be requeued after a fix. Because the exception type is public, an IRetryPolicy can refuse retries for it.
+  - `JobPayloads` does not log, because it does not know the job id and logging there as well would log each failure twice.
+- **Internal by default.** The name table (`JobRegistry`, `JobRegistration`), the metadata model (`JobMetadata`) and the payload path (`JobPayloads`) are internal, and the tests see them through InternalsVisibleTo. The public surface is only what applications use, which keeps NFR-20's frozen surface small. Display reaches the dashboard (ST-080) through whatever public API that story needs.
+- **Global defaults are not applied here.** `JobRegistry.GetMetadata` returns the fluent value over the attribute value, and null means not set on the type. The owning stories compute "per enqueue ?? job type ?? global default", because several defaults (MaxAttempts, timeout) can be changed globally and a per-enqueue value beats them all. Recurring definitions merge by recurring name, so a fluent definition replaces the attribute's definition with the same name.
+- **JobContext is a sealed class with no members and an internal constructor.** ST-008 adds its members and CreateForTest.
+- **Trimming:** the parameterless and options constructors of SystemTextJsonJobSerializer carry [RequiresUnreferencedCode] and [RequiresDynamicCode], following ST-001's rule. The context constructor carries neither. The core builds with zero trim warnings.
+- **Property tests use seeded `System.Random` loops** (`RandomCases.ForAll`), not FsCheck or CsCheck. They need no new dependency, and the failure message gives the seed that reproduces the case. There is no shrinking.
+- **.editorconfig turns off CA1859 for tests**, because tests call handlers and serializers through their contracts on purpose.
+- **The answers above are not yet in the specs.** As with ST-001, putting them there through refiner-requirements is left to the owner.
+
+### What was verified
+
+- `bash eng/gate.sh` passes with 282 tests: 103 in Bellhop.Tests on each of net8.0 and net10.0, plus the 76 package checks.
+- `stories.py coverage tests` reports nothing for ST-002. Every owned item has a tagged test.
+- Each guarding test was shown to fail without the code it guards, using temporary edits that were then reverted:
+  - without the tolerance modifier, the INV-121 tests fail, the property test included;
+  - a `Type.GetType("…")` call added to the core fails the inspection test;
+  - without the instance-of check in `JobPayloads.Read`, the wrong-type test fails;
+  - with the attribute put over the fluent value, or recurring definitions merged the other way, the INV-123 tests fail, both property tests included.
+- **TECH-14 (inspection, partly automated):** the core package ships no analyzer or generator, and `CoreApi_TakesNoExpression` checks that no public method or constructor takes an Expression. The test project's job types and handlers are plain classes and records. The SDK's System.Text.Json generator runs only for `TestJsonContext`, which tests TECH-6 and is not needed for registration.
+- **TECH-15 (inspection, automated):** `CoreHandlerContracts_OfferExactlyOneShapeEach` checks that the core exports exactly two handler interfaces, each with one HandleAsync of the specified parameters and return type. No engine exists yet that could look for another shape.
+- **TECH-17 (inspection, automated):** `MetadataAttributes_AreDataOnly` checks that each attribute is sealed, derives from Attribute, declares only property accessors and is not inherited. `ReadingAnInvalidAttribute_RunsNoValidation` checks that reading invalid values never throws.
+- **INV-120 (inspection, partly automated):**
+  - `CoreAssembly_ReferencesNoApiThatTurnsAStringIntoAType` scans the core's member references for Type.GetType, Assembly.Load/GetType, Activator.CreateInstanceFrom, AssemblyLoadContext.LoadFrom\* and similar calls.
+  - The property test reads 500 random payloads carrying `$type` entries, assembly-qualified names and names of other loaded types. It shows that only the registered type is ever produced, that no Tripwire instance is constructed, and that no AssemblyResolve fires for an assembly named in the data.
+  - By reading the code: the only way from a stored name to a type is a dictionary lookup in `JobRegistry.TryResolve`, and `JobPayloads.Read` takes the type from the registration.
+- **TECH-5 / TECH-7 (inspection):** System.Text.Json is in the shared framework, so the core still has no package dependencies, and the package checks pass. By grep, `SystemTextJsonJobSerializer` is the only code in the core that calls JsonSerializer, and `JobPayloads` is the only code that calls IJobSerializer.
+
+### Assumed
+
+- ST-005 builds AddJob, the assembly scan and the fluent ConfigureJob on `JobRegistry.Register(type, handlerType)` and `JobRegistry.Configure(type)`, and registers the default serializer with TryAddSingleton. If AddBellhop constructs the reflection-based default, its [RequiresUnreferencedCode] reaches AddBellhop's callers unless ST-005 finds a trim-safe route, such as a feature-switch guard on `JsonSerializer.IsReflectionEnabledByDefault`. That is ST-005's decision.
+- ST-008 resolves `JobRegistration.HandlerServiceType` from the execution scope, and logs JobPayloadException with an EventId and the job id.
+- "Simple name" in REQ-101 means `Type.Name`, and job names are case-sensitive.
+- No upper bound is checked on a timeout. ST-014 has to handle a timeout longer than a timer accepts.
+
+### Where to look hardest
+
+- `SystemTextJsonJobSerializer.Tolerant`: it deliberately overrides the application's options (unmapped members, required properties) to keep INV-121, and the context path relies on `WithAddedModifier` over source-generated metadata on .NET 8.
+- `JobRegistry.Register`: the clash rules, the idempotent re-registration, and that every check runs before anything is added, so a failed registration leaves the table unchanged.
+- The `DynamicallyAccessedMembers` annotations on `Register` and `JobRegistration.HandlerType`, which ST-005 and ST-008 rely on to pass handler types to DI without trim warnings.
+- The banned-API list in `CoreAssembly_ReferencesNoApiThatTurnsAStringIntoAType` is a heuristic. It catches direct calls, not calls made through reflection.
