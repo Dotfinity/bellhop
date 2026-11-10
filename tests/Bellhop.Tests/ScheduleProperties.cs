@@ -124,6 +124,69 @@ public sealed class ScheduleProperties
     }
 
     /// <summary>
+    /// Every zone of the host, not only the sampled ones: in zones whose base offset changed, TimeZoneInfo's
+    /// local-time methods can disagree with the offsets it gives for instants, which are what a change is.
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-228")]
+    [Trait("Req", "REQ-229")]
+    public void LocalTimesAroundEveryChangeOfEveryZone_MapToTheInstantsTheZonesOffsetsGive()
+    {
+        var checkedChanges = 0;
+        foreach (var zone in TimeZoneInfo.GetSystemTimeZones())
+        {
+            // A daily scan keeps this fast; a change with another within a day of it is left out, because the
+            // expected instants below assume one change.
+            var changes = Enumerable.Range(2000, 38)
+                .SelectMany(year => Transitions(zone, year, TimeSpan.FromDays(1)))
+                .Where(change => IsTheOnlyChangeWithinADay(zone, change));
+            foreach (var change in changes)
+            {
+
+                var low = Math.Min(change.LocalBefore.Ticks, change.LocalAfter.Ticks);
+                var high = Math.Max(change.LocalBefore.Ticks, change.LocalAfter.Ticks);
+                long[] locals =
+                [
+                    FloorToSecond(low) - TimeSpan.TicksPerHour, CeilingToSecond(low), FloorToSecond(low + ((high - low) / 2)),
+                    CeilingToSecond(high), CeilingToSecond(high) + (10 * TimeSpan.TicksPerMinute),
+                ];
+
+                foreach (var local in locals.Select(ticks => new DateTime(ticks)))
+                {
+                    var expected = new DateTimeOffset(
+                        local.Ticks < low ? local.Ticks - change.Before.Ticks
+                        : local.Ticks >= high ? local.Ticks - change.After.Ticks
+                        : change.IsGap ? CeilingToSecond(change.At.UtcTicks)
+                        : local.Ticks - change.Before.Ticks,
+                        TimeSpan.Zero);
+                    var schedule = CronSchedule.Parse(
+                        string.Create(CultureInfo.InvariantCulture, $"{local.Second} {local.Minute} {local.Hour} {local.Day} {local.Month} *"));
+
+                    Schedule.NextOccurrence(schedule, expected.AddDays(-1), zone)
+                        .Should().Be(expected, $"{local:s} local in {zone.Id} around its change at {change.At:O}");
+                }
+
+                checkedChanges++;
+            }
+        }
+
+        checkedChanges.Should().BeGreaterThan(100);
+    }
+
+    private static bool IsTheOnlyChangeWithinADay(TimeZoneInfo zone, ZoneTransition change)
+    {
+        for (var instant = change.At.AddDays(-1); instant < change.At.AddDays(1); instant = instant.AddMinutes(15))
+        {
+            if (zone.GetUtcOffset(instant) != (instant < change.At ? change.Before : change.After))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// A random cron expression with the sets it means, built without the parser, and the occurrences the
     /// specification gives for it, found by listing every matching local time.
     /// </summary>

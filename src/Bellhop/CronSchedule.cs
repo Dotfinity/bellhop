@@ -27,6 +27,9 @@ public sealed class CronSchedule : ISchedule
     // Monday 29 February, which can be 40 years away.
     private const int SearchYears = 100;
 
+    // TimeZoneInfo's limit on an offset, so an instant whose local time is a given one lies within this of it.
+    private const long MaxOffsetTicks = 14 * TimeSpan.TicksPerHour;
+
     private static readonly CronField Seconds = new("second", 0, 59, null);
     private static readonly CronField Minutes = new("minute", 0, 59, null);
     private static readonly CronField Hours = new("hour", 0, 23, null);
@@ -141,18 +144,26 @@ public sealed class CronSchedule : ISchedule
     /// <returns>The expression.</returns>
     public override string ToString() => Expression;
 
+    // The first instant whose local time is the given one, or the gap's end when the zone skips it. Only offsets of
+    // instants are used: in zones whose base offset changed, IsInvalidTime, IsAmbiguousTime and GetUtcOffset(DateTime)
+    // can disagree with them, and run a valid time late or a repeated one at its second instance.
     private static long ToUtcTicks(DateTime local, TimeZoneInfo zone)
     {
-        if (zone.IsInvalidTime(local))
+        var first = long.MaxValue;
+        foreach (var probe in (ReadOnlySpan<long>)[local.Ticks - MaxOffsetTicks, local.Ticks, local.Ticks + MaxOffsetTicks])
         {
-            return GapEndUtcTicks(local, zone);
+            var utc = local.Ticks - OffsetTicksAt(probe, zone);
+            if (utc < first && utc + OffsetTicksAt(utc, zone) == local.Ticks)
+            {
+                first = utc;
+            }
         }
 
-        var offset = zone.IsAmbiguousTime(local)
-            ? zone.GetAmbiguousTimeOffsets(local).Max()
-            : zone.GetUtcOffset(local);
-        return local.Ticks - offset.Ticks;
+        return first != long.MaxValue ? first : GapEndUtcTicks(local, zone);
     }
+
+    private static long OffsetTicksAt(long utcTicks, TimeZoneInfo zone) =>
+        zone.GetUtcOffset(new DateTime(Math.Clamp(utcTicks, 0, DateTime.MaxValue.Ticks), DateTimeKind.Utc)).Ticks;
 
     // The first whole second whose local time is later than a local time the zone skips.
     private static long GapEndUtcTicks(DateTime skipped, TimeZoneInfo zone)
@@ -163,7 +174,7 @@ public sealed class CronSchedule : ISchedule
         while (after - before > 1)
         {
             var middle = before + ((after - before) / 2);
-            var middleLocal = middle + zone.GetUtcOffset(new DateTime(middle, DateTimeKind.Utc)).Ticks;
+            var middleLocal = middle + OffsetTicksAt(middle, zone);
             if (middleLocal > skipped.Ticks)
             {
                 after = middle;

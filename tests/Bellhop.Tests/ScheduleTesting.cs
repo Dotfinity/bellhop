@@ -58,22 +58,24 @@ public static class ScheduleTesting
     }
 
     /// <summary>
-    /// The zone's changes in one year, found from its offsets alone: an hourly scan, then a search to the tick.
+    /// The zone's changes in one year, found from its offsets alone: a scan an hour (or <paramref name="step"/>) at
+    /// a time, then a search to the tick. A coarser scan misses changes that are undone within one step.
     /// </summary>
-    public static List<ZoneTransition> Transitions(TimeZoneInfo zone, int year)
+    public static List<ZoneTransition> Transitions(TimeZoneInfo zone, int year, TimeSpan? step = null)
     {
+        var stride = step ?? TimeSpan.FromHours(1);
         var transitions = new List<ZoneTransition>();
         var end = At(year + 1, 1, 1);
-        for (var hour = At(year, 1, 1); hour < end; hour = hour.AddHours(1))
+        for (var hour = At(year, 1, 1); hour < end; hour += stride)
         {
             var before = zone.GetUtcOffset(hour);
-            if (zone.GetUtcOffset(hour.AddHours(1)) == before)
+            if (zone.GetUtcOffset(hour + stride) == before)
             {
                 continue;
             }
 
             long unchanged = hour.UtcTicks;
-            long changed = hour.AddHours(1).UtcTicks;
+            long changed = (hour + stride).UtcTicks;
             while (changed - unchanged > 1)
             {
                 var middle = unchanged + ((changed - unchanged) / 2);
@@ -109,6 +111,8 @@ public static class ScheduleTesting
             }
         }
     }
+
+    public static long FloorToSecond(long ticks) => ticks - (ticks % TimeSpan.TicksPerSecond);
 
     public static long CeilingToSecond(long ticks)
     {
