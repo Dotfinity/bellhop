@@ -181,9 +181,15 @@ public sealed class JobParametersTests
     public async Task ParametersSetDuringAnExecution_AreStoredWithTheJob_AndReadBackThroughGetAsync()
     {
         var log = new PipelineLog();
-        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var claimsAnswered = 0;
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)))
+        {
+            OnClaim = _ => Interlocked.Increment(ref claimsAnswered),
+        };
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log).UseMiddleware<ParameterMiddleware>());
 
+        // Otherwise the worker's first claim can run the job before it is read unrun.
+        await Eventually.Async(() => Volatile.Read(ref claimsAnswered) > 0, "the worker's first claim found nothing");
         var id = await node.Client.EnqueueAsync(new PipeJob(1, WriteKey: "handled", WriteValue: 7), ct: Ct);
         (await node.Client.GetAsync(id, Ct))!.Parameters.Should().BeEmpty();
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");

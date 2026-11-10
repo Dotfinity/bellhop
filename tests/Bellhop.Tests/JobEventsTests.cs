@@ -88,9 +88,15 @@ public sealed class JobEventsTests
     public async Task ObserverThatReadsTheJobWhenCalled_SeesTheStateTheTransitionWrote()
     {
         var events = new EventLog();
-        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var claimsAnswered = 0;
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)))
+        {
+            OnClaim = _ => Interlocked.Increment(ref claimsAnswered),
+        };
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddObserver<StoreReadingObserver>(events));
 
+        // Otherwise the worker's first claim can take the job before OnEnqueued reads it.
+        await Eventually.Async(() => Volatile.Read(ref claimsAnswered) > 0, "the worker's first claim found nothing");
         var id = await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct);
         await node.RunUntilAsync(() => events.Of(id).Count == 3, "three events were raised");
 

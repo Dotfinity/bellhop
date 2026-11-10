@@ -158,7 +158,9 @@ public sealed class ParentAndTraceTests
 
         spawned.Contexts[1].TraceContext.Should().Be(default(ActivityContext));
         inner.Job(spawned.Children.Single().Id).TraceParent.Should().BeNull();
-        node.Logged("StoredTraceContextInvalid").Should().ContainSingle().Which.Message.Should().Contain(parent.Value);
+        // The child may be claimed too, through the same corrupting store, so only the parent's entry is counted.
+        node.Logged("StoredTraceContextInvalid").Where(e => e.Message.Contains(parent.Value, StringComparison.Ordinal))
+            .Should().ContainSingle("the parent's stored trace context is invalid");
     }
 
     private static string Payload(SpawnJob job) => JsonSerializer.Serialize(job);
