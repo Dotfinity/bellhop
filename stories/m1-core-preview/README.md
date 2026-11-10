@@ -17,7 +17,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 4 | [ST-004 Define the job store contract and the in-memory store](../completed/m1-core-preview/004-store-contract.md) | ST-002 | 3 | done (2026-11-10) |
 | 5 | [ST-005 Register Bellhop with AddBellhop, AddClient and AddWorker](../completed/m1-core-preview/005-host-registration.md) | ST-004, ST-003 | 4 | done (2026-11-10) |
 | 6 | [ST-006 Start a node: option validation, schema checks and the startup summary](../completed/m1-core-preview/006-node-startup.md) | ST-005 | 5 | done (2026-11-10) |
-| 7 | [ST-007 Enqueue and schedule jobs](007-enqueue-and-schedule.md) | ST-006 | 6 | not started |
+| 7 | [ST-007 Enqueue and schedule jobs](../completed/m1-core-preview/007-enqueue-and-schedule.md) | ST-006 | 6 | done (2026-11-10) |
 | 8 | [ST-008 Claim and run jobs on a worker](008-claim-and-run.md) | ST-007 | 7 | not started |
 | 9 | [ST-009 Order claims by queue and priority, and pause queues or all processing](009-queues-and-pauses.md) | ST-008 | 8 | not started |
 | 10 | [ST-010 Hook into execution: middleware, parameters and job events](010-execution-pipeline.md) | ST-008 | 8 | not started |
