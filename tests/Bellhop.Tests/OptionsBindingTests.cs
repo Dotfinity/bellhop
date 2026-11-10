@@ -103,8 +103,10 @@ public sealed class OptionsBindingTests
         {
             var configuration = new Dictionary<string, string?>();
             var expected = new Dictionary<PropertyInfo, object?>();
-            var global = new List<Action<BellhopOptions>>();
-            var worker = new List<Action<BellhopWorkerOptions>>();
+            var globalInBuilder = new List<Action<BellhopOptions>>();
+            var workerInBuilder = new List<Action<BellhopWorkerOptions>>();
+            var servicesBefore = new List<Action<IServiceCollection>>();
+            var servicesAfter = new List<Action<IServiceCollection>>();
 
             foreach (var (property, section, defaults) in BoundOptions())
             {
@@ -120,13 +122,20 @@ public sealed class OptionsBindingTests
 
                 if (inCode is not null)
                 {
-                    if (property.DeclaringType == typeof(BellhopOptions))
+                    var isGlobal = property.DeclaringType == typeof(BellhopOptions);
+                    switch (random.Next(3))
                     {
-                        global.Add(o => property.SetValue(o, inCode));
-                    }
-                    else
-                    {
-                        worker.Add(o => property.SetValue(o, inCode));
+                        case 0 when isGlobal:
+                            globalInBuilder.Add(o => property.SetValue(o, inCode));
+                            break;
+                        case 0:
+                            workerInBuilder.Add(o => property.SetValue(o, inCode));
+                            break;
+                        case var way:
+                            (way == 1 ? servicesBefore : servicesAfter).Add(isGlobal
+                                ? services => services.Configure<BellhopOptions>(o => property.SetValue(o, inCode))
+                                : services => services.Configure<BellhopWorkerOptions>(o => property.SetValue(o, inCode)));
+                            break;
                     }
                 }
 
@@ -140,11 +149,13 @@ public sealed class OptionsBindingTests
                 builder.Configuration.AddInMemoryCollection(configuration);
             }
 
+            servicesBefore.ForEach(configure => configure(builder.Services));
             builder.Services.AddBellhop(bellhop =>
             {
-                global.ForEach(configure => bellhop.Configure(configure));
-                bellhop.AddWorker(o => worker.ForEach(configure => configure(o)));
+                globalInBuilder.ForEach(configure => bellhop.Configure(configure));
+                bellhop.AddWorker(o => workerInBuilder.ForEach(configure => configure(o)));
             });
+            servicesAfter.ForEach(configure => configure(builder.Services));
 
             if (codeFirst)
             {
@@ -184,6 +195,52 @@ public sealed class OptionsBindingTests
         using var host = builder.Build();
 
         host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.PollInterval.Should().Be(TimeSpan.FromSeconds(3));
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-17")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PollIntervalSetWithServicesConfigure_UsesTheCodeValue_BeforeOrAfterAddBellhop(bool beforeAddBellhop)
+    {
+        var builder = HostingTesting.Builder(new Dictionary<string, string?> { ["Bellhop:PollInterval"] = "00:00:09" });
+        if (beforeAddBellhop)
+        {
+            builder.Services.Configure<BellhopOptions>(o => o.PollInterval = TimeSpan.FromSeconds(3));
+        }
+
+        builder.Services.AddBellhop();
+        if (!beforeAddBellhop)
+        {
+            builder.Services.Configure<BellhopOptions>(o => o.PollInterval = TimeSpan.FromSeconds(3));
+        }
+
+        using var host = builder.Build();
+
+        host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.PollInterval.Should().Be(TimeSpan.FromSeconds(3));
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-17")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ConcurrencySetWithServicesConfigure_UsesTheCodeValue_BeforeOrAfterAddWorker(bool beforeAddWorker)
+    {
+        var builder = HostingTesting.Builder(new Dictionary<string, string?> { ["Bellhop:Worker:Concurrency"] = "9" });
+        if (beforeAddWorker)
+        {
+            builder.Services.Configure<BellhopWorkerOptions>(o => o.Concurrency = 3);
+        }
+
+        builder.Services.AddBellhop(bellhop => bellhop.AddWorker());
+        if (!beforeAddWorker)
+        {
+            builder.Services.Configure<BellhopWorkerOptions>(o => o.Concurrency = 3);
+        }
+
+        using var host = builder.Build();
+
+        host.Services.GetRequiredService<IOptions<BellhopWorkerOptions>>().Value.Concurrency.Should().Be(3);
     }
 
     [Fact]

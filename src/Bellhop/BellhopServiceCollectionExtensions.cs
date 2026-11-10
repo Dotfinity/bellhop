@@ -53,12 +53,10 @@ public static class BellhopServiceCollectionExtensions
         registration.AddStoreServices(services);
         services.TryAddSingleton(_ => BuildTooling.FromEntryAssembly());
 
-        services.AddOptions<BellhopOptions>().ValidateOnStart();
-        services.AddSingleton<IConfigureOptions<BellhopOptions>>(provider =>
-            new CodeOverConfiguration<BellhopOptions>(
-                provider.GetService<IConfiguration>(),
-                static (configuration, options) => configuration.GetSection(BellhopOptions.SectionName).Bind(options),
-                registration.OptionsInCode));
+        CodeOverConfiguration.Add<BellhopOptions>(
+            services,
+            static (configuration, options) => configuration.GetSection(BellhopOptions.SectionName).Bind(options),
+            registration.OptionsInCode);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<BellhopOptions>, BellhopOptionsValidator>());
 
         services.AddHostedService<BellhopHostedService>();

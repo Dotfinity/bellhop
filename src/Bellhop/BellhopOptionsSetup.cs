@@ -1,29 +1,48 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Bellhop;
 
 /// <summary>
-/// Binds options from configuration and then applies the code configuration, in one step, so a value set in code wins
-/// whichever was registered first.
+/// Registers an options type so that a value set in code wins over configuration: the section is bound before every
+/// code configuration, whoever registered it and whether before or after Bellhop.
 /// </summary>
-internal sealed class CodeOverConfiguration<TOptions>(
-    IConfiguration? configuration,
-    Action<IConfiguration, TOptions> bind,
-    IReadOnlyList<Action<TOptions>> inCode) : IConfigureOptions<TOptions>
-    where TOptions : class
+internal static class CodeOverConfiguration
 {
-    public void Configure(TOptions options)
+    public static void Add<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicParameterlessConstructor)] TOptions>(
+        IServiceCollection services,
+        Action<IConfiguration, TOptions> bind,
+        IReadOnlyList<Action<TOptions>> inCode)
+        where TOptions : class
     {
-        if (configuration is not null)
-        {
-            bind(configuration, options);
-        }
+        services.AddOptions<TOptions>().ValidateOnStart();
 
-        foreach (var configure in inCode)
+        // The options factory runs IConfigureOptions in registration order, so the binding goes first in the collection,
+        // ahead of any services.Configure the application called before AddBellhop.
+        services.Insert(0, ServiceDescriptor.Singleton<IConfigureOptions<TOptions>>(provider =>
+            new ConfigurationBinding<TOptions>(provider.GetService<IConfiguration>(), bind)));
+        services.Configure<TOptions>(options =>
         {
-            configure(options);
+            foreach (var configure in inCode)
+            {
+                configure(options);
+            }
+        });
+    }
+
+    private sealed class ConfigurationBinding<TOptions>(IConfiguration? configuration, Action<IConfiguration, TOptions> bind)
+        : IConfigureOptions<TOptions>
+        where TOptions : class
+    {
+        public void Configure(TOptions options)
+        {
+            if (configuration is not null)
+            {
+                bind(configuration, options);
+            }
         }
     }
 }

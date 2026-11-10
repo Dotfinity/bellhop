@@ -110,13 +110,10 @@ public sealed class BellhopBuilder
         if (!_registration.HasWorker)
         {
             _registration.HasWorker = true;
-            var inCode = _registration.WorkerOptionsInCode;
-            Services.AddOptions<BellhopWorkerOptions>().ValidateOnStart();
-            Services.AddSingleton<IConfigureOptions<BellhopWorkerOptions>>(services =>
-                new CodeOverConfiguration<BellhopWorkerOptions>(
-                    services.GetService<IConfiguration>(),
-                    static (configuration, options) => configuration.GetSection(BellhopWorkerOptions.SectionName).Bind(options),
-                    inCode));
+            CodeOverConfiguration.Add<BellhopWorkerOptions>(
+                Services,
+                static (configuration, options) => configuration.GetSection(BellhopWorkerOptions.SectionName).Bind(options),
+                _registration.WorkerOptionsInCode);
             Services.TryAddEnumerable(
                 ServiceDescriptor.Singleton<IValidateOptions<BellhopWorkerOptions>, BellhopWorkerOptionsValidator>());
             Services.TryAddSingleton<BellhopWorker>();
