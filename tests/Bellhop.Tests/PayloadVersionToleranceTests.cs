@@ -6,7 +6,7 @@ namespace Bellhop.Tests;
 
 public sealed class PayloadVersionToleranceTests
 {
-    public static TheoryData<string> Serializers => ["default", "strict options"];
+    public static TheoryData<string> Serializers => ["default", "strict options", "context", "strict context"];
 
     [Theory]
     [Trait("Req", "INV-121")]
@@ -57,6 +57,26 @@ public sealed class PayloadVersionToleranceTests
 
         payloads.Read(registration, """{"Name":"kept"}""").Should().Be(new RecordReader("kept", 7, false));
         payloads.Read(registration, "{}").Should().Be(new RecordReader(null, 7, false));
+    }
+
+    [Theory]
+    [Trait("Req", "INV-121")]
+    [InlineData("default", 9, 11, 12)]
+    [InlineData("strict options", 9, 11, 12)]
+    [InlineData("context", 0, 0, 0)]
+    [InlineData("strict context", 0, 0, 0)]
+    public void MissingInitOnlyOrRequiredProperty_KeepsItsInitializer_OnlyWithReflection(
+        string serializer, int initOnly, int requiredInit, int requiredSettable)
+    {
+        var (registration, payloads) = Setup<InitializedReader>(Create(serializer));
+
+        var job = (InitializedReader)payloads.Read(registration, """{"Name":"kept"}""");
+
+        job.Name.Should().Be("kept");
+        job.InitOnly.Should().Be(initOnly);
+        job.RequiredInit.Should().Be(requiredInit);
+        job.RequiredSettable.Should().Be(requiredSettable);
+        job.Settable.Should().Be(13, "a settable property's initializer is kept on every path");
     }
 
     [Theory]
@@ -180,7 +200,10 @@ public sealed class PayloadVersionToleranceTests
     private static SystemTextJsonJobSerializer Create(string serializer) => serializer switch
     {
         "default" => new SystemTextJsonJobSerializer(),
-        _ => new SystemTextJsonJobSerializer(StrictOptions()),
+        "strict options" => new SystemTextJsonJobSerializer(StrictOptions()),
+        "context" => new SystemTextJsonJobSerializer(ToleranceContext.Default),
+        "strict context" => new SystemTextJsonJobSerializer(StrictToleranceContext.Default),
+        _ => throw new ArgumentOutOfRangeException(nameof(serializer), serializer, null),
     };
 
     private static JsonSerializerOptions StrictOptions()
@@ -225,6 +248,19 @@ public sealed class PayloadVersionToleranceTests
         public int Count { get; set; }
     }
 
+    public sealed class InitializedReader : IJob
+    {
+        public string? Name { get; init; }
+
+        public int InitOnly { get; init; } = 9;
+
+        public required int RequiredInit { get; init; } = 11;
+
+        public required int RequiredSettable { get; set; } = 12;
+
+        public int Settable { get; set; } = 13;
+    }
+
     public sealed class JsonRequiredReader : IJob
     {
         [JsonRequired]
@@ -233,3 +269,22 @@ public sealed class PayloadVersionToleranceTests
         public string? Name { get; set; }
     }
 }
+
+[JsonSerializable(typeof(PayloadVersionToleranceTests.Reader))]
+[JsonSerializable(typeof(PayloadVersionToleranceTests.RecordReader))]
+[JsonSerializable(typeof(PayloadVersionToleranceTests.StrictReader))]
+[JsonSerializable(typeof(PayloadVersionToleranceTests.JsonRequiredReader))]
+[JsonSerializable(typeof(PayloadVersionToleranceTests.InitializedReader))]
+internal sealed partial class ToleranceContext : JsonSerializerContext;
+
+#if NET9_0_OR_GREATER
+[JsonSourceGenerationOptions(UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, RespectRequiredConstructorParameters = true)]
+#else
+[JsonSourceGenerationOptions(UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
+#endif
+[JsonSerializable(typeof(PayloadVersionToleranceTests.Reader))]
+[JsonSerializable(typeof(PayloadVersionToleranceTests.RecordReader))]
+[JsonSerializable(typeof(PayloadVersionToleranceTests.StrictReader))]
+[JsonSerializable(typeof(PayloadVersionToleranceTests.JsonRequiredReader))]
+[JsonSerializable(typeof(PayloadVersionToleranceTests.InitializedReader))]
+internal sealed partial class StrictToleranceContext : JsonSerializerContext;

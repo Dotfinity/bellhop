@@ -13,7 +13,10 @@ namespace Bellhop;
 /// Reads are tolerant whatever the options say, so a payload written by another version of a job type still reads:
 /// properties the type no longer has are skipped, and properties missing from the payload keep the value the type
 /// gives them (an initializer or a constructor parameter default, otherwise the default of their type), even when
-/// they are marked <see langword="required"/> or <see cref="JsonRequiredAttribute"/>.
+/// they are marked <see langword="required"/> or <see cref="JsonRequiredAttribute"/>. Through a
+/// <see cref="JsonSerializerContext"/>, a missing <see langword="init"/>-only or <see langword="required"/> property
+/// gets the default of its type rather than its initializer, because the generated code sets it in the constructor
+/// call.
 /// </remarks>
 public sealed class SystemTextJsonJobSerializer : IJobSerializer
 {
