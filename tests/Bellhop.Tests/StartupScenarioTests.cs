@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -153,6 +154,21 @@ public sealed class StartupScenarioTests
 
         builder.Configuration["ConnectionStrings:Bellhop"].Should().Be(SecretScan.CanaryConnectionString);
         builder.Services.Should().Contain(d => d.ImplementationInstance is SecretScanningLoggerProvider);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-41")]
+    public void EveryTestHost_ScansEntriesBelowInformation()
+    {
+        // Its own findings, not the suite's: these leaks are on purpose.
+        var findings = new ConcurrentQueue<string>();
+        using var host = HostingTesting.Builder(findings: findings).Build();
+        var logger = host.Services.GetRequiredService<ILogger<StartupScenarioTests>>();
+
+        logger.Log(LogLevel.Debug, new EventId(1, "Leak"), "connecting with " + SecretScan.CanaryConnectionString, null, (s, _) => s);
+        logger.Log(LogLevel.Trace, new EventId(2, "Leak"), "Password=" + SecretScan.CanaryPassword, null, (s, _) => s);
+
+        findings.Should().HaveCount(3, "the Debug entry holds both canaries and the Trace entry the password");
     }
 
     [Fact]

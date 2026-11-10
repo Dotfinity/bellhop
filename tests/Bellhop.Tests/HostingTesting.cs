@@ -12,7 +12,11 @@ public static class HostingTesting
     /// A host with no default configuration sources, so only what a test adds is configured, besides the canary
     /// secrets. Everything it logs is scanned for them.
     /// </summary>
-    public static HostApplicationBuilder Builder(IDictionary<string, string?>? configuration = null, string? environment = null)
+    /// <param name="findings">Where the scan records what it finds; the suite's findings when null.</param>
+    public static HostApplicationBuilder Builder(
+        IDictionary<string, string?>? configuration = null,
+        string? environment = null,
+        ConcurrentQueue<string>? findings = null)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true, EnvironmentName = environment });
         builder.Configuration.AddInMemoryCollection(SecretScan.CanaryConfiguration);
@@ -21,7 +25,9 @@ public static class HostingTesting
             builder.Configuration.AddInMemoryCollection(configuration);
         }
 
-        builder.Logging.AddProvider(new SecretScanningLoggerProvider());
+        // The scan sees every level, though the host's minimum stays Information: secrets tend to leak in Debug.
+        builder.Logging.AddProvider(new SecretScanningLoggerProvider(findings));
+        builder.Logging.AddFilter<SecretScanningLoggerProvider>(null, LogLevel.Trace);
         return builder;
     }
 
