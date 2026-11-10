@@ -30,6 +30,10 @@ public interface IJobEvents
     Task OnEnqueued(JobEvent jobEvent, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>Called when a worker claimed a job to run it, before its handler runs, on the claiming node.</summary>
+    /// <remarks>
+    /// The handler waits for this call, while the node keeps renewing the job's lease. So a call that never returns
+    /// keeps the job processing on this node, without running it, until the process ends.
+    /// </remarks>
     /// <param name="jobEvent">The job and the attempt that starts.</param>
     /// <param name="ct">Cancelled when the worker stops.</param>
     /// <returns>A task that completes when the observer is done.</returns>
