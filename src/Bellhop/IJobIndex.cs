@@ -68,7 +68,7 @@ public interface IJobIndex
     /// </summary>
     /// <remarks>
     /// The page holds the ids after <see cref="JobIndexPage.After"/>, in ascending ordinal order of their values, at
-    /// most <see cref="JobIndexPage.Size"/> of them. Each page is read from one consistent state. While a caller
+    /// most <see cref="JobIndexPage.Size"/> of them. Ids are ASCII, so this is also their code-point and byte order. Each page is read from one consistent state. While a caller
     /// pages through, an entry present the whole time is returned exactly once; one added or removed meanwhile may or
     /// may not be.
     /// </remarks>

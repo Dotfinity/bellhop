@@ -80,7 +80,7 @@ public sealed class JobIndexTests
     public async Task Query_ReturnsIdsInAscendingOrdinalOrder_NotInsertionOrder()
     {
         IJobIndex index = NewStore();
-        string[] ids = ["j9", "j10", "J2", "j1", "a", "é"];
+        string[] ids = ["j9", "j10", "J2", "j1", "a", "_", "~", "-"];
         foreach (var id in ids)
         {
             await index.AddAsync(new JobId(id), "tag", "vip", Ct);
@@ -325,6 +325,31 @@ public sealed class JobIndexTests
     [InlineData("{DBFF}")]
     public void UnstorableJobId_IsRejected(string value) =>
         FluentActions.Invoking(() => new JobId(WithSurrogates(value))).Should().Throw<ArgumentException>();
+
+    /// <summary>
+    /// UTF-16 order (.NET's ordinal) and code-point or byte order (PostgreSQL COLLATE "C", SQLite, Redis) disagree
+    /// outside ASCII, e.g. on U+FF21 against an emoji, so ids are visible ASCII and every store pages them alike.
+    /// </summary>
+    [Theory]
+    [Trait("Req", "TECH-32")]
+    [InlineData("\uFF21")]
+    [InlineData("j\U0001F600")]
+    [InlineData("\u00E9")]
+    [InlineData("j 1")]
+    [InlineData("j\t1")]
+    [InlineData("j\u007F")]
+    public void JobIdOutsideVisibleAscii_IsRejected(string value) =>
+        FluentActions.Invoking(() => new JobId(value)).Should().Throw<ArgumentException>();
+
+    [Fact]
+    [Trait("Req", "TECH-32")]
+    public void EveryVisibleAsciiCharacter_IsAllowedInAJobId()
+    {
+        for (var c = '!'; c <= '~'; c++)
+        {
+            new JobId($"j{c}").Value.Should().Be($"j{c}");
+        }
+    }
 
     [Fact]
     [Trait("Req", "TECH-32")]
