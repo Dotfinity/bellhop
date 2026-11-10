@@ -132,6 +132,11 @@ internal sealed class BellhopHostedService(
             throw new InvalidOperationException($"Bellhop's jobs are not registered correctly: {string.Join(" ", problems)}");
         }
 
+        // Described before the store is touched: describing can fail (a custom schedule's ToString), and a node that
+        // fails must not have migrated or reconciled first.
+        var worker = registration.HasWorker ? services.GetRequiredService<BellhopWorker>() : null;
+        var summary = Describe(worker);
+
         await RunStepsAsync(steps, NodeStartupStage.NeedsNoStore, null, ct).ConfigureAwait(false);
 
         var store = services.GetRequiredService<IJobStore>();
@@ -151,9 +156,6 @@ internal sealed class BellhopHostedService(
             await RunStepsAsync(steps, NodeStartupStage.Reconcile, store, ct).ConfigureAwait(false);
         }
 
-        // Described before running, so nothing that fails here leaves a worker running on a failed start.
-        var worker = registration.HasWorker ? services.GetRequiredService<BellhopWorker>() : null;
-        var summary = Describe(store, schema, worker);
         LogConfigurationWarnings(store);
 
         Volatile.Write(ref _state, (int)NodeState.Running);
@@ -165,9 +167,9 @@ internal sealed class BellhopHostedService(
 
         BellhopLog.NodeRunning(
             logger,
-            summary.Store,
-            summary.SchemaVersion,
-            summary.ExpectedSchemaVersion,
+            store.GetType().Name,
+            schema.StoredVersion,
+            schema.ExpectedVersion,
             summary.Registered,
             summary.Worker,
             summary.JobCount,
@@ -247,9 +249,10 @@ internal sealed class BellhopHostedService(
     }
 
     /// <summary>
-    /// The startup summary. The store is named by its type alone: its ToString or connection details may hold a secret.
+    /// The parts of the startup summary that need no store. The store is added by its type name alone when the summary
+    /// is logged: its ToString or connection details may hold a secret.
     /// </summary>
-    private NodeSummary Describe(IJobStore store, StoreSchema schema, BellhopWorker? worker)
+    private NodeSummary Describe(BellhopWorker? worker)
     {
         var registered =
             $"client {YesNo(registration.HasClient)}, worker {YesNo(registration.HasWorker)}, alerts no, dashboard no";
@@ -267,9 +270,6 @@ internal sealed class BellhopHostedService(
             : $"{recurring.Count} declared: {ListRecurring(recurring)}" + (registration.HasWorker ? string.Empty : "; not kept by this node, which has no worker");
 
         return new NodeSummary(
-            store.GetType().Name,
-            schema.StoredVersion,
-            schema.ExpectedVersion,
             registered,
             workerText,
             registration.Jobs.Registrations.Count,
@@ -297,9 +297,6 @@ internal sealed class BellhopHostedService(
     private static string YesNo(bool value) => value ? "yes" : "no";
 
     private sealed record NodeSummary(
-        string Store,
-        int SchemaVersion,
-        int ExpectedSchemaVersion,
         string Registered,
         string Worker,
         int JobCount,

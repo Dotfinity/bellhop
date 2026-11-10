@@ -226,21 +226,30 @@ public sealed class StartupSequenceTests
             await node.StopAsync();
         });
 
-    [Fact]
+    [Theory]
+    [Trait("Req", "REQ-12")]
     [Trait("Req", "REQ-18")]
     [Trait("Req", "REQ-19")]
-    public async Task SummaryThatCannotBeDescribed_FailsTheStart_BeforeTheWorkerStarts()
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SummaryThatCannotBeDescribed_FailsTheStart_BeforeTheNodeConnects(bool worker)
     {
-        using var node = TestNode.Create(bellhop => bellhop
-            .AddWorker()
-            .AddJob<PlainJob, PlainJobHandler>()
-            .AddRecurring<PlainJob>("broken", new UnprintableSchedule()));
+        using var node = TestNode.Create(
+            bellhop =>
+            {
+                _ = worker ? bellhop.AddWorker() : bellhop.AddClient();
+                bellhop.AddJob<PlainJob, PlainJobHandler>().AddRecurring<PlainJob>("broken", new UnprintableSchedule());
+            },
+            storedVersion: 1,
+            expectedVersion: 2,
+            services: (services, events) => services.AddStepInEveryStage(events));
 
         (await node.StartFailsAsync()).Message.Should().Be("This schedule cannot be printed.");
 
+        node.Order.Should().Equal("options validated", "log NodeStartFailed");
+        node.Store.Should().BeNull("a node that fails a check never migrates or reconciles first");
         node.Node.State.Should().Be(NodeState.StartupFailed);
         node.WorkerIsRunning.Should().BeFalse();
-        node.Logged("NodeRunning").Should().BeEmpty();
     }
 
     [Fact]
