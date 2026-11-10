@@ -39,7 +39,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 5 | [ST-005 Register Bellhop with AddBellhop, AddClient and AddWorker](completed/m1-core-preview/005-host-registration.md) | m1-core-preview | M1 | ST-004, ST-003 | 4 | done (2026-11-10) |
 | 6 | [ST-006 Start a node: option validation, schema checks and the startup summary](completed/m1-core-preview/006-node-startup.md) | m1-core-preview | M1 | ST-005 | 5 | done (2026-11-10) |
 | 7 | [ST-007 Enqueue and schedule jobs](completed/m1-core-preview/007-enqueue-and-schedule.md) | m1-core-preview | M1 | ST-006 | 6 | done (2026-11-10) |
-| 8 | [ST-008 Claim and run jobs on a worker](m1-core-preview/008-claim-and-run.md) | m1-core-preview | M1 | ST-007 | 7 | in progress |
+| 8 | [ST-008 Claim and run jobs on a worker](completed/m1-core-preview/008-claim-and-run.md) | m1-core-preview | M1 | ST-007 | 7 | done (2026-11-10) |
 | 9 | [ST-009 Order claims by queue and priority, and pause queues or all processing](m1-core-preview/009-queues-and-pauses.md) | m1-core-preview | M1 | ST-008 | 8 | not started |
 | 10 | [ST-010 Hook into execution: middleware, parameters and job events](m1-core-preview/010-execution-pipeline.md) | m1-core-preview | M1 | ST-008 | 8 | not started |
 | 11 | [ST-011 Retry failing jobs and dead-letter them](m1-core-preview/011-retries-and-dead-letters.md) | m1-core-preview | M1 | ST-008, ST-010 | 9 | not started |

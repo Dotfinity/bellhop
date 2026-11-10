@@ -311,7 +311,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in progress
+Status: done (2026-11-10).
 
 ### Decisions and trade-offs
 
@@ -329,11 +329,12 @@ Status: in progress
   - `InMemoryJobStore.InsertForTest` records no transition, because it writes a job "as an earlier version left it".
   - This also records ST-007's enqueue, schedule and promotion transitions. CreateJobAsync and PromoteDueJobsAsync now take the acting node (see the store contract below).
 - **Open question 3 (REQ-127): a success write that fails is retried every PollInterval while the lease lasts, and then the job is left to its lease.**
-  - The node keeps the slot while it retries. It stops when the lease has run out by its own reckoning, or after one more try once the worker is stopping. It then logs 2033 JobCompletionAbandoned (Error) and gives the slot back. The job stays Processing until lease recovery (ST-013) runs it again (hosting REQ-10).
+  - The node keeps the slot while it retries. It waits at most what is left of the lease between tries, so there is always a last try when the lease ends, even with a PollInterval longer than the lease. It stops when the lease has run out by its own reckoning, or after one more try once the worker is stopping. It then logs 2033 JobCompletionAbandoned (Error) and gives the slot back. The job stays Processing until lease recovery (ST-013) runs it again (hosting REQ-10).
   - The first failure is 2031 JobCompletionFailed (Warning) and the later ones are 2032 at Debug.
   - Retrying turns a short store outage into a recorded success, not a second run. Holding the slot keeps INV-106 true as the store sees it: the job is still Processing under this node's unexpired lease.
   - The heartbeat stops when the handler returns, so a store that renews but never completes cannot keep a job forever.
   - A refused write (false: the job is no longer processing under this run's token) is 2034 JobCompletionRefused (Warning), and the job is left as the store has it.
+  - A repeated write is also refused when an earlier try had marked the job and only its answer was lost. So when a repeat is refused, the node reads the job. If it is Succeeded at this run's attempt and its last transition is this node's Succeeded, the node logs 2021 JobSucceeded instead of 2034. A read that fails is not retried; it is 2036 JobRunFailed with the job id.
 - **Open question 4 (TECH-16, TECH-104, REQ-106): the public shapes.**
   - **JobContext**: `JobId` (JobId), `JobName` (the stored name, so an alias shows as the alias), `Attempt` and `MaxAttempts` (int), `EnqueuedAt` (the job's createdAt by the store's clock, also for a scheduled job), `ScheduledAt` (DateTimeOffset?) and `Queue`.
     - `Tags` is an `IReadOnlyDictionary<string, string>`, the type EnqueueOptions.Tags has. It is empty until ST-044.
@@ -364,12 +365,13 @@ Status: in progress
   - JobInfo gains `Attempt` (0 before the first claim), `LeaseOwner` and `LeaseExpiresAt`. Both lease fields are cleared when the job leaves Processing; the history keeps who ran it. The lease token is not on JobInfo, so `IJobClient.GetAsync` never hands it out. A test sees the token through ClaimedJob.
   - A lease token is opaque, at most 64 characters, and never issued twice by one store. The in-memory store uses a per-instance counter written as 19 digits, so it stays deterministic (TECH-43).
 - **Renewals and completions are refused when the token is not current or the job is not processing.** That is the store side of INV-128. It is built now so ST-013 does not change the contract a second time.
-  - What the node does on a refusal is the minimum. 2028 LeaseRenewalRefused (Warning) stops the heartbeat, and the handler keeps running. 2034 JobCompletionRefused (Warning) means the outcome is not recorded.
+  - What the node does on a refusal is the minimum. 2028 LeaseRenewalRefused (Warning) stops the heartbeat, and the handler keeps running. 2034 JobCompletionRefused (Warning) means the outcome is not recorded (a lost answer aside, above).
   - The slot stays taken until the handler ends, so the node never holds more than its limit. ST-013 owns the stale-completion warning, REQ-191's record, and whether a refused run gives its slot back at once.
 - **Claim order today: the worker's queues in their order, and within a queue the oldest job it has a handler for.** ST-009 adds priority, pauses and the queue limit inside ClaimJobAsync. A job whose name the node cannot run is skipped, not blocking.
 - **INV-106 is kept as the store sees it (jobs A-4).**
   - A slot (a SemaphoreSlim of the limit) is taken before each claim. It is given back only when this node's lease no longer counts: after the success write, after the lease has run out by the node's reckoning, or once the worker is stopping and claims no more.
-  - The reckoning starts when the claim or renewal answered, which is no earlier than the store's write. So the slot never comes back before the store's lease has ended.
+  - The reckoning starts when the claim answered, and moves when a renewal answered, failed or was cancelled once sent: a renewal whose answer was lost may still have been applied. Each of those moments is no earlier than the store's write, so a run's slot never comes back before the store's lease has ended. The cost is at most one more LeaseDuration of holding the slot after renewals that fail.
+  - A claim whose answer was lost is the exception. The store may have claimed a job that no run of this node knows (IJobStore says so). Its slot comes back at once and the job is left to its lease. No live run holds its token, so jobs A-4 does not count it. Holding a slot for a lease after every failed claim would idle a node for up to a LeaseDuration after each store outage.
   - The concurrency tests read the store, not the handlers, at every claim.
 - **A handler that throws (until ST-011)**:
   - The failure is logged as 2022 JobExecutionFailed (Error, with the job id, attempt and exception). So is a payload that cannot be read or a handler that cannot be resolved.
@@ -415,7 +417,7 @@ Status: in progress
 
 ### What was verified
 
-- `bash eng/gate.sh` passes with 849 tests, against 787 before; 668 of them are in Bellhop.Tests. The trim analyzer and the package checks stay clean, and the core still depends only on the BCL and Microsoft.Extensions.
+- `bash eng/gate.sh` passes with 856 tests, against 787 before; 675 of them are in Bellhop.Tests. The trim analyzer and the package checks stay clean, and the core still depends only on the BCL and Microsoft.Extensions.
 - `stories.py coverage tests` reports nothing for ST-008, so every owned item has a tagged test. The only warnings are ST-001's existing inspection items.
 - **SCN-100 / REQ-123 / REQ-127 / INV-116**: an enqueued send-welcome-email is claimed at attempt 1 and Succeeded. Its history is exactly Created, Claimed and Succeeded, each with the store's time, the node and the reason, and its lease fields are cleared.
 - **REQ-123**:
@@ -439,7 +441,7 @@ Status: in progress
   - The same test runs in a child process with `DOTNET_PROCESSOR_COUNT=1`, which asserts it sees one processor and runs 2.
   - Concurrency 3 never shows more than 3 claims in the store at any claim, and claims more as handlers finish.
   - A seeded property over 8 random limits (1 to 6), job counts (up to 4 × limit) and random release orders never sees more claims than the limit.
-  - The slot of a failed handler, and of a success write that keeps failing, comes back only after the lease has run out by the node's clock.
+  - The slot of a failed handler, and of a success write that keeps failing, comes back only after the lease has run out by the node's clock. With the store's clock following the node's, no claim ever sees the node holding more unexpired claims than its limit: with the defaults, with PollInterval 90 s against a 60 s lease, with a 1 s lease, and after renewals that reached the store but whose answer was lost or cancelled.
 - **INV-103 / SCN-104**:
   - At the store, node B's claim of a job node A claimed returns nothing.
   - 16 tasks race ClaimJobAsync over 2,000 jobs in two queues. Every job is claimed exactly once, every token differs, and each job's owner is its claimer.
@@ -478,6 +480,22 @@ Status: in progress
   - one static AsyncLocal for all instances: the two-instance accessor test and the inspection fail.
 - **Flakiness**: the core suite ran 4 more times in a row with no failure.
 
+### Review changes (2026-11-10)
+
+Two independent reviewers reported five findings. Each was checked against the code and the store contract. Four describe real defects (two of them reported twice) and were fixed; one part of a finding was decided instead of changed.
+
+- **A success write that kept failing gave its slot back before the lease had ended (both reviewers, medium).** Real. The node gave up once less than one PollInterval of the lease was left. With the defaults the slot came back up to 1 s early; with a PollInterval at or above the lease (90 s against 60 s, or a 1 s lease at the default 1 s poll) the first failure gave up with the whole lease left. The next claim then put the node over its limit as the store saw it.
+  - Fix: the node gives up only when the lease has run out by its reckoning, and waits at most what is left of the lease between tries, so a long PollInterval still leaves a last try when the lease ends.
+  - Regression test: `SuccessWriteThatKeepsFailing_IsGivenUpWhenTheLeaseRunsOut_AndOnlyThenIsTheSlotFree` is now a theory over the defaults, PollInterval 90 s and LeaseDuration 1 s. The store's clock follows the node's, and at every claim the test counts the jobs the store shows processing under the node's unexpired lease. All three cases saw 2 at limit 1 before the fix.
+- **A renewal whose answer was lost, or that was cancelled in flight, did not move the lease reckoning (both reviewers, low and medium).** Real. IJobStore says a call that fails or is cancelled after it started may have made its change, so a failed handler gave its slot back while the store's lease from that renewal still ran.
+  - Fix: such a renewal now moves the reckoning to the moment it failed or was cancelled, which is no earlier than any write it made. One bound serves both the completion retries and the slot's return. The suggested alternative of two bounds would only end the retries earlier, and a retry past the store's lease is fenced by the token anyway.
+  - Regression test: `RenewalWhoseAnswerIsLost_CountsAsApplied_SoAFailedHandlersSlotOutlastsTheStoresLease`, with a store that applies the renewal and then throws, and one that applies it and then waits until the handler's end cancels the call. Both saw 2 unexpired claims at limit 1 before the fix. The test store gained `HoldRenewal` for the second case.
+- **A claim whose answer was lost leaves an orphan claim outside the slot count (part of the low finding).** Decided, not changed. No live run of the node holds that claim's token, so jobs A-4 does not count it toward INV-106, and IJobStore already says such a claim's lease ends without renewals. Holding a slot for a LeaseDuration after every failed claim would leave a recovering node idle for up to a lease after each store outage. The Notes and ClaimLoop's remarks now say so instead of claiming the slot never comes back early.
+- **A repeated success write after a lost answer was logged as refused (one reviewer, low).** Real. The repeat returns false because the job is no longer processing, and the node logged 2034 for a job that had succeeded under this run.
+  - Fix: when a repeated write is refused, the node reads the job. Succeeded at this run's attempt (a later claim would have counted one more) with its last transition this node's Succeeded is logged as 2021 JobSucceeded; anything else stays 2034. The read is outside the write's retry, so a failed read goes to 2036 JobRunFailed with the job id and is not taken for a failed write.
+  - Regression tests: `SuccessWriteWhoseAnswerWasLost_IsRefusedWhenRepeated_AndTheJobIsStillLoggedAsSucceeded` and `SuccessWriteRefusedWhenRepeated_WithTheJobUnreadable_IsLoggedWithTheJobsId` failed before the fix. `SuccessWriteRefusedWhenRepeated_AfterAnotherNodeEndedTheJob_IsLoggedAsRefused` pins that a job ended by another node is still 2034. The test store gained `OnCompleted`, called after the inner store answered.
+- No finding was rejected as wrong. The gate passes with 856 tests.
+
 ### Assumed
 
 - ST-009 changes the claim's order and adds the pauses and the queue limit inside `ClaimJobAsync`, as conditions of the one atomic claim.
@@ -501,7 +519,7 @@ Status: in progress
 
 ### Where to look hardest
 
-- **`ClaimLoop`'s slot accounting and `LeaseReckoning`.** INV-106 holds in the store only because a slot comes back after the success write, or after the lease has run out by the node's clock. That reckoning starts when the claim or renewal answered, not when it was sent.
+- **`ClaimLoop`'s slot accounting and `LeaseReckoning`.** INV-106 holds in the store only because a slot comes back after the success write, or after the lease has run out by the node's clock. That reckoning starts when the claim answered and moves when a renewal answered, failed or was cancelled, never when it was sent. A claim whose answer was lost leaves an unrenewed claim outside the count.
 - **The contract change.** CreateJobAsync and PromoteDueJobsAsync gained a node, which breaks any store written for ST-007's contract. Each store must also write the transition in the same atomic step as the change.
 - **`JobExecutor`.** The context is entered before the scope is created, and the AsyncLocal holder is cleared when the execution ends. The handler is called by reflection through a MethodInfo closed at registration: trim-clean today, to be confirmed under Native AOT (ST-085).
 - **ST-007's tests.** The promotion and enqueue tests now run on workers that claim nothing (`claims: false`). Check that they still test what they did.
