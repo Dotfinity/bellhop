@@ -242,4 +242,114 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### Decisions and trade-offs
+
+- **The package.** `src/Bellhop.Dashboard` (package id Bellhop.Dashboard) targets net10.0, the repository's one supported framework (PackageRules.RequiredFrameworks; the task text said net8.0 too, the repository does not). It references the ASP.NET Core shared framework and the core, which still references no ASP.NET Core assembly. The trim analyzer is on. Every endpoint is a plain RequestDelegate that writes JSON with Utf8JsonWriter, so there is no reflection and no request delegate factory.
+- **The public surface**, which NFR-20 freezes:
+  - `app.MapBellhopDashboard(string pattern)` in `Microsoft.AspNetCore.Builder.BellhopDashboardEndpointRouteBuilderExtensions`, as ASP.NET Core's own MapGet is.
+  - It returns `Bellhop.Dashboard.BellhopDashboardConventionBuilder : IEndpointConventionBuilder`, so the standard generic conventions return the same type and chain.
+  - The builder has two methods of its own, `ReadOnly()` and `RequirePermissionPolicies(viewPolicy, operatePolicy)`.
+  - The pattern is required. It must be a literal path that starts with a slash. A trailing slash is trimmed, and a pattern with route parameters throws ArgumentException.
+- **The dashboard owns its EndpointDataSource instead of using a route group.**
+  - The endpoints are built once, and the access check wraps each one after every convention and finally-convention has run, so it sees the final metadata.
+  - Each endpoint is mapped with the permission it needs (`DashboardEndpointDataSource.Map(method, route, needs, handler)`). Mapping one with no permission throws, so no endpoint can be unclassified.
+  - Each endpoint also carries ExcludeFromDescription (TECH-90).
+  - A convention added after the endpoints are built throws, as does ReadOnly() or RequirePermissionPolicies after the node's check.
+- **Mapping on a route group is refused** (InvalidOperationException naming the fix: put the group's path in the pattern and the conventions on the dashboard). A group applies its conventions only when the group's own data source builds its endpoints, which happens after the node's start has checked the dashboard. The check would judge the dashboard by less than the host serves, for example missing a group's RequireAuthorization or AllowAnonymous. I checked this by hand with a probe app: before the host starts, the DI EndpointDataSource of a WebApplication is empty, while the application's own data sources hold the final metadata. **Finding for the specs:** TECH-88 says "as on any endpoint"; nesting in a route group is the one place where this does not hold.
+- **How an ASP.NET Core package adds a startup check (ST-006 left this to ST-031).**
+  - The core makes its internals visible to Bellhop.Dashboard. The two packages are pinned to each other exactly (TECH-50), so they always come from the same build.
+  - The dashboard is mapped after the services are built, so its check cannot be a startup step registered in DI. MapBellhopDashboard adds an internal `IMappedDashboard` to the `BellhopRegistration`.
+  - The node takes the list when it starts, and a dashboard mapped after that throws ("called after the Bellhop node started"). Without this, a dashboard mapped late would never be checked.
+  - `CheckAsync` runs right after the NeedsNoStore steps, before the store is created. `Open()` runs just before Running, after ST-006's three warnings. It logs the notice or warning and starts serving. So a start that fails later logs no notice, the rule ST-006 used for its warnings, and no request is served before the grant (dashboard A-2).
+  - A request that arrives before Open gets 503 and event 3002 DashboardNotOpen (Warning). It happens on a host whose server starts before the node, or under a build-time tool that never starts the node.
+- **Summary and REQ-54.** The Registered line says "dashboard yes". The Dashboard line gives each dashboard's path and access, such as `/jobs (open in Development: anonymous requests have operate)` or `/ops/jobs (authorization required; view policy V, operate policy O; read-only)`, with dashboards separated by "; ". A mapped dashboard stops 1007 NothingRegistered.
+- **Open question 1: passing a single authorization requirement grants operate.** The README's own example, `.RequireAuthorization("Admins")`, means admins who can act, and that is what Hangfire users expect. Read-only users come from RequirePermissionPolicies' view policy, as INV-301's notes say, or from ReadOnly().
+- **Open question 2: both are methods on the convention builder.**
+  - `RequirePermissionPolicies(view, operate)` grants operate when the operate policy succeeds, view when either succeeds, and nothing (403) otherwise.
+  - It also calls RequireAuthorization(), so the endpoint requires an authenticated user through the host's default policy, an anonymous request gets the scheme's challenge, and the call counts as an authorization requirement for REQ-300, REQ-301 and REQ-342.
+  - It is not "RequireAuthorization(view) plus an operate policy": the middleware would then refuse a principal that satisfies only the operate policy, which REQ-302 says has view.
+  - A policy that is not registered fails the start, before the store, with a message showing AddPolicy. A second call throws.
+  - `ReadOnly()` is per mapping, on the builder, which is where INV-302 names it.
+- **Open question 3: refusals.**
+  - A ReadOnly() refusal is 403, an application/problem+json body that says "read-only".
+  - An anonymous viewer asking for an operate action gets 403 where the dashboard has no authorization requirement, because no sign-in would grant more. Where it has one (AllowAnonymous() with RequireAuthorization), it gets the scheme's answer through IAuthorizationMiddlewareResultHandler, a challenge, as on any endpoint.
+  - That handler is given a `next` that refuses, never the endpoint, so a customised handler that calls next on a failure still cannot reach the endpoint. This was found in self-review and has a regression test.
+  - Every refusal the dashboard makes is logged as 3003 DashboardRequestRefused at Debug, with the method, the path without the query, the status and the reason.
+- **Open question 4: levels and wording.**
+  - REQ-300's notice is 3000 DashboardOpenInDevelopment at Information. The specs call it a notice and REQ-342's a warning, so they differ.
+  - REQ-342's is 3001 DashboardOpenToAnonymousViewers at Warning. Its last sentence says whether anyone can operate.
+  - REQ-301's message is pinned by the SCN-300 test. It names the path and the environment, and shows `.RequireAuthorization("YourPolicy")` and `.AllowAnonymous()` for read-only anonymous access. The node logs it as 1002 NodeStartFailed. ST-066 adds the RequireApiKey() clause.
+- **Open question 5: the JSON API.**
+  - It lives under `{path}/api`. M1's first endpoint is `GET {path}/api/access`, which returns `{principal, authenticated, permission: "view"|"operate", readOnly}`, what the UI needs to hide what a request may not do.
+  - The OpenAPI 3.1 document is a hand-written `openapi.json`, embedded in the package. As a file, every change to the contract shows up in a diff, which NFR-20's schema diff needs.
+  - It is served at `{path}/api/openapi.json` and needs view permission. `servers` is set to the request's PathBase plus the dashboard path plus `/api`, and `info.version` to the package version.
+  - The routes have no version segment, because NFR-20 ties the API to the package's SemVer.
+  - API responses carry `Cache-Control: no-store`, since what a request may see depends on who sends it.
+- **Open question 6.** The rule, in `DashboardAccessRules.For`, reads the endpoint's own metadata: IAuthorizeData, AuthorizationPolicy or IAuthorizationRequirementData, and IAllowAnonymous.
+  - **AllowAnonymous() with RequireAuthorization:**
+    - Anonymous requests get view, never operate, in any environment.
+    - A request that passes the requirement gets operate, or what the permission policies grant.
+    - A signed-in request that fails the requirement is served as an anonymous viewer.
+    - Warning 3001 is logged with "Requests that pass its authorization requirement can operate."
+    - AllowAnonymous() makes the host's authorization middleware skip the endpoint, so the dashboard evaluates the endpoint's combined policy itself, through IPolicyEvaluator. It does this for every request to an endpoint with a requirement and never assumes the middleware ran. The cost is a second evaluation per request.
+  - **A host-wide fallback policy counts as an authorization requirement** exactly where ASP.NET Core applies it: on an endpoint with no authorization metadata and no AllowAnonymous(). The dashboard evaluates it too, so a fallback policy with no UseAuthorization() in the pipeline does not leave the dashboard open. Without this, REQ-301 would fail the start of a host that protects every endpoint with a fallback policy. **Finding for the specs:** the glossary's `authorizationRequirement` says "on the dashboard endpoint"; it should include the fallback policy.
+- **Open question 7: MapBellhopDashboard throws InvalidOperationException when AddBellhop was never called.** Without the node, REQ-301 would never run. Falling back to an in-memory store would show an empty dashboard and give no sign of the mistake.
+- **Open question 8: every dashboard endpoint needs at least view, embedded assets included** (ST-032 maps them with View). One rule covers the whole path that the policy protects. A basic-auth login page (ST-067) has to decide its own exception.
+- **A request that passes the requirement without being authenticated** gets the requirement's level: operate with a single requirement, or by the policies. An example is a policy that only asserts something about the client address. ASP.NET Core serves such a request on any endpoint, and TECH-88 says the dashboard behaves the same. **Finding for the specs:** dashboard A-7 assumes that passing an authorization requirement means being authenticated.
+- **Signed-in requests on a dashboard with no requirement** get only the anonymous grant: operate in Development, view with AllowAnonymous(). They keep their own principal name. Nothing on the dashboard grants a signed-in user more than that.
+- **Principal name:** the user's Identity.Name. Otherwise "anonymous" where the Development grant applies (REQ-300), and null for anonymous viewers (dashboard A-11).
+- **Several MapBellhopDashboard calls** are independent dashboards. Each is checked and announced and gets its own entry in the summary. The same path mapped twice is left to ASP.NET Core routing (an ambiguous match), because RequireHost can make it legitimate.
+- **Testing operate before ST-034.** No operate action exists yet, so the tests add an operate probe (`POST {path}/api/probe`, which writes one index entry) through the same internal mapping the dashboard's own endpoints use. "The store is unchanged" is measured by that entry's count before and after each request.
+- **Test sharing.** Bellhop.Dashboard.Tests links `SecretScan.cs` and `HostingTesting.cs` from Bellhop.Tests, so it has its own assembly-wide secret scan and the recording store. Its test client also scans every response body and header (NFR-41, "dashboard responses join the scan from ST-031 on").
+
+### What was verified
+
+- `bash eng/gate.sh` passes with 676 tests: 66 new in Bellhop.Dashboard.Tests, and the 610 from before unchanged. The packaging checks now pack and audit Bellhop.Dashboard as well: id, framework, MIT, exact pin on Bellhop, public types under Bellhop or Microsoft.AspNetCore.Builder.
+- `stories.py coverage tests` reports no gap for ST-031. Each owned item has tagged tests (REQ-300, REQ-301, REQ-342, INV-300, INV-301, INV-302, REQ-51, REQ-302, SCN-300, SCN-301, TECH-88, TECH-90, TECH-92). The only warnings are ST-001's existing inspection items.
+- **Startup** (DashboardStartupTests), in hosts built for Development, Staging, Production and a custom environment:
+  - REQ-300 / SCN-301: Running, operate, principal "anonymous", the probe writes, and exactly one notice at Information before NodeRunning. The same holds with AllowAnonymous(). With RequireAuthorization there is no grant, no notice and a 401.
+  - REQ-301 / SCN-300: StartupFailed, the exact message, and no "store created" or GetSchemaAsync. The NeedsNoStore step ran first, then NodeStartFailed, and there was no NodeRunning, notice or warning.
+  - RequireAuthorization, AllowAnonymous() or permission policies start. An unmapped dashboard is never checked.
+  - REQ-342: view only, an operate action refused with nothing written, and one warning before NodeRunning. AllowAnonymous() with RequireAuthorization behaves as decided above, and so does the fallback policy.
+  - A start that fails after the check logs no notice. A dashboard that is never opened answers 503.
+  - REQ-54 with the real dashboard: no 1007 when it is mapped, exactly one before NodeRunning when it is not.
+  - The REQ-12 order is NeedsNoStore step, store created, schema, ReadsStoredData step, notice, NodeRunning.
+  - The summary's dashboard parts, two dashboards in one host, and the failure paths: an unregistered policy, missing authorization services, no AddBellhop, a route group, invalid patterns, mapping or configuring after the start, and RequirePermissionPolicies called twice.
+- **Access property run** (DashboardAccessTests):
+  - It covers 7 ways of protecting the dashboard, each with ReadOnly() off and on: open in Development, anonymous viewers, a single policy in Production and in Development, separate policies, anonymous viewers with a policy, and anonymous viewers with separate policies.
+  - In each, 40 seeded principals (anonymous, or signed in with a random subset of the staff, view and operate claims) call every endpoint the dashboard maps.
+  - It checks that the status equals an oracle written from the specs and the decisions above, independently of the code. It also checks INV-301 (served only with the needed level, and the store changes exactly when an operate action is served), INV-300 (signed in without the level means 403), INV-302 (read-only means no operate action served) and the /api/access body (permission, readOnly, authenticated, principal).
+  - It fails on an endpoint with no classification or with route parameters.
+  - Examples cover INV-300 (view-only → operate 403, neither → read 403, anonymous → 401), REQ-302 (view-only, operate-only, both, neither), INV-302 (an operate principal and an anonymous request in Development are both refused; reads are still served), the problem body, and the result-handler bypass.
+- **Endpoints** (DashboardEndpointTests):
+  - TECH-88: the compile-time chain; the package's assembly name and that the core references no ASP.NET Core assembly; RequireAuthorization on every endpoint gives the same status as a control endpoint for anonymous, other and staff callers; RequireHost does the same for the right and the wrong host.
+  - TECH-90: with AddEndpointsApiExplorer and AddOpenApi, and the dashboard's endpoints made to look like route handlers (a MethodInfo added to their metadata), neither the API explorer nor /openapi/v1.json contains /jobs, while /orders appears. Every dashboard endpoint carries ExcludeFromDescription.
+  - TECH-92: the document's operations equal the JSON API endpoints the dashboard maps, compared in both directions. Every endpoint is under the dashboard path. Each documented read answers with exactly the documented, required properties. `servers` follows UsePathBase.
+  - REQ-51: none, client and worker, each with and without the dashboard mapped. When mapped, the endpoints are served subject to the policy. When not mapped, a dashboard path gets the same status as any unmapped path, and no dashboard endpoint exists.
+- **Tests shown to fail without what they guard**, by temporary edits that were then reverted:
+  - removing the ReadOnly() check fails 6 property setups and the ReadOnly test;
+  - removing ExcludeFromDescription fails the TECH-90 test;
+  - dropping "dashboard mapped" from REQ-54's condition fails the REQ-54 test;
+  - letting AllowAnonymous() grant operate fails the property run and the REQ-342 and Q6 tests;
+  - answering 401 instead of 403 fails the INV-300 tests;
+  - handing the result handler the endpoint fails the bypass test.
+- **NFR-41 by hand:** a temporary host endpoint that returned the canary connection string made `dotnet test` report "[Test Assembly Cleanup Failure]" with the two findings from "The dashboard's response to GET /leak". The endpoint was then removed.
+
+### Assumed
+
+- In a WebApplication, Bellhop's hosted service starts before the server, so the dashboard is open by the time requests arrive. In a host whose server starts first, requests get 503 until the node opens the dashboard.
+- ST-065 (RequireRole, RequireClaim) and ST-067 (RequireBasicAuth) add authorization metadata to the dashboard's endpoints, so the methods count as requirements in `EndpointProtection.From`. They grant view and operate through `PermissionPolicies` or an extension of it (REQ-306).
+- ST-066 implements RequireApiKey() as a way of authenticating that adds no authorization metadata, so it never counts as a requirement (Chk_ApiKeyNotBypassed). It adds its clause to the REQ-301 message in `MappedDashboard.CheckAsync`.
+- ST-032 to ST-034 map their pages, assets, live updates and JSON API through `DashboardEndpointDataSource.Map` with view or operate, add every new JSON API operation to `openapi.json` (the TECH-92 test fails otherwise), and give the property run sample values for routes with parameters. ST-034 replaces the probe's index count with a snapshot of the real store.
+- The ST-006 secret scan stays static in each test assembly, which links the file.
+
+### Where to look hardest
+
+- `MappedDashboard.GuardAsync`: how the permission is computed, the second evaluation of the requirement, the challenge path through the result handler, and the principal name.
+- `DashboardAccessRules.For`: the whole REQ-300, REQ-301 and REQ-342 table, plus open question 6 and the fallback policy, in nine lines.
+- The refusal of route groups. It is a real limit on "as on any endpoint", recorded above as a finding.
+- `BellhopRegistration.AddDashboard` and `TakeDashboards`, and where `CheckAsync` and `Open` sit in `BellhopHostedService.StartNodeAsync`.
+- `openapi.json` and `GET /api/access`: the first public JSON API contract under NFR-20.
+- Every request to an endpoint with a requirement evaluates it twice, once in the host's middleware and once in the dashboard. A policy with side effects would see both.
