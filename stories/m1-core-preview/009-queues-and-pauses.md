@@ -228,4 +228,110 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### Decisions and trade-offs
+
+- **Open question 1 (REQ-160 to REQ-163): a new `IQueueManager`, registered by AddClient and AddWorker next to IJobClient.**
+  - Methods: `PauseAsync(queue)`, `ResumeAsync(queue)`, `SetConcurrencyLimitAsync(queue, int?)`, `StartMaintenanceAsync()`, `EndMaintenanceAsync()` and `GetControlsAsync()`. The last returns `ProcessingControls`: `MaintenanceOn`, and the `QueueSettings` of every queue that is paused or limited, ordered by name.
+  - Not on IJobClient: TECH-19 lists scheduling only and names none of these. IRecurringJobManager (TECH-21) is the model, a separate injectable interface for operator controls. Maintenance sits on the same interface because it pauses every queue, and ST-034's queues page needs both.
+  - Every call answers whether it changed anything. A pause of a paused queue answers false, and so on; nothing throws, so a retried call is harmless.
+  - A queue name that no job or worker uses is accepted and paused like any other. Queues are not registered anywhere, so "unknown" has no meaning, and pausing a queue before its first job is useful. The name must be one every store can keep (NewJob's rules). It is checked before the store is called, and never quoted.
+  - The dashboard offers no maintenance switch: no dashboard item names it (ST-034's Out of scope agrees). It is reachable through the API only.
+  - Like the client, it works once the node is running and throws InvalidOperationException before that.
+- **Open question 2 (INV-107): a queue's concurrency limit is store state, set only through `IQueueManager.SetConcurrencyLimitAsync`.**
+  - There is one value per queue for the whole cluster, so two nodes cannot configure different limits. A worker option in AddWorker would be per node and would need a rule for nodes that disagree, which INV-107 ("across all nodes") does not give. INV-301's "change a limit" operate action also points to a runtime setting.
+  - The limit is at least 1; 0 is refused with a pointer to pausing. Null removes it, after which only each node's own limit (INV-106) bounds the queue.
+  - A limit lowered below the jobs already processing stops none of them. The queue's next claim waits until fewer than the limit are processing. This follows REQ-158's answer for concurrency keys.
+  - The cost: an application that wants a limit from startup calls the API once the node runs. A declarative setting can come later if asked, with a rule for nodes that disagree.
+- **Open question 3 (INV-113): both readings are built as rules.** Jobs already processing keep running and end by their own rules. Due scheduled jobs and retries are still promoted into a paused queue, where they wait. REQ-160 only marks the queue paused, and REQ-122 promotes with no condition on the queue. The same holds under maintenance, where the owner decided it (INV-114's notes).
+- **Open question 4 (REQ-108, INV-111): option names and the sense of priority.**
+  - The options are `BellhopOptions.CapturedLogLevel` (a `Microsoft.Extensions.Logging.LogLevel`, Information by default) and `BellhopOptions.CapturedLogLimit` (bytes, 262,144 by default), bound from `Bellhop:CapturedLogLevel` and `Bellhop:CapturedLogLimit`. `LogLevel.None` keeps no lines. An undefined level or a limit below 1 fails the start with a message in REQ-9's form. Until ST-045 they only hold the setting.
+  - A larger number is a higher priority, as `Jobs_Throttle.tla` reads it and as most queue libraries do. Negative priorities are accepted and run after the default 0: "below normal" is a real need, and nothing is gained by refusing half of `int`.
+- **Open question 5 (INV-111): "the order they were enqueued" is the order of the latest entry into Enqueued.**
+  - A promoted scheduled job, a promoted retry, and later a recovered, requeued or routed job all go behind the jobs of their priority already waiting. jobs A-8 decided this for retries.
+  - One rule for every entry is simpler for every store, and a scheduled job's turn starts when it becomes runnable, not when it was written.
+  - The in-memory store takes a per-instance counter on each entry to Enqueued. ST-030 needs an equivalent column: a sequence, or the entry time with the id as tie-break.
+- **Open question 6 (INV-110, INV-111): a job this node cannot run is not claimable for this node, and it is skipped.**
+  - So a job with no handler here never stops this node from claiming later jobs of its queue, or from its later queues.
+  - Under the cluster-wide reading, a node in a rolling deploy would stall behind another version's jobs (REQ-124's notes), a case the model never checked (jobs A-14).
+  - This keeps ST-008's "skipped, not blocking". The LongRunning limit (ST-042) should follow the same reading.
+- **The store contract grows from 15 to 19 methods**: `SetQueuePausedAsync`, `SetQueueConcurrencyLimitAsync`, `SetMaintenanceAsync` and `GetProcessingControlsAsync`.
+  - Each write answers true when it changed something.
+  - `ClaimJobAsync` reads the maintenance flag, the queue's pause and its limit in the same atomic step as the claim. That is what makes a pause hold on every node and a limit hold across nodes (INV-107's notes: enforced by the store at claim time).
+  - Every test store and the build-tooling sample gained the methods. NFR-20 freezes the contract only from 1.0.
+- **The in-memory store counts a limited queue's processing jobs at each claim** rather than keeping a count, so no later story's change of state can leave a count stale. It costs a scan of all jobs per claim from a limited queue, which is fine for development and tests.
+- **Pauses, resumes and maintenance are not in any job's history**, because no job changes state. Each change is logged on the node that made it:
+  - 2040 QueuePaused, 2041 QueueResumed, 2042 QueueConcurrencyLimitSet, 2043 MaintenanceStarted and 2044 MaintenanceEnded, at Information;
+  - 2045 QueueUnchanged and 2046 MaintenanceUnchanged, at Debug;
+  - 2047 ProcessingControlFailed at Error, with the exception, when the store call fails. The failure is thrown, and the message says the change may have been made and calling again is safe.
+- **REQ-108's priority default was already built by ST-007** (`options.Priority ?? fluent ?? attribute ?? 0`). This story adds its REQ-108 tests and the claim order that reads it.
+- **Test tooling**:
+  - `ObservedStore.Linearize` runs claims, completions and control calls under one lock together with their hooks, so a hook sees the store as that call left it.
+  - `Cluster` (QueueTesting.cs) starts worker nodes and an operator node on one in-memory store and checks every claim at the moment it is made: no claim during maintenance or from a paused queue, never more of a queue processing than its limit, never more of a node's jobs than its concurrency limit. "No claim commits after the pause committed" becomes a check at each claim.
+  - `ObservedStore.ControlFailure` throws after the inner store answered, as a lost answer would.
+- **A file of another story was fixed.** ST-008's `LongRunningHandler_HasItsLeaseRenewedEveryThirdOfTheLease` failed in two of three full-suite runs on a commit that did not touch the worker. It expected the lease to end within 100 ms of the store's time when the test saw the handler start, while the test moves the clock in 100 ms steps. It now checks the lease against the store time of the claim's own transition. Separate commit, `fix: ... (ST-008)`.
+
+### What was verified
+
+- `bash eng/gate.sh` passes with 887 tests, against 856 before. The core still depends only on the BCL and Microsoft.Extensions, and the trim analyzer and package checks stay clean. The capture-options commit was checked out on its own: it builds and its tests pass (860).
+- `stories.py coverage tests` reports nothing for ST-009; the only warnings are ST-001's inspection items.
+- **REQ-108**:
+  - A job enqueued without a priority, one with `Priority = 0` and one with empty options are all stored at 0, and claimed in enqueue order.
+  - With `[Priority(7)]`, fluent `Priority(3)` and a per-enqueue 9, the stored priorities are 3 and 9, and the claims go 9, 3, 0 (INV-123 for priority).
+  - The capture options default to Information and 262,144, take configured values, let code win, and fail the start for a limit of 0 or a level of 42. OptionsBindingTests' all-options property covers them too.
+- **INV-111**: a, b, c at 0, 5, 5 are claimed b, c, a, and a negative priority runs after 0. A retry (a failed job inserted before the others, then promoted) and a scheduled job created before b and c are claimed after them, and before a job enqueued after the promotion.
+- **INV-110**:
+  - With critical then default, every claim takes critical until it is empty, whatever the priorities in default.
+  - A paused critical, and one at its limit, let default be claimed. When critical's running job ends, critical is claimed again.
+  - Jobs this node has no handler for hold back neither later jobs nor later queues.
+- **Store property** (60 seeds of 300 random operations: create in three queues at random priorities, claim with a random queue order and name set, succeed, pause, resume, set or remove a limit, maintenance on or off):
+  - every claim is exactly the model's next job by queue list, priority and enqueue order, skipping paused and full queues, and nothing is claimed during maintenance;
+  - each claim is REQ-123's: Processing, the owner, attempt 1, and the lease at the store's time plus LeaseDuration;
+  - a limited queue never exceeds its limit, and waiting jobs keep their state and attempt 0;
+  - GetProcessingControlsAsync matches the model.
+- **REQ-160 / REQ-161 / INV-113**, through the API on two worker nodes and an operator node:
+  - the pause answers true, then false;
+  - while paused, the default queue's job runs, and the reports jobs stay Enqueued at attempt 0 over several polls on both nodes;
+  - the resume answers true, then false, and the jobs are claimed at priorities 5, 5, 0;
+  - resuming one of two paused queues leaves the other paused.
+- **REQ-162 / REQ-163 / INV-114**:
+  - maintenance on answers true, then false; a pause made during it stays;
+  - a scheduled job falls due and is promoted, but nothing is claimed on either node;
+  - maintenance off answers true, then false; the default queue's jobs run, and the paused queue's job stays Enqueued and its queue paused.
+- **The INV-113 and INV-114 readings**: a job already running when its queue is paused and maintenance turned on keeps running and succeeds.
+- **SCN-110**: j is enqueued in reports with a free worker serving it. Ten polls after the pause, j is Enqueued at attempt 0 with no owner and one transition.
+- **LIV-100**: 20 jobs at one priority on an active queue are all claimed and run as the clock advances. 10 enqueued while the queue is paused, still waiting under maintenance after the resume, are all claimed once maintenance ends.
+- **Concurrency, INV-107**:
+  - 4 seeds: three worker nodes whose limits (2 to 4 each) together exceed the queue's limit (1 to 3), 40 jobs mixed with another queue, handlers released at random. At no claim are more of the queue's jobs processing than its limit, and no node holds more than its own limit (INV-106).
+  - A queue at limit 1 keeps its second job Enqueued while a free slot claims from the other queue, and claims it once the first ends.
+  - A queue without a limit fills both nodes' slots (2 + 3).
+  - A limit lowered to 1 with 3 running stops none, and the next job is claimed only when none of the queue's jobs is processing.
+- **Concurrency, INV-113 / INV-114**: three nodes of 4 slots claim from 300 jobs while handlers are released as they start. A pause of q, and in a second test maintenance on, is made while claims are in flight. No claim of q (respectively no claim at all) committed after the pause had committed, checked under the lock at each claim. Jobs remained Enqueued, and after the resume every job ran.
+- **Property, INV-113 / INV-114 / REQ-123 / INV-106**: 5 seeds of 80 random steps on two worker nodes with random limits and queue orders (enqueue, pause, resume, maintenance on and off, release a handler, poll). No claim broke a rule. After every pause ended, every job ran and each was claimed once.
+- **API edges**:
+  - null, blank, padded, over-long and control-character queue names are refused before the store, without quoting the name; a limit of 0 is refused; a queue nobody uses can be paused;
+  - the store refuses the same at its own boundary and honours cancellation;
+  - a store failure is logged as 2047 at Error with the exception and thrown, and repeating the call answers false because the lost call had made its change;
+  - before the node runs, the manager throws InvalidOperationException;
+  - every change and no-op is logged with the event ids above.
+- **Guarding tests shown to fail without what they guard**, by temporary edits that were then reverted: claims during maintenance (5 tests fail), claims from a paused queue (9), a limit off by one (5), creation order in place of enqueue order (1), and priority reversed (6).
+- **Must keep holding**: ST-008's claim, lease, INV-106 and race tests, and ST-002's and ST-007's INV-123 tests, pass unchanged. The core suite ran 3 more times with no failure.
+
+### Assumed
+
+- ST-030 implements the four store methods, reads the claim conditions in the same transaction as the claim (`FOR UPDATE SKIP LOCKED`), keeps an enqueue-order column, and runs this story's tests on PostgreSQL.
+- ST-034 builds the queues page on `IQueueManager` and `GetControlsAsync`. Queue depth is its own.
+- ST-042 adds concurrency keys, rate limits and the LongRunning limit as further conditions in the same claim step, skipping a blocked job (INV-111's notes), and weighted round-robin as an alternative to the strict order.
+- ST-026's trigger checks the maintenance flag this story's store keeps in its compare-and-set (TECH-45).
+- ST-045 reads `CapturedLogLevel` and `CapturedLogLimit`.
+- The owner puts these answers into the specs with refiner-requirements: the IQueueManager API and its answers, the store-held queue limit and its lowering rule, the two INV-113 readings as rules, larger-is-higher with negatives allowed, latest-entry enqueue order, and the node-local reading of "claimable".
+
+### Where to look hardest
+
+- **`InMemoryJobStore.ClaimJobAsync`**: the maintenance check, `AdmitsClaim` (the pause, then a scan counting the queue's processing jobs against its limit) and the claim-order set keyed by priority and enqueue order. The claim must stay one atomic step, and ST-030 has to reproduce it in SQL.
+- **The public API that NFR-20 will freeze**: `IQueueManager`'s names and bool answers, `ProcessingControls` and `QueueSettings`, the four store methods, and `CapturedLogLevel` as a `LogLevel`.
+- **The queue limit lives only in the store.** There is no worker option for it, so it is set through the API after start. Check that the owner accepts this.
+- **Open question 6's node-local reading**: a node with no handler for a queue's jobs claims from its later queues. That suits rolling deploys, but it makes strict priority hold per node, not per cluster.
+- **Nothing is logged on a worker that claims nothing because of maintenance or a pause.** The change is logged on the node that made it; a node started during maintenance shows no sign of it.
+- **`Cluster` and `ObservedStore.Linearize`**: the concurrency checks are only as good as the lock that orders claims, completions and control calls, and they rely on the in-memory store answering synchronously.
