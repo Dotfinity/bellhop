@@ -208,6 +208,37 @@ public sealed class DashboardAccessTests
             .GetProperty("principal").GetString().Should().Be("olga");
     }
 
+    [Theory]
+    [InlineData(System.Security.Claims.ClaimTypes.NameIdentifier, "u-42")]
+    [InlineData("sub", "u-42")]
+    [InlineData("", "unnamed")]
+    [Trait("Req", "INV-301")]
+    public async Task AnOperatorWithNoNameClaim_IsStillGivenAName(string claimType, string expected)
+    {
+        await using var app = TestApp.Create("Production", a => a.MapBellhopDashboard(TestApp.Path).RequireAuthorization(), recordingStore: false);
+        await app.StartAsync();
+
+        var access = await Json.ReadAsync(await app.GetAsync("/jobs/api/access", new Principal("u-42") { NameClaimType = claimType }));
+
+        access.GetProperty("permission").GetString().Should().Be("operate");
+        access.GetProperty("authenticated").GetBoolean().Should().BeTrue();
+        access.GetProperty("principal").GetString().Should().Be(expected);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-300")]
+    public async Task InDevelopment_ASignedInUserWithNoName_IsNotCalledAnonymous()
+    {
+        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), recordingStore: false);
+        await app.StartAsync();
+
+        var access = await Json.ReadAsync(await app.GetAsync("/jobs/api/access", new Principal("u-42") { NameClaimType = "" }));
+
+        access.GetProperty("authenticated").GetBoolean().Should().BeTrue();
+        access.GetProperty("principal").GetString().Should().Be("unnamed");
+        (await Json.ReadAsync(await app.GetAsync("/jobs/api/access"))).GetProperty("principal").GetString().Should().Be("anonymous");
+    }
+
     [Fact]
     [Trait("Req", "INV-302")]
     public async Task ReadOnly_RefusesOperateForEveryone_AndServesReads()

@@ -61,7 +61,7 @@
               "string",
               "null"
             ],
-            "description": "The name actions are attributed to: the signed-in user's name, \"anonymous\" on a Development dashboard with no authorization requirement, or null for an anonymous viewer."
+            "description": "The name actions are attributed to: the signed-in user's name, else its name identifier or sub claim, else \"unnamed\"; \"anonymous\" for an anonymous request to a Development dashboard with no authorization requirement; null for an anonymous viewer."
           },
           "authenticated": {
             "type": "boolean",

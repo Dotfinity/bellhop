@@ -188,6 +188,9 @@ internal sealed record Principal(string? Name, params string[] Claims)
 
     public (string Name, string Claim)? Strong { get; init; }
 
+    /// <summary>The claim type the test scheme carries the name in; empty for an identity with no name claim at all.</summary>
+    public string NameClaimType { get; init; } = ClaimTypes.Name;
+
     public bool IsAuthenticated => Name is not null;
 
     public bool Has(string claim) => Claims.Contains(claim, StringComparer.Ordinal);
@@ -200,6 +203,10 @@ internal sealed record Principal(string? Name, params string[] Claims)
         {
             request.Headers.Add(TestAuth.UserHeader, Name);
             request.Headers.Add(TestAuth.ClaimsHeader, string.Join(",", Claims));
+            if (NameClaimType != ClaimTypes.Name)
+            {
+                request.Headers.Add(TestAuth.NameClaimTypeHeader, NameClaimType.Length == 0 ? "none" : NameClaimType);
+            }
         }
 
         if (Strong is { } strong)
@@ -222,6 +229,7 @@ internal static class TestAuth
     public const string UserHeader = "X-Test-User";
     public const string ClaimsHeader = "X-Test-Claims";
     public const string ClaimType = "perm";
+    public const string NameClaimTypeHeader = "X-Test-Name-Claim";
 
     /// <summary>A second scheme, which policies name to judge only the principal it authenticates.</summary>
     public const string StrongScheme = "Strong";
@@ -265,7 +273,13 @@ internal static class TestAuth
                 return Task.FromResult(AuthenticateResult.NoResult());
             }
 
-            var claims = new List<Claim> { new(ClaimTypes.Name, user.ToString()) };
+            var nameType = strong ? ClaimTypes.Name : Request.Headers[NameClaimTypeHeader].ToString() switch
+            {
+                "" => ClaimTypes.Name,
+                "none" => null,
+                var type => type,
+            };
+            var claims = nameType is null ? [] : new List<Claim> { new(nameType, user.ToString()) };
             claims.AddRange(Request.Headers[strong ? StrongClaimsHeader : ClaimsHeader].ToString()
                 .Split(',', StringSplitOptions.RemoveEmptyEntries)
                 .Select(c => new Claim(ClaimType, c)));

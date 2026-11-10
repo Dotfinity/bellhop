@@ -15,6 +15,9 @@ namespace Bellhop.Dashboard;
 /// </summary>
 internal sealed class MappedDashboard : IMappedDashboard
 {
+    private const string AnonymousName = "anonymous";
+    private const string UnnamedName = "unnamed";
+
     private readonly IServiceProvider _services;
     private readonly ILogger _logger;
     private readonly Lock _lock = new();
@@ -252,19 +255,25 @@ internal sealed class MappedDashboard : IMappedDashboard
             return;
         }
 
-        var isAuthenticated = IsAuthenticated(context.User);
-        var principal = isAuthenticated ? context.User.Identity!.Name : null;
-        if (principal is null && rules.AnonymousGrant == DashboardPermission.Operate)
-        {
-            principal = "anonymous";
-        }
+        var identity = context.User.Identities.FirstOrDefault(i => i.IsAuthenticated);
+        var principal = identity is not null ? PrincipalName(identity)
+            : rules.AnonymousGrant == DashboardPermission.Operate ? AnonymousName
+            : null;
 
-        context.Features.Set(new DashboardAccess(permission, principal, isAuthenticated, settings.ReadOnly));
+        context.Features.Set(new DashboardAccess(permission, principal, identity is not null, settings.ReadOnly));
         await next(context).ConfigureAwait(false);
     }
 
     // As DenyAnonymousAuthorizationRequirement decides it: any authenticated identity counts.
     private static bool IsAuthenticated(ClaimsPrincipal user) => user.Identities.Any(i => i.IsAuthenticated);
+
+    // A JWT or OIDC identity often carries no name claim, only a subject; actions still need an author, and one that
+    // is not "anonymous".
+    private static string PrincipalName(ClaimsIdentity identity) =>
+        identity.Name
+        ?? identity.FindFirst(ClaimTypes.NameIdentifier)?.Value
+        ?? identity.FindFirst("sub")?.Value
+        ?? UnnamedName;
 
     private static async Task<AuthorizationPolicy> RequirementAsync(Endpoint endpoint, DashboardAccessRules rules, IServiceProvider services)
     {
