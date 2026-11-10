@@ -311,4 +311,202 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### Decisions and trade-offs
+
+- **Open question 1 (REQ-123, INV-116): a node is `{machine name}:{process id}:{8 hex digits}`, and the application cannot set it.**
+  - For example `web-7f9c:4312:3fa85f64`. The machine name is the pod name in Kubernetes, so an operator recognises the node. The process id tells apart processes on one machine. The random suffix tells apart two Bellhop instances in one process (NFR-53) and a restarted process that reuses a pid.
+  - It is internal `NodeIdentity`, a singleton per AddBellhop, created once per host. Claims record it as the lease owner and every transition records it as the node that made the change.
+  - It is not settable. Two nodes configured with the same id would share lease ownership and history, and nothing asked for a setting. ST-012 can add one if publishing nodes needs a readable name.
+  - Every store must keep it. Characters outside visible ASCII in the machine name become `-`, the machine name is capped at 100 characters, and node ids follow the store-text rules with `JobTransition.MaxNodeLength` (200).
+- **Open question 2 (INV-116): transitions are stamped by the store's clock and written by the store in the same atomic step as the change. The reasons are an enum.**
+  - Each state-changing store operation records its own transition: CreateJobAsync, PromoteDueJobsAsync, ClaimJobAsync and MarkJobSucceededAsync. So a crash between the change and the record cannot happen, and a transition never appears twice.
+  - The store's clock gives one order across nodes whose clocks disagree. It is also the clock the change itself was decided by (INV-105).
+  - `JobTransition` has `From` (null at creation), `To`, `At`, `Node` and `Reason`.
+  - `JobTransitionReason` has `Created`, `Promoted`, `Claimed` and `Succeeded`. Stores keep the member's name, so members are never renamed. ST-011, ST-012, ST-013 and ST-020 add theirs (Failed, Interrupted, Timeout, Unroutable, Requeued and so on). A promotion of a failed job is `Promoted` with `From = Failed`, so no separate "retry due" reason is needed.
+  - The history is read through `IJobStore.GetJobHistoryAsync` (null for an unknown job), not as a member of JobInfo. GetJobAsync stays one row for a SQL store. Only the dashboard's detail page (ST-033) needs the history.
+  - `InMemoryJobStore.InsertForTest` records no transition, because it writes a job "as an earlier version left it".
+  - This also records ST-007's enqueue, schedule and promotion transitions. CreateJobAsync and PromoteDueJobsAsync now take the acting node (see the store contract below).
+- **Open question 3 (REQ-127): a success write that fails is retried every PollInterval while the lease lasts, and then the job is left to its lease.**
+  - The node keeps the slot while it retries. It stops when the lease has run out by its own reckoning, or after one more try once the worker is stopping. It then logs 2033 JobCompletionAbandoned (Error) and gives the slot back. The job stays Processing until lease recovery (ST-013) runs it again (hosting REQ-10).
+  - The first failure is 2031 JobCompletionFailed (Warning) and the later ones are 2032 at Debug.
+  - Retrying turns a short store outage into a recorded success, not a second run. Holding the slot keeps INV-106 true as the store sees it: the job is still Processing under this node's unexpired lease.
+  - The heartbeat stops when the handler returns, so a store that renews but never completes cannot keep a job forever.
+  - A refused write (false: the job is no longer processing under this run's token) is 2034 JobCompletionRefused (Warning), and the job is left as the store has it.
+- **Open question 4 (TECH-16, TECH-104, REQ-106): the public shapes.**
+  - **JobContext**: `JobId` (JobId), `JobName` (the stored name, so an alias shows as the alias), `Attempt` and `MaxAttempts` (int), `EnqueuedAt` (the job's createdAt by the store's clock, also for a scheduled job), `ScheduledAt` (DateTimeOffset?) and `Queue`.
+    - `Tags` is an `IReadOnlyDictionary<string, string>`, the type EnqueueOptions.Tags has. It is empty until ST-044.
+    - `ParentId` (JobId?), `BatchId` (string?) and `CorrelationId` (string?) are null until ST-038, ST-039 and ST-044. ST-039 may give the batch id a type of its own before NFR-20.
+    - `TraceContext` is `System.Diagnostics.ActivityContext`, a BCL type, and the default (no trace) until ST-010.
+    - `Logger` is an ILogger whose category is the handler type's full name, so the application's own log filters apply to it. Each entry is written inside a scope with `JobId`, `JobName` and `Attempt`, so providers that read scopes attach the job's id.
+    - `ReportProgressAsync(double fraction, string? message = null)` checks that the fraction is between 0 and 1 and not NaN, then drops the report until ST-045. Dropping loses nothing a job depends on. Checking now means ST-045 never has to start rejecting calls that work today.
+  - **MaxAttempts** is the job type's `[Retry]` or fluent `Retry` value, else 5 (REQ-100's default). Per-enqueue MaxAttempts is still refused by the client (ST-007), so this is the job's real value. ST-011 adds the global option and stores maxAttempts on the job.
+  - **Parameters** is a `JobParameters` with `Get<T>(key)` and `Set<T>(key, value)`, the names TECH-30 gives. Both throw NotSupportedException until ST-010, the rule ST-007 applied to EnqueueOptions: a value silently not stored would break hosting REQ-2. What a missing key or a type mismatch does is ST-010's open question 5.
+  - **CreateForTest** has only optional parameters: `jobId` (`test-job-1`), `jobName` (`test-job`), `attempt` (1), `maxAttempts` (5), `enqueuedAt` (the Unix epoch), `scheduledAt`, `queue` (`default`), `tags`, `parentId`, `batchId`, `correlationId`, `traceContext`, `logger` (a NullLogger when null, returned as given otherwise) and `onProgress`, which receives each report.
+    - It rejects an attempt below 1, max attempts below the attempt, and a blank or padded name or queue.
+    - Parameters cannot be supplied until ST-010, and they behave as on a worker. ST-027 builds on it.
+  - **IJobContextAccessor** has one property, `JobContext? JobContext`, as IHttpContextAccessor does. AddBellhop registers it on every node, so ST-010's client can read it. It returns null outside an execution.
+    - The implementation holds an AsyncLocal as an instance field, so each Bellhop instance sees only its own executions (NFR-53).
+    - It holds a small holder object, so ending an execution also clears the context for work the handler started that outlives it.
+  - **Concurrency** stays `BellhopWorkerOptions.Concurrency` (`Bellhop:Worker:Concurrency`), the name ST-005 chose. Null means 2 × `Environment.ProcessorCount`, with no floor (REQ-106's notes).
+  - The startup summary and 2010 WorkerStarted now show the resolved limit, such as `concurrency 16 (2 × 8 processors)`, where they said "node default" before.
+- **Open question 5 (REQ-126, REQ-10): a renewal sets leaseExpiresAt to the store's time plus LeaseDuration, or leaves it where it was if that is later.**
+  - "Previous plus LeaseDuration" would let a long run's lease grow by a lease every heartbeat. A crashed node's job would then wait far longer than one LeaseDuration, and the duplicate window would no longer equal the lease (REQ-10).
+  - The "or later" keeps a renewal from ever shortening a lease, for example after LeaseDuration was lowered or the store's clock stepped back. It matches "extend".
+  - A renewal does not check whether the lease has already ended (jobs A-2). Only the token and the Processing state are checked.
+- **The store contract grows from 11 to 15 methods** (TECH-31's target is under 25). Every test store and the build-tooling sample gained them.
+  - `ClaimJobAsync(JobClaim, ct)`: a JobClaim holds the node, the queues in order, the job names and aliases the node has handlers for, and the lease duration. It validates its own input as NewJob does and copies its lists. The call returns a `ClaimedJob` (the JobInfo after the claim and the lease token) or null.
+  - `RenewLeaseAsync(jobId, leaseToken, leaseDuration, ct)` returns the new end, or null.
+  - `MarkJobSucceededAsync(jobId, leaseToken, node, ct)` returns true or false.
+  - `GetJobHistoryAsync`.
+  - `CreateJobAsync(job, node, ct)` and `PromoteDueJobsAsync(maxCount, node, ct)` gained the node, because they record transitions. This breaks any store written against ST-007's contract. M1 is a preview (hosting REQ-36), and NFR-20 freezes the contract only from 1.0.
+  - JobInfo gains `Attempt` (0 before the first claim), `LeaseOwner` and `LeaseExpiresAt`. Both lease fields are cleared when the job leaves Processing; the history keeps who ran it. The lease token is not on JobInfo, so `IJobClient.GetAsync` never hands it out. A test sees the token through ClaimedJob.
+  - A lease token is opaque, at most 64 characters, and never issued twice by one store. The in-memory store uses a per-instance counter written as 19 digits, so it stays deterministic (TECH-43).
+- **Renewals and completions are refused when the token is not current or the job is not processing.** That is the store side of INV-128. It is built now so ST-013 does not change the contract a second time.
+  - What the node does on a refusal is the minimum. 2028 LeaseRenewalRefused (Warning) stops the heartbeat, and the handler keeps running. 2034 JobCompletionRefused (Warning) means the outcome is not recorded.
+  - The slot stays taken until the handler ends, so the node never holds more than its limit. ST-013 owns the stale-completion warning, REQ-191's record, and whether a refused run gives its slot back at once.
+- **Claim order today: the worker's queues in their order, and within a queue the oldest job it has a handler for.** ST-009 adds priority, pauses and the queue limit inside ClaimJobAsync. A job whose name the node cannot run is skipped, not blocking.
+- **INV-106 is kept as the store sees it (jobs A-4).**
+  - A slot (a SemaphoreSlim of the limit) is taken before each claim. It is given back only when this node's lease no longer counts: after the success write, after the lease has run out by the node's reckoning, or once the worker is stopping and claims no more.
+  - The reckoning starts when the claim or renewal answered, which is no earlier than the store's write. So the slot never comes back before the store's lease has ended.
+  - The concurrency tests read the store, not the handlers, at every claim.
+- **A handler that throws (until ST-011)**:
+  - The failure is logged as 2022 JobExecutionFailed (Error, with the job id, attempt and exception). So is a payload that cannot be read or a handler that cannot be resolved.
+  - The heartbeat stops and the job stays Processing; it is not marked succeeded.
+  - The slot is held until the lease has run out, up to LeaseDuration, for the INV-106 reason above.
+  - ST-011 replaces this with a write that marks the job Failed and gives the slot back at once.
+- **The handler's CancellationToken is never cancelled yet.** ST-011's context relies on "no token is cancelled for shutdown before ST-017", and ST-014, ST-017 and ST-018 decide timeouts, shutdown and cancellation.
+- **Stopping**:
+  - The worker stops promotion first, then the claim loop, then waits for its running jobs as long as the host's stop token allows. Promotion goes first so a long wait cannot use up the time promotion needs to stop.
+  - If the token fires first, it logs 2037 WorkerStoppedWithRunningJobs (Warning, with the count) and returns. The handlers keep running and their leases keep being renewed until the process ends.
+  - ST-017 replaces this with draining and release.
+- **Polling**:
+  - The claim loop asks once when the worker starts. While it holds fewer claims than its limit, it asks again at once after every claim that found a job. After an empty or failed claim it waits PollInterval on the node's TimeProvider.
+  - A failing claim is logged the way promotion's are, through the shared `FailureStreak` (refactor commit): 2023 ClaimFailed (Warning) at the first failure and then once a minute, 2024 at Debug in between, and 2025 ClaimRecovered (Information). ST-007 assumed this.
+- **Renewal failures** are logged per run: 2026 LeaseRenewalFailed (Warning) for the first failure, 2027 at Debug for the next ones, and 2030 LeaseRenewalRecovered (Information) when one gets through again. A successful renewal is 2029 at Debug, and a claim is 2020 at Debug.
+- **Execution**: JobExecutor runs one execution.
+  - It builds the context and makes it current first, so services resolved by the handler's constructor already see it.
+  - Then it creates an async scope with `IServiceScopeFactory.CreateAsyncScope()`, resolves the handler's closed `IJobHandler<...>` interface from it, reads the payload through `JobPayloads` (whose errors never quote stored values), and calls HandleAsync.
+  - It disposes the scope before the success write, so a job is Succeeded only after its scoped services are disposed. A service that throws while it is disposed is 2035 ExecutionScopeDisposalFailed (Error), and the handler's outcome stands.
+  - Only IServiceProvider and its scopes are used (TECH-13).
+- **The handler is called through a MethodInfo.** Each registration closes the open `IJobHandler<>.HandleAsync` over its types once, with `MethodBase.GetMethodFromHandle`, and invokes it with `BindingFlags.DoNotWrapExceptions`.
+  - The registration API takes `TJob : notnull` for result jobs, so no generic call with an `IJob` constraint can be written.
+  - The trim analyzer accepts this and the build is clean. Native AOT (ST-085) should confirm that the closed methods of value-type jobs are kept.
+- **LeaseDuration** is `BellhopOptions.LeaseDuration` (`Bellhop:LeaseDuration`, 60 s), not a worker option.
+  - The lease it sets is stored on the job and read by every node's recovery.
+  - It must be from 1 second to 1 day. Shorter cannot outpace a store round trip, and longer has PollInterval's bare-number trap. The messages are in REQ-9's form.
+  - HeartbeatInterval is LeaseDuration / 3 and has no option of its own.
+- **A worker with no job registered** claims nothing and logs 2038 NothingToClaim (Warning) once; its duties still run. A name that no store can keep is left out of the claim, because no such job can be stored.
+- **Event ids 2020 to 2038**, all in BellhopLog:
+  - 2020 JobClaimed (Debug), 2021 JobSucceeded (Debug) and 2022 JobExecutionFailed (Error).
+  - 2023 ClaimFailed (Warning), 2024 ClaimStillFailing (Debug) and 2025 ClaimRecovered (Information).
+  - 2026 LeaseRenewalFailed (Warning), 2027 LeaseRenewalStillFailing (Debug), 2028 LeaseRenewalRefused (Warning), 2029 LeaseRenewed (Debug) and 2030 LeaseRenewalRecovered (Information).
+  - 2031 JobCompletionFailed (Warning), 2032 JobCompletionStillFailing (Debug), 2033 JobCompletionAbandoned (Error) and 2034 JobCompletionRefused (Warning).
+  - 2035 ExecutionScopeDisposalFailed (Error), 2036 JobRunFailed (Error, a failure outside the handler that gives the slot back), 2037 WorkerStoppedWithRunningJobs (Warning) and 2038 NothingToClaim (Warning).
+  - Every entry about a job carries its id. None carries the payload.
+- **Files of other stories**, changed only where this story's behaviour forced it:
+  - **ST-007's tests.** A worker node now claims and runs the jobs that the promotion and enqueue tests inspect. Those tests start their workers with `claims: false`, a JobNode option that gives the worker a queue no job uses, so they still test promotion alone. Their store calls pass a node.
+  - **ST-006's tests.** Two startup tests register a job, so the new NothingToClaim warning does not change their "exactly one warning" and fixed-order checks. The summary test expects the resolved limit.
+  - **ST-002's tests** build contexts with CreateForTest.
+  - **ST-005's validator.** The worker options validator accepted queue names that no store can keep. It is fixed in its own commit (`fix: ... (ST-005)`): the store-text rules now apply there, without quoting the value.
+- **The new test dependency** is `Autofac.Extensions.DependencyInjection` 11.0.2 (MIT, tests only), for TECH-13's third-party container.
+- **SCN-120 is tested with the dashboard mapped.** ST-031 is done, so Bellhop.Dashboard.Tests runs it as the scenario states.
+
+### What was verified
+
+- `bash eng/gate.sh` passes with 849 tests, against 787 before; 668 of them are in Bellhop.Tests. The trim analyzer and the package checks stay clean, and the core still depends only on the BCL and Microsoft.Extensions.
+- `stories.py coverage tests` reports nothing for ST-008, so every owned item has a tagged test. The only warnings are ST-001's existing inspection items.
+- **SCN-100 / REQ-123 / REQ-127 / INV-116**: an enqueued send-welcome-email is claimed at attempt 1 and Succeeded. Its history is exactly Created, Claimed and Succeeded, each with the store's time, the node and the reason, and its lease fields are cleared.
+- **REQ-123**:
+  - A claim sets the owner, a token, attempt 1 and leaseExpiresAt to the store's time plus 60 s, with the node's clock 5 hours behind.
+  - A job stored under an alias is claimed. One with no handler, or in a queue the worker does not drain, stays Enqueued with no claim.
+  - A job inserted with attempt 2 and an earlier token gets a different token and attempt 3.
+  - Claims go through the queues in order, oldest first, and never take a scheduled job.
+  - Claim calls happen only while the node is Running and stop with the worker (hosting REQ-18).
+  - Claim failures are warned about at most once a minute and their recovery is logged.
+  - A worker without jobs never calls the store's claim.
+- **REQ-102 / REQ-126**: with the defaults and with a 30 s LeaseDuration, a handler that only awaits runs for ten leases.
+  - Renewals come at least every lease / 3 apart.
+  - Each renewal ends the lease at the store's time of that renewal plus the lease, later than before.
+  - The lease never runs out before it is renewed, and the job keeps one claim and attempt 1.
+  - With renewals failing, the lease passes by the store's clock. The first failure is a warning and the rest are Debug. Once renewals get through again, the passed lease is renewed (A-2) and logged as recovered.
+  - At the store, a renewal or completion under another token is refused and changes nothing, and a renewal never brings the lease's end forward.
+  - LeaseDuration defaults to 60 s, binds from configuration, and 0, 0.5 s and "2" (days) fail the start with REQ-9 messages.
+- **REQ-103**: an idle node's claim calls are at least PollInterval apart by its clock, and no call happens while its clock stands still. A job another node enqueues is claimed by the first poll after the enqueue. With PollInterval 5 s the polls are at least 5 s apart and keep coming.
+- **REQ-106 / INV-106**:
+  - With no concurrency set, 2 × ProcessorCount waiting handlers run and the store shows exactly that many claims, with 3 jobs left Enqueued. The summary shows the limit.
+  - The same test runs in a child process with `DOTNET_PROCESSOR_COUNT=1`, which asserts it sees one processor and runs 2.
+  - Concurrency 3 never shows more than 3 claims in the store at any claim, and claims more as handlers finish.
+  - A seeded property over 8 random limits (1 to 6), job counts (up to 4 × limit) and random release orders never sees more claims than the limit.
+  - The slot of a failed handler, and of a success write that keeps failing, comes back only after the lease has run out by the node's clock.
+- **INV-103 / SCN-104**:
+  - At the store, node B's claim of a job node A claimed returns nothing.
+  - 16 tasks race ClaimJobAsync over 2,000 jobs in two queues. Every job is claimed exactly once, every token differs, and each job's owner is its claimer.
+  - A seeded property over 5 cases starts 2 to 4 worker nodes, with random limits, in a random order on one store with 60 jobs, and ends the handlers in a random order. Every job is claimed once and runs once, and its one Claimed transition names its claimer.
+- **INV-116**:
+  - A scheduled job records Created, then Promoted with the promoting node. One scheduled in the past records only Created → Enqueued.
+  - A seeded property over 40 random sequences of 120 operations (create, schedule, promote, claim, succeed, stale succeed, clock moves) on 3 nodes matches each job's history against a model exactly, and checks that the last transition is the job's state.
+- **INV-105**: a seeded property over 12 cases puts the store's clock up to 10 hours either side of the node's, with leases from 3 s to 300 s. The claim ends the lease at the store's time plus the lease, and so does the first renewal, exactly. ST-007's clock-offset tests stay green.
+- **INV-122 / TECH-35**:
+  - Two executions at once and one after them each get their own scoped instances, which are shared within the execution, including through the injected IServiceProvider.
+  - After each, returning or throwing, DisposeAsync is called on a service that is both IAsyncDisposable and IDisposable (and Dispose is not), and Dispose on an IDisposable-only one.
+  - A service whose disposal throws is logged with the job id, and the job still succeeds.
+- **TECH-13**: SCN-100 and a scoped job pass on a host built with `AutofacServiceProviderFactory`. Autofac disposes the execution's scope asynchronously.
+  - Inspection: the core references `CreateAsyncScope` and `GetRequiredService` and references no assembly but `System.*` and `Microsoft.Extensions.*`, so it calls no container-specific API.
+- **TECH-16**:
+  - The context shows the id EnqueueAsync returned, the stored name, attempt 1, max attempts 5 (3 with fluent `Retry(3)`), the store's createdAt, the queue, and for a scheduled job its scheduledAt.
+  - The later stories' members return their defaults. Parameters throw NotSupportedException, and progress outside 0 to 1 or NaN is rejected.
+  - An entry written through ctx.Logger has the handler's category and a scope with the job's id, name and attempt.
+  - A reflection test pins the member list and ReportProgressAsync's signature.
+- **TECH-34**:
+  - A scoped service constructed for the handler, and the handler after `Task.Yield` and `Task.Delay`, read the same context through the accessor. Outside an execution it is null.
+  - Two executions at once each see their own. Work a handler left behind reads null once the execution has ended.
+  - Two Bellhop instances in one process, each running a job, never see the other's context.
+  - Inspection: a reflection test finds a single AsyncLocal instance field and no static field.
+- **TECH-104**: a handler's unit test builds a context with every parameter, calls HandleAsync with no host, store or provider, and every member returns what it was given. Progress goes to `onProgress`, and the logger is the one supplied. The defaults and the argument checks are tested too.
+- **REQ-20 / SCN-120**:
+  - A node with the client and the handler but no worker never claims or constructs the handler while both clocks move 1,000 days. A worker node that joins the store then runs the job.
+  - A seeded property over 10 random sets of 2 to 4 nodes checks that every claim names a worker node, and that nodes without the worker make no claim call and construct no handler.
+  - The Dashboard tests run SCN-120 as written: a web API with the client, a handler and the dashboard mapped makes no claim call over 3,000 days.
+- **TECH-35, measured**: with the limit at 400 and 400 handlers awaiting a signal, the process had 38 threads (24 in the pool) when the test ran alone, and 60 during the full suite. The test asserts fewer than 200.
+  - Inspection: the core references no `Thread` constructor, `Task.Wait`, `WaitAll`, `Task.Result` or `SemaphoreSlim.Wait`, and it awaits every store call.
+- **Must keep holding**: ST-006's start-order and summary tests, TECH-31's reflection tests over the 15 methods, and ST-007's INV-105 and INV-115 tests all pass.
+- **Guarding tests shown to fail without what they guard**, by temporary edits that were then reverted:
+  - a slot count of 3 × the limit: five concurrency tests fail;
+  - a renewal that extends the previous end rather than the store's time: four lease tests fail;
+  - one static AsyncLocal for all instances: the two-instance accessor test and the inspection fail.
+- **Flakiness**: the core suite ran 4 more times in a row with no failure.
+
+### Assumed
+
+- ST-009 changes the claim's order and adds the pauses and the queue limit inside `ClaimJobAsync`, as conditions of the one atomic claim.
+- ST-011 replaces "a failed handler leaves the job processing and holds its slot until the lease runs out" with a write that marks the job Failed and gives the slot back at once. It also adds the global MaxAttempts option, stores maxAttempts on the job, and rewords or retires 2022.
+- ST-013:
+  - recovers expired leases;
+  - relies on the token checks already in `RenewLeaseAsync` and `MarkJobSucceededAsync`;
+  - may fold 2028 and 2034 into INV-128's stale-completion warning;
+  - adds REQ-191's record;
+  - decides whether a refused run gives its slot back while its handler still runs.
+- ST-012 publishes `NodeIdentity.Id` and the names the claim is built from.
+- ST-010 fills Parameters (replacing NotSupportedException) and TraceContext, and wraps the handler call in JobExecutor with middleware resolved from the same scope.
+- ST-045 gives ReportProgressAsync a store write, and ST-017 replaces the stop wait with draining and release.
+- ST-030 implements ClaimJobAsync with `FOR UPDATE SKIP LOCKED` and writes each transition row in the same transaction as the change.
+- The owner puts these answers into the specs with refiner-requirements:
+  - the node id format;
+  - the store clock and the reason names for transitions;
+  - the retry-while-the-lease-lasts rule for a failed success write;
+  - the public shapes above;
+  - renewal = store time + LeaseDuration, never earlier than before.
+
+### Where to look hardest
+
+- **`ClaimLoop`'s slot accounting and `LeaseReckoning`.** INV-106 holds in the store only because a slot comes back after the success write, or after the lease has run out by the node's clock. That reckoning starts when the claim or renewal answered, not when it was sent.
+- **The contract change.** CreateJobAsync and PromoteDueJobsAsync gained a node, which breaks any store written for ST-007's contract. Each store must also write the transition in the same atomic step as the change.
+- **`JobExecutor`.** The context is entered before the scope is created, and the AsyncLocal holder is cleared when the execution ends. The handler is called by reflection through a MethodInfo closed at registration: trim-clean today, to be confirmed under Native AOT (ST-085).
+- **ST-007's tests.** The promotion and enqueue tests now run on workers that claim nothing (`claims: false`). Check that they still test what they did.
+- **`MarkJobSucceededAsync` is called with CancellationToken.None.** A store that hangs without its own timeout holds that slot, and the worker's stop waits for it until the host's stop token fires.
+- **A failing handler holds its slot for up to LeaseDuration** until ST-011. On a node with a small limit, a burst of failing jobs slows everything for a minute.
+- **2038 NothingToClaim is a Warning.** A node that adds the worker only for its duties would see it at every start.
+- **Public names that NFR-20 will freeze**: `EnqueuedAt` (createdAt, also for scheduled jobs), `BatchId` as a string, Parameters that throw, `IJobContextAccessor.JobContext`, `JobClaim`, `ClaimedJob`, `JobTransition` and `JobTransitionReason`.
+- **The in-memory claim scans a queue from its oldest job until it finds a name the node can run.** That is fine for tests and development, but slow for a queue holding many jobs of another node's names.
