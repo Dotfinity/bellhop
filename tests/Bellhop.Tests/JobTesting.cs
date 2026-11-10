@@ -316,7 +316,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by CreateJobAsync instead of storing the job.</summary>
     public Exception? CreateFailure { get; set; }
 
-    /// <summary>Thrown by GetJobAsync.</summary>
+    /// <summary>Thrown by GetJobAsync and GetJobHistoryAsync.</summary>
     public Exception? ReadFailure { get; set; }
 
     /// <summary>Thrown by PromoteDueJobsAsync instead of promoting.</summary>
@@ -462,7 +462,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
-    public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) => inner.GetJobHistoryAsync(jobId, ct);
+    public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) =>
+        ReadFailure is { } failure ? Task.FromException<IReadOnlyList<JobTransition>?>(failure) : inner.GetJobHistoryAsync(jobId, ct);
 
     /// <summary>Thrown by the calls that set and read pauses and limits, after the inner store has answered.</summary>
     public Exception? ControlFailure { get; set; }

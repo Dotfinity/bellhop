@@ -438,20 +438,30 @@ internal sealed class ClaimLoop(
         new() { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = node.Id, Exception = exception };
 
     /// <summary>
-    /// Whether an earlier try whose answer was lost had written the outcome, since repeating that write is refused. The
-    /// job must still be at this run's attempt, which a later claim would have counted on, and the transition that took
-    /// it out of processing must be this node's, with the outcome's reason.
+    /// Whether an earlier try whose answer was lost had written the outcome, since repeating that write is refused. Each
+    /// claim counts one attempt, so this run's claim is the history's claim numbered by the run's attempt, whatever came
+    /// after it: a failed job may already have been retried. The transition right after that claim must be this node's,
+    /// with the outcome's reason.
     /// </summary>
     private async Task<bool> EarlierTryMarkedAsync(IJobStore store, JobInfo job, JobTransitionReason reason)
     {
-        var current = await store.GetJobAsync(job.Id, CancellationToken.None).ConfigureAwait(false);
-        if (current is null || current.Attempt != job.Attempt)
+        var history = await store.GetJobHistoryAsync(job.Id, CancellationToken.None).ConfigureAwait(false);
+        if (history is null)
         {
             return false;
         }
 
-        var history = await store.GetJobHistoryAsync(job.Id, CancellationToken.None).ConfigureAwait(false);
-        return history?.LastOrDefault(t => t.From == JobState.Processing) is { } ended && ended.Reason == reason && ended.Node == node.Id;
+        var claims = 0;
+        for (var i = 0; i < history.Count - 1; i++)
+        {
+            if (history[i].Reason == JobTransitionReason.Claimed && ++claims == job.Attempt)
+            {
+                var ended = history[i + 1];
+                return history[i].Node == node.Id && ended.From == JobState.Processing && ended.Reason == reason && ended.Node == node.Id;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>

@@ -643,6 +643,49 @@ public sealed class RetryTests
     [Fact]
     [Trait("Req", "REQ-129")]
     [Trait("Req", "REQ-169")]
+    public async Task FailureWriteWhoseAnswerWasLost_IsStillRecognised_WhenTheJobWasRetriedElsewhereBeforeTheRepeat()
+    {
+        var events = new EventLog();
+        var (store, storeClock) = RetryTesting.FollowingStore();
+        var lost = 0;
+        store.OnFailed = (_, _) =>
+        {
+            if (Interlocked.Increment(ref lost) == 1)
+            {
+                throw new IOException("the reply was lost after the store wrote the failure");
+            }
+        };
+        var writes = 0;
+        store.OnFailure = (_, _, _) =>
+        {
+            if (Interlocked.Increment(ref writes) == 2)
+            {
+                // Before the repeat arrives, the zero delay has passed and another node claims the next attempt. This
+                // node's own promotion may already have enqueued the job; its single slot is still held by the run.
+                store.Inner.PromoteDueJobsAsync(10, "other-node", CancellationToken.None).GetAwaiter().GetResult();
+                store.Inner.ClaimJobAsync(new JobClaim("other-node", ["default"], ["RetryJob"], TimeSpan.FromMinutes(1)), CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }
+        };
+        await using var node = await StartAsync(
+            store, storeClock, b => b.AddRetryJobs(new RetryLog()).AddObserver<FailureObserver>(events).AddWorker(o => o.Concurrency = 1));
+
+        var id = await node.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { MaxAttempts = 3, RetryDelays = [TimeSpan.Zero] }, Ct);
+        await node.RunUntilAsync(
+            () => events.Of(id).Count == 1 || node.Logged("JobCompletionRefused").Count == 1, "the failure write ended", TimeSpan.FromMilliseconds(200));
+
+        node.Logged("JobCompletionRefused").Should().BeEmpty("this node's failure write committed");
+        var heard = events.Of(id).Should().ContainSingle().Subject;
+        (heard.Event, heard.Job.Attempt, heard.Job.Node).Should().Be(("OnFailed", 1, node.Id));
+        node.Logged("JobRetryScheduled").Should().ContainSingle();
+        var job = store.Inner.Job(id);
+        (job.State, job.Attempt, job.LeaseOwner).Should().Be((JobState.Processing, 2, "other-node"), "the repeat came after the next claim");
+        store.Failures(id).Should().ContainSingle().Which.Node.Should().Be(node.Id);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-129")]
+    [Trait("Req", "REQ-169")]
     public async Task FailureWriteRefused_BecauseAnotherNodeEndedTheJob_IsLoggedAndRaisesNoEvent()
     {
         var events = new EventLog();
