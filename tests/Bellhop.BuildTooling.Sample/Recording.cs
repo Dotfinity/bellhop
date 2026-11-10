@@ -76,6 +76,16 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) =>
         Record<IReadOnlyList<JobTransition>?>(nameof(GetJobHistoryAsync));
 
+    public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct) => Record<bool>(nameof(SetQueuePausedAsync));
+
+    public Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct) =>
+        Record<bool>(nameof(SetQueueConcurrencyLimitAsync));
+
+    public Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct) => Record<bool>(nameof(SetMaintenanceAsync));
+
+    public Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct) =>
+        Record<ProcessingControls>(nameof(GetProcessingControlsAsync));
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(RemoveAsync));

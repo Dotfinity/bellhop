@@ -1,0 +1,252 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Bellhop.Tests;
+
+/// <summary>
+/// Worker nodes and an operator's client node on one in-memory store. Every claim, completion and control call runs
+/// under one lock, and each claim is checked against the store as it stood at that claim: no claim while maintenance
+/// is on or from a paused queue, never more of a queue processing than its limit, and never more of a node's jobs than
+/// its concurrency limit.
+/// </summary>
+internal sealed class Cluster : IAsyncDisposable
+{
+    private readonly object _linearize = new();
+    private readonly Dictionary<string, int> _nodeLimits = new(StringComparer.Ordinal);
+    private readonly List<JobId> _jobs = [];
+    private readonly List<JobId> _claims = [];
+
+    // The jobs processing as the claims and completions seen so far left them, apart from the store's own reckoning.
+    private readonly Dictionary<JobId, (string Queue, string Owner)> _processing = [];
+
+    private Cluster()
+    {
+        StoreClock = new ManualClock(JobNode.Start);
+        Memory = new InMemoryJobStore(StoreClock);
+        Store = new ObservedStore(Memory)
+        {
+            Linearize = _linearize,
+            OnClaim = Check,
+            OnCompleted = (id, marked) =>
+            {
+                if (marked)
+                {
+                    _processing.Remove(id);
+                }
+            },
+        };
+    }
+
+    public ManualClock StoreClock { get; }
+
+    public InMemoryJobStore Memory { get; }
+
+    /// <summary>The store every node of the cluster reaches, shared so its hooks see every node's calls.</summary>
+    public ObservedStore Store { get; }
+
+    public JobNode Operator { get; private set; } = null!;
+
+    public List<(JobNode Node, WaitGate Gate)> Workers { get; } = [];
+
+    /// <summary>Every claim that broke a rule, described.</summary>
+    public ConcurrentQueue<string> Violations { get; } = new();
+
+    /// <summary>The jobs claimed, in the order the store claimed them.</summary>
+    public IReadOnlyList<JobId> Claims
+    {
+        get
+        {
+            lock (_linearize)
+            {
+                return [.. _claims];
+            }
+        }
+    }
+
+    public IQueueManager Queues => Operator.Host.Services.GetRequiredService<IQueueManager>();
+
+    public IReadOnlyList<JobId> Jobs
+    {
+        get
+        {
+            lock (_linearize)
+            {
+                return [.. _jobs];
+            }
+        }
+    }
+
+    /// <param name="limits">Each worker node's concurrency limit, in the order the nodes start.</param>
+    /// <param name="queues">The queues every worker serves, in order.</param>
+    /// <param name="released">Whether handlers finish at once, rather than when the test releases them.</param>
+    public static async Task<Cluster> StartAsync(IReadOnlyList<int> limits, IReadOnlyList<string> queues, bool released = true)
+    {
+        var cluster = new Cluster();
+        try
+        {
+            cluster.Operator = await JobNode.StartAsync(cluster.Store, configure: b => b.AddWaitJobs(new WaitGate()));
+            foreach (var limit in limits)
+            {
+                await cluster.AddWorkerAsync(limit, queues, released);
+            }
+
+            return cluster;
+        }
+        catch
+        {
+            await cluster.DisposeAsync();
+            throw;
+        }
+    }
+
+    public async Task<JobNode> AddWorkerAsync(int limit, IReadOnlyList<string> queues, bool released = true)
+    {
+        var gate = new WaitGate();
+        if (released)
+        {
+            gate.ReleaseAll();
+        }
+
+        var node = JobNode.Create(
+            Store,
+            worker: true,
+            configure: b => b.AddWaitJobs(gate).AddWorker(o =>
+            {
+                o.Queues = [.. queues];
+                o.Concurrency = limit;
+            }));
+        lock (_linearize)
+        {
+            _nodeLimits[node.Id] = limit;
+        }
+
+        Workers.Add((node, gate));
+        await node.Host.StartAsync(TestContext.Current.CancellationToken);
+        return node;
+    }
+
+    public async Task<JobId> EnqueueAsync(int number, string queue, int priority = 0)
+    {
+        var id = await Operator.Client.EnqueueAsync(
+            new WaitJob(number), new EnqueueOptions { Queue = queue, Priority = priority }, TestContext.Current.CancellationToken);
+        lock (_linearize)
+        {
+            _jobs.Add(id);
+        }
+
+        return id;
+    }
+
+    public JobInfo Job(JobId id) => Memory.Job(id);
+
+    /// <summary>Releases the handler of job number <paramref name="number"/>, on whichever node runs it.</summary>
+    public void Release(int number)
+    {
+        foreach (var (_, gate) in Workers)
+        {
+            gate.Release(number);
+        }
+    }
+
+    /// <summary>Releases every handler that has started, so the nodes' freed slots claim again in the background.</summary>
+    public void ReleaseStarted()
+    {
+        foreach (var number in Started)
+        {
+            Release(number);
+        }
+    }
+
+    /// <summary>The job numbers whose handlers started, on any node.</summary>
+    public IReadOnlyList<int> Started => [.. Workers.SelectMany(w => w.Gate.Started)];
+
+    /// <summary>Moves every worker node's clock on by its PollInterval until the condition holds.</summary>
+    public Task RunUntilAsync(Func<bool> condition, string what, Action? meanwhile = null) =>
+        Eventually.Async(condition, what, () =>
+        {
+            foreach (var (node, _) in Workers)
+            {
+                node.Clock.Advance(node.PollInterval);
+            }
+
+            meanwhile?.Invoke();
+        });
+
+    /// <summary>
+    /// Moves every worker node's clock on by its PollInterval <paramref name="polls"/> times, each time giving the nodes
+    /// a moment to claim. A node whose slots are all taken does not poll, so this does not wait for its calls.
+    /// </summary>
+    public async Task PollAsync(int polls = 3)
+    {
+        for (var i = 0; i < polls; i++)
+        {
+            var target = Store.ClaimCalls + Workers.Count;
+            foreach (var (node, _) in Workers)
+            {
+                node.Clock.Advance(node.PollInterval);
+            }
+
+            var deadline = DateTime.UtcNow.AddMilliseconds(200);
+            while (Store.ClaimCalls < target && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(2, TestContext.Current.CancellationToken);
+            }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var (node, gate) in Workers)
+        {
+            gate.ReleaseAll();
+            await node.DisposeAsync();
+        }
+
+        if (Operator is not null)
+        {
+            await Operator.DisposeAsync();
+        }
+    }
+
+    // Runs under the lock, so the store is as this claim left it.
+    private void Check(ClaimedJob? claimed)
+    {
+        if (claimed is null)
+        {
+            return;
+        }
+
+        var job = claimed.Job;
+        _claims.Add(job.Id);
+        var controls = Memory.GetProcessingControlsAsync(CancellationToken.None).GetAwaiter().GetResult();
+        var queue = controls.Queues.FirstOrDefault(q => q.Name == job.Queue);
+        if (controls.MaintenanceOn)
+        {
+            Violations.Enqueue($"Job {job.Id} was claimed while maintenance was on.");
+        }
+
+        if (queue is { IsPaused: true })
+        {
+            Violations.Enqueue($"Job {job.Id} was claimed from paused queue {job.Queue}.");
+        }
+
+        var owner = job.LeaseOwner!;
+        _processing.Add(job.Id, (job.Queue, owner));
+        var inQueue = _processing.Values.Count(p => p.Queue == job.Queue);
+        if (queue?.ConcurrencyLimit is { } limit && inQueue > limit)
+        {
+            Violations.Enqueue($"Job {job.Id}'s claim put {inQueue} jobs of {job.Queue} in processing, over its limit of {limit}.");
+        }
+
+        var held = _processing.Values.Count(p => p.Owner == owner);
+        if (_nodeLimits.TryGetValue(owner, out var nodeLimit) && held > nodeLimit)
+        {
+            Violations.Enqueue($"Job {job.Id}'s claim gave node {owner} {held} claims, over its limit of {nodeLimit}.");
+        }
+
+        if (job.Attempt != 1 || job.State != JobState.Processing)
+        {
+            Violations.Enqueue($"Job {job.Id} was claimed as {job.State} at attempt {job.Attempt}.");
+        }
+    }
+}

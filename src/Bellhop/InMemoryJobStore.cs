@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Globalization;
+using WaitingJob = (int Priority, long Order, Bellhop.JobId Id);
 
 namespace Bellhop;
 
@@ -29,6 +30,14 @@ public sealed class InMemoryJobStore : IJobStore
     private static readonly Comparer<JobId> ByValue =
         Comparer<JobId>.Create((x, y) => string.CompareOrdinal(x.Value, y.Value));
 
+    // The highest priority first; among equal ones, the job that entered Enqueued first. Orders are unique.
+    private static readonly Comparer<WaitingJob> ByClaimOrder =
+        Comparer<WaitingJob>.Create((x, y) =>
+        {
+            var byPriority = y.Priority.CompareTo(x.Priority);
+            return byPriority != 0 ? byPriority : x.Order.CompareTo(y.Order);
+        });
+
     // The earliest due time first; ids break ties in creation order.
     private static readonly Comparer<(DateTimeOffset Due, JobId Id)> ByDueTime =
         Comparer<(DateTimeOffset Due, JobId Id)>.Create((x, y) =>
@@ -47,10 +56,15 @@ public sealed class InMemoryJobStore : IJobStore
     // Scheduled jobs by scheduledAt and failed jobs by retryAt: exactly the jobs promotion can move.
     private readonly SortedSet<(DateTimeOffset Due, JobId Id)> _due = new(ByDueTime);
 
-    // Enqueued jobs by queue, oldest first: exactly the jobs a claim can take.
-    private readonly Dictionary<string, SortedSet<JobId>> _enqueued = new(StringComparer.Ordinal);
+    // Enqueued jobs by queue in claim order: exactly the jobs a claim can take.
+    private readonly Dictionary<string, SortedSet<WaitingJob>> _enqueued = new(StringComparer.Ordinal);
+
+    // Only the queues that are paused or limited.
+    private readonly Dictionary<string, QueueSettings> _queues = new(StringComparer.Ordinal);
     private long _lastId;
     private long _lastLeaseToken;
+    private long _lastEnqueueOrder;
+    private bool _maintenance;
 
     /// <summary>Creates an empty store.</summary>
     /// <param name="timeProvider">The store's clock.</param>
@@ -169,23 +183,28 @@ public sealed class InMemoryJobStore : IJobStore
 
         lock (_gate)
         {
+            if (_maintenance)
+            {
+                return Task.FromResult<ClaimedJob?>(null);
+            }
+
             foreach (var queue in claim.Queues)
             {
-                if (!_enqueued.TryGetValue(queue, out var waiting))
+                if (!_enqueued.TryGetValue(queue, out var waiting) || !AdmitsClaim(queue))
                 {
                     continue;
                 }
 
-                var id = waiting.FirstOrDefault(candidate => claim.Names.Contains(_jobs[candidate].Name));
-                if (id is null)
+                var entry = waiting.FirstOrDefault(candidate => claim.Names.Contains(_jobs[candidate.Id].Name));
+                if (entry.Id is null)
                 {
                     continue;
                 }
 
                 var now = Now();
                 var expiresAt = Later(now, claim.LeaseDuration);
-                RemoveEnqueued(queue, waiting, id);
-                var job = _jobs[id];
+                RemoveEnqueued(queue, waiting, entry);
+                var job = _jobs[entry.Id];
                 job.State = JobState.Processing;
                 job.Attempt++;
                 job.LeaseOwner = claim.Node;
@@ -261,6 +280,81 @@ public sealed class InMemoryJobStore : IJobStore
         lock (_gate)
         {
             return Task.FromResult<IReadOnlyList<JobTransition>?>(_jobs.GetValueOrDefault(jobId)?.History.ToArray());
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct)
+    {
+        RequireQueue(queue);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var current = _queues.GetValueOrDefault(queue);
+            if ((current?.IsPaused ?? false) == paused)
+            {
+                return Task.FromResult(false);
+            }
+
+            SetQueue(queue, paused, current?.ConcurrencyLimit);
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct)
+    {
+        RequireQueue(queue);
+        if (limit is { } value)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, 1, nameof(limit));
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var current = _queues.GetValueOrDefault(queue);
+            if (current?.ConcurrencyLimit == limit)
+            {
+                return Task.FromResult(false);
+            }
+
+            SetQueue(queue, current?.IsPaused ?? false, limit);
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (_maintenance == maintenanceOn)
+            {
+                return Task.FromResult(false);
+            }
+
+            _maintenance = maintenanceOn;
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult(new ProcessingControls
+            {
+                MaintenanceOn = _maintenance,
+                Queues = _queues.Values.OrderBy(q => q.Name, StringComparer.Ordinal).ToArray(),
+            });
         }
     }
 
@@ -412,20 +506,21 @@ public sealed class InMemoryJobStore : IJobStore
         return stored;
     }
 
+    /// <summary>Puts the job last among the waiting jobs of its priority: each entry to Enqueued takes a new place.</summary>
     private void Enqueue(StoredJob job)
     {
         if (!_enqueued.TryGetValue(job.Queue, out var waiting))
         {
-            waiting = new SortedSet<JobId>(ByValue);
+            waiting = new SortedSet<WaitingJob>(ByClaimOrder);
             _enqueued.Add(job.Queue, waiting);
         }
 
-        waiting.Add(job.Id);
+        waiting.Add((job.Priority, ++_lastEnqueueOrder, job.Id));
     }
 
-    private void RemoveEnqueued(string queue, SortedSet<JobId> waiting, JobId id)
+    private void RemoveEnqueued(string queue, SortedSet<WaitingJob> waiting, WaitingJob entry)
     {
-        waiting.Remove(id);
+        waiting.Remove(entry);
         if (waiting.Count == 0)
         {
             _enqueued.Remove(queue);
@@ -451,6 +546,45 @@ public sealed class InMemoryJobStore : IJobStore
         return copy.ToFrozenDictionary(StringComparer.Ordinal);
     }
 
+    /// <summary>Whether the queue is active and below its concurrency limit, counting every node's processing jobs.</summary>
+    private bool AdmitsClaim(string queue)
+    {
+        if (!_queues.TryGetValue(queue, out var settings))
+        {
+            return true;
+        }
+
+        if (settings.IsPaused)
+        {
+            return false;
+        }
+
+        // Counted, not kept: no later change of state can then leave a count behind.
+        return settings.ConcurrencyLimit is not { } limit
+            || _jobs.Values.Count(job => job.State == JobState.Processing && job.Queue == queue) < limit;
+    }
+
+    private void SetQueue(string queue, bool paused, int? limit)
+    {
+        if (!paused && limit is null)
+        {
+            _queues.Remove(queue);
+        }
+        else
+        {
+            _queues[queue] = new QueueSettings { Name = queue, IsPaused = paused, ConcurrencyLimit = limit };
+        }
+    }
+
+    private static void RequireQueue(string queue)
+    {
+        ArgumentNullException.ThrowIfNull(queue);
+        if (NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is { } problem)
+        {
+            throw new ArgumentException($"The queue is not valid. {problem}", nameof(queue));
+        }
+    }
+
     private static void ValidateEntry(string index, string value)
     {
         StoreText.Validate(index, IJobIndex.MaxIndexLength, allowBlank: false, nameof(index));
@@ -465,6 +599,8 @@ public sealed class InMemoryJobStore : IJobStore
         public string Name { get; } = job.Name;
 
         public string Queue { get; } = job.Queue;
+
+        public int Priority { get; } = job.Priority;
 
         public JobState State { get; set; }
 
@@ -493,7 +629,7 @@ public sealed class InMemoryJobStore : IJobStore
             Name = Name,
             State = State,
             Queue = Queue,
-            Priority = job.Priority,
+            Priority = Priority,
             Payload = job.Payload,
             CreatedAt = createdAt,
             ScheduledAt = ScheduledAt,

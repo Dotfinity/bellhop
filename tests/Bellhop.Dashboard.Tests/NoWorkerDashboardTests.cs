@@ -104,6 +104,15 @@ public sealed class NoWorkerDashboardTests
 
         public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) => inner.GetJobHistoryAsync(jobId, ct);
 
+        public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct) => inner.SetQueuePausedAsync(queue, paused, ct);
+
+        public Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct) =>
+            inner.SetQueueConcurrencyLimitAsync(queue, limit, ct);
+
+        public Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct) => inner.SetMaintenanceAsync(maintenanceOn, ct);
+
+        public Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct) => inner.GetProcessingControlsAsync(ct);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.RemoveAsync(jobId, index, value, ct);

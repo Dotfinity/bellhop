@@ -194,6 +194,40 @@ internal static partial class BellhopLog
             "AddJob or AddJobsFromAssemblyContaining; the background duties still run.")]
     public static partial void NothingToClaim(ILogger logger);
 
+    [LoggerMessage(EventId = 2040, EventName = "QueuePaused", Level = LogLevel.Information,
+        Message = "Queue \"{Queue}\" is paused: no node claims its jobs until it is resumed. Jobs already running keep running.")]
+    public static partial void QueuePaused(ILogger logger, string queue);
+
+    [LoggerMessage(EventId = 2041, EventName = "QueueResumed", Level = LogLevel.Information,
+        Message = "Queue \"{Queue}\" is resumed: workers serving it claim its jobs again.")]
+    public static partial void QueueResumed(ILogger logger, string queue);
+
+    [LoggerMessage(EventId = 2042, EventName = "QueueConcurrencyLimitSet", Level = LogLevel.Information,
+        Message = "Queue \"{Queue}\" now has concurrency limit {Limit} across all nodes.")]
+    public static partial void QueueConcurrencyLimitSet(ILogger logger, string queue, string limit);
+
+    [LoggerMessage(EventId = 2043, EventName = "MaintenanceStarted", Level = LogLevel.Information,
+        Message = "The maintenance pause is on: no node claims any job until it is turned off. Jobs already running keep " +
+            "running, and due jobs are still enqueued.")]
+    public static partial void MaintenanceStarted(ILogger logger);
+
+    [LoggerMessage(EventId = 2044, EventName = "MaintenanceEnded", Level = LogLevel.Information,
+        Message = "The maintenance pause is off: workers claim again from every queue that is not paused.")]
+    public static partial void MaintenanceEnded(ILogger logger);
+
+    [LoggerMessage(EventId = 2045, EventName = "QueueUnchanged", Level = LogLevel.Debug,
+        Message = "Queue \"{Queue}\" already was {State}; nothing changed.")]
+    public static partial void QueueUnchanged(ILogger logger, string queue, string state);
+
+    [LoggerMessage(EventId = 2046, EventName = "MaintenanceUnchanged", Level = LogLevel.Debug,
+        Message = "The maintenance pause already was {State}; nothing changed.")]
+    public static partial void MaintenanceUnchanged(ILogger logger, string state);
+
+    [LoggerMessage(EventId = 2047, EventName = "ProcessingControlFailed", Level = LogLevel.Error,
+        Message = "Bellhop could not {Action}. The failure is thrown to the caller. When the store failed or did not " +
+            "answer, the change may still have been made; calling again is safe.")]
+    public static partial void ProcessingControlFailed(ILogger logger, string action, Exception exception);
+
     [LoggerMessage(EventId = 2050, EventName = "JobEventObserverFailed", Level = LogLevel.Error,
         Message = "The job events observer {Observer} threw from {Event} for job {JobId}. The job is unchanged, and the " +
             "other observers are still called.")]

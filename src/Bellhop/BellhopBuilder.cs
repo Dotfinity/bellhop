@@ -87,14 +87,15 @@ public sealed class BellhopBuilder
     }
 
     /// <summary>
-    /// Registers <see cref="IJobClient"/> for application code. A node with the client only creates jobs; it never
-    /// runs them. Calling it again changes nothing.
+    /// Registers <see cref="IJobClient"/> and <see cref="IQueueManager"/> for application code. A node with the client
+    /// only creates jobs; it never runs them. Calling it again changes nothing.
     /// </summary>
     /// <returns>This builder.</returns>
     public BellhopBuilder AddClient()
     {
         _registration.HasClient = true;
         Services.TryAddSingleton<IJobClient, JobClient>();
+        Services.TryAddSingleton<IQueueManager, QueueManager>();
         return this;
     }
 

@@ -311,35 +311,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             throw failure;
         }
 
-        var claimed = await inner.ClaimJobAsync(claim, ct);
-        if (claimed is not null && (CorruptTraceParent is not null || CorruptParameters is not null))
-        {
-            var job = claimed.Job;
-            claimed = new ClaimedJob(
-                new JobInfo
-                {
-                    Id = job.Id,
-                    Name = job.Name,
-                    State = job.State,
-                    Queue = job.Queue,
-                    Priority = job.Priority,
-                    Payload = job.Payload,
-                    CreatedAt = job.CreatedAt,
-                    ScheduledAt = job.ScheduledAt,
-                    RetryAt = job.RetryAt,
-                    Attempt = job.Attempt,
-                    LeaseOwner = job.LeaseOwner,
-                    LeaseExpiresAt = job.LeaseExpiresAt,
-                    ParentId = job.ParentId,
-                    TraceParent = CorruptTraceParent ?? job.TraceParent,
-                    TraceState = job.TraceState,
-                    Parameters = CorruptParameters is { } corrupt ? corrupt(job.Parameters)! : job.Parameters,
-                },
-                claimed.LeaseToken);
-        }
-
-        OnClaim?.Invoke(claimed);
-        return claimed;
+        return await CallAsync(async () => Corrupt(await inner.ClaimJobAsync(claim, ct)), OnClaim);
     }
 
     public async Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
@@ -378,9 +350,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
                 throw failure;
             }
 
-            var marked = await inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct);
-            OnCompleted?.Invoke(jobId, marked);
-            return marked;
+            return await CallAsync(
+                () => inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct),
+                marked => OnCompleted?.Invoke(jobId, marked));
         }
         finally
         {
@@ -390,6 +362,26 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) => inner.GetJobHistoryAsync(jobId, ct);
 
+    /// <summary>Thrown by the calls that set and read pauses and limits, after the inner store has answered.</summary>
+    public Exception? ControlFailure { get; set; }
+
+    /// <summary>
+    /// When set, claims, completions and the calls that set pauses and limits run under this lock together with their
+    /// hooks, so a hook sees the store as that call left it. Only for an inner store that answers synchronously.
+    /// </summary>
+    public object? Linearize { get; init; }
+
+    public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct) =>
+        AfterControlAsync(CallAsync(() => inner.SetQueuePausedAsync(queue, paused, ct), null));
+
+    public Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct) =>
+        AfterControlAsync(CallAsync(() => inner.SetQueueConcurrencyLimitAsync(queue, limit, ct), null));
+
+    public Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct) =>
+        AfterControlAsync(CallAsync(() => inner.SetMaintenanceAsync(maintenanceOn, ct), null));
+
+    public Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct) => AfterControlAsync(inner.GetProcessingControlsAsync(ct));
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.RemoveAsync(jobId, index, value, ct);
@@ -398,6 +390,66 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         inner.QueryAsync(index, value, page, ct);
 
     public Task<long> CountAsync(string index, string value, CancellationToken ct) => inner.CountAsync(index, value, ct);
+
+    private ClaimedJob? Corrupt(ClaimedJob? claimed)
+    {
+        if (claimed is null || (CorruptTraceParent is null && CorruptParameters is null))
+        {
+            return claimed;
+        }
+
+        var job = claimed.Job;
+        return new ClaimedJob(
+            new JobInfo
+            {
+                Id = job.Id,
+                Name = job.Name,
+                State = job.State,
+                Queue = job.Queue,
+                Priority = job.Priority,
+                Payload = job.Payload,
+                CreatedAt = job.CreatedAt,
+                ScheduledAt = job.ScheduledAt,
+                RetryAt = job.RetryAt,
+                Attempt = job.Attempt,
+                LeaseOwner = job.LeaseOwner,
+                LeaseExpiresAt = job.LeaseExpiresAt,
+                ParentId = job.ParentId,
+                TraceParent = CorruptTraceParent ?? job.TraceParent,
+                TraceState = job.TraceState,
+                Parameters = CorruptParameters is { } corrupt ? corrupt(job.Parameters)! : job.Parameters,
+            },
+            claimed.LeaseToken);
+    }
+
+    private async Task<T> CallAsync<T>(Func<Task<T>> call, Action<T>? answered)
+    {
+        if (Linearize is { } gate)
+        {
+            lock (gate)
+            {
+                var task = call();
+                if (!task.IsCompleted)
+                {
+                    throw new InvalidOperationException("Linearize needs an inner store that answers synchronously.");
+                }
+
+                var result = task.GetAwaiter().GetResult();
+                answered?.Invoke(result);
+                return result;
+            }
+        }
+
+        var answer = await call();
+        answered?.Invoke(answer);
+        return answer;
+    }
+
+    private async Task<T> AfterControlAsync<T>(Task<T> call)
+    {
+        var result = await call;
+        return ControlFailure is { } failure ? throw failure : result;
+    }
 }
 
 /// <summary>A database transaction that is never used, only passed.</summary>

@@ -132,7 +132,13 @@ public interface IJobStore : IJobIndex
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The queues are searched in the claim's order, and within a queue the job enqueued first is claimed first.
+    /// Nothing is claimed while the maintenance pause is on (<see cref="SetMaintenanceAsync"/>). The queues are searched in
+    /// the claim's order, skipping a queue that is paused or already has as many jobs processing, across all nodes, as its
+    /// concurrency limit (<see cref="SetQueuePausedAsync"/>, <see cref="SetQueueConcurrencyLimitAsync"/>). Within a queue
+    /// the job with the highest <see cref="JobInfo.Priority"/> is claimed first and, among equal priorities, the one that
+    /// entered <see cref="JobState.Enqueued"/> first: a job that enters it again, such as a promoted retry, goes behind
+    /// the jobs already waiting. A job whose name is not one of the claim's is skipped, so it never holds back the jobs
+    /// behind it. These conditions are read in the same atomic step as the claim.
     /// </para>
     /// <para>
     /// The check and the claim are one atomic step, so callers on any number of nodes at once never claim the same job:
@@ -204,4 +210,52 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct);
+
+    /// <summary>
+    /// Pauses or resumes a queue for every node sharing the store: no job is claimed from a paused queue. Changes nothing
+    /// else; the queue's jobs keep their state, attempt and order, and jobs still go into it.
+    /// </summary>
+    /// <remarks>A queue need not hold or have held a job: one paused before its first job holds that job back.</remarks>
+    /// <param name="queue">The queue's name.</param>
+    /// <param name="paused">True to pause it, false to resume it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the queue changed; false when it already was as asked.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="queue"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="queue"/> is not a queue name every store can keep (see <see cref="NewJob"/>).</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct);
+
+    /// <summary>
+    /// Sets or removes a queue's concurrency limit: the most jobs of the queue that may be processing at once across
+    /// every node sharing the store. A claim checks it in the same atomic step as it claims. Changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// A limit lowered below the jobs already processing stops no job: new claims from the queue wait until fewer than
+    /// the limit are processing.
+    /// </remarks>
+    /// <param name="queue">The queue's name.</param>
+    /// <param name="limit">The limit, at least 1; null to remove it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the limit changed; false when it already was as asked.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="queue"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="queue"/> is not a queue name every store can keep (see <see cref="NewJob"/>).</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="limit"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct);
+
+    /// <summary>
+    /// Turns the maintenance pause on or off for every node sharing the store: while it is on, no job is claimed from
+    /// any queue. Changes nothing else; queue pauses and limits stay as they are, and due jobs are still promoted.
+    /// </summary>
+    /// <param name="maintenanceOn">True to turn it on, false to turn it off.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the pause changed; false when it already was as asked.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct);
+
+    /// <summary>Reads the maintenance pause and every queue that is paused or has a concurrency limit. Changes nothing.</summary>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The controls as they are now.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct);
 }

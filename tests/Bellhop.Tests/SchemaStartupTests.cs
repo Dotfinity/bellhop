@@ -391,6 +391,15 @@ public sealed class SchemaStartupTests
         public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<JobTransition>?>(null);
 
+        public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct) => Task.FromResult(false);
+
+        public Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct) => Task.FromResult(false);
+
+        public Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct) => Task.FromResult(false);
+
+        public Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct) =>
+            Task.FromResult(new ProcessingControls { MaintenanceOn = false, Queues = [] });
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);

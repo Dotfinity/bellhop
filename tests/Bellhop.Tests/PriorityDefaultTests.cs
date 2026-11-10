@@ -1,0 +1,58 @@
+using Microsoft.Extensions.Time.Testing;
+
+namespace Bellhop.Tests;
+
+/// <summary>A job's priority: 0 unless the call, the fluent configuration or the attribute sets one.</summary>
+public sealed class PriorityDefaultTests
+{
+    private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    [Trait("Req", "REQ-108")]
+    [Trait("Req", "INV-111")]
+    public async Task AJobWithoutAPriority_IsStoredAtZero_AndClaimedInEnqueueOrderAmongThePriorityZeroJobsOfItsQueue()
+    {
+        var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
+        await using var node = await JobNode.StartAsync(store);
+
+        var a = await node.Client.EnqueueAsync(new BareJob(), ct: Ct);
+        var b = await node.Client.EnqueueAsync(new BareJob(), new EnqueueOptions { Priority = 0 }, Ct);
+        var c = await node.Client.EnqueueAsync(new BareJob(), new EnqueueOptions(), Ct);
+
+        new[] { a, b, c }.Select(id => store.Job(id).Priority).Should().Equal(0, 0, 0);
+        var claim = new JobClaim("node", [BellhopWorkerOptions.DefaultQueue], ["BareJob"], Lease);
+        var order = new List<JobId>();
+        while (await ((IJobStore)store).ClaimJobAsync(claim, Ct) is { } claimed)
+        {
+            order.Add(claimed.Job.Id);
+        }
+
+        order.Should().Equal(a, b, c);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-108")]
+    [Trait("Req", "INV-123")]
+    [Trait("Req", "INV-111")]
+    public async Task APrioritySetFluently_WinsOverTheAttribute_AndOneGivenPerEnqueue_WinsOverBoth()
+    {
+        var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
+        await using var node = await JobNode.StartAsync(store, configure: b => b.ConfigureJob<AttributedJob>(job => job.Priority(3)));
+
+        var bare = await node.Client.EnqueueAsync(new BareJob(), new EnqueueOptions { Queue = "q" }, Ct);
+        var fluent = await node.Client.EnqueueAsync(new AttributedJob(), new EnqueueOptions { Queue = "q" }, Ct);
+        var perEnqueue = await node.Client.EnqueueAsync(new AttributedJob(), new EnqueueOptions { Queue = "q", Priority = 9 }, Ct);
+
+        (store.Job(bare).Priority, store.Job(fluent).Priority, store.Job(perEnqueue).Priority).Should().Be((0, 3, 9), "[Priority(7)] is overridden");
+        var claim = new JobClaim("node", ["q"], ["BareJob", "AttributedJob"], Lease);
+        var order = new List<JobId>();
+        while (await ((IJobStore)store).ClaimJobAsync(claim, Ct) is { } claimed)
+        {
+            order.Add(claimed.Job.Id);
+        }
+
+        order.Should().Equal(perEnqueue, fluent, bare);
+    }
+}

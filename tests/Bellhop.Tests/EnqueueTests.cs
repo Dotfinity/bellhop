@@ -697,6 +697,15 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) => _inner.GetJobHistoryAsync(jobId, ct);
 
+        public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct) => _inner.SetQueuePausedAsync(queue, paused, ct);
+
+        public Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct) =>
+            _inner.SetQueueConcurrencyLimitAsync(queue, limit, ct);
+
+        public Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct) => _inner.SetMaintenanceAsync(maintenanceOn, ct);
+
+        public Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct) => _inner.GetProcessingControlsAsync(ct);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.AddAsync(jobId, index, value, ct);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.RemoveAsync(jobId, index, value, ct);
