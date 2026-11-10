@@ -188,4 +188,69 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: done (2026-11-10).
+
+### Decisions and trade-offs
+
+- **Open question 1 (TECH-8): any Microsoft.Extensions.\* package is allowed**, not only the \*.Abstractions ones. The core's own items need Microsoft.Extensions.Http (TECH-113), options validation with ValidateOnStart (TECH-10) and health checks (TECH-101). System.\* and Microsoft.Bcl.\* packages count as the BCL only when their nuspec names Microsoft as an author, because anyone can publish a System.\* id. The only framework reference allowed in the core is Microsoft.NETCore.App.
+- **Open question 2 (TECH-3): the core builds with zero trim warnings**, from the Roslyn trim analyzer (IsTrimmable plus warnings as errors). A trim-unsafe path that has to exist, such as reflection-based System.Text.Json without a JsonSerializerContext, is annotated with [RequiresUnreferencedCode] so the application using it gets the warning. Rejected for now: a trimmed-publish smoke app, which would also surface ILLink-only warnings such as IL2104 from a non-trimmable dependency. It belongs with Native AOT verification (TECH-4, ST-085).
+- **Open question 3 (TECH-1, TECH-2): analyzer assemblies are not package targets.** The framework checks read lib/, ref/, tools/, build/, buildTransitive/ and runtimes/\*/lib/, but not analyzers/. An analyzer project under src/ that ships inside the core opts out of being its own package with `<IsPackable>false</IsPackable>`; the package checks honour that.
+- **Open question 4 (TECH-124): registration extension classes may live in the namespace they extend.** These are static classes named \*Extensions in Microsoft.Extensions.DependencyInjection, Microsoft.Extensions.Hosting or Microsoft.AspNetCore.Builder, so `builder.Services.AddBellhop(...)` works without a using. Every other public type must be in Bellhop or under it.
+- **Open question 5 (TECH-50): M1 packages are 0.1.0-preview.N**, set once in src/Directory.Build.props (VersionPrefix 0.1.0, VersionSuffix preview.1). The SemVer promise starts at 1.0 (NFR-20, ST-076).
+- **Open question 6 (NFR-44): Dependabot keeps dependencies current.** It opens weekly NuGet and GitHub Actions update pull requests, and people review them. CI does not fail on an out-of-date dependency.
+- **The answers above are not yet in the specs.** The story says answers go into the specs through refiner-requirements first. That is left to the owner, so the spec text and its hash pins stay as approved.
+- **The vulnerability scan is NuGet's own restore audit**, not a separate tool. NuGetAuditMode=all covers transitive packages, and NU1903 (high) and NU1904 (critical) are errors, while low and moderate advisories stay warnings. CI also runs weekly on a schedule, so a new advisory against unchanged dependencies still fails a build. nuget.config clears machine feeds, so local and CI restores resolve the same packages.
+- **Exact first-party versions** come from an MSBuild target in src/Directory.Build.targets. It rewrites NuGet's minimum-version ProjectReference dependencies to `[x]`. It relies on an internal NuGet item (`_ProjectReferencesWithVersions`), so the package checks are what catch it if a future SDK breaks it.
+- **The package checks are xUnit tests** in tests/Bellhop.Packaging.Tests, over the packed .nupkg files and each src project's project.assets.json. When BELLHOP_PACKAGES_DIR is set (CI, eng/gate.sh) they read that folder; otherwise the fixture packs src/ itself, so a plain `dotnet test` checks the packages instead of skipping. The project targets only net10.0, because a second framework would pack twice in parallel.
+- **The DCO check runs under pull_request_target, from the base branch**, so a pull request cannot edit its own check away. The workflow never checks out or runs pull-request code. Merge commits are checked too. Dependabot pull requests are exempted by the pull request's author, not by a commit email, which anyone can set.
+- **xUnit v3 4.x runs on Microsoft.Testing.Platform** (global.json `test.runner`), because the .NET 10 SDK no longer runs it through VSTest. Use `dotnet test --solution Bellhop.slnx`, and filter by requirement with `-- --filter-trait "Req=TECH-1"`.
+- **Comments:** the owner asked (2026-11-10) that code comments stay short and carry no ticket, story or spec ids. CLAUDE.md now says so.
+
+### What was verified
+
+- `bash eng/gate.sh` (restore with audit, build, pack, 76 tests) passes. Every gate was shown failing once, in throwaway copies of the repository:
+  - TECH-3: a trim-unsafe `Activator.CreateInstance(Type.GetType(name))` in the core fails the build with IL2057 on both frameworks.
+  - TECH-8: Npgsql in the core fails the audit. So does Microsoft.Extensions.Http.Resilience, through its transitive Polly packages. Npgsql.dll copied into the package under runtimes/ fails the bundled-assembly check.
+  - TECH-9: a project reference that brings the Microsoft.AspNetCore.App framework reference fails the audit (regression test `AspNetCoreFrameworkReferenceInheritedFromAProjectReference_Fails`).
+  - TECH-1: a net8.0-only package fails the framework check.
+  - TECH-50: a second package referencing the core is packed with the dependency `[0.1.0-preview.1]`.
+  - NFR-44: System.Text.Json 8.0.4 or Newtonsoft.Json 12.0.1 fails restore with NU1903. A transitive moderate advisory stays a warning.
+  - NFR-45: eng/check-dco.sh fails on an unsigned commit, a commit signed by someone other than its author, an unsigned merge, an empty author email and a commit spoofing Dependabot's email. It passes on signed commits.
+  - A sample project added to the solution builds and is not packed, so it doesn't trip the package checks (AC-7's last bullet).
+- **TECH-51 dependency list (inspection):** the only first-party package, Bellhop, has no package dependencies at all on either framework, so it has no distributed-lock library. Nothing in it needs an external lock service.
+- **NFR-37 (inspection):** the licence text is in LICENSE, packages declare the MIT expression (src/Directory.Build.props, checked on the packed nuspec), and GOVERNANCE.md commits to MIT for every future version.
+- **NFR-46 (inspection):** the README links ROADMAP.md and states best-effort triage with no SLA, and SECURITY.md exists.
+- **TECH-124 (inspection):** the packages carry Product and package id Bellhop, and the packed nuspec names the Bellhop repository.
+
+### Not verified, and why
+
+- **Not shown on GitHub.** Neither CI on a throwaway branch with a vulnerable package (AC-10) nor an unsigned test pull request (AC-11) was run there, because both need a push and nothing has been pushed. The same failures were shown locally with the same commands and script.
+- **Repository settings the owner must make.** These live on GitHub, not in the repository:
+  - make "NFR-45 DCO sign-off" and "Build, test and package checks" required checks on main;
+  - enable private vulnerability reporting, which SECURITY.md relies on;
+  - optionally add CODEOWNERS on .github/ and eng/.
+- **Not automated:** whether dependencies are current (open question 6) and the governance commitment to MIT, both by inspection.
+
+### Where to look hardest
+
+- `DependencyAudit.ReadRuntimeDependencies`: how it walks project.assets.json, what it treats as private, and how framework references are inherited.
+- `.github/workflows/dco.yml`: pull_request_target is safe only while it never runs pull-request code.
+- `src/Directory.Build.targets`: the exact-version rewrite depends on NuGet internals.
+
+### Review changes (2026-11-10)
+
+An independent review found these, and each was fixed:
+
+- Framework references inherited through a dependency were not audited. Fixed, with tests for inherited ASP.NET Core and for any non-NETCore framework reference.
+- A third-party DLL copied into a package bypassed both the audit and the namespace check, and only lib/ was namespace-checked. Every assembly in a package must now be first-party, except under tools/, and every first-party assembly anywhere is namespace-checked. Tests added.
+- Projects outside src/ were packable, so a sample would have broken the gate. The root now sets IsPackable=false, and only src/ opts in.
+- Packable-project discovery was one level deep and had no opt-out. It is now recursive, with the IsPackable=false opt-out.
+- Long-form framework names and the ref/, build/ and runtimes/ folders were not read. Tests added.
+- A pull request could disable its own DCO check, and the Dependabot exemption could be spoofed by commit email. Merges and empty emails slipped through. All fixed as described under Decisions, and re-verified with the script.
+- Friction for later stories, all fixed:
+  - CI cancelled runs on main; it now cancels only superseded PR runs.
+  - No CI-reproducible builds; ContinuousIntegrationBuild is now set on GitHub Actions.
+  - The analyzer level floated; it is now pinned to 10.0-recommended.
+  - CI ignored global.json; setup-dotnet now reads it.
+  - Every project under tests/ was forced to be a test executable; now only \*.Tests projects are.
+  - The packed README had relative links that break on nuget.org; it is now a separate src/PACKAGE.md.

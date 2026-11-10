@@ -11,7 +11,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 <!-- refiner-stories:begin stories -->
 | # | Story | Depends on | Wave | Status |
 |---|---|---|---|---|
-| 1 | [ST-001 Set up the repository, packages and CI gates](001-repository-and-ci.md) | – | 1 | not started |
+| 1 | [ST-001 Set up the repository, packages and CI gates](../completed/m1-core-preview/001-repository-and-ci.md) | – | 1 | done (2026-11-10) |
 | 2 | [ST-002 Define jobs, handlers and their payload contract](002-job-contracts.md) | ST-001 | 2 | not started |
 | 3 | [ST-003 Evaluate cron and interval schedules in UTC or a local time zone](003-schedules.md) | ST-002 | 3 | not started |
 | 4 | [ST-004 Define the job store contract and the in-memory store](004-store-contract.md) | ST-002 | 3 | not started |

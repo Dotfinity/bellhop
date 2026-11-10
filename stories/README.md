@@ -32,7 +32,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 <!-- refiner-stories:begin order -->
 | # | Story | Epic | Milestone | Depends on | Wave | Status |
 |---|---|---|---|---|---|---|
-| 1 | [ST-001 Set up the repository, packages and CI gates](m1-core-preview/001-repository-and-ci.md) | m1-core-preview | M1 | – | 1 | not started |
+| 1 | [ST-001 Set up the repository, packages and CI gates](completed/m1-core-preview/001-repository-and-ci.md) | m1-core-preview | M1 | – | 1 | done (2026-11-10) |
 | 2 | [ST-002 Define jobs, handlers and their payload contract](m1-core-preview/002-job-contracts.md) | m1-core-preview | M1 | ST-001 | 2 | not started |
 | 3 | [ST-003 Evaluate cron and interval schedules in UTC or a local time zone](m1-core-preview/003-schedules.md) | m1-core-preview | M1 | ST-002 | 3 | not started |
 | 4 | [ST-004 Define the job store contract and the in-memory store](m1-core-preview/004-store-contract.md) | m1-core-preview | M1 | ST-002 | 3 | not started |
