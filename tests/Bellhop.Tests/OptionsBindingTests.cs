@@ -1,0 +1,238 @@
+using System.Globalization;
+using System.Reflection;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+
+namespace Bellhop.Tests;
+
+public sealed class OptionsBindingTests
+{
+    [Fact]
+    [Trait("Req", "TECH-10")]
+    public void ValueUnderTheBellhopSection_IsBound()
+    {
+        using var host = HostingTesting.Build(configuration: new Dictionary<string, string?> { ["Bellhop:PollInterval"] = "00:00:05" });
+
+        host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.PollInterval.Should().Be(TimeSpan.FromSeconds(5));
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-10")]
+    [InlineData("PollInterval")]
+    [InlineData("Other:PollInterval")]
+    [InlineData("Bellhop:Worker:PollInterval")]
+    [InlineData("BellhopOptions:PollInterval")]
+    public void SameKeyOutsideTheSection_IsNotBound(string key)
+    {
+        using var host = HostingTesting.Build(configuration: new Dictionary<string, string?> { [key] = "00:00:05" });
+
+        host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.PollInterval.Should().Be(TimeSpan.FromSeconds(1));
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-10")]
+    [InlineData("Bellhop:PollInterval", "-00:00:01", "Bellhop:PollInterval is -00:00:01; it must be greater than zero.*")]
+    [InlineData("Bellhop:PollInterval", "00:00:00", "Bellhop:PollInterval is 00:00:00; it must be greater than zero.*")]
+    [InlineData("Bellhop:Worker:Concurrency", "0", "Bellhop:Worker:Concurrency is 0; it must be at least 1.*")]
+    [InlineData("Bellhop:Worker:LongRunningLimit", "-2", "Bellhop:Worker:LongRunningLimit is -2; it must be at least 1.*")]
+    [InlineData("Bellhop:Worker:Queues:0", " ", "Bellhop:Worker:Queues:0 is \" \"; a queue name must not be blank*")]
+    public async Task InvalidOption_FailsTheHostsStart_NotItsBuild(string key, string value, string message)
+    {
+        using var host = HostingTesting.Build(bellhop => bellhop.AddWorker(), new Dictionary<string, string?> { [key] = value });
+
+        await FluentActions.Awaiting(() => host.StartAsync(TestContext.Current.CancellationToken))
+            .Should().ThrowAsync<OptionsValidationException>().WithMessage(message);
+
+        host.Node().Store.Should().BeNull("validation fails before the node does anything");
+        host.WorkerIsRunning().Should().BeFalse();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-10")]
+    public async Task InvalidOptionSetInCode_FailsTheStartToo()
+    {
+        using var host = HostingTesting.Build(bellhop => bellhop.Configure(o => o.PollInterval = TimeSpan.FromSeconds(-1)));
+
+        await FluentActions.Awaiting(() => host.StartAsync(TestContext.Current.CancellationToken))
+            .Should().ThrowAsync<OptionsValidationException>().WithMessage("Bellhop:PollInterval is -00:00:01*");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-10")]
+    public async Task DuplicateQueue_IsReportedWithTheFix()
+    {
+        using var host = HostingTesting.Build(bellhop => bellhop.AddWorker(w => w.Queues = ["a", "b", "a"]));
+
+        await FluentActions.Awaiting(() => host.StartAsync(TestContext.Current.CancellationToken))
+            .Should().ThrowAsync<OptionsValidationException>()
+            .WithMessage("Bellhop:Worker:Queues lists \"a\" more than once; list each queue once, in the order to drain them.");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-10")]
+    public async Task UnreadableValue_FailsTheHostsStart_NotItsBuild()
+    {
+        using var host = HostingTesting.Build(configuration: new Dictionary<string, string?> { ["Bellhop:PollInterval"] = "soon" });
+
+        await FluentActions.Awaiting(() => host.StartAsync(TestContext.Current.CancellationToken))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("*Bellhop:PollInterval*");
+        host.Node().Store.Should().BeNull();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-10")]
+    public void Options_AreRegisteredWithValidateOnStart()
+    {
+        using var host = HostingTesting.Build(
+            bellhop => bellhop.AddWorker(),
+            new Dictionary<string, string?> { ["Bellhop:PollInterval"] = "-00:00:01", ["Bellhop:Worker:Concurrency"] = "0" });
+
+        var failure = FluentActions.Invoking(() => host.Services.GetRequiredService<IStartupValidator>().Validate())
+            .Should().Throw<AggregateException>().Which;
+        failure.InnerExceptions.OfType<OptionsValidationException>().Select(e => e.OptionsType)
+            .Should().BeEquivalentTo([typeof(BellhopOptions), typeof(BellhopWorkerOptions)]);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-17")]
+    public void EveryOption_TakesTheCodeValue_ElseTheConfigurationValue_ElseTheDefault()
+    {
+        RandomCases.ForAll(300, random =>
+        {
+            var configuration = new Dictionary<string, string?>();
+            var expected = new Dictionary<PropertyInfo, object?>();
+            var global = new List<Action<BellhopOptions>>();
+            var worker = new List<Action<BellhopWorkerOptions>>();
+
+            foreach (var (property, section, defaults) in BoundOptions())
+            {
+                var inConfiguration = random.Chance() ? RandomValue(property.PropertyType, random) : null;
+                var inCode = random.Chance() ? RandomValue(property.PropertyType, random) : null;
+                if (inConfiguration is not null)
+                {
+                    foreach (var (key, text) in ConfigurationEntries($"{section}:{property.Name}", inConfiguration))
+                    {
+                        configuration[key] = text;
+                    }
+                }
+
+                if (inCode is not null)
+                {
+                    if (property.DeclaringType == typeof(BellhopOptions))
+                    {
+                        global.Add(o => property.SetValue(o, inCode));
+                    }
+                    else
+                    {
+                        worker.Add(o => property.SetValue(o, inCode));
+                    }
+                }
+
+                expected[property] = inCode ?? inConfiguration ?? property.GetValue(defaults);
+            }
+
+            var builder = HostingTesting.Builder();
+            var codeFirst = random.Chance();
+            if (!codeFirst)
+            {
+                builder.Configuration.AddInMemoryCollection(configuration);
+            }
+
+            builder.Services.AddBellhop(bellhop =>
+            {
+                global.ForEach(configure => bellhop.Configure(configure));
+                bellhop.AddWorker(o => worker.ForEach(configure => configure(o)));
+            });
+
+            if (codeFirst)
+            {
+                builder.Configuration.AddInMemoryCollection(configuration);
+            }
+
+            using var host = builder.Build();
+            var effectiveGlobal = host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value;
+            var effectiveWorker = host.Services.GetRequiredService<IOptions<BellhopWorkerOptions>>().Value;
+            foreach (var (property, value) in expected)
+            {
+                var effective = property.GetValue(property.DeclaringType == typeof(BellhopOptions) ? effectiveGlobal : effectiveWorker);
+                effective.Should().BeEquivalentTo(value, o => o.WithStrictOrdering(), $"{property.DeclaringType!.Name}.{property.Name} (code added {(codeFirst ? "first" : "last")})");
+            }
+        });
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-17")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PollIntervalInCodeAndConfiguration_UsesTheCodeValue_WhicheverWasAddedFirst(bool codeFirst)
+    {
+        var builder = HostingTesting.Builder();
+        var configuration = new Dictionary<string, string?> { ["Bellhop:PollInterval"] = "00:00:09" };
+        if (!codeFirst)
+        {
+            builder.Configuration.AddInMemoryCollection(configuration);
+        }
+
+        builder.Services.AddBellhop(bellhop => bellhop.Configure(o => o.PollInterval = TimeSpan.FromSeconds(3)));
+        if (codeFirst)
+        {
+            builder.Configuration.AddInMemoryCollection(configuration);
+        }
+
+        using var host = builder.Build();
+
+        host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.PollInterval.Should().Be(TimeSpan.FromSeconds(3));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-17")]
+    public void ConfigurationChangedAfterTheHostWasBuilt_StillLosesToTheCodeValue()
+    {
+        var builder = HostingTesting.Builder(new Dictionary<string, string?> { ["Bellhop:PollInterval"] = "00:00:09" });
+        builder.Services.AddBellhop(bellhop => bellhop.Configure(o => o.PollInterval = TimeSpan.FromSeconds(3)));
+        using var host = builder.Build();
+        var monitor = host.Services.GetRequiredService<IOptionsMonitor<BellhopOptions>>();
+        monitor.CurrentValue.PollInterval.Should().Be(TimeSpan.FromSeconds(3));
+
+        var configuration = host.Services.GetRequiredService<IConfiguration>();
+        configuration["Bellhop:PollInterval"] = "00:00:07";
+        ((IConfigurationRoot)configuration).Reload();
+
+        monitor.CurrentValue.PollInterval.Should().Be(TimeSpan.FromSeconds(3));
+        host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.PollInterval.Should().Be(TimeSpan.FromSeconds(3));
+        using var scope = host.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<IOptionsSnapshot<BellhopOptions>>().Value.PollInterval.Should().Be(TimeSpan.FromSeconds(3));
+    }
+
+    /// <summary>Every option the core binds, with its section and an instance holding its default.</summary>
+    private static IEnumerable<(PropertyInfo Property, string Section, object Defaults)> BoundOptions()
+    {
+        foreach (var property in typeof(BellhopOptions).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            yield return (property, BellhopOptions.SectionName, new BellhopOptions());
+        }
+
+        foreach (var property in typeof(BellhopWorkerOptions).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            yield return (property, BellhopWorkerOptions.SectionName, new BellhopWorkerOptions());
+        }
+    }
+
+    private static object RandomValue(Type type, Random random) => type switch
+    {
+        _ when type == typeof(TimeSpan) => TimeSpan.FromSeconds(random.Next(1, 3600)),
+        _ when type == typeof(int?) => (int?)random.Next(1, 500),
+        _ when type == typeof(IReadOnlyList<string>) => Enumerable.Range(0, random.Next(1, 4)).Select(i => $"q{i}-{random.Next(1000)}").ToList(),
+        _ => throw new InvalidOperationException($"No value generator for {type}; add one for the new option."),
+    };
+
+    private static IEnumerable<(string Key, string Text)> ConfigurationEntries(string key, object value) => value switch
+    {
+        TimeSpan duration => [(key, duration.ToString("c", CultureInfo.InvariantCulture))],
+        int number => [(key, number.ToString(CultureInfo.InvariantCulture))],
+        IReadOnlyList<string> list => list.Select((item, i) => ($"{key}:{i}", item)),
+        _ => throw new InvalidOperationException($"No configuration form for {value.GetType()}."),
+    };
+}

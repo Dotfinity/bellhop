@@ -1,0 +1,19 @@
+namespace Bellhop;
+
+/// <summary>
+/// The options of a Bellhop node. They are read from the <c>Bellhop</c> configuration section and can be set in code
+/// with <see cref="BellhopBuilder.Configure(Action{BellhopOptions})"/>; a value set in code wins over configuration.
+/// </summary>
+/// <remarks>
+/// They are validated when the host starts, so an invalid value fails the start rather than the first use. In
+/// configuration, a duration is .NET TimeSpan text such as <c>00:00:01</c>; a bare number is read as days.
+/// Queues, concurrency and the LongRunning limit belong to the worker: see <see cref="BellhopWorkerOptions"/>.
+/// </remarks>
+public sealed class BellhopOptions
+{
+    /// <summary>The configuration section the options are read from.</summary>
+    public const string SectionName = "Bellhop";
+
+    /// <summary>How often an idle worker polls the store when nothing wakes it; 1 second by default.</summary>
+    public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
+}

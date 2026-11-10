@@ -1,0 +1,139 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Bellhop.Tests;
+
+public sealed class StoreSelectionTests
+{
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task NoStoreConfigured_NodeUsesTheInMemoryStore()
+    {
+        using var host = HostingTesting.Build(bellhop => bellhop.AddWorker());
+
+        await host.StartAsync(TestContext.Current.CancellationToken);
+
+        host.Node().Store.Should().BeOfType<InMemoryJobStore>();
+        host.Services.GetRequiredService<IJobStore>().Should().BeSameAs(host.Node().Store);
+        host.Services.GetRequiredService<IJobIndex>().Should().BeSameAs(host.Node().Store);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task InMemoryStore_KeepsTheApplicationsClock()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 10, 8, 0, 0, TimeSpan.Zero));
+        var builder = HostingTesting.Builder();
+        builder.Services.AddBellhop();
+        builder.Services.AddSingleton<TimeProvider>(clock);
+        using var host = builder.Build();
+
+        await host.StartAsync(TestContext.Current.CancellationToken);
+
+        (await host.Node().Store!.GetUtcNowAsync(TestContext.Current.CancellationToken)).Should().Be(clock.GetUtcNow());
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-15")]
+    [InlineData("factory")]
+    [InlineData("instance")]
+    public async Task StoreConfigured_NodeUsesThatStore_AndNotTheInMemoryOne(string form)
+    {
+        var events = new ConcurrentQueue<string>();
+        var shared = new RecordingJobStore(events);
+        using var host = HostingTesting.Build(bellhop =>
+        {
+            _ = form == "factory" ? bellhop.UseStore(_ => shared) : bellhop.UseStore(shared);
+            bellhop.AddWorker();
+        });
+
+        await host.StartAsync(TestContext.Current.CancellationToken);
+
+        host.Node().Store.Should().BeSameAs(shared);
+        host.Services.GetRequiredService<IJobStore>().Should().BeSameAs(shared);
+        host.Services.GetRequiredService<IJobIndex>().Should().BeSameAs(shared);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task UseInMemoryStore_IsTheSameAsConfiguringNone()
+    {
+        using var host = HostingTesting.Build(bellhop => bellhop.UseInMemoryStore());
+
+        await host.StartAsync(TestContext.Current.CancellationToken);
+
+        host.Node().Store.Should().BeOfType<InMemoryJobStore>();
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task TwoNodesGivenOneInMemoryStore_ShareIt()
+    {
+        var store = new InMemoryJobStore(new FakeTimeProvider());
+        using var first = HostingTesting.Build(bellhop => bellhop.UseStore(store).AddWorker());
+        using var second = HostingTesting.Build(bellhop => bellhop.UseStore(store).AddClient());
+
+        await first.StartAsync(TestContext.Current.CancellationToken);
+        await second.StartAsync(TestContext.Current.CancellationToken);
+
+        first.Node().Store.Should().BeSameAs(store);
+        second.Node().Store.Should().BeSameAs(store);
+        await first.StopAsync(TestContext.Current.CancellationToken);
+        await second.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public void SecondStore_FailsRegistration_NamingBoth()
+    {
+        var services = new ServiceCollection();
+
+        FluentActions.Invoking(() => services.AddBellhop(bellhop => bellhop.UseInMemoryStore().UseStore(_ => new InMemoryJobStore(new FakeTimeProvider()))))
+            .Should().Throw<InvalidOperationException>()
+            .WithMessage("Bellhop already uses the in-memory store; it cannot also use a store from a factory. Configure one store.");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public void SecondStoreInAnotherAddBellhopCall_FailsToo()
+    {
+        var services = new ServiceCollection().AddBellhop(bellhop => bellhop.UseInMemoryStore());
+
+        FluentActions.Invoking(() => services.AddBellhop(bellhop => bellhop.UseInMemoryStore()))
+            .Should().Throw<InvalidOperationException>().WithMessage("*already uses the in-memory store*");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task StoreThatCannotBeCreated_FailsTheStart_AndIsLogged()
+    {
+        var logs = new CapturingLoggerProvider();
+        var builder = HostingTesting.Builder();
+        builder.Logging.AddProvider(logs);
+        builder.Services.AddBellhop(bellhop => bellhop.UseStore(_ => null!).AddWorker());
+        using var host = builder.Build();
+
+        await FluentActions.Awaiting(() => host.StartAsync(TestContext.Current.CancellationToken))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("The store factory given to UseStore returned null; it must return the store.");
+
+        logs.Entries.Should().ContainSingle(e => e.EventId.Id == 1002 && e.EventId.Name == "NodeStartFailed")
+            .Which.Exception.Should().BeOfType<InvalidOperationException>();
+        host.WorkerIsRunning().Should().BeFalse("the worker starts only after the store");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public void NullStore_IsRejected()
+    {
+        FluentActions.Invoking(() => new ServiceCollection().AddBellhop(bellhop => bellhop.UseStore((IJobStore)null!)))
+            .Should().Throw<ArgumentNullException>();
+        FluentActions.Invoking(() => new ServiceCollection().AddBellhop(bellhop => bellhop.UseStore((Func<IServiceProvider, IJobStore>)null!)))
+            .Should().Throw<ArgumentNullException>();
+    }
+}
