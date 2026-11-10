@@ -1,0 +1,131 @@
+using System.Collections.ObjectModel;
+using System.Reflection;
+
+namespace Bellhop;
+
+/// <summary>
+/// The metadata of a job type at one level (attributes or fluent). A null value means "not set at this level",
+/// so the next level, and finally the owning setting's global default, applies.
+/// </summary>
+internal sealed record JobMetadata
+{
+    public static JobMetadata Empty { get; } = new();
+
+    public string? Queue { get; init; }
+
+    public int? Priority { get; init; }
+
+    public int? MaxAttempts { get; init; }
+
+    public TimeSpan? Timeout { get; init; }
+
+    public DuplicatePolicy? DuplicatePolicy { get; init; }
+
+    public string? ConcurrencyKey { get; init; }
+
+    /// <summary>Recurring definitions by recurring name, each with its schedule expression.</summary>
+    public IReadOnlyDictionary<string, string> Recurring { get; init; } = ReadOnlyDictionary<string, string>.Empty;
+
+    /// <summary>
+    /// Every value set here wins over <paramref name="fallback"/>. Recurring definitions merge by name, because
+    /// a type can have several and only one with the same name is the same metadata.
+    /// </summary>
+    public JobMetadata Over(JobMetadata fallback)
+    {
+        var recurring = new Dictionary<string, string>(fallback.Recurring, StringComparer.Ordinal);
+        foreach (var (name, schedule) in Recurring)
+        {
+            recurring[name] = schedule;
+        }
+
+        return new JobMetadata
+        {
+            Queue = Queue ?? fallback.Queue,
+            Priority = Priority ?? fallback.Priority,
+            MaxAttempts = MaxAttempts ?? fallback.MaxAttempts,
+            Timeout = Timeout ?? fallback.Timeout,
+            DuplicatePolicy = DuplicatePolicy ?? fallback.DuplicatePolicy,
+            ConcurrencyKey = ConcurrencyKey ?? fallback.ConcurrencyKey,
+            Recurring = recurring.AsReadOnly(),
+        };
+    }
+
+    /// <summary>Reads the metadata attributes of a job type, failing with every invalid value named.</summary>
+    public static JobMetadata FromAttributes(Type jobType)
+    {
+        var problems = new List<string>();
+
+        var queue = jobType.GetCustomAttribute<QueueAttribute>(inherit: false);
+        if (queue is not null && !JobMetadataRules.IsValidIdentifier(queue.Name))
+        {
+            problems.Add($"[Queue] has the invalid name {JobMetadataRules.Quote(queue.Name)}.");
+        }
+
+        var retry = jobType.GetCustomAttribute<RetryAttribute>(inherit: false);
+        if (retry is not null && retry.MaxAttempts < 1)
+        {
+            problems.Add($"[Retry] has {retry.MaxAttempts} attempts; it needs at least 1.");
+        }
+
+        var timeout = jobType.GetCustomAttribute<TimeoutAttribute>(inherit: false);
+        if (timeout is not null && timeout.Seconds < 1)
+        {
+            problems.Add($"[Timeout] has {timeout.Seconds} seconds; it needs at least 1.");
+        }
+
+        var unique = jobType.GetCustomAttribute<UniqueAttribute>(inherit: false);
+        if (unique is not null && !Enum.IsDefined(unique.Policy))
+        {
+            problems.Add($"[Unique] has the undefined policy {(int)unique.Policy}.");
+        }
+
+        var concurrency = jobType.GetCustomAttribute<ConcurrencyAttribute>(inherit: false);
+        if (concurrency is not null && !JobMetadataRules.IsValidIdentifier(concurrency.Key))
+        {
+            problems.Add($"[Concurrency] has the invalid key {JobMetadataRules.Quote(concurrency.Key)}.");
+        }
+
+        var recurring = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var definition in jobType.GetCustomAttributes<RecurringAttribute>(inherit: false))
+        {
+            if (!JobMetadataRules.IsValidIdentifier(definition.Name))
+            {
+                problems.Add($"[Recurring] has the invalid name {JobMetadataRules.Quote(definition.Name)}.");
+            }
+            else if (string.IsNullOrWhiteSpace(definition.Schedule))
+            {
+                problems.Add($"[Recurring(\"{definition.Name}\")] has no schedule.");
+            }
+            else if (!recurring.TryAdd(definition.Name, definition.Schedule))
+            {
+                problems.Add($"[Recurring(\"{definition.Name}\")] is declared more than once.");
+            }
+        }
+
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"The job type {jobType.FullName} has invalid metadata: {string.Join(" ", problems)}");
+        }
+
+        return new JobMetadata
+        {
+            Queue = queue?.Name,
+            Priority = jobType.GetCustomAttribute<PriorityAttribute>(inherit: false)?.Priority,
+            MaxAttempts = retry?.MaxAttempts,
+            Timeout = timeout is null ? null : TimeSpan.FromSeconds(timeout.Seconds),
+            DuplicatePolicy = unique?.Policy,
+            ConcurrencyKey = concurrency?.Key,
+            Recurring = recurring.AsReadOnly(),
+        };
+    }
+}
+
+internal static class JobMetadataRules
+{
+    /// <summary>Names and keys are stored and compared ordinally, so blank or padded ones are refused.</summary>
+    public static bool IsValidIdentifier(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Trim().Length == value.Length;
+
+    public static string Quote(string? value) => value is null ? "null" : $"\"{value}\"";
+}

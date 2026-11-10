@@ -8,4 +8,8 @@
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Bellhop.Tests" />
+  </ItemGroup>
+
 </Project>

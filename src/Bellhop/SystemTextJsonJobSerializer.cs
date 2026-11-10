@@ -1,0 +1,102 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+
+namespace Bellhop;
+
+/// <summary>
+/// The default <see cref="IJobSerializer"/>: System.Text.Json, writing plain JSON objects without type names.
+/// A derived type is written and read only where the declared type opts in with <see cref="JsonDerivedTypeAttribute"/>.
+/// </summary>
+/// <remarks>
+/// Reads are tolerant whatever the options say, so a payload written by another version of a job type still reads:
+/// properties the type no longer has are skipped, and properties missing from the payload keep the value the type
+/// gives them (an initializer or a constructor parameter default, otherwise the default of their type), even when
+/// they are marked <see langword="required"/> or <see cref="JsonRequiredAttribute"/>.
+/// </remarks>
+public sealed class SystemTextJsonJobSerializer : IJobSerializer
+{
+    private const string ReflectionMessage =
+        "Reflection-based System.Text.Json needs the job types' members at run time. " +
+        "Pass a JsonSerializerContext to stay safe for trimming and Native AOT.";
+
+    private readonly JsonSerializerOptions _options;
+
+    /// <summary>Creates the serializer with System.Text.Json's general defaults and reflection-based metadata.</summary>
+    [RequiresUnreferencedCode(ReflectionMessage)]
+    [RequiresDynamicCode(ReflectionMessage)]
+    public SystemTextJsonJobSerializer()
+        : this(new JsonSerializerOptions())
+    {
+    }
+
+    /// <summary>
+    /// Creates the serializer with the given options, such as a naming policy. The options are copied, so later
+    /// changes to them have no effect. Without a type info resolver, reflection-based metadata is used.
+    /// </summary>
+    /// <param name="options">The serializer options.</param>
+    [RequiresUnreferencedCode(ReflectionMessage)]
+    [RequiresDynamicCode(ReflectionMessage)]
+    public SystemTextJsonJobSerializer(JsonSerializerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _options = Tolerant(options, options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver());
+    }
+
+    /// <summary>
+    /// Creates the serializer over a source-generated context, using its options and only its metadata. A job type
+    /// the context does not include cannot be written or read.
+    /// </summary>
+    /// <param name="context">The serializer context.</param>
+    public SystemTextJsonJobSerializer(JsonSerializerContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _options = Tolerant(context.Options, context);
+    }
+
+    /// <inheritdoc />
+    public string Serialize(object job, Type jobType)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(jobType);
+        return JsonSerializer.Serialize(job, _options.GetTypeInfo(jobType));
+    }
+
+    /// <inheritdoc />
+    public object? Deserialize(string payload, Type jobType)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        ArgumentNullException.ThrowIfNull(jobType);
+        return JsonSerializer.Deserialize(payload, _options.GetTypeInfo(jobType));
+    }
+
+    private static JsonSerializerOptions Tolerant(JsonSerializerOptions options, IJsonTypeInfoResolver resolver)
+    {
+        var tolerant = new JsonSerializerOptions(options)
+        {
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
+            TypeInfoResolver = resolver.WithAddedModifier(TolerateVersionDrift),
+        };
+#if NET9_0_OR_GREATER
+        tolerant.RespectRequiredConstructorParameters = false;
+#endif
+        tolerant.MakeReadOnly();
+        return tolerant;
+    }
+
+    private static void TolerateVersionDrift(JsonTypeInfo typeInfo)
+    {
+        if (typeInfo.Kind != JsonTypeInfoKind.Object)
+        {
+            return;
+        }
+
+        // A type-level [JsonUnmappedMemberHandling(Disallow)] would otherwise beat the options.
+        typeInfo.UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip;
+        foreach (var property in typeInfo.Properties)
+        {
+            property.IsRequired = false;
+        }
+    }
+}

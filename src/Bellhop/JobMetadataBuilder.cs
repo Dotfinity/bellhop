@@ -1,0 +1,101 @@
+namespace Bellhop;
+
+/// <summary>
+/// Sets a job type's metadata in code. A value set here wins over the same value set by an attribute on the
+/// job type, and a value given when a job is enqueued wins over both.
+/// </summary>
+/// <remarks>Not thread-safe; configure jobs while services are being registered.</remarks>
+public sealed class JobMetadataBuilder
+{
+    internal JobMetadataBuilder()
+    {
+    }
+
+    internal JobMetadata Metadata { get; private set; } = JobMetadata.Empty;
+
+    /// <summary>Sets the queue jobs of this type are enqueued in, as <see cref="QueueAttribute"/> does.</summary>
+    /// <param name="name">The queue name.</param>
+    /// <returns>This builder.</returns>
+    public JobMetadataBuilder Queue(string name)
+    {
+        RequireIdentifier(name, nameof(name));
+        Metadata = Metadata with { Queue = name };
+        return this;
+    }
+
+    /// <summary>Sets the priority of jobs of this type, as <see cref="PriorityAttribute"/> does.</summary>
+    /// <param name="priority">The priority.</param>
+    /// <returns>This builder.</returns>
+    public JobMetadataBuilder Priority(int priority)
+    {
+        Metadata = Metadata with { Priority = priority };
+        return this;
+    }
+
+    /// <summary>Sets the number of attempts in total, as <see cref="RetryAttribute"/> does.</summary>
+    /// <param name="maxAttempts">The number of attempts, at least 1.</param>
+    /// <returns>This builder.</returns>
+    public JobMetadataBuilder Retry(int maxAttempts)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
+        Metadata = Metadata with { MaxAttempts = maxAttempts };
+        return this;
+    }
+
+    /// <summary>Sets how long one execution may run, as <see cref="TimeoutAttribute"/> does.</summary>
+    /// <param name="timeout">The timeout, greater than zero.</param>
+    /// <returns>This builder.</returns>
+    public JobMetadataBuilder Timeout(TimeSpan timeout)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
+        Metadata = Metadata with { Timeout = timeout };
+        return this;
+    }
+
+    /// <summary>Sets the duplicate policy for unique keys, as <see cref="UniqueAttribute"/> does.</summary>
+    /// <param name="policy">The duplicate policy.</param>
+    /// <returns>This builder.</returns>
+    public JobMetadataBuilder Unique(DuplicatePolicy policy = DuplicatePolicy.Ignore)
+    {
+        if (!Enum.IsDefined(policy))
+        {
+            throw new ArgumentOutOfRangeException(nameof(policy), policy, "The duplicate policy is not defined.");
+        }
+
+        Metadata = Metadata with { DuplicatePolicy = policy };
+        return this;
+    }
+
+    /// <summary>Sets the concurrency key, as <see cref="ConcurrencyAttribute"/> does.</summary>
+    /// <param name="key">The concurrency key.</param>
+    /// <returns>This builder.</returns>
+    public JobMetadataBuilder Concurrency(string key)
+    {
+        RequireIdentifier(key, nameof(key));
+        Metadata = Metadata with { ConcurrencyKey = key };
+        return this;
+    }
+
+    // The public fluent form of [Recurring] is AddRecurring on the AddBellhop builder, which lands here.
+    internal JobMetadataBuilder Recurring(string name, string schedule)
+    {
+        RequireIdentifier(name, nameof(name));
+        ArgumentException.ThrowIfNullOrWhiteSpace(schedule);
+        var recurring = new Dictionary<string, string>(Metadata.Recurring, StringComparer.Ordinal)
+        {
+            [name] = schedule,
+        };
+        Metadata = Metadata with { Recurring = recurring.AsReadOnly() };
+        return this;
+    }
+
+    private static void RequireIdentifier(string value, string parameterName)
+    {
+        if (!JobMetadataRules.IsValidIdentifier(value))
+        {
+            throw new ArgumentException(
+                $"{JobMetadataRules.Quote(value)} is not a valid name: it must not be blank or start or end with whitespace.",
+                parameterName);
+        }
+    }
+}

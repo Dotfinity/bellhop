@@ -1,0 +1,35 @@
+namespace Bellhop;
+
+/// <summary>A job's payload could not be written or read by the configured <see cref="IJobSerializer"/>.</summary>
+/// <remarks>The message names the job and its type but never includes payload content.</remarks>
+public sealed class JobPayloadException : Exception
+{
+    /// <summary>Creates the exception.</summary>
+    public JobPayloadException()
+    {
+    }
+
+    /// <summary>Creates the exception with a message.</summary>
+    /// <param name="message">The message.</param>
+    public JobPayloadException(string message)
+        : base(message)
+    {
+    }
+
+    /// <summary>Creates the exception with a message and the serializer's exception.</summary>
+    /// <param name="message">The message.</param>
+    /// <param name="innerException">The exception the serializer threw.</param>
+    public JobPayloadException(string message, Exception? innerException)
+        : base(message, innerException)
+    {
+    }
+
+    internal JobPayloadException(string jobName, string message, Exception? innerException)
+        : base(message, innerException)
+    {
+        JobName = jobName;
+    }
+
+    /// <summary>Gets the stored name of the job whose payload failed, when known.</summary>
+    public string? JobName { get; }
+}

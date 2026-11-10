@@ -4,5 +4,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Bellhop.Packaging.Tests/Bellhop.Packaging.Tests.csproj" />
+    <Project Path="tests/Bellhop.Tests/Bellhop.Tests.csproj" />
   </Folder>
 </Solution>

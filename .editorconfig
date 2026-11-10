@@ -34,3 +34,5 @@ dotnet_naming_style.underscore_camel.required_prefix = _
 dotnet_diagnostic.CA1707.severity = none
 dotnet_diagnostic.CA1515.severity = none
 dotnet_diagnostic.CA2007.severity = none
+# Tests call through the public contracts on purpose.
+dotnet_diagnostic.CA1859.severity = none
