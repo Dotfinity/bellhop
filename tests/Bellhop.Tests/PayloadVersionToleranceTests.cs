@@ -234,11 +234,11 @@ public sealed class PayloadVersionToleranceTests
 
     private static JsonSerializerOptions StrictOptions()
     {
-        var options = new JsonSerializerOptions { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
-#if NET9_0_OR_GREATER
-        options.RespectRequiredConstructorParameters = true;
-#endif
-        return options;
+        return new JsonSerializerOptions
+        {
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+            RespectRequiredConstructorParameters = true,
+        };
     }
 
     private static (JobRegistration Registration, JobPayloads Payloads) Setup<TJob>(IJobSerializer serializer)
@@ -305,11 +305,7 @@ public sealed class PayloadVersionToleranceTests
 [JsonSerializable(typeof(PayloadVersionToleranceTests.InitializedReader))]
 internal sealed partial class ToleranceContext : JsonSerializerContext;
 
-#if NET9_0_OR_GREATER
 [JsonSourceGenerationOptions(UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, RespectRequiredConstructorParameters = true)]
-#else
-[JsonSourceGenerationOptions(UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
-#endif
 [JsonSerializable(typeof(PayloadVersionToleranceTests.Reader))]
 [JsonSerializable(typeof(PayloadVersionToleranceTests.RecordReader))]
 [JsonSerializable(typeof(PayloadVersionToleranceTests.StrictReader))]

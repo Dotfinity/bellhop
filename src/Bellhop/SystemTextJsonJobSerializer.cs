@@ -93,10 +93,8 @@ public sealed class SystemTextJsonJobSerializer : IJobSerializer
         {
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
             TypeInfoResolver = resolver.WithAddedModifier(TolerateVersionDrift),
+            RespectRequiredConstructorParameters = false,
         };
-#if NET9_0_OR_GREATER
-        tolerant.RespectRequiredConstructorParameters = false;
-#endif
         tolerant.MakeReadOnly();
         return tolerant;
     }

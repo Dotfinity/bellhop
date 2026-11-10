@@ -121,7 +121,7 @@ public sealed class PayloadLimitTests
         var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, configure: bellhop => bellhop.Configure(o => o.PayloadHardLimit = Mb));
 
-        // 1. REQ-120: enqueue with the 2 MB payload is impossible.
+        // Enqueueing the 2 MB payload is impossible.
         await FluentActions.Awaiting(() => node.Client.EnqueueAsync(Payloads.Blob(2 * Mb), ct: Ct))
             .Should().ThrowAsync<JobPayloadTooLargeException>().WithMessage("*2097152 bytes*1048576 bytes*");
 
