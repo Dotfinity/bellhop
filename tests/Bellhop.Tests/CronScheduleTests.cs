@@ -105,6 +105,11 @@ public sealed class CronScheduleTests
     [InlineData("@every 00:00:00", "an interval must be at least one second")]
     [InlineData("@every -00:01:00", "an interval must be at least one second")]
     [InlineData("@every 00:00:01.5", "an interval must be a whole number of seconds")]
+    [InlineData("@every 15", "\"15\" is not written in full as hh:mm:ss or d.hh:mm:ss: it would read as 15.00:00:00")]
+    [InlineData("@every 00:15", "\"00:15\" is not written in full as hh:mm:ss or d.hh:mm:ss: it would read as 00:15:00")]
+    [InlineData("@every 1:2:3", "it would read as 01:02:03")]
+    [InlineData("@every 0.00:15:00", "it would read as 00:15:00")]
+    [InlineData("@every 00:15:00.0000000", "it would read as 00:15:00")]
     public void TextThatIsNotASchedule_IsRejectedSayingWhatIsWrong(string text, string problem)
     {
         var act = () => Schedule.Parse(text);

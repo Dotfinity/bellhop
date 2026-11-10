@@ -21,8 +21,8 @@ public static class Schedule
 
     /// <summary>
     /// Reads a schedule from its text form: a 5- or 6-field cron expression, or an interval written
-    /// <c>@every</c> followed by a TimeSpan in its invariant form, such as <c>@every 00:15:00</c> or
-    /// <c>@every 1.00:00:00</c>.
+    /// <c>@every</c> followed by a TimeSpan written in full in its invariant form (hh:mm:ss or d.hh:mm:ss), such as
+    /// <c>@every 00:15:00</c> or <c>@every 1.00:00:00</c>.
     /// </summary>
     /// <param name="text">The text.</param>
     /// <returns>The schedule; its <see cref="object.ToString"/> gives the text back.</returns>
@@ -53,6 +53,14 @@ public static class Schedule
         if (IntervalSchedule.Validate(interval) is { } problem)
         {
             throw new FormatException($"The schedule \"{text}\" is not valid: {problem}.");
+        }
+
+        // The "c" parser reads a bare number as days and fills in short forms, so "@every 15" would be 15 days.
+        var canonical = interval.ToString("c", CultureInfo.InvariantCulture);
+        if (!string.Equals(canonical, parts[1], StringComparison.Ordinal))
+        {
+            throw new FormatException(
+                $"The schedule \"{text}\" is not valid: \"{parts[1]}\" is not written in full as hh:mm:ss or d.hh:mm:ss: it would read as {canonical}.");
         }
 
         return new IntervalSchedule(interval);
