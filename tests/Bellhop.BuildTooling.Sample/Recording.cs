@@ -36,6 +36,18 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct) => Record<DateTimeOffset>(nameof(GetUtcNowAsync));
 
+    public Task<StoreSchema> GetSchemaAsync(CancellationToken ct)
+    {
+        _recorder.Write($"store {nameof(GetSchemaAsync)}");
+        return Task.FromResult(new StoreSchema(1, 1));
+    }
+
+    public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct)
+    {
+        _recorder.Write($"store {nameof(MigrateAsync)}");
+        return Task.FromResult<IReadOnlyList<SchemaMigration>>([]);
+    }
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(RemoveAsync));

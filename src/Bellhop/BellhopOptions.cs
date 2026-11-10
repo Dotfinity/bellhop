@@ -14,6 +14,13 @@ public sealed class BellhopOptions
     /// <summary>The configuration section the options are read from.</summary>
     public const string SectionName = "Bellhop";
 
-    /// <summary>How often an idle worker polls the store when nothing wakes it; 1 second by default.</summary>
+    /// <summary>How often an idle worker polls the store when nothing wakes it; 1 second by default, at most 1 day.</summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Whether the node applies the store's embedded schema migrations when it starts; true by default, in every
+    /// environment. When false, a node runs on the expected schema or the one before it and fails to start on an
+    /// older one, whose message says where the store's migration script is.
+    /// </summary>
+    public bool AutoMigrate { get; set; } = true;
 }

@@ -26,6 +26,9 @@ internal sealed class BellhopRegistration
 
     public bool HasWorker { get; set; }
 
+    /// <summary>Whether a store was given with UseStore or UseInMemoryStore, rather than left to the in-memory default.</summary>
+    public bool HasConfiguredStore => _storeFactory is not null;
+
     /// <summary>
     /// Registers the store as IJobStore and IJobIndex, unless the application registered them itself. The container
     /// creates the store when the node first resolves it and disposes it with the host.

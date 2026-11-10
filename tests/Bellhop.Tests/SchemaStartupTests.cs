@@ -1,0 +1,332 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+
+namespace Bellhop.Tests;
+
+public sealed class SchemaStartupTests
+{
+    [Fact]
+    [Trait("Req", "REQ-21")]
+    public void AutoMigrate_IsOnByDefault() => new BellhopOptions().AutoMigrate.Should().BeTrue();
+
+    [Theory]
+    [Trait("Req", "REQ-21")]
+    [Trait("Req", "REQ-22")]
+    [InlineData("Development")]
+    [InlineData("Staging")]
+    [InlineData("Production")]
+    public async Task AutoMigrateNotSet_MigratesAnOlderStore_InEveryEnvironment(string environment)
+    {
+        using var node = TestNode.Create(bellhop => bellhop.AddWorker(), storedVersion: 1, expectedVersion: 2, environment: environment);
+
+        await node.StartAsync();
+
+        node.Host.Services.GetRequiredService<IHostEnvironment>().EnvironmentName.Should().Be(environment);
+        node.Host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.AutoMigrate.Should().BeTrue();
+        node.Store!.StoredVersion.Should().Be(2);
+        node.IsRunning.Should().BeTrue();
+        await node.StopAsync();
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-21")]
+    [Trait("Req", "REQ-23")]
+    [InlineData("code", 2)]
+    [InlineData("configuration", 2)]
+    [InlineData("code", 1)]
+    [InlineData("configuration", 1)]
+    public async Task AutoMigrateSetToFalse_AppliesNoMigration_AndTheSchemaRuleDecides(string where, int storedVersion)
+    {
+        using var node = TestNode.Create(
+            bellhop =>
+            {
+                bellhop.AddWorker();
+                if (where == "code")
+                {
+                    bellhop.Configure(o => o.AutoMigrate = false);
+                }
+            },
+            storedVersion: storedVersion,
+            expectedVersion: 3,
+            configuration: where == "configuration" ? new Dictionary<string, string?> { ["Bellhop:AutoMigrate"] = "false" } : null);
+
+        if (storedVersion == 2)
+        {
+            await node.StartAsync();
+            node.IsRunning.Should().BeTrue("one version older is accepted");
+            await node.StopAsync();
+        }
+        else
+        {
+            (await node.StartFailsAsync()).Message.Should().Contain("Bellhop:AutoMigrate is false");
+            node.IsRunning.Should().BeFalse("two versions older is not");
+        }
+
+        node.Order.Should().NotContain("store MigrateAsync");
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-22")]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task AutoMigrateOn_OlderStore_AppliesTheMigrationsUpToTheExpectedVersion_AndLogsThem(int storedVersion)
+    {
+        using var node = TestNode.Create(bellhop => bellhop.AddWorker(), storedVersion: storedVersion, expectedVersion: 3);
+
+        await node.StartAsync();
+
+        node.Store!.Applied.Select(m => m.Version).Should().Equal(Enumerable.Range(storedVersion + 1, 3 - storedVersion));
+        node.Store.StoredVersion.Should().Be(3);
+        var log = node.Logged("SchemaMigrated").Should().ContainSingle().Subject;
+        log.EventId.Id.Should().Be(1008);
+        log.Message.Should().StartWith($"Bellhop migrated the store's schema from version {storedVersion} to version 3: applied ");
+        foreach (var migration in node.Store.Applied)
+        {
+            log.Message.Should().Contain($"{migration.Version} ({migration.Description})");
+        }
+
+        node.IsRunning.Should().BeTrue();
+        await node.StopAsync();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-22")]
+    public async Task ExpectedSchema_NothingIsAppliedOrLogged()
+    {
+        using var node = TestNode.Create(bellhop => bellhop.AddWorker(), storedVersion: 2, expectedVersion: 2);
+
+        await node.StartAsync();
+
+        node.Order.Should().NotContain("store MigrateAsync");
+        node.Logged("SchemaMigrated").Should().BeEmpty();
+        await node.StopAsync();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-22")]
+    [Trait("Req", "REQ-18")]
+    public async Task InMemoryStore_HasTheExpectedSchema_AndNeedsNoMigration()
+    {
+        using var node = TestNode.Create(bellhop => bellhop.AddWorker());
+
+        await node.StartAsync();
+
+        node.Logged("SchemaMigrated").Should().BeEmpty();
+        node.Logged("NodeRunning").Should().ContainSingle().Which.Message.Should().Contain("Store: InMemoryJobStore, schema version 1 (expected 1)");
+        await node.StopAsync();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-22")]
+    [Trait("Req", "REQ-18")]
+    public async Task MigrationFailsPartWay_FailsTheStart_WithTheVersionsAndTheCause_AndKeepsWhatWasApplied()
+    {
+        var cause = new IOException("permission denied for schema bellhop");
+        using var node = TestNode.Create(
+            bellhop => bellhop.AddWorker(),
+            store: events => new RecordingJobStore(events, 1, 4) { MigrationFailure = cause, MigrationFailsAfter = 2 },
+            services: (services, events) => services.AddStep(NodeStartupStage.Reconcile, events));
+
+        var failure = await node.StartFailsAsync();
+
+        failure.Should().BeOfType<InvalidOperationException>();
+        failure.Message.Should().StartWith("Bellhop could not migrate the store's schema from version 1 to version 4.");
+        failure.InnerException.Should().BeSameAs(cause);
+        node.Store!.StoredVersion.Should().Be(2, "the migration applied before the failure stays applied");
+        node.Logged("NodeStartFailed").Should().ContainSingle().Which.Exception.Should().BeSameAs(failure);
+        node.Order.Should().NotContain("step Reconcile");
+        node.IsRunning.Should().BeFalse();
+        node.WorkerIsRunning.Should().BeFalse();
+        node.Logged("NodeRunning").Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-22")]
+    [Trait("Req", "REQ-18")]
+    public async Task MigrationThatStopsShortOfTheExpectedVersion_FailsTheStart()
+    {
+        using var node = TestNode.Create(
+            bellhop => bellhop.AddWorker(),
+            store: events => new RecordingJobStore(events, 1, 3) { MigrationStopsAt = 2 });
+
+        var failure = await node.StartFailsAsync();
+
+        failure.Message.Should().Be(
+            "Bellhop migrated the store's schema, but the store reports version 2 afterwards, not the expected version 3. " +
+            "The node does not run on a schema it did not finish migrating.");
+        node.Logged("SchemaMigrated").Should().ContainSingle("what was applied is still logged");
+        node.IsRunning.Should().BeFalse();
+        node.WorkerIsRunning.Should().BeFalse();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-22")]
+    public async Task MigrationCancelledByTheHost_IsNotWrappedOrLoggedAsAFailure()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+        using var node = TestNode.Create(
+            bellhop => bellhop.AddWorker(),
+            store: events => new RecordingJobStore(events, 1, 2) { MigrationFailure = new OperationCanceledException(cancellation.Token) });
+
+        await FluentActions.Awaiting(() => node.Node.StartAsync(cancellation.Token)).Should().ThrowExactlyAsync<OperationCanceledException>();
+
+        node.Logged("NodeStartFailed").Should().BeEmpty();
+        node.Node.State.Should().Be(NodeState.StartupFailed);
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-23")]
+    [Trait("Req", "SCN-3")]
+    [InlineData(1, 3)]
+    [InlineData(0, 2)]
+    [InlineData(0, 1)]
+    public async Task AutoMigrateOff_SchemaTooOld_FailsTheStart_WithTheScriptsPath(int storedVersion, int expectedVersion)
+    {
+        using var node = TestNode.Create(
+            bellhop => bellhop.AddWorker().Configure(o => o.AutoMigrate = false),
+            storedVersion: storedVersion,
+            expectedVersion: expectedVersion);
+
+        var failure = await node.StartFailsAsync();
+
+        failure.Should().BeOfType<InvalidOperationException>();
+        failure.Message.Should().Contain(RecordingJobStore.Script)
+            .And.Contain($"needs version {expectedVersion}")
+            .And.Contain("Bellhop:AutoMigrate is false")
+            .And.Contain("set Bellhop:AutoMigrate to true");
+        failure.Message.Should().StartWith(storedVersion == 0 ? "The store has no Bellhop schema" : $"The store's schema is version {storedVersion}");
+        node.Node.State.Should().Be(NodeState.StartupFailed);
+        node.WorkerIsRunning.Should().BeFalse();
+        node.Order.Should().NotContain("store MigrateAsync");
+        node.Store!.StoredVersion.Should().Be(storedVersion);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-23")]
+    public void AutoMigrateOff_SchemaTooOld_MessageForTwoVersionsBehind()
+    {
+        var check = () => BellhopHostedService.IsMigrationDue(new StoreSchema(1, 3, "BellhopSchema.GetScript(\"postgres\", fromVersion: 1)"), autoMigrate: false);
+
+        check.Should().Throw<InvalidOperationException>().WithMessage(
+            "The store's schema is version 1, but this version of Bellhop needs version 3 or 2, and Bellhop:AutoMigrate is " +
+            "false. Apply the migration script from BellhopSchema.GetScript(\"postgres\", fromVersion: 1), then restart; or set " +
+            "Bellhop:AutoMigrate to true to migrate at startup.");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-23")]
+    public void AutoMigrateOff_StoreWithoutAScript_StillSaysWhatToApply() =>
+        FluentActions.Invoking(() => BellhopHostedService.IsMigrationDue(new StoreSchema(0, 1), autoMigrate: false))
+            .Should().Throw<InvalidOperationException>()
+            .WithMessage("The store has no Bellhop schema, but this version of Bellhop needs version 1, and Bellhop:AutoMigrate is false. Apply the store's migration script, then restart*");
+
+    [Theory]
+    [Trait("Req", "REQ-23")]
+    [Trait("Req", "REQ-43")]
+    [InlineData(3, 3, false, false)]
+    [InlineData(2, 3, false, false)]
+    [InlineData(3, 3, true, false)]
+    [InlineData(2, 3, true, true)]
+    [InlineData(1, 3, true, true)]
+    [InlineData(0, 3, true, true)]
+    [InlineData(0, 1, true, true)]
+    public void AcceptedSchemas_DoNotFailTheStart(int storedVersion, int expectedVersion, bool autoMigrate, bool migrationDue) =>
+        BellhopHostedService.IsMigrationDue(new StoreSchema(storedVersion, expectedVersion), autoMigrate).Should().Be(migrationDue);
+
+    [Fact]
+    [Trait("Req", "REQ-23")]
+    public async Task AutoMigrateOff_OneVersionOlder_RunsOnIt_WithoutMigrating()
+    {
+        using var node = TestNode.Create(
+            bellhop => bellhop.AddWorker().Configure(o => o.AutoMigrate = false),
+            storedVersion: 2,
+            expectedVersion: 3);
+
+        await node.StartAsync();
+
+        node.IsRunning.Should().BeTrue();
+        node.WorkerIsRunning.Should().BeTrue();
+        node.Order.Should().NotContain("store MigrateAsync");
+        node.Logged("NodeRunning").Should().ContainSingle().Which.Message.Should().Contain("schema version 2 (expected 3)");
+        await node.StopAsync();
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-43")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NewerSchema_FailsTheStart_NamingBothVersions_AndNothingIsMigrated(bool autoMigrate)
+    {
+        using var node = TestNode.Create(
+            bellhop => bellhop.AddWorker().Configure(o => o.AutoMigrate = autoMigrate),
+            storedVersion: 4,
+            expectedVersion: 3);
+
+        var failure = await node.StartFailsAsync();
+
+        failure.Should().BeOfType<InvalidOperationException>();
+        failure.Message.Should().StartWith(
+            "The store's schema is version 4, newer than version 3, which this version of Bellhop expects: the library is older than the schema.");
+        node.Order.Should().NotContain("store MigrateAsync");
+        node.Store!.StoredVersion.Should().Be(4);
+        node.Node.State.Should().Be(NodeState.StartupFailed);
+        node.WorkerIsRunning.Should().BeFalse();
+        node.Logged("NodeStartFailed").Should().ContainSingle();
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-22")]
+    [Trait("Req", "REQ-23")]
+    [Trait("Req", "REQ-43")]
+    [InlineData(-1, 1)]
+    [InlineData(0, 0)]
+    public void StoreSchema_RejectsVersionsOutOfRange(int storedVersion, int expectedVersion) =>
+        FluentActions.Invoking(() => new StoreSchema(storedVersion, expectedVersion)).Should().Throw<ArgumentOutOfRangeException>();
+
+    [Fact]
+    [Trait("Req", "REQ-22")]
+    public async Task StoreThatReportsNoSchema_FailsTheStart_NamingTheStore()
+    {
+        using var node = TestNode.Create(bellhop => bellhop.UseStore(new NullSchemaStore()).AddWorker());
+
+        (await node.StartFailsAsync()).Message.Should().Be(
+            $"The store {typeof(NullSchemaStore).FullName} returned no schema from GetSchemaAsync; it must report its schema versions.");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-31")]
+    public async Task InMemoryStore_ReportsTheExpectedSchema_AndAppliesNothing()
+    {
+        IJobStore store = new InMemoryJobStore(new Microsoft.Extensions.Time.Testing.FakeTimeProvider());
+
+        var schema = await store.GetSchemaAsync(TestContext.Current.CancellationToken);
+        (schema.StoredVersion, schema.ExpectedVersion).Should().Be((1, 1));
+        (await store.MigrateAsync(TestContext.Current.CancellationToken)).Should().BeEmpty();
+
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        await FluentActions.Awaiting(() => store.GetSchemaAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.MigrateAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    private sealed class NullSchemaStore : IJobStore
+    {
+        public Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct) => Task.FromResult(DateTimeOffset.UnixEpoch);
+
+        public Task<StoreSchema> GetSchemaAsync(CancellationToken ct) => Task.FromResult<StoreSchema>(null!);
+
+        public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<SchemaMigration>>([]);
+
+        public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
+
+        public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
+
+        public Task<long> CountAsync(string index, string value, CancellationToken ct) => Task.FromResult(0L);
+
+        public Task<IReadOnlyList<JobId>> QueryAsync(string index, string value, JobIndexPage page, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<JobId>>([]);
+    }
+}

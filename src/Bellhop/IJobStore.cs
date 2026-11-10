@@ -26,4 +26,26 @@ public interface IJobStore : IJobIndex
     /// <returns>The store's current time, with a zero offset.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Reads the stored schema version, with the version this store expects and where its migration script is.
+    /// Changes nothing, and works on a store that has no Bellhop schema yet, which reports version 0.
+    /// </summary>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The schema versions.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<StoreSchema> GetSchemaAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Applies the embedded migrations from the stored schema version up to the expected one, in order. It never
+    /// migrates past the expected version, and changes nothing when the stored version is the expected one or newer.
+    /// </summary>
+    /// <remarks>
+    /// A migration that fails throws; the migrations applied before it stay applied, and the stored version says how
+    /// far the store got.
+    /// </remarks>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The migrations applied, in order; empty when none was needed.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct);
 }

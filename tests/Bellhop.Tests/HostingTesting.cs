@@ -8,15 +8,20 @@ namespace Bellhop.Tests;
 
 public static class HostingTesting
 {
-    /// <summary>A host with no default configuration sources, so only what a test adds is configured.</summary>
-    public static HostApplicationBuilder Builder(IDictionary<string, string?>? configuration = null)
+    /// <summary>
+    /// A host with no default configuration sources, so only what a test adds is configured, besides the canary
+    /// secrets. Everything it logs is scanned for them.
+    /// </summary>
+    public static HostApplicationBuilder Builder(IDictionary<string, string?>? configuration = null, string? environment = null)
     {
-        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true, EnvironmentName = environment });
+        builder.Configuration.AddInMemoryCollection(SecretScan.CanaryConfiguration);
         if (configuration is not null)
         {
             builder.Configuration.AddInMemoryCollection(configuration);
         }
 
+        builder.Logging.AddProvider(new SecretScanningLoggerProvider());
         return builder;
     }
 
@@ -34,18 +39,78 @@ public static class HostingTesting
         host.Services.GetService<BellhopWorker>()?.IsRunning ?? false;
 }
 
-/// <summary>A store that records its creation and every call, in the order they happen.</summary>
+/// <summary>
+/// A store that records its creation and every call, in the order they happen. Its schema state and reachability are
+/// set by the test; migrating moves the stored version up, one version per migration.
+/// </summary>
 public sealed class RecordingJobStore : IJobStore
 {
     private readonly ConcurrentQueue<string> _events;
 
-    public RecordingJobStore(ConcurrentQueue<string> events)
+    public RecordingJobStore(ConcurrentQueue<string> events, int storedVersion = 1, int expectedVersion = 1)
     {
         _events = events;
+        StoredVersion = storedVersion;
+        ExpectedVersion = expectedVersion;
         _events.Enqueue("store created");
     }
 
+    public const string Script = "BellhopSchema.GetScript(\"recording\", fromVersion)";
+
+    public int StoredVersion { get; private set; }
+
+    public int ExpectedVersion { get; }
+
+    /// <summary>Thrown by every schema call, as by a store that cannot be reached.</summary>
+    public Exception? Unreachable { get; init; }
+
+    /// <summary>Thrown by MigrateAsync once it has applied the migrations up to <see cref="MigrationFailsAfter"/>.</summary>
+    public Exception? MigrationFailure { get; init; }
+
+    public int? MigrationFailsAfter { get; init; }
+
+    /// <summary>The version MigrateAsync stops at without failing; the expected version when null.</summary>
+    public int? MigrationStopsAt { get; init; }
+
+    /// <summary>What ToString gives; a connection string makes the store a trap for anything that prints it.</summary>
+    public string? Description { get; init; }
+
+    public IReadOnlyList<SchemaMigration> Applied { get; private set; } = [];
+
     public Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct) => Record<DateTimeOffset>(nameof(GetUtcNowAsync));
+
+    public Task<StoreSchema> GetSchemaAsync(CancellationToken ct)
+    {
+        _events.Enqueue($"store {nameof(GetSchemaAsync)}");
+        if (Unreachable is not null)
+        {
+            throw Unreachable;
+        }
+
+        return Task.FromResult(new StoreSchema(StoredVersion, ExpectedVersion, Script));
+    }
+
+    public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct)
+    {
+        _events.Enqueue($"store {nameof(MigrateAsync)}");
+        var applied = new List<SchemaMigration>();
+        var target = MigrationFailure is null ? MigrationStopsAt ?? ExpectedVersion : MigrationFailsAfter ?? StoredVersion;
+        while (StoredVersion < target)
+        {
+            StoredVersion++;
+            applied.Add(new SchemaMigration(StoredVersion, $"step {StoredVersion}"));
+        }
+
+        Applied = [.. Applied, .. applied];
+        if (MigrationFailure is not null)
+        {
+            throw MigrationFailure;
+        }
+
+        return Task.FromResult<IReadOnlyList<SchemaMigration>>(applied);
+    }
+
+    public override string ToString() => Description ?? base.ToString()!;
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 
@@ -60,6 +125,34 @@ public sealed class RecordingJobStore : IJobStore
     {
         _events.Enqueue($"store {call}");
         return Task.FromResult(default(T)!);
+    }
+}
+
+/// <summary>Adds the name of each event Bellhop logs to a store's event list, so a test sees logs and store calls in one order.</summary>
+public sealed class EventOrderLoggerProvider(ConcurrentQueue<string> events) : ILoggerProvider
+{
+    public ILogger CreateLogger(string categoryName) =>
+        categoryName.StartsWith("Bellhop.", StringComparison.Ordinal) && !categoryName.StartsWith("Bellhop.Tests", StringComparison.Ordinal)
+            ? new EventOrderLogger(events)
+            : Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class EventOrderLogger(ConcurrentQueue<string> events) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (eventId.Name is { } name)
+            {
+                events.Enqueue($"log {name}");
+            }
+        }
     }
 }
 

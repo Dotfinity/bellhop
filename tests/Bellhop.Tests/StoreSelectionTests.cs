@@ -219,6 +219,10 @@ internal sealed class DisposableJobStore : IJobStore, IDisposable
 
     public Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct) => Task.FromResult(DateTimeOffset.UnixEpoch);
 
+    public Task<StoreSchema> GetSchemaAsync(CancellationToken ct) => Task.FromResult(new StoreSchema(1, 1));
+
+    public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<SchemaMigration>>([]);
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);

@@ -1,6 +1,8 @@
+using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Bellhop;
 
@@ -8,16 +10,29 @@ namespace Bellhop;
 /// The Bellhop node, as the one hosted service AddBellhop registers. Nothing touches the store before the host starts
 /// it: the store is created here, not when services are registered or the host is built.
 /// </summary>
+/// <remarks>
+/// The start runs in a fixed order, so a node that will fail a check never writes to the shared store first: the
+/// checks that need no store (the host has already validated the options), the store connection, the schema check,
+/// the checks that read stored data, the migration, the reconciliation on a worker node, and only then running and
+/// the worker. The host's start waits for all of it, so any failure fails the host's start.
+/// </remarks>
 internal sealed class BellhopHostedService(
     BellhopRegistration registration,
     BuildTooling buildTooling,
     IServiceProvider services,
-    ILogger<BellhopHostedService> logger) : IHostedService
+    IOptions<BellhopOptions> options,
+    ILogger<BellhopHostedService> logger,
+    IHostEnvironment? environment = null) : IHostedService
 {
+    private const int MaxListedRecurringJobs = 10;
+
+    private int _state;
     private BellhopWorker? _worker;
 
-    /// <summary>The store the node works against, once it has started.</summary>
+    /// <summary>The store the node works against, once it has connected.</summary>
     public IJobStore? Store { get; private set; }
+
+    public NodeState State => (NodeState)Volatile.Read(ref _state);
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -27,42 +42,267 @@ internal sealed class BellhopHostedService(
             return;
         }
 
+        if (Interlocked.CompareExchange(ref _state, (int)NodeState.Starting, (int)NodeState.NotStarted) != (int)NodeState.NotStarted)
+        {
+            throw new InvalidOperationException("The Bellhop node has already been started; a host starts it once.");
+        }
+
         BellhopLog.NodeStarting(logger);
         try
         {
-            var problems = registration.Jobs.FindConfigurationProblems();
-            if (problems.Count > 0)
-            {
-                throw new InvalidOperationException($"Bellhop's jobs are not registered correctly: {string.Join(" ", problems)}");
-            }
-
-            Store = services.GetRequiredService<IJobStore>();
-
-            if (registration.HasWorker)
-            {
-                _worker = services.GetRequiredService<BellhopWorker>();
-                await _worker.StartAsync(cancellationToken).ConfigureAwait(false);
-            }
+            await StartNodeAsync(cancellationToken).ConfigureAwait(false);
         }
-        // Only a cancellation the host asked for is not a failure; a client's timeout also surfaces as one.
-        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        catch (Exception exception)
         {
-            BellhopLog.NodeStartFailed(logger, exception);
+            Volatile.Write(ref _state, (int)NodeState.StartupFailed);
+
+            // Only a cancellation the host asked for is not a failure; a client's timeout also surfaces as one.
+            if (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                BellhopLog.NodeStartFailed(logger, exception);
+            }
+
             throw;
         }
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        if (Store is null)
+        if (Interlocked.CompareExchange(ref _state, (int)NodeState.Stopped, (int)NodeState.Running) == (int)NodeState.Running)
         {
-            return;
+            BellhopLog.NodeStopping(logger);
         }
 
-        BellhopLog.NodeStopping(logger);
+        // Also after a start that failed once the worker had started; stopping a stopped worker does nothing.
         if (_worker is not null)
         {
             await _worker.StopAsync(cancellationToken).ConfigureAwait(false);
         }
     }
+
+    /// <summary>
+    /// Decides whether the node can run on the stored schema: true when a migration is due first, false when it runs
+    /// on the schema as it is. A node accepts the expected version, or with AutoMigrate off the one before it; a store
+    /// with no Bellhop schema is never accepted, so a first release never runs on an empty database.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The schema is newer, or too old with AutoMigrate off.</exception>
+    internal static bool IsMigrationDue(StoreSchema schema, bool autoMigrate)
+    {
+        var (stored, expected) = (schema.StoredVersion, schema.ExpectedVersion);
+        if (stored > expected)
+        {
+            throw new InvalidOperationException(
+                $"The store's schema is version {stored}, newer than version {expected}, which this version of Bellhop " +
+                "expects: the library is older than the schema. A newer node has migrated the store; run this " +
+                "application with that node's Bellhop version or later.");
+        }
+
+        if (stored == expected)
+        {
+            return false;
+        }
+
+        if (autoMigrate)
+        {
+            return true;
+        }
+
+        if (stored == expected - 1 && stored > 0)
+        {
+            return false;
+        }
+
+        var found = stored == 0 ? "The store has no Bellhop schema" : $"The store's schema is version {stored}";
+        var script = schema.MigrationScript is { } path ? $"the migration script from {path}" : "the store's migration script";
+        throw new InvalidOperationException(
+            $"{found}, but this version of Bellhop needs version {expected}" +
+            (expected > 1 ? $" or {expected - 1}" : string.Empty) +
+            $", and {BellhopOptions.SectionName}:{nameof(BellhopOptions.AutoMigrate)} is false. Apply {script}, then " +
+            $"restart; or set {BellhopOptions.SectionName}:{nameof(BellhopOptions.AutoMigrate)} to true to migrate at startup.");
+    }
+
+    private async Task StartNodeAsync(CancellationToken ct)
+    {
+        var autoMigrate = options.Value.AutoMigrate;
+        var steps = services.GetServices<INodeStartupStep>().ToList();
+
+        var problems = registration.Jobs.FindConfigurationProblems();
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException($"Bellhop's jobs are not registered correctly: {string.Join(" ", problems)}");
+        }
+
+        await RunStepsAsync(steps, NodeStartupStage.NeedsNoStore, null, ct).ConfigureAwait(false);
+
+        var store = services.GetRequiredService<IJobStore>();
+        Store = store;
+        var schema = await ReadSchemaAsync(store, ct).ConfigureAwait(false);
+        var migrationDue = IsMigrationDue(schema, autoMigrate);
+
+        await RunStepsAsync(steps, NodeStartupStage.ReadsStoredData, store, ct).ConfigureAwait(false);
+
+        if (migrationDue)
+        {
+            schema = await MigrateAsync(store, schema, ct).ConfigureAwait(false);
+        }
+
+        if (registration.HasWorker)
+        {
+            await RunStepsAsync(steps, NodeStartupStage.Reconcile, store, ct).ConfigureAwait(false);
+        }
+
+        // Described before running, so nothing that fails here leaves a worker running on a failed start.
+        var worker = registration.HasWorker ? services.GetRequiredService<BellhopWorker>() : null;
+        var summary = Describe(store, schema, worker);
+        LogConfigurationWarnings(store);
+
+        Volatile.Write(ref _state, (int)NodeState.Running);
+        if (worker is not null)
+        {
+            _worker = worker;
+            await worker.StartAsync(ct).ConfigureAwait(false);
+        }
+
+        BellhopLog.NodeRunning(
+            logger,
+            summary.Store,
+            summary.SchemaVersion,
+            summary.ExpectedSchemaVersion,
+            summary.Registered,
+            summary.Worker,
+            summary.JobCount,
+            summary.Recurring,
+            summary.Dashboard);
+    }
+
+    private static async Task RunStepsAsync(List<INodeStartupStep> steps, NodeStartupStage stage, IJobStore? store, CancellationToken ct)
+    {
+        foreach (var step in steps.Where(s => s.Stage == stage))
+        {
+            await step.RunAsync(store, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<StoreSchema> ReadSchemaAsync(IJobStore store, CancellationToken ct) =>
+        await store.GetSchemaAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+            $"The store {store.GetType().FullName} returned no schema from GetSchemaAsync; it must report its schema versions.");
+
+    private async Task<StoreSchema> MigrateAsync(IJobStore store, StoreSchema before, CancellationToken ct)
+    {
+        IReadOnlyList<SchemaMigration>? applied;
+        try
+        {
+            applied = await store.MigrateAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            throw new InvalidOperationException(
+                $"Bellhop could not migrate the store's schema from version {before.StoredVersion} to version " +
+                $"{before.ExpectedVersion}. Migrations applied before the failure stay applied, and the next start applies " +
+                "the rest. Fix the cause given by the inner exception, such as missing permissions, and restart.",
+                exception);
+        }
+
+        if (applied is null)
+        {
+            throw new InvalidOperationException(
+                $"The store {store.GetType().FullName} returned no list from MigrateAsync; it must return the migrations it applied.");
+        }
+
+        var after = await ReadSchemaAsync(store, ct).ConfigureAwait(false);
+        var migrations = DescribeMigrations(applied);
+        BellhopLog.SchemaMigrated(logger, before.StoredVersion, after.StoredVersion, migrations);
+        if (after.StoredVersion != after.ExpectedVersion)
+        {
+            throw new InvalidOperationException(
+                $"Bellhop migrated the store's schema, but the store reports version {after.StoredVersion} afterwards, " +
+                $"not the expected version {after.ExpectedVersion}. The node does not run on a schema it did not finish migrating.");
+        }
+
+        return after;
+    }
+
+    private static string DescribeMigrations(IReadOnlyList<SchemaMigration> applied) =>
+        applied.Count == 0
+            ? "nothing was applied"
+            : "applied " + string.Join(", ", applied.Select(m => $"{m.Version.ToString(CultureInfo.InvariantCulture)} ({m.Description})"));
+
+    private void LogConfigurationWarnings(IJobStore store)
+    {
+        if (!registration.HasConfiguredStore && store is InMemoryJobStore && environment?.IsDevelopment() != true)
+        {
+            BellhopLog.InMemoryStoreInUse(logger, environment?.EnvironmentName ?? "unknown");
+        }
+
+        var recurring = DeclaredRecurringJobs();
+        if (recurring.Count > 0 && !registration.HasWorker)
+        {
+            BellhopLog.RecurringJobsWithoutWorker(logger, recurring.Count, ListRecurringNames(recurring));
+        }
+
+        if (!registration.HasClient && !registration.HasWorker)
+        {
+            BellhopLog.NothingRegistered(logger);
+        }
+    }
+
+    /// <summary>
+    /// The startup summary. The store is named by its type alone: its ToString or connection details may hold a secret.
+    /// </summary>
+    private NodeSummary Describe(IJobStore store, StoreSchema schema, BellhopWorker? worker)
+    {
+        var registered =
+            $"client {YesNo(registration.HasClient)}, worker {YesNo(registration.HasWorker)}, alerts no, dashboard no";
+
+        var workerText = "not registered";
+        if (worker is not null)
+        {
+            var concurrency = worker.Options.Concurrency?.ToString(CultureInfo.InvariantCulture) ?? "node default";
+            workerText = $"queues {string.Join(", ", worker.Queues)}; concurrency {concurrency}";
+        }
+
+        var recurring = DeclaredRecurringJobs();
+        var recurringText = recurring.Count == 0
+            ? "none declared"
+            : $"{recurring.Count} declared: {ListRecurring(recurring)}" + (registration.HasWorker ? string.Empty : "; not kept by this node, which has no worker");
+
+        return new NodeSummary(
+            store.GetType().Name,
+            schema.StoredVersion,
+            schema.ExpectedVersion,
+            registered,
+            workerText,
+            registration.Jobs.Registrations.Count,
+            recurringText,
+            "not mapped");
+    }
+
+    private List<(string Name, ISchedule Schedule)> DeclaredRecurringJobs() =>
+        registration.Jobs.Registrations
+            .SelectMany(r => registration.Jobs.GetMetadata(r).Recurring.Select(d => (d.Key, d.Value.Schedule)))
+            .OrderBy(d => d.Key, StringComparer.Ordinal)
+            .ToList();
+
+    private static string ListRecurring(List<(string Name, ISchedule Schedule)> recurring) =>
+        Bounded(recurring.Select(r => $"{r.Name} ({r.Schedule})"), recurring.Count);
+
+    private static string ListRecurringNames(List<(string Name, ISchedule Schedule)> recurring) =>
+        Bounded(recurring.Select(r => r.Name), recurring.Count);
+
+    // Keeps the summary to one screen however many recurring jobs a node declares.
+    private static string Bounded(IEnumerable<string> items, int count) =>
+        string.Join(", ", items.Take(MaxListedRecurringJobs)) +
+        (count > MaxListedRecurringJobs ? $", and {count - MaxListedRecurringJobs} more" : string.Empty);
+
+    private static string YesNo(bool value) => value ? "yes" : "no";
+
+    private sealed record NodeSummary(
+        string Store,
+        int SchemaVersion,
+        int ExpectedSchemaVersion,
+        string Registered,
+        string Worker,
+        int JobCount,
+        string Recurring,
+        string Dashboard);
 }

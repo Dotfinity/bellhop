@@ -22,6 +22,8 @@ public sealed class InMemoryJobStore : IJobStore
     private static readonly Comparer<JobId> ByValue =
         Comparer<JobId>.Create((x, y) => string.CompareOrdinal(x.Value, y.Value));
 
+    private const int SchemaVersion = 1;
+
     private readonly object _gate = new();
     private readonly TimeProvider _timeProvider;
     private readonly Dictionary<(string Index, string Value), SortedSet<JobId>> _index = [];
@@ -40,6 +42,22 @@ public sealed class InMemoryJobStore : IJobStore
     {
         ct.ThrowIfCancellationRequested();
         return Task.FromResult(_timeProvider.GetUtcNow().ToUniversalTime());
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The in-memory store is created with the schema it expects, so it never needs a migration.</remarks>
+    public Task<StoreSchema> GetSchemaAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(new StoreSchema(SchemaVersion, SchemaVersion));
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Applies nothing: the in-memory store always has the expected schema.</remarks>
+    public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult<IReadOnlyList<SchemaMigration>>([]);
     }
 
     /// <inheritdoc/>

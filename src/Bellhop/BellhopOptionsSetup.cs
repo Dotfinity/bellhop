@@ -49,6 +49,9 @@ internal static class CodeOverConfiguration
 
 internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
 {
+    // Longer is almost always the bare-number trap ("30" is 30 days), and a timer cannot wait past about 49 days.
+    private static readonly TimeSpan MaxPollInterval = TimeSpan.FromDays(1);
+
     public ValidateOptionsResult Validate(string? name, BellhopOptions options)
     {
         if (options.PollInterval <= TimeSpan.Zero)
@@ -57,6 +60,14 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PollInterval)} is " +
                 $"{options.PollInterval.ToString("c", CultureInfo.InvariantCulture)}; it must be greater than zero. " +
                 "Set a positive duration such as 00:00:01, or remove it for the 1-second default.");
+        }
+
+        if (options.PollInterval > MaxPollInterval)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PollInterval)} is " +
+                $"{options.PollInterval.ToString("c", CultureInfo.InvariantCulture)}; it must be at most 1 day. " +
+                "A bare number is read as days: write 00:00:30 for 30 seconds.");
         }
 
         return ValidateOptionsResult.Success;

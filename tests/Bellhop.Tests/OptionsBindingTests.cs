@@ -281,6 +281,7 @@ public sealed class OptionsBindingTests
     {
         _ when type == typeof(TimeSpan) => TimeSpan.FromSeconds(random.Next(1, 3600)),
         _ when type == typeof(int?) => (int?)random.Next(1, 500),
+        _ when type == typeof(bool) => random.Chance(),
         _ when type == typeof(IReadOnlyList<string>) => Enumerable.Range(0, random.Next(1, 4)).Select(i => $"q{i}-{random.Next(1000)}").ToList(),
         _ => throw new InvalidOperationException($"No value generator for {type}; add one for the new option."),
     };
@@ -289,6 +290,7 @@ public sealed class OptionsBindingTests
     {
         TimeSpan duration => [(key, duration.ToString("c", CultureInfo.InvariantCulture))],
         int number => [(key, number.ToString(CultureInfo.InvariantCulture))],
+        bool flag => [(key, flag ? "true" : "false")],
         IReadOnlyList<string> list => list.Select((item, i) => ($"{key}:{i}", item)),
         _ => throw new InvalidOperationException($"No configuration form for {value.GetType()}."),
     };
