@@ -27,6 +27,9 @@ public enum JobState
     /// <summary>Waiting for the job or batch it continues.</summary>
     Awaiting,
 
-    /// <summary>No running worker has a handler for its name.</summary>
+    /// <summary>
+    /// It waited longer than UnroutableAfter while no live worker node had a handler for its name; it is enqueued again
+    /// once a running worker node has one.
+    /// </summary>
     Unroutable,
 }

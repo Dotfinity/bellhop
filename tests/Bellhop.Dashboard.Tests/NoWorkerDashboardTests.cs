@@ -113,6 +113,15 @@ public sealed class NoWorkerDashboardTests
 
         public Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct) => inner.GetProcessingControlsAsync(ct);
 
+        public Task<IReadOnlyList<JobId>> RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct) =>
+            inner.RecordHeartbeatAsync(heartbeat, ct);
+
+        public Task<IReadOnlyList<JobInfo>> MarkUnroutableJobsAsync(
+            TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct) =>
+            inner.MarkUnroutableJobsAsync(unroutableAfter, nodeLostAfter, maxCount, node, ct);
+
+        public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => inner.GetNodesAsync(ct);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.RemoveAsync(jobId, index, value, ct);

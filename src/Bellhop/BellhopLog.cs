@@ -70,6 +70,21 @@ internal static partial class BellhopLog
         Message = "Bellhop worker stopped.")]
     public static partial void WorkerStopped(ILogger logger);
 
+    [LoggerMessage(EventId = 1012, EventName = "NodeHeartbeatFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not record this node's heartbeat (failed in a row: {FailedPasses}); it tries again every " +
+            "{Interval}. Without a heartbeat for {NodeLostAfter}, the other nodes treat this node as lost, and its handlers " +
+            "no longer keep jobs from being marked Unroutable. This node marks no job Unroutable until a heartbeat gets " +
+            "through. While the failures last, they are logged at Debug as NodeHeartbeatStillFailing, and here again once a minute.")]
+    public static partial void NodeHeartbeatFailed(ILogger logger, int failedPasses, TimeSpan interval, TimeSpan nodeLostAfter, Exception exception);
+
+    [LoggerMessage(EventId = 1013, EventName = "NodeHeartbeatStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not record this node's heartbeat (failed in a row: {FailedPasses}); it tries again in {Interval}.")]
+    public static partial void NodeHeartbeatStillFailing(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 1014, EventName = "NodeHeartbeatRecovered", Level = LogLevel.Information,
+        Message = "Bellhop records this node's heartbeat again, after {FailedPasses} failed heartbeats in a row.")]
+    public static partial void NodeHeartbeatRecovered(ILogger logger, int failedPasses);
+
     [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
         Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +
             "The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job.")]
@@ -257,4 +272,29 @@ internal static partial class BellhopLog
         Message = "{Count} parameters stored on job {JobId} are not ones a store can keep, so the run does not see them, " +
             "and a success write that stores parameters leaves them out. Another writer stored them; Bellhop stores only valid ones.")]
     public static partial void StoredParametersInvalid(ILogger logger, JobId jobId, int count);
+
+    [LoggerMessage(EventId = 2040, EventName = "JobUnroutable", Level = LogLevel.Warning,
+        Message = "Job {JobId} (\"{JobName}\") in queue \"{Queue}\" waited longer than {UnroutableAfter} and no running worker " +
+            "node has a handler for its name, so it is now Unroutable. It is not failed, retried or deleted; it is enqueued " +
+            "again when a worker node with a handler for that name or one of its aliases runs. Check the name for a typo, " +
+            "or register the job on a worker.")]
+    public static partial void JobUnroutable(ILogger logger, JobId jobId, string jobName, string queue, TimeSpan unroutableAfter);
+
+    [LoggerMessage(EventId = 2041, EventName = "UnroutableJobsReturned", Level = LogLevel.Information,
+        Message = "Bellhop enqueued {Count} Unroutable jobs again, because this node has a handler for their names.")]
+    public static partial void UnroutableJobsReturned(ILogger logger, int count);
+
+    [LoggerMessage(EventId = 2042, EventName = "UnroutableSweepFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not look for jobs that no worker node can run (failed passes in a row: {FailedPasses}); it " +
+            "tries again in {Interval}. Until a pass succeeds, such jobs stay Enqueued. While the failures last, they are " +
+            "logged at Debug as UnroutableSweepStillFailing, and here again once a minute.")]
+    public static partial void UnroutableSweepFailed(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2043, EventName = "UnroutableSweepStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not look for jobs that no worker node can run (failed passes in a row: {FailedPasses}); it tries again in {Interval}.")]
+    public static partial void UnroutableSweepStillFailing(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2044, EventName = "UnroutableSweepRecovered", Level = LogLevel.Information,
+        Message = "Bellhop looks for jobs that no worker node can run again, after {FailedPasses} failed passes in a row.")]
+    public static partial void UnroutableSweepRecovered(ILogger logger, int failedPasses);
 }

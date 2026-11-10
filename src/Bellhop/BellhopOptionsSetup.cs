@@ -56,6 +56,10 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
     private static readonly TimeSpan MinLeaseDuration = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MaxLeaseDuration = TimeSpan.FromDays(1);
 
+    // NodeLostAfter and UnroutableAfter: shorter would outpace the heartbeats; longer has PollInterval's traps.
+    private static readonly TimeSpan MinWait = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan MaxWait = TimeSpan.FromDays(1);
+
     public ValidateOptionsResult Validate(string? name, BellhopOptions options)
     {
         if (options.PollInterval <= TimeSpan.Zero)
@@ -87,6 +91,16 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
             return ValidateOptionsResult.Fail(
                 $"{Lease} is {options.LeaseDuration.ToString("c", CultureInfo.InvariantCulture)}; it must be at most 1 day. " +
                 "A bare number is read as days: write 00:01:00 for 60 seconds.");
+        }
+
+        if (FindWaitProblem(nameof(BellhopOptions.NodeLostAfter), options.NodeLostAfter) is { } nodeLost)
+        {
+            return ValidateOptionsResult.Fail(nodeLost);
+        }
+
+        if (FindWaitProblem(nameof(BellhopOptions.UnroutableAfter), options.UnroutableAfter) is { } unroutable)
+        {
+            return ValidateOptionsResult.Fail(unroutable);
         }
 
         const string Soft = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PayloadSoftLimit)}";
@@ -125,6 +139,21 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
         }
 
         return ValidateOptionsResult.Success;
+    }
+
+    /// <summary>Why a wait whose default is 5 minutes is not valid; null when it is.</summary>
+    private static string? FindWaitProblem(string option, TimeSpan value)
+    {
+        var name = $"{BellhopOptions.SectionName}:{option}";
+        var text = value.ToString("c", CultureInfo.InvariantCulture);
+        if (value < MinWait)
+        {
+            return $"{name} is {text}; it must be at least 1 second. Set a duration such as 00:05:00, or remove it for the 5-minute default.";
+        }
+
+        return value > MaxWait
+            ? $"{name} is {text}; it must be at most 1 day. A bare number is read as days: write 00:05:00 for 5 minutes."
+            : null;
     }
 }
 

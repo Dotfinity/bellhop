@@ -44,6 +44,9 @@ internal sealed class JobNode : IAsyncDisposable
 
     public TimeSpan LeaseDuration => Host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.LeaseDuration;
 
+    /// <summary>How often the worker sends a heartbeat and runs the Unroutable sweep.</summary>
+    public TimeSpan HeartbeatInterval => HeartbeatDuty.IntervalFor(Host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value);
+
     /// <summary>The node's id, as claims and transitions record it.</summary>
     public string Id => Host.Services.GetRequiredService<NodeIdentity>().Id;
 
@@ -127,6 +130,34 @@ internal sealed class JobNode : IAsyncDisposable
             });
     }
 
+    /// <summary>
+    /// Moves each node's clock on until two more Unroutable sweeps of each have reached the store, so at least one whole
+    /// pass, its heartbeat included, began after this call did.
+    /// </summary>
+    public Task RunHeartbeatsAsync() => RunHeartbeatsAsync([this]);
+
+    public static Task RunHeartbeatsAsync(IReadOnlyList<JobNode> nodes)
+    {
+        var before = nodes.Select(n => n.Store.SweepCalls).ToList();
+        return Eventually.Async(
+            () => nodes.Select((n, i) => n.Store.SweepCalls >= before[i] + 2).All(passed => passed),
+            "every worker node ran a whole heartbeat pass",
+            () =>
+            {
+                foreach (var node in nodes)
+                {
+                    node.Clock.Advance(node.HeartbeatInterval);
+                }
+            });
+    }
+
+    /// <summary>Moves the node's clock on until two more heartbeats, failed or not, have reached the store.</summary>
+    public Task RunHeartbeatsOrFailuresAsync()
+    {
+        var before = Store.HeartbeatCalls;
+        return Eventually.Async(() => Store.HeartbeatCalls >= before + 2, "the node tried two more heartbeats", () => Clock.Advance(HeartbeatInterval));
+    }
+
     public async ValueTask DisposeAsync()
     {
         try
@@ -185,6 +216,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _claimCalls;
     private int _renewCalls;
     private int _completionCalls;
+    private int _heartbeatCalls;
+    private int _sweepCalls;
 
     public IJobStore Inner => inner;
 
@@ -197,6 +230,16 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public int RenewCalls => Volatile.Read(ref _renewCalls);
 
     public int CompletionCalls => Volatile.Read(ref _completionCalls);
+
+    public int HeartbeatCalls => Volatile.Read(ref _heartbeatCalls);
+
+    public int SweepCalls => Volatile.Read(ref _sweepCalls);
+
+    /// <summary>Thrown by RecordHeartbeatAsync instead of recording the heartbeat.</summary>
+    public Exception? HeartbeatFailure { get; set; }
+
+    /// <summary>Thrown by MarkUnroutableJobsAsync instead of marking jobs.</summary>
+    public Exception? SweepFailure { get; set; }
 
     /// <summary>Thrown by ClaimJobAsync instead of claiming.</summary>
     public Exception? ClaimFailure { get; set; }
@@ -381,6 +424,43 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         AfterControlAsync(CallAsync(() => inner.SetMaintenanceAsync(maintenanceOn, ct), null));
 
     public Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct) => AfterControlAsync(inner.GetProcessingControlsAsync(ct));
+
+    public async Task<IReadOnlyList<JobId>> RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct)
+    {
+        try
+        {
+            if (HeartbeatFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            return await inner.RecordHeartbeatAsync(heartbeat, ct);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _heartbeatCalls);
+        }
+    }
+
+    public async Task<IReadOnlyList<JobInfo>> MarkUnroutableJobsAsync(
+        TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct)
+    {
+        try
+        {
+            if (SweepFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            return await inner.MarkUnroutableJobsAsync(unroutableAfter, nodeLostAfter, maxCount, node, ct);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _sweepCalls);
+        }
+    }
+
+    public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => inner.GetNodesAsync(ct);
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

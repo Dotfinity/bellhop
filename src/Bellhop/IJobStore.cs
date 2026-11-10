@@ -258,4 +258,63 @@ public interface IJobStore : IJobIndex
     /// <returns>The controls as they are now.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Records a heartbeat of a running worker node. Reads the store's clock once. The node's record gets that time as
+    /// its latest heartbeat and the heartbeat's names, replacing what the node's earlier heartbeat recorded. In the same
+    /// atomic step, every <see cref="JobState.Unroutable"/> job whose name is one of the heartbeat's names returns to
+    /// <see cref="JobState.Enqueued"/>, recorded with reason <see cref="JobTransitionReason.HandlerRegistered"/> and the
+    /// node. Nothing else changes.
+    /// </summary>
+    /// <remarks>
+    /// Repeating a heartbeat is harmless: it moves the latest heartbeat on and finds no more jobs to return. A record is
+    /// kept after its node stops sending heartbeats; whether the node counts is decided from its latest heartbeat.
+    /// </remarks>
+    /// <param name="heartbeat">The node and the names it has handlers for.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The ids of the jobs this call returned to enqueued; empty when there were none.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="heartbeat"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobId>> RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct);
+
+    /// <summary>
+    /// Marks <see cref="JobState.Unroutable"/> the <see cref="JobState.Enqueued"/> jobs that have been enqueued for
+    /// longer than <paramref name="unroutableAfter"/> and whose name no live node's record lists. Reads the store's clock
+    /// once; changes only the state of the jobs it marks, and records each with reason
+    /// <see cref="JobTransitionReason.Unroutable"/>. Attempt, payload, retryAt and lease are left as they were.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A job has been enqueued since its latest transition to <see cref="JobState.Enqueued"/>, as its history records it,
+    /// so a job promoted or returned from <see cref="JobState.Unroutable"/> waits the whole time again. A node is live
+    /// while less than <paramref name="nodeLostAfter"/> has passed since its latest heartbeat
+    /// (<see cref="NodeRecord.IsAliveAt"/>). Both are judged by the store's clock.
+    /// </para>
+    /// <para>
+    /// The jobs enqueued longest move first. Reading the records and marking each job is one atomic step against
+    /// heartbeats, claims and other callers, so a job is never marked while a live node lists its name, and callers on
+    /// any number of nodes at once mark each job once. A call that fails or is cancelled after it started may have
+    /// marked some jobs.
+    /// </para>
+    /// </remarks>
+    /// <param name="unroutableAfter">How long a job waits unclaimed before it can be marked; positive.</param>
+    /// <param name="nodeLostAfter">How long a node may go without a heartbeat before its names no longer count; positive.</param>
+    /// <param name="maxCount">The most jobs to mark, at least 1.</param>
+    /// <param name="node">The id of the node that marks them.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The jobs this call marked, as it left them; fewer than <paramref name="maxCount"/>, possibly none, when no more qualified.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A duration is not positive, or <paramref name="maxCount"/> is less than 1.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobInfo>> MarkUnroutableJobsAsync(
+        TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct);
+
+    /// <summary>Reads every node record, live or lost, ordered by node id. Changes nothing.</summary>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The records; empty when no worker node has sent a heartbeat to this store.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct);
 }

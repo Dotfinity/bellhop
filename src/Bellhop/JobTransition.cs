@@ -54,4 +54,13 @@ public enum JobTransitionReason
 
     /// <summary>The job's handler returned without an exception.</summary>
     Succeeded,
+
+    /// <summary>
+    /// The job waited longer than UnroutableAfter and no live worker node had a handler for its name, so it was
+    /// parked; it was not failed, retried or deleted.
+    /// </summary>
+    Unroutable,
+
+    /// <summary>A running worker node has a handler for the job's name, so the job left Unroutable and was enqueued.</summary>
+    HandlerRegistered,
 }

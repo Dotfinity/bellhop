@@ -61,6 +61,10 @@ public sealed class InMemoryJobStore : IJobStore
 
     // Only the queues that are paused or limited.
     private readonly Dictionary<string, QueueSettings> _queues = new(StringComparer.Ordinal);
+
+    // Unroutable jobs, oldest first: exactly the jobs a heartbeat can return.
+    private readonly SortedSet<JobId> _unroutable = new(ByValue);
+    private readonly Dictionary<string, NodeRecord> _nodes = new(StringComparer.Ordinal);
     private long _lastId;
     private long _lastLeaseToken;
     private long _lastEnqueueOrder;
@@ -166,7 +170,7 @@ public sealed class InMemoryJobStore : IJobStore
                 var from = job.State;
                 job.State = JobState.Enqueued;
                 job.RetryAt = null;
-                Enqueue(job);
+                Enqueue(job, now);
                 job.Record(from, JobState.Enqueued, now, node, JobTransitionReason.Promoted);
                 promoted.Add(entry.Id);
             }
@@ -358,6 +362,84 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<JobId>> RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(heartbeat);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            _nodes[heartbeat.Node] = new NodeRecord { Node = heartbeat.Node, Names = heartbeat.Names, LastHeartbeatAt = now };
+
+            var returned = _unroutable.Where(id => heartbeat.Names.Contains(_jobs[id].Name)).ToList();
+            foreach (var id in returned)
+            {
+                _unroutable.Remove(id);
+                var job = _jobs[id];
+                job.State = JobState.Enqueued;
+                Enqueue(job, now);
+                job.Record(JobState.Unroutable, JobState.Enqueued, now, heartbeat.Node, JobTransitionReason.HandlerRegistered);
+            }
+
+            return Task.FromResult<IReadOnlyList<JobId>>(returned);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<JobInfo>> MarkUnroutableJobsAsync(
+        TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(unroutableAfter, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(nodeLostAfter, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            var routable = _nodes.Values
+                .Where(record => record.IsAliveAt(now, nodeLostAfter))
+                .SelectMany(record => record.Names)
+                .ToHashSet(StringComparer.Ordinal);
+
+            var marked = _enqueued.Values
+                .SelectMany(waiting => waiting)
+                .Select(entry => (Entry: entry, Job: _jobs[entry.Id]))
+                .Where(waiting => now - waiting.Job.EnqueuedAt > unroutableAfter && !routable.Contains(waiting.Job.Name))
+                .OrderBy(waiting => waiting.Job.EnqueuedAt)
+                .ThenBy(waiting => waiting.Job.Id, ByValue)
+                .Take(maxCount)
+                .ToList();
+
+            var infos = new List<JobInfo>(marked.Count);
+            foreach (var (entry, job) in marked)
+            {
+                RemoveEnqueued(job.Queue, _enqueued[job.Queue], entry);
+                job.State = JobState.Unroutable;
+                _unroutable.Add(job.Id);
+                job.Record(JobState.Enqueued, JobState.Unroutable, now, node, JobTransitionReason.Unroutable);
+                infos.Add(job.ToInfo());
+            }
+
+            return Task.FromResult<IReadOnlyList<JobInfo>>(infos);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<NodeRecord>>(
+                _nodes.Values.OrderBy(record => record.Node, StringComparer.Ordinal).ToList());
+        }
+    }
+
     /// <summary>
     /// Writes a job in any state directly, for tests that need a state no operation produces yet, such as a failed job
     /// waiting for its retry, or a job left with the attempt and lease token of an earlier run. Scheduled and failed
@@ -500,15 +582,20 @@ public sealed class InMemoryJobStore : IJobStore
         }
         else if (state == JobState.Enqueued)
         {
-            Enqueue(stored);
+            Enqueue(stored, now);
+        }
+        else if (state == JobState.Unroutable)
+        {
+            _unroutable.Add(id);
         }
 
         return stored;
     }
 
     /// <summary>Puts the job last among the waiting jobs of its priority: each entry to Enqueued takes a new place.</summary>
-    private void Enqueue(StoredJob job)
+    private void Enqueue(StoredJob job, DateTimeOffset now)
     {
+        job.EnqueuedAt = now;
         if (!_enqueued.TryGetValue(job.Queue, out var waiting))
         {
             waiting = new SortedSet<WaitingJob>(ByClaimOrder);
@@ -607,6 +694,9 @@ public sealed class InMemoryJobStore : IJobStore
         public DateTimeOffset? ScheduledAt { get; init; }
 
         public DateTimeOffset? RetryAt { get; set; }
+
+        /// <summary>When the job last entered Enqueued, which is when its wait for a claim began.</summary>
+        public DateTimeOffset EnqueuedAt { get; set; }
 
         public int Attempt { get; set; }
 

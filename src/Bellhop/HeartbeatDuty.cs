@@ -1,0 +1,182 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Bellhop;
+
+/// <summary>
+/// The background duty that keeps this worker node's record in the store and marks jobs that no worker node can run
+/// as Unroutable. Only the worker runs it, so a node without AddWorker publishes no heartbeat and marks nothing.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Each pass records a heartbeat with the job names and aliases the node has handlers for, which in the same store
+/// step enqueues again the Unroutable jobs it can run. Then, and only after a heartbeat got through, it runs the
+/// sweep, so the node never marks a job it could run itself before its record is in the store. The store decides
+/// both against its own clock, in one atomic step each, so every worker node runs them with no leader.
+/// </para>
+/// <para>
+/// A pass runs at once when the worker starts and then every LeaseDuration / 3, or NodeLostAfter / 3 when that is
+/// shorter, so a node sends at least three heartbeats within NodeLostAfter. A sweep that marked a full batch runs again
+/// at once. A node that stops simply sends no more heartbeats: its record counts until NodeLostAfter has passed.
+/// </para>
+/// </remarks>
+internal sealed class HeartbeatDuty(
+    IOptions<BellhopOptions> options,
+    JobRegistry jobs,
+    NodeIdentity node,
+    TimeProvider time,
+    ILogger<HeartbeatDuty> logger) : IDisposable
+{
+    public const int BatchSize = 1000;
+
+    private CancellationTokenSource? _stopping;
+    private Task? _loop;
+
+    /// <summary>How often the node sends a heartbeat: LeaseDuration / 3, or NodeLostAfter / 3 when that is shorter.</summary>
+    public static TimeSpan IntervalFor(BellhopOptions options)
+    {
+        var leaseHeartbeat = options.LeaseDuration / 3;
+        var withinLoss = options.NodeLostAfter / 3;
+        return leaseHeartbeat < withinLoss ? leaseHeartbeat : withinLoss;
+    }
+
+    public void Start(IJobStore store)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        if (_loop is not null)
+        {
+            return;
+        }
+
+        var heartbeat = new NodeHeartbeat(node.Id, jobs.HandledNames());
+        _stopping = new CancellationTokenSource();
+        var stopping = _stopping.Token;
+        _loop = Task.Run(() => RunAsync(store, heartbeat, stopping), CancellationToken.None);
+    }
+
+    /// <summary>Stops the duty and waits for the pass in progress, if any, to end.</summary>
+    public async Task StopAsync(CancellationToken ct)
+    {
+        if (_loop is null || _stopping is null)
+        {
+            return;
+        }
+
+        await _stopping.CancelAsync().ConfigureAwait(false);
+        await _loop.WaitAsync(ct).ConfigureAwait(false);
+        _stopping.Dispose();
+        _loop = null;
+        _stopping = null;
+    }
+
+    /// <summary>Ends a duty the host disposes without stopping it first.</summary>
+    public void Dispose()
+    {
+        _stopping?.Cancel();
+        _stopping?.Dispose();
+    }
+
+    private async Task RunAsync(IJobStore store, NodeHeartbeat heartbeat, CancellationToken stopping)
+    {
+        var settings = options.Value;
+        var interval = IntervalFor(settings);
+        var heartbeatFailures = new FailureStreak(time);
+        var sweepFailures = new FailureStreak(time);
+        while (!stopping.IsCancellationRequested)
+        {
+            var recorded = false;
+            try
+            {
+                await RecordHeartbeatAsync(store, heartbeat, stopping).ConfigureAwait(false);
+                recorded = true;
+                if (heartbeatFailures.Succeeded() is > 0 and var failedHeartbeats)
+                {
+                    BellhopLog.NodeHeartbeatRecovered(logger, failedHeartbeats);
+                }
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception)
+            {
+                if (heartbeatFailures.Failed())
+                {
+                    BellhopLog.NodeHeartbeatFailed(logger, heartbeatFailures.Count, interval, settings.NodeLostAfter, exception);
+                }
+                else
+                {
+                    BellhopLog.NodeHeartbeatStillFailing(logger, heartbeatFailures.Count, interval, exception);
+                }
+            }
+
+            var fullBatch = false;
+            if (recorded)
+            {
+                try
+                {
+                    fullBatch = await SweepAsync(store, settings, stopping).ConfigureAwait(false);
+                    if (sweepFailures.Succeeded() is > 0 and var failedSweeps)
+                    {
+                        BellhopLog.UnroutableSweepRecovered(logger, failedSweeps);
+                    }
+                }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception exception)
+                {
+                    if (sweepFailures.Failed())
+                    {
+                        BellhopLog.UnroutableSweepFailed(logger, sweepFailures.Count, interval, exception);
+                    }
+                    else
+                    {
+                        BellhopLog.UnroutableSweepStillFailing(logger, sweepFailures.Count, interval, exception);
+                    }
+                }
+            }
+
+            if (fullBatch)
+            {
+                continue;
+            }
+
+            try
+            {
+                await Task.Delay(interval, time, stopping).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task RecordHeartbeatAsync(IJobStore store, NodeHeartbeat heartbeat, CancellationToken stopping)
+    {
+        var returned = await store.RecordHeartbeatAsync(heartbeat, stopping).ConfigureAwait(false)
+            ?? throw new InvalidOperationException(
+                $"The store {store.GetType().FullName} returned no list from RecordHeartbeatAsync; it must return the jobs it enqueued again.");
+        if (returned.Count > 0)
+        {
+            BellhopLog.UnroutableJobsReturned(logger, returned.Count);
+        }
+    }
+
+    /// <returns>Whether a full batch was marked, so more jobs may qualify now.</returns>
+    private async Task<bool> SweepAsync(IJobStore store, BellhopOptions settings, CancellationToken stopping)
+    {
+        var marked = await store.MarkUnroutableJobsAsync(settings.UnroutableAfter, settings.NodeLostAfter, BatchSize, node.Id, stopping)
+            .ConfigureAwait(false)
+            ?? throw new InvalidOperationException(
+                $"The store {store.GetType().FullName} returned no list from MarkUnroutableJobsAsync; it must return the jobs it marked.");
+        foreach (var job in marked)
+        {
+            BellhopLog.JobUnroutable(logger, job.Id, job.Name, job.Queue, settings.UnroutableAfter);
+        }
+
+        return marked.Count >= BatchSize;
+    }
+}

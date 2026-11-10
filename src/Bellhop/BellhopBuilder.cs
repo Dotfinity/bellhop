@@ -118,6 +118,7 @@ public sealed class BellhopBuilder
             Services.TryAddEnumerable(
                 ServiceDescriptor.Singleton<IValidateOptions<BellhopWorkerOptions>, BellhopWorkerOptionsValidator>());
             Services.TryAddSingleton<PromotionDuty>();
+            Services.TryAddSingleton<HeartbeatDuty>();
             Services.TryAddSingleton<JobExecutor>();
             Services.TryAddSingleton<ClaimLoop>();
             Services.TryAddSingleton<BellhopWorker>();

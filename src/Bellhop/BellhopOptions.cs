@@ -27,6 +27,23 @@ public sealed class BellhopOptions
     public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromSeconds(60);
 
     /// <summary>
+    /// How long a worker node may go without a heartbeat, by the store's clock, before it is treated as lost; 5 minutes
+    /// by default, at least 1 second and at most 1 day. A lost node's handlers no longer keep jobs from being marked
+    /// Unroutable. A worker node sends a heartbeat every LeaseDuration / 3, or every NodeLostAfter / 3 when that is
+    /// shorter. A node that stops counts until this has passed since its last heartbeat, so a rolling deploy does not
+    /// look like a cluster without the node's handlers.
+    /// </summary>
+    public TimeSpan NodeLostAfter { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// How long an enqueued job waits, by the store's clock, before it is marked Unroutable when no live worker node has
+    /// a handler for its name; 5 minutes by default, at least 1 second and at most 1 day. The wait starts when the job
+    /// last entered Enqueued. An Unroutable job is not failed, retried or deleted, and is enqueued again once a running
+    /// worker node has a handler for its name.
+    /// </summary>
+    public TimeSpan UnroutableAfter { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
     /// Whether the node applies the store's embedded schema migrations when it starts; true by default, in every
     /// environment. When false, a node runs on the expected schema or the one before it and fails to start on an
     /// older one, whose message says where the store's migration script is.
