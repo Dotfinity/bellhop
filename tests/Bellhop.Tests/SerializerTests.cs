@@ -122,10 +122,12 @@ public sealed class SerializerTests
 
         var act = () => payloads.Write(registration, new PlainJob("x", 1));
 
-        act.Should().Throw<JobPayloadException>()
+        var failure = act.Should().Throw<JobPayloadException>()
             .Where(e => e.JobName == "PlainJob")
-            .WithMessage("*job \"PlainJob\"*could not be written by*RecordingSerializer*")
-            .WithInnerException<FormatException>();
+            .WithMessage("*job \"PlainJob\"*could not be written by*RecordingSerializer: System.FormatException.")
+            .Which;
+        failure.InnerException.Should().BeNull("the serializer's message can quote payload content");
+        failure.ToString().Should().NotContain("secret-value");
     }
 
     [Theory]
@@ -186,7 +188,7 @@ public sealed class SerializerTests
             Calls.Add($"Serialize {jobType.Name}");
             if (Throw)
             {
-                throw new FormatException("boom");
+                throw new FormatException("boom at secret-value");
             }
 
             if (Produce is not null)

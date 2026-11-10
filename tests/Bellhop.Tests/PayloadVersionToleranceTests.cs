@@ -124,17 +124,18 @@ public sealed class PayloadVersionToleranceTests
     [InlineData("""{"To":"secret-value","Count":""", "malformed JSON")]
     [InlineData("""["secret-value"]""", "an array")]
     [InlineData("", "an empty payload")]
+    [InlineData("""{"Channel":{"$type":"secret-value\nFAKE LOG LINE","Number":"1"}}""", "an undeclared discriminator")]
+    [InlineData("""{"Limits":{"secret-value":"not a number"}}""", "a dictionary key in the path")]
     public void UnreadablePayload_FailsWithTheJobNamedAndNoPayloadContent(string payload, string because)
     {
-        var (registration, payloads) = Setup<PlainJob>(new SystemTextJsonJobSerializer());
+        var (registration, payloads) = Setup<SecretJob>(new SystemTextJsonJobSerializer());
 
         var act = () => payloads.Read(registration, payload);
 
         var failure = act.Should().Throw<JobPayloadException>(because).Which;
-        failure.JobName.Should().Be("PlainJob");
-        failure.Message.Should().Be("The stored payload of job \"PlainJob\" could not be read as Bellhop.Tests.PlainJob.");
-        failure.InnerException.Should().BeOfType<JsonException>();
-        failure.ToString().Should().NotContain("secret-value");
+        failure.JobName.Should().Be("SecretJob");
+        failure.ToString().Should().NotContain("secret-value").And.NotContain("FAKE LOG LINE");
+        failure.Message.Should().StartWith($"The stored payload of job \"SecretJob\" could not be read as {typeof(SecretJob).FullName}: System.Text.Json.JsonException");
     }
 
     [Fact]
@@ -272,6 +273,8 @@ public sealed class PayloadVersionToleranceTests
     {
         public int Count { get; set; }
     }
+
+    public sealed record SecretJob(string? To, int Count, Channel? Channel, Dictionary<string, int>? Limits) : IJob;
 
     public sealed class InitializedReader : IJob
     {
