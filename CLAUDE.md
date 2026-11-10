@@ -85,6 +85,11 @@ The next person to touch this — a developer, a reviewer, an AI agent — has
 none of your context. What you don't write down is lost.
 - Comments explain *why*, only where the why isn't obvious: workarounds,
   business rules, traps. Never restate what the code does.
+- Keep comments short. Write one only for what a reader wouldn't see from
+  the code, or for a gotcha; no narrating, no essays.
+- Never put ticket, story or spec ids (ST-001, TECH-8, NFR-44, REQ-12…) in
+  code comments, doc comments or config comments. Those ids belong in test
+  traits, commit messages and story notes.
 - Commit messages explain the why; one logical change per commit.
 - Stories record the decisions and trade-offs made during implementation,
   not just the requirement.
