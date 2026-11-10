@@ -114,7 +114,7 @@ public sealed class ClaimOrderTests
         (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(d2, "critical has its limit of 1 processing");
         (await store.ClaimJobAsync(claim, Ct)).Should().BeNull("critical is still at its limit and default is empty");
 
-        (await store.MarkJobSucceededAsync(critical[0], first.LeaseToken, "node", Ct)).Should().BeTrue();
+        (await store.MarkJobSucceededAsync(critical[0], first.LeaseToken, "node", null, Ct)).Should().BeTrue();
         (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(critical[1], "one of critical's jobs ended");
         store.Job(critical[2]).State.Should().Be(JobState.Enqueued);
     }
@@ -209,7 +209,7 @@ public sealed class ClaimOrderTests
                     {
                         var ended = random.Pick(processing);
                         processing.Remove(ended);
-                        Sync(store.MarkJobSucceededAsync(ended.Id, ended.Token, "node", Ct)).Should().BeTrue();
+                        Sync(store.MarkJobSucceededAsync(ended.Id, ended.Token, "node", null, Ct)).Should().BeTrue();
                         break;
                     }
 
