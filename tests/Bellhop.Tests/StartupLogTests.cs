@@ -248,7 +248,27 @@ public sealed class StartupLogTests
         await node.StartFailsAsync();
 
         node.Logged("NodeRunning").Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-16")]
+    [Trait("Req", "REQ-53")]
+    [Trait("Req", "REQ-54")]
+    public async Task FailedStart_LogsNoneOfTheWarnings_EvenWhenAllThreeApply()
+    {
+        // The in-memory default in Production, a recurring job and neither the client nor the worker.
+        using var node = TestNode.Create(
+            bellhop => bellhop.AddJob<PlainJob, PlainJobHandler>().AddRecurring<PlainJob>("digest", Cron.Daily(6)),
+            environment: "Production",
+            services: (services, events) =>
+                services.AddStep(NodeStartupStage.ReadsStoredData, events, new InvalidOperationException("check failed")));
+
+        await node.StartFailsAsync();
+
+        node.Node.Store.Should().BeOfType<InMemoryJobStore>("the node connected to the default before the check failed");
         node.Logged("InMemoryStoreInUse").Should().BeEmpty();
+        node.Logged("RecurringJobsWithoutWorker").Should().BeEmpty();
+        node.Logged("NothingRegistered").Should().BeEmpty();
     }
 
     [Fact]
