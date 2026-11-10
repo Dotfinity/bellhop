@@ -294,8 +294,8 @@ internal sealed class ClaimLoop(
     }
 
     /// <summary>
-    /// Marks the job succeeded. A write that fails is tried again every PollInterval while the lease lasts by the
-    /// node's reckoning and the worker is not stopping; after that the job is left to its lease.
+    /// Marks the job succeeded. A write that fails is tried again every PollInterval, and once more when the lease ends
+    /// by the node's reckoning, unless the worker is stopping; after that the job is left to its lease.
     /// </summary>
     private async Task CompleteAsync(IJobStore store, ClaimedJob claimed, LeaseReckoning lease, CancellationToken stopping)
     {
@@ -319,7 +319,8 @@ internal sealed class ClaimLoop(
             }
             catch (Exception exception)
             {
-                if (stopping.IsCancellationRequested || lease.Remaining <= interval)
+                // Giving up any earlier would give the slot back while the store still shows this node's lease.
+                if (stopping.IsCancellationRequested || lease.Remaining <= TimeSpan.Zero)
                 {
                     BellhopLog.JobCompletionAbandoned(logger, job.Id, job.Name, attempts, exception);
                     return;
@@ -335,9 +336,12 @@ internal sealed class ClaimLoop(
                 }
             }
 
+            // A PollInterval longer than what is left of the lease still leaves a last try when the lease ends.
+            var remaining = lease.Remaining;
+            var wait = remaining < interval ? remaining : interval;
             try
             {
-                await Task.Delay(interval, time, stopping).ConfigureAwait(false);
+                await Task.Delay(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, time, stopping).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {

@@ -439,39 +439,69 @@ public sealed class ClaimAndRunTests
         node.Logged("JobCompletionAbandoned").Should().BeEmpty();
     }
 
-    [Fact]
+    [Theory]
     [Trait("Req", "REQ-127")]
     [Trait("Req", "INV-106")]
-    public async Task SuccessWriteThatKeepsFailing_IsGivenUpWhenTheLeaseRunsOut_AndOnlyThenIsTheSlotFree()
+    [InlineData(null, null)]
+    [InlineData("00:01:30", null)]
+    [InlineData(null, "00:00:01")]
+    public async Task SuccessWriteThatKeepsFailing_IsGivenUpWhenTheLeaseRunsOut_AndOnlyThenIsTheSlotFree(string? pollInterval, string? leaseDuration)
     {
         var gate = new WaitGate();
-        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)))
+        var storeClock = new FollowingClock();
+        var store = new ObservedStore(new InMemoryJobStore(storeClock)) { CompletionFailure = new IOException("connection reset") };
+        var configuration = new Dictionary<string, string?>();
+        if (pollInterval is not null)
         {
-            CompletionFailure = new IOException("connection reset"),
-        };
-        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Concurrency = 1));
-        try
-        {
-            var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct);
-            await node.RunUntilAsync(() => store.CompletionCalls >= 1, "the handler returned");
-            var returnedAt = node.Clock.GetUtcNow();
-            var next = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
-
-            await node.RunUntilAsync(() => node.Logged("JobCompletionAbandoned").Count == 1, "the node gave up");
-            store.CompletionFailure = null;
-            await node.RunUntilAsync(() => gate.Running == 1, "the next job was claimed");
-
-            var abandoned = node.Logged("JobCompletionAbandoned").Single();
-            (abandoned.EventId.Id, abandoned.Level).Should().Be((2033, LogLevel.Error));
-            abandoned.Message.Should().Contain(id.Value);
-            (node.Clock.GetUtcNow() - returnedAt).Should().BeGreaterThanOrEqualTo(DefaultLease - TimeSpan.FromSeconds(2));
-            store.Job(id).State.Should().Be(JobState.Processing, "the job is left to its lease");
-            store.CompletionCalls.Should().BeGreaterThan(30, "the write was tried every PollInterval while the lease lasted");
-            store.Job(next).State.Should().Be(JobState.Processing);
+            configuration["Bellhop:PollInterval"] = pollInterval;
         }
-        finally
+
+        if (leaseDuration is not null)
         {
-            gate.ReleaseAll();
+            configuration["Bellhop:LeaseDuration"] = leaseDuration;
+        }
+
+        var node = JobNode.Create(store, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Concurrency = 1), configuration: configuration);
+        storeClock.Source = node.Clock;
+        var nodeId = node.Id;
+        var ids = new ConcurrentQueue<JobId>();
+        var unexpiredAtClaims = new ConcurrentQueue<int>();
+        store.OnClaim = claimed =>
+        {
+            if (claimed is not null)
+            {
+                unexpiredAtClaims.Enqueue(store.Inner.UnexpiredClaimsHeldBy(nodeId, ids, storeClock.GetUtcNow()));
+            }
+        };
+        await using (node)
+        {
+            await node.Host.StartAsync(Ct);
+            try
+            {
+                var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct);
+                ids.Enqueue(id);
+                var next = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
+                ids.Enqueue(next);
+
+                await node.RunUntilAsync(() => gate.Running == 1, "the next job was claimed", TimeSpan.FromSeconds(1));
+
+                var abandoned = node.Logged("JobCompletionAbandoned").Should().ContainSingle().Subject;
+                (abandoned.EventId.Id, abandoned.Level).Should().Be((2033, LogLevel.Error));
+                abandoned.Message.Should().Contain(id.Value);
+                unexpiredAtClaims.Should().OnlyContain(held => held <= 1, "the slot comes back only once the store's lease on the abandoned job has ended");
+                store.Job(id).State.Should().Be(JobState.Processing, "the job is left to its lease");
+                store.CompletionCalls.Should().BeGreaterThan(1, "the write is tried again, at the latest when the lease ends");
+                if (pollInterval is null && leaseDuration is null)
+                {
+                    store.CompletionCalls.Should().BeGreaterThan(30, "the write was tried every PollInterval while the lease lasted");
+                }
+
+                store.Job(next).State.Should().Be(JobState.Processing);
+            }
+            finally
+            {
+                gate.ReleaseAll();
+            }
         }
     }
 

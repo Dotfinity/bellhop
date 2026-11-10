@@ -168,4 +168,8 @@ internal static class WorkerTesting
     /// <summary>The jobs the store shows as processing under the node's lease.</summary>
     public static int ClaimsHeldBy(this IJobStore store, string node, IEnumerable<JobId> ids) =>
         ids.Count(id => store.Job(id) is { State: JobState.Processing } job && job.LeaseOwner == node);
+
+    /// <summary>The jobs the store shows as processing under the node's lease, with that lease not yet ended at <paramref name="now"/>.</summary>
+    public static int UnexpiredClaimsHeldBy(this IJobStore store, string node, IEnumerable<JobId> ids, DateTimeOffset now) =>
+        ids.Count(id => store.Job(id) is { State: JobState.Processing, LeaseExpiresAt: { } end } job && job.LeaseOwner == node && end > now);
 }
