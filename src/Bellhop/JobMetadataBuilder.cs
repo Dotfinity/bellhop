@@ -42,6 +42,26 @@ public sealed class JobMetadataBuilder
         return this;
     }
 
+    /// <summary>
+    /// Sets the waits after failed attempts, as <see cref="RetryAttribute.DelaySeconds"/> does: the first after attempt
+    /// 1, the second after attempt 2, and the last one after every later attempt.
+    /// </summary>
+    /// <param name="delays">From 1 to 100 delays, each from zero to 30 days. The list is copied.</param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentException">The delays are empty, too many, negative or too long.</exception>
+    public JobMetadataBuilder RetryDelays(params TimeSpan[] delays)
+    {
+        ArgumentNullException.ThrowIfNull(delays);
+        var copy = RetryBackoff.Copy(delays);
+        if (RetryBackoff.FindProblem(copy) is { } problem)
+        {
+            throw new ArgumentException($"The retry delays are not valid. {problem}", nameof(delays));
+        }
+
+        Metadata = Metadata with { RetryDelays = copy };
+        return this;
+    }
+
     /// <summary>Sets how long one execution may run, as <see cref="TimeoutAttribute"/> does.</summary>
     /// <param name="timeout">The timeout, greater than zero.</param>
     /// <returns>This builder.</returns>

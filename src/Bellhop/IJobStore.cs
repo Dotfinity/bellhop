@@ -69,7 +69,8 @@ public interface IJobStore : IJobIndex
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The job keeps the request's parent id, traceparent and tracestate exactly as given, and starts with no parameters.
+    /// The job keeps the request's parent id, traceparent, tracestate, max attempts and retry delays exactly as given,
+    /// and starts with no parameters.
     /// </para>
     /// <para>
     /// Without a time or a delay the job is stored <see cref="JobState.Enqueued"/>, with no scheduledAt. With one, the
@@ -202,6 +203,56 @@ public interface IJobStore : IJobIndex
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<bool> MarkJobSucceededAsync(
         JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct);
+
+    /// <summary>
+    /// Ends the failed attempt of a <see cref="JobState.Processing"/> job held under the given lease token. With a retry
+    /// delay the job becomes <see cref="JobState.Failed"/> with retryAt at the store's time plus that delay, which
+    /// <see cref="PromoteDueJobsAsync"/> later enqueues; without one it becomes <see cref="JobState.DeadLettered"/> with
+    /// no retryAt and is never claimed again. Either way its lease ends, its attempt number stays, the run's parameters
+    /// are stored when given, and the move is recorded with the reason given and the failure. Reads the store's clock once.
+    /// </summary>
+    /// <remarks>
+    /// The failure is stored on the recorded transition, so every failed attempt of a job keeps its own exception and
+    /// node, and a later attempt never overwrites an earlier one. A call whose outcome is unknown may have marked the
+    /// job; repeating it then returns false.
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim whose attempt failed.</param>
+    /// <param name="node">The id of the node that ran the attempt.</param>
+    /// <param name="failure">The exception the attempt failed with.</param>
+    /// <param name="retryDelay">How long after the store's time the job is due again; null to dead-letter it.</param>
+    /// <param name="reason">
+    /// Why the job moved: <see cref="JobTransitionReason.Failed"/> for a retry, or the reason it was dead-lettered. Any
+    /// reason but <see cref="JobTransitionReason.Created"/>, <see cref="JobTransitionReason.Promoted"/>,
+    /// <see cref="JobTransitionReason.Claimed"/> and <see cref="JobTransitionReason.Succeeded"/>.
+    /// </param>
+    /// <param name="parameters">
+    /// The job's parameters as the run left them, which replace the stored ones in the same atomic step; null leaves the
+    /// stored ones as they are. The rules are those of <see cref="MarkJobSucceededAsync"/>.
+    /// </param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// True when the job was marked; false, with nothing changed, when it is unknown, not processing, or held under
+    /// another token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">An argument other than <paramref name="retryDelay"/> or <paramref name="parameters"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="node"/> is not a valid node id, or a parameter's key or value is not one every store can keep.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="retryDelay"/> is negative or puts retryAt past the latest representable time, or
+    /// <paramref name="reason"/> is not one that ends a failed attempt.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> MarkJobFailedAsync(
+        JobId jobId,
+        string leaseToken,
+        string node,
+        JobFailure failure,
+        TimeSpan? retryDelay,
+        JobTransitionReason reason,
+        IReadOnlyDictionary<string, string>? parameters,
+        CancellationToken ct);
 
     /// <summary>Reads a job's history: every change of its state, oldest first. Changes nothing.</summary>
     /// <param name="jobId">The job's id.</param>

@@ -7,8 +7,9 @@ namespace Bellhop;
 /// configuration; a value left null falls back to them.
 /// </summary>
 /// <remarks>
-/// This preview stores the queue and the priority. The other settings are not supported yet, and a call that sets one
-/// fails with <see cref="NotSupportedException"/> and stores nothing, rather than ignoring it.
+/// This preview stores the queue, the priority, the max attempts and the retry delays. The other settings are not
+/// supported yet, and a call that sets one fails with <see cref="NotSupportedException"/> and stores nothing, rather
+/// than ignoring it.
 /// </remarks>
 public sealed class EnqueueOptions
 {
@@ -30,8 +31,17 @@ public sealed class EnqueueOptions
     /// <summary>Gets how long one execution may run; null for the job type's timeout. Not supported yet.</summary>
     public TimeSpan? Timeout { get; init; }
 
-    /// <summary>Gets the number of attempts in total, overriding the job type's retry policy. Not supported yet.</summary>
+    /// <summary>
+    /// Gets the number of attempts in total, the first one included, at least 1; null for the job type's number, or
+    /// <see cref="BellhopOptions.MaxAttempts"/>.
+    /// </summary>
     public int? MaxAttempts { get; init; }
+
+    /// <summary>
+    /// Gets the waits after the job's failed attempts, as <see cref="BellhopOptions.RetryDelays"/> describes them; null
+    /// for the job type's delays, or the global ones. From 1 to 100 delays, each from zero to 30 days.
+    /// </summary>
+    public IReadOnlyList<TimeSpan>? RetryDelays { get; init; }
 
     /// <summary>Gets the concurrency key; null for the job type's key. Not supported yet.</summary>
     public string? ConcurrencyKey { get; init; }

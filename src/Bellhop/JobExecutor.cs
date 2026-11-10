@@ -99,12 +99,11 @@ internal sealed class JobExecutor(
 
     private JobContext CreateContext(JobInfo job, JobRegistration registration)
     {
-        var metadata = jobs.GetMetadata(registration);
         return new JobContext(
             job.Id,
             job.Name,
             job.Attempt,
-            metadata.MaxAttempts ?? JobContext.DefaultMaxAttempts,
+            job.MaxAttempts,
             job.CreatedAt,
             job.ScheduledAt,
             job.Queue,

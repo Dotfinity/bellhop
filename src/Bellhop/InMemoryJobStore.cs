@@ -276,6 +276,61 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    public Task<bool> MarkJobFailedAsync(
+        JobId jobId,
+        string leaseToken,
+        string node,
+        JobFailure failure,
+        TimeSpan? retryDelay,
+        JobTransitionReason reason,
+        IReadOnlyDictionary<string, string>? parameters,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobTransition.RequireNode(node, nameof(node));
+        ArgumentNullException.ThrowIfNull(failure);
+        if (retryDelay < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(retryDelay), retryDelay, "A retry delay must not be negative.");
+        }
+
+        if (reason is JobTransitionReason.Created or JobTransitionReason.Promoted or JobTransitionReason.Claimed or JobTransitionReason.Succeeded ||
+            !Enum.IsDefined(reason))
+        {
+            throw new ArgumentOutOfRangeException(nameof(reason), reason, "The reason is not one that ends a failed attempt.");
+        }
+
+        var stored = parameters is null ? null : CopyParameters(parameters, nameof(parameters));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (FindHeld(jobId, leaseToken) is not { } job)
+            {
+                return Task.FromResult(false);
+            }
+
+            var now = Now();
+            var retryAt = retryDelay is { } delay ? Later(now, delay, "the retry delay") : (DateTimeOffset?)null;
+            var state = retryAt is null ? JobState.DeadLettered : JobState.Failed;
+            job.State = state;
+            job.RetryAt = retryAt;
+            job.Parameters = stored ?? job.Parameters;
+            job.LeaseOwner = null;
+            job.LeaseToken = null;
+            job.LeaseExpiresAt = null;
+            if (retryAt is { } due)
+            {
+                _due.Add((due, job.Id));
+            }
+
+            job.Record(JobState.Processing, state, now, node, reason, failure);
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -566,10 +621,10 @@ public sealed class InMemoryJobStore : IJobStore
 
     private DateTimeOffset Now() => _timeProvider.GetUtcNow().ToUniversalTime();
 
-    private static DateTimeOffset Later(DateTimeOffset now, TimeSpan duration) =>
+    private static DateTimeOffset Later(DateTimeOffset now, TimeSpan duration, string what = "the lease duration") =>
         duration > DateTimeOffset.MaxValue - now
             ? throw new ArgumentOutOfRangeException(
-                nameof(duration), duration, $"The store's time {now:O} plus the lease duration is not a representable time.")
+                nameof(duration), duration, $"The store's time {now:O} plus {what} is not a representable time.")
             : now + duration;
 
     private StoredJob? FindHeld(JobId jobId, string leaseToken) =>
@@ -749,8 +804,8 @@ public sealed class InMemoryJobStore : IJobStore
 
         public List<JobTransition> History { get; } = [];
 
-        public void Record(JobState? from, JobState to, DateTimeOffset at, string node, JobTransitionReason reason) =>
-            History.Add(new JobTransition { From = from, To = to, At = at, Node = node, Reason = reason });
+        public void Record(JobState? from, JobState to, DateTimeOffset at, string node, JobTransitionReason reason, JobFailure? failure = null) =>
+            History.Add(new JobTransition { From = from, To = to, At = at, Node = node, Reason = reason, Failure = failure });
 
         public JobInfo ToInfo() => new()
         {
@@ -764,6 +819,8 @@ public sealed class InMemoryJobStore : IJobStore
             ScheduledAt = ScheduledAt,
             RetryAt = RetryAt,
             Attempt = Attempt,
+            MaxAttempts = job.MaxAttempts,
+            RetryDelays = job.RetryDelays,
             LeaseOwner = LeaseOwner,
             LeaseExpiresAt = LeaseExpiresAt,
             ParentId = job.ParentId,

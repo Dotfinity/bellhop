@@ -77,4 +77,20 @@ public sealed class BellhopOptions
     /// keep log lines yet; the option only holds the setting.
     /// </summary>
     public long CapturedLogLimit { get; set; } = 256 * 1024;
+
+    /// <summary>
+    /// How many attempts a job gets in all, the first one included, before it is dead-lettered; 5 by default, at least 1.
+    /// A job type's <see cref="RetryAttribute"/> or fluent <see cref="JobMetadataBuilder.Retry(int)"/>, and
+    /// <see cref="EnqueueOptions.MaxAttempts"/>, win over it. It is stored with each job when the job is created.
+    /// </summary>
+    public int MaxAttempts { get; set; } = RetryBackoff.DefaultMaxAttempts;
+
+    /// <summary>
+    /// The waits after a job's failed attempts: the first after attempt 1, the second after attempt 2, and the last one
+    /// after every later attempt. Null, the default, means 10 s, 1 min, 5 min and 30 min. Each wait is spread by up to a
+    /// fifth either way, so jobs that fail together come back at different times. From 1 to 100 delays, each from zero
+    /// to 30 days. A job type's delays and <see cref="EnqueueOptions.RetryDelays"/> win over these. They are stored with
+    /// each job when the job is created. Assign a new list to replace the configured one: configuration and code are not merged.
+    /// </summary>
+    public IReadOnlyList<TimeSpan>? RetryDelays { get; set; }
 }

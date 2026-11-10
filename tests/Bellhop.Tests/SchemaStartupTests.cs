@@ -388,6 +388,10 @@ public sealed class SchemaStartupTests
         public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
             Task.FromResult(false);
 
+        public Task<bool> MarkJobFailedAsync(
+            JobId jobId, string leaseToken, string node, JobFailure failure, TimeSpan? retryDelay, JobTransitionReason reason, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+            Task.FromResult(false);
+
         public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<JobTransition>?>(null);
 

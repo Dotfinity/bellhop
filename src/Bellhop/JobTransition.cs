@@ -22,6 +22,12 @@ public sealed class JobTransition
     public required JobTransitionReason Reason { get; init; }
 
     /// <summary>
+    /// Gets the exception of the failed attempt this transition ended, whose node ran that attempt; null for a transition
+    /// that ended no failed attempt.
+    /// </summary>
+    public JobFailure? Failure { get; init; }
+
+    /// <summary>
     /// Why a node id cannot be stored, or null when it can. It never quotes the value, so control characters in it
     /// cannot reach a log line or an exception message.
     /// </summary>
@@ -63,4 +69,19 @@ public enum JobTransitionReason
 
     /// <summary>A running worker node has a handler for the job's name, so the job left Unroutable and was enqueued.</summary>
     HandlerRegistered,
+
+    /// <summary>
+    /// An attempt failed: its handler or execution middleware threw, or could not be created or given the job. The job
+    /// has attempts left and the retry policy allowed another, so it waits for its retryAt.
+    /// </summary>
+    Failed,
+
+    /// <summary>An attempt failed, as for <see cref="Failed"/>, and it was the job's last, so the job was dead-lettered.</summary>
+    AttemptsExhausted,
+
+    /// <summary>An attempt failed with attempts left, and the <see cref="IRetryPolicy"/> declined another, so the job was dead-lettered.</summary>
+    RetryDeclined,
+
+    /// <summary>An attempt failed with a <see cref="PermanentJobFailureException"/>, so the job was dead-lettered without a retry.</summary>
+    PermanentFailure,
 }

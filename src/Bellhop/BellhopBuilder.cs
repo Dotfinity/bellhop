@@ -120,6 +120,8 @@ public sealed class BellhopBuilder
             Services.TryAddSingleton<PromotionDuty>();
             Services.TryAddSingleton<HeartbeatDuty>();
             Services.TryAddSingleton<JobExecutor>();
+            Services.TryAddSingleton<RetryDecider>();
+            Services.TryAddSingleton<IRetryPolicy, DefaultRetryPolicy>();
             Services.TryAddSingleton<ClaimLoop>();
             Services.TryAddSingleton<BellhopWorker>();
         }

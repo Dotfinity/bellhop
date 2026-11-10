@@ -218,6 +218,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _heartbeatCalls;
     private int _sweepCalls;
     private int _returnCalls;
+    private int _failureCalls;
 
     public IJobStore Inner => inner;
 
@@ -252,6 +253,21 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by MarkUnroutableJobsAsync after the inner store has marked the jobs, as when the answer is lost.</summary>
     public Exception? SweepAnswerLost { get; set; }
 
+    /// <summary>How many times MarkJobFailedAsync was called.</summary>
+    public int FailureCalls => Volatile.Read(ref _failureCalls);
+
+    /// <summary>Thrown by MarkJobFailedAsync instead of marking the job.</summary>
+    public Exception? FailureWriteFailure { get; set; }
+
+    /// <summary>Called with each failure write's job, delay and reason, before the inner store marks the job.</summary>
+    public Action<JobId, TimeSpan?, JobTransitionReason>? OnFailure { get; set; }
+
+    /// <summary>Called with the parameters of each failure write, before the inner store marks the job.</summary>
+    public Action<IReadOnlyDictionary<string, string>?>? OnFailureParameters { get; set; }
+
+    /// <summary>Called with each failure write's job and result, once the inner store has answered.</summary>
+    public Action<JobId, bool>? OnFailed { get; set; }
+
     /// <summary>Thrown by ClaimJobAsync instead of claiming.</summary>
     public Exception? ClaimFailure { get; set; }
 
@@ -269,6 +285,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// that reads a missing map as null.
     /// </summary>
     public Func<IReadOnlyDictionary<string, string>, IReadOnlyDictionary<string, string>?>? CorruptParameters { get; init; }
+
+    /// <summary>The retry delays claimed jobs are handed out with instead of their own, as from a store another writer corrupted.</summary>
+    public IReadOnlyList<TimeSpan>? CorruptRetryDelays { get; init; }
 
     /// <summary>Called with each claim's result, once the inner store has answered.</summary>
     public Action<ClaimedJob?>? OnClaim { get; set; }
@@ -414,6 +433,35 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
+    public async Task<bool> MarkJobFailedAsync(
+        JobId jobId,
+        string leaseToken,
+        string node,
+        JobFailure failure,
+        TimeSpan? retryDelay,
+        JobTransitionReason reason,
+        IReadOnlyDictionary<string, string>? parameters,
+        CancellationToken ct)
+    {
+        try
+        {
+            OnFailure?.Invoke(jobId, retryDelay, reason);
+            OnFailureParameters?.Invoke(parameters);
+            if (FailureWriteFailure is { } thrown)
+            {
+                throw thrown;
+            }
+
+            return await CallAsync(
+                () => inner.MarkJobFailedAsync(jobId, leaseToken, node, failure, retryDelay, reason, parameters, ct),
+                marked => OnFailed?.Invoke(jobId, marked));
+        }
+        finally
+        {
+            Interlocked.Increment(ref _failureCalls);
+        }
+    }
+
     public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) => inner.GetJobHistoryAsync(jobId, ct);
 
     /// <summary>Thrown by the calls that set and read pauses and limits, after the inner store has answered.</summary>
@@ -512,7 +560,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     private ClaimedJob? Corrupt(ClaimedJob? claimed)
     {
-        if (claimed is null || (CorruptTraceParent is null && CorruptParameters is null))
+        if (claimed is null || (CorruptTraceParent is null && CorruptParameters is null && CorruptRetryDelays is null))
         {
             return claimed;
         }
@@ -531,6 +579,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
                 ScheduledAt = job.ScheduledAt,
                 RetryAt = job.RetryAt,
                 Attempt = job.Attempt,
+                MaxAttempts = job.MaxAttempts,
+                RetryDelays = CorruptRetryDelays ?? job.RetryDelays,
                 LeaseOwner = job.LeaseOwner,
                 LeaseExpiresAt = job.LeaseExpiresAt,
                 ParentId = job.ParentId,

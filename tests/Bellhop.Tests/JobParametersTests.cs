@@ -307,16 +307,20 @@ public sealed class JobParametersTests
 
     [Fact]
     [Trait("Req", "TECH-30")]
-    public async Task ParametersSetByAFailedExecution_AreNotStored_UntilAFailureIsWritten()
+    [Trait("Req", "REQ-129")]
+    public async Task ParametersSetByAFailedExecution_AreStoredWithTheFailure_SoTheNextAttemptReadsThem()
     {
         var log = new PipelineLog();
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log));
+        var parameters = new ConcurrentQueue<IReadOnlyDictionary<string, string>?>();
+        var observed = new ObservedStore(store) { OnFailureParameters = parameters.Enqueue };
+        await using var node = await JobNode.StartAsync(observed, worker: true, configure: b => b.AddPipeJobs(log));
 
         var id = await node.Client.EnqueueAsync(new PipeJob(1, WriteKey: "handled", WriteValue: 7, Throw: true), ct: Ct);
-        await node.RunUntilAsync(() => node.Logged("JobExecutionFailed").Count == 1, "the execution failed");
+        await node.RunUntilAsync(() => store.Job(id).State == JobState.Failed, "the failure was written");
 
-        store.Job(id).Parameters.Should().BeEmpty("this version writes no failure, and parameters go with an outcome's write");
+        store.Job(id).Parameters.Should().Equal(new Dictionary<string, string> { ["handled"] = "7" });
+        parameters.Should().ContainSingle().Which.Should().ContainKey("handled");
     }
 
     [Fact]

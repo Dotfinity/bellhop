@@ -67,8 +67,9 @@ internal sealed class JobClient(
                 nameof(options));
         }
 
-        var store = node.Get();
         var limits = bellhopOptions.Value;
+        var (maxAttempts, retryDelays) = ResolveRetries(options, metadata, limits);
+        var store = node.Get();
         string payload;
         try
         {
@@ -93,7 +94,17 @@ internal sealed class JobClient(
         }
 
         var request = new NewJob(
-            registration.Name, payload, queue, options?.Priority ?? metadata.Priority ?? 0, at, delay, parent?.JobId, traceParent, traceState);
+            registration.Name,
+            payload,
+            queue,
+            options?.Priority ?? metadata.Priority ?? 0,
+            at,
+            delay,
+            parent?.JobId,
+            traceParent,
+            traceState,
+            maxAttempts,
+            retryDelays);
         var id = await CallStoreAsync(
             async () => await store.CreateJobAsync(request, identity.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no id from CreateJobAsync; it must return the new job's id."),
@@ -196,6 +207,30 @@ internal sealed class JobClient(
             $"{nameof(EnqueueOptions.Transaction)} unset.");
     }
 
+    /// <summary>Per enqueue, then the job type's, then the global settings; the job is stored with what wins.</summary>
+    private static (int MaxAttempts, IReadOnlyList<TimeSpan> RetryDelays) ResolveRetries(
+        EnqueueOptions? options, JobMetadata metadata, BellhopOptions global)
+    {
+        if (options?.MaxAttempts is < 1)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                options.MaxAttempts,
+                $"{nameof(EnqueueOptions)}.{nameof(EnqueueOptions.MaxAttempts)} is {options.MaxAttempts}, so nothing was stored; it must be at least 1.");
+        }
+
+        if (options?.RetryDelays is { } given && RetryBackoff.FindProblem(given) is { } problem)
+        {
+            throw new ArgumentException(
+                $"{nameof(EnqueueOptions)}.{nameof(EnqueueOptions.RetryDelays)} is not valid, so nothing was stored. {problem}",
+                nameof(options));
+        }
+
+        return (
+            options?.MaxAttempts ?? metadata.MaxAttempts ?? global.MaxAttempts,
+            options?.RetryDelays ?? metadata.RetryDelays ?? global.RetryDelays ?? RetryBackoff.DefaultDelays);
+    }
+
     private static void RejectUnsupported(EnqueueOptions? enqueue)
     {
         if (enqueue is null)
@@ -222,11 +257,6 @@ internal sealed class JobClient(
         if (enqueue.Timeout is not null)
         {
             unsupported.Add(nameof(EnqueueOptions.Timeout));
-        }
-
-        if (enqueue.MaxAttempts is not null)
-        {
-            unsupported.Add(nameof(EnqueueOptions.MaxAttempts));
         }
 
         if (enqueue.ConcurrencyKey is not null)

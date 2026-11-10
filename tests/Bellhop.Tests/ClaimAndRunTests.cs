@@ -169,8 +169,9 @@ public sealed class ClaimAndRunTests
 
     [Fact]
     [Trait("Req", "REQ-127")]
+    [Trait("Req", "REQ-129")]
     [Trait("Req", "INV-106")]
-    public async Task HandlerThatThrows_IsNotMarkedSucceeded_IsLogged_AndKeepsItsSlotUntilItsLeaseHasRunOut()
+    public async Task HandlerThatThrows_IsNotMarkedSucceeded_IsLogged_IsMarkedFailed_AndGivesItsSlotBackAtOnce()
     {
         var gate = new WaitGate();
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
@@ -178,21 +179,21 @@ public sealed class ClaimAndRunTests
         try
         {
             var failing = await node.Client.EnqueueAsync(new FailingJob(), ct: Ct);
-            await node.RunUntilAsync(() => node.Logged("JobExecutionFailed").Count == 1, "the failure was logged");
+            await node.RunUntilAsync(() => store.Job(failing).State == JobState.Failed, "the failure was written");
             var failedAt = node.Clock.GetUtcNow();
             var next = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
 
             var entry = node.Logged("JobExecutionFailed").Single();
-            (entry.EventId.Id, entry.Level).Should().Be((2022, LogLevel.Error));
-            entry.Message.Should().Contain(failing.Value).And.Contain("attempt 1");
+            (entry.EventId.Id, entry.Level).Should().Be((2022, LogLevel.Warning));
+            entry.Message.Should().Contain(failing.Value).And.Contain("attempt 1 of 5");
             entry.Exception.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Be("the failing job fails");
             var job = store.Job(failing);
-            (job.State, job.LeaseOwner).Should().Be((JobState.Processing, node.Id), "a failed run leaves the job processing until retries exist");
+            (job.LeaseOwner, job.LeaseExpiresAt).Should().Be(((string?)null, (DateTimeOffset?)null));
             store.History(failing).Select(t => t.To).Should().NotContain(JobState.Succeeded);
 
             await node.RunUntilAsync(() => gate.Running == 1, "the next job was claimed");
-            (node.Clock.GetUtcNow() - failedAt).Should().BeGreaterThanOrEqualTo(
-                DefaultLease - TimeSpan.FromSeconds(1), "the slot is held while the failed job's lease may still be live");
+            (node.Clock.GetUtcNow() - failedAt).Should().BeLessThan(
+                DefaultLease / 2, "the slot comes back once the store no longer shows the job processing under this node");
             store.Job(next).State.Should().Be(JobState.Processing);
         }
         finally
@@ -210,7 +211,8 @@ public sealed class ClaimAndRunTests
     {
         var gate = new WaitGate();
         var storeClock = new FollowingClock();
-        var store = new ObservedStore(new InMemoryJobStore(storeClock));
+        // Its failure cannot be written either, so only the lease reckoning gives its slot back.
+        var store = new ObservedStore(new InMemoryJobStore(storeClock)) { FailureWriteFailure = new IOException("the store is down") };
         var node = JobNode.Create(store, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Concurrency = 1));
         storeClock.Source = node.Clock;
         var nodeId = node.Id;

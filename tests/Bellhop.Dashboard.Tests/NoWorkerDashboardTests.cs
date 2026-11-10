@@ -102,6 +102,10 @@ public sealed class NoWorkerDashboardTests
         public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
             inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct);
 
+        public Task<bool> MarkJobFailedAsync(
+            JobId jobId, string leaseToken, string node, JobFailure failure, TimeSpan? retryDelay, JobTransitionReason reason, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+            inner.MarkJobFailedAsync(jobId, leaseToken, node, failure, retryDelay, reason, parameters, ct);
+
         public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) => inner.GetJobHistoryAsync(jobId, ct);
 
         public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct) => inner.SetQueuePausedAsync(queue, paused, ct);

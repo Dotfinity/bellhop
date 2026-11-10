@@ -19,6 +19,12 @@ public sealed class NewJob
     /// <summary>The longest tracestate, in characters, that W3C Trace Context allows and every store must keep.</summary>
     public const int MaxTraceStateLength = TraceContextText.MaxTraceStateLength;
 
+    /// <summary>The most retry delays a job holds, which every store must keep.</summary>
+    public const int MaxRetryDelayCount = RetryBackoff.MaxDelayCount;
+
+    /// <summary>The longest retry delay: 30 days, as long as dead letters are kept by default.</summary>
+    public static readonly TimeSpan MaxRetryDelay = RetryBackoff.MaxDelay;
+
     /// <summary>Creates the request.</summary>
     /// <param name="name">The job's stable name.</param>
     /// <param name="payload">The serialized job, a JSON document.</param>
@@ -31,14 +37,21 @@ public sealed class NewJob
     /// <param name="traceState">
     /// The W3C Trace Context <c>tracestate</c> that goes with <paramref name="traceParent"/>, or null for none.
     /// </param>
+    /// <param name="maxAttempts">How many attempts it gets in all, at least 1; 5 when not given.</param>
+    /// <param name="retryDelays">
+    /// The waits after its failed attempts, the last one repeating (see <see cref="RetryDelays"/>); null for 10 s, 1 min,
+    /// 5 min and 30 min. The list is copied.
+    /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="name"/>, <paramref name="payload"/> or <paramref name="queue"/> is null.</exception>
     /// <exception cref="ArgumentException">
     /// The name or queue is blank, padded, longer than <see cref="MaxNameLength"/> or <see cref="MaxQueueLength"/>, or
     /// holds a control character or an unpaired surrogate; the payload is empty; both <paramref name="scheduledAt"/>
     /// and <paramref name="delay"/> are given; <paramref name="traceParent"/> is not a W3C traceparent; or
     /// <paramref name="traceState"/> is given without it, is longer than <see cref="MaxTraceStateLength"/> or holds a
-    /// character outside printable ASCII.
+    /// character outside printable ASCII; or <paramref name="retryDelays"/> is empty, has more than
+    /// <see cref="MaxRetryDelayCount"/> delays, or one that is negative or longer than <see cref="MaxRetryDelay"/>.
     /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxAttempts"/> is less than 1.</exception>
     public NewJob(
         string name,
         string payload,
@@ -48,7 +61,9 @@ public sealed class NewJob
         TimeSpan? delay = null,
         JobId? parentId = null,
         string? traceParent = null,
-        string? traceState = null)
+        string? traceState = null,
+        int maxAttempts = RetryBackoff.DefaultMaxAttempts,
+        IReadOnlyList<TimeSpan>? retryDelays = null)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(payload);
@@ -62,6 +77,12 @@ public sealed class NewJob
         }
 
         RequireTraceContext(traceParent, traceState);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
+        var delays = retryDelays is null ? RetryBackoff.DefaultDelays : RetryBackoff.Copy(retryDelays);
+        if (RetryBackoff.FindProblem(delays) is { } delayProblem)
+        {
+            throw new ArgumentException($"The retry delays are not valid. {delayProblem}", nameof(retryDelays));
+        }
 
         Name = name;
         Payload = payload;
@@ -72,6 +93,8 @@ public sealed class NewJob
         ParentId = parentId;
         TraceParent = traceParent;
         TraceState = traceState;
+        MaxAttempts = maxAttempts;
+        RetryDelays = delays;
     }
 
     /// <summary>Gets the job's stable name.</summary>
@@ -100,6 +123,15 @@ public sealed class NewJob
 
     /// <summary>Gets the W3C Trace Context <c>tracestate</c> that goes with <see cref="TraceParent"/>; null when there is none.</summary>
     public string? TraceState { get; }
+
+    /// <summary>Gets how many attempts the job gets in all.</summary>
+    public int MaxAttempts { get; }
+
+    /// <summary>
+    /// Gets the waits after the job's failed attempts: the first after attempt 1, the second after attempt 2, and the
+    /// last one after every later attempt. Each wait is spread by up to a fifth either way when it is used.
+    /// </summary>
+    public IReadOnlyList<TimeSpan> RetryDelays { get; }
 
     /// <summary>
     /// Why a name or queue cannot be stored, or null when it can. It never quotes the value, so control characters in

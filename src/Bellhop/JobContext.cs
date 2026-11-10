@@ -12,8 +12,8 @@ namespace Bellhop;
 /// <remarks>Build one for a handler's unit test with <see cref="CreateForTest"/>.</remarks>
 public sealed class JobContext
 {
-    /// <summary>The max attempts of a job whose type sets none.</summary>
-    internal const int DefaultMaxAttempts = 5;
+    /// <summary>The max attempts of a job when nothing sets them.</summary>
+    internal const int DefaultMaxAttempts = RetryBackoff.DefaultMaxAttempts;
 
     internal static readonly IReadOnlyDictionary<string, string> EmptyTags = ReadOnlyDictionary<string, string>.Empty;
 

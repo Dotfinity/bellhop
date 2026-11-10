@@ -125,11 +125,11 @@ internal static partial class BellhopLog
         Message = "Job {JobId} (\"{JobName}\") succeeded at attempt {Attempt}.")]
     public static partial void JobSucceeded(ILogger logger, JobId jobId, string jobName, int attempt);
 
-    [LoggerMessage(EventId = 2022, EventName = "JobExecutionFailed", Level = LogLevel.Error,
-        Message = "Job {JobId} (\"{JobName}\") failed at attempt {Attempt}: its handler or execution middleware threw, or could " +
-            "not be created or given the job. It was not marked succeeded. This preview does not retry failed jobs yet: the job stays processing " +
-            "and its lease is no longer renewed.")]
-    public static partial void JobExecutionFailed(ILogger logger, JobId jobId, string jobName, int attempt, Exception exception);
+    [LoggerMessage(EventId = 2022, EventName = "JobExecutionFailed", Level = LogLevel.Warning,
+        Message = "Job {JobId} (\"{JobName}\") failed at attempt {Attempt} of {MaxAttempts}: its handler or execution " +
+            "middleware threw, or could not be created or given the job. The job is retried or dead-lettered; the next " +
+            "entry for it says which.")]
+    public static partial void JobExecutionFailed(ILogger logger, JobId jobId, string jobName, int attempt, int maxAttempts, Exception exception);
 
     [LoggerMessage(EventId = 2023, EventName = "ClaimFailed", Level = LogLevel.Warning,
         Message = "Bellhop could not claim jobs (failed claims in a row: {FailedPasses}); it tries again every {Interval}. " +
@@ -169,25 +169,25 @@ internal static partial class BellhopLog
     public static partial void LeaseRenewalRecovered(ILogger logger, JobId jobId, DateTimeOffset leaseExpiresAt);
 
     [LoggerMessage(EventId = 2031, EventName = "JobCompletionFailed", Level = LogLevel.Warning,
-        Message = "The handler of job {JobId} (\"{JobName}\") returned, but Bellhop could not mark the job succeeded. It " +
+        Message = "The attempt of job {JobId} (\"{JobName}\") ended, but Bellhop could not mark the job {Outcome}. It " +
             "tries again every {Interval} while the job's lease lasts; further failures are logged at Debug as " +
             "JobCompletionStillFailing.")]
-    public static partial void JobCompletionFailed(ILogger logger, JobId jobId, string jobName, TimeSpan interval, Exception exception);
+    public static partial void JobCompletionFailed(ILogger logger, JobId jobId, string jobName, string outcome, TimeSpan interval, Exception exception);
 
     [LoggerMessage(EventId = 2032, EventName = "JobCompletionStillFailing", Level = LogLevel.Debug,
-        Message = "Bellhop still could not mark job {JobId} succeeded (tries so far: {Attempts}).")]
-    public static partial void JobCompletionStillFailing(ILogger logger, JobId jobId, int attempts, Exception exception);
+        Message = "Bellhop still could not mark job {JobId} {Outcome} (tries so far: {Attempts}).")]
+    public static partial void JobCompletionStillFailing(ILogger logger, JobId jobId, string outcome, int attempts, Exception exception);
 
     [LoggerMessage(EventId = 2033, EventName = "JobCompletionAbandoned", Level = LogLevel.Error,
-        Message = "Bellhop gave up marking job {JobId} (\"{JobName}\") succeeded after {Attempts} tries, because its lease " +
+        Message = "Bellhop gave up marking job {JobId} (\"{JobName}\") {Outcome} after {Attempts} tries, because its lease " +
             "has run out or the worker is stopping. The job stays processing in the store, and may run again once its " +
             "lease is recovered.")]
-    public static partial void JobCompletionAbandoned(ILogger logger, JobId jobId, string jobName, int attempts, Exception exception);
+    public static partial void JobCompletionAbandoned(ILogger logger, JobId jobId, string jobName, string outcome, int attempts, Exception exception);
 
     [LoggerMessage(EventId = 2034, EventName = "JobCompletionRefused", Level = LogLevel.Warning,
-        Message = "The handler of job {JobId} (\"{JobName}\") returned, but the store refused to mark it succeeded: it no " +
+        Message = "The attempt of job {JobId} (\"{JobName}\") ended, but the store refused to mark it {Outcome}: it no " +
             "longer has the job processing under this run's claim. The job is left as the store has it.")]
-    public static partial void JobCompletionRefused(ILogger logger, JobId jobId, string jobName);
+    public static partial void JobCompletionRefused(ILogger logger, JobId jobId, string jobName, string outcome);
 
     [LoggerMessage(EventId = 2035, EventName = "ExecutionScopeDisposalFailed", Level = LogLevel.Error,
         Message = "A service of the execution of job {JobId} (\"{JobName}\") threw while its dependency-injection scope " +
@@ -320,4 +320,29 @@ internal static partial class BellhopLog
         Message = "Job {JobId} (\"{JobName}\") in queue \"{Queue}\" waited longer than {UnroutableAfter} and no running worker " +
             "node has a handler for its name, so it is now Unroutable.")]
     public static partial void JobUnroutable(ILogger logger, JobId jobId, string jobName, string queue, TimeSpan unroutableAfter);
+
+    [LoggerMessage(EventId = 2060, EventName = "JobRetryScheduled", Level = LogLevel.Information,
+        Message = "Job {JobId} (\"{JobName}\") was marked failed after attempt {Attempt} of {MaxAttempts}; it is enqueued " +
+            "again {RetryDelay} from now, by the store's clock.")]
+    public static partial void JobRetryScheduled(ILogger logger, JobId jobId, string jobName, int attempt, int maxAttempts, TimeSpan retryDelay);
+
+    [LoggerMessage(EventId = 2061, EventName = "JobDeadLettered", Level = LogLevel.Error,
+        Message = "Job {JobId} (\"{JobName}\") was dead-lettered after attempt {Attempt} of {MaxAttempts} ({Reason}). It " +
+            "does not run again unless it is requeued; its failed attempts are stored with it.")]
+    public static partial void JobDeadLettered(ILogger logger, JobId jobId, string jobName, int attempt, int maxAttempts, JobTransitionReason reason);
+
+    [LoggerMessage(EventId = 2062, EventName = "RetryPolicyFailed", Level = LogLevel.Error,
+        Message = "The retry policy could not be resolved or threw while deciding about job {JobId} (\"{JobName}\"). The " +
+            "job is retried after its backoff, as if the policy had allowed it.")]
+    public static partial void RetryPolicyFailed(ILogger logger, JobId jobId, string jobName, Exception exception);
+
+    [LoggerMessage(EventId = 2063, EventName = "RetryPolicyScopeDisposalFailed", Level = LogLevel.Error,
+        Message = "A service of the retry policy threw while the scope of its decision about job {JobId} (\"{JobName}\") " +
+            "was disposed. The decision stands.")]
+    public static partial void RetryPolicyScopeDisposalFailed(ILogger logger, JobId jobId, string jobName, Exception exception);
+
+    [LoggerMessage(EventId = 2064, EventName = "StoredRetryDelaysInvalid", Level = LogLevel.Warning,
+        Message = "The retry delays stored on job {JobId} are not ones Bellhop accepts, so the default delays are used. " +
+            "Another writer stored them; Bellhop stores only valid ones.")]
+    public static partial void StoredRetryDelaysInvalid(ILogger logger, JobId jobId);
 }

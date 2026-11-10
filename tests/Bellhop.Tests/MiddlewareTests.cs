@@ -123,6 +123,7 @@ public sealed class MiddlewareTests
 
     [Fact]
     [Trait("Req", "TECH-28")]
+    [Trait("Req", "REQ-129")]
     public async Task MiddlewareThatThrows_FailsTheExecution_AsAThrowingHandlerDoes_AndTheHandlerNeverRuns()
     {
         var log = new PipelineLog();
@@ -130,13 +131,14 @@ public sealed class MiddlewareTests
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log).UseMiddleware<ThrowingMiddleware>());
 
         var id = await node.Client.EnqueueAsync(new PipeJob(1), ct: Ct);
-        await node.RunUntilAsync(() => node.Logged("JobExecutionFailed").Count == 1, "the execution failed");
+        await node.RunUntilAsync(() => store.Job(id).State == JobState.Failed, "the execution failed");
 
         var failed = node.Logged("JobExecutionFailed").Single();
         failed.Message.Should().Contain(id.Value);
         failed.Exception!.Message.Should().Be("the middleware fails");
         log.Steps.Should().BeEmpty();
-        store.Job(id).State.Should().Be(JobState.Processing, "a failed execution is not marked succeeded");
+        store.History(id).Should().NotContain(t => t.To == JobState.Succeeded, "a failed execution is not marked succeeded");
+        store.History(id)[^1].Failure!.Message.Should().Be("the middleware fails", "a middleware's exception is stored as the handler's would be");
     }
 
     [Fact]

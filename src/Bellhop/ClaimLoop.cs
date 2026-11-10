@@ -5,14 +5,14 @@ namespace Bellhop;
 
 /// <summary>
 /// The worker's claim loop: it claims the next job it has a handler for while it holds fewer claims than its
-/// concurrency limit, runs each as an async task, renews each lease every LeaseDuration / 3 and marks the job succeeded
-/// when its handler returns, raising OnStarted and OnSucceeded after those writes. Only the worker runs it, so a node
-/// without AddWorker never claims.
+/// concurrency limit, runs each as an async task, renews each lease every LeaseDuration / 3, and marks the job succeeded
+/// when its handler returns, or failed or dead-lettered when it threw, raising OnStarted, OnSucceeded, OnFailed or
+/// OnDeadLettered after those writes. Only the worker runs it, so a node without AddWorker never claims.
 /// </summary>
 /// <remarks>
 /// <para>
 /// A slot is taken before each claim and given back only once the job no longer holds a lease of this node in the store:
-/// after it was marked succeeded, or once its lease has run out by the node's reckoning. So the store never shows the
+/// after its outcome was written, or once its lease has run out by the node's reckoning. So the store never shows the
 /// node holding more claims than its limit. An idle node, and one whose claims fail, asks again after PollInterval.
 /// </para>
 /// <para>
@@ -27,6 +27,7 @@ internal sealed class ClaimLoop(
     IOptions<BellhopOptions> options,
     JobRegistry jobs,
     JobExecutor executor,
+    RetryDecider retries,
     JobEventDispatcher events,
     NodeIdentity node,
     TimeProvider time,
@@ -222,12 +223,12 @@ internal sealed class ClaimLoop(
 
             if (outcome.Failure is not { } failure)
             {
-                await CompleteAsync(store, claimed, outcome.Parameters, lease, stopping).ConfigureAwait(false);
-                return;
+                await SucceedAsync(store, claimed, outcome.Parameters, lease, stopping).ConfigureAwait(false);
             }
-
-            BellhopLog.JobExecutionFailed(logger, job.Id, job.Name, job.Attempt, failure);
-            await lease.WaitForEndAsync(stopping).ConfigureAwait(false);
+            else
+            {
+                await FailAsync(store, claimed, failure, outcome.Parameters, lease, stopping).ConfigureAwait(false);
+            }
         }
         catch (Exception exception)
         {
@@ -301,13 +302,82 @@ internal sealed class ClaimLoop(
         }
     }
 
-    /// <summary>
-    /// Marks the job succeeded, with the parameters the run set, and then raises OnSucceeded. A write that fails is tried
-    /// again every PollInterval, and once more when the lease ends by the node's reckoning, unless the worker is stopping;
-    /// after that the job is left to its lease.
-    /// </summary>
-    private async Task CompleteAsync(
+    /// <summary>Marks the job succeeded, with the parameters the run set, and then raises OnSucceeded.</summary>
+    private async Task SucceedAsync(
         IJobStore store, ClaimedJob claimed, IReadOnlyDictionary<string, string>? parameters, LeaseReckoning lease, CancellationToken stopping)
+    {
+        var job = claimed.Job;
+        var recorded = await RecordAsync(
+            store,
+            claimed,
+            "succeeded",
+            JobTransitionReason.Succeeded,
+            () => store.MarkJobSucceededAsync(job.Id, claimed.LeaseToken, node.Id, parameters, CancellationToken.None),
+            lease,
+            stopping).ConfigureAwait(false);
+        if (recorded)
+        {
+            BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
+            await events.SucceededAsync(EventOf(job), stopping).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Marks the job failed, to be retried after its backoff, or dead-lettered, with the exception and the parameters the
+    /// run set, and then raises OnFailed or OnDeadLettered.
+    /// </summary>
+    private async Task FailAsync(
+        IJobStore store,
+        ClaimedJob claimed,
+        Exception exception,
+        IReadOnlyDictionary<string, string>? parameters,
+        LeaseReckoning lease,
+        CancellationToken stopping)
+    {
+        var job = claimed.Job;
+        BellhopLog.JobExecutionFailed(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, exception);
+
+        var verdict = await retries.DecideAsync(job, exception).ConfigureAwait(false);
+        var failure = JobFailure.From(exception);
+        var recorded = await RecordAsync(
+            store,
+            claimed,
+            verdict.Delay is null ? "dead-lettered" : "failed",
+            verdict.Reason,
+            () => store.MarkJobFailedAsync(job.Id, claimed.LeaseToken, node.Id, failure, verdict.Delay, verdict.Reason, parameters, CancellationToken.None),
+            lease,
+            stopping).ConfigureAwait(false);
+        if (!recorded)
+        {
+            return;
+        }
+
+        var jobEvent = EventOf(job, exception);
+        if (verdict.Delay is { } delay)
+        {
+            BellhopLog.JobRetryScheduled(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, delay);
+            await events.FailedAsync(jobEvent, stopping).ConfigureAwait(false);
+        }
+        else
+        {
+            BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, verdict.Reason);
+            await events.DeadLetteredAsync(jobEvent, stopping).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Writes the attempt's outcome. A write that fails is tried again every PollInterval, and once more when the lease
+    /// ends by the node's reckoning, unless the worker is stopping; after that the job is left to its lease.
+    /// </summary>
+    /// <returns>Whether the store recorded the outcome; a refusal or a write given up is logged here.</returns>
+    private async Task<bool> RecordAsync(
+        IJobStore store,
+        ClaimedJob claimed,
+        string outcome,
+        JobTransitionReason reason,
+        Func<Task<bool>> write,
+        LeaseReckoning lease,
+        CancellationToken stopping)
     {
         var job = claimed.Job;
         var interval = options.Value.PollInterval;
@@ -316,42 +386,38 @@ internal sealed class ClaimLoop(
             bool? marked = null;
             try
             {
-                // Not cancelled by stopping: a stopping node still records the jobs its handlers finished.
-                marked = await store.MarkJobSucceededAsync(job.Id, claimed.LeaseToken, node.Id, parameters, CancellationToken.None).ConfigureAwait(false);
+                // Not cancelled by stopping: a stopping node still records how the attempts it ran ended.
+                marked = await write().ConfigureAwait(false);
             }
             catch (Exception exception)
             {
                 // Giving up any earlier would give the slot back while the store still shows this node's lease.
                 if (stopping.IsCancellationRequested || lease.Remaining <= TimeSpan.Zero)
                 {
-                    BellhopLog.JobCompletionAbandoned(logger, job.Id, job.Name, attempts, exception);
-                    return;
+                    BellhopLog.JobCompletionAbandoned(logger, job.Id, job.Name, outcome, attempts, exception);
+                    return false;
                 }
 
                 if (attempts == 1)
                 {
-                    BellhopLog.JobCompletionFailed(logger, job.Id, job.Name, interval, exception);
+                    BellhopLog.JobCompletionFailed(logger, job.Id, job.Name, outcome, interval, exception);
                 }
                 else
                 {
-                    BellhopLog.JobCompletionStillFailing(logger, job.Id, attempts, exception);
+                    BellhopLog.JobCompletionStillFailing(logger, job.Id, outcome, attempts, exception);
                 }
             }
 
             if (marked is { } answered)
             {
                 // Outside the try: a failed check is not a failed write, and is not tried again.
-                if (answered || (attempts > 1 && await EarlierTryMarkedAsync(store, job).ConfigureAwait(false)))
+                if (answered || (attempts > 1 && await EarlierTryMarkedAsync(store, job, reason).ConfigureAwait(false)))
                 {
-                    BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
-                    await events.SucceededAsync(EventOf(job), stopping).ConfigureAwait(false);
-                }
-                else
-                {
-                    BellhopLog.JobCompletionRefused(logger, job.Id, job.Name);
+                    return true;
                 }
 
-                return;
+                BellhopLog.JobCompletionRefused(logger, job.Id, job.Name, outcome);
+                return false;
             }
 
             // A PollInterval longer than what is left of the lease still leaves a last try when the lease ends.
@@ -368,23 +434,24 @@ internal sealed class ClaimLoop(
         }
     }
 
-    private JobEvent EventOf(JobInfo job) =>
-        new() { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = node.Id };
+    private JobEvent EventOf(JobInfo job, Exception? exception = null) =>
+        new() { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = node.Id, Exception = exception };
 
     /// <summary>
-    /// Whether an earlier try whose answer was lost had marked the job, since repeating that write is refused. The job
-    /// must be succeeded at this run's attempt, which a later claim would have counted on, and by this node.
+    /// Whether an earlier try whose answer was lost had written the outcome, since repeating that write is refused. The
+    /// job must still be at this run's attempt, which a later claim would have counted on, and the transition that took
+    /// it out of processing must be this node's, with the outcome's reason.
     /// </summary>
-    private async Task<bool> EarlierTryMarkedAsync(IJobStore store, JobInfo job)
+    private async Task<bool> EarlierTryMarkedAsync(IJobStore store, JobInfo job, JobTransitionReason reason)
     {
         var current = await store.GetJobAsync(job.Id, CancellationToken.None).ConfigureAwait(false);
-        if (current is not { State: JobState.Succeeded } || current.Attempt != job.Attempt)
+        if (current is null || current.Attempt != job.Attempt)
         {
             return false;
         }
 
         var history = await store.GetJobHistoryAsync(job.Id, CancellationToken.None).ConfigureAwait(false);
-        return history is [.., { Reason: JobTransitionReason.Succeeded } last] && last.Node == node.Id;
+        return history?.LastOrDefault(t => t.From == JobState.Processing) is { } ended && ended.Reason == reason && ended.Node == node.Id;
     }
 
     /// <summary>
@@ -400,24 +467,5 @@ internal sealed class ClaimLoop(
         public TimeSpan Remaining => duration - time.GetElapsedTime(Volatile.Read(ref _since));
 
         public void Renewed() => Volatile.Write(ref _since, time.GetTimestamp());
-
-        /// <summary>Waits until the lease has ended, or the worker stops, after which it claims nothing more.</summary>
-        public async Task WaitForEndAsync(CancellationToken stopping)
-        {
-            var remaining = Remaining;
-            if (remaining <= TimeSpan.Zero)
-            {
-                return;
-            }
-
-            try
-            {
-                await Task.Delay(remaining, time, stopping).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-            {
-                // A stopping worker takes no new claim, so the slot can be given back early.
-            }
-        }
     }
 }

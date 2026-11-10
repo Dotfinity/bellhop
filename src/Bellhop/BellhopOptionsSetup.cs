@@ -138,6 +138,20 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 $"Give a size in bytes, set {nameof(BellhopOptions.CapturedLogLevel)} to None to keep no log lines, or remove it for the 256 KB default.");
         }
 
+        if (options.MaxAttempts < 1)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.MaxAttempts)} is {options.MaxAttempts}; it must be at least 1. " +
+                "Give the number of attempts in all, the first one included, or remove it for the default of 5.");
+        }
+
+        if (options.RetryDelays is { } delays && RetryBackoff.FindProblem(delays) is { } problem)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.RetryDelays)} is not valid. {problem} " +
+                "Give durations such as 00:00:10, or remove it for 10 s, 1 min, 5 min and 30 min.");
+        }
+
         return ValidateOptionsResult.Success;
     }
 

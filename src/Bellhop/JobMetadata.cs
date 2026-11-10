@@ -18,6 +18,8 @@ internal sealed record JobMetadata
 
     public int? MaxAttempts { get; init; }
 
+    public IReadOnlyList<TimeSpan>? RetryDelays { get; init; }
+
     public TimeSpan? Timeout { get; init; }
 
     public DuplicatePolicy? DuplicatePolicy { get; init; }
@@ -45,6 +47,7 @@ internal sealed record JobMetadata
             Queue = Queue ?? fallback.Queue,
             Priority = Priority ?? fallback.Priority,
             MaxAttempts = MaxAttempts ?? fallback.MaxAttempts,
+            RetryDelays = RetryDelays ?? fallback.RetryDelays,
             Timeout = Timeout ?? fallback.Timeout,
             DuplicatePolicy = DuplicatePolicy ?? fallback.DuplicatePolicy,
             ConcurrencyKey = ConcurrencyKey ?? fallback.ConcurrencyKey,
@@ -67,6 +70,12 @@ internal sealed record JobMetadata
         if (retry is not null && retry.MaxAttempts < 1)
         {
             problems.Add($"[Retry] has {retry.MaxAttempts} attempts; it needs at least 1.");
+        }
+
+        var retryDelays = retry?.DelaySeconds is { } seconds ? RetryBackoff.Copy(seconds.Select(s => TimeSpan.FromSeconds(s))) : null;
+        if (retryDelays is not null && RetryBackoff.FindProblem(retryDelays) is { } delayProblem)
+        {
+            problems.Add($"[Retry] has invalid delays: {delayProblem}");
         }
 
         var timeout = jobType.GetCustomAttribute<TimeoutAttribute>(inherit: false);
@@ -119,6 +128,7 @@ internal sealed record JobMetadata
             Queue = queue?.Name,
             Priority = jobType.GetCustomAttribute<PriorityAttribute>(inherit: false)?.Priority,
             MaxAttempts = retry?.MaxAttempts,
+            RetryDelays = retryDelays,
             Timeout = timeout is null ? null : TimeSpan.FromSeconds(timeout.Seconds),
             DuplicatePolicy = unique?.Policy,
             ConcurrencyKey = concurrency?.Key,

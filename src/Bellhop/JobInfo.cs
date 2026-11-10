@@ -37,6 +37,15 @@ public sealed class JobInfo
     /// <summary>Gets the number of the job's latest attempt, counted when a worker claims it; 0 before its first claim.</summary>
     public int Attempt { get; init; }
 
+    /// <summary>Gets how many attempts the job gets in all, as it was stored when the job was created; 5 when not set.</summary>
+    public int MaxAttempts { get; init; } = RetryBackoff.DefaultMaxAttempts;
+
+    /// <summary>
+    /// Gets the waits after the job's failed attempts, as stored when the job was created (see
+    /// <see cref="NewJob.RetryDelays"/>); 10 s, 1 min, 5 min and 30 min when not set.
+    /// </summary>
+    public IReadOnlyList<TimeSpan> RetryDelays { get; init; } = RetryBackoff.DefaultDelays;
+
     /// <summary>Gets the id of the node whose worker holds the job's lease; null when the job is not processing.</summary>
     public string? LeaseOwner { get; init; }
 

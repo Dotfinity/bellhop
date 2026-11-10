@@ -370,7 +370,6 @@ public sealed class EnqueueTests
         { nameof(EnqueueOptions.DuplicatePolicy), new EnqueueOptions { DuplicatePolicy = DuplicatePolicy.Error } },
         { nameof(EnqueueOptions.Tags), new EnqueueOptions { Tags = new Dictionary<string, string> { ["tenant"] = "a" } } },
         { nameof(EnqueueOptions.Timeout), new EnqueueOptions { Timeout = TimeSpan.FromMinutes(1) } },
-        { nameof(EnqueueOptions.MaxAttempts), new EnqueueOptions { MaxAttempts = 2 } },
         { nameof(EnqueueOptions.ConcurrencyKey), new EnqueueOptions { ConcurrencyKey = "smtp" } },
     };
 
@@ -407,6 +406,7 @@ public sealed class EnqueueTests
             ["Tags"] = typeof(IReadOnlyDictionary<string, string>),
             ["Timeout"] = typeof(TimeSpan?),
             ["MaxAttempts"] = typeof(int?),
+            ["RetryDelays"] = typeof(IReadOnlyList<TimeSpan>),
             ["ConcurrencyKey"] = typeof(string),
             ["Transaction"] = typeof(System.Data.Common.DbTransaction),
         });
@@ -694,6 +694,10 @@ public sealed class EnqueueTests
 
         public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
             _inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct);
+
+        public Task<bool> MarkJobFailedAsync(
+            JobId jobId, string leaseToken, string node, JobFailure failure, TimeSpan? retryDelay, JobTransitionReason reason, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+            _inner.MarkJobFailedAsync(jobId, leaseToken, node, failure, retryDelay, reason, parameters, ct);
 
         public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) => _inner.GetJobHistoryAsync(jobId, ct);
 
