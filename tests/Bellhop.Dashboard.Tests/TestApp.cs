@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 using Bellhop.Hosting;
-using Bellhop.Tests;
+using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;

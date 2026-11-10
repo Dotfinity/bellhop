@@ -1,0 +1,171 @@
+using System.Data;
+using Bellhop.Nodes;
+using Bellhop.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Bellhop.Tests.TestSupport;
+
+/// <summary>
+/// A started host with the client, and the worker when asked, on a store the test gives it. Its own clock is a fake
+/// that only the test moves, and everything it logs, at every level, is captured.
+/// </summary>
+internal sealed class JobNode : IAsyncDisposable
+{
+    public static readonly DateTimeOffset Start = new(2026, 11, 10, 9, 0, 0, TimeSpan.Zero);
+
+    /// <summary>The queue a worker started without claims drains: no test job is ever in it.</summary>
+    public const string NoClaimsQueue = "no-jobs-here";
+
+    private JobNode(IHost host, ObservedStore store, FakeTimeProvider clock, CapturingLoggerProvider logs)
+    {
+        Host = host;
+        Store = store;
+        Clock = clock;
+        Logs = logs;
+    }
+
+    public IHost Host { get; }
+
+    /// <summary>The store as this node sees it; it counts this node's calls.</summary>
+    public ObservedStore Store { get; }
+
+    /// <summary>The node's own clock, which paces the worker but decides no due time.</summary>
+    public FakeTimeProvider Clock { get; }
+
+    public CapturingLoggerProvider Logs { get; }
+
+    public IJobClient Client => Host.Services.GetRequiredService<IJobClient>();
+
+    public TimeSpan PollInterval => Host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.PollInterval;
+
+    public TimeSpan LeaseDuration => Host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.LeaseDuration;
+
+    /// <summary>How often the worker sends a heartbeat and runs the Unroutable sweep.</summary>
+    public TimeSpan HeartbeatInterval => HeartbeatDuty.IntervalFor(Host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value);
+
+    /// <summary>The node's id, as claims and transitions record it.</summary>
+    public string Id => Host.Services.GetRequiredService<NodeIdentity>().Id;
+
+    /// <param name="claims">
+    /// False gives the worker only <see cref="NoClaimsQueue"/> to drain, so it runs its duties but claims no job.
+    /// </param>
+    public static async Task<JobNode> StartAsync(
+        IJobStore store,
+        bool worker = false,
+        bool client = true,
+        Action<BellhopBuilder>? configure = null,
+        IDictionary<string, string?>? configuration = null,
+        DateTimeOffset? clock = null,
+        bool claims = true)
+    {
+        var node = Create(store, worker, client, configure, configuration, clock, claims);
+        await node.Host.StartAsync(TestContext.Current.CancellationToken);
+        return node;
+    }
+
+    /// <summary>Builds the node without starting it.</summary>
+    public static JobNode Create(
+        IJobStore store,
+        bool worker = false,
+        bool client = true,
+        Action<BellhopBuilder>? configure = null,
+        IDictionary<string, string?>? configuration = null,
+        DateTimeOffset? clock = null,
+        bool claims = true)
+    {
+        var observed = store as ObservedStore ?? new ObservedStore(store);
+        var nodeClock = new FakeTimeProvider(clock ?? Start);
+        var logs = new CapturingLoggerProvider();
+        var builder = HostingTesting.Builder(configuration);
+        builder.Logging.AddProvider(logs);
+        builder.Logging.AddFilter<CapturingLoggerProvider>(null, LogLevel.Trace);
+        builder.Services.AddSingleton<TimeProvider>(nodeClock);
+        builder.Services.AddBellhop(bellhop =>
+        {
+            bellhop.UseStore(observed)
+                .AddJob<PlainJob, PlainJobHandler>()
+                .AddJob<BlobJob, NoopHandler<BlobJob>>()
+                .AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>()
+                .AddJob<AttributedJob, NoopHandler<AttributedJob>>()
+                .AddJob<BareJob, NoopHandler<BareJob>>();
+            if (worker)
+            {
+                bellhop.AddWorker(claims ? null : o => o.Queues = [NoClaimsQueue]);
+            }
+            else if (client)
+            {
+                bellhop.AddClient();
+            }
+
+            configure?.Invoke(bellhop);
+        });
+
+        return new JobNode(builder.Build(), observed, nodeClock, logs);
+    }
+
+    public IReadOnlyList<LogEntry> Logged(string eventName) => [.. Logs.Entries.Where(e => e.EventId.Name == eventName)];
+
+    /// <summary>
+    /// Moves the node's clock on until two more promotion passes have reached the store, so at least one of them read
+    /// the store's clock after this call began.
+    /// </summary>
+    public Task RunPromotionAsync() => RunPromotionAsync([this]);
+
+    public static Task RunPromotionAsync(IReadOnlyList<JobNode> nodes) =>
+        RunTwoMorePassesAsync(nodes, n => n.Store.PromoteCalls, n => n.PollInterval, "every worker node ran promotion");
+
+    /// <summary>
+    /// Moves each node's clock on until two more Unroutable sweeps of each have reached the store, so at least one whole
+    /// pass, its heartbeat included, began after this call did.
+    /// </summary>
+    public Task RunHeartbeatsAsync() => RunHeartbeatsAsync([this]);
+
+    public static Task RunHeartbeatsAsync(IReadOnlyList<JobNode> nodes) =>
+        RunTwoMorePassesAsync(nodes, n => n.Store.SweepCalls, n => n.HeartbeatInterval, "every worker node ran a whole heartbeat pass");
+
+    /// <summary>
+    /// Moves on the clock of each node that has not yet made two more calls, and only of those, so a node that has made
+    /// them is left waiting for its next pass while a slower one catches up, and is idle when this returns.
+    /// </summary>
+    private static Task RunTwoMorePassesAsync(IReadOnlyList<JobNode> nodes, Func<JobNode, int> calls, Func<JobNode, TimeSpan> interval, string what)
+    {
+        var before = nodes.Select(calls).ToList();
+        bool Done(int i) => calls(nodes[i]) >= before[i] + 2;
+        return Eventually.Async(
+            () => Enumerable.Range(0, nodes.Count).All(Done),
+            what,
+            () =>
+            {
+                for (var i = 0; i < nodes.Count; i++)
+                {
+                    if (!Done(i))
+                    {
+                        nodes[i].Clock.Advance(interval(nodes[i]));
+                    }
+                }
+            });
+    }
+
+    /// <summary>Moves the node's clock on until two more heartbeats, failed or not, have reached the store.</summary>
+    public Task RunHeartbeatsOrFailuresAsync()
+    {
+        var before = Store.HeartbeatCalls;
+        return Eventually.Async(() => Store.HeartbeatCalls >= before + 2, "the node tried two more heartbeats", () => Clock.Advance(HeartbeatInterval));
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await Host.StopAsync(CancellationToken.None);
+        }
+        finally
+        {
+            Host.Dispose();
+        }
+    }
+}

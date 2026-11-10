@@ -1,0 +1,280 @@
+using System.Collections.Concurrent;
+using Bellhop.Nodes;
+using Bellhop.Queues;
+using Bellhop.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Bellhop.Tests.Hosting;
+
+public sealed class StoreSelectionTests
+{
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task NoStoreConfigured_NodeUsesTheInMemoryStore()
+    {
+        using var host = HostingTesting.Build(bellhop => bellhop.AddWorker());
+
+        await host.StartAsync(TestContext.Current.CancellationToken);
+
+        host.Node().Store.Should().BeOfType<InMemoryJobStore>();
+        host.Services.GetRequiredService<IJobStore>().Should().BeSameAs(host.Node().Store);
+        host.Services.GetRequiredService<IJobIndex>().Should().BeSameAs(host.Node().Store);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task InMemoryStore_KeepsTheApplicationsClock()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 10, 8, 0, 0, TimeSpan.Zero));
+        var builder = HostingTesting.Builder();
+        builder.Services.AddBellhop();
+        builder.Services.AddSingleton<TimeProvider>(clock);
+        using var host = builder.Build();
+
+        await host.StartAsync(TestContext.Current.CancellationToken);
+
+        (await host.Node().Store!.GetUtcNowAsync(TestContext.Current.CancellationToken)).Should().Be(clock.GetUtcNow());
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-15")]
+    [InlineData("factory")]
+    [InlineData("instance")]
+    public async Task StoreConfigured_NodeUsesThatStore_AndNotTheInMemoryOne(string form)
+    {
+        var events = new ConcurrentQueue<string>();
+        var shared = new RecordingJobStore(events);
+        using var host = HostingTesting.Build(bellhop =>
+        {
+            _ = form == "factory" ? bellhop.UseStore(_ => shared) : bellhop.UseStore(shared);
+            bellhop.AddWorker();
+        });
+
+        await host.StartAsync(TestContext.Current.CancellationToken);
+
+        host.Node().Store.Should().BeSameAs(shared);
+        host.Services.GetRequiredService<IJobStore>().Should().BeSameAs(shared);
+        host.Services.GetRequiredService<IJobIndex>().Should().BeSameAs(shared);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task UseInMemoryStore_IsTheSameAsConfiguringNone()
+    {
+        using var host = HostingTesting.Build(bellhop => bellhop.UseInMemoryStore());
+
+        await host.StartAsync(TestContext.Current.CancellationToken);
+
+        host.Node().Store.Should().BeOfType<InMemoryJobStore>();
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task TwoNodesGivenOneInMemoryStore_ShareIt()
+    {
+        var store = new InMemoryJobStore(new FakeTimeProvider());
+        using var first = HostingTesting.Build(bellhop => bellhop.UseStore(store).AddWorker());
+        using var second = HostingTesting.Build(bellhop => bellhop.UseStore(store).AddClient());
+
+        await first.StartAsync(TestContext.Current.CancellationToken);
+        await second.StartAsync(TestContext.Current.CancellationToken);
+
+        first.Node().Store.Should().BeSameAs(store);
+        second.Node().Store.Should().BeSameAs(store);
+        await first.StopAsync(TestContext.Current.CancellationToken);
+        await second.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task StoreInstance_IsNotDisposedByTheHostsThatShareIt()
+    {
+        var store = new DisposableJobStore();
+        var first = HostingTesting.Build(bellhop => bellhop.UseStore(store).AddWorker());
+        using var second = HostingTesting.Build(bellhop => bellhop.UseStore(store).AddClient());
+        await first.StartAsync(TestContext.Current.CancellationToken);
+        await second.StartAsync(TestContext.Current.CancellationToken);
+        first.Services.GetRequiredService<IJobIndex>().Should().BeSameAs(store);
+        second.Services.GetRequiredService<IJobIndex>().Should().BeSameAs(store);
+
+        await first.StopAsync(TestContext.Current.CancellationToken);
+        first.Dispose();
+
+        store.Disposals.Should().Be(0, "the application owns a store it gave to UseStore");
+        second.Services.GetRequiredService<IJobStore>().Should().BeSameAs(store);
+        await second.StopAsync(TestContext.Current.CancellationToken);
+        second.Dispose();
+        store.Disposals.Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task StoreFromAFactory_IsDisposedOnce_WithTheHost()
+    {
+        DisposableJobStore? created = null;
+        var host = HostingTesting.Build(bellhop => bellhop.UseStore(_ => created = new DisposableJobStore()).AddWorker());
+        await host.StartAsync(TestContext.Current.CancellationToken);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+        created!.Disposals.Should().Be(0, "stopping is not disposing");
+
+        host.Dispose();
+
+        created.Disposals.Should().Be(1);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public void SecondStore_FailsRegistration_NamingBoth()
+    {
+        var services = new ServiceCollection();
+
+        FluentActions.Invoking(() => services.AddBellhop(bellhop => bellhop.UseInMemoryStore().UseStore(_ => new InMemoryJobStore(new FakeTimeProvider()))))
+            .Should().Throw<InvalidOperationException>()
+            .WithMessage("Bellhop already uses the in-memory store; it cannot also use a store from a factory. Configure one store.");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public void SecondStoreInAnotherAddBellhopCall_FailsToo()
+    {
+        var services = new ServiceCollection().AddBellhop(bellhop => bellhop.UseInMemoryStore());
+
+        FluentActions.Invoking(() => services.AddBellhop(bellhop => bellhop.UseInMemoryStore()))
+            .Should().Throw<InvalidOperationException>().WithMessage("*already uses the in-memory store*");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task StoreThatCannotBeCreated_FailsTheStart_AndIsLogged()
+    {
+        var logs = new CapturingLoggerProvider();
+        var builder = HostingTesting.Builder();
+        builder.Logging.AddProvider(logs);
+        builder.Services.AddBellhop(bellhop => bellhop.UseStore(_ => null!).AddWorker());
+        using var host = builder.Build();
+
+        await FluentActions.Awaiting(() => host.StartAsync(TestContext.Current.CancellationToken))
+            .Should().ThrowAsync<InvalidOperationException>().WithMessage("The store factory given to UseStore returned null; it must return the store.");
+
+        logs.Entries.Should().ContainSingle(e => e.EventId.Id == 1002 && e.EventId.Name == "NodeStartFailed")
+            .Which.Exception.Should().BeOfType<InvalidOperationException>();
+        host.WorkerIsRunning().Should().BeFalse("the worker starts only after the store");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task StoreThatTimesOut_FailsTheStart_AndIsLogged()
+    {
+        var logs = new CapturingLoggerProvider();
+        var builder = HostingTesting.Builder();
+        builder.Logging.AddProvider(logs);
+        builder.Services.AddBellhop(bellhop => bellhop.UseStore(_ => throw new TaskCanceledException("connect timed out")));
+        using var host = builder.Build();
+
+        await FluentActions.Awaiting(() => host.StartAsync(TestContext.Current.CancellationToken))
+            .Should().ThrowAsync<TaskCanceledException>().WithMessage("connect timed out");
+
+        logs.Entries.Should().ContainSingle(e => e.EventId.Id == 1002)
+            .Which.Exception.Should().BeOfType<TaskCanceledException>();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task StartCancelledByTheHost_IsNotLoggedAsAFailure()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+        var logs = new CapturingLoggerProvider();
+        var builder = HostingTesting.Builder();
+        builder.Logging.AddProvider(logs);
+        builder.Services.AddBellhop(bellhop => bellhop.UseStore(_ => throw new OperationCanceledException(cancellation.Token)));
+        using var host = builder.Build();
+
+        await FluentActions.Awaiting(() => host.Node().StartAsync(cancellation.Token))
+            .Should().ThrowAsync<OperationCanceledException>();
+
+        logs.Entries.Should().NotContain(e => e.EventId.Id == 1002);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public void NullStore_IsRejected()
+    {
+        FluentActions.Invoking(() => new ServiceCollection().AddBellhop(bellhop => bellhop.UseStore((IJobStore)null!)))
+            .Should().Throw<ArgumentNullException>();
+        FluentActions.Invoking(() => new ServiceCollection().AddBellhop(bellhop => bellhop.UseStore((Func<IServiceProvider, IJobStore>)null!)))
+            .Should().Throw<ArgumentNullException>();
+    }
+}
+
+/// <summary>A store that counts how often it is disposed.</summary>
+internal sealed class DisposableJobStore : IJobStore, IDisposable
+{
+    public int Disposals { get; private set; }
+
+    public void Dispose() => Disposals++;
+
+    public Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct) => Task.FromResult(DateTimeOffset.UnixEpoch);
+
+    public Task<StoreSchema> GetSchemaAsync(CancellationToken ct) => Task.FromResult(new StoreSchema(1, 1));
+
+    public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<SchemaMigration>>([]);
+
+    public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => Task.FromResult(StoreCapabilities.None);
+
+    public Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
+
+    public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => Task.FromResult<JobInfo?>(null);
+
+    public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct) => Task.FromResult<IReadOnlyList<JobId>>([]);
+
+    public Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct) => Task.FromResult<ClaimedJob?>(null);
+
+    public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
+        Task.FromResult<DateTimeOffset?>(null);
+
+    public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+        Task.FromResult(false);
+
+    public Task<bool> MarkJobFailedAsync(
+        JobId jobId, string leaseToken, string node, JobFailure failure, TimeSpan? retryDelay, JobTransitionReason reason, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+        Task.FromResult(false);
+
+    public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<JobTransition>?>(null);
+
+    public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct) => Task.FromResult(false);
+
+    public Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct) => Task.FromResult(false);
+
+    public Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct) => Task.FromResult(false);
+
+    public Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct) =>
+        Task.FromResult(new ProcessingControls { MaintenanceOn = false, Queues = [] });
+
+    public Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct) => Task.CompletedTask;
+
+    public Task<IReadOnlyList<JobId>> ReturnUnroutableJobsAsync(NodeHeartbeat heartbeat, int maxCount, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<JobId>>([]);
+
+    public Task<IReadOnlyList<JobInfo>> MarkUnroutableJobsAsync(
+        TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<JobInfo>>([]);
+
+    public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<NodeRecord>>([]);
+
+    public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
+
+    public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
+
+    public Task<long> CountAsync(string index, string value, CancellationToken ct) => Task.FromResult(0L);
+
+    public Task<IReadOnlyList<JobId>> QueryAsync(string index, string value, JobIndexPage page, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<JobId>>([]);
+}

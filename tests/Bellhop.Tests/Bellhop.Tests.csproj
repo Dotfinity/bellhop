@@ -10,6 +10,11 @@
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
   </ItemGroup>
 
+  <!-- Hosts, fakes and fixture jobs that nearly every test uses. -->
+  <ItemGroup>
+    <Using Include="Bellhop.Tests.TestSupport" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bellhop\Bellhop.csproj" />
     <ProjectReference Include="..\Bellhop.ScanFixtures.Beta\Bellhop.ScanFixtures.Beta.csproj" />

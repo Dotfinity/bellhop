@@ -19,14 +19,14 @@
 
   <!-- The suite-wide secret scan and the recording store, shared with the core's tests. -->
   <ItemGroup>
-    <Compile Include="..\Bellhop.Tests\SecretScan.cs" Link="Shared\SecretScan.cs" />
-    <Compile Include="..\Bellhop.Tests\SecretScanFixture.cs" Link="Shared\SecretScanFixture.cs" />
-    <Compile Include="..\Bellhop.Tests\SecretScanningLoggerProvider.cs" Link="Shared\SecretScanningLoggerProvider.cs" />
-    <Compile Include="..\Bellhop.Tests\HostingTesting.cs" Link="Shared\HostingTesting.cs" />
-    <Compile Include="..\Bellhop.Tests\RecordingJobStore.cs" Link="Shared\RecordingJobStore.cs" />
-    <Compile Include="..\Bellhop.Tests\EventOrderLoggerProvider.cs" Link="Shared\EventOrderLoggerProvider.cs" />
-    <Compile Include="..\Bellhop.Tests\LogEntry.cs" Link="Shared\LogEntry.cs" />
-    <Compile Include="..\Bellhop.Tests\CapturingLoggerProvider.cs" Link="Shared\CapturingLoggerProvider.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\SecretScan.cs" Link="Shared\SecretScan.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\SecretScanFixture.cs" Link="Shared\SecretScanFixture.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\SecretScanningLoggerProvider.cs" Link="Shared\SecretScanningLoggerProvider.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\HostingTesting.cs" Link="Shared\HostingTesting.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\RecordingJobStore.cs" Link="Shared\RecordingJobStore.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\EventOrderLoggerProvider.cs" Link="Shared\EventOrderLoggerProvider.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\LogEntry.cs" Link="Shared\LogEntry.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\CapturingLoggerProvider.cs" Link="Shared\CapturingLoggerProvider.cs" />
   </ItemGroup>
 
 </Project>

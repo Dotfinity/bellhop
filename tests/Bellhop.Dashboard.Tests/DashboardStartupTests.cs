@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Net;
 using Bellhop.Hosting;
 using Bellhop.Storage;
-using Bellhop.Tests;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;

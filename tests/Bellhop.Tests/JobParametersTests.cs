@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Bellhop.Serialization;
 using Bellhop.Storage;
+using Bellhop.Tests.Execution;
 using Microsoft.Extensions.Logging;
 
 namespace Bellhop.Tests;
