@@ -1,0 +1,180 @@
+using System.Globalization;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Bellhop.Tests;
+
+public sealed class InMemoryJobStoreTests
+{
+    private static readonly DateTimeOffset Start = new(2026, 11, 10, 9, 30, 0, TimeSpan.Zero);
+    private static readonly string[] Ids = ["j1", "j2", "j3", "j10", "J1", "a"];
+    private static readonly string[] Names = ["tag", "Tag", "correlation-id"];
+    private static readonly string[] Values = ["vip", "VIP", "eu"];
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    [Trait("Req", "TECH-12")]
+    public async Task StoreClock_IsTheFakeTime_AndMovesOnlyWhenTheFakeTimeIsAdvanced()
+    {
+        var time = new FakeTimeProvider(Start);
+        IJobStore store = new InMemoryJobStore(time);
+
+        (await store.GetUtcNowAsync(Ct)).Should().Be(Start);
+
+        await Task.Delay(TimeSpan.FromMilliseconds(200), Ct);
+        (await store.GetUtcNowAsync(Ct)).Should().Be(Start, "real time passing does not move the store's clock");
+
+        time.Advance(TimeSpan.FromHours(3));
+        (await store.GetUtcNowAsync(Ct)).Should().Be(Start.AddHours(3));
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-12")]
+    public async Task StoreClock_IsReportedWithAZeroOffset()
+    {
+        var local = new DateTimeOffset(2026, 11, 10, 11, 30, 0, TimeSpan.FromHours(2));
+        IJobStore store = new InMemoryJobStore(new FixedClock(local));
+
+        var now = await store.GetUtcNowAsync(Ct);
+
+        now.Offset.Should().Be(TimeSpan.Zero);
+        now.Should().Be(local);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-12")]
+    public void MissingTimeProvider_IsRejected() =>
+        FluentActions.Invoking(() => new InMemoryJobStore(null!)).Should().Throw<ArgumentNullException>();
+
+    [Fact]
+    [Trait("Req", "TECH-12")]
+    public async Task CancelledClockRead_Throws()
+    {
+        IJobStore store = new InMemoryJobStore(new FakeTimeProvider(Start));
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await FluentActions.Awaiting(() => store.GetUtcNowAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-43")]
+    [Trait("Req", "TECH-12")]
+    public async Task WithoutCalls_NothingInTheStoreChanges_HoweverFarTimeAdvances()
+    {
+        var time = new FakeTimeProvider(Start);
+        IJobStore store = new InMemoryJobStore(time);
+        var random = new Random(7);
+        for (var i = 0; i < 40; i++)
+        {
+            await store.AddAsync(new JobId(random.Pick(Ids)), random.Pick(Names), random.Pick(Values), Ct);
+        }
+
+        var before = await Snapshot(store);
+
+        foreach (var step in new[] { TimeSpan.FromSeconds(1), TimeSpan.FromHours(1), TimeSpan.FromDays(400), TimeSpan.FromDays(3650) })
+        {
+            time.Advance(step);
+            (await Snapshot(store)).Should().Equal(before, $"only calls change the store, and {step} passed");
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-43")]
+    public async Task SameCallsWithTheSameFakeTime_GiveTheSameResults_OnTwoNewStores()
+    {
+        await RandomCases.ForAllAsync(200, async random =>
+        {
+            var calls = RandomCalls(random);
+
+            var first = await Run(calls);
+            var second = await Run(calls);
+
+            second.Should().Equal(first);
+        });
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-43")]
+    public async Task TwoStores_ShareNothing()
+    {
+        IJobStore a = new InMemoryJobStore(new FakeTimeProvider(Start));
+        IJobStore b = new InMemoryJobStore(new FakeTimeProvider(Start.AddDays(1)));
+
+        await a.AddAsync(new JobId("j1"), "tag", "vip", Ct);
+
+        (await b.CountAsync("tag", "vip", Ct)).Should().Be(0);
+        (await b.GetUtcNowAsync(Ct)).Should().Be(Start.AddDays(1));
+        (await a.GetUtcNowAsync(Ct)).Should().Be(Start);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-43")]
+    public void InMemoryStore_ShipsInTheCorePackage() =>
+        typeof(InMemoryJobStore).Assembly.Should().BeSameAs(typeof(IJob).Assembly);
+
+    private static List<Func<IJobStore, FakeTimeProvider, Task<string>>> RandomCalls(Random random)
+    {
+        var calls = new List<Func<IJobStore, FakeTimeProvider, Task<string>>>();
+        for (var step = random.Next(80); step > 0; step--)
+        {
+            var id = new JobId(random.Pick(Ids));
+            var name = random.Pick(Names);
+            var value = random.Pick(Values);
+            var size = random.Next(1, 4);
+            JobId? after = random.Chance() ? null : new JobId(random.Pick(Ids));
+            var advance = TimeSpan.FromMilliseconds(random.Next(1, 100_000));
+
+            calls.Add(random.Next(6) switch
+            {
+                0 => async (store, _) => $"add {id} {name} {value}: {await store.AddAsync(id, name, value, Ct)}",
+                1 => async (store, _) => $"remove {id} {name} {value}: {await store.RemoveAsync(id, name, value, Ct)}",
+                2 => async (store, _) =>
+                    $"query {name} {value} {size} {after}: {string.Join(',', await store.QueryAsync(name, value, new JobIndexPage(size, after), Ct))}",
+                3 => async (store, _) => $"count {name} {value}: {await store.CountAsync(name, value, Ct)}",
+                4 => async (store, _) => $"now: {(await store.GetUtcNowAsync(Ct)).ToString("O", CultureInfo.InvariantCulture)}",
+                _ => (_, time) =>
+                {
+                    time.Advance(advance);
+                    return Task.FromResult($"advance {advance}");
+                },
+            });
+        }
+
+        return calls;
+    }
+
+    private static async Task<List<string>> Run(List<Func<IJobStore, FakeTimeProvider, Task<string>>> calls)
+    {
+        var time = new FakeTimeProvider(Start);
+        IJobStore store = new InMemoryJobStore(time);
+        var trace = new List<string>();
+        foreach (var call in calls)
+        {
+            trace.Add(await call(store, time));
+        }
+
+        trace.AddRange(await Snapshot(store));
+        return trace;
+    }
+
+    private static async Task<List<string>> Snapshot(IJobIndex index)
+    {
+        var lines = new List<string>();
+        foreach (var name in Names)
+        {
+            foreach (var value in Values)
+            {
+                var page = await index.QueryAsync(name, value, new JobIndexPage(JobIndexPage.MaxSize), Ct);
+                lines.Add($"{name}={value} [{await index.CountAsync(name, value, Ct)}]: {string.Join(',', page)}");
+            }
+        }
+
+        return lines;
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+}
