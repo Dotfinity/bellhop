@@ -17,7 +17,7 @@ internal sealed class PromotionDuty(IOptions<BellhopOptions> options, TimeProvid
 {
     public const int BatchSize = 1000;
 
-    public static readonly TimeSpan RepeatedWarningInterval = TimeSpan.FromMinutes(1);
+    public static readonly TimeSpan RepeatedWarningInterval = FailureStreak.RepeatedWarningInterval;
 
     private CancellationTokenSource? _stopping;
     private Task? _loop;
@@ -60,18 +60,16 @@ internal sealed class PromotionDuty(IOptions<BellhopOptions> options, TimeProvid
     private async Task RunAsync(IJobStore store, CancellationToken stopping)
     {
         var interval = options.Value.PollInterval;
-        var failedPasses = 0;
-        var lastWarning = DateTimeOffset.MinValue;
+        var failures = new FailureStreak(time);
         while (!stopping.IsCancellationRequested)
         {
             var fullBatch = false;
             try
             {
                 fullBatch = await PromoteAsync(store, stopping).ConfigureAwait(false);
-                if (failedPasses > 0)
+                if (failures.Succeeded() is > 0 and var failedPasses)
                 {
                     BellhopLog.PromotionRecovered(logger, failedPasses);
-                    failedPasses = 0;
                 }
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
@@ -80,16 +78,13 @@ internal sealed class PromotionDuty(IOptions<BellhopOptions> options, TimeProvid
             }
             catch (Exception exception)
             {
-                failedPasses++;
-                var now = time.GetUtcNow();
-                if (failedPasses == 1 || now - lastWarning >= RepeatedWarningInterval)
+                if (failures.Failed())
                 {
-                    BellhopLog.PromotionFailed(logger, failedPasses, interval, exception);
-                    lastWarning = now;
+                    BellhopLog.PromotionFailed(logger, failures.Count, interval, exception);
                 }
                 else
                 {
-                    BellhopLog.PromotionStillFailing(logger, failedPasses, interval, exception);
+                    BellhopLog.PromotionStillFailing(logger, failures.Count, interval, exception);
                 }
             }
 
