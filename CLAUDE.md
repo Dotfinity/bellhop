@@ -124,9 +124,15 @@ because everything downstream inherits it.
 - The cancellation parameter is named `ct`.
 - Tests use xUnit v3 with AwesomeAssertions only: no mocking or data-generation
   libraries. Test doubles are hand-written (`Recording*`, `Fake*`, `ManualClock`);
-  the host helper `JobNode` lives in `tests/Bellhop.Tests/JobTesting.cs`. Time is
-  driven with `FakeTimeProvider`; every call takes
+  the host helper `JobNode` lives in `tests/Bellhop.Tests/TestSupport/JobNode.cs`.
+  Time is driven with `FakeTimeProvider`; every call takes
   `TestContext.Current.CancellationToken`.
+- One type per file, named after it; tests may keep small fixture jobs and handlers
+  together (`TestJobs.cs`, a test class's own fixtures). Namespaces follow folders
+  (IDE0130 fails the build): `src/Bellhop` has feature folders (`Scheduling`,
+  `Storage`, ...) and keeps the types an application names when it defines and
+  enqueues jobs at the root; `tests/Bellhop.Tests` mirrors them, with shared helpers
+  in `TestSupport`. Only the registration extensions live in the namespace they extend.
 - Every test carries `[Trait("Req", "<id>")]` for the spec items it proves; an
   untagged test counts as uncovered.
 
