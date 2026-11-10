@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Queues;
 
 /// <summary>The settings an operator gave one queue.</summary>
 public sealed class QueueSettings

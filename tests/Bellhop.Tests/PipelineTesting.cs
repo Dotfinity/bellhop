@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bellhop.Execution;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Bellhop.Tests;

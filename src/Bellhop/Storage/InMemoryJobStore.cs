@@ -1,8 +1,10 @@
 using System.Collections.Frozen;
 using System.Globalization;
+using Bellhop.Nodes;
+using Bellhop.Queues;
 using WaitingJob = (int Priority, long Order, Bellhop.JobId Id);
 
-namespace Bellhop;
+namespace Bellhop.Storage;
 
 /// <summary>
 /// A deterministic job store held in process memory, for development and tests. Its contents last as long as the

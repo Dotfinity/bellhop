@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Storage;
 
 /// <summary>
 /// What a store can do beyond the operations every store has, as <see cref="IJobStore.GetCapabilitiesAsync"/> reports

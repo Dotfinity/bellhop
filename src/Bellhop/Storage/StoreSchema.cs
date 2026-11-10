@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Storage;
 
 /// <summary>
 /// A store's schema versions, as <see cref="IJobStore.GetSchemaAsync"/> reports them: the version stored and the

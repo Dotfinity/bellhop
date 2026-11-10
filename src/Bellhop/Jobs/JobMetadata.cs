@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using Bellhop.Execution;
+using Bellhop.Scheduling;
 
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 /// <summary>
 /// The metadata of a job type at one level (attributes or fluent). A null value means "not set at this level",

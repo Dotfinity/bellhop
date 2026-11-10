@@ -1,4 +1,5 @@
 using System.Reflection;
+using Bellhop.Storage;
 
 namespace Bellhop.Tests;
 

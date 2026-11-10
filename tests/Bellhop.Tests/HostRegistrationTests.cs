@@ -1,4 +1,7 @@
 using System.Reflection;
+using Bellhop.Hosting;
+using Bellhop.Jobs;
+using Bellhop.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;

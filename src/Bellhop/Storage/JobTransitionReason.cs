@@ -1,4 +1,6 @@
-namespace Bellhop;
+using Bellhop.Execution;
+
+namespace Bellhop.Storage;
 
 /// <summary>Why a job changed state.</summary>
 /// <remarks>Stores keep the member's name, so a member is never renamed.</remarks>

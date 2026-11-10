@@ -1,8 +1,11 @@
 using System.Globalization;
+using Bellhop.Execution;
+using Bellhop.Logging;
+using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Bellhop;
+namespace Bellhop.Nodes;
 
 /// <summary>
 /// The worker: the claim loop and the background duties, which a node runs only when AddWorker registered it. The

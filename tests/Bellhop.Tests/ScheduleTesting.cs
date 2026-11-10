@@ -1,3 +1,5 @@
+using Bellhop.Scheduling;
+
 namespace Bellhop.Tests;
 
 public static class ScheduleTesting

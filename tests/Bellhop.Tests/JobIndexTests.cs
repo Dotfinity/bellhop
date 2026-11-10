@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Bellhop.Storage;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Bellhop.Tests;

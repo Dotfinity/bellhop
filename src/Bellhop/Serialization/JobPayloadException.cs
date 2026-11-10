@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Serialization;
 
 /// <summary>A job's payload could not be written or read by the configured <see cref="IJobSerializer"/>.</summary>
 /// <remarks>

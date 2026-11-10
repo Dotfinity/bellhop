@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using Bellhop.Hosting;
+using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;

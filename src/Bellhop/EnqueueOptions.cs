@@ -1,4 +1,5 @@
 using System.Data.Common;
+using Bellhop.Storage;
 
 namespace Bellhop;
 

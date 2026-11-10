@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Storage;
 
 /// <summary>
 /// A store's secondary index: entries that file a job under an index and a value, such as a tag or a correlation id,

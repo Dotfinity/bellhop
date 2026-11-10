@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Storage;
 
 /// <summary>
 /// What a worker node asks <see cref="IJobStore.ClaimJobAsync"/> for: the next enqueued job it can run, and the lease

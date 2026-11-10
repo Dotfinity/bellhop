@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Logging;
 
-namespace Bellhop;
+namespace Bellhop.Logging;
 
 /// <summary>A job's logger: every entry is written inside a scope that carries the job's id, name and attempt.</summary>
 internal sealed class JobLogger(ILogger inner, JobLogScope scope) : ILogger

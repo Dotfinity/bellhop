@@ -1,5 +1,7 @@
 using System.Reflection;
 using System.Text.Json.Nodes;
+using Bellhop.Jobs;
+using Bellhop.Serialization;
 
 namespace Bellhop.Tests;
 

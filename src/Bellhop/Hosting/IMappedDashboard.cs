@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Hosting;
 
 /// <summary>
 /// A dashboard the application mapped on its endpoints. It is mapped after the services are built, so it cannot be a

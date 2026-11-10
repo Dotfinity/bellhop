@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bellhop.Storage;
 
 namespace Bellhop.Tests;
 

@@ -1,7 +1,9 @@
+using Bellhop.Jobs;
+using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
-namespace Bellhop;
+namespace Bellhop.Hosting;
 
 /// <summary>
 /// What AddBellhop was told, for one service collection. Every AddBellhop call on the same services adds to it, and

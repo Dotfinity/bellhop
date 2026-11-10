@@ -1,6 +1,6 @@
 using System.Reflection;
 
-namespace Bellhop;
+namespace Bellhop.Hosting;
 
 /// <summary>
 /// Recognises build-time tools that run the application's entry point to read its services. OpenAPI document

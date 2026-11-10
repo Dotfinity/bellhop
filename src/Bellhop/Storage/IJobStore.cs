@@ -1,4 +1,7 @@
-namespace Bellhop;
+using Bellhop.Nodes;
+using Bellhop.Queues;
+
+namespace Bellhop.Storage;
 
 /// <summary>
 /// The contract every Bellhop store implements, and the only way the engine, the client and the dashboard reach

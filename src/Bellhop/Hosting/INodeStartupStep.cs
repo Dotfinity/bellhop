@@ -1,4 +1,6 @@
-namespace Bellhop;
+using Bellhop.Storage;
+
+namespace Bellhop.Hosting;
 
 /// <summary>
 /// A check or step that runs while the node starts, at its stage's place in the order. Registered in DI; steps of

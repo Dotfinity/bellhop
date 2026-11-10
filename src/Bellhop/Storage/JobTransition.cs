@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Storage;
 
 /// <summary>One change of a job's state, as its history records it.</summary>
 public sealed class JobTransition

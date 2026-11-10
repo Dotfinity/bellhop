@@ -1,3 +1,5 @@
+using Bellhop.Storage;
+
 namespace Bellhop.Tests;
 
 public sealed class ScheduleTests

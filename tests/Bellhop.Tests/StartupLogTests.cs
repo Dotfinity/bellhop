@@ -1,3 +1,6 @@
+using Bellhop.Hosting;
+using Bellhop.Scheduling;
+using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 

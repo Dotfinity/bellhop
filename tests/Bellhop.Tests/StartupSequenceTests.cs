@@ -1,3 +1,5 @@
+using Bellhop.Hosting;
+using Bellhop.Scheduling;
 using Microsoft.Extensions.Options;
 
 namespace Bellhop.Tests;

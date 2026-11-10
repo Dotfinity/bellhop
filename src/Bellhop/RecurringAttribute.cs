@@ -1,3 +1,5 @@
+using Bellhop.Scheduling;
+
 namespace Bellhop;
 
 /// <summary>Declares a recurring job that creates a job of this type on a schedule.</summary>

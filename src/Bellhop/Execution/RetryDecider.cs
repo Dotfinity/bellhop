@@ -1,7 +1,9 @@
+using Bellhop.Logging;
+using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-namespace Bellhop;
+namespace Bellhop.Execution;
 
 /// <summary>
 /// Decides how a failed attempt ends: dead-lettered for a <see cref="PermanentJobFailureException"/>, at the job's last

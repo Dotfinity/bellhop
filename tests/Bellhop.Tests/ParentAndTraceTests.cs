@@ -1,6 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
+using Bellhop.Events;
+using Bellhop.Execution;
+using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Bellhop.Tests;

@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Bellhop;
+namespace Bellhop.Scheduling;
 
 /// <summary>Creates schedules: fixed intervals, and schedules read from their text form.</summary>
 /// <remarks>For cron schedules see <see cref="Cron"/> and <see cref="CronSchedule.Parse(string)"/>.</remarks>

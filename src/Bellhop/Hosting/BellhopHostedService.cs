@@ -1,10 +1,14 @@
 using System.Globalization;
+using Bellhop.Logging;
+using Bellhop.Nodes;
+using Bellhop.Scheduling;
+using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Bellhop;
+namespace Bellhop.Hosting;
 
 /// <summary>
 /// The Bellhop node, as the one hosted service AddBellhop registers. Nothing touches the store before the host starts

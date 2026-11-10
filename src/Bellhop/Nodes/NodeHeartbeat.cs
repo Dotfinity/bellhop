@@ -1,4 +1,6 @@
-namespace Bellhop;
+using Bellhop.Storage;
+
+namespace Bellhop.Nodes;
 
 /// <summary>
 /// What a running worker node publishes with <see cref="IJobStore.RecordHeartbeatAsync"/>: that it is alive, and the

@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Nodes;
 
 /// <summary>A worker node as the store records it: its latest heartbeat.</summary>
 public sealed class NodeRecord

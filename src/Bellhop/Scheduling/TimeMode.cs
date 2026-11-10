@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Scheduling;
 
 /// <summary>Which clock a recurring job's schedule is evaluated on.</summary>
 public enum TimeMode

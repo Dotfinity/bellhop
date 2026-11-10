@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Serialization;
 
 /// <summary>
 /// Writes and reads job payloads and the values of per-job parameters. Every payload and parameter Bellhop stores or

@@ -1,7 +1,7 @@
 using System.Collections;
 using System.Globalization;
 
-namespace Bellhop;
+namespace Bellhop.Logging;
 
 /// <summary>The job's identity as structured scope values, which providers that read scopes attach to each entry.</summary>
 internal sealed class JobLogScope(JobId jobId, string jobName, int attempt) : IReadOnlyList<KeyValuePair<string, object?>>

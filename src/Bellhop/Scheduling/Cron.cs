@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Bellhop;
+namespace Bellhop.Scheduling;
 
 /// <summary>Readable cron schedules, such as <c>Cron.Daily(hour: 3)</c> for 03:00 every day.</summary>
 /// <remarks>The times are read on the recurring job's clock: UTC unless the job is in <see cref="TimeMode.Local"/> mode.</remarks>

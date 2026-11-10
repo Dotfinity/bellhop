@@ -1,7 +1,9 @@
+using Bellhop.Logging;
+using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Bellhop;
+namespace Bellhop.Nodes;
 
 /// <summary>
 /// The background duty that moves due scheduled and failed jobs to enqueued. Only the worker runs it, so a node

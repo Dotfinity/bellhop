@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Scheduling;
 
 /// <summary>How a recurring job declared with <c>AddRecurring</c> evaluates its schedule.</summary>
 public sealed record RecurringJobOptions

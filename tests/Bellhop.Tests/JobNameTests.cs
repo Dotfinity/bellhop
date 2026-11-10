@@ -1,3 +1,5 @@
+using Bellhop.Jobs;
+using Bellhop.Serialization;
 using Bellhop.Tests.Renamed;
 
 namespace Bellhop.Tests;

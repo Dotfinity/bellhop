@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Execution;
 
 /// <summary>
 /// Gives services the context of the job execution they are running in, such as a service a handler depends on.

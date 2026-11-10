@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 
-namespace Bellhop;
+namespace Bellhop.Execution;
 
 /// <summary>
 /// Runs code around the handler of every execution, or of the job types it is registered for, such as logging,

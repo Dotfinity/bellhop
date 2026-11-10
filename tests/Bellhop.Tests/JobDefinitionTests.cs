@@ -1,4 +1,5 @@
 using System.Reflection;
+using Bellhop.Jobs;
 
 namespace Bellhop.Tests;
 

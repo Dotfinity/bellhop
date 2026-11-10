@@ -2,8 +2,9 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Bellhop.Jobs;
 
-namespace Bellhop;
+namespace Bellhop.Serialization;
 
 /// <summary>
 /// The single path between jobs and stored payloads. The type always comes from the registration, and a

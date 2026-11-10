@@ -1,4 +1,6 @@
-namespace Bellhop;
+using Bellhop.Storage;
+
+namespace Bellhop.Queues;
 
 /// <summary>
 /// Pauses and resumes queues, limits how many of a queue's jobs run at once, and turns the maintenance pause on and

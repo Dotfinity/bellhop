@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace Bellhop;
+namespace Bellhop.Storage;
 
 /// <summary>
 /// The exception a failed attempt ended with, as a job's history stores it on the transition that ended the attempt;

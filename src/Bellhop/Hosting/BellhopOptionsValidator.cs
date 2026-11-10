@@ -1,7 +1,8 @@
 using System.Globalization;
+using Bellhop.Execution;
 using Microsoft.Extensions.Options;
 
-namespace Bellhop;
+namespace Bellhop.Hosting;
 
 internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
 {

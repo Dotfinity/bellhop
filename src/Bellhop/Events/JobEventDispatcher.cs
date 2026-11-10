@@ -1,7 +1,9 @@
+using Bellhop.Execution;
+using Bellhop.Logging;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-namespace Bellhop;
+namespace Bellhop.Events;
 
 /// <summary>
 /// Calls every registered <see cref="IJobEvents"/> with an event, after the transition's store write committed. It never

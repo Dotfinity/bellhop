@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Bellhop.Storage;
 
 namespace Bellhop.Tests;
 

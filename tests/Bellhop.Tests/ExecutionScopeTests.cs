@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Autofac;
 using Autofac.Extensions.DependencyInjection;
+using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;

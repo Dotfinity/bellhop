@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Execution;
 
 /// <summary>The AsyncLocal-backed accessor, per Bellhop instance.</summary>
 internal sealed class JobContextAccessor : IJobContextAccessor

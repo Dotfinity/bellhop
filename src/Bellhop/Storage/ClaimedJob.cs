@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Storage;
 
 /// <summary>A job that <see cref="IJobStore.ClaimJobAsync"/> claimed, with the lease token of the claim.</summary>
 public sealed class ClaimedJob

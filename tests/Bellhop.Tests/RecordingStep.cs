@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using Bellhop.Hosting;
+using Bellhop.Storage;
 
 namespace Bellhop.Tests;
 

@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Bellhop;
+namespace Bellhop.Scheduling;
 
 /// <summary>
 /// A schedule that occurs at a fixed interval of elapsed time, created by <see cref="Schedule.Every(TimeSpan)"/>.

@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 
-namespace Bellhop;
+namespace Bellhop.Scheduling;
 
 /// <summary>
 /// A cron schedule of five fields (minute, hour, day of month, month, day of week) or six, with seconds first.

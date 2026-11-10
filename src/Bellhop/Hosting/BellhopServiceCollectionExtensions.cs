@@ -1,8 +1,15 @@
 using Bellhop;
+using Bellhop.Events;
+using Bellhop.Execution;
+using Bellhop.Hosting;
+using Bellhop.Nodes;
+using Bellhop.Serialization;
+using Bellhop.Storage;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
+#pragma warning disable IDE0130 // In the namespace it extends, so AddBellhop needs no using.
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>Registers Bellhop with dependency injection.</summary>

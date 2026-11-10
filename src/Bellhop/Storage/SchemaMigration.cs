@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Storage;
 
 /// <summary>An embedded schema migration that <see cref="IJobStore.MigrateAsync"/> applied.</summary>
 /// <param name="Version">The schema version the migration brings the store to.</param>

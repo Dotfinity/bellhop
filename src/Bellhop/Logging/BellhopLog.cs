@@ -1,6 +1,7 @@
+using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 
-namespace Bellhop;
+namespace Bellhop.Logging;
 
 /// <summary>
 /// Bellhop's log events: the node's in the 1000s, jobs' in the 2000s. The event ids are stable: operators filter and

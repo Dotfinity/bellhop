@@ -3,7 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
-namespace Bellhop;
+namespace Bellhop.Hosting;
 
 /// <summary>
 /// Registers an options type so that a value set in code wins over configuration: the section is bound before every

@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 
-namespace Bellhop;
+namespace Bellhop.Execution;
 
 /// <summary>Runs the rest of an execution's pipeline.</summary>
 /// <param name="ctx">The execution.</param>

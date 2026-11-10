@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Execution;
 
 /// <summary>
 /// Decides whether a job whose attempt failed is tried again. Register one in dependency injection with

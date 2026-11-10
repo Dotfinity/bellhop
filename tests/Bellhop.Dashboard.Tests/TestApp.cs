@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bellhop.Hosting;
 using Bellhop.Tests;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;

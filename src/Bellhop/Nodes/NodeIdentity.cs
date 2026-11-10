@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
 
-namespace Bellhop;
+namespace Bellhop.Nodes;
 
 /// <summary>
 /// The id of this Bellhop node: what claims record as the lease owner and transitions as the node that made them.

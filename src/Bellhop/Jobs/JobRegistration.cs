@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 /// <summary>A registered job type: its stable name, aliases and handler.</summary>
 internal sealed class JobRegistration

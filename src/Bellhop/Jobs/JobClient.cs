@@ -1,10 +1,16 @@
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Serialization;
+using Bellhop.Events;
+using Bellhop.Execution;
+using Bellhop.Logging;
+using Bellhop.Nodes;
+using Bellhop.Serialization;
+using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 internal sealed class JobClient(
     JobRegistry jobs,

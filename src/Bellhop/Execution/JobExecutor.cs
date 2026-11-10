@@ -1,10 +1,15 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
+using Bellhop.Hosting;
+using Bellhop.Jobs;
+using Bellhop.Logging;
+using Bellhop.Serialization;
+using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-namespace Bellhop;
+namespace Bellhop.Execution;
 
 /// <summary>
 /// Runs one execution of a claimed job: a dependency-injection scope of its own, the job read from its payload, the

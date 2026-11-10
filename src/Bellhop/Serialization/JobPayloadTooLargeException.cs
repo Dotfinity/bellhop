@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Serialization;
 
 /// <summary>
 /// A job's serialized payload is larger than <see cref="BellhopOptions.PayloadHardLimit"/>, so the call that created it

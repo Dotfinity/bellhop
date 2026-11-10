@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Queues;
 
 /// <summary>
 /// What operators have set to hold back claims across every node sharing a store: the maintenance pause, and the

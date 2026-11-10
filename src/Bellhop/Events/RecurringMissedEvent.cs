@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Events;
 
 /// <summary>A recurring job's missed due instants, as <see cref="IJobEvents.OnRecurringMissed"/> hears of them.</summary>
 public sealed class RecurringMissedEvent

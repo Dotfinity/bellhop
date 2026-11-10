@@ -1,6 +1,8 @@
+using Bellhop.Jobs;
+using Bellhop.Storage;
 using Microsoft.Extensions.Options;
 
-namespace Bellhop;
+namespace Bellhop.Hosting;
 
 internal sealed class BellhopWorkerOptionsValidator : IValidateOptions<BellhopWorkerOptions>
 {

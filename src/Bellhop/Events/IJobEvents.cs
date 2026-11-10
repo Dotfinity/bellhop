@@ -1,4 +1,6 @@
-namespace Bellhop;
+using Bellhop.Execution;
+
+namespace Bellhop.Events;
 
 /// <summary>
 /// Observes jobs' transitions. Register implementations in dependency injection, with any lifetime; every one

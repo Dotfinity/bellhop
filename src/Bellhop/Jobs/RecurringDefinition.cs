@@ -1,4 +1,6 @@
-namespace Bellhop;
+using Bellhop.Scheduling;
+
+namespace Bellhop.Jobs;
 
 /// <summary>
 /// A recurring job declared in code: its schedule, the payload each run gets (null for none) and how the schedule

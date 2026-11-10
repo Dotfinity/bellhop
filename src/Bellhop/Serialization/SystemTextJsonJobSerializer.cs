@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 
-namespace Bellhop;
+namespace Bellhop.Serialization;
 
 /// <summary>
 /// The default <see cref="IJobSerializer"/>: System.Text.Json, writing plain JSON objects without type names.

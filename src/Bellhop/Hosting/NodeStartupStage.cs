@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Hosting;
 
 /// <summary>Where a startup step runs in the node's start.</summary>
 internal enum NodeStartupStage

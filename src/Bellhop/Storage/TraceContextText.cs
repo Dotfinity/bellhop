@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 
-namespace Bellhop;
+namespace Bellhop.Storage;
 
 /// <summary>
 /// A job's trace context as stores keep it: the W3C Trace Context <c>traceparent</c> and <c>tracestate</c> values.

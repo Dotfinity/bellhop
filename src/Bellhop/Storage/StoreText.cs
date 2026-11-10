@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Storage;
 
 /// <summary>The rules for text that every store must be able to keep and compare exactly.</summary>
 internal static class StoreText

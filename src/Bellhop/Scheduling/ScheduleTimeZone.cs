@@ -1,6 +1,6 @@
 using System.Security;
 
-namespace Bellhop;
+namespace Bellhop.Scheduling;
 
 /// <summary>Turns a recurring job's time mode and zone into the zone its schedule is evaluated in.</summary>
 /// <remarks>

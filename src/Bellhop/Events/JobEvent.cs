@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Events;
 
 /// <summary>A job's transition, as <see cref="IJobEvents"/> hears of it.</summary>
 public sealed class JobEvent

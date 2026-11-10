@@ -1,7 +1,12 @@
+using Bellhop.Events;
+using Bellhop.Jobs;
+using Bellhop.Logging;
+using Bellhop.Nodes;
+using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Bellhop;
+namespace Bellhop.Execution;
 
 /// <summary>
 /// The worker's claim loop: it claims the next job it has a handler for while it holds fewer claims than its

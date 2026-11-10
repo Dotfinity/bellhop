@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 
-namespace Bellhop;
+namespace Bellhop.Execution;
 
 /// <summary>
 /// The retry delays of a job: the wait after its first, second, third... failed attempt, the last one repeating for

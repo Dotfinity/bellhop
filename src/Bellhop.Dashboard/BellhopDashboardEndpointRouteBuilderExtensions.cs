@@ -1,9 +1,10 @@
 using System.Diagnostics.CodeAnalysis;
-using Bellhop;
 using Bellhop.Dashboard;
+using Bellhop.Hosting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 
+#pragma warning disable IDE0130 // In the namespace it extends, so MapBellhopDashboard needs no using.
 namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>Maps the Bellhop dashboard on ASP.NET Core endpoint routing.</summary>

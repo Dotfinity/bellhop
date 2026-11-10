@@ -1,4 +1,6 @@
 using System.Reflection;
+using Bellhop.Jobs;
+using Bellhop.Scheduling;
 
 namespace Bellhop.Tests;
 

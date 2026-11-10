@@ -1,3 +1,5 @@
+using Bellhop.Storage;
+
 namespace Bellhop.Tests;
 
 /// <summary>Which job a claim takes: the worker's queues in order, then priority, then the order jobs entered Enqueued.</summary>

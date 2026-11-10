@@ -1,7 +1,9 @@
 using System.Globalization;
+using Bellhop.Logging;
+using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 
-namespace Bellhop;
+namespace Bellhop.Queues;
 
 internal sealed class QueueManager(NodeStore node, ILogger<QueueManager> logger) : IQueueManager
 {

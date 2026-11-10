@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Storage;
 
 /// <summary>
 /// The store the node runs on, once it is running. The client reaches the store only through it, so it never creates

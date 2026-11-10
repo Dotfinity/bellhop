@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Storage;
 
 /// <summary>Which page of an <see cref="IJobIndex.QueryAsync"/> result to read.</summary>
 /// <remarks>

@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Execution;
 
 /// <summary>One execution of a job, as execution middleware sees it.</summary>
 public sealed class JobExecutionContext

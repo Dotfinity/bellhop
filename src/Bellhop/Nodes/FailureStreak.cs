@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Nodes;
 
 /// <summary>
 /// Failures in a row of a loop that retries a store call, and which of them to log as warnings: the first, then the

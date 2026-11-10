@@ -1,8 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using Bellhop.Storage;
 
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 /// <summary>
 /// The job name table: the only way from a stored job name to a job type and its handler. Stored data never

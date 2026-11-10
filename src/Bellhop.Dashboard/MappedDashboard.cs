@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Bellhop.Hosting;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Http;

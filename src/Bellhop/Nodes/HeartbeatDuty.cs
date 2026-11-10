@@ -1,7 +1,10 @@
+using Bellhop.Jobs;
+using Bellhop.Logging;
+using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
-namespace Bellhop;
+namespace Bellhop.Nodes;
 
 /// <summary>
 /// The background duty that keeps this worker node's record in the store and marks jobs that no worker node can run

@@ -1,3 +1,4 @@
+using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -48,7 +49,7 @@ public sealed class TransactionalEnqueueTests
         foreach (var call in EnqueueTests.CreatingCalls(client, new EnqueueOptions { Transaction = transaction }))
         {
             await FluentActions.Awaiting(call).Should().ThrowAsync<NotSupportedException>()
-                .WithMessage("The store Bellhop.InMemoryJobStore does not support transactional enqueue (StoreCapabilities.TransactionalEnqueue)*nothing was stored*");
+                .WithMessage("The store Bellhop.Storage.InMemoryJobStore does not support transactional enqueue (StoreCapabilities.TransactionalEnqueue)*nothing was stored*");
         }
 
         (await host.Services.GetRequiredService<IJobStore>().GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull();

@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 
-namespace Bellhop;
+namespace Bellhop.Serialization;
 
 /// <summary>The serializer Bellhop uses when the application registers none.</summary>
 internal static class DefaultJobSerializer

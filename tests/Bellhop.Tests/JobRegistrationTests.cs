@@ -1,5 +1,7 @@
+using Bellhop.Jobs;
 using Bellhop.ScanFixtures.Alpha;
 using Bellhop.ScanFixtures.Beta;
+using Bellhop.Scheduling;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;

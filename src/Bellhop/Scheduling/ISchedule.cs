@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Scheduling;
 
 /// <summary>
 /// When a recurring job occurs. Bellhop ships cron schedules (<see cref="CronSchedule"/>, <see cref="Cron"/>) and

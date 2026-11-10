@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 internal static class JobMetadataRules
 {
