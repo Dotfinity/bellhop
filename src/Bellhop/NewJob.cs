@@ -10,6 +10,12 @@ namespace Bellhop;
 /// </remarks>
 public sealed class NewJob
 {
+    /// <summary>The longest job name, in UTF-16 characters, that every store must keep.</summary>
+    public const int MaxNameLength = 200;
+
+    /// <summary>The longest queue name, in UTF-16 characters, that every store must keep.</summary>
+    public const int MaxQueueLength = 200;
+
     /// <summary>Creates the request.</summary>
     /// <param name="name">The job's stable name.</param>
     /// <param name="payload">The serialized job, a JSON document.</param>
@@ -19,16 +25,17 @@ public sealed class NewJob
     /// <param name="delay">How long after the store's current time it should run, or null.</param>
     /// <exception cref="ArgumentNullException"><paramref name="name"/>, <paramref name="payload"/> or <paramref name="queue"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// The name or queue is blank or padded, the payload is empty, or both <paramref name="scheduledAt"/> and
-    /// <paramref name="delay"/> are given.
+    /// The name or queue is blank, padded, longer than <see cref="MaxNameLength"/> or <see cref="MaxQueueLength"/>, or
+    /// holds a control character or an unpaired surrogate; the payload is empty; or both <paramref name="scheduledAt"/>
+    /// and <paramref name="delay"/> are given.
     /// </exception>
     public NewJob(string name, string payload, string queue, int priority = 0, DateTimeOffset? scheduledAt = null, TimeSpan? delay = null)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(payload);
         ArgumentNullException.ThrowIfNull(queue);
-        RequireIdentifier(name, nameof(name));
-        RequireIdentifier(queue, nameof(queue));
+        RequireIdentifier(name, MaxNameLength, nameof(name));
+        RequireIdentifier(queue, MaxQueueLength, nameof(queue));
         ArgumentException.ThrowIfNullOrEmpty(payload);
         if (scheduledAt is not null && delay is not null)
         {
@@ -61,12 +68,38 @@ public sealed class NewJob
     /// <summary>Gets how long after the store's current time the job should run; null when it is not scheduled after a delay.</summary>
     public TimeSpan? Delay { get; }
 
-    private static void RequireIdentifier(string value, string parameterName)
+    /// <summary>
+    /// Why a name or queue cannot be stored, or null when it can. It never quotes the value, so control characters in
+    /// it cannot reach a log line or an exception message.
+    /// </summary>
+    internal static string? FindIdentifierProblem(string value, int maxLength)
     {
+        if (StoreText.FindProblem(value, maxLength, allowBlank: false) is { } problem)
+        {
+            return problem;
+        }
+
         if (!JobMetadataRules.IsValidIdentifier(value))
         {
-            throw new ArgumentException(
-                $"{JobMetadataRules.Quote(value)} is not valid: it must not be blank or start or end with whitespace.", parameterName);
+            return "The text starts or ends with white space.";
+        }
+
+        for (var i = 0; i < value.Length; i++)
+        {
+            if (char.IsControl(value[i]))
+            {
+                return $"The text holds a control character at position {i}.";
+            }
+        }
+
+        return null;
+    }
+
+    private static void RequireIdentifier(string value, int maxLength, string parameterName)
+    {
+        if (FindIdentifierProblem(value, maxLength) is { } problem)
+        {
+            throw new ArgumentException($"The {parameterName} is not valid. {problem}", parameterName);
         }
     }
 }

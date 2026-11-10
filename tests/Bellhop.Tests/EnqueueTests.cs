@@ -262,20 +262,105 @@ public sealed class EnqueueTests
         await FluentActions.Awaiting(() => node.Client.GetAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
     }
 
+    // Keyed by name, so test discovery never has to serialize a NUL or a lone surrogate.
+    private static readonly Dictionary<string, (string Value, string Problem)> InvalidNames = new()
+    {
+        ["empty"] = ("", "*empty or white space*"),
+        ["blank"] = (" ", "*empty or white space*"),
+        ["padded"] = (" padded", "*starts or ends with white space*"),
+        ["nul"] = ("a\0b", "*NUL character at position 1*"),
+        ["lone surrogate"] = ("a\uD800b", "*unpaired surrogate at position 1*"),
+        ["line break"] = ("a\r\nFAKE LOG LINE", "*control character at position 1*"),
+        ["C1 control"] = ("a\u0085b", "*control character at position 1*"),
+        ["too long"] = (new string('q', NewJob.MaxQueueLength + 1), "*201 characters long; at most 200*"),
+    };
+
     [Theory]
     [Trait("Req", "TECH-20")]
-    [InlineData("")]
-    [InlineData(" ")]
-    [InlineData(" padded")]
-    public async Task InvalidQueueGivenPerCall_IsRejected_AndNothingIsStored(string queue)
+    [InlineData("empty")]
+    [InlineData("blank")]
+    [InlineData("padded")]
+    [InlineData("nul")]
+    [InlineData("lone surrogate")]
+    [InlineData("line break")]
+    [InlineData("C1 control")]
+    [InlineData("too long")]
+    public async Task InvalidQueueGivenPerCall_IsRejected_WithoutQuotingIt_AndNothingIsStoredOrLogged(string invalid)
     {
+        var (queue, problem) = InvalidNames[invalid];
         var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
         await using var node = await JobNode.StartAsync(store);
 
-        await FluentActions.Awaiting(() => node.Client.EnqueueAsync(new PlainJob("a", 1), new EnqueueOptions { Queue = queue }, Ct))
-            .Should().ThrowAsync<ArgumentException>().WithMessage("EnqueueOptions.Queue is*must not be blank*");
+        foreach (var call in CreatingCalls(node.Client, new EnqueueOptions { Queue = queue }))
+        {
+            var thrown = await FluentActions.Awaiting(call).Should().ThrowAsync<ArgumentException>()
+                .WithMessage("EnqueueOptions.Queue is not a valid queue name, so nothing was stored. " + problem);
+            if (queue.Trim().Length > 0)
+            {
+                thrown.Which.Message.Should().NotContain(queue.Trim(), "the queue may come from user input and is never quoted");
+            }
+        }
 
         (await store.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull();
+        node.Logs.Entries.Should().NotContain(e => e.EventId.Id >= 2000, "the caller's mistake is thrown, not logged");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-120")]
+    public async Task ConfiguredQueueThatNoStoreCanKeep_IsRejected_NamingWhereItCameFrom()
+    {
+        var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
+        await using var node = await JobNode.StartAsync(
+            store,
+            configure: bellhop => bellhop.ConfigureJob<BareJob>(job => job.Queue(new string('q', NewJob.MaxQueueLength + 1))));
+
+        await FluentActions.Awaiting(() => node.Client.EnqueueAsync(new BareJob(), ct: Ct))
+            .Should().ThrowAsync<ArgumentException>()
+            .WithMessage("The queue configured for job \"BareJob\" is not a valid queue name, so nothing was stored.*201 characters long*");
+
+        (await store.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-20")]
+    public async Task QueueOfTheLongestAllowedLength_IsStored()
+    {
+        await using var node = await JobNode.StartAsync(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)));
+        var queue = new string('q', NewJob.MaxQueueLength);
+
+        var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), new EnqueueOptions { Queue = queue }, Ct);
+
+        (await node.Client.GetAsync(id, Ct))!.Queue.Should().Be(queue);
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-120")]
+    [InlineData("empty")]
+    [InlineData("blank")]
+    [InlineData("padded")]
+    [InlineData("nul")]
+    [InlineData("lone surrogate")]
+    [InlineData("line break")]
+    [InlineData("C1 control")]
+    [InlineData("too long")]
+    public void NewJob_RejectsANameOrQueueThatNoStoreCanKeep_WithoutQuotingIt(string invalid)
+    {
+        var (value, problem) = InvalidNames[invalid];
+
+        foreach (var (create, parameter) in new (Func<NewJob>, string)[]
+        {
+            (() => new NewJob(value, "{}", "default"), "name"),
+            (() => new NewJob("PlainJob", "{}", value), "queue"),
+        })
+        {
+            var thrown = FluentActions.Invoking(create).Should().Throw<ArgumentException>()
+                .WithMessage($"The {parameter} is not valid. {problem}").Which;
+            thrown.ParamName.Should().Be(parameter);
+            if (value.Trim().Length > 0)
+            {
+                thrown.Message.Should().NotContain(value.Trim());
+            }
+        }
     }
 
     public static TheoryData<string, EnqueueOptions> UnsupportedOptions() => new()

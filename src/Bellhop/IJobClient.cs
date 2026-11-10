@@ -32,7 +32,10 @@ public interface IJobClient
     /// <param name="ct">Cancels the call.</param>
     /// <returns>The job's id.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
-    /// <exception cref="ArgumentException">The queue in <paramref name="options"/> is blank or padded.</exception>
+    /// <exception cref="ArgumentException">
+    /// The queue is blank, padded, longer than <see cref="NewJob.MaxQueueLength"/>, or holds a control character or an
+    /// unpaired surrogate; nothing was stored.
+    /// </exception>
     /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
     /// <exception cref="NotSupportedException">
     /// <paramref name="options"/> sets a setting this version does not support, or a transaction on a store without
@@ -55,7 +58,10 @@ public interface IJobClient
     /// <param name="ct">Cancels the call.</param>
     /// <returns>The job's id.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
-    /// <exception cref="ArgumentException">The queue in <paramref name="options"/> is blank or padded.</exception>
+    /// <exception cref="ArgumentException">
+    /// The queue is blank, padded, longer than <see cref="NewJob.MaxQueueLength"/>, or holds a control character or an
+    /// unpaired surrogate; nothing was stored.
+    /// </exception>
     /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
     /// <exception cref="NotSupportedException">
     /// <paramref name="options"/> sets a setting this version does not support, or a transaction on a store without
@@ -78,7 +84,10 @@ public interface IJobClient
     /// <param name="ct">Cancels the call.</param>
     /// <returns>The job's id.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
-    /// <exception cref="ArgumentException">The queue in <paramref name="options"/> is blank or padded.</exception>
+    /// <exception cref="ArgumentException">
+    /// The queue is blank, padded, longer than <see cref="NewJob.MaxQueueLength"/>, or holds a control character or an
+    /// unpaired surrogate; nothing was stored.
+    /// </exception>
     /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
     /// <exception cref="NotSupportedException">
     /// <paramref name="options"/> sets a setting this version does not support, or a transaction on a store without

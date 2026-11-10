@@ -10,15 +10,23 @@ internal static class StoreText
     public static void Validate(string? text, int maxLength, bool allowBlank, string paramName)
     {
         ArgumentNullException.ThrowIfNull(text, paramName);
+        if (FindProblem(text, maxLength, allowBlank) is { } problem)
+        {
+            throw new ArgumentException(problem, paramName);
+        }
+    }
 
+    /// <summary>What <see cref="Validate"/> rejects the text for, or null when it is valid. It never quotes the text.</summary>
+    public static string? FindProblem(string text, int maxLength, bool allowBlank)
+    {
         if (text.Length == 0 || (!allowBlank && string.IsNullOrWhiteSpace(text)))
         {
-            throw new ArgumentException(allowBlank ? "The text is empty." : "The text is empty or white space.", paramName);
+            return allowBlank ? "The text is empty." : "The text is empty or white space.";
         }
 
         if (text.Length > maxLength)
         {
-            throw new ArgumentException($"The text is {text.Length} characters long; at most {maxLength} are allowed.", paramName);
+            return $"The text is {text.Length} characters long; at most {maxLength} are allowed.";
         }
 
         for (var i = 0; i < text.Length; i++)
@@ -26,7 +34,7 @@ internal static class StoreText
             var c = text[i];
             if (c == '\0')
             {
-                throw new ArgumentException($"The text holds a NUL character at position {i}.", paramName);
+                return $"The text holds a NUL character at position {i}.";
             }
 
             if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
@@ -35,8 +43,10 @@ internal static class StoreText
             }
             else if (char.IsSurrogate(c))
             {
-                throw new ArgumentException($"The text holds an unpaired surrogate at position {i}.", paramName);
+                return $"The text holds an unpaired surrogate at position {i}.";
             }
         }
+
+        return null;
     }
 }

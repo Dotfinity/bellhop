@@ -49,10 +49,14 @@ internal sealed class JobClient(
         RejectUnsupported(options);
         var metadata = jobs.GetMetadata(registration);
         var queue = options?.Queue ?? metadata.Queue ?? BellhopWorkerOptions.DefaultQueue;
-        if (!JobMetadataRules.IsValidIdentifier(queue))
+        if (NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is { } problem)
         {
+            var source = options?.Queue is null
+                ? $"The queue configured for job \"{registration.Name}\""
+                : $"{nameof(EnqueueOptions)}.{nameof(EnqueueOptions.Queue)}";
             throw new ArgumentException(
-                $"EnqueueOptions.Queue is {JobMetadataRules.Quote(queue)}; a queue name must not be blank or start or end with whitespace.",
+                $"{source} is not a valid queue name, so nothing was stored. {problem} A queue name is 1 to " +
+                $"{NewJob.MaxQueueLength} characters, with no control character and no white space at either end.",
                 nameof(options));
         }
 
