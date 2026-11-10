@@ -320,6 +320,9 @@ public sealed class DashboardAccessTests
             new("anonymous viewers and a policy", "Production", d => d.AllowAnonymous().RequireAuthorization(TestAuth.StaffPolicy), Requirement.Staff, AllowAnonymous: true),
             new("anonymous viewers and separate policies", "Staging",
                 d => d.AllowAnonymous().RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy), Requirement.Policies, AllowAnonymous: true),
+            new("a policy anonymous requests pass", "Production", d => d.RequireAuthorization(TestAuth.AnyonePolicy), Requirement.Anyone, AllowAnonymous: false),
+            new("anonymous viewers and a policy anonymous requests pass", "Production",
+                d => d.AllowAnonymous().RequireAuthorization(TestAuth.AnyonePolicy), Requirement.Anyone, AllowAnonymous: true),
         ];
 
         public bool OpenInDevelopment => Requirement == Requirement.None && Environment == "Development";
@@ -329,7 +332,7 @@ public sealed class DashboardAccessTests
 
         public DashboardPermission Level(Principal principal)
         {
-            if (!Passes(principal))
+            if (!Qualifies(principal))
             {
                 return AnonymousGrant;
             }
@@ -363,15 +366,19 @@ public sealed class DashboardAccessTests
             }
 
             // Where signing in could grant the permission, the scheme answers, as on any endpoint.
-            return Requirement != Requirement.None && !Passes(principal) ? challengeOrForbid : StatusCodes.Status403Forbidden;
+            return Requirement != Requirement.None && !Qualifies(principal) ? challengeOrForbid : StatusCodes.Status403Forbidden;
         }
 
         private bool Passes(Principal principal) => Requirement switch
         {
             Requirement.Staff => principal.Has(TestAuth.Staff),
             Requirement.Policies => principal.IsAuthenticated,
+            Requirement.Anyone => true,
             _ => false,
         };
+
+        // Outside the Development grant, more than the anonymous grant needs an authenticated principal (dashboard A-7).
+        private bool Qualifies(Principal principal) => principal.IsAuthenticated && Passes(principal);
 
         public override string ToString() => Name;
     }
@@ -381,6 +388,7 @@ public sealed class DashboardAccessTests
         None,
         Staff,
         Policies,
+        Anyone,
     }
 
     /// <summary>A result handler that lets every request through, as a careless customisation might.</summary>

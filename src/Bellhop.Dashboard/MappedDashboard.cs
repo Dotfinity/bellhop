@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Http;
@@ -127,9 +128,11 @@ internal sealed class MappedDashboard : IMappedDashboard
 
         if (rules.Any(r => r.AnonymousGrant == DashboardPermission.View))
         {
-            var operators = rules.Any(r => r.HasRequirement)
-                ? "Requests that pass its authorization requirement can operate."
-                : "No request can operate; add an authorization requirement to let signed-in users operate.";
+            var operators = !rules.Any(r => r.HasRequirement)
+                ? "No request can operate; add an authorization requirement to let signed-in users operate."
+                : settings.Policies is { } policies
+                    ? $"Signed-in requests that pass its operate policy {policies.Operate} can operate."
+                    : "Signed-in requests that pass its authorization requirement can operate.";
             DashboardLog.OpenToAnonymousViewers(_logger, display, operators);
         }
 
@@ -199,7 +202,13 @@ internal sealed class MappedDashboard : IMappedDashboard
             var evaluator = services.GetRequiredService<IPolicyEvaluator>();
             var authenticated = await evaluator.AuthenticateAsync(requirement, context).ConfigureAwait(false);
             var result = await evaluator.AuthorizeAsync(requirement, authenticated, context, context).ConfigureAwait(false);
-            if (result.Succeeded)
+            if (result.Succeeded && !IsAuthenticated(context.User))
+            {
+                // A policy that passes anonymous requests (on the client's address, say) still grants only the
+                // anonymous grant: operate needs a principal to attribute the action to. Signing in may grant more.
+                failed = PolicyAuthorizationResult.Challenge();
+            }
+            else if (result.Succeeded)
             {
                 var granted = await PermissionByPoliciesAsync(context, settings.Policies).ConfigureAwait(false);
                 permission = granted > permission ? granted : permission;
@@ -216,7 +225,7 @@ internal sealed class MappedDashboard : IMappedDashboard
             {
                 // Signing in may grant the permission, so the scheme challenges or forbids as on any endpoint.
                 LogRefused(context, failed.Challenged ? StatusCodes.Status401Unauthorized : StatusCodes.Status403Forbidden,
-                    "the request does not pass the dashboard's authorization requirement");
+                    "the request is not authenticated, or does not pass the dashboard's authorization requirement");
                 var handler = context.RequestServices.GetRequiredService<IAuthorizationMiddlewareResultHandler>();
 
                 // Not the endpoint: a custom handler that calls next on a failure must still not reach it.
@@ -234,7 +243,7 @@ internal sealed class MappedDashboard : IMappedDashboard
             return;
         }
 
-        var isAuthenticated = context.User.Identity?.IsAuthenticated == true;
+        var isAuthenticated = IsAuthenticated(context.User);
         var principal = isAuthenticated ? context.User.Identity!.Name : null;
         if (principal is null && rules.AnonymousGrant == DashboardPermission.Operate)
         {
@@ -244,6 +253,9 @@ internal sealed class MappedDashboard : IMappedDashboard
         context.Features.Set(new DashboardAccess(permission, principal, isAuthenticated, settings.ReadOnly));
         await next(context).ConfigureAwait(false);
     }
+
+    // As DenyAnonymousAuthorizationRequirement decides it: any authenticated identity counts.
+    private static bool IsAuthenticated(ClaimsPrincipal user) => user.Identities.Any(i => i.IsAuthenticated);
 
     private static async Task<AuthorizationPolicy> RequirementAsync(Endpoint endpoint, DashboardAccessRules rules, IServiceProvider services)
     {

@@ -193,7 +193,43 @@ public sealed class DashboardStartupTests
         (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, staff)).StatusCode.Should().Be(HttpStatusCode.NoContent);
         (await app.WrittenAsync()).Should().Be(1);
         app.Logged("DashboardOpenToAnonymousViewers").Should().ContainSingle()
-            .Which.Message.Should().Contain("Requests that pass its authorization requirement can operate.");
+            .Which.Message.Should().Contain("Signed-in requests that pass its authorization requirement can operate.");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-342")]
+    [Trait("Req", "INV-301")]
+    public async Task AllowAnonymousWithAPolicyAnonymousRequestsPass_AnonymousRequestsStillOnlyView()
+    {
+        await using var app = TestApp.Create(
+            "Production",
+            a => a.MapBellhopDashboard(TestApp.Path).AllowAnonymous().RequireAuthorization(TestAuth.AnyonePolicy).WithOperateProbe(),
+            recordingStore: false);
+        await app.StartAsync();
+
+        var access = await Json.ReadAsync(await app.GetAsync("/jobs/api/access"));
+        access.GetProperty("permission").GetString().Should().Be("view");
+        access.GetProperty("principal").ValueKind.Should().Be(System.Text.Json.JsonValueKind.Null);
+        (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await app.WrittenAsync()).Should().Be(0);
+        (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, new Principal("olga"))).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await app.WrittenAsync()).Should().Be(1);
+        app.Logged("DashboardOpenToAnonymousViewers").Should().ContainSingle()
+            .Which.Message.Should().Contain("never operate").And.Contain("Signed-in requests");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-342")]
+    public async Task AllowAnonymousWithPermissionPolicies_WarningNamesTheOperatePolicy()
+    {
+        await using var app = TestApp.Create(
+            "Production",
+            a => a.MapBellhopDashboard(TestApp.Path).AllowAnonymous().RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
+            recordingStore: false);
+        await app.StartAsync();
+
+        app.Logged("DashboardOpenToAnonymousViewers").Should().ContainSingle()
+            .Which.Message.Should().Contain($"Signed-in requests that pass its operate policy {TestAuth.OperatePolicy} can operate.");
     }
 
     [Fact]

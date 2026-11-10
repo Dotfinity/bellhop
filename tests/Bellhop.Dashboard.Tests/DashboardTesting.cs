@@ -235,6 +235,9 @@ internal static class TestAuth
     public const string OperatePolicy = "BellhopOperate";
     public const string StaffPolicy = "Staff";
 
+    /// <summary>Passes every request, signed in or not, as a policy on the client's address might.</summary>
+    public const string AnyonePolicy = "Anyone";
+
     public static void Add(IServiceCollection services)
     {
         services.AddAuthentication(Scheme).AddScheme<AuthenticationSchemeOptions, Handler>(Scheme, null);
@@ -243,6 +246,7 @@ internal static class TestAuth
             options.AddPolicy(StaffPolicy, p => p.RequireClaim(ClaimType, Staff));
             options.AddPolicy(ViewPolicy, p => p.RequireClaim(ClaimType, "view"));
             options.AddPolicy(OperatePolicy, p => p.RequireClaim(ClaimType, "operate"));
+            options.AddPolicy(AnyonePolicy, p => p.RequireAssertion(_ => true));
         });
     }
 

@@ -45,7 +45,7 @@ internal sealed record DashboardAccessRules(bool HasRequirement, bool UsesFallba
         }
         else if (endpoint.AllowAnonymous)
         {
-            // Never operate: outside an open Development dashboard, operate needs a principal that passed a requirement.
+            // Never operate: outside an open Development dashboard, operate needs an authenticated principal that passed a requirement.
             grant = DashboardPermission.View;
         }
 
