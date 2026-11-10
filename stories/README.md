@@ -34,7 +34,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 |---|---|---|---|---|---|---|
 | 1 | [ST-001 Set up the repository, packages and CI gates](completed/m1-core-preview/001-repository-and-ci.md) | m1-core-preview | M1 | – | 1 | done (2026-11-10) |
 | 2 | [ST-002 Define jobs, handlers and their payload contract](completed/m1-core-preview/002-job-contracts.md) | m1-core-preview | M1 | ST-001 | 2 | done (2026-11-10) |
-| 3 | [ST-003 Evaluate cron and interval schedules in UTC or a local time zone](m1-core-preview/003-schedules.md) | m1-core-preview | M1 | ST-002 | 3 | in progress |
+| 3 | [ST-003 Evaluate cron and interval schedules in UTC or a local time zone](completed/m1-core-preview/003-schedules.md) | m1-core-preview | M1 | ST-002 | 3 | done (2026-11-10) |
 | 4 | [ST-004 Define the job store contract and the in-memory store](completed/m1-core-preview/004-store-contract.md) | m1-core-preview | M1 | ST-002 | 3 | done (2026-11-10) |
 | 5 | [ST-005 Register Bellhop with AddBellhop, AddClient and AddWorker](m1-core-preview/005-host-registration.md) | m1-core-preview | M1 | ST-004, ST-003 | 4 | not started |
 | 6 | [ST-006 Start a node: option validation, schema checks and the startup summary](m1-core-preview/006-node-startup.md) | m1-core-preview | M1 | ST-005 | 5 | not started |
