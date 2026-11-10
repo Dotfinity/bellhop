@@ -73,6 +73,30 @@ public sealed class MiddlewareTests
 
     [Fact]
     [Trait("Req", "TECH-28")]
+    public async Task FilterThatThrowsOnce_FailsThatExecutionOnly_AndIsAskedAgainForTheNext()
+    {
+        var log = new PipelineLog();
+        var calls = 0;
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await using var node = await JobNode.StartAsync(
+            store,
+            worker: true,
+            configure: b => b.AddPipeJobs(log).UseMiddleware<OnlyPipeJobsMiddleware>(type =>
+                Interlocked.Increment(ref calls) == 1 ? throw new InvalidOperationException("configuration not loaded yet") : type == typeof(PipeJob)));
+
+        var first = await node.Client.EnqueueAsync(new PipeJob(1), ct: Ct);
+        await node.RunUntilAsync(() => node.Logged("JobExecutionFailed").Count == 1, "the first execution failed");
+        var second = await node.Client.EnqueueAsync(new PipeJob(2), ct: Ct);
+        await node.RunUntilAsync(() => store.Job(second).State == JobState.Succeeded, "the next job of the type succeeded");
+
+        node.Logged("JobExecutionFailed").Single().Message.Should().Contain(first.Value);
+        log.StepsOf(1).Should().BeEmpty();
+        log.StepsOf(2).Should().Equal("OnlyPipeJobsMiddleware before", "handler", "OnlyPipeJobsMiddleware after");
+        Volatile.Read(ref calls).Should().Be(2, "a filter that threw is asked again, and its answer is then kept");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-28")]
     [Trait("Req", "INV-122")]
     public async Task MiddlewareWithAScopedDependency_GetsANewInstanceEachExecution_AndTheHandlersWithinOne()
     {

@@ -25,7 +25,8 @@ internal sealed class JobExecutor(
     ILoggerFactory loggers,
     ILogger<JobExecutor> logger)
 {
-    // Lazy, so a job type's filter is asked once even when its first executions start together.
+    // Lazy, so a job type's filter is asked once even when its first executions start together. An answer is kept only
+    // once the filters returned one.
     private readonly ConcurrentDictionary<JobRegistration, Lazy<Type[]>> _middleware = new();
 
     /// <summary>Runs the job's middleware and handler once.</summary>
@@ -74,7 +75,7 @@ internal sealed class JobExecutor(
                 return RunHandlerAsync(registration, ctx);
             };
 
-            var middleware = _middleware.GetOrAdd(registration, r => new Lazy<Type[]>(() => MiddlewareFor(r))).Value;
+            var middleware = MiddlewareFor(registration);
             for (var i = middleware.Length - 1; i >= 0; i--)
             {
                 pipeline = Wrap(middleware[i], pipeline);
@@ -120,8 +121,22 @@ internal sealed class JobExecutor(
                 ?? throw new InvalidOperationException($"The execution middleware {middlewareType.FullName} returned no task from InvokeAsync.");
         };
 
-    private Type[] MiddlewareFor(JobRegistration registration) =>
-        [.. bellhop.Middleware.Where(m => m.AppliesTo?.Invoke(registration.JobType) ?? true).Select(m => m.Type)];
+    private Type[] MiddlewareFor(JobRegistration registration)
+    {
+        var filtered = _middleware.GetOrAdd(
+            registration,
+            r => new Lazy<Type[]>(() => [.. bellhop.Middleware.Where(m => m.AppliesTo?.Invoke(r.JobType) ?? true).Select(m => m.Type)]));
+        try
+        {
+            return filtered.Value;
+        }
+        catch
+        {
+            // A Lazy keeps the exception, so without this one failure of a filter would fail every later execution.
+            _middleware.TryRemove(new KeyValuePair<JobRegistration, Lazy<Type[]>>(registration, filtered));
+            throw;
+        }
+    }
 
     private ActivityContext ReadTraceContext(JobInfo job)
     {
