@@ -228,7 +228,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in progress
+Status: done (2026-11-10).
 
 ### Decisions and trade-offs
 
@@ -318,6 +318,15 @@ Status: in progress
 - **Guarding tests shown to fail without what they guard**, by temporary edits that were then reverted: claims during maintenance (5 tests fail), claims from a paused queue (9), a limit off by one (5), creation order in place of enqueue order (1), and priority reversed (6).
 - **Must keep holding**: ST-008's claim, lease, INV-106 and race tests, and ST-002's and ST-007's INV-123 tests, pass unchanged. The core suite ran 3 more times with no failure.
 
+### Review changes (2026-11-10)
+
+Two independent reviewers reported one finding. It was checked against the code and this story, and it is real. It is recorded rather than fixed in code.
+
+- **A failed run of a limited queue holds one of the queue's slots for good in the current build (low).** Real. `JobExecutor` returns the handler's exception, and `ClaimLoop` logs it, waits for the lease to end and gives back the node's slot without writing to the store. The job stays Processing, and `AdmitsClaim` counts it against the queue's limit. After L failures, a queue with limit L stops claiming even with idle workers. Before this story a failed job blocked only itself.
+  - No code change. Counting every Processing job is the conservative reading of INV-107. Counting only unexpired leases would let a handler still running past a lost renewal and a new claim run together, which breaks the limit. The slot is freed properly once ST-011 records the failure and ST-013 recovers expired leases.
+  - No regression test, because there is no fix to guard. A test of the interim behaviour would pin a defect that ST-011 must remove. Assumed now says ST-011 and ST-013 each test that a failed or expired run of a limited queue frees its slot. Where to look hardest names the gap.
+- No finding was rejected. The gate passes with 887 tests, unchanged.
+
 ### Assumed
 
 - ST-030 implements the four store methods, reads the claim conditions in the same transaction as the claim (`FOR UPDATE SKIP LOCKED`), keeps an enqueue-order column, and runs this story's tests on PostgreSQL.
@@ -325,11 +334,13 @@ Status: in progress
 - ST-042 adds concurrency keys, rate limits and the LongRunning limit as further conditions in the same claim step, skipping a blocked job (INV-111's notes), and weighted round-robin as an alternative to the strict order.
 - ST-026's trigger checks the maintenance flag this story's store keeps in its compare-and-set (TECH-45).
 - ST-045 reads `CapturedLogLevel` and `CapturedLogLimit`.
+- ST-011 and ST-013 free a limited queue's slot after a failed run. Until ST-011 records the failure and ST-013 recovers expired leases, a job whose handler throws stays Processing in the store, and the queue limit counts it. Each failed run of a limited queue therefore holds one of its slots for good, and after L failures the queue claims nothing more. Before this story a failed job blocked only itself. Counting every Processing job is still the right reading of INV-107: a job whose lease ran out may still be running. ST-011 and ST-013 should each test that a failed or expired run of a limited queue frees its slot and the queue claims again.
 - The owner puts these answers into the specs with refiner-requirements: the IQueueManager API and its answers, the store-held queue limit and its lowering rule, the two INV-113 readings as rules, larger-is-higher with negatives allowed, latest-entry enqueue order, and the node-local reading of "claimable".
 
 ### Where to look hardest
 
 - **`InMemoryJobStore.ClaimJobAsync`**: the maintenance check, `AdmitsClaim` (the pause, then a scan counting the queue's processing jobs against its limit) and the claim-order set keyed by priority and enqueue order. The claim must stay one atomic step, and ST-030 has to reproduce it in SQL.
+- **A failed run holds a queue-limit slot until ST-011 and ST-013 land.** A thrown handler leaves its job Processing in this build, and `AdmitsClaim` counts it, so a limited queue loses one slot per failure (see Assumed).
 - **The public API that NFR-20 will freeze**: `IQueueManager`'s names and bool answers, `ProcessingControls` and `QueueSettings`, the four store methods, and `CapturedLogLevel` as a `LogLevel`.
 - **The queue limit lives only in the store.** There is no worker option for it, so it is set through the API after start. Check that the owner accepts this.
 - **Open question 6's node-local reading**: a node with no handler for a queue's jobs claims from its later queues. That suits rolling deploys, but it makes strict priority hold per node, not per cluster.

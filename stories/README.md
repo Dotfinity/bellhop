@@ -40,7 +40,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 6 | [ST-006 Start a node: option validation, schema checks and the startup summary](completed/m1-core-preview/006-node-startup.md) | m1-core-preview | M1 | ST-005 | 5 | done (2026-11-10) |
 | 7 | [ST-007 Enqueue and schedule jobs](completed/m1-core-preview/007-enqueue-and-schedule.md) | m1-core-preview | M1 | ST-006 | 6 | done (2026-11-10) |
 | 8 | [ST-008 Claim and run jobs on a worker](completed/m1-core-preview/008-claim-and-run.md) | m1-core-preview | M1 | ST-007 | 7 | done (2026-11-10) |
-| 9 | [ST-009 Order claims by queue and priority, and pause queues or all processing](m1-core-preview/009-queues-and-pauses.md) | m1-core-preview | M1 | ST-008 | 8 | not started |
+| 9 | [ST-009 Order claims by queue and priority, and pause queues or all processing](completed/m1-core-preview/009-queues-and-pauses.md) | m1-core-preview | M1 | ST-008 | 8 | done (2026-11-10) |
 | 10 | [ST-010 Hook into execution: middleware, parameters and job events](completed/m1-core-preview/010-execution-pipeline.md) | m1-core-preview | M1 | ST-008 | 8 | done (2026-11-10) |
 | 11 | [ST-011 Retry failing jobs and dead-letter them](m1-core-preview/011-retries-and-dead-letters.md) | m1-core-preview | M1 | ST-008, ST-010 | 9 | not started |
 | 12 | [ST-012 Track worker nodes and mark jobs no worker can handle as unroutable](m1-core-preview/012-worker-nodes-and-unroutable.md) | m1-core-preview | M1 | ST-008 | 8 | not started |
