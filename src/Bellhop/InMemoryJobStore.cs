@@ -295,8 +295,8 @@ public sealed class InMemoryJobStore : IJobStore
             throw new ArgumentOutOfRangeException(nameof(retryDelay), retryDelay, "A retry delay must not be negative.");
         }
 
-        if (reason is JobTransitionReason.Created or JobTransitionReason.Promoted or JobTransitionReason.Claimed or JobTransitionReason.Succeeded ||
-            !Enum.IsDefined(reason))
+        if (reason is not (JobTransitionReason.Failed or JobTransitionReason.AttemptsExhausted or JobTransitionReason.RetryDeclined
+            or JobTransitionReason.PermanentFailure))
         {
             throw new ArgumentOutOfRangeException(nameof(reason), reason, "The reason is not one that ends a failed attempt.");
         }

@@ -133,7 +133,7 @@ public sealed class FailureStoreTests
             .Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => store.MarkJobFailedAsync(id, token, "runner", Failure(), TimeSpan.MaxValue, JobTransitionReason.Failed, null, Ct))
             .Should().ThrowAsync<ArgumentOutOfRangeException>().WithMessage("*plus the retry delay*");
-        foreach (var reason in new[] { JobTransitionReason.Created, JobTransitionReason.Promoted, JobTransitionReason.Claimed, JobTransitionReason.Succeeded, (JobTransitionReason)99 })
+        foreach (var reason in new[] { JobTransitionReason.Created, JobTransitionReason.Promoted, JobTransitionReason.Claimed, JobTransitionReason.Succeeded, JobTransitionReason.Unroutable, JobTransitionReason.HandlerRegistered, (JobTransitionReason)99 })
         {
             await FluentActions.Awaiting(() => store.MarkJobFailedAsync(id, token, "runner", Failure(), null, reason, null, Ct))
                 .Should().ThrowAsync<ArgumentOutOfRangeException>();
