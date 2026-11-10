@@ -166,6 +166,41 @@ public sealed class StoreSelectionTests
 
     [Fact]
     [Trait("Req", "REQ-15")]
+    public async Task StoreThatTimesOut_FailsTheStart_AndIsLogged()
+    {
+        var logs = new CapturingLoggerProvider();
+        var builder = HostingTesting.Builder();
+        builder.Logging.AddProvider(logs);
+        builder.Services.AddBellhop(bellhop => bellhop.UseStore(_ => throw new TaskCanceledException("connect timed out")));
+        using var host = builder.Build();
+
+        await FluentActions.Awaiting(() => host.StartAsync(TestContext.Current.CancellationToken))
+            .Should().ThrowAsync<TaskCanceledException>().WithMessage("connect timed out");
+
+        logs.Entries.Should().ContainSingle(e => e.EventId.Id == 1002)
+            .Which.Exception.Should().BeOfType<TaskCanceledException>();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    public async Task StartCancelledByTheHost_IsNotLoggedAsAFailure()
+    {
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+        var logs = new CapturingLoggerProvider();
+        var builder = HostingTesting.Builder();
+        builder.Logging.AddProvider(logs);
+        builder.Services.AddBellhop(bellhop => bellhop.UseStore(_ => throw new OperationCanceledException(cancellation.Token)));
+        using var host = builder.Build();
+
+        await FluentActions.Awaiting(() => host.Node().StartAsync(cancellation.Token))
+            .Should().ThrowAsync<OperationCanceledException>();
+
+        logs.Entries.Should().NotContain(e => e.EventId.Id == 1002);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
     public void NullStore_IsRejected()
     {
         FluentActions.Invoking(() => new ServiceCollection().AddBellhop(bellhop => bellhop.UseStore((IJobStore)null!)))

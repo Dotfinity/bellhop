@@ -44,7 +44,8 @@ internal sealed class BellhopHostedService(
                 await _worker.StartAsync(cancellationToken).ConfigureAwait(false);
             }
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        // Only a cancellation the host asked for is not a failure; a client's timeout also surfaces as one.
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             BellhopLog.NodeStartFailed(logger, exception);
             throw;
