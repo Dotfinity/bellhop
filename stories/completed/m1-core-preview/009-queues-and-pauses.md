@@ -269,6 +269,8 @@ Status: done (2026-11-10).
 - **Test tooling**:
   - `ObservedStore.Linearize` runs claims, completions and control calls under one lock together with their hooks, so a hook sees the store as that call left it.
   - `Cluster` (QueueTesting.cs) starts worker nodes and an operator node on one in-memory store and checks every claim at the moment it is made: no claim during maintenance or from a paused queue, never more of a queue processing than its limit, never more of a node's jobs than its concurrency limit. "No claim commits after the pause committed" becomes a check at each claim.
+  - `Cluster.PollAsync` runs poll rounds. In each, every worker with a free slot has its clock moved on until two more of its claim calls have answered, so one whole claim began after the round. A full node is not waited for, and a free node that makes no such claim fails the test. So "still Enqueued after N polls" means N rounds of claims were tried.
+  - `Cluster.Waiting` is the started handlers not yet released. The random tests release from it, so every release frees a slot.
   - `ObservedStore.ControlFailure` throws after the inner store answered, as a lost answer would.
 - **A file of another story was fixed.** ST-008's `LongRunningHandler_HasItsLeaseRenewedEveryThirdOfTheLease` failed in two of three full-suite runs on a commit that did not touch the worker. It expected the lease to end within 100 ms of the store's time when the test saw the handler start, while the test moves the clock in 100 ms steps. It now checks the lease against the store time of the claim's own transition. Separate commit, `fix: ... (ST-008)`.
 
@@ -326,6 +328,16 @@ Two independent reviewers reported one finding. It was checked against the code 
   - No code change. Counting every Processing job is the conservative reading of INV-107. Counting only unexpired leases would let a handler still running past a lost renewal and a new claim run together, which breaks the limit. The slot is freed properly once ST-011 records the failure and ST-013 recovers expired leases.
   - No regression test, because there is no fix to guard. A test of the interim behaviour would pin a defect that ST-011 must remove. Assumed now says ST-011 and ST-013 each test that a failed or expired run of a limited queue frees its slot. Where to look hardest names the gap.
 - No finding was rejected. The gate passes with 887 tests, unchanged.
+
+A second review of the merged story reported two findings about the test tooling. Both were checked against the code and are real, and both are fixed. The core suite's wall time went from about 70 s to about 27 s, and the gate passes with 1,034 tests.
+
+- **The INV-107 random limit test took about 69 s, most of the core suite's time (medium).** Real: its release step picked from `Cluster.Started`, which keeps every handler that ever started. With a limit of 1, most picks hit a handler already released, and each idle pick cost one `Eventually` tick of about 15 ms. The limit-1 seeds used up to three quarters of the 30 s budget, so a loaded run could time out with correct code. The pause interleaving test picked the same way.
+  - Fix: `Cluster.Waiting`, the started handlers that `Cluster.Release` has not released, and both random tests pick from it. The test now takes about 5 to 6 s.
+  - Regression test: `ClusterTests.Waiting_HoldsOnlyTheStartedHandlersNotYetReleased` fails when `Waiting` returns every started handler. The oracle did not change: with the store's limit check off by one, the INV-107 test still fails at seed 1.
+- **`Cluster.PollAsync` gave up silently and waited for nodes that never poll (low).** Real: a round waited up to 200 ms of real time for one claim call per worker and then returned whatever had happened. A node with all its slots taken never polls, so every full node cost the whole 200 ms, about 8 s across the queue tests. A round that timed out proved nothing, so a "still Enqueued after N polls" assertion could pass with no claim tried.
+  - Fix: a round waits only for nodes with a free slot. It moves each one's clock on until two more of its claim calls have answered, and throws when one makes no such claim in time. `ObservedStore.ClaimsAnsweredBy` counts answered claims per node, and `Eventually.Async` takes an optional timeout so the failing case runs in half a second. The pause interleaving test went from about 7 s to under 1 s.
+  - Regression tests: `ClusterTests.PollAsync_WaitsForEachFreeNodeToFinishAClaimBegunAfterTheRound_AndNotForAFullNode` and `PollAsync_Throws_WhenANodeWithAFreeSlotMakesNoClaim`. Both fail with the old `PollAsync`. With the store's pause check removed, 7 pause tests still fail.
+- No finding of this review was rejected. ST-008's `ClaimRaceTests` property, at about 18 s, is now the slowest core test. It was not part of this review.
 
 ### Assumed
 
