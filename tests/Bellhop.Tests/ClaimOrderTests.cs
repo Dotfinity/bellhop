@@ -195,7 +195,7 @@ public sealed class ClaimOrderTests
                         var before = waiting.Single(w => w.Id == expected);
                         waiting.Remove(before);
                         (claimed.Job.State, claimed.Job.LeaseOwner, claimed.Job.LeaseExpiresAt, claimed.Job.Attempt)
-                            .Should().Be((JobState.Processing, "node", now + Lease, 1), "the claim is REQ-123's");
+                            .Should().Be((JobState.Processing, "node", now + Lease, 1), "the claim takes the job for the node with a new lease");
                         processing.Add((expected, before.Queue, claimed.LeaseToken, 1));
                         if (limits.TryGetValue(before.Queue, out var queueLimit))
                         {
