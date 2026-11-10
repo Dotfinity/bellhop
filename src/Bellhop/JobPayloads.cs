@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -14,6 +15,8 @@ namespace Bellhop;
 /// </remarks>
 internal sealed class JobPayloads(IJobSerializer serializer)
 {
+    private readonly ConcurrentDictionary<Type, bool> _readBack = new();
+
     public string Write(JobRegistration registration, object job)
     {
         ArgumentNullException.ThrowIfNull(registration);
@@ -37,11 +40,32 @@ internal sealed class JobPayloads(IJobSerializer serializer)
                 $"The payload of job \"{registration.Name}\" ({registration.JobType.FullName}) could not be written by {serializer.GetType().FullName}: {Describe(exception)}.");
         }
 
-        return string.IsNullOrEmpty(payload)
-            ? throw new JobPayloadException(
+        if (string.IsNullOrEmpty(payload))
+        {
+            throw new JobPayloadException(
                 registration.Name,
-                $"{serializer.GetType().FullName} wrote an empty payload for job \"{registration.Name}\" ({registration.JobType.FullName}).")
-            : payload;
+                $"{serializer.GetType().FullName} wrote an empty payload for job \"{registration.Name}\" ({registration.JobType.FullName}).");
+        }
+
+        // A type the serializer can write but never read (an interface, an ambiguous constructor) would otherwise be
+        // enqueued and fail every attempt; the first write per type surfaces it to the caller instead.
+        if (!_readBack.ContainsKey(registration.JobType))
+        {
+            try
+            {
+                Read(registration, payload);
+            }
+            catch (JobPayloadException exception)
+            {
+                throw new JobPayloadException(
+                    registration.Name,
+                    $"{serializer.GetType().FullName} wrote a payload for job \"{registration.Name}\" that it cannot read back. {exception.Message}");
+            }
+
+            _readBack.TryAdd(registration.JobType, true);
+        }
+
+        return payload;
     }
 
     public object Read(JobRegistration registration, string payload)

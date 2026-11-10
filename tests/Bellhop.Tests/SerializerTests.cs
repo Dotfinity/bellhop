@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace Bellhop.Tests;
 
@@ -111,7 +112,49 @@ public sealed class SerializerTests
 
         payload.Should().Be("custom:a@example.com:3");
         read.Should().Be(job);
-        serializer.Calls.Should().Equal("Serialize PlainJob", "Deserialize PlainJob");
+        serializer.Calls.Should().Equal("Serialize PlainJob", "Deserialize PlainJob", "Deserialize PlainJob");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-7")]
+    [Trait("Req", "INV-121")]
+    public void FirstWriteOfAJobType_IsReadBackOnce()
+    {
+        var serializer = new RecordingSerializer();
+        var (registration, payloads) = Setup<PlainJob>(serializer);
+
+        payloads.Write(registration, new PlainJob("a", 1));
+        payloads.Write(registration, new PlainJob("b", 2));
+
+        serializer.Calls.Should().Equal("Serialize PlainJob", "Deserialize PlainJob", "Serialize PlainJob");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-7")]
+    [Trait("Req", "INV-121")]
+    [InlineData(typeof(IInterfaceJob), "an interface without polymorphism")]
+    [InlineData(typeof(TwoConstructorsJob), "a type with two constructors and none chosen")]
+    public void JobTypeTheSerializerCannotRead_FailsItsFirstWrite(Type jobType, string because)
+    {
+        var registration = new JobRegistry().Register(jobType, Handlers.Noop(jobType));
+        var payloads = new JobPayloads(new SystemTextJsonJobSerializer());
+
+        var act = () => payloads.Write(registration, new TwoConstructorsJob("secret-value", 1));
+
+        var failure = act.Should().Throw<JobPayloadException>(because).Which;
+        failure.Message.Should().Contain("cannot read back").And.NotContain("secret-value");
+        act.Should().Throw<JobPayloadException>("a type that failed is checked again, not remembered as readable");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-6")]
+    public void AbstractJobTypeWithDeclaredDerivedTypes_IsWrittenAndRead()
+    {
+        var (registration, payloads) = Setup<PolymorphicJob>(new SystemTextJsonJobSerializer());
+
+        var payload = payloads.Write(registration, new ConcretePolymorphicJob(4));
+
+        payloads.Read(registration, payload).Should().Be(new ConcretePolymorphicJob(4));
     }
 
     [Fact]
@@ -165,6 +208,28 @@ public sealed class SerializerTests
 
         act.Should().Throw<JobPayloadException>().WithMessage("*as a Bellhop.Tests.BareJob, not a Bellhop.Tests.PlainJob*");
     }
+
+    public interface IInterfaceJob : IJob
+    {
+        string? A { get; }
+    }
+
+    public sealed class TwoConstructorsJob : IInterfaceJob
+    {
+        public TwoConstructorsJob(string a) => A = a;
+
+        public TwoConstructorsJob(string a, int b)
+            : this(a) => B = b;
+
+        public string? A { get; }
+
+        public int B { get; }
+    }
+
+    [JsonDerivedType(typeof(ConcretePolymorphicJob), "concrete")]
+    public abstract record PolymorphicJob : IJob;
+
+    public sealed record ConcretePolymorphicJob(int Value) : PolymorphicJob;
 
     private static (JobRegistration Registration, JobPayloads Payloads) Setup<TJob>(IJobSerializer serializer)
         where TJob : IJob
