@@ -291,6 +291,16 @@ public sealed class ClaimAndRunTests
         storeClock.Source = node.Clock;
         var renewals = new ConcurrentQueue<(DateTimeOffset NodeTime, DateTimeOffset StoreTimeAfter, DateTimeOffset? Expiry)>();
         observed.OnRenew = (_, expiry) => renewals.Enqueue((node.Clock.GetUtcNow(), storeClock.GetUtcNow(), expiry));
+
+        // Read when the claim answers: the handler is seen to start only some clock steps later on a busy machine.
+        var atClaim = new TaskCompletionSource<DateTimeOffset>(TaskCreationOptions.RunContinuationsAsynchronously);
+        observed.OnClaim = claimed =>
+        {
+            if (claimed is not null)
+            {
+                atClaim.TrySetResult(node.Clock.GetUtcNow());
+            }
+        };
         await using (node)
         {
             await node.Host.StartAsync(Ct);
@@ -298,7 +308,7 @@ public sealed class ClaimAndRunTests
             {
                 var id = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
                 await node.RunUntilAsync(() => gate.Running == 1, "the handler started", TimeSpan.FromMilliseconds(100));
-                var claimedAtNode = node.Clock.GetUtcNow();
+                var claimedAtNode = await atClaim.Task;
                 var claimed = observed.Job(id);
                 // The clock may have moved on several steps before the test saw the handler start, so the claim's own
                 // store time, recorded with it, is the reference.
