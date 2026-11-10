@@ -509,6 +509,91 @@ public sealed class ClaimAndRunTests
         node.Logged("JobCompletionAbandoned").Should().BeEmpty();
     }
 
+    [Fact]
+    [Trait("Req", "REQ-127")]
+    public async Task SuccessWriteWhoseAnswerWasLost_IsRefusedWhenRepeated_AndTheJobIsStillLoggedAsSucceeded()
+    {
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)));
+        store.OnCompleted = (_, _) =>
+        {
+            if (store.CompletionCalls == 0)
+            {
+                throw new IOException("the reply was lost after the store marked the job");
+            }
+        };
+        await using var node = await JobNode.StartAsync(store, worker: true);
+
+        var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct);
+        await node.RunUntilAsync(() => store.CompletionCalls >= 2, "the write was repeated");
+        await node.RunUntilAsync(() => node.Logged("JobSucceeded").Count == 1, "the outcome was logged");
+
+        store.Job(id).State.Should().Be(JobState.Succeeded);
+        node.Logged("JobCompletionFailed").Should().ContainSingle();
+        node.Logged("JobCompletionRefused").Should().BeEmpty("the earlier try had marked the job under this run");
+        node.Logged("JobSucceeded").Single().Message.Should().Contain(id.Value);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-127")]
+    public async Task SuccessWriteRefusedWhenRepeated_AfterAnotherNodeEndedTheJob_IsLoggedAsRefused()
+    {
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)));
+        var claims = new ConcurrentQueue<ClaimedJob>();
+        store.OnClaim = claimed =>
+        {
+            if (claimed is not null)
+            {
+                claims.Enqueue(claimed);
+            }
+        };
+        store.CompletionFailure = new IOException("connection reset");
+        store.OnCompletion = id =>
+        {
+            if (store.CompletionCalls == 0)
+            {
+                store.Inner.MarkJobSucceededAsync(id, claims.Single().LeaseToken, "another-node", CancellationToken.None).GetAwaiter().GetResult()
+                    .Should().BeTrue();
+            }
+            else
+            {
+                store.CompletionFailure = null;
+            }
+        };
+        await using var node = await JobNode.StartAsync(store, worker: true);
+
+        var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct);
+        await node.RunUntilAsync(() => node.Logged("JobCompletionRefused").Count == 1, "the repeated write was refused");
+
+        node.Logged("JobSucceeded").Should().BeEmpty("another node's write is not this run's");
+        store.History(id)[^1].Node.Should().Be("another-node");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-127")]
+    public async Task SuccessWriteRefusedWhenRepeated_WithTheJobUnreadable_IsLoggedWithTheJobsId()
+    {
+        var failure = new IOException("the read failed");
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)));
+        store.OnCompleted = (_, _) =>
+        {
+            if (store.CompletionCalls == 0)
+            {
+                store.ReadFailure = failure;
+                throw new IOException("the reply was lost after the store marked the job");
+            }
+        };
+        await using var node = await JobNode.StartAsync(store, worker: true);
+
+        var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct);
+        await node.RunUntilAsync(() => node.Logged("JobRunFailed").Count == 1, "the failed check was logged");
+
+        var entry = node.Logged("JobRunFailed").Single();
+        (entry.EventId.Id, entry.Level, entry.Exception).Should().Be((2036, LogLevel.Error, (Exception)failure));
+        entry.Message.Should().Contain(id.Value);
+        node.Logged("JobSucceeded").Should().BeEmpty();
+        node.Logged("JobCompletionRefused").Should().BeEmpty();
+    }
+
     [Theory]
     [Trait("Req", "REQ-127")]
     [Trait("Req", "INV-106")]

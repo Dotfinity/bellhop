@@ -222,6 +222,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Called on each completion, before the inner store marks the job.</summary>
     public Action<JobId>? OnCompletion { get; set; }
 
+    /// <summary>Called with each completion's job and result, once the inner store has answered.</summary>
+    public Action<JobId, bool>? OnCompleted { get; set; }
+
     /// <summary>The capabilities to report instead of the inner store's.</summary>
     public StoreCapabilities? Capabilities { get; init; }
 
@@ -335,7 +338,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
                 throw failure;
             }
 
-            return await inner.MarkJobSucceededAsync(jobId, leaseToken, node, ct);
+            var marked = await inner.MarkJobSucceededAsync(jobId, leaseToken, node, ct);
+            OnCompleted?.Invoke(jobId, marked);
+            return marked;
         }
         finally
         {

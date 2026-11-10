@@ -310,19 +310,11 @@ internal sealed class ClaimLoop(
         var interval = options.Value.PollInterval;
         for (var attempts = 1; ; attempts++)
         {
+            bool? marked = null;
             try
             {
                 // Not cancelled by stopping: a stopping node still records the jobs its handlers finished.
-                if (await store.MarkJobSucceededAsync(job.Id, claimed.LeaseToken, node.Id, CancellationToken.None).ConfigureAwait(false))
-                {
-                    BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
-                }
-                else
-                {
-                    BellhopLog.JobCompletionRefused(logger, job.Id, job.Name);
-                }
-
-                return;
+                marked = await store.MarkJobSucceededAsync(job.Id, claimed.LeaseToken, node.Id, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception exception)
             {
@@ -343,6 +335,21 @@ internal sealed class ClaimLoop(
                 }
             }
 
+            if (marked is { } answered)
+            {
+                // Outside the try: a failed check is not a failed write, and is not tried again.
+                if (answered || (attempts > 1 && await EarlierTryMarkedAsync(store, job).ConfigureAwait(false)))
+                {
+                    BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
+                }
+                else
+                {
+                    BellhopLog.JobCompletionRefused(logger, job.Id, job.Name);
+                }
+
+                return;
+            }
+
             // A PollInterval longer than what is left of the lease still leaves a last try when the lease ends.
             var remaining = lease.Remaining;
             var wait = remaining < interval ? remaining : interval;
@@ -355,6 +362,22 @@ internal sealed class ClaimLoop(
                 // One more try at once; if it fails too, the job is left to its lease.
             }
         }
+    }
+
+    /// <summary>
+    /// Whether an earlier try whose answer was lost had marked the job, since repeating that write is refused. The job
+    /// must be succeeded at this run's attempt, which a later claim would have counted on, and by this node.
+    /// </summary>
+    private async Task<bool> EarlierTryMarkedAsync(IJobStore store, JobInfo job)
+    {
+        var current = await store.GetJobAsync(job.Id, CancellationToken.None).ConfigureAwait(false);
+        if (current is not { State: JobState.Succeeded } || current.Attempt != job.Attempt)
+        {
+            return false;
+        }
+
+        var history = await store.GetJobHistoryAsync(job.Id, CancellationToken.None).ConfigureAwait(false);
+        return history is [.., { Reason: JobTransitionReason.Succeeded } last] && last.Node == node.Id;
     }
 
     /// <summary>
