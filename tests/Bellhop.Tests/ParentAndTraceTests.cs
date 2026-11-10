@@ -129,6 +129,9 @@ public sealed class ParentAndTraceTests
     [Trait("Req", "REQ-154")]
     [InlineData("not-a-traceparent", null)]
     [InlineData("00-00000000000000000000000000000000-b7ad6b7169203331-01", null)]
+    [InlineData("00\u00000af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", null)]
+    [InlineData("00-0af7651916cd43dd8448eb211c80319c\nb7ad6b7169203331-01", null)]
+    [InlineData("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331X01", null)]
     [InlineData(TraceParent, "line\nbreak")]
     [InlineData(null, "vendor=a")]
     public void NewJob_RefusesATraceContextThatIsNotW3C(string? traceParent, string? traceState)
@@ -139,13 +142,15 @@ public sealed class ParentAndTraceTests
             .Should().Throw<ArgumentException>();
     }
 
-    [Fact]
+    [Theory]
     [Trait("Req", "REQ-154")]
-    public async Task TraceContextStoredInvalidByAnotherWriter_IsLogged_AndTheJobRunsWithout()
+    [InlineData("garbage")]
+    [InlineData("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331X01")]
+    public async Task TraceContextStoredInvalidByAnotherWriter_IsLogged_AndTheJobRunsWithout(string corrupt)
     {
         var spawned = new SpawnLog();
         var inner = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var store = new ObservedStore(inner) { CorruptTraceParent = "garbage" };
+        var store = new ObservedStore(inner) { CorruptTraceParent = corrupt };
         var parent = await inner.CreateJobAsync(new NewJob("SpawnJob", Payload(new SpawnJob(1, [SpawnHow.Enqueue])), "default", traceParent: TraceParent), "t", Ct);
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddSpawnJobs(spawned));
 

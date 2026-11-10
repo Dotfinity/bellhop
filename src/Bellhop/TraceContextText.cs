@@ -11,6 +11,8 @@ internal static class TraceContextText
     /// <summary>The longest tracestate value W3C Trace Context allows.</summary>
     public const int MaxTraceStateLength = 512;
 
+    private const int TraceParentLength = 55;
+
     /// <summary>The traceparent and tracestate of a context, or nulls for the default context, which has no trace.</summary>
     public static (string? TraceParent, string? TraceState) Format(ActivityContext context)
     {
@@ -27,7 +29,9 @@ internal static class TraceContextText
     /// <summary>Reads a stored trace context; false, with the default context, when the text is not a valid one.</summary>
     public static bool TryParse(string traceParent, string? traceState, out ActivityContext context)
     {
-        if (FindTraceStateProblem(traceState) is null && ActivityContext.TryParse(traceParent, traceState, isRemote: true, out context))
+        if (FindTraceStateProblem(traceState) is null
+            && HasSeparators(traceParent)
+            && ActivityContext.TryParse(traceParent, traceState, isRemote: true, out context))
         {
             return true;
         }
@@ -35,6 +39,11 @@ internal static class TraceContextText
         context = default;
         return false;
     }
+
+    // ActivityContext.TryParse checks the length, version, ids and flags but not the '-' between them, so it would take
+    // any character there, NUL and line breaks included.
+    private static bool HasSeparators(string traceParent) =>
+        traceParent.Length == TraceParentLength && traceParent[2] == '-' && traceParent[35] == '-' && traceParent[52] == '-';
 
     /// <summary>Why a tracestate cannot be stored, or null when it can. It never quotes the value.</summary>
     public static string? FindTraceStateProblem(string? traceState)
