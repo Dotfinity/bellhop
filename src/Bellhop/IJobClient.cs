@@ -12,7 +12,8 @@ namespace Bellhop;
 /// the node has not accepted.
 /// </para>
 /// <para>
-/// A job's type must be registered with AddJob or an assembly scan. Its queue and priority come from the call's
+/// A job's type must be registered with AddJob or an assembly scan, or derive from a registered type that declares it
+/// with [JsonDerivedType]; the job is then stored under that type's name. Its queue and priority come from the call's
 /// <see cref="EnqueueOptions"/>, else the job type's fluent configuration, else its attributes, else the queue
 /// <c>default</c> and priority 0.
 /// </para>

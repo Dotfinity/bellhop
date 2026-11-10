@@ -1,4 +1,6 @@
+using System.Reflection;
 using System.Text;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -13,15 +15,15 @@ internal sealed class JobClient(
 {
     public Task<JobId> EnqueueAsync<TJob>(TJob job, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull =>
-        CreateAsync(job, options, at: null, delay: null, ct);
+        CreateAsync(job, typeof(TJob), options, at: null, delay: null, ct);
 
     public Task<JobId> ScheduleAsync<TJob>(TJob job, DateTimeOffset at, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull =>
-        CreateAsync(job, options, at, delay: null, ct);
+        CreateAsync(job, typeof(TJob), options, at, delay: null, ct);
 
     public Task<JobId> ScheduleAsync<TJob>(TJob job, TimeSpan delay, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull =>
-        CreateAsync(job, options, at: null, delay, ct);
+        CreateAsync(job, typeof(TJob), options, at: null, delay, ct);
 
     public async Task<JobInfo?> GetAsync(JobId jobId, CancellationToken ct = default)
     {
@@ -38,19 +40,12 @@ internal sealed class JobClient(
         }
     }
 
-    private async Task<JobId> CreateAsync(object job, EnqueueOptions? options, DateTimeOffset? at, TimeSpan? delay, CancellationToken ct)
+    private async Task<JobId> CreateAsync(object job, Type declaredType, EnqueueOptions? options, DateTimeOffset? at, TimeSpan? delay, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         ct.ThrowIfCancellationRequested();
 
-        // The runtime type: a job passed as a base type or interface still has to be the registered type itself.
-        if (!jobs.TryGet(job.GetType(), out var registration))
-        {
-            throw new InvalidOperationException(
-                $"The job type {job.GetType().FullName} is not registered, so it cannot be enqueued. Register it with " +
-                $"AddJob<{job.GetType().Name}, THandler>() or AddJobsFromAssemblyContaining<T>() in AddBellhop.");
-        }
-
+        var registration = FindRegistration(job.GetType(), declaredType);
         RejectUnsupported(options);
         var metadata = jobs.GetMetadata(registration);
         var queue = options?.Queue ?? metadata.Queue ?? BellhopWorkerOptions.DefaultQueue;
@@ -101,6 +96,54 @@ internal sealed class JobClient(
 
         return id;
     }
+
+    /// <summary>
+    /// The job's own registration, or else that of a registered type it derives from that declares it with
+    /// [JsonDerivedType]. A base that does not declare it would store only the base's data, so it is not used.
+    /// </summary>
+    private JobRegistration FindRegistration(Type jobType, Type declaredType)
+    {
+        if (jobs.TryGet(jobType, out var registration))
+        {
+            return registration;
+        }
+
+        var candidates = declaredType == jobType ? BaseTypes(jobType) : BaseTypes(jobType).Prepend(declaredType);
+        JobRegistration? undeclaring = null;
+        foreach (var candidate in candidates)
+        {
+            if (!jobs.TryGet(candidate, out var baseRegistration))
+            {
+                continue;
+            }
+
+            if (DeclaresDerivedType(candidate, jobType))
+            {
+                return baseRegistration;
+            }
+
+            undeclaring ??= baseRegistration;
+        }
+
+        var reason = undeclaring is null
+            ? "is not registered"
+            : $"is not registered, and the registered type {undeclaring.JobType.FullName} it derives from does not declare it " +
+              $"with [JsonDerivedType(typeof({jobType.Name}), ...)], so only that type's data would be stored";
+        throw new InvalidOperationException(
+            $"The job type {jobType.FullName} {reason}, so it cannot be enqueued. Register it with " +
+            $"AddJob<{jobType.Name}, THandler>() or AddJobsFromAssemblyContaining<T>() in AddBellhop.");
+    }
+
+    private static IEnumerable<Type> BaseTypes(Type type)
+    {
+        for (var current = type.BaseType; current is not null && current != typeof(object); current = current.BaseType)
+        {
+            yield return current;
+        }
+    }
+
+    private static bool DeclaresDerivedType(Type baseType, Type derivedType) =>
+        baseType.GetCustomAttributes<JsonDerivedTypeAttribute>(inherit: false).Any(a => a.DerivedType == derivedType);
 
     private static bool IsCallersCancellation(Exception exception, CancellationToken ct) =>
         exception is OperationCanceledException && ct.IsCancellationRequested;

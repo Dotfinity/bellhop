@@ -197,6 +197,49 @@ public sealed class EnqueueTests
 
     [Fact]
     [Trait("Req", "REQ-120")]
+    [Trait("Req", "REQ-121")]
+    [Trait("Req", "TECH-6")]
+    public async Task DerivedJob_OfAPolymorphicBaseThatDeclaresIt_IsStoredUnderTheBase()
+    {
+        await using var node = await JobNode.StartAsync(
+            new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)),
+            configure: bellhop => bellhop.AddJob<PaymentJob, NoopHandler<PaymentJob>>());
+        var serializer = new SystemTextJsonJobSerializer();
+
+        List<JobId> ids =
+        [
+            await node.Client.EnqueueAsync<PaymentJob>(new CardPayment("4242"), ct: Ct),
+            await node.Client.EnqueueAsync(new CardPayment("4242"), ct: Ct),
+            await node.Client.ScheduleAsync<PaymentJob>(new CardPayment("4242"), TimeSpan.FromMinutes(5), ct: Ct),
+        ];
+
+        foreach (var id in ids)
+        {
+            var job = (await node.Client.GetAsync(id, Ct))!;
+            job.Name.Should().Be("PaymentJob");
+            serializer.Deserialize(job.Payload, typeof(PaymentJob)).Should().Be(new CardPayment("4242"), "the discriminator and the derived data are stored");
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-120")]
+    [Trait("Req", "TECH-6")]
+    public async Task DerivedJob_OfARegisteredBaseThatDoesNotDeclareIt_IsRejected_AndNothingIsStored()
+    {
+        var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
+        await using var node = await JobNode.StartAsync(store, configure: bellhop => bellhop.AddJob<PaymentJob, NoopHandler<PaymentJob>>());
+
+        await FluentActions.Awaiting(() => node.Client.EnqueueAsync<PaymentJob>(new CashPayment(5), ct: Ct))
+            .Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("The job type Bellhop.Tests.CashPayment is not registered, and the registered type Bellhop.Tests.PaymentJob " +
+                "it derives from does not declare it with [JsonDerivedType(typeof(CashPayment), ...)]*");
+
+        (await store.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull();
+        node.Logged("JobCreationFailed").Should().BeEmpty("the caller's mistake is thrown, not logged as a failure");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-120")]
     public async Task UnregisteredJobType_IsRejected_AndNothingIsStored()
     {
         var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));

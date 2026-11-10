@@ -151,6 +151,14 @@ public sealed record EmailChannel(string Address) : Channel;
 
 public sealed record SmsChannel(string Number) : Channel;
 
+/// <summary>A job type registered as a polymorphic base; it declares only <see cref="CardPayment"/>.</summary>
+[JsonDerivedType(typeof(CardPayment), "card")]
+public abstract record PaymentJob : IJob;
+
+public sealed record CardPayment(string Last4) : PaymentJob;
+
+public sealed record CashPayment(int Amount) : PaymentJob;
+
 public sealed record ContextJob(string RecipientAddress, int RetryCount) : IJob;
 
 /// <summary>A job whose payload size a test sets through its data.</summary>
