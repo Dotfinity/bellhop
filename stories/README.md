@@ -37,7 +37,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 3 | [ST-003 Evaluate cron and interval schedules in UTC or a local time zone](completed/m1-core-preview/003-schedules.md) | m1-core-preview | M1 | ST-002 | 3 | done (2026-11-10) |
 | 4 | [ST-004 Define the job store contract and the in-memory store](completed/m1-core-preview/004-store-contract.md) | m1-core-preview | M1 | ST-002 | 3 | done (2026-11-10) |
 | 5 | [ST-005 Register Bellhop with AddBellhop, AddClient and AddWorker](completed/m1-core-preview/005-host-registration.md) | m1-core-preview | M1 | ST-004, ST-003 | 4 | done (2026-11-10) |
-| 6 | [ST-006 Start a node: option validation, schema checks and the startup summary](m1-core-preview/006-node-startup.md) | m1-core-preview | M1 | ST-005 | 5 | not started |
+| 6 | [ST-006 Start a node: option validation, schema checks and the startup summary](completed/m1-core-preview/006-node-startup.md) | m1-core-preview | M1 | ST-005 | 5 | done (2026-11-10) |
 | 7 | [ST-007 Enqueue and schedule jobs](m1-core-preview/007-enqueue-and-schedule.md) | m1-core-preview | M1 | ST-006 | 6 | not started |
 | 8 | [ST-008 Claim and run jobs on a worker](m1-core-preview/008-claim-and-run.md) | m1-core-preview | M1 | ST-007 | 7 | not started |
 | 9 | [ST-009 Order claims by queue and priority, and pause queues or all processing](m1-core-preview/009-queues-and-pauses.md) | m1-core-preview | M1 | ST-008 | 8 | not started |
