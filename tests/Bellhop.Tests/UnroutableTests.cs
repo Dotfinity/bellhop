@@ -421,6 +421,26 @@ public sealed class UnroutableTests
     }
 
     [Fact]
+    [Trait("Req", "REQ-124")]
+    public async Task SweepWhoseAnswerIsLost_AfterItMarkedTheJob_IsWarnedAbout_AndTheWarningSaysJobsMayHaveBeenMarked()
+    {
+        var storeClock = new ManualClock(JobNode.Start);
+        var store = new InMemoryJobStore(storeClock);
+        var j = await ((IJobStore)store).CreateJobAsync(new NewJob("sned-welcome-email", "{}", "default"), "web", Ct);
+        await using var a = await JobNode.StartAsync(store, worker: true);
+        await a.RunHeartbeatsAsync();
+        a.Store.SweepAnswerLost = new IOException("connection reset");
+
+        storeClock.Now += FiveMinutes + Tick;
+        await Eventually.Async(() => a.Logged("UnroutableSweepFailed").Count > 0, "the sweep failure was warned about", () => a.Clock.Advance(a.HeartbeatInterval));
+
+        store.Job(j).State.Should().Be(JobState.Unroutable, "the store marked it before the answer was lost");
+        a.Logged("JobsUnroutable").Should().BeEmpty("the node never heard which jobs were marked");
+        a.Logged("UnroutableSweepFailed")[0].Message.Should().Contain("may still have marked some jobs Unroutable")
+            .And.Contain("look for Unroutable jobs");
+    }
+
+    [Fact]
     [Trait("Req", "REQ-60")]
     public async Task StoppedWorker_SendsNoMoreHeartbeats_AndItsRecordStays()
     {

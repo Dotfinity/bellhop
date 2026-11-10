@@ -249,6 +249,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Awaited by MarkUnroutableJobsAsync before it marks jobs.</summary>
     public Task? HoldSweep { get; set; }
 
+    /// <summary>Thrown by MarkUnroutableJobsAsync after the inner store has marked the jobs, as when the answer is lost.</summary>
+    public Exception? SweepAnswerLost { get; set; }
+
     /// <summary>Thrown by ClaimJobAsync instead of claiming.</summary>
     public Exception? ClaimFailure { get; set; }
 
@@ -482,7 +485,13 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
                 throw failure;
             }
 
-            return await inner.MarkUnroutableJobsAsync(unroutableAfter, nodeLostAfter, maxCount, node, ct);
+            var marked = await inner.MarkUnroutableJobsAsync(unroutableAfter, nodeLostAfter, maxCount, node, ct);
+            if (SweepAnswerLost is { } lost)
+            {
+                throw lost;
+            }
+
+            return marked;
         }
         finally
         {

@@ -288,8 +288,10 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 2042, EventName = "UnroutableSweepFailed", Level = LogLevel.Warning,
         Message = "Bellhop could not look for jobs that no worker node can run (failed passes in a row: {FailedPasses}); it " +
-            "tries again in {Interval}. Until a pass succeeds, such jobs stay Enqueued. While the failures last, they are " +
-            "logged at Debug as UnroutableSweepStillFailing, and here again once a minute.")]
+            "tries again in {Interval}. Until a pass succeeds, such jobs stay Enqueued. A pass whose answer was lost may " +
+            "still have marked some jobs Unroutable; they are not reported as JobsUnroutable, so look for Unroutable jobs " +
+            "and their histories in the store. While the failures last, they are logged at Debug as " +
+            "UnroutableSweepStillFailing, and here again once a minute.")]
     public static partial void UnroutableSweepFailed(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
 
     [LoggerMessage(EventId = 2043, EventName = "UnroutableSweepStillFailing", Level = LogLevel.Debug,
