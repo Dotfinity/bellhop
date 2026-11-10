@@ -115,20 +115,8 @@ internal sealed class JobNode : IAsyncDisposable
     /// </summary>
     public Task RunPromotionAsync() => RunPromotionAsync([this]);
 
-    public static Task RunPromotionAsync(IReadOnlyList<JobNode> nodes)
-    {
-        var before = nodes.Select(n => n.Store.PromoteCalls).ToList();
-        return Eventually.Async(
-            () => nodes.Select((n, i) => n.Store.PromoteCalls >= before[i] + 2).All(passed => passed),
-            "every worker node ran promotion",
-            () =>
-            {
-                foreach (var node in nodes)
-                {
-                    node.Clock.Advance(node.PollInterval);
-                }
-            });
-    }
+    public static Task RunPromotionAsync(IReadOnlyList<JobNode> nodes) =>
+        RunTwoMorePassesAsync(nodes, n => n.Store.PromoteCalls, n => n.PollInterval, "every worker node ran promotion");
 
     /// <summary>
     /// Moves each node's clock on until two more Unroutable sweeps of each have reached the store, so at least one whole
@@ -136,17 +124,28 @@ internal sealed class JobNode : IAsyncDisposable
     /// </summary>
     public Task RunHeartbeatsAsync() => RunHeartbeatsAsync([this]);
 
-    public static Task RunHeartbeatsAsync(IReadOnlyList<JobNode> nodes)
+    public static Task RunHeartbeatsAsync(IReadOnlyList<JobNode> nodes) =>
+        RunTwoMorePassesAsync(nodes, n => n.Store.SweepCalls, n => n.HeartbeatInterval, "every worker node ran a whole heartbeat pass");
+
+    /// <summary>
+    /// Moves on the clock of each node that has not yet made two more calls, and only of those, so a node that has made
+    /// them is left waiting for its next pass while a slower one catches up, and is idle when this returns.
+    /// </summary>
+    private static Task RunTwoMorePassesAsync(IReadOnlyList<JobNode> nodes, Func<JobNode, int> calls, Func<JobNode, TimeSpan> interval, string what)
     {
-        var before = nodes.Select(n => n.Store.SweepCalls).ToList();
+        var before = nodes.Select(calls).ToList();
+        bool Done(int i) => calls(nodes[i]) >= before[i] + 2;
         return Eventually.Async(
-            () => nodes.Select((n, i) => n.Store.SweepCalls >= before[i] + 2).All(passed => passed),
-            "every worker node ran a whole heartbeat pass",
+            () => Enumerable.Range(0, nodes.Count).All(Done),
+            what,
             () =>
             {
-                foreach (var node in nodes)
+                for (var i = 0; i < nodes.Count; i++)
                 {
-                    node.Clock.Advance(node.HeartbeatInterval);
+                    if (!Done(i))
+                    {
+                        nodes[i].Clock.Advance(interval(nodes[i]));
+                    }
                 }
             });
     }
@@ -240,6 +239,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     /// <summary>Thrown by MarkUnroutableJobsAsync instead of marking jobs.</summary>
     public Exception? SweepFailure { get; set; }
+
+    /// <summary>Awaited by MarkUnroutableJobsAsync before it marks jobs.</summary>
+    public Task? HoldSweep { get; set; }
 
     /// <summary>Thrown by ClaimJobAsync instead of claiming.</summary>
     public Exception? ClaimFailure { get; set; }
@@ -447,6 +449,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     {
         try
         {
+            if (HoldSweep is { } hold)
+            {
+                await hold.WaitAsync(ct);
+            }
+
             if (SweepFailure is { } failure)
             {
                 throw failure;

@@ -204,6 +204,28 @@ public sealed class UnroutableTests
     }
 
     [Fact]
+    [Trait("Req", "REQ-60")]
+    public async Task RunningSeveralNodesPasses_LeavesANodeThatHasRunItsPassesIdle_WhileASlowerNodeCatchesUp()
+    {
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await using var slow = await JobNode.StartAsync(store, worker: true, claims: false);
+        await using var fast = await JobNode.StartAsync(store, worker: true, claims: false);
+        await JobNode.RunHeartbeatsAsync([slow, fast]);
+        var release = new TaskCompletionSource();
+        slow.Store.HoldSweep = release.Task;
+        var before = fast.Store.SweepCalls;
+
+        var running = JobNode.RunHeartbeatsAsync([slow, fast]);
+        await Eventually.Async(() => fast.Store.SweepCalls >= before + 2, "the fast node ran its two passes");
+        await Task.Delay(100, Ct);
+        slow.Store.HoldSweep = null;
+        release.SetResult();
+        await running;
+
+        fast.Store.SweepCalls.Should().Be(before + 2, "tests read and change a node's state once its passes are done, so it must not start another");
+    }
+
+    [Fact]
     [Trait("Req", "REQ-125")]
     [Trait("Req", "REQ-123")]
     [Trait("Req", "INV-116")]
