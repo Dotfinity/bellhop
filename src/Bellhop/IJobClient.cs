@@ -86,6 +86,9 @@ public interface IJobClient
     /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
     /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The store's current time plus <paramref name="delay"/> is not a representable time; nothing was stored.
+    /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<JobId> ScheduleAsync<TJob>(TJob job, TimeSpan delay, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull;

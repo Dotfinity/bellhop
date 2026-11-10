@@ -133,6 +133,7 @@ public sealed class ScheduleTests
             .Should().ThrowAsync<ArgumentOutOfRangeException>().WithMessage("*not a representable time*");
 
         (await store.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull();
+        node.Logged("JobCreationFailed").Should().BeEmpty("the store rejected the caller's delay before storing anything");
     }
 
     [Fact]

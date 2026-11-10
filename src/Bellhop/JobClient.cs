@@ -87,7 +87,8 @@ internal sealed class JobClient(
                 $"The store {store.GetType().FullName} returned no id from CreateJobAsync; it must return the new job's id."),
             registration.Name,
             queue,
-            ct).ConfigureAwait(false);
+            ct,
+            isRejection: exception => delay is not null && exception is ArgumentOutOfRangeException).ConfigureAwait(false);
 
         if (size > limits.PayloadSoftLimit)
         {
@@ -148,13 +149,16 @@ internal sealed class JobClient(
     private static bool IsCallersCancellation(Exception exception, CancellationToken ct) =>
         exception is OperationCanceledException && ct.IsCancellationRequested;
 
-    private async Task<T> CallStoreAsync<T>(Func<Task<T>> call, string jobName, string queue, CancellationToken ct)
+    // isRejection picks out what the store's contract documents as rejecting the call before anything is stored: the
+    // caller's mistake, thrown without the log entry that says the job may have been stored.
+    private async Task<T> CallStoreAsync<T>(
+        Func<Task<T>> call, string jobName, string queue, CancellationToken ct, Func<Exception, bool>? isRejection = null)
     {
         try
         {
             return await call().ConfigureAwait(false);
         }
-        catch (Exception exception) when (!IsCallersCancellation(exception, ct))
+        catch (Exception exception) when (!IsCallersCancellation(exception, ct) && isRejection?.Invoke(exception) != true)
         {
             BellhopLog.JobCreationFailed(logger, jobName, queue, exception);
             throw;
