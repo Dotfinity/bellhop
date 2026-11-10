@@ -15,6 +15,7 @@ internal sealed class Cluster : IAsyncDisposable
     private readonly Dictionary<string, int> _nodeLimits = new(StringComparer.Ordinal);
     private readonly List<JobId> _jobs = [];
     private readonly List<JobId> _claims = [];
+    private readonly HashSet<int> _released = [];
 
     // The jobs processing as the claims and completions seen so far left them, apart from the store's own reckoning.
     private readonly Dictionary<JobId, (string Queue, string Owner)> _processing = [];
@@ -142,6 +143,11 @@ internal sealed class Cluster : IAsyncDisposable
     /// <summary>Releases the handler of job number <paramref name="number"/>, on whichever node runs it.</summary>
     public void Release(int number)
     {
+        lock (_released)
+        {
+            _released.Add(number);
+        }
+
         foreach (var (_, gate) in Workers)
         {
             gate.Release(number);
@@ -159,6 +165,22 @@ internal sealed class Cluster : IAsyncDisposable
 
     /// <summary>The job numbers whose handlers started, on any node.</summary>
     public IReadOnlyList<int> Started => [.. Workers.SelectMany(w => w.Gate.Started)];
+
+    /// <summary>
+    /// The job numbers whose handlers started and that <see cref="Release"/> has not released. Picking from these rather
+    /// than <see cref="Started"/> frees a slot every time, which keeps random release orders from idling.
+    /// </summary>
+    public IReadOnlyList<int> Waiting
+    {
+        get
+        {
+            var started = Started;
+            lock (_released)
+            {
+                return [.. started.Where(n => !_released.Contains(n))];
+            }
+        }
+    }
 
     /// <summary>Moves every worker node's clock on by its PollInterval until the condition holds.</summary>
     public Task RunUntilAsync(Func<bool> condition, string what, Action? meanwhile = null) =>

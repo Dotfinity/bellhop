@@ -93,9 +93,9 @@ public sealed class PauseRaceTests
                         await (random.Next(3) == 0 ? cluster.Queues.StartMaintenanceAsync(Ct) : cluster.Queues.EndMaintenanceAsync(Ct));
                         break;
                     case 5:
-                        if (cluster.Started is { Count: > 0 } started)
+                        if (cluster.Waiting is { Count: > 0 } waiting)
                         {
-                            cluster.Release(random.Pick(started));
+                            cluster.Release(random.Pick(waiting));
                         }
 
                         break;

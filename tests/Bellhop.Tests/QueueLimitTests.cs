@@ -29,10 +29,10 @@ public sealed class QueueLimitTests
                 () =>
                 {
                     peak = Math.Max(peak, jobs.Count(id => cluster.Job(id) is { State: JobState.Processing, Queue: "q" }));
-                    var started = cluster.Started;
-                    if (started.Count > 0 && random.Chance())
+                    var waiting = cluster.Waiting;
+                    if (waiting.Count > 0 && random.Chance())
                     {
-                        cluster.Release(random.Pick(started));
+                        cluster.Release(random.Pick(waiting));
                     }
                 });
 
