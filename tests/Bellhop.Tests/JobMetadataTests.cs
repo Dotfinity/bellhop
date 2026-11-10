@@ -38,6 +38,7 @@ public sealed class JobMetadataTests
     [InlineData(typeof(PaddedConcurrencyJob))]
     [InlineData(typeof(DuplicateRecurringJob))]
     [InlineData(typeof(BlankScheduleJob))]
+    [InlineData(typeof(FourFieldScheduleJob))]
     public void ReadingAnInvalidAttribute_RunsNoValidation(Type jobType)
     {
         var act = () => jobType.GetCustomAttributes(inherit: false);
@@ -77,7 +78,7 @@ public sealed class JobMetadataTests
         metadata.Timeout.Should().Be(TimeSpan.FromSeconds(30));
         metadata.DuplicatePolicy.Should().Be(DuplicatePolicy.Error);
         metadata.ConcurrencyKey.Should().Be("smtp");
-        metadata.Recurring.Should().BeEquivalentTo(new Dictionary<string, string>
+        metadata.Recurring.ToDictionary(r => r.Key, r => r.Value.ToString()).Should().BeEquivalentTo(new Dictionary<string, string>
         {
             ["nightly"] = "0 3 * * *",
             ["hourly"] = "0 * * * *",
@@ -97,8 +98,8 @@ public sealed class JobMetadataTests
             .Timeout(TimeSpan.FromSeconds(30))
             .Unique(DuplicatePolicy.Error)
             .Concurrency("smtp")
-            .Recurring("nightly", "0 3 * * *")
-            .Recurring("hourly", "0 * * * *");
+            .Recurring("nightly", Schedule.Parse("0 3 * * *"))
+            .Recurring("hourly", Schedule.Parse("0 * * * *"));
 
         var fluent = registry.GetMetadata(bare);
 
@@ -130,7 +131,8 @@ public sealed class JobMetadataTests
         FluentActions.Invoking(() => builder.Timeout(TimeSpan.Zero)).Should().Throw<ArgumentOutOfRangeException>();
         FluentActions.Invoking(() => builder.Unique((DuplicatePolicy)42)).Should().Throw<ArgumentOutOfRangeException>();
         FluentActions.Invoking(() => builder.Concurrency("k ")).Should().Throw<ArgumentException>().WithParameterName("key");
-        FluentActions.Invoking(() => builder.Recurring("r", " ")).Should().Throw<ArgumentException>();
+        FluentActions.Invoking(() => builder.Recurring("r", null!)).Should().Throw<ArgumentNullException>();
+        FluentActions.Invoking(() => builder.Recurring(" r", Cron.Daily())).Should().Throw<ArgumentException>().WithParameterName("name");
 
         builder.Metadata.Should().BeEquivalentTo(JobMetadata.Empty);
     }
@@ -234,8 +236,15 @@ public sealed class JobMetadataTests
             effective.ConcurrencyKey.Should().Be(fluent.ConcurrencyKey ?? attribute.ConcurrencyKey);
             foreach (var name in attribute.Recurring.Keys.Union(fluent.Recurring.Keys))
             {
-                effective.Recurring[name].Should().Be(
-                    fluent.Recurring.TryGetValue(name, out var schedule) ? schedule : attribute.Recurring[name]);
+                if (fluent.Recurring.TryGetValue(name, out var schedule))
+                {
+                    effective.Recurring[name].Should().BeSameAs(schedule);
+                }
+                else
+                {
+                    // Each registry reads the attributes itself, so only the text is the same.
+                    effective.Recurring[name].ToString().Should().Be(attribute.Recurring[name].ToString());
+                }
             }
         });
     }
@@ -257,10 +266,10 @@ public sealed class JobMetadataTests
 
     private static JobMetadata RandomMetadata(Random random)
     {
-        var recurring = new Dictionary<string, string>(StringComparer.Ordinal);
+        var recurring = new Dictionary<string, ISchedule>(StringComparer.Ordinal);
         for (var i = random.Next(4); i > 0; i--)
         {
-            recurring[random.Pick(["nightly", "hourly", "weekly", "r1"])] = $"0 {random.Next(24)} * * *";
+            recurring[random.Pick(["nightly", "hourly", "weekly", "r1"])] = Cron.Daily(hour: random.Next(24));
         }
 
         return new JobMetadata

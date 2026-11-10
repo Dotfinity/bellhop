@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
 namespace Bellhop;
@@ -23,8 +24,8 @@ internal sealed record JobMetadata
 
     public string? ConcurrencyKey { get; init; }
 
-    /// <summary>Recurring definitions by recurring name, each with its schedule expression.</summary>
-    public IReadOnlyDictionary<string, string> Recurring { get; init; } = ReadOnlyDictionary<string, string>.Empty;
+    /// <summary>Recurring definitions by recurring name, each with its schedule.</summary>
+    public IReadOnlyDictionary<string, ISchedule> Recurring { get; init; } = ReadOnlyDictionary<string, ISchedule>.Empty;
 
     /// <summary>
     /// Every value set here wins over <paramref name="fallback"/>. Recurring definitions merge by name, because
@@ -32,7 +33,7 @@ internal sealed record JobMetadata
     /// </summary>
     public JobMetadata Over(JobMetadata fallback)
     {
-        var recurring = new Dictionary<string, string>(fallback.Recurring, StringComparer.Ordinal);
+        var recurring = new Dictionary<string, ISchedule>(fallback.Recurring, StringComparer.Ordinal);
         foreach (var (name, schedule) in Recurring)
         {
             recurring[name] = schedule;
@@ -85,7 +86,7 @@ internal sealed record JobMetadata
             problems.Add($"[Concurrency] has the invalid key {JobMetadataRules.Quote(concurrency.Key)}.");
         }
 
-        var recurring = new Dictionary<string, string>(StringComparer.Ordinal);
+        var recurring = new Dictionary<string, ISchedule>(StringComparer.Ordinal);
         foreach (var definition in jobType.GetCustomAttributes<RecurringAttribute>(inherit: false))
         {
             if (!JobMetadataRules.IsValidIdentifier(definition.Name))
@@ -96,7 +97,11 @@ internal sealed record JobMetadata
             {
                 problems.Add($"[Recurring(\"{definition.Name}\")] has no schedule.");
             }
-            else if (!recurring.TryAdd(definition.Name, definition.Schedule))
+            else if (!TryParseSchedule(definition.Schedule, out var schedule, out var problem))
+            {
+                problems.Add($"[Recurring(\"{definition.Name}\")] has an invalid schedule: {problem}");
+            }
+            else if (!recurring.TryAdd(definition.Name, schedule))
             {
                 problems.Add($"[Recurring(\"{definition.Name}\")] is declared more than once.");
             }
@@ -118,6 +123,23 @@ internal sealed record JobMetadata
             ConcurrencyKey = concurrency?.Key,
             Recurring = recurring.AsReadOnly(),
         };
+    }
+
+    private static bool TryParseSchedule(
+        string text, [NotNullWhen(true)] out ISchedule? schedule, [NotNullWhen(false)] out string? problem)
+    {
+        try
+        {
+            schedule = Schedule.Parse(text);
+            problem = null;
+            return true;
+        }
+        catch (FormatException exception)
+        {
+            schedule = null;
+            problem = exception.Message;
+            return false;
+        }
     }
 }
 

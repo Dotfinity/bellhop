@@ -100,6 +100,13 @@ public sealed record DuplicateRecurringJob : IJob;
 [Recurring("no-schedule", " ")]
 public sealed record BlankScheduleJob : IJob;
 
+[Recurring("four-fields", "0 3 * *")]
+public sealed record FourFieldScheduleJob : IJob;
+
+[Recurring("nightly", "30 0 3 * * *")]
+[Recurring("quarter-hourly", "@every 00:15:00")]
+public sealed record ScheduleFormsJob : IJob;
+
 [JobName("")]
 public sealed record BlankNameJob : IJob;
 
