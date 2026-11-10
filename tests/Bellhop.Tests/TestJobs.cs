@@ -153,6 +153,9 @@ public sealed record SmsChannel(string Number) : Channel;
 
 public sealed record ContextJob(string RecipientAddress, int RetryCount) : IJob;
 
+/// <summary>A job whose payload size a test sets through its data.</summary>
+public sealed record BlobJob(string Data) : IJob;
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
 [JsonSerializable(typeof(ContextJob))]
 internal sealed partial class TestJsonContext : JsonSerializerContext;

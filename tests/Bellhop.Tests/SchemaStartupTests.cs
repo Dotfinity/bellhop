@@ -372,6 +372,14 @@ public sealed class SchemaStartupTests
 
         public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<SchemaMigration>>([]);
 
+        public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => Task.FromResult(StoreCapabilities.None);
+
+        public Task<JobId> CreateJobAsync(NewJob job, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
+
+        public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => Task.FromResult<JobInfo?>(null);
+
+        public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<JobId>>([]);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);

@@ -137,6 +137,17 @@ public sealed class RecordingJobStore : IJobStore
 
     public override string ToString() => Description ?? base.ToString()!;
 
+    // The job operations are not recorded: the worker's promotion polls in the background, outside the start's order.
+    public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => Task.FromResult(StoreCapabilities.None);
+
+    public Task<JobId> CreateJobAsync(NewJob job, CancellationToken ct) =>
+        throw new NotSupportedException("The recording store keeps no jobs.");
+
+    public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => Task.FromResult<JobInfo?>(null);
+
+    public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<JobId>>([]);
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(RemoveAsync));

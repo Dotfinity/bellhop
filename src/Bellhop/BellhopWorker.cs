@@ -6,9 +6,9 @@ namespace Bellhop;
 
 /// <summary>
 /// The worker: the claim loop and the background duties, which a node runs only when AddWorker registered it. The
-/// Bellhop hosted service starts it once the node has started and stops it first.
+/// Bellhop hosted service starts it once the node is running and stops it first.
 /// </summary>
-internal sealed class BellhopWorker(IOptions<BellhopWorkerOptions> options, ILogger<BellhopWorker> logger)
+internal sealed class BellhopWorker(IOptions<BellhopWorkerOptions> options, PromotionDuty promotion, ILogger<BellhopWorker> logger)
 {
     private int _running;
 
@@ -19,11 +19,14 @@ internal sealed class BellhopWorker(IOptions<BellhopWorkerOptions> options, ILog
 
     public bool IsRunning => Volatile.Read(ref _running) == 1;
 
-    public Task StartAsync(CancellationToken ct)
+    /// <summary>Starts the background duties on the store the node runs on.</summary>
+    public Task StartAsync(IJobStore store, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(store);
         ct.ThrowIfCancellationRequested();
         if (Interlocked.Exchange(ref _running, 1) == 0)
         {
+            promotion.Start(store);
             var queues = string.Join(", ", Queues);
             var concurrency = Options.Concurrency?.ToString(CultureInfo.InvariantCulture) ?? "default";
             BellhopLog.WorkerStarted(logger, queues, concurrency);
@@ -32,13 +35,12 @@ internal sealed class BellhopWorker(IOptions<BellhopWorkerOptions> options, ILog
         return Task.CompletedTask;
     }
 
-    public Task StopAsync(CancellationToken ct)
+    public async Task StopAsync(CancellationToken ct)
     {
         if (Interlocked.Exchange(ref _running, 0) == 1)
         {
+            await promotion.StopAsync(ct).ConfigureAwait(false);
             BellhopLog.WorkerStopped(logger);
         }
-
-        return Task.CompletedTask;
     }
 }

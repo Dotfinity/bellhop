@@ -20,6 +20,7 @@ namespace Bellhop;
 internal sealed class BellhopHostedService(
     BellhopRegistration registration,
     BuildTooling buildTooling,
+    NodeStore nodeStore,
     IServiceProvider services,
     IOptions<BellhopOptions> options,
     ILogger<BellhopHostedService> logger,
@@ -170,10 +171,11 @@ internal sealed class BellhopHostedService(
         }
 
         Volatile.Write(ref _state, (int)NodeState.Running);
+        nodeStore.Running(store);
         if (worker is not null)
         {
             _worker = worker;
-            await worker.StartAsync(ct).ConfigureAwait(false);
+            await worker.StartAsync(store, ct).ConfigureAwait(false);
         }
 
         BellhopLog.NodeRunning(

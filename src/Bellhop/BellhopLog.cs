@@ -2,7 +2,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Bellhop;
 
-/// <summary>The node's own log events. The event ids are stable: operators filter and alert on them.</summary>
+/// <summary>
+/// Bellhop's log events: the node's in the 1000s, jobs' in the 2000s. The event ids are stable: operators filter and
+/// alert on them.
+/// </summary>
 internal static partial class BellhopLog
 {
     [LoggerMessage(EventId = 1000, EventName = "NodeStarting", Level = LogLevel.Debug,
@@ -66,4 +69,26 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 1011, EventName = "WorkerStopped", Level = LogLevel.Information,
         Message = "Bellhop worker stopped.")]
     public static partial void WorkerStopped(ILogger logger);
+
+    [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
+        Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +
+            "The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job.")]
+    public static partial void PayloadAboveSoftLimit(ILogger logger, JobId jobId, string jobName, long size, long limit);
+
+    [LoggerMessage(EventId = 2001, EventName = "JobCreationFailed", Level = LogLevel.Error,
+        Message = "Bellhop could not create a job \"{JobName}\" in queue \"{Queue}\". The failure is thrown to the caller. " +
+            "When the store failed or did not answer, the job may still have been stored, and calling again can create a second one.")]
+    public static partial void JobCreationFailed(ILogger logger, string jobName, string queue, Exception exception);
+
+    [LoggerMessage(EventId = 2002, EventName = "JobReadFailed", Level = LogLevel.Error,
+        Message = "Bellhop could not read job {JobId} from the store. The failure is thrown to the caller.")]
+    public static partial void JobReadFailed(ILogger logger, JobId jobId, Exception exception);
+
+    [LoggerMessage(EventId = 2010, EventName = "JobsPromoted", Level = LogLevel.Debug,
+        Message = "Bellhop moved {Count} due jobs to enqueued.")]
+    public static partial void JobsPromoted(ILogger logger, int count);
+
+    [LoggerMessage(EventId = 2011, EventName = "PromotionFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not move due jobs to enqueued; it tries again in {Interval}. Due jobs wait until a promotion succeeds.")]
+    public static partial void PromotionFailed(ILogger logger, TimeSpan interval, Exception exception);
 }

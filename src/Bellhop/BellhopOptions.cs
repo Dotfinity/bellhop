@@ -23,4 +23,17 @@ public sealed class BellhopOptions
     /// older one, whose message says where the store's migration script is.
     /// </summary>
     public bool AutoMigrate { get; set; } = true;
+
+    /// <summary>
+    /// The payload size, in bytes, above which creating a job logs a warning that gives its size; 64 KB (65,536 bytes)
+    /// by default. The size is the UTF-8 length of the serialized payload. At least 1, and at most
+    /// <see cref="PayloadHardLimit"/>.
+    /// </summary>
+    public long PayloadSoftLimit { get; set; } = 64 * 1024;
+
+    /// <summary>
+    /// The payload size, in bytes, above which creating a job fails with <see cref="JobPayloadTooLargeException"/> and
+    /// stores nothing; 1 MB (1,048,576 bytes) by default. The size is the UTF-8 length of the serialized payload.
+    /// </summary>
+    public long PayloadHardLimit { get; set; } = 1024 * 1024;
 }

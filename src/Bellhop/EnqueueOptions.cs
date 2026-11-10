@@ -1,0 +1,45 @@
+using System.Data.Common;
+
+namespace Bellhop;
+
+/// <summary>
+/// Settings for one enqueue or schedule call. A value given here wins over the job type's attribute and its fluent
+/// configuration; a value left null falls back to them.
+/// </summary>
+/// <remarks>
+/// This preview stores the queue and the priority. The other settings are not supported yet, and a call that sets one
+/// fails with <see cref="NotSupportedException"/> and stores nothing, rather than ignoring it.
+/// </remarks>
+public sealed class EnqueueOptions
+{
+    /// <summary>Gets the queue the job goes to; null for the job type's queue, or <c>default</c>.</summary>
+    public string? Queue { get; init; }
+
+    /// <summary>Gets the job's priority within its queue; null for the job type's priority, or 0.</summary>
+    public int? Priority { get; init; }
+
+    /// <summary>Gets the unique key: while an active job holds it, no second job with it is created. Not supported yet.</summary>
+    public string? UniqueKey { get; init; }
+
+    /// <summary>Gets what happens when the unique key is already held; null for the job type's policy. Not supported yet.</summary>
+    public DuplicatePolicy? DuplicatePolicy { get; init; }
+
+    /// <summary>Gets the key/value tags the job can be found by. Not supported yet.</summary>
+    public IReadOnlyDictionary<string, string>? Tags { get; init; }
+
+    /// <summary>Gets how long one execution may run; null for the job type's timeout. Not supported yet.</summary>
+    public TimeSpan? Timeout { get; init; }
+
+    /// <summary>Gets the number of attempts in total, overriding the job type's retry policy. Not supported yet.</summary>
+    public int? MaxAttempts { get; init; }
+
+    /// <summary>Gets the concurrency key; null for the job type's key. Not supported yet.</summary>
+    public string? ConcurrencyKey { get; init; }
+
+    /// <summary>
+    /// Gets the application's database transaction to create the job in, so the job exists exactly when the
+    /// transaction commits. Only a store whose capabilities include <see cref="StoreCapabilities.TransactionalEnqueue"/>
+    /// can take one; on any other store the call fails with <see cref="NotSupportedException"/> and stores nothing.
+    /// </summary>
+    public DbTransaction? Transaction { get; init; }
+}

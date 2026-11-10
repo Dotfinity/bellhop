@@ -48,6 +48,19 @@ public sealed class RecordingJobStore : IJobStore
         return Task.FromResult<IReadOnlyList<SchemaMigration>>([]);
     }
 
+    public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => Task.FromResult(StoreCapabilities.None);
+
+    public Task<JobId> CreateJobAsync(NewJob job, CancellationToken ct) =>
+        throw new NotSupportedException("The recording store keeps no jobs.");
+
+    public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => Task.FromResult<JobInfo?>(null);
+
+    public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, CancellationToken ct)
+    {
+        _recorder.Write($"store {nameof(PromoteDueJobsAsync)}");
+        return Task.FromResult<IReadOnlyList<JobId>>([]);
+    }
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(RemoveAsync));

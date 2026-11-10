@@ -110,8 +110,8 @@ public sealed class OptionsBindingTests
 
             foreach (var (property, section, defaults) in BoundOptions())
             {
-                var inConfiguration = random.Chance() ? RandomValue(property.PropertyType, random) : null;
-                var inCode = random.Chance() ? RandomValue(property.PropertyType, random) : null;
+                var inConfiguration = random.Chance() ? RandomValue(property, random) : null;
+                var inCode = random.Chance() ? RandomValue(property, random) : null;
                 if (inConfiguration is not null)
                 {
                     foreach (var (key, text) in ConfigurationEntries($"{section}:{property.Name}", inConfiguration))
@@ -277,19 +277,23 @@ public sealed class OptionsBindingTests
         }
     }
 
-    private static object RandomValue(Type type, Random random) => type switch
+    private static object RandomValue(PropertyInfo property, Random random) => property.PropertyType switch
     {
-        _ when type == typeof(TimeSpan) => TimeSpan.FromSeconds(random.Next(1, 3600)),
-        _ when type == typeof(int?) => (int?)random.Next(1, 500),
-        _ when type == typeof(bool) => random.Chance(),
-        _ when type == typeof(IReadOnlyList<string>) => Enumerable.Range(0, random.Next(1, 4)).Select(i => $"q{i}-{random.Next(1000)}").ToList(),
-        _ => throw new InvalidOperationException($"No value generator for {type}; add one for the new option."),
+        // The soft limit must not exceed the hard one, so each keeps to its own side of the other's default.
+        _ when property.Name == nameof(BellhopOptions.PayloadSoftLimit) => (long)random.Next(1, (64 * 1024) + 1),
+        _ when property.Name == nameof(BellhopOptions.PayloadHardLimit) => (long)random.Next(64 * 1024, (4 * 1024 * 1024) + 1),
+        var type when type == typeof(TimeSpan) => TimeSpan.FromSeconds(random.Next(1, 3600)),
+        var type when type == typeof(int?) => (int?)random.Next(1, 500),
+        var type when type == typeof(bool) => random.Chance(),
+        var type when type == typeof(IReadOnlyList<string>) => Enumerable.Range(0, random.Next(1, 4)).Select(i => $"q{i}-{random.Next(1000)}").ToList(),
+        var type => throw new InvalidOperationException($"No value generator for {type}; add one for the new option."),
     };
 
     private static IEnumerable<(string Key, string Text)> ConfigurationEntries(string key, object value) => value switch
     {
         TimeSpan duration => [(key, duration.ToString("c", CultureInfo.InvariantCulture))],
         int number => [(key, number.ToString(CultureInfo.InvariantCulture))],
+        long number => [(key, number.ToString(CultureInfo.InvariantCulture))],
         bool flag => [(key, flag ? "true" : "false")],
         IReadOnlyList<string> list => list.Select((item, i) => ($"{key}:{i}", item)),
         _ => throw new InvalidOperationException($"No configuration form for {value.GetType()}."),

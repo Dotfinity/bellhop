@@ -1,10 +1,100 @@
-using System.Diagnostics.CodeAnalysis;
-
 namespace Bellhop;
 
 /// <summary>
-/// Creates jobs. Inject it where application code enqueues or schedules work; it is registered by
+/// Creates and reads jobs. Inject it where application code enqueues or schedules work; it is registered by
 /// <see cref="BellhopBuilder.AddClient"/> and by <see cref="BellhopBuilder.AddWorker(Action{BellhopWorkerOptions})"/>.
+/// Bellhop has no static entry point: replace this interface with a test double to test code that uses it.
 /// </summary>
-[SuppressMessage("Design", "CA1040:Avoid empty interfaces", Justification = "The preview registers the client before its scheduling members exist.")]
-public interface IJobClient;
+/// <remarks>
+/// <para>
+/// The client works once the node is running, from the end of the host's start on. A call before then, or on a node
+/// whose start failed, fails with <see cref="InvalidOperationException"/>, so no job is written to a store whose schema
+/// the node has not accepted.
+/// </para>
+/// <para>
+/// A job's type must be registered with AddJob or an assembly scan. Its queue and priority come from the call's
+/// <see cref="EnqueueOptions"/>, else the job type's fluent configuration, else its attributes, else the queue
+/// <c>default</c> and priority 0.
+/// </para>
+/// <para>
+/// A call returns the job's id only once the store has stored the job. The client does not retry: a call that fails
+/// because the store failed or did not answer in time may still have stored the job, and calling again can create a
+/// second one. Such a failure is logged and thrown to the caller.
+/// </para>
+/// </remarks>
+public interface IJobClient
+{
+    /// <summary>Stores a job as enqueued, for a worker to run as soon as one is free.</summary>
+    /// <typeparam name="TJob">The job type.</typeparam>
+    /// <param name="job">The job.</param>
+    /// <param name="options">Settings for this job, or null for the job type's.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The job's id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
+    /// <exception cref="ArgumentException">The queue in <paramref name="options"/> is blank or padded.</exception>
+    /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
+    /// <exception cref="NotSupportedException">
+    /// <paramref name="options"/> sets a setting this version does not support, or a transaction on a store without
+    /// transactional enqueue.
+    /// </exception>
+    /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
+    /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobId> EnqueueAsync<TJob>(TJob job, EnqueueOptions? options = null, CancellationToken ct = default)
+        where TJob : notnull;
+
+    /// <summary>
+    /// Schedules a job for a point in time. It is stored as scheduled when that time is still in the future by the
+    /// store's clock, and enqueued at once when it is not; either way its scheduledAt records <paramref name="at"/>.
+    /// </summary>
+    /// <typeparam name="TJob">The job type.</typeparam>
+    /// <param name="job">The job.</param>
+    /// <param name="at">When it should run.</param>
+    /// <param name="options">Settings for this job, or null for the job type's.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The job's id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
+    /// <exception cref="ArgumentException">The queue in <paramref name="options"/> is blank or padded.</exception>
+    /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
+    /// <exception cref="NotSupportedException">
+    /// <paramref name="options"/> sets a setting this version does not support, or a transaction on a store without
+    /// transactional enqueue.
+    /// </exception>
+    /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
+    /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobId> ScheduleAsync<TJob>(TJob job, DateTimeOffset at, EnqueueOptions? options = null, CancellationToken ct = default)
+        where TJob : notnull;
+
+    /// <summary>
+    /// Schedules a job to run after a delay from the store's current time, which becomes its scheduledAt. It is stored
+    /// as scheduled when the delay is positive, and enqueued at once when it is zero or negative.
+    /// </summary>
+    /// <typeparam name="TJob">The job type.</typeparam>
+    /// <param name="job">The job.</param>
+    /// <param name="delay">How long from the store's current time it should run.</param>
+    /// <param name="options">Settings for this job, or null for the job type's.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The job's id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
+    /// <exception cref="ArgumentException">The queue in <paramref name="options"/> is blank or padded.</exception>
+    /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
+    /// <exception cref="NotSupportedException">
+    /// <paramref name="options"/> sets a setting this version does not support, or a transaction on a store without
+    /// transactional enqueue.
+    /// </exception>
+    /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
+    /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobId> ScheduleAsync<TJob>(TJob job, TimeSpan delay, EnqueueOptions? options = null, CancellationToken ct = default)
+        where TJob : notnull;
+
+    /// <summary>Reads a job.</summary>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The job as it is now, or null when no job has that id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">The node is not running.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobInfo?> GetAsync(JobId jobId, CancellationToken ct = default);
+}

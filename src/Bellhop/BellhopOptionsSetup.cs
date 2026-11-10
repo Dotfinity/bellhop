@@ -70,6 +70,27 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 "A bare number is read as days: write 00:00:30 for 30 seconds.");
         }
 
+        const string Soft = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PayloadSoftLimit)}";
+        const string Hard = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PayloadHardLimit)}";
+        if (options.PayloadSoftLimit < 1)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{Soft} is {options.PayloadSoftLimit}; it must be at least 1. Give a size in bytes, or remove it for the 64 KB default.");
+        }
+
+        if (options.PayloadHardLimit < 1)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{Hard} is {options.PayloadHardLimit}; it must be at least 1. Give a size in bytes, or remove it for the 1 MB default.");
+        }
+
+        if (options.PayloadSoftLimit > options.PayloadHardLimit)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{Soft} is {options.PayloadSoftLimit}; it must not be larger than {Hard}, which is {options.PayloadHardLimit}. " +
+                "Lower the soft limit or raise the hard limit; both are sizes in bytes.");
+        }
+
         return ValidateOptionsResult.Success;
     }
 }
