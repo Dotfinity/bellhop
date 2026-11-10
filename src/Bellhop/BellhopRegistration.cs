@@ -24,6 +24,9 @@ internal sealed class BellhopRegistration
 
     public List<Action<BellhopWorkerOptions>> WorkerOptionsInCode { get; } = [];
 
+    /// <summary>The execution middleware, in registration order.</summary>
+    public List<MiddlewareRegistration> Middleware { get; } = [];
+
     public bool HasClient { get; set; }
 
     public bool HasWorker { get; set; }
@@ -121,3 +124,6 @@ internal sealed class BellhopRegistration
         return index >= 0;
     }
 }
+
+/// <summary>A middleware type and the job types it runs for; every job type when <see cref="AppliesTo"/> is null.</summary>
+internal sealed record MiddlewareRegistration(Type Type, Func<Type, bool>? AppliesTo);

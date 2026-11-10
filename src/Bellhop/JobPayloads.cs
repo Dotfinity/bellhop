@@ -98,7 +98,7 @@ internal sealed class JobPayloads(IJobSerializer serializer)
 
     // Exception types and the position only: a dictionary key in Path or an unknown discriminator in the message
     // would carry stored data, line breaks included, into the logs.
-    private static string Describe(Exception exception)
+    internal static string Describe(Exception exception)
     {
         var description = new StringBuilder(exception.GetType().FullName);
         if (exception is JsonException { LineNumber: { } line, BytePositionInLine: { } position })

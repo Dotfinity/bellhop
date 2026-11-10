@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 
 namespace Bellhop;
@@ -225,11 +226,13 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
+    public Task<bool> MarkJobSucceededAsync(
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ArgumentNullException.ThrowIfNull(leaseToken);
         JobTransition.RequireNode(node, nameof(node));
+        var stored = parameters is null ? null : CopyParameters(parameters, nameof(parameters));
         ct.ThrowIfCancellationRequested();
 
         lock (_gate)
@@ -240,6 +243,7 @@ public sealed class InMemoryJobStore : IJobStore
             }
 
             job.State = JobState.Succeeded;
+            job.Parameters = stored ?? job.Parameters;
             job.LeaseOwner = null;
             job.LeaseToken = null;
             job.LeaseExpiresAt = null;
@@ -271,13 +275,16 @@ public sealed class InMemoryJobStore : IJobStore
         DateTimeOffset? scheduledAt = null,
         DateTimeOffset? retryAt = null,
         int attempt = 0,
-        string? leaseToken = null)
+        string? leaseToken = null,
+        IReadOnlyDictionary<string, string>? parameters = null)
     {
+        var copied = parameters is null ? null : CopyParameters(parameters, nameof(parameters));
         lock (_gate)
         {
             var stored = Insert(job, state, Now(), scheduledAt?.ToUniversalTime(), retryAt?.ToUniversalTime());
             stored.Attempt = attempt;
             stored.LeaseToken = leaseToken;
+            stored.Parameters = copied ?? stored.Parameters;
             return stored.Id;
         }
     }
@@ -425,6 +432,25 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <summary>A frozen copy, so the caller's later changes never reach the store.</summary>
+    private static FrozenDictionary<string, string> CopyParameters(IReadOnlyDictionary<string, string> parameters, string paramName)
+    {
+        var copy = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, value) in parameters)
+        {
+            ArgumentNullException.ThrowIfNull(key, paramName);
+            ArgumentNullException.ThrowIfNull(value, paramName);
+            if ((JobParameters.FindKeyProblem(key) ?? JobParameters.FindValueProblem(value)) is { } problem)
+            {
+                throw new ArgumentException($"A parameter cannot be stored. {problem}", paramName);
+            }
+
+            copy[key] = value;
+        }
+
+        return copy.ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
     private static void ValidateEntry(string index, string value)
     {
         StoreText.Validate(index, IJobIndex.MaxIndexLength, allowBlank: false, nameof(index));
@@ -454,6 +480,8 @@ public sealed class InMemoryJobStore : IJobStore
 
         public DateTimeOffset? LeaseExpiresAt { get; set; }
 
+        public IReadOnlyDictionary<string, string> Parameters { get; set; } = JobParameters.None;
+
         public List<JobTransition> History { get; } = [];
 
         public void Record(JobState? from, JobState to, DateTimeOffset at, string node, JobTransitionReason reason) =>
@@ -473,6 +501,10 @@ public sealed class InMemoryJobStore : IJobStore
             Attempt = Attempt,
             LeaseOwner = LeaseOwner,
             LeaseExpiresAt = LeaseExpiresAt,
+            ParentId = job.ParentId,
+            TraceParent = job.TraceParent,
+            TraceState = job.TraceState,
+            Parameters = Parameters,
         };
     }
 }

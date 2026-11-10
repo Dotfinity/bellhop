@@ -31,6 +31,7 @@ public sealed class JobContext
         JobId? parentId,
         string? batchId,
         string? correlationId,
+        JobParameters parameters,
         ActivityContext traceContext,
         ILogger logger,
         Func<double, string?, Task> reportProgress)
@@ -46,6 +47,7 @@ public sealed class JobContext
         ParentId = parentId;
         BatchId = batchId;
         CorrelationId = correlationId;
+        Parameters = parameters;
         TraceContext = traceContext;
         Logger = logger;
         _reportProgress = reportProgress;
@@ -75,7 +77,7 @@ public sealed class JobContext
     /// <summary>Gets the job's tags; empty in this version, which stores none.</summary>
     public IReadOnlyDictionary<string, string> Tags { get; }
 
-    /// <summary>Gets the id of the job that created this one; null in this version, which records none.</summary>
+    /// <summary>Gets the id of the job whose execution created this one; null for a job created outside any execution.</summary>
     public JobId? ParentId { get; }
 
     /// <summary>Gets the id of the batch the job belongs to; null in this version, which has no batches.</summary>
@@ -85,12 +87,15 @@ public sealed class JobContext
     public string? CorrelationId { get; }
 
     /// <summary>
-    /// Gets the job's per-job parameters. This version stores none, so every call on them throws
-    /// <see cref="NotSupportedException"/> rather than losing a value.
+    /// Gets the job's per-job parameters, shared with the execution middleware; values set here are stored with the job
+    /// when the attempt's outcome is written.
     /// </summary>
-    public JobParameters Parameters { get; } = new();
+    public JobParameters Parameters { get; }
 
-    /// <summary>Gets the trace context the job carries; the default, no trace, in this version, which records none.</summary>
+    /// <summary>
+    /// Gets the trace context stored on the job, which jobs enqueued or scheduled during this execution carry over; the
+    /// default, no trace, when the job has none.
+    /// </summary>
     public ActivityContext TraceContext { get; }
 
     /// <summary>Gets a logger whose entries carry the job's id, name and attempt in a logging scope.</summary>
@@ -132,6 +137,10 @@ public sealed class JobContext
     /// <param name="traceContext">The trace context.</param>
     /// <param name="logger">The logger; one that discards everything when null.</param>
     /// <param name="onProgress">Receives each progress report; reports are dropped when null.</param>
+    /// <param name="serializer">
+    /// Writes and reads the parameters, which start empty; the reflection-based <see cref="SystemTextJsonJobSerializer"/>
+    /// when null, created when a parameter is first used.
+    /// </param>
     /// <returns>The context.</returns>
     /// <exception cref="ArgumentException">The job name or queue is blank or padded.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The attempt or max attempts is out of range.</exception>
@@ -149,7 +158,8 @@ public sealed class JobContext
         string? correlationId = null,
         ActivityContext traceContext = default,
         ILogger? logger = null,
-        Func<double, string?, Task>? onProgress = null)
+        Func<double, string?, Task>? onProgress = null,
+        IJobSerializer? serializer = null)
     {
         if (!JobMetadataRules.IsValidIdentifier(jobName))
         {
@@ -176,6 +186,7 @@ public sealed class JobContext
             parentId,
             batchId,
             correlationId,
+            new JobParameters(serializer, JobParameters.None),
             traceContext,
             logger ?? NullLogger.Instance,
             onProgress ?? DropProgress);
@@ -183,32 +194,4 @@ public sealed class JobContext
 
     /// <summary>What a report does on a worker until progress is stored.</summary>
     internal static Task DropProgress(double fraction, string? message) => Task.CompletedTask;
-}
-
-/// <summary>
-/// The typed per-job parameters of a job. This version does not store them yet, so every call throws
-/// <see cref="NotSupportedException"/> instead of losing a value.
-/// </summary>
-public sealed class JobParameters
-{
-    internal JobParameters()
-    {
-    }
-
-    /// <summary>Reads a parameter.</summary>
-    /// <typeparam name="T">The parameter's type.</typeparam>
-    /// <param name="key">The parameter's key.</param>
-    /// <returns>The parameter's value.</returns>
-    /// <exception cref="NotSupportedException">Always, in this version.</exception>
-    public T Get<T>(string key) => throw NotSupported();
-
-    /// <summary>Sets a parameter.</summary>
-    /// <typeparam name="T">The parameter's type.</typeparam>
-    /// <param name="key">The parameter's key.</param>
-    /// <param name="value">The value.</param>
-    /// <exception cref="NotSupportedException">Always, in this version.</exception>
-    public void Set<T>(string key, T value) => throw NotSupported();
-
-    private static NotSupportedException NotSupported() =>
-        new("This preview of Bellhop does not store per-job parameters yet, so they can be neither set nor read.");
 }

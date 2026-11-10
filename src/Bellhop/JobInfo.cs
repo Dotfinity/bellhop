@@ -44,4 +44,22 @@ public sealed class JobInfo
     /// Gets when the job's lease ends unless it is renewed, by the store's clock; null when the job is not processing.
     /// </summary>
     public DateTimeOffset? LeaseExpiresAt { get; init; }
+
+    /// <summary>Gets the id of the job whose execution created this one; null for a job created outside any execution.</summary>
+    public JobId? ParentId { get; init; }
+
+    /// <summary>
+    /// Gets the W3C Trace Context <c>traceparent</c> the job carries, such as
+    /// <c>00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01</c>; null when it carries no trace context.
+    /// </summary>
+    public string? TraceParent { get; init; }
+
+    /// <summary>Gets the W3C Trace Context <c>tracestate</c> that goes with <see cref="TraceParent"/>; null when there is none.</summary>
+    public string? TraceState { get; init; }
+
+    /// <summary>
+    /// Gets the job's per-job parameters as they are stored: each key with its value as a JSON document. Empty when the
+    /// job has none. Read them typed through <see cref="JobContext.Parameters"/>.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Parameters { get; init; } = JobParameters.None;
 }

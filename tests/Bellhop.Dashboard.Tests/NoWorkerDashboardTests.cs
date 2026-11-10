@@ -99,8 +99,8 @@ public sealed class NoWorkerDashboardTests
         public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
             inner.RenewLeaseAsync(jobId, leaseToken, leaseDuration, ct);
 
-        public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
-            inner.MarkJobSucceededAsync(jobId, leaseToken, node, ct);
+        public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+            inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct);
 
         public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) => inner.GetJobHistoryAsync(jobId, ct);
 

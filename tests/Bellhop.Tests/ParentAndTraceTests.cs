@@ -1,0 +1,253 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Bellhop.Tests;
+
+/// <summary>A job a handler enqueues or schedules is the running job's child and carries its trace context.</summary>
+public sealed class ParentAndTraceTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private const string TraceParent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
+
+    [Fact]
+    [Trait("Req", "REQ-154")]
+    [Trait("Req", "TECH-16")]
+    public async Task JobEnqueuedByAHandler_HasTheRunningJobAsParent_AndCarriesItsTraceContext()
+    {
+        var spawned = new SpawnLog();
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var parent = await store.CreateJobAsync(
+            new NewJob("SpawnJob", Payload(new SpawnJob(1, [SpawnHow.Enqueue])), "default", traceParent: TraceParent, traceState: "vendor=a"), "test", Ct);
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddSpawnJobs(spawned));
+
+        await node.RunUntilAsync(() => spawned.Children.Count == 1 && store.Job(spawned.Children.Single().Id).State == JobState.Succeeded, "the child ran");
+
+        var child = store.Job(spawned.Children.Single().Id);
+        child.ParentId.Should().Be(parent);
+        (child.TraceParent, child.TraceState).Should().Be((TraceParent, "vendor=a"));
+
+        var parentContext = spawned.Contexts[1];
+        ActivityContext.TryParse(TraceParent, "vendor=a", isRemote: true, out var stored).Should().BeTrue();
+        parentContext.TraceContext.Should().Be(stored);
+        parentContext.ParentId.Should().BeNull("the parent was created outside any execution");
+        var childContext = spawned.ChildContexts.Single();
+        childContext.ParentId.Should().Be(parent, "the child's JobContext shows its parent");
+        childContext.TraceContext.Should().Be(parentContext.TraceContext, "the child carries the context the parent's JobContext exposes");
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-154")]
+    [InlineData(SpawnHow.ScheduleAt)]
+    [InlineData(SpawnHow.ScheduleAfter)]
+    public async Task JobScheduledByAHandler_WithATimeOrADelay_HasTheRunningJobAsParent_AndCarriesItsTraceContext(SpawnHow how)
+    {
+        var spawned = new SpawnLog();
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var parent = await store.CreateJobAsync(
+            new NewJob("SpawnJob", Payload(new SpawnJob(1, [how])), "default", traceParent: TraceParent), "test", Ct);
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddSpawnJobs(spawned));
+
+        await node.RunUntilAsync(() => spawned.Children.Count == 1, "the handler scheduled its child");
+
+        var child = store.Job(spawned.Children.Single().Id);
+        child.State.Should().Be(JobState.Scheduled);
+        (child.ParentId, child.TraceParent, child.TraceState).Should().Be((parent, TraceParent, (string?)null));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-154")]
+    public async Task JobEnqueuedOutsideAnyHandler_HasNoParent_EvenWhileAHandlerRunsOnTheSameNode()
+    {
+        var gate = new WaitGate();
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddWaitJobs(gate));
+        try
+        {
+            var running = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
+            await node.RunUntilAsync(() => gate.Running == 1, "a handler is running");
+
+            var outside = await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct);
+
+            (store.Job(outside).ParentId, store.Job(outside).TraceParent).Should().Be(((JobId?)null, (string?)null));
+            store.Job(running).ParentId.Should().BeNull();
+        }
+        finally
+        {
+            gate.ReleaseAll();
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-154")]
+    public async Task ManyHandlersAtOnce_EnqueuingAlsoFromCodeTheyAwait_GiveEveryChildItsOwnParentAndTrace()
+    {
+        const int parents = 24;
+        var spawned = new SpawnLog { Barrier = parents };
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var parentIds = new Dictionary<int, JobId>();
+        var traces = new Dictionary<int, string>();
+        var hows = Enum.GetValues<SpawnHow>();
+        for (var number = 1; number <= parents; number++)
+        {
+            traces[number] = $"00-{ActivityTraceId.CreateRandom().ToHexString()}-{ActivitySpanId.CreateRandom().ToHexString()}-0{number % 2}";
+            parentIds[number] = await store.CreateJobAsync(
+                new NewJob("SpawnJob", Payload(new SpawnJob(number, [.. hows, .. hows])), "default", traceParent: traces[number]), "test", Ct);
+        }
+
+        await using var node = await JobNode.StartAsync(
+            store, worker: true, configure: b => b.AddSpawnJobs(spawned).AddWorker(o => o.Concurrency = parents + 8));
+
+        await node.RunUntilAsync(
+            () => spawned.Children.Count == parents * hows.Length * 2, "every handler created its children", TimeSpan.FromMilliseconds(100));
+
+        foreach (var (by, id) in spawned.Children)
+        {
+            var child = store.Job(id);
+            child.ParentId.Should().Be(parentIds[by], $"child {id} was created by the handler of job {by}");
+            child.TraceParent.Should().Be(traces[by]);
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-154")]
+    public async Task Store_KeepsTheParentAndTraceContextItIsGiven()
+    {
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var parent = new JobId("parent-1");
+
+        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: parent, traceParent: TraceParent, traceState: "a=1,b=2"), "n", Ct);
+        var plain = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "n", Ct);
+
+        (store.Job(id).ParentId, store.Job(id).TraceParent, store.Job(id).TraceState).Should().Be((parent, TraceParent, "a=1,b=2"));
+        (store.Job(plain).ParentId, store.Job(plain).TraceParent, store.Job(plain).TraceState).Should().Be(((JobId?)null, (string?)null, (string?)null));
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-154")]
+    [InlineData("not-a-traceparent", null)]
+    [InlineData("00-00000000000000000000000000000000-b7ad6b7169203331-01", null)]
+    [InlineData(TraceParent, "line\nbreak")]
+    [InlineData(null, "vendor=a")]
+    public void NewJob_RefusesATraceContextThatIsNotW3C(string? traceParent, string? traceState)
+    {
+        FluentActions.Invoking(() => new NewJob("PlainJob", "{}", "default", traceParent: traceParent, traceState: traceState))
+            .Should().Throw<ArgumentException>();
+        FluentActions.Invoking(() => new NewJob("PlainJob", "{}", "default", traceParent: TraceParent, traceState: new string('a', NewJob.MaxTraceStateLength + 1)))
+            .Should().Throw<ArgumentException>();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-154")]
+    public async Task TraceContextStoredInvalidByAnotherWriter_IsLogged_AndTheJobRunsWithout()
+    {
+        var spawned = new SpawnLog();
+        var inner = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var store = new ObservedStore(inner) { CorruptTraceParent = "garbage" };
+        var parent = await inner.CreateJobAsync(new NewJob("SpawnJob", Payload(new SpawnJob(1, [SpawnHow.Enqueue])), "default", traceParent: TraceParent), "t", Ct);
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddSpawnJobs(spawned));
+
+        await node.RunUntilAsync(() => spawned.Children.Count == 1, "the handler ran");
+
+        spawned.Contexts[1].TraceContext.Should().Be(default(ActivityContext));
+        inner.Job(spawned.Children.Single().Id).TraceParent.Should().BeNull();
+        node.Logged("StoredTraceContextInvalid").Should().ContainSingle().Which.Message.Should().Contain(parent.Value);
+    }
+
+    private static string Payload(SpawnJob job) => JsonSerializer.Serialize(job);
+}
+
+public enum SpawnHow
+{
+    Enqueue,
+    EnqueueAfterYield,
+    EnqueueFromTaskRun,
+    ScheduleAt,
+    ScheduleAfter,
+}
+
+/// <summary>A job whose handler creates one child per entry of <paramref name="How"/>, each in its own way.</summary>
+public sealed record SpawnJob(int Number, SpawnHow[] How) : IJob;
+
+/// <summary>A child, which says which handler created it.</summary>
+public sealed record ChildJob(int By) : IJob;
+
+public sealed class SpawnLog
+{
+    private readonly TaskCompletionSource _all = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _entered;
+
+    /// <summary>How many handlers wait until all of them run before they create their children; none when 0.</summary>
+    public int Barrier { get; init; }
+
+    public ConcurrentQueue<(int By, JobId Id)> Children { get; } = new();
+
+    public ConcurrentDictionary<int, JobContext> Contexts { get; } = new();
+
+    public ConcurrentQueue<JobContext> ChildContexts { get; } = new();
+
+    public async Task EnterAsync()
+    {
+        var entered = Interlocked.Increment(ref _entered);
+        if (Barrier == 0)
+        {
+            return;
+        }
+
+        if (entered >= Barrier)
+        {
+            _all.TrySetResult();
+        }
+
+        await _all.Task;
+    }
+}
+
+public sealed class SpawnJobHandler(SpawnLog log, IJobClient client) : IJobHandler<SpawnJob>
+{
+    public async Task HandleAsync(SpawnJob job, JobContext ctx, CancellationToken ct)
+    {
+        log.Contexts[job.Number] = ctx;
+        await log.EnterAsync();
+        var child = new ChildJob(job.Number);
+        foreach (var how in job.How)
+        {
+            var id = how switch
+            {
+                SpawnHow.Enqueue => await client.EnqueueAsync(child, ct: ct),
+                SpawnHow.EnqueueAfterYield => await EnqueueAfterYieldAsync(child, ct),
+                SpawnHow.EnqueueFromTaskRun => await Task.Run(() => client.EnqueueAsync(child, ct: ct), ct),
+                SpawnHow.ScheduleAt => await client.ScheduleAsync(child, JobNode.Start.AddDays(1), ct: ct),
+                _ => await client.ScheduleAsync(child, TimeSpan.FromDays(1), ct: ct),
+            };
+            log.Children.Enqueue((job.Number, id));
+        }
+    }
+
+    private async Task<JobId> EnqueueAfterYieldAsync(ChildJob child, CancellationToken ct)
+    {
+        await Task.Yield();
+        await Task.Delay(1, ct);
+        return await client.EnqueueAsync(child, ct: ct);
+    }
+}
+
+public sealed class ChildJobHandler(SpawnLog log) : IJobHandler<ChildJob>
+{
+    public Task HandleAsync(ChildJob job, JobContext ctx, CancellationToken ct)
+    {
+        log.ChildContexts.Enqueue(ctx);
+        return Task.CompletedTask;
+    }
+}
+
+internal static class SpawnTesting
+{
+    public static BellhopBuilder AddSpawnJobs(this BellhopBuilder bellhop, SpawnLog log)
+    {
+        bellhop.Services.AddSingleton(log);
+        return bellhop.AddJob<SpawnJob, SpawnJobHandler>().AddJob<ChildJob, ChildJobHandler>();
+    }
+}

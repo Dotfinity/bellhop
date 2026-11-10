@@ -70,7 +70,7 @@ public sealed class RecordingJobStore : IJobStore
     public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
         Record<DateTimeOffset?>(nameof(RenewLeaseAsync));
 
-    public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
+    public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
         Record<bool>(nameof(MarkJobSucceededAsync));
 
     public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) =>

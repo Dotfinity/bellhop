@@ -11,6 +11,8 @@ internal sealed class JobClient(
     JobPayloads payloads,
     NodeStore node,
     NodeIdentity identity,
+    JobContextAccessor running,
+    JobEventDispatcher events,
     IOptions<BellhopOptions> bellhopOptions,
     ILogger<JobClient> logger) : IJobClient
 {
@@ -45,6 +47,10 @@ internal sealed class JobClient(
     {
         ArgumentNullException.ThrowIfNull(job);
         ct.ThrowIfCancellationRequested();
+
+        // Read in the caller's flow, before any await: a job created during an execution is that execution's child.
+        var parent = running.JobContext;
+        var (traceParent, traceState) = TraceContextText.Format(parent?.TraceContext ?? default);
 
         var registration = FindRegistration(job.GetType(), declaredType);
         RejectUnsupported(options);
@@ -86,7 +92,8 @@ internal sealed class JobClient(
             RejectTransaction(store, capabilities);
         }
 
-        var request = new NewJob(registration.Name, payload, queue, options?.Priority ?? metadata.Priority ?? 0, at, delay);
+        var request = new NewJob(
+            registration.Name, payload, queue, options?.Priority ?? metadata.Priority ?? 0, at, delay, parent?.JobId, traceParent, traceState);
         var id = await CallStoreAsync(
             async () => await store.CreateJobAsync(request, identity.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no id from CreateJobAsync; it must return the new job's id."),
@@ -100,6 +107,8 @@ internal sealed class JobClient(
             BellhopLog.PayloadAboveSoftLimit(logger, id, registration.Name, size, limits.PayloadSoftLimit);
         }
 
+        await events.EnqueuedAsync(
+            new JobEvent { JobId = id, JobName = registration.Name, Queue = queue, Attempt = 0, Node = identity.Id }, ct).ConfigureAwait(false);
         return id;
     }
 

@@ -41,15 +41,15 @@ public sealed class ClaimStoreTests
         await FluentActions.Awaiting(() => store.ClaimJobAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.RenewLeaseAsync(id, "t", TimeSpan.Zero, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => store.RenewLeaseAsync(id, null!, Lease, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(id, "t", "bad\nnode", Ct)).Should().ThrowAsync<ArgumentException>();
+        await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(id, "t", "bad\nnode", null, Ct)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.CreateJobAsync(new NewJob("a", "{}", "default"), "", Ct)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.PromoteDueJobsAsync(1, null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.ClaimJobAsync(new JobClaim("n", ["default"], ["a"], Lease), cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.RenewLeaseAsync(id, "t", Lease, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(id, "t", "n", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(id, "t", "n", null, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetJobHistoryAsync(id, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         (await store.RenewLeaseAsync(id, "t", Lease, Ct)).Should().BeNull("there is no such job");
-        (await store.MarkJobSucceededAsync(id, "t", "n", Ct)).Should().BeFalse();
+        (await store.MarkJobSucceededAsync(id, "t", "n", null, Ct)).Should().BeFalse();
     }
 
     [Fact]
@@ -58,11 +58,11 @@ public sealed class ClaimStoreTests
     {
         IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
-        (await store.MarkJobSucceededAsync(id, "0000000000000000001", "node", Ct)).Should().BeFalse("the job is enqueued, not processing");
+        (await store.MarkJobSucceededAsync(id, "0000000000000000001", "node", null, Ct)).Should().BeFalse("the job is enqueued, not processing");
         var claimed = (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["PlainJob"], Lease), Ct))!;
 
-        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node", Ct)).Should().BeTrue();
-        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node", Ct)).Should().BeFalse("it already succeeded");
+        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node", null, Ct)).Should().BeTrue();
+        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node", null, Ct)).Should().BeFalse("it already succeeded");
         (await store.RenewLeaseAsync(id, claimed.LeaseToken, Lease, Ct)).Should().BeNull();
         store.History(id).Should().HaveCount(3);
         var job = store.Job(id);

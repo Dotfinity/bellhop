@@ -192,6 +192,41 @@ public sealed class BellhopBuilder
     }
 
     /// <summary>
+    /// Adds execution middleware that runs around the handler of every job. Middleware runs in registration order, the
+    /// first registered outermost, and is resolved from each execution's dependency-injection scope. It is registered
+    /// as a scoped service unless the application registered the type itself.
+    /// </summary>
+    /// <typeparam name="TMiddleware">The middleware.</typeparam>
+    /// <returns>This builder.</returns>
+    /// <exception cref="InvalidOperationException">The middleware type is already added.</exception>
+    public BellhopBuilder UseMiddleware<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMiddleware>()
+        where TMiddleware : class, IJobMiddleware
+    {
+        AddMiddleware(typeof(TMiddleware), appliesTo: null);
+        return this;
+    }
+
+    /// <summary>
+    /// Adds execution middleware that runs around the handler of the job types <paramref name="jobTypes"/> accepts,
+    /// and never around any other, as <see cref="UseMiddleware{TMiddleware}()"/> does for every job.
+    /// </summary>
+    /// <typeparam name="TMiddleware">The middleware.</typeparam>
+    /// <param name="jobTypes">
+    /// Whether the middleware runs for a registered job type; called once per job type, when the first job of that type
+    /// runs on this node. An exception it throws fails that execution.
+    /// </param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="InvalidOperationException">The middleware type is already added.</exception>
+    public BellhopBuilder UseMiddleware<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TMiddleware>(
+        Func<Type, bool> jobTypes)
+        where TMiddleware : class, IJobMiddleware
+    {
+        ArgumentNullException.ThrowIfNull(jobTypes);
+        AddMiddleware(typeof(TMiddleware), jobTypes);
+        return this;
+    }
+
+    /// <summary>
     /// Sets a job type's metadata in code. A value set here wins over the same value set by an attribute on the job
     /// type, whether it is called before or after the type is registered. The type must be registered by the time the
     /// host starts, or the start fails.
@@ -291,6 +326,20 @@ public sealed class BellhopBuilder
     {
         var registration = _registration.Jobs.Register(jobType, handlerType);
         Services.TryAddScoped(registration.HandlerServiceType, registration.HandlerType);
+    }
+
+    private void AddMiddleware(
+        [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type middlewareType, Func<Type, bool>? appliesTo)
+    {
+        // Twice in one pipeline would run it twice per execution, in an order nobody chose.
+        if (_registration.Middleware.Exists(m => m.Type == middlewareType))
+        {
+            throw new InvalidOperationException(
+                $"The execution middleware {middlewareType.FullName} is already added; add each middleware once.");
+        }
+
+        _registration.Middleware.Add(new MiddlewareRegistration(middlewareType, appliesTo));
+        Services.TryAddScoped(middlewareType);
     }
 
     private static bool IsHandlerClass(Type type) => type is { IsClass: true, IsAbstract: false, ContainsGenericParameters: false };

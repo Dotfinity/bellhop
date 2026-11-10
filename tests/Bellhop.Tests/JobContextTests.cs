@@ -31,8 +31,7 @@ public sealed class JobContextTests
         context.Tags.Should().BeEmpty();
         (context.ParentId, context.BatchId, context.CorrelationId).Should().Be(((JobId?)null, (string?)null, (string?)null));
         context.TraceContext.Should().Be(default(ActivityContext));
-        FluentActions.Invoking(() => context.Parameters.Get<string>("tenant")).Should().Throw<NotSupportedException>();
-        FluentActions.Invoking(() => context.Parameters.Set("tenant", "acme")).Should().Throw<NotSupportedException>();
+        context.Parameters.TryGet<string>("tenant", out _).Should().BeFalse("a job enqueued without parameters has none");
         await context.ReportProgressAsync(0.5, "half way");
         await FluentActions.Awaiting(() => context.ReportProgressAsync(1.5)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => context.ReportProgressAsync(double.NaN)).Should().ThrowAsync<ArgumentOutOfRangeException>();

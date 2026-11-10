@@ -1,0 +1,62 @@
+using System.Diagnostics;
+using System.Globalization;
+
+namespace Bellhop;
+
+/// <summary>
+/// A job's trace context as stores keep it: the W3C Trace Context <c>traceparent</c> and <c>tracestate</c> values.
+/// </summary>
+internal static class TraceContextText
+{
+    /// <summary>The longest tracestate value W3C Trace Context allows.</summary>
+    public const int MaxTraceStateLength = 512;
+
+    /// <summary>The traceparent and tracestate of a context, or nulls for the default context, which has no trace.</summary>
+    public static (string? TraceParent, string? TraceState) Format(ActivityContext context)
+    {
+        if (context == default)
+        {
+            return (null, null);
+        }
+
+        var flags = ((byte)context.TraceFlags).ToString("x2", CultureInfo.InvariantCulture);
+        var traceParent = $"00-{context.TraceId.ToHexString()}-{context.SpanId.ToHexString()}-{flags}";
+        return (traceParent, string.IsNullOrEmpty(context.TraceState) ? null : context.TraceState);
+    }
+
+    /// <summary>Reads a stored trace context; false, with the default context, when the text is not a valid one.</summary>
+    public static bool TryParse(string traceParent, string? traceState, out ActivityContext context)
+    {
+        if (FindTraceStateProblem(traceState) is null && ActivityContext.TryParse(traceParent, traceState, isRemote: true, out context))
+        {
+            return true;
+        }
+
+        context = default;
+        return false;
+    }
+
+    /// <summary>Why a tracestate cannot be stored, or null when it can. It never quotes the value.</summary>
+    public static string? FindTraceStateProblem(string? traceState)
+    {
+        if (traceState is null)
+        {
+            return null;
+        }
+
+        if (traceState.Length > MaxTraceStateLength)
+        {
+            return $"The tracestate is {traceState.Length} characters long; at most {MaxTraceStateLength} are allowed.";
+        }
+
+        for (var i = 0; i < traceState.Length; i++)
+        {
+            if (traceState[i] is < ' ' or > '~')
+            {
+                return $"The tracestate holds a character outside printable ASCII at position {i}.";
+            }
+        }
+
+        return null;
+    }
+}

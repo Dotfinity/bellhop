@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -5,8 +7,9 @@ using Microsoft.Extensions.Logging;
 namespace Bellhop;
 
 /// <summary>
-/// Runs one execution of a claimed job: a dependency-injection scope of its own, the handler resolved in it, the job
-/// read from its payload and the handler called with a <see cref="JobContext"/> that the context accessor exposes.
+/// Runs one execution of a claimed job: a dependency-injection scope of its own, the job read from its payload, the
+/// execution middleware registered for its type and then its handler, all resolved in that scope, with a
+/// <see cref="JobContext"/> that the context accessor exposes.
 /// </summary>
 /// <remarks>
 /// Only <see cref="IServiceProvider"/> and its scopes are used, so any container with an IServiceProviderFactory works.
@@ -16,21 +19,29 @@ internal sealed class JobExecutor(
     IServiceScopeFactory scopes,
     JobRegistry jobs,
     JobPayloads payloads,
+    IJobSerializer serializer,
+    BellhopRegistration bellhop,
     JobContextAccessor accessor,
     ILoggerFactory loggers,
     ILogger<JobExecutor> logger)
 {
-    /// <summary>Runs the job's handler once.</summary>
-    /// <returns>Null when the handler returned; otherwise why the execution failed, which is not thrown.</returns>
-    public async Task<Exception?> ExecuteAsync(JobInfo job, CancellationToken ct)
+    // Lazy, so a job type's filter is asked once even when its first executions start together.
+    private readonly ConcurrentDictionary<JobRegistration, Lazy<Type[]>> _middleware = new();
+
+    /// <summary>Runs the job's middleware and handler once.</summary>
+    /// <returns>Why the execution failed, which is not thrown, and the parameters it set.</returns>
+    public async Task<ExecutionOutcome> ExecuteAsync(JobInfo job, CancellationToken ct)
     {
         if (!jobs.TryResolve(job.Name, out var registration))
         {
-            return new InvalidOperationException(
-                $"The store returned job {job.Id} for a claim, but this node has no handler for its name; the claim asked only for names it has.");
+            return new ExecutionOutcome(
+                new InvalidOperationException(
+                    $"The store returned job {job.Id} for a claim, but this node has no handler for its name; the claim asked only for names it has."),
+                Parameters: null);
         }
 
         var metadata = jobs.GetMetadata(registration);
+        var parameters = new JobParameters(serializer, job.Parameters);
         var context = new JobContext(
             job.Id,
             job.Name,
@@ -40,10 +51,11 @@ internal sealed class JobExecutor(
             job.ScheduledAt,
             job.Queue,
             JobContext.EmptyTags,
-            parentId: null,
+            job.ParentId,
             batchId: null,
             correlationId: null,
-            traceContext: default,
+            parameters,
+            ReadTraceContext(job),
             new JobLogger(loggers.CreateLogger(registration.HandlerType.FullName ?? registration.HandlerType.Name), new JobLogScope(job.Id, job.Name, job.Attempt)),
             JobContext.DropProgress);
 
@@ -53,11 +65,26 @@ internal sealed class JobExecutor(
         Exception? failure = null;
         try
         {
-            var handler = scope.ServiceProvider.GetRequiredService(registration.HandlerServiceType);
             var payload = payloads.Read(registration, job.Payload);
-            var running = registration.HandleMethod.Invoke(handler, BindingFlags.DoNotWrapExceptions, null, [payload, context, ct], null) as Task
-                ?? throw new InvalidOperationException($"The handler {registration.HandlerType.FullName} returned no task from HandleAsync.");
-            await running.ConfigureAwait(false);
+            var execution = new JobExecutionContext(context, registration.JobType, payload, scope.ServiceProvider, ct);
+            var handlerCalled = false;
+            JobExecutionDelegate pipeline = ctx =>
+            {
+                handlerCalled = true;
+                return RunHandlerAsync(registration, ctx);
+            };
+
+            var middleware = _middleware.GetOrAdd(registration, r => new Lazy<Type[]>(() => MiddlewareFor(r))).Value;
+            for (var i = middleware.Length - 1; i >= 0; i--)
+            {
+                pipeline = Wrap(middleware[i], pipeline);
+            }
+
+            await pipeline(execution).ConfigureAwait(false);
+            if (!handlerCalled)
+            {
+                BellhopLog.HandlerNotCalled(logger, job.Id, job.Name);
+            }
         }
         catch (Exception exception)
         {
@@ -74,6 +101,44 @@ internal sealed class JobExecutor(
             BellhopLog.ExecutionScopeDisposalFailed(logger, job.Id, job.Name, exception);
         }
 
-        return failure;
+        return new ExecutionOutcome(failure, parameters.TakeChanges());
+    }
+
+    private static Task RunHandlerAsync(JobRegistration registration, JobExecutionContext ctx)
+    {
+        var handler = ctx.Services.GetRequiredService(registration.HandlerServiceType);
+        return registration.HandleMethod.Invoke(handler, BindingFlags.DoNotWrapExceptions, null, [ctx.Job, ctx.Context, ctx.CancellationToken], null) as Task
+            ?? throw new InvalidOperationException($"The handler {registration.HandlerType.FullName} returned no task from HandleAsync.");
+    }
+
+    // Resolved when the execution reaches it, so a middleware that cannot be created fails through the ones around it.
+    private static JobExecutionDelegate Wrap(Type middlewareType, JobExecutionDelegate next) =>
+        ctx =>
+        {
+            var middleware = (IJobMiddleware)ctx.Services.GetRequiredService(middlewareType);
+            return middleware.InvokeAsync(ctx, next)
+                ?? throw new InvalidOperationException($"The execution middleware {middlewareType.FullName} returned no task from InvokeAsync.");
+        };
+
+    private Type[] MiddlewareFor(JobRegistration registration) =>
+        [.. bellhop.Middleware.Where(m => m.AppliesTo?.Invoke(registration.JobType) ?? true).Select(m => m.Type)];
+
+    private ActivityContext ReadTraceContext(JobInfo job)
+    {
+        if (job.TraceParent is null)
+        {
+            return default;
+        }
+
+        if (TraceContextText.TryParse(job.TraceParent, job.TraceState, out var context))
+        {
+            return context;
+        }
+
+        BellhopLog.StoredTraceContextInvalid(logger, job.Id);
+        return default;
     }
 }
+
+/// <summary>How an execution ended: why it failed, or null when it returned, and the parameters it set, or null.</summary>
+internal readonly record struct ExecutionOutcome(Exception? Failure, IReadOnlyDictionary<string, string>? Parameters);

@@ -1,13 +1,14 @@
 namespace Bellhop;
 
 /// <summary>
-/// Writes and reads job payloads. Every payload Bellhop stores or reads goes through the registered serializer;
-/// register your own implementation as a singleton <see cref="IJobSerializer"/> to replace
-/// <see cref="SystemTextJsonJobSerializer"/>.
+/// Writes and reads job payloads and the values of per-job parameters. Every payload and parameter Bellhop stores or
+/// reads goes through the registered serializer; register your own implementation as a singleton
+/// <see cref="IJobSerializer"/> to replace <see cref="SystemTextJsonJobSerializer"/>.
 /// </summary>
 /// <remarks>
-/// The job type is always the one registered for the stored job name. An implementation must not take a type from
-/// the payload, and should tolerate properties the type no longer has or does not have yet.
+/// For a payload, the type is always the one registered for the stored job name; for a parameter, it is the type the
+/// caller of <see cref="JobParameters.Set{T}"/> or <see cref="JobParameters.Get{T}"/> names. An implementation must not
+/// take a type from the stored text, and should tolerate properties the type no longer has or does not have yet.
 /// </remarks>
 public interface IJobSerializer
 {

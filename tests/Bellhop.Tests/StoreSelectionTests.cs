@@ -236,7 +236,8 @@ internal sealed class DisposableJobStore : IJobStore, IDisposable
     public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
         Task.FromResult<DateTimeOffset?>(null);
 
-    public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) => Task.FromResult(false);
+    public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+        Task.FromResult(false);
 
     public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<JobTransition>?>(null);

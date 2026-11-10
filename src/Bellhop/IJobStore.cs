@@ -69,6 +69,9 @@ public interface IJobStore : IJobIndex
     /// </summary>
     /// <remarks>
     /// <para>
+    /// The job keeps the request's parent id, traceparent and tracestate exactly as given, and starts with no parameters.
+    /// </para>
+    /// <para>
     /// Without a time or a delay the job is stored <see cref="JobState.Enqueued"/>, with no scheduledAt. With one, the
     /// requested time is <see cref="NewJob.ScheduledAt"/>, or the store's current time plus <see cref="NewJob.Delay"/>,
     /// and it is recorded as scheduledAt. The job is stored <see cref="JobState.Scheduled"/> when that time is later than
@@ -124,7 +127,8 @@ public interface IJobStore : IJobIndex
     /// names, for the claiming node. Reads the store's clock once. The job becomes <see cref="JobState.Processing"/> with
     /// the node as its lease owner, a new lease token, its attempt number increased by one and its lease ending at the
     /// store's time plus <see cref="JobClaim.LeaseDuration"/>; the move is recorded with reason
-    /// <see cref="JobTransitionReason.Claimed"/>. Nothing else changes.
+    /// <see cref="JobTransitionReason.Claimed"/>. Nothing else changes. The job returned carries everything the job
+    /// holds, its parameters included.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -168,22 +172,30 @@ public interface IJobStore : IJobIndex
 
     /// <summary>
     /// Marks a <see cref="JobState.Processing"/> job held under the given lease token <see cref="JobState.Succeeded"/>,
-    /// ends its lease, and records the move with reason <see cref="JobTransitionReason.Succeeded"/>. Reads the store's
-    /// clock once.
+    /// ends its lease, stores the run's parameters when given, and records the move with reason
+    /// <see cref="JobTransitionReason.Succeeded"/>. Reads the store's clock once.
     /// </summary>
     /// <remarks>A call whose outcome is unknown may have marked the job; repeating it then returns false.</remarks>
     /// <param name="jobId">The job's id.</param>
     /// <param name="leaseToken">The token of the claim whose run succeeded.</param>
     /// <param name="node">The id of the node that ran it.</param>
+    /// <param name="parameters">
+    /// The job's parameters as the run left them, which replace the stored ones in the same atomic step; null leaves the
+    /// stored ones as they are. Each key is 1 to <see cref="JobParameters.MaxKeyLength"/> characters with no control
+    /// character and no white space at either end, and each value is a JSON document that is not empty or white space.
+    /// </param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>
     /// True when the job was marked; false, with nothing changed, when it is unknown, not processing, or held under
     /// another token.
     /// </returns>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentNullException">An argument other than <paramref name="parameters"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="node"/> is not a valid node id, or a parameter's key or value is not one every store can keep.
+    /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, CancellationToken ct);
+    Task<bool> MarkJobSucceededAsync(
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct);
 
     /// <summary>Reads a job's history: every change of its state, oldest first. Changes nothing.</summary>
     /// <param name="jobId">The job's id.</param>

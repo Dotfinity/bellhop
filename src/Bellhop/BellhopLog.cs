@@ -111,8 +111,8 @@ internal static partial class BellhopLog
     public static partial void JobSucceeded(ILogger logger, JobId jobId, string jobName, int attempt);
 
     [LoggerMessage(EventId = 2022, EventName = "JobExecutionFailed", Level = LogLevel.Error,
-        Message = "Job {JobId} (\"{JobName}\") failed at attempt {Attempt}: its handler threw, or could not be created or given " +
-            "the job. It was not marked succeeded. This preview does not retry failed jobs yet: the job stays processing " +
+        Message = "Job {JobId} (\"{JobName}\") failed at attempt {Attempt}: its handler or execution middleware threw, or could " +
+            "not be created or given the job. It was not marked succeeded. This preview does not retry failed jobs yet: the job stays processing " +
             "and its lease is no longer renewed.")]
     public static partial void JobExecutionFailed(ILogger logger, JobId jobId, string jobName, int attempt, Exception exception);
 
@@ -193,4 +193,29 @@ internal static partial class BellhopLog
         Message = "The Bellhop worker claims no jobs, because no job is registered on this node. Register jobs with " +
             "AddJob or AddJobsFromAssemblyContaining; the background duties still run.")]
     public static partial void NothingToClaim(ILogger logger);
+
+    [LoggerMessage(EventId = 2050, EventName = "JobEventObserverFailed", Level = LogLevel.Error,
+        Message = "The job events observer {Observer} threw from {Event} for job {JobId}. The job is unchanged, and the " +
+            "other observers are still called.")]
+    public static partial void JobEventObserverFailed(ILogger logger, JobId jobId, string @event, string observer, Exception exception);
+
+    [LoggerMessage(EventId = 2051, EventName = "JobEventObserversUnresolved", Level = LogLevel.Error,
+        Message = "Bellhop could not resolve the job events observers for {Event} of job {JobId}, so none was called for " +
+            "it. The job is unchanged.")]
+    public static partial void JobEventObserversUnresolved(ILogger logger, JobId jobId, string @event, Exception exception);
+
+    [LoggerMessage(EventId = 2052, EventName = "JobEventScopeDisposalFailed", Level = LogLevel.Error,
+        Message = "A service of the job events observers threw while the scope of {Event} for job {JobId} was disposed. " +
+            "The job is unchanged.")]
+    public static partial void JobEventScopeDisposalFailed(ILogger logger, JobId jobId, string @event, Exception exception);
+
+    [LoggerMessage(EventId = 2053, EventName = "HandlerNotCalled", Level = LogLevel.Debug,
+        Message = "The execution middleware of job {JobId} (\"{JobName}\") returned without calling the handler, so the " +
+            "handler did not run; the execution counts as succeeded.")]
+    public static partial void HandlerNotCalled(ILogger logger, JobId jobId, string jobName);
+
+    [LoggerMessage(EventId = 2054, EventName = "StoredTraceContextInvalid", Level = LogLevel.Warning,
+        Message = "The trace context stored on job {JobId} is not a valid W3C trace context, so the job runs without one. " +
+            "Another writer stored it; Bellhop stores only valid ones.")]
+    public static partial void StoredTraceContextInvalid(ILogger logger, JobId jobId);
 }

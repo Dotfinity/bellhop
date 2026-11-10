@@ -207,6 +207,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by MarkJobSucceededAsync instead of marking the job.</summary>
     public Exception? CompletionFailure { get; set; }
 
+    /// <summary>The traceparent claimed jobs are handed out with instead of their own, as from a store another writer corrupted.</summary>
+    public string? CorruptTraceParent { get; init; }
+
     /// <summary>Called with each claim's result, once the inner store has answered.</summary>
     public Action<ClaimedJob?>? OnClaim { get; set; }
 
@@ -221,6 +224,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     /// <summary>Called on each completion, before the inner store marks the job.</summary>
     public Action<JobId>? OnCompletion { get; set; }
+
+    /// <summary>Called with the parameters of each completion, before the inner store marks the job.</summary>
+    public Action<IReadOnlyDictionary<string, string>?>? OnCompletionParameters { get; set; }
 
     /// <summary>Called with each completion's job and result, once the inner store has answered.</summary>
     public Action<JobId, bool>? OnCompleted { get; set; }
@@ -300,6 +306,32 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
 
         var claimed = await inner.ClaimJobAsync(claim, ct);
+        if (claimed is not null && CorruptTraceParent is { } corrupt)
+        {
+            var job = claimed.Job;
+            claimed = new ClaimedJob(
+                new JobInfo
+                {
+                    Id = job.Id,
+                    Name = job.Name,
+                    State = job.State,
+                    Queue = job.Queue,
+                    Priority = job.Priority,
+                    Payload = job.Payload,
+                    CreatedAt = job.CreatedAt,
+                    ScheduledAt = job.ScheduledAt,
+                    RetryAt = job.RetryAt,
+                    Attempt = job.Attempt,
+                    LeaseOwner = job.LeaseOwner,
+                    LeaseExpiresAt = job.LeaseExpiresAt,
+                    ParentId = job.ParentId,
+                    TraceParent = corrupt,
+                    TraceState = job.TraceState,
+                    Parameters = job.Parameters,
+                },
+                claimed.LeaseToken);
+        }
+
         OnClaim?.Invoke(claimed);
         return claimed;
     }
@@ -328,17 +360,19 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
-    public async Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
+    public async Task<bool> MarkJobSucceededAsync(
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
     {
         try
         {
             OnCompletion?.Invoke(jobId);
+            OnCompletionParameters?.Invoke(parameters);
             if (CompletionFailure is { } failure)
             {
                 throw failure;
             }
 
-            var marked = await inner.MarkJobSucceededAsync(jobId, leaseToken, node, ct);
+            var marked = await inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct);
             OnCompleted?.Invoke(jobId, marked);
             return marked;
         }

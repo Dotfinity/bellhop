@@ -18,6 +18,11 @@ namespace Bellhop;
 /// <c>default</c> and priority 0.
 /// </para>
 /// <para>
+/// A job created while an execution runs, by its handler, its middleware or code they await, records that job as its
+/// parent and carries over the trace context its <see cref="JobContext"/> exposes. Once the job is stored, every
+/// registered <see cref="IJobEvents"/> hears of it through OnEnqueued before the call returns.
+/// </para>
+/// <para>
 /// A call returns the job's id only once the store has stored the job. The client does not retry: a call that fails
 /// because the store failed or did not answer in time may still have stored the job, and calling again can create a
 /// second one. Such a failure is logged and thrown to the caller.
