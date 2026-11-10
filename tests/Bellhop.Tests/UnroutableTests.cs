@@ -218,6 +218,10 @@ public sealed class UnroutableTests
         }
 
         await using var newB = await JobNode.StartAsync(store, worker: true, claims: false, configure: b => b.AddJob<MonthlyReport, NoopHandler<MonthlyReport>>());
+
+        // The first heartbeat is sent from a background loop, so it can land after StartAsync returns. Moving the store's
+        // clock before it lands would let a's sweep see a minute in which no running node lists the handler.
+        await Eventually.Async(() => newB.Store.HeartbeatCalls > 0, "the new node's first heartbeat reached the store");
         await PassAsync(storeClock, TimeSpan.FromMinutes(30), a, newB);
 
         store.History(j).Should().NotContain(t => t.To == JobState.Unroutable);
