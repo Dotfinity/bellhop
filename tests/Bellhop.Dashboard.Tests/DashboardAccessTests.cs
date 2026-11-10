@@ -157,6 +157,58 @@ public sealed class DashboardAccessTests
     }
 
     [Fact]
+    [Trait("Req", "REQ-302")]
+    [Trait("Req", "INV-301")]
+    [Trait("Req", "TECH-88")]
+    public async Task PermissionPolicies_AreJudgedByTheirOwnAuthenticationSchemes_AsOnAControlEndpoint()
+    {
+        const string strongView = "StrongView";
+        const string strongOperate = "StrongOperate";
+        await using var app = TestApp.Create(
+            "Production",
+            a =>
+            {
+                a.MapGet("/control/view", () => "ok").RequireAuthorization(strongView);
+                a.MapPost("/control/operate", () => Results.NoContent()).RequireAuthorization(strongOperate);
+                return a.MapBellhopDashboard(TestApp.Path).RequirePermissionPolicies(strongView, strongOperate).WithOperateProbe();
+            },
+            services: (s, _) =>
+            {
+                TestAuth.AddStrongScheme(s);
+                s.AddAuthorizationBuilder()
+                    .AddPolicy(strongView, p => p.AddAuthenticationSchemes(TestAuth.StrongScheme).RequireClaim(TestAuth.ClaimType, "view"))
+                    .AddPolicy(strongOperate, p => p.AddAuthenticationSchemes(TestAuth.StrongScheme).RequireClaim(TestAuth.ClaimType, "operate"));
+            },
+            recordingStore: false);
+        await app.StartAsync();
+
+        // Signed in by the default scheme only, with claims the strong policies would accept from their own scheme.
+        var weak = new Principal("mallory", "view", "operate");
+        (await app.GetAsync("/control/view", weak)).IsSuccessStatusCode.Should().BeFalse();
+        (await app.SendAsync(HttpMethod.Post, "/control/operate", weak)).IsSuccessStatusCode.Should().BeFalse();
+        (await app.GetAsync("/jobs/api/access", weak)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, weak)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.WrittenAsync()).Should().Be(0);
+
+        // Signed in by both: the strong scheme's claims decide, not the default scheme's.
+        var strongOperator = new Principal("olga").WithStrong("operate");
+        (await app.SendAsync(HttpMethod.Post, "/control/operate", strongOperator)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await Json.ReadAsync(await app.GetAsync("/jobs/api/access", strongOperator))).GetProperty("permission").GetString().Should().Be("operate");
+        (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, strongOperator)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await app.WrittenAsync()).Should().Be(1);
+
+        var strongViewer = new Principal("vic").WithStrong("view");
+        (await app.GetAsync("/control/view", strongViewer)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Json.ReadAsync(await app.GetAsync("/jobs/api/access", strongViewer))).GetProperty("permission").GetString().Should().Be("view");
+        (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, strongViewer)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.WrittenAsync()).Should().Be(1);
+
+        // The endpoint still sees the requirement's principal, not one a permission policy authenticated.
+        (await Json.ReadAsync(await app.GetAsync("/jobs/api/access", new Principal("olga").WithStrong("operate", name: "strong-olga"))))
+            .GetProperty("principal").GetString().Should().Be("olga");
+    }
+
+    [Fact]
     [Trait("Req", "INV-302")]
     public async Task ReadOnly_RefusesOperateForEveryone_AndServesReads()
     {

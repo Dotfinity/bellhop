@@ -178,14 +178,21 @@ internal sealed class TestApp : IAsyncDisposable
     }
 }
 
-/// <summary>A caller: anonymous, or a signed-in user with permission claims that the test policies read.</summary>
+/// <summary>
+/// A caller: anonymous, or a signed-in user with permission claims that the test policies read. It may also be signed
+/// in through the second, strong scheme, under its own name and claims.
+/// </summary>
 internal sealed record Principal(string? Name, params string[] Claims)
 {
     public static Principal Anonymous { get; } = new((string?)null);
 
+    public (string Name, string Claim)? Strong { get; init; }
+
     public bool IsAuthenticated => Name is not null;
 
     public bool Has(string claim) => Claims.Contains(claim, StringComparer.Ordinal);
+
+    public Principal WithStrong(string claim, string? name = null) => this with { Strong = (name ?? Name ?? "strong", claim) };
 
     public void Apply(HttpRequestMessage request)
     {
@@ -193,6 +200,12 @@ internal sealed record Principal(string? Name, params string[] Claims)
         {
             request.Headers.Add(TestAuth.UserHeader, Name);
             request.Headers.Add(TestAuth.ClaimsHeader, string.Join(",", Claims));
+        }
+
+        if (Strong is { } strong)
+        {
+            request.Headers.Add(TestAuth.StrongUserHeader, strong.Name);
+            request.Headers.Add(TestAuth.StrongClaimsHeader, strong.Claim);
         }
     }
 
@@ -209,6 +222,11 @@ internal static class TestAuth
     public const string UserHeader = "X-Test-User";
     public const string ClaimsHeader = "X-Test-Claims";
     public const string ClaimType = "perm";
+
+    /// <summary>A second scheme, which policies name to judge only the principal it authenticates.</summary>
+    public const string StrongScheme = "Strong";
+    public const string StrongUserHeader = "X-Strong-User";
+    public const string StrongClaimsHeader = "X-Strong-Claims";
 
     /// <summary>Single-policy dashboards require it.</summary>
     public const string Staff = "staff";
@@ -228,22 +246,27 @@ internal static class TestAuth
         });
     }
 
+    /// <summary>Adds the strong scheme, which reads its own headers; the default scheme stays <see cref="Scheme"/>.</summary>
+    public static void AddStrongScheme(IServiceCollection services) =>
+        services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, Handler>(StrongScheme, null);
+
     private sealed class Handler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
         : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
-            if (!Request.Headers.TryGetValue(UserHeader, out var user) || string.IsNullOrEmpty(user))
+            var strong = Scheme.Name == StrongScheme;
+            if (!Request.Headers.TryGetValue(strong ? StrongUserHeader : UserHeader, out var user) || string.IsNullOrEmpty(user))
             {
                 return Task.FromResult(AuthenticateResult.NoResult());
             }
 
             var claims = new List<Claim> { new(ClaimTypes.Name, user.ToString()) };
-            claims.AddRange(Request.Headers[ClaimsHeader].ToString()
+            claims.AddRange(Request.Headers[strong ? StrongClaimsHeader : ClaimsHeader].ToString()
                 .Split(',', StringSplitOptions.RemoveEmptyEntries)
                 .Select(c => new Claim(ClaimType, c)));
-            var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, TestAuth.Scheme));
-            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, TestAuth.Scheme)));
+            var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name));
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
         }
     }
 }

@@ -273,15 +273,36 @@ internal sealed class MappedDashboard : IMappedDashboard
             return DashboardPermission.Operate;
         }
 
-        var authorization = context.RequestServices.GetRequiredService<IAuthorizationService>();
-        if ((await authorization.AuthorizeAsync(context.User, context, policies.Operate).ConfigureAwait(false)).Succeeded)
+        if (await PassesPolicyAsync(context, policies.Operate).ConfigureAwait(false))
         {
             return DashboardPermission.Operate;
         }
 
-        return (await authorization.AuthorizeAsync(context.User, context, policies.View).ConfigureAwait(false)).Succeeded
-            ? DashboardPermission.View
-            : DashboardPermission.None;
+        return await PassesPolicyAsync(context, policies.View).ConfigureAwait(false) ? DashboardPermission.View : DashboardPermission.None;
+    }
+
+    /// <summary>
+    /// Judges a named policy as the authorization middleware would on its own endpoint: against the principal of the
+    /// policy's authentication schemes where it names any, not the one the default scheme or the requirement produced.
+    /// </summary>
+    private static async Task<bool> PassesPolicyAsync(HttpContext context, string name)
+    {
+        var services = context.RequestServices;
+        var policy = await services.GetRequiredService<IAuthorizationPolicyProvider>().GetPolicyAsync(name).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"The authorization policy \"{name}\" was removed after the dashboard was checked.");
+        var evaluator = services.GetRequiredService<IPolicyEvaluator>();
+
+        // The evaluator replaces context.User with the policy's own principal; the endpoint keeps the requirement's.
+        var user = context.User;
+        try
+        {
+            var authenticated = await evaluator.AuthenticateAsync(policy, context).ConfigureAwait(false);
+            return (await evaluator.AuthorizeAsync(policy, authenticated, context, context).ConfigureAwait(false)).Succeeded;
+        }
+        finally
+        {
+            context.User = user;
+        }
     }
 
     private Task RefuseAsync(HttpContext context, string reason)
