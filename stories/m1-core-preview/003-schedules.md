@@ -125,4 +125,91 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### Decisions and trade-offs
+
+- **Open question 1 (REQ-228): "the next valid instant" is the end of the gap, at the first whole second after the change.** A daily 02:30 in Europe/Berlin runs at 03:00 local time on the spring day.
+  - Several named times inside one gap give one run, because they all map to the same instant. A skipped time whose gap end is itself a named time gives one run too. For example, an hourly cron runs 02:00 and 03:00 once, at 03:00 on the spring day.
+  - Why: "next valid instant" read literally is the first instant after the gap. It is also what crontab does. Mapping every local time to an instant in order keeps the occurrences strictly increasing, so "next after" needs no state. Moving each time by the gap's length (03:30) would turn 02:15 and 02:45 into two runs and break that order.
+  - The whole second is there because Windows' zone data puts some changes at 23:59:59.999.
+- **Open question 2 (INV-208, TECH-25): an interval is anchored to a grid fixed at the Unix epoch.** The occurrences are 1970-01-01T00:00:00Z plus a whole number of intervals, so `Every(1h)` runs on every UTC hour.
+  - Why: `GetNextOccurrence(after, timeZone)` has no anchor parameter, and every node has to compute the same instants from `after` alone. With "after plus the interval", the next occurrence would depend on when the trigger ran, and it would drift after every late trigger, pause or misfire (ST-026). On the grid, a job resumes on the same instants.
+  - Trade-off: `Every(TimeSpan.FromDays(1))` runs at 00:00 UTC, not at the time it was defined, and `Every(7 min)` is aligned to the epoch. A job that should run at a time of day uses cron.
+- **Open question 3 (TECH-23, TECH-25, REQ-200): the dialect, the helpers and the types.**
+  - **Fields.** A cron expression has 5 fields (minute, hour, day of month, month, day of week) or 6 with seconds first, the order Quartz and Hangfire use. Each field takes `*`, a value, `a-b`, `*/n`, `a-b/n`, `a/n` (from a to the maximum) and comma lists. Names are JAN-DEC and SUN-SAT in any case, and Sunday is 0 or 7. Ranges do not wrap around (FRI-MON is rejected). A step is 1 to the field's maximum. A number has at most 4 digits and no sign.
+  - **Not supported:** `?`, `L`, `W`, `#`, macros such as `@daily`, and a year field. Each one would add to what NFR-20 freezes and what the TECH-111 analyzer (ST-053) has to check, and the helpers already cover the common macros.
+  - **Day of month and day of week combine as in crontab.** When both fields start with something other than `*`, a day that matches either matches. Otherwise a day must match both, so `*/2` in one field filters the other. This is what crontab users expect, and the remarks on CronSchedule state it.
+  - **An expression that names no existing date (30 February, 31 April) is rejected** when it is parsed. A schedule that never fires is a mistake, and REQ-209 and REQ-210 can report it.
+  - **Text forms.** A cron expression is stored with single spaces between fields (the case of names is kept). An interval is `@every` followed by a TimeSpan in its invariant "c" form, such as `@every 00:15:00` or `@every 1.00:00:00`. `Schedule.Parse` reads both, and `ToString()` writes them back (round trip tested). Stored definitions (REQ-203), configuration (ST-047) and the runtime API (ST-023) use these forms.
+  - **Every** accepts a whole number of seconds, at least one. Zero, negative and sub-second intervals throw ArgumentOutOfRangeException, or FormatException through Parse. There is no upper bound: an occurrence beyond DateTimeOffset.MaxValue gives null. One second is cron's resolution, and recurring jobs at a finer interval would flood the store.
+  - **Helpers.** `Cron.Minutely()`, `Hourly(minute)`, `Daily(hour, minute)`, `Weekly(dayOfWeek, hour, minute)` and `Monthly(day, hour, minute)` each return a CronSchedule, and their arguments are range-checked. `Monthly(29 to 31)` skips months without that day. `Every` lives on the static class `Schedule`, so `using static Bellhop.Schedule;` gives TECH-23's spelling `Every(...)`.
+  - **Types.**
+    - `after` is a DateTimeOffset of any offset, read as an instant.
+    - `timeZone` is a TimeZoneInfo, so an application's schedule gets the same zone rules as the built-ins.
+    - The result is a `DateTimeOffset?` in UTC and strictly after `after`. It is null when there is no further occurrence. For the built-ins that only happens beyond DateTimeOffset.MaxValue; an application's calendar can run out.
+  - **Time mode and zone.**
+    - The public enum is `TimeMode { Utc = 0, Local = 1 }`, so the default is Utc. The zone is given as an IANA id string.
+    - The internal `ScheduleTimeZone.Resolve(TimeMode, string?)` gives TimeZoneInfo.Utc for Utc and the exact IANA zone for Local.
+    - Utc with a zone is rejected, because a forgotten `Local` would otherwise run silently in UTC.
+    - The public option names on AddRecurring and [Recurring] are ST-022's open question 1. They should carry a TimeMode and a zone id and call Resolve.
+  - **Errors.** Parse throws FormatException and Resolve throws ArgumentException, each with a message that quotes the text and says what is wrong. ST-022 and ST-023 turn them into REQ-210's and REQ-209's errors, with the job name added.
+- **Open question 4 (TECH-25): a stored definition records its schedule by `ToString()`.**
+  - The built-ins round-trip through `Schedule.Parse`.
+  - An application's schedule's text is an opaque label, used for display and the definition hash, and is never parsed. The node evaluates the instance in its own code.
+  - So a node can only evaluate an application schedule if its code declares the job (ST-022 and ST-026 must respect that), and runtime-defined and configuration-defined jobs take only the text forms.
+  - The remarks on ISchedule tell implementers to return a text that changes whenever the occurrences change. `object.ToString()` gives the type name, so changing a calendar's parameters would not change the hash.
+- **Open question 5 (TECH-24, REQ-200): the zone rules come from the host's TimeZoneInfo.** TECH-8 rules out NodaTime and TimeZoneConverter.
+  - Windows nodes evaluate IANA ids with Windows' zone data, converted through ICU, and Linux nodes use tzdata. Past dates and recent rule changes can differ between them, and between tzdata versions.
+  - A container without tzdata, or Windows without ICU, cannot resolve a Local zone. That fails as an invalid zone, so it is visible, not silent.
+  - The impact is limited because nextRunAt is computed by the one trigger that wins the compare-and-set (ST-026). A disagreement changes at most which instant is chosen and never creates a duplicate. Running all nodes of a deployment on one OS image avoids it.
+  - **Ids are matched exactly and case-sensitively.** Windows' lookup ignores case and converts Windows ids, and Linux does neither, so `europe/berlin` or `W. Europe Standard Time` would work on some nodes only. Both are refused everywhere, with a hint to the right id.
+- **[Recurring]'s text is parsed when the job type is registered,** like every other attribute value (ST-002's rule). An invalid expression fails registration with the type, the recurring name and the parser's message. REQ-210 (ST-022) owns the failure at host start and may keep or move this check. The attribute still only holds its text.
+- **`JobMetadata.Recurring` now maps each name to an ISchedule,** and the builder's internal `Recurring(name, ISchedule)` takes any schedule, so AddRecurring (ST-005) can take an application's own schedule. ST-005 can offer a string overload through `Schedule.Parse` (its open question 6).
+- **`Schedule.NextOccurrence` (internal) is the one place the core evaluates a schedule.** It refuses an application schedule whose next occurrence is not later than `after`, which would make a trigger fire forever, with an InvalidOperationException that names the schedule type. It returns UTC. An exception thrown by an application's schedule propagates unchanged.
+  - Schedule evaluation does not log. It is a pure function with no job id, and its failures go to the caller as exceptions. ST-026 logs them with a stable EventId and the job id.
+- **Tests.**
+  - The property tests use seeded `RandomCases` loops, as in ST-002.
+  - Daylight-saving changes are found from each zone's own offsets (an hourly scan, then a search to the tick), so the properties hold on any tz data. They cover years 2000-2037 and 11 zones: half-hour offsets and changes (St John's, Lord Howe), the southern hemisphere, and changes at midnight (Havana, Santiago, São Paulo).
+  - The oracle builds random cron expressions from known value sets without the parser and lists every matching local time.
+  - Microsoft.Extensions.TimeProvider.Testing 10.7.0 (MIT, Microsoft) was added for the tests only, for FakeTimeProvider's local zone.
+- **The ST-002 member-reference reader moved to `CoreAssembly`** (refactor commit), because REQ-200's inspection needs it too.
+
+### What was verified
+
+- `bash eng/gate.sh` passes with 556 tests: 240 in Bellhop.Tests on each of net8.0 and net10.0, plus the 76 package checks. The gate also passed on each commit alone: the refactor (326 tests) and the first feature commit (536).
+- On Linux, the net10.0 core tests (240) pass in the `mcr.microsoft.com/dotnet/sdk:10.0` container, which is CI's platform. This includes the Windows-id and exact-id rejections, the pinned 2026 dates and every property.
+- `stories.py coverage tests` reports nothing for ST-003. Every owned item has a tagged test.
+- Each guarding test was shown to fail without what it guards, using temporary edits that were then reverted:
+  - with a repeated time taken at its second instance, 3 REQ-229 unit tests and the REQ-229 property fail;
+  - with a skipped time moved by the gap's length instead of to the gap's end, 3 REQ-228 unit tests and both gap properties fail.
+- **REQ-200:**
+  - `CronDailyAtThree_GivesThreeOClockUtcEveryDay` and `NoTimeMode_..._WhateverLocalZoneTheNodeReports` use FakeTimeProviders that report six different local zones.
+  - `LocalBerlin_DailyAtThree_IsTwoUtcInWinterAndOneUtcInSummer_...` does the same for Local mode.
+  - `CoreAssembly_NeverReadsTheMachinesLocalZoneOrClock` scans the core's member references for TimeZoneInfo.Local, DateTime(Offset).Now/UtcNow, ToLocalTime/ToUniversalTime on DateTime, ConvertTimeToUtc and TimeProvider.LocalTimeZone/GetLocalNow.
+  - The rejection of Local without a zone (REQ-209, REQ-210) is out of scope. Resolve gives the error those stories report.
+- **INV-208:** the property runs 300 cases with random intervals from 1 s to 3 days, starts around a random change, and both time modes. It also checks the same instants in the other zone. The unit tests cover the repeated hour in Berlin (an interval runs it twice, a cron once) and the same instants in five zones.
+- **REQ-228:** the unit tests cover Berlin and New York, seconds, several times in one gap, and Utc mode. The property runs 200 random daily times in random gaps and checks exactly one run that day at the gap's end, and every other day at the named time. A random-expression property over gaps compares the whole window with the oracle.
+- **REQ-229:** the unit tests cover Berlin at 02:30, a start from inside the second pass, hourly cron against an hourly interval, and Utc mode. The property runs 200 random expressions around random fall-back changes. It checks strictly increasing occurrences, equality with the oracle, and each named local time in the repeated range exactly once at its first instance and never at its second.
+- **TECH-23:** 5- and 6-field expressions, the dialect cases, 31 rejected texts each with its message, round trips of the text forms, the helpers and their argument checks, `Every` and its anchoring, and the limits at DateTimeOffset.MinValue and MaxValue. An invalid [Recurring] text fails registration.
+- **TECH-24:** Europe/Berlin, America/New_York and Etc/UTC are accepted and evaluated with their offsets. Windows ids and inexact ids (case, padding, "Local", path-like text) are rejected on Windows 11 and on Linux.
+- **TECH-25:** the inspection is automated in `BuiltInSchedules_ImplementTheOneScheduleContract`. ISchedule has one member of the specified shape, and the core's exported schedules are exactly CronSchedule and IntervalSchedule. Also by grep: the only call to `GetNextOccurrence` in src/ is in `Schedule.NextOccurrence`. A listed-dates calendar is accepted by the fluent builder, replaces an attribute definition of the same name, alone decides its occurrences, receives the job's zone and can run out (null). One that does not move forward is refused.
+- **Not automated:** whether the zone rules agree on every supported platform (open question 5). The tests pin Berlin's and New York's 2026 changes, which are the same in every tz database version and in Windows' data.
+
+### Assumed
+
+- ST-022 stores the schedule's text (`ToString()`), the time mode and the zone id. ST-022 and ST-026 resolve the zone with `ScheduleTimeZone.Resolve` and evaluate only through `Schedule.NextOccurrence`.
+- Running a skipped time at the end of the gap meets REQ-228's criterion "no later than 03:30 local time"; the story says both readings of open question 1 satisfy the criteria.
+- The Unix-epoch grid for intervals and crontab's day-field rule are acceptable to the owner. Both are frozen by NFR-20 once published.
+- `TimeZoneInfo.HasIanaId` and `TryConvertWindowsIdToIanaId` behave on every supported platform as they do on Windows 11 and in the Linux SDK image.
+- The answers above are not yet in the specs. As with ST-001 and ST-002, putting them there through refiner-requirements is left to the owner.
+
+### Where to look hardest
+
+- `CronSchedule.GetNextOccurrence` relies on local times mapping to instants in order: a skipped time maps to the gap's end, and a repeated one to its first instance. If that ordering is wrong anywhere, the loop could skip an occurrence. Only matches in the second pass of a repeated hour are passed over.
+- `GapEndUtcTicks` searches a day either side of the skipped time. That assumes no other change within a day, which is true of real zones but not checked.
+- The crontab day-field rule, in particular that a field starting with `*` (such as `*/2`) makes the two fields combine with "and".
+- `NextLocalTimeAfter`'s 100-year bound, and the null at DateTimeOffset.MaxValue.
+- `ScheduleTimeZone.FindIanaZone`: the order of the checks, so that "UTC" (both an IANA id and a Windows id) is accepted and every other Windows id is refused, with a message that is the same on every platform.
+- Whether parsing [Recurring] at registration suits REQ-210's "fail the host's start" (ST-022).
+- The anchoring of intervals, which decides when an interval job fires under ST-026's misfire rules.
