@@ -46,6 +46,7 @@ public static class HostingTesting
 public sealed class RecordingJobStore : IJobStore
 {
     private readonly ConcurrentQueue<string> _events;
+    private bool _migrated;
 
     public RecordingJobStore(ConcurrentQueue<string> events, int storedVersion = 1, int expectedVersion = 1)
     {
@@ -72,6 +73,12 @@ public sealed class RecordingJobStore : IJobStore
     /// <summary>The version MigrateAsync stops at without failing; the expected version when null.</summary>
     public int? MigrationStopsAt { get; init; }
 
+    /// <summary>The version another node migrated the store to before this node's MigrateAsync, which then applies nothing.</summary>
+    public int? MigratedMeanwhileTo { get; init; }
+
+    /// <summary>Thrown by GetSchemaAsync once MigrateAsync has run, as by a store that drops the connection after migrating.</summary>
+    public Exception? ReadFailureAfterMigration { get; init; }
+
     /// <summary>What ToString gives; a connection string makes the store a trap for anything that prints it.</summary>
     public string? Description { get; init; }
 
@@ -87,12 +94,24 @@ public sealed class RecordingJobStore : IJobStore
             throw Unreachable;
         }
 
+        if (_migrated && ReadFailureAfterMigration is not null)
+        {
+            throw ReadFailureAfterMigration;
+        }
+
         return Task.FromResult(new StoreSchema(StoredVersion, ExpectedVersion, Script));
     }
 
     public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct)
     {
         _events.Enqueue($"store {nameof(MigrateAsync)}");
+        _migrated = true;
+        if (MigratedMeanwhileTo is { } version)
+        {
+            StoredVersion = version;
+            return Task.FromResult<IReadOnlyList<SchemaMigration>>([]);
+        }
+
         var applied = new List<SchemaMigration>();
         var target = MigrationFailure is null ? MigrationStopsAt ?? ExpectedVersion : MigrationFailsAfter ?? StoredVersion;
         while (StoredVersion < target)

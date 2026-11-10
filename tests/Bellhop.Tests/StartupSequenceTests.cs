@@ -26,8 +26,8 @@ public sealed class StartupSequenceTests
             "store GetSchemaAsync",
             "step ReadsStoredData",
             "store MigrateAsync",
-            "store GetSchemaAsync",
             "log SchemaMigrated",
+            "store GetSchemaAsync",
             "step Reconcile",
             "log WorkerStarted",
             "log NodeRunning");

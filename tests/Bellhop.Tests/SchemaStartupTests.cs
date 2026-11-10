@@ -163,6 +163,39 @@ public sealed class SchemaStartupTests
 
     [Fact]
     [Trait("Req", "REQ-22")]
+    public async Task ReadingTheSchemaFailsAfterMigrating_WhatWasAppliedIsStillLogged()
+    {
+        var blip = new TimeoutException("network blip");
+        using var node = TestNode.Create(
+            bellhop => bellhop.AddWorker(),
+            store: events => new RecordingJobStore(events, 1, 3) { ReadFailureAfterMigration = blip });
+
+        (await node.StartFailsAsync()).Should().BeSameAs(blip);
+
+        node.Logged("SchemaMigrated").Should().ContainSingle().Which.Message.Should().Be(
+            "Bellhop migrated the store's schema from version 1 to version 3: applied 2 (step 2), 3 (step 3).");
+        node.Logged("NodeStartFailed").Should().ContainSingle().Which.Exception.Should().BeSameAs(blip);
+        node.IsRunning.Should().BeFalse();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-22")]
+    public async Task MigrationThatAppliesNothing_LogsTheVersionTheNodeFound()
+    {
+        using var node = TestNode.Create(
+            bellhop => bellhop.AddWorker(),
+            store: events => new RecordingJobStore(events, 1, 2) { MigratedMeanwhileTo = 2 });
+
+        await node.StartAsync();
+
+        node.Logged("SchemaMigrated").Should().ContainSingle().Which.Message.Should().Be(
+            "Bellhop migrated the store's schema from version 1 to version 1: nothing was applied.");
+        node.IsRunning.Should().BeTrue();
+        await node.StopAsync();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-22")]
     public async Task MigrationCancelledByTheHost_IsNotWrappedOrLoggedAsAFailure()
     {
         using var cancellation = new CancellationTokenSource();

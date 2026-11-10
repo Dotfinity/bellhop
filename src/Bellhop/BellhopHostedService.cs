@@ -211,9 +211,13 @@ internal sealed class BellhopHostedService(
                 $"The store {store.GetType().FullName} returned no list from MigrateAsync; it must return the migrations it applied.");
         }
 
-        var after = await ReadSchemaAsync(store, ct).ConfigureAwait(false);
+        // Logged before the schema is read again, so a migration is recorded even when that read fails. The version
+        // reached is what this node applied, not the store's, which another node may have moved on meanwhile.
+        var reached = applied.Count == 0 ? before.StoredVersion : applied.Max(m => m.Version);
         var migrations = DescribeMigrations(applied);
-        BellhopLog.SchemaMigrated(logger, before.StoredVersion, after.StoredVersion, migrations);
+        BellhopLog.SchemaMigrated(logger, before.StoredVersion, reached, migrations);
+
+        var after = await ReadSchemaAsync(store, ct).ConfigureAwait(false);
         if (after.StoredVersion != after.ExpectedVersion)
         {
             throw new InvalidOperationException(
