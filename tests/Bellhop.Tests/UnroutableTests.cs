@@ -107,10 +107,43 @@ public sealed class UnroutableTests
         store.History(j).Select(t => (t.From, t.To, t.Reason, t.Node, t.At)).Should().Equal(
             (null, JobState.Enqueued, JobTransitionReason.Created, web.Id, JobNode.Start),
             (JobState.Enqueued, JobState.Unroutable, JobTransitionReason.Unroutable, a.Id, storeClock.Now));
-        var warning = a.Logged("JobUnroutable").Should().ContainSingle().Subject;
+        var warning = a.Logged("JobsUnroutable").Should().ContainSingle().Subject;
         (warning.Level, warning.EventId.Id).Should().Be((LogLevel.Warning, 2040));
         warning.Message.Should().Contain(j.Value).And.Contain("sned-welcome-email").And.Contain("00:05:00");
+        var entry = a.Logged("JobUnroutable").Should().ContainSingle().Subject;
+        (entry.Level, entry.EventId.Id).Should().Be((LogLevel.Debug, 2048));
+        entry.Message.Should().Contain(j.Value).And.Contain("sned-welcome-email");
         a.Store.ClaimCalls.Should().BeGreaterThan(0, "the worker kept polling, and never claimed it");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-124")]
+    public async Task ABurstOfJobsUnderAMisspeltName_IsWarnedAboutOncePerNameAndQueue_AndEachJobIsLoggedAtDebug()
+    {
+        var storeClock = new ManualClock(JobNode.Start);
+        var store = new InMemoryJobStore(storeClock);
+        var misspelt = new List<JobId>();
+        for (var i = 0; i < 30; i++)
+        {
+            misspelt.Add(await ((IJobStore)store).CreateJobAsync(new NewJob("sned-welcome-email", "{}", "default"), "web", Ct));
+        }
+
+        var other = await ((IJobStore)store).CreateJobAsync(new NewJob("old-reprot", "{}", "reports"), "web", Ct);
+        await using var a = await JobNode.StartAsync(store, worker: true);
+        storeClock.Now += FiveMinutes + Tick;
+        await a.RunHeartbeatsAsync();
+
+        a.Logged("JobsUnroutable").Should().SatisfyRespectively(
+            first =>
+            {
+                first.Level.Should().Be(LogLevel.Warning);
+                first.Message.Should().StartWith("30 jobs named \"sned-welcome-email\" in queue \"default\"")
+                    .And.Contain(string.Join(", ", misspelt.Take(HeartbeatDuty.WarnedJobIds).Select(id => id.Value)))
+                    .And.NotContain(misspelt[HeartbeatDuty.WarnedJobIds].Value);
+            },
+            second => second.Message.Should().StartWith("1 jobs named \"old-reprot\" in queue \"reports\"").And.Contain(other.Value));
+        a.Logged("JobUnroutable").Select(e => e.Message).Should().HaveCount(31).And.AllSatisfy(m => m.Should().Contain("is now Unroutable"));
+        a.Logged("JobUnroutable").Should().AllSatisfy(e => e.Level.Should().Be(LogLevel.Debug));
     }
 
     [Fact]

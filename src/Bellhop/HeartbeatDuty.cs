@@ -31,6 +31,9 @@ internal sealed class HeartbeatDuty(
 {
     public const int BatchSize = 1000;
 
+    /// <summary>The most job ids one JobsUnroutable warning names.</summary>
+    public const int WarnedJobIds = 5;
+
     private CancellationTokenSource? _stopping;
     private Task? _loop;
 
@@ -202,9 +205,15 @@ internal sealed class HeartbeatDuty(
             .ConfigureAwait(false)
             ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no list from MarkUnroutableJobsAsync; it must return the jobs it marked.");
-        foreach (var job in marked)
+        // One warning per name and queue, so a burst under one misspelt name is one line, not one per job.
+        foreach (var group in marked.GroupBy(job => (job.Name, job.Queue)))
         {
-            BellhopLog.JobUnroutable(logger, job.Id, job.Name, job.Queue, settings.UnroutableAfter);
+            var ids = string.Join(", ", group.Take(WarnedJobIds).Select(job => job.Id.Value));
+            BellhopLog.JobsUnroutable(logger, group.Count(), group.Key.Name, group.Key.Queue, settings.UnroutableAfter, WarnedJobIds, ids);
+            foreach (var job in group)
+            {
+                BellhopLog.JobUnroutable(logger, job.Id, job.Name, job.Queue, settings.UnroutableAfter);
+            }
         }
 
         return marked.Count >= BatchSize;

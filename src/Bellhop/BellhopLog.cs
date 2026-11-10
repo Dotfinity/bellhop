@@ -273,12 +273,14 @@ internal static partial class BellhopLog
             "and a success write that stores parameters leaves them out. Another writer stored them; Bellhop stores only valid ones.")]
     public static partial void StoredParametersInvalid(ILogger logger, JobId jobId, int count);
 
-    [LoggerMessage(EventId = 2040, EventName = "JobUnroutable", Level = LogLevel.Warning,
-        Message = "Job {JobId} (\"{JobName}\") in queue \"{Queue}\" waited longer than {UnroutableAfter} and no running worker " +
-            "node has a handler for its name, so it is now Unroutable. It is not failed, retried or deleted; it is enqueued " +
-            "again when a worker node with a handler for that name or one of its aliases runs. Check the name for a typo, " +
-            "or register the job on a worker.")]
-    public static partial void JobUnroutable(ILogger logger, JobId jobId, string jobName, string queue, TimeSpan unroutableAfter);
+    [LoggerMessage(EventId = 2040, EventName = "JobsUnroutable", Level = LogLevel.Warning,
+        Message = "{Count} jobs named \"{JobName}\" in queue \"{Queue}\" waited longer than {UnroutableAfter} and no running " +
+            "worker node has a handler for that name, so they are now Unroutable (job ids, at most {Shown}: {JobIds}). They " +
+            "are not failed, retried or deleted; they are enqueued again when a worker node with a handler for that name or " +
+            "one of its aliases runs. Check the name for a typo, or register the job on a worker. Each job is logged at Debug " +
+            "as JobUnroutable.")]
+    public static partial void JobsUnroutable(
+        ILogger logger, int count, string jobName, string queue, TimeSpan unroutableAfter, int shown, string jobIds);
 
     [LoggerMessage(EventId = 2041, EventName = "UnroutableJobsReturned", Level = LogLevel.Information,
         Message = "Bellhop enqueued {Count} Unroutable jobs again, because this node has a handler for their names.")]
@@ -311,4 +313,9 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2047, EventName = "UnroutableReturnRecovered", Level = LogLevel.Information,
         Message = "Bellhop enqueues again the Unroutable jobs this node has a handler for, after {FailedPasses} failed passes in a row.")]
     public static partial void UnroutableReturnRecovered(ILogger logger, int failedPasses);
+
+    [LoggerMessage(EventId = 2048, EventName = "JobUnroutable", Level = LogLevel.Debug,
+        Message = "Job {JobId} (\"{JobName}\") in queue \"{Queue}\" waited longer than {UnroutableAfter} and no running worker " +
+            "node has a handler for its name, so it is now Unroutable.")]
+    public static partial void JobUnroutable(ILogger logger, JobId jobId, string jobName, string queue, TimeSpan unroutableAfter);
 }
