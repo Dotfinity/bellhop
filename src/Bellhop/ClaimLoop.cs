@@ -15,8 +15,11 @@ namespace Bellhop;
 /// node holding more claims than its limit. An idle node, and one whose claims fail, asks again after PollInterval.
 /// </para>
 /// <para>
-/// The lease's end is reckoned on the node's clock from the moment each claim or renewal answered, which is no earlier
-/// than the store's time of the write, so the node never gives a slot back before the store's lease has ended.
+/// The lease's end is reckoned on the node's clock from the moment the claim answered and each renewal answered, failed
+/// or was cancelled, since a renewal whose answer was lost may still have been applied. That moment is no earlier than
+/// the store's time of the write, so the node never gives back a run's slot before the store's lease has ended. A claim
+/// whose answer was lost is the exception: no run holds its token, so its slot comes back at once and the job is left
+/// to its lease.
 /// </para>
 /// </remarks>
 internal sealed class ClaimLoop(
@@ -257,10 +260,14 @@ internal sealed class ClaimLoop(
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
             {
+                // A renewal cancelled after it was sent may have been applied.
+                lease.Renewed();
                 return;
             }
             catch (Exception exception)
             {
+                // A renewal whose answer was lost may have been applied.
+                lease.Renewed();
                 if (failing)
                 {
                     BellhopLog.LeaseRenewalStillFailing(logger, claimed.Job.Id, interval, exception);
@@ -350,7 +357,10 @@ internal sealed class ClaimLoop(
         }
     }
 
-    /// <summary>When a run's lease ends, by the node's clock, counted from the last claim or renewal that answered.</summary>
+    /// <summary>
+    /// When a run's lease may end, by the node's clock, counted from the claim or the last renewal that answered or may
+    /// have been applied.
+    /// </summary>
     private sealed class LeaseReckoning(TimeProvider time, TimeSpan duration)
     {
         private long _since = time.GetTimestamp();

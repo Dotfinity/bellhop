@@ -213,6 +213,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Called with each renewal's job and result, once the inner store has answered.</summary>
     public Action<JobId, DateTimeOffset?>? OnRenew { get; set; }
 
+    /// <summary>
+    /// Awaited by RenewLeaseAsync once the inner store has renewed, with the call's token, so a renewal can be cancelled
+    /// after it made its change.
+    /// </summary>
+    public Task? HoldRenewal { get; set; }
+
     /// <summary>Called on each completion, before the inner store marks the job.</summary>
     public Action<JobId>? OnCompletion { get; set; }
 
@@ -306,6 +312,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
             var renewed = await inner.RenewLeaseAsync(jobId, leaseToken, leaseDuration, ct);
             OnRenew?.Invoke(jobId, renewed);
+            if (HoldRenewal is { } hold)
+            {
+                await hold.WaitAsync(ct);
+            }
+
             return renewed;
         }
         finally

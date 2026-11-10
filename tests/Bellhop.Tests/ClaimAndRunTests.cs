@@ -202,6 +202,76 @@ public sealed class ClaimAndRunTests
     }
 
     [Theory]
+    [Trait("Req", "INV-106")]
+    [Trait("Req", "REQ-126")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RenewalWhoseAnswerIsLost_CountsAsApplied_SoAFailedHandlersSlotOutlastsTheStoresLease(bool cancelledInFlight)
+    {
+        var gate = new WaitGate();
+        var storeClock = new FollowingClock();
+        var store = new ObservedStore(new InMemoryJobStore(storeClock));
+        var node = JobNode.Create(store, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Concurrency = 1));
+        storeClock.Source = node.Clock;
+        var nodeId = node.Id;
+        var applied = 0;
+        if (cancelledInFlight)
+        {
+            // The renewal reaches the store and then waits until the handler's end cancels it.
+            store.OnRenew = (_, _) => Interlocked.Increment(ref applied);
+            store.HoldRenewal = new TaskCompletionSource().Task;
+        }
+        else
+        {
+            store.OnRenew = (_, _) =>
+            {
+                Interlocked.Increment(ref applied);
+                throw new IOException("the reply was lost after the store renewed");
+            };
+        }
+
+        var ids = new ConcurrentQueue<JobId>();
+        var unexpiredAtClaims = new ConcurrentQueue<int>();
+        store.OnClaim = claimed =>
+        {
+            if (claimed is not null)
+            {
+                unexpiredAtClaims.Enqueue(store.Inner.UnexpiredClaimsHeldBy(nodeId, ids, storeClock.GetUtcNow()));
+            }
+        };
+        await using (node)
+        {
+            await node.Host.StartAsync(Ct);
+            try
+            {
+                var failing = await node.Client.EnqueueAsync(new WaitJob(1, Throw: true), ct: Ct);
+                ids.Enqueue(failing);
+                await node.RunUntilAsync(() => gate.Running == 1, "the handler started", TimeSpan.FromMilliseconds(100));
+                var next = await node.Client.EnqueueAsync(new WaitJob(2), ct: Ct);
+                ids.Enqueue(next);
+
+                await node.RunUntilAsync(() => Volatile.Read(ref applied) >= 1, "a renewal reached the store", TimeSpan.FromSeconds(1));
+                for (var i = 0; i < 20; i++)
+                {
+                    node.Clock.Advance(TimeSpan.FromSeconds(1));
+                    await Task.Delay(2, Ct);
+                }
+
+                gate.Release(1);
+                await node.RunUntilAsync(() => node.Logged("JobExecutionFailed").Count == 1, "the handler failed", TimeSpan.FromMilliseconds(100));
+                await node.RunUntilAsync(() => store.Job(next).State == JobState.Processing, "the next job was claimed", TimeSpan.FromSeconds(1));
+
+                unexpiredAtClaims.Should().OnlyContain(held => held <= 1, "the slot comes back only once the store's lease, renewed by a call whose answer was lost, has ended");
+                store.Job(failing).State.Should().Be(JobState.Processing);
+            }
+            finally
+            {
+                gate.ReleaseAll();
+            }
+        }
+    }
+
+    [Theory]
     [Trait("Req", "REQ-102")]
     [Trait("Req", "REQ-126")]
     [Trait("Req", "INV-105")]
