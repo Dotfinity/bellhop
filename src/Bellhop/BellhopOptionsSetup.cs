@@ -110,6 +110,20 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 "Lower the soft limit or raise the hard limit; both are sizes in bytes.");
         }
 
+        if (!Enum.IsDefined(options.CapturedLogLevel))
+        {
+            return ValidateOptionsResult.Fail(
+                $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.CapturedLogLevel)} is {(int)options.CapturedLogLevel}, which is not a log level. " +
+                "Give a level such as Information or Warning, None to keep no log lines, or remove it for the Information default.");
+        }
+
+        if (options.CapturedLogLimit < 1)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.CapturedLogLimit)} is {options.CapturedLogLimit}; it must be at least 1. " +
+                $"Give a size in bytes, set {nameof(BellhopOptions.CapturedLogLevel)} to None to keep no log lines, or remove it for the 256 KB default.");
+        }
+
         return ValidateOptionsResult.Success;
     }
 }

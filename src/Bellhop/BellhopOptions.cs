@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+
 namespace Bellhop;
 
 /// <summary>
@@ -43,4 +45,17 @@ public sealed class BellhopOptions
     /// stores nothing; 1 MB (1,048,576 bytes) by default. The size is the UTF-8 length of the serialized payload.
     /// </summary>
     public long PayloadHardLimit { get; set; } = 1024 * 1024;
+
+    /// <summary>
+    /// The lowest level of the log lines a job writes through its context's logger that are kept with the job;
+    /// <see cref="LogLevel.Information"/> by default, and <see cref="LogLevel.None"/> keeps none. This preview does not
+    /// keep log lines yet; the option only holds the setting.
+    /// </summary>
+    public LogLevel CapturedLogLevel { get; set; } = LogLevel.Information;
+
+    /// <summary>
+    /// The most log text, in bytes, kept per job; 256 KB (262,144 bytes) by default, at least 1. This preview does not
+    /// keep log lines yet; the option only holds the setting.
+    /// </summary>
+    public long CapturedLogLimit { get; set; } = 256 * 1024;
 }
