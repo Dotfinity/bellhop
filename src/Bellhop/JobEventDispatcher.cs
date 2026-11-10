@@ -7,7 +7,8 @@ namespace Bellhop;
 /// Calls every registered <see cref="IJobEvents"/> with an event, after the transition's store write committed. It never
 /// throws: an observer that fails is logged with the job's id and changes nothing.
 /// </summary>
-internal sealed class JobEventDispatcher(IServiceProvider services, IServiceScopeFactory scopes, ILogger<JobEventDispatcher> logger)
+internal sealed class JobEventDispatcher(
+    IServiceProvider services, IServiceScopeFactory scopes, JobContextAccessor accessor, ILogger<JobEventDispatcher> logger)
 {
     // With no observer registered, a transition costs no scope. A container that cannot tell is asked every time.
     private readonly bool _observed =
@@ -29,6 +30,10 @@ internal sealed class JobEventDispatcher(IServiceProvider services, IServiceScop
         {
             return;
         }
+
+        // An enqueue made by a handler raises its event in the handler's flow; an observer runs outside the execution,
+        // so a job it creates gets no parent.
+        accessor.Suppress();
 
         AsyncServiceScope scope;
         IJobEvents[] observers;

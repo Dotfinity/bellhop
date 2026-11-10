@@ -163,7 +163,55 @@ public sealed class ParentAndTraceTests
             .Should().ContainSingle("the parent's stored trace context is invalid");
     }
 
+    [Fact]
+    [Trait("Req", "REQ-154")]
+    [Trait("Req", "REQ-169")]
+    public async Task JobAnObserverEnqueuesWhenAHandlersChildIsEnqueued_HasNoParent_AndTheHandlerKeepsItsContext()
+    {
+        var spawned = new SpawnLog();
+        var audits = new AuditLog();
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var parent = await store.CreateJobAsync(
+            new NewJob("SpawnJob", Payload(new SpawnJob(1, [SpawnHow.Enqueue, SpawnHow.Enqueue])), "default", traceParent: TraceParent), "test", Ct);
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b =>
+        {
+            b.AddSpawnJobs(spawned).AddJob<PlainJob, PlainJobHandler>();
+            b.Services.AddSingleton(audits).AddScoped<IJobEvents, AuditingObserver>();
+        });
+
+        await node.RunUntilAsync(() => audits.Created.Count == 2, "the observer enqueued an audit job for each child");
+
+        audits.Seen.Should().Equal([null, null], "OnEnqueued runs outside the execution, though a handler made the call");
+        audits.Created.Should().AllSatisfy(id =>
+            (store.Job(id).ParentId, store.Job(id).TraceParent).Should().Be(((JobId?)null, (string?)null)));
+        spawned.Children.Should().HaveCount(2).And.AllSatisfy(child =>
+            (store.Job(child.Id).ParentId, store.Job(child.Id).TraceParent).Should().Be((parent, TraceParent), "the handler's flow keeps its context"));
+    }
+
     private static string Payload(SpawnJob job) => JsonSerializer.Serialize(job);
+}
+
+/// <summary>What <see cref="AuditingObserver"/> saw and created.</summary>
+public sealed class AuditLog
+{
+    public ConcurrentQueue<JobContext?> Seen { get; } = new();
+
+    public ConcurrentQueue<JobId> Created { get; } = new();
+}
+
+/// <summary>Enqueues an audit job when a child job is enqueued, as an application's observer might.</summary>
+public sealed class AuditingObserver(AuditLog log, IJobClient client, IJobContextAccessor accessor) : IJobEvents
+{
+    public async Task OnEnqueued(JobEvent jobEvent, CancellationToken ct)
+    {
+        if (jobEvent.JobName != "ChildJob")
+        {
+            return;
+        }
+
+        log.Seen.Enqueue(accessor.JobContext);
+        log.Created.Enqueue(await client.EnqueueAsync(new PlainJob("audit", 1), ct: ct));
+    }
 }
 
 public enum SpawnHow

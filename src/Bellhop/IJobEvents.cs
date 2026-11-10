@@ -16,6 +16,10 @@ namespace Bellhop;
 /// job raised on different code paths, such as an enqueue and the start of a run on the same node, can arrive in either
 /// order. Every member does nothing unless implemented, so an observer implements only the events it needs.
 /// </para>
+/// <para>
+/// Observers run outside any job's execution, even when a handler made the call that raised the event:
+/// <see cref="IJobContextAccessor"/> shows no job, and a job an observer creates has no parent.
+/// </para>
 /// </remarks>
 public interface IJobEvents
 {

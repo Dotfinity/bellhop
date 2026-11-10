@@ -33,6 +33,12 @@ internal sealed class JobContextAccessor : IJobContextAccessor
         return holder;
     }
 
+    /// <summary>
+    /// Hides the current execution from the calling async flow. Call it inside an async method of its own, so the
+    /// caller's flow, such as a handler's, still sees its execution once that method returns.
+    /// </summary>
+    public void Suppress() => _current.Value = null;
+
     private sealed class Holder : IDisposable
     {
         public JobContext? Context { get; set; }
