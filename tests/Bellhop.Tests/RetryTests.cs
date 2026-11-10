@@ -47,7 +47,7 @@ public sealed class RetryTests
 
         node.Logged("JobExecutionFailed").Should().ContainSingle().Which.Level.Should().Be(LogLevel.Warning);
         var scheduled = node.Logged("JobRetryScheduled").Should().ContainSingle().Subject;
-        (scheduled.EventId.Id, scheduled.Level).Should().Be((2060, LogLevel.Information));
+        (scheduled.EventId.Id, scheduled.Level).Should().Be((2070, LogLevel.Information));
         scheduled.Message.Should().Contain(id.Value).And.Contain("attempt 1 of 5");
         node.Logged("JobDeadLettered").Should().BeEmpty();
     }
@@ -101,7 +101,7 @@ public sealed class RetryTests
         events.States[$"OnDeadLettered {id} 5"].Should().Be((JobState.DeadLettered, 5));
         events.Of(id)[^1].Job.Exception!.Message.Should().Be("retry job 1 fails at attempt 5");
         var deadLettered = node.Logged("JobDeadLettered").Should().ContainSingle().Subject;
-        (deadLettered.EventId.Id, deadLettered.Level).Should().Be((2061, LogLevel.Error));
+        (deadLettered.EventId.Id, deadLettered.Level).Should().Be((2071, LogLevel.Error));
         deadLettered.Message.Should().Contain(id.Value).And.Contain("attempt 5 of 5").And.Contain(nameof(JobTransitionReason.AttemptsExhausted));
 
         var claims = store.ClaimCalls;
@@ -277,7 +277,7 @@ public sealed class RetryTests
 
         store.Failures(id).Select(t => t.Reason).Should().Equal(JobTransitionReason.Failed, JobTransitionReason.AttemptsExhausted);
         var entry = node.Logged("RetryPolicyFailed").Should().ContainSingle().Subject;
-        (entry.EventId.Id, entry.Level).Should().Be((2062, LogLevel.Error));
+        (entry.EventId.Id, entry.Level).Should().Be((2072, LogLevel.Error));
         entry.Message.Should().Contain(id.Value);
         entry.Exception!.Message.Should().Be("the policy fails");
     }
@@ -744,7 +744,7 @@ public sealed class RetryTests
         await node.RunUntilAsync(() => store.Inner.Job(id).State == JobState.Failed, "the attempt failed");
 
         var entry = node.Logged("StoredRetryDelaysInvalid").Should().ContainSingle().Subject;
-        (entry.EventId.Id, entry.Level).Should().Be((2064, LogLevel.Warning));
+        (entry.EventId.Id, entry.Level).Should().Be((2074, LogLevel.Warning));
         entry.Message.Should().Contain(id.Value);
         store.Inner.Job(id).RetryAt.Should().BeOnOrAfter(storeClock.Now.AddSeconds(8)).And.BeOnOrBefore(storeClock.Now.AddSeconds(12));
     }

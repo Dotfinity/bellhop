@@ -321,27 +321,27 @@ internal static partial class BellhopLog
             "node has a handler for its name, so it is now Unroutable.")]
     public static partial void JobUnroutable(ILogger logger, JobId jobId, string jobName, string queue, TimeSpan unroutableAfter);
 
-    [LoggerMessage(EventId = 2060, EventName = "JobRetryScheduled", Level = LogLevel.Information,
+    [LoggerMessage(EventId = 2070, EventName = "JobRetryScheduled", Level = LogLevel.Information,
         Message = "Job {JobId} (\"{JobName}\") was marked failed after attempt {Attempt} of {MaxAttempts}; it is enqueued " +
             "again {RetryDelay} from now, by the store's clock.")]
     public static partial void JobRetryScheduled(ILogger logger, JobId jobId, string jobName, int attempt, int maxAttempts, TimeSpan retryDelay);
 
-    [LoggerMessage(EventId = 2061, EventName = "JobDeadLettered", Level = LogLevel.Error,
+    [LoggerMessage(EventId = 2071, EventName = "JobDeadLettered", Level = LogLevel.Error,
         Message = "Job {JobId} (\"{JobName}\") was dead-lettered after attempt {Attempt} of {MaxAttempts} ({Reason}). It " +
             "does not run again unless it is requeued; its failed attempts are stored with it.")]
     public static partial void JobDeadLettered(ILogger logger, JobId jobId, string jobName, int attempt, int maxAttempts, JobTransitionReason reason);
 
-    [LoggerMessage(EventId = 2062, EventName = "RetryPolicyFailed", Level = LogLevel.Error,
+    [LoggerMessage(EventId = 2072, EventName = "RetryPolicyFailed", Level = LogLevel.Error,
         Message = "The retry policy could not be resolved or threw while deciding about job {JobId} (\"{JobName}\"). The " +
             "job is retried after its backoff, as if the policy had allowed it.")]
     public static partial void RetryPolicyFailed(ILogger logger, JobId jobId, string jobName, Exception exception);
 
-    [LoggerMessage(EventId = 2063, EventName = "RetryPolicyScopeDisposalFailed", Level = LogLevel.Error,
+    [LoggerMessage(EventId = 2073, EventName = "RetryPolicyScopeDisposalFailed", Level = LogLevel.Error,
         Message = "A service of the retry policy threw while the scope of its decision about job {JobId} (\"{JobName}\") " +
             "was disposed. The decision stands.")]
     public static partial void RetryPolicyScopeDisposalFailed(ILogger logger, JobId jobId, string jobName, Exception exception);
 
-    [LoggerMessage(EventId = 2064, EventName = "StoredRetryDelaysInvalid", Level = LogLevel.Warning,
+    [LoggerMessage(EventId = 2074, EventName = "StoredRetryDelaysInvalid", Level = LogLevel.Warning,
         Message = "The retry delays stored on job {JobId} are not ones Bellhop accepts, so the default delays are used. " +
             "Another writer stored them; Bellhop stores only valid ones.")]
     public static partial void StoredRetryDelaysInvalid(ILogger logger, JobId jobId);
