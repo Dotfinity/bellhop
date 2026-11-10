@@ -178,14 +178,14 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in progress
+Status: done (2026-11-10).
 
 ### Decisions and trade-offs
 
 - **Open question 1 (REQ-100, TECH-26): `IRetryPolicy` only allows or declines; the backoff is data, set globally, on the job type or per enqueue.**
   - `IRetryPolicy` has one member, `bool ShouldRetry(RetryContext context)`. `RetryContext` (sealed, required init properties, so a test can build one) has `JobId`, `JobName`, `Queue`, `Attempt`, `MaxAttempts` and `Exception`.
   - Reason: REQ-129 says retryAt comes "from the backoff", and REQ-100 says the backoff is configurable globally, per job type and per enqueue with that precedence. A policy that also returned a delay would silently override a per-enqueue backoff. A member for the delay can be added later as a default interface member without breaking policies (NFR-20).
-  - It is asked only when attempts remain and the exception is not a `PermanentJobFailureException`; otherwise the job is dead-lettered without asking. So the policy cannot extend a job past MaxAttempts.
+  - It is asked only when attempts remain and the exception is not a `PermanentJobFailureException`; otherwise the job is dead-lettered without asking. So the policy cannot extend a job past MaxAttempts. It is asked while the heartbeat still renews the lease, so a slow policy cannot let the lease run out; one that never returns keeps the job processing on the node, as a hanging handler or OnStarted observer does.
   - It is resolved from a new async scope per decision, like the IJobEvents observers, so it may have any lifetime. AddWorker registers the internal `DefaultRetryPolicy` (allows everything) with TryAdd, so an application's registration wins whether it comes before or after AddBellhop.
   - A policy that cannot be resolved or throws is logged as 2062 RetryPolicyFailed (Error, with the job id) and the job is retried as if it had allowed it. A policy fault is the application's configuration, not the job's; MaxAttempts still bounds the retries, and dead-lettering on a policy bug would need a manual requeue for every job it touched. A scope that throws when disposed is 2063 RetryPolicyScopeDisposalFailed, and the decision stands.
   - `PermanentJobFailureException` is public and not sealed, with the three standard constructors, so an application derives its own (an `InvalidInputException`). Only the exception itself or a derived type counts, not one held as an inner exception: a wrapper may mean something else, and walking inner exceptions would dead-letter jobs whose library happened to wrap one.
@@ -214,7 +214,7 @@ Status: in progress
   - This breaks stores written for ST-010's contract; M1 is a preview (hosting REQ-36). Every test store and the build-tooling sample gained the method, and `ObservedStore` gained `FailureWriteFailure`, `FailureCalls`, `OnFailure`, `OnFailureParameters`, `OnFailed` and `CorruptRetryDelays`.
 - **How a failed execution ends now** (replacing ST-008's "stays processing until its lease runs out"):
   - 2022 JobExecutionFailed is kept, with the exception, and is now a Warning saying "attempt n of m". The next entry says what happened: 2060 JobRetryScheduled (Information, with the delay) or 2061 JobDeadLettered (Error, with the reason). A failure that is retried is expected behaviour; a dead letter needs a person.
-  - The failure write goes through the success write's retry loop, which became `RecordAsync`: tried again every PollInterval while the lease lasts, given up only when the lease has run out by the node's reckoning, then the job is left to its lease. 2031–2034 now name the outcome ("could not mark the job failed", "dead-lettered", "succeeded") instead of a second set of event ids. A refused repeat after a lost answer is recognised when the job is still at this run's attempt and the transition that took it out of Processing is this node's with the expected reason (the success path's check, generalised; for a success it is equivalent to ST-008's).
+  - The failure write goes through the success write's retry loop, which became `RecordAsync`: tried again every PollInterval while the lease lasts, given up only when the lease has run out by the node's reckoning, then the job is left to its lease. 2031–2034 now name the outcome ("could not mark the job failed", "dead-lettered", "succeeded") instead of a second set of event ids. A refused repeat after a lost answer is recognised when the history's claim numbered by this run's attempt (each claim counts one, REQ-123) is this node's and the transition right after it is this node's with the expected reason, whatever came after it (the success path's check, generalised; a failed job may already have been retried by then).
   - The slot comes back as soon as the failure is written, because the store no longer shows the job processing under this node (INV-106). The ST-008 slot wait for failed handlers (`LeaseReckoning.WaitForEndAsync`) was removed as dead code.
   - OnFailed or OnDeadLettered is raised once, after the write committed, on the node that wrote it, with the exception in `JobEvent.Exception`, following ST-010's decision that the dead-lettering attempt raises OnDeadLettered only. Nothing is raised for a write that failed, was given up or was refused.
   - Every execution failure counts: the handler or middleware throwing, an unreadable payload, a handler that cannot be resolved (ST-002's recommendation, ST-010's middleware rule). An OperationCanceledException is an ordinary failure, since no token is cancelled before ST-017 and ST-018.
@@ -228,7 +228,7 @@ Status: in progress
 
 ### What was verified
 
-- `bash eng/gate.sh` passes with 959 tests (911 before, 48 more). The trim analyzer and the package checks stay clean, and the core still references only the BCL and Microsoft.Extensions.
+- `bash eng/gate.sh` passes with 961 tests (911 before, 50 more, two of them from the review). The trim analyzer and the package checks stay clean, and the core still references only the BCL and Microsoft.Extensions.
 - `stories.py coverage tests` reports nothing for ST-011; the only warnings are ST-001's existing inspection items.
 - **REQ-100**:
   - Unit: the waits are exactly 10 s, 1 min, 5 min and 30 min at the middle of the jitter, 0.8× and 1.2× at its ends, and 30 min for attempts 5 to 8.
@@ -258,16 +258,30 @@ Status: in progress
 - ST-013 adds lease recovery with reasons Interrupted, reads the stored `MaxAttempts` to choose between REQ-132 and REQ-133, and decides how a recovered attempt records the node that ran it (the lease owner) when it stores no exception; `JobFailure` may then gain a member.
 - ST-014 writes a timed-out attempt through `MarkJobFailedAsync` with reason Timeout and the same backoff and policy (`RetryDecider`), so a timeout is an ordinary failed attempt.
 - ST-017 and ST-018 add the shutdown and cancellation guards in front of `RetryDecider`: an OperationCanceledException after the shutdown signal is released (REQ-140), and a failure that would be retried while cancellation was requested becomes Cancelled (REQ-190).
-- ST-020's requeue resets the attempt number to 0 (REQ-141) and keeps the stored max attempts and delays; the lost-answer check relies on a requeued job's attempt differing from the run's.
+- ST-020's requeue resets the attempt number to 0 (REQ-141) and keeps the stored max attempts and delays; the lost-answer check counts this run's claim from the start of the history, so after a requeue resets the attempt it must count from the requeue instead.
 - ST-029 and ST-030 store `max_attempts` and the retry delays (for example an interval array) on the job row, the four failure columns on the transition row, and write each failure in the failure write's statement.
 - ST-033 shows the failures from the history and ST-015 counts failures and dead letters from the store.
 - The owner puts these answers into the specs with refiner-requirements: the IRetryPolicy shape and setting names, ±20% jitter and the repeating last delay, the four reasons, and the stored failure's shape and caps.
 
 ### Where to look hardest
 
-- **`ClaimLoop.FailAsync` and `RecordAsync`.** The success write's retry loop now serves both outcomes. Check that a failure write that keeps failing still holds the slot until the lease has run out by the node's reckoning, and that the generalised lost-answer check (`EarlierTryMarkedAsync`) cannot mistake another run's transition for this one's.
+- **`ClaimLoop.FailAsync` and `RecordAsync`.** The success write's retry loop now serves both outcomes. Check that a failure write that keeps failing still holds the slot until the lease has run out by the node's reckoning, and that the lost-answer check (`EarlierTryMarkedAsync`), which finds this run's claim by counting claims in the history, cannot mistake another run's transition for this one's.
 - **The contract change.** `MarkJobFailedAsync` takes eight arguments and a nullable delay that picks Failed or DeadLettered. Every store must compute retryAt from its own clock, put the job where promotion finds it, and write the failure on the transition in the same atomic step.
 - **Retry settings are resolved at enqueue and stored.** A configuration change does not reach jobs already stored, and a client-only node's global settings decide for the jobs it creates. That is deliberate (lease recovery needs maxAttempts without the job type), but it is a behaviour an operator might not expect.
 - **A policy that throws allows the retry.** A buggy policy meant to stop retries of a dangerous job would let it run until MaxAttempts.
+- **`IRetryPolicy.ShouldRetry` is synchronous.** A policy that needs I/O blocks a thread-pool thread while the lease is renewed, and one that never returns stalls its job on the node. Whether it should become `ValueTask<bool> ShouldRetryAsync(RetryContext, CancellationToken)` is for the owner to settle before NFR-20 freezes the API.
 - **`JobFailure.StackTrace` is `Exception.ToString()`**, so it repeats the type and message and can reach 32,000 characters per attempt; the message is stored as the application wrote it, secrets included if the application puts them there.
 - **Public names that NFR-20 will freeze**: `IRetryPolicy.ShouldRetry`, `RetryContext`, `PermanentJobFailureException` (unsealed), `JobFailure`, `JobTransition.Failure`, the four reasons, `BellhopOptions.MaxAttempts`/`RetryDelays`, `RetryAttribute.DelaySeconds`, `JobMetadataBuilder.RetryDelays`, `EnqueueOptions.RetryDelays`, and `NewJob`/`JobInfo.MaxAttempts`/`RetryDelays`.
+
+### Review changes (2026-11-10)
+
+Two independent reviewers reported three findings. Each was checked against the code and this story. Two were the same defect, reported by both. Both distinct defects were fixed, each with a regression test that failed before the fix. None was rejected.
+
+- **A failure write whose answer was lost was reported as refused once the job had been retried (both reviewers, medium).** Real. The lost-answer check required the job to still be at this run's attempt. That holds for a success, which is terminal, but a Failed job is promoted once its retryAt passes and the next claim raises its attempt. A repeat that arrived after that claim was refused, the check returned false, and the committed Processing → Failed transition was logged as 2034 JobCompletionRefused with no 2060 and no OnFailed, breaking REQ-169.
+  - Fix: `EarlierTryMarkedAsync` no longer reads the job. It counts Claimed transitions in the history up to the run's attempt (REQ-123: each claim counts one) and requires that claim and the transition right after it to be this node's, the latter with the outcome's reason. Later transitions do not matter. Not taken: storing the attempt on `JobTransition` or making `MarkJobFailedAsync` idempotent per lease token, which both change the store contract for a check the history already answers. The test store's `ReadFailure` now also fails history reads, so ST-008's unreadable-job test still covers a failed check.
+  - Regression test: `FailureWriteWhoseAnswerWasLost_IsStillRecognised_WhenTheJobWasRetriedElsewhereBeforeTheRepeat` (zero delay; the first answer is lost and, before the repeat, another node promotes and claims attempt 2). Before the fix it logged 2034 and raised no OnFailed.
+- **The retry policy ran after the heartbeat had stopped (one reviewer, low).** Real. A policy that blocked longer than LeaseDuration let the store's lease run out while the job was still Processing on this node, which ST-013's recovery would read as a lost node, as the code already guards against for OnStarted.
+  - Fix: 2022 is logged and the retry decision taken inside the heartbeat-protected block; only the store write follows the heartbeat, as before.
+  - Not taken: a warning for a slow decision (no spec sets a threshold) and an async `ShouldRetry` (an API shape for the owner before NFR-20; see Where to look hardest). A policy that never returns now keeps the job processing on the node with its lease renewed, as a hanging handler or OnStarted observer does; a run timeout that bounds only the handler (ST-014) would not bound it.
+  - Regression test: `RetryPolicyThatTakesLongerThanTheLease_DecidesWhileTheLeaseIsStillRenewed` (a policy that blocks while the node's clock moves through two lease durations). Before the fix no renewal happened and it timed out.
+- The gate passes with 961 tests.

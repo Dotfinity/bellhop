@@ -21,7 +21,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 8 | [ST-008 Claim and run jobs on a worker](../completed/m1-core-preview/008-claim-and-run.md) | ST-007 | 7 | done (2026-11-10) |
 | 9 | [ST-009 Order claims by queue and priority, and pause queues or all processing](../completed/m1-core-preview/009-queues-and-pauses.md) | ST-008 | 8 | done (2026-11-10) |
 | 10 | [ST-010 Hook into execution: middleware, parameters and job events](../completed/m1-core-preview/010-execution-pipeline.md) | ST-008 | 8 | done (2026-11-10) |
-| 11 | [ST-011 Retry failing jobs and dead-letter them](011-retries-and-dead-letters.md) | ST-008, ST-010 | 9 | not started |
+| 11 | [ST-011 Retry failing jobs and dead-letter them](../completed/m1-core-preview/011-retries-and-dead-letters.md) | ST-008, ST-010 | 9 | done (2026-11-10) |
 | 12 | [ST-012 Track worker nodes and mark jobs no worker can handle as unroutable](../completed/m1-core-preview/012-worker-nodes-and-unroutable.md) | ST-008 | 8 | done (2026-11-10) |
 | 13 | [ST-013 Renew leases and recover jobs from lost nodes](013-leases-and-recovery.md) | ST-011, ST-012, ST-009 | 10 | not started |
 | 14 | [ST-014 Time out handlers that run too long](014-timeouts.md) | ST-013 | 11 | not started |
