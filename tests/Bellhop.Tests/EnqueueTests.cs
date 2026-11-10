@@ -706,8 +706,10 @@ public sealed class EnqueueTests
 
         public Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct) => _inner.GetProcessingControlsAsync(ct);
 
-        public Task<IReadOnlyList<JobId>> RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct) =>
-            _inner.RecordHeartbeatAsync(heartbeat, ct);
+        public Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct) => _inner.RecordHeartbeatAsync(heartbeat, ct);
+
+        public Task<IReadOnlyList<JobId>> ReturnUnroutableJobsAsync(NodeHeartbeat heartbeat, int maxCount, CancellationToken ct) =>
+            _inner.ReturnUnroutableJobsAsync(heartbeat, maxCount, ct);
 
         public Task<IReadOnlyList<JobInfo>> MarkUnroutableJobsAsync(
             TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct) =>

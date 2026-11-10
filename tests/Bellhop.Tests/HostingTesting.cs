@@ -169,7 +169,9 @@ public sealed class RecordingJobStore : IJobStore
     public Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct) =>
         Task.FromResult(new ProcessingControls { MaintenanceOn = false, Queues = [] });
 
-    public Task<IReadOnlyList<JobId>> RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct) =>
+    public Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct) => Task.CompletedTask;
+
+    public Task<IReadOnlyList<JobId>> ReturnUnroutableJobsAsync(NodeHeartbeat heartbeat, int maxCount, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<JobId>>([]);
 
     public Task<IReadOnlyList<JobInfo>> MarkUnroutableJobsAsync(

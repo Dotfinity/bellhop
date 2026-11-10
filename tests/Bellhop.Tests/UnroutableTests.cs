@@ -259,6 +259,66 @@ public sealed class UnroutableTests
     }
 
     [Fact]
+    [Trait("Req", "REQ-125")]
+    public async Task NodeThatStartsWithTheHandlerForMoreThanABatchOfParkedJobs_ReturnsThemAll_ABatchAtATime()
+    {
+        var storeClock = new ManualClock(JobNode.Start);
+        var store = new InMemoryJobStore(storeClock);
+        var ids = new List<JobId>();
+        for (var i = 0; i < (HeartbeatDuty.BatchSize * 2) + 500; i++)
+        {
+            ids.Add(await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct));
+        }
+
+        await using var a = await JobNode.StartAsync(store, worker: true);
+        storeClock.Now += FiveMinutes + Tick;
+        await Eventually.Async(() => ids.All(id => store.Job(id).State == JobState.Unroutable), "a parked every job", () => a.Clock.Advance(a.HeartbeatInterval));
+
+        await using var c = await JobNode.StartAsync(store, worker: true, claims: false, configure: b => b.AddJob<MonthlyReport, NoopHandler<MonthlyReport>>());
+        await Eventually.Async(() => ids.All(id => store.Job(id).State == JobState.Enqueued), "c returned every job");
+
+        c.Logged("UnroutableJobsReturned").Select(e => e.Message).Should().SatisfyRespectively(
+            first => first.Should().Contain("1000 Unroutable jobs"),
+            second => second.Should().Contain("1000 Unroutable jobs"),
+            last => last.Should().Contain("500 Unroutable jobs"));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-125")]
+    [Trait("Req", "REQ-60")]
+    public async Task FailingReturn_LeavesTheNodeAlive_IsWarnedAbout_AndTheJobComesBackOnceItRecovers()
+    {
+        var storeClock = new ManualClock(JobNode.Start);
+        var store = new InMemoryJobStore(storeClock);
+        var j = await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct);
+        await using var a = await JobNode.StartAsync(store, worker: true);
+        storeClock.Now += FiveMinutes + Tick;
+        await a.RunHeartbeatsAsync();
+        store.Job(j).State.Should().Be(JobState.Unroutable);
+
+        await using var c = JobNode.Create(store, worker: true, claims: false, configure: b => b.AddJob<MonthlyReport, NoopHandler<MonthlyReport>>());
+        c.Store.ReturnFailure = new TimeoutException("the store did not answer");
+        await c.Host.StartAsync(Ct);
+        storeClock.Now += TimeSpan.FromMinutes(1);
+        var sweeps = c.Store.SweepCalls;
+        await c.RunHeartbeatsAsync();
+
+        store.Job(j).State.Should().Be(JobState.Unroutable);
+        (await ((IJobStore)store).GetNodesAsync(Ct)).Single(r => r.Node == c.Id).LastHeartbeatAt
+            .Should().Be(storeClock.Now, "the heartbeat does not wait on the return, so c still counts as alive");
+        c.Store.SweepCalls.Should().BeGreaterThan(sweeps, "the sweep runs after a heartbeat that got through");
+        var warning = c.Logged("UnroutableReturnFailed").Should().ContainSingle().Subject;
+        (warning.Level, warning.EventId.Id).Should().Be((LogLevel.Warning, 2045));
+        warning.Exception.Should().BeOfType<TimeoutException>();
+        c.Logged("UnroutableReturnStillFailing").Should().NotBeEmpty().And.AllSatisfy(e => e.Level.Should().Be(LogLevel.Debug));
+
+        c.Store.ReturnFailure = null;
+        await c.RunHeartbeatsAsync();
+        store.Job(j).State.Should().Be(JobState.Enqueued);
+        c.Logged("UnroutableReturnRecovered").Should().ContainSingle();
+    }
+
+    [Fact]
     [Trait("Req", "SCN-111")]
     [Trait("Req", "REQ-124")]
     [Trait("Req", "REQ-125")]
@@ -304,10 +364,10 @@ public sealed class UnroutableTests
 
         a.Store.HeartbeatFailure = new IOException("connection reset");
         storeClock.Now += TimeSpan.FromHours(1);
-        var sweeps = a.Store.SweepCalls;
+        var (sweeps, returns) = (a.Store.SweepCalls, a.Store.ReturnCalls);
         await a.RunHeartbeatsOrFailuresAsync();
         await a.RunHeartbeatsOrFailuresAsync();
-        a.Store.SweepCalls.Should().Be(sweeps, "a node whose heartbeat fails marks nothing");
+        (a.Store.SweepCalls, a.Store.ReturnCalls).Should().Be((sweeps, returns), "a node whose heartbeat fails marks and returns nothing");
         store.Job(j).State.Should().Be(JobState.Enqueued);
         a.Logged("NodeHeartbeatFailed")[0].Exception.Should().BeOfType<IOException>();
         a.Logged("NodeHeartbeatStillFailing").Should().NotBeEmpty().And.AllSatisfy(e => e.Level.Should().Be(LogLevel.Debug));

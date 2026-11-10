@@ -217,6 +217,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _completionCalls;
     private int _heartbeatCalls;
     private int _sweepCalls;
+    private int _returnCalls;
 
     public IJobStore Inner => inner;
 
@@ -234,8 +235,13 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     public int SweepCalls => Volatile.Read(ref _sweepCalls);
 
+    public int ReturnCalls => Volatile.Read(ref _returnCalls);
+
     /// <summary>Thrown by RecordHeartbeatAsync instead of recording the heartbeat.</summary>
     public Exception? HeartbeatFailure { get; set; }
+
+    /// <summary>Thrown by ReturnUnroutableJobsAsync instead of returning jobs.</summary>
+    public Exception? ReturnFailure { get; set; }
 
     /// <summary>Thrown by MarkUnroutableJobsAsync instead of marking jobs.</summary>
     public Exception? SweepFailure { get; set; }
@@ -427,7 +433,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     public Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct) => AfterControlAsync(inner.GetProcessingControlsAsync(ct));
 
-    public async Task<IReadOnlyList<JobId>> RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct)
+    public async Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct)
     {
         try
         {
@@ -436,11 +442,28 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
                 throw failure;
             }
 
-            return await inner.RecordHeartbeatAsync(heartbeat, ct);
+            await inner.RecordHeartbeatAsync(heartbeat, ct);
         }
         finally
         {
             Interlocked.Increment(ref _heartbeatCalls);
+        }
+    }
+
+    public async Task<IReadOnlyList<JobId>> ReturnUnroutableJobsAsync(NodeHeartbeat heartbeat, int maxCount, CancellationToken ct)
+    {
+        try
+        {
+            if (ReturnFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            return await inner.ReturnUnroutableJobsAsync(heartbeat, maxCount, ct);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _returnCalls);
         }
     }
 

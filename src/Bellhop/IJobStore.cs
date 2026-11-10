@@ -261,21 +261,37 @@ public interface IJobStore : IJobIndex
 
     /// <summary>
     /// Records a heartbeat of a running worker node. Reads the store's clock once. The node's record gets that time as
-    /// its latest heartbeat and the heartbeat's names, replacing what the node's earlier heartbeat recorded. In the same
-    /// atomic step, every <see cref="JobState.Unroutable"/> job whose name is one of the heartbeat's names returns to
-    /// <see cref="JobState.Enqueued"/>, recorded with reason <see cref="JobTransitionReason.HandlerRegistered"/> and the
-    /// node. Nothing else changes.
+    /// its latest heartbeat and the heartbeat's names, replacing what the node's earlier heartbeat recorded. Nothing
+    /// else changes, so the call costs the same however many jobs the store holds.
     /// </summary>
     /// <remarks>
-    /// Repeating a heartbeat is harmless: it moves the latest heartbeat on and finds no more jobs to return. A record is
-    /// kept after its node stops sending heartbeats; whether the node counts is decided from its latest heartbeat.
+    /// Repeating a heartbeat is harmless: it moves the latest heartbeat on. A record is kept after its node stops
+    /// sending heartbeats; whether the node counts is decided from its latest heartbeat.
     /// </remarks>
     /// <param name="heartbeat">The node and the names it has handlers for.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>The ids of the jobs this call returned to enqueued; empty when there were none.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="heartbeat"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<JobId>> RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct);
+    Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct);
+
+    /// <summary>
+    /// Returns to <see cref="JobState.Enqueued"/> up to <paramref name="maxCount"/> <see cref="JobState.Unroutable"/>
+    /// jobs whose name is one of the heartbeat's names. Reads the store's clock once; changes only the state of the jobs
+    /// it returns, records each with reason <see cref="JobTransitionReason.HandlerRegistered"/> and the heartbeat's node,
+    /// and each waits from then before it can be marked Unroutable again.
+    /// </summary>
+    /// <remarks>
+    /// Each job is returned once, however many callers on any number of nodes return at the same time. A call that fails
+    /// or is cancelled after it started may have returned some jobs; calling again returns the rest.
+    /// </remarks>
+    /// <param name="heartbeat">The node and the names it has handlers for.</param>
+    /// <param name="maxCount">The most jobs to return, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The ids of the jobs this call returned; fewer than <paramref name="maxCount"/>, possibly none, when no more qualified.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="heartbeat"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobId>> ReturnUnroutableJobsAsync(NodeHeartbeat heartbeat, int maxCount, CancellationToken ct);
 
     /// <summary>
     /// Marks <see cref="JobState.Unroutable"/> the <see cref="JobState.Enqueued"/> jobs that have been enqueued for

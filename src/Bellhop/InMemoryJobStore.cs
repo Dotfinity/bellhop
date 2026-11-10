@@ -62,8 +62,8 @@ public sealed class InMemoryJobStore : IJobStore
     // Only the queues that are paused or limited.
     private readonly Dictionary<string, QueueSettings> _queues = new(StringComparer.Ordinal);
 
-    // Unroutable jobs, oldest first: exactly the jobs a heartbeat can return.
-    private readonly SortedSet<JobId> _unroutable = new(ByValue);
+    // Unroutable jobs by name, oldest first: exactly the jobs a return can take.
+    private readonly Dictionary<string, SortedSet<JobId>> _unroutable = new(StringComparer.Ordinal);
     private readonly Dictionary<string, NodeRecord> _nodes = new(StringComparer.Ordinal);
     private long _lastId;
     private long _lastLeaseToken;
@@ -363,21 +363,39 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<JobId>> RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct)
+    public Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(heartbeat);
         ct.ThrowIfCancellationRequested();
 
         lock (_gate)
         {
-            var now = Now();
-            _nodes[heartbeat.Node] = new NodeRecord { Node = heartbeat.Node, Names = heartbeat.Names, LastHeartbeatAt = now };
+            _nodes[heartbeat.Node] = new NodeRecord { Node = heartbeat.Node, Names = heartbeat.Names, LastHeartbeatAt = Now() };
+            return Task.CompletedTask;
+        }
+    }
 
-            var returned = _unroutable.Where(id => heartbeat.Names.Contains(_jobs[id].Name)).ToList();
+    /// <inheritdoc/>
+    /// <remarks>This store returns the oldest jobs first.</remarks>
+    public Task<IReadOnlyList<JobId>> ReturnUnroutableJobsAsync(NodeHeartbeat heartbeat, int maxCount, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(heartbeat);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            var returned = heartbeat.Names
+                .Where(_unroutable.ContainsKey)
+                .SelectMany(name => _unroutable[name].Take(maxCount))
+                .Order(ByValue)
+                .Take(maxCount)
+                .ToList();
             foreach (var id in returned)
             {
-                _unroutable.Remove(id);
                 var job = _jobs[id];
+                RemoveUnroutable(job);
                 job.State = JobState.Enqueued;
                 Enqueue(job, now);
                 job.Record(JobState.Unroutable, JobState.Enqueued, now, heartbeat.Node, JobTransitionReason.HandlerRegistered);
@@ -419,7 +437,7 @@ public sealed class InMemoryJobStore : IJobStore
             {
                 RemoveEnqueued(job.Queue, _enqueued[job.Queue], entry);
                 job.State = JobState.Unroutable;
-                _unroutable.Add(job.Id);
+                AddUnroutable(job);
                 job.Record(JobState.Enqueued, JobState.Unroutable, now, node, JobTransitionReason.Unroutable);
                 infos.Add(job.ToInfo());
             }
@@ -586,7 +604,7 @@ public sealed class InMemoryJobStore : IJobStore
         }
         else if (state == JobState.Unroutable)
         {
-            _unroutable.Add(id);
+            AddUnroutable(stored);
         }
 
         return stored;
@@ -603,6 +621,27 @@ public sealed class InMemoryJobStore : IJobStore
         }
 
         waiting.Add((job.Priority, ++_lastEnqueueOrder, job.Id));
+    }
+
+    private void AddUnroutable(StoredJob job)
+    {
+        if (!_unroutable.TryGetValue(job.Name, out var parked))
+        {
+            parked = new SortedSet<JobId>(ByValue);
+            _unroutable.Add(job.Name, parked);
+        }
+
+        parked.Add(job.Id);
+    }
+
+    private void RemoveUnroutable(StoredJob job)
+    {
+        var parked = _unroutable[job.Name];
+        parked.Remove(job.Id);
+        if (parked.Count == 0)
+        {
+            _unroutable.Remove(job.Name);
+        }
     }
 
     private void RemoveEnqueued(string queue, SortedSet<WaitingJob> waiting, WaitingJob entry)

@@ -185,7 +185,7 @@ public sealed class UnroutableStoreTests
     [Fact]
     [Trait("Req", "REQ-125")]
     [Trait("Req", "INV-116")]
-    public async Task Heartbeat_ReturnsTheUnroutableJobsItHasAHandlerFor_RecordsIt_AndTheJobWaitsAfreshFromThen()
+    public async Task Return_EnqueuesTheUnroutableJobsTheNodeHasAHandlerFor_RecordsIt_AndTheJobWaitsAfreshFromThen()
     {
         var clock = new FakeTimeProvider(JobNode.Start);
         IJobStore store = new InMemoryJobStore(clock);
@@ -194,11 +194,13 @@ public sealed class UnroutableStoreTests
         clock.Advance(FiveMinutes + Tick);
         await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct);
 
-        (await store.RecordHeartbeatAsync(new NodeHeartbeat("c", ["unrelated"]), Ct)).Should().BeEmpty("c has no handler for either name");
+        (await store.ReturnUnroutableJobsAsync(new NodeHeartbeat("c", ["unrelated"]), 10, Ct)).Should().BeEmpty("c has no handler for either name");
         clock.Advance(TimeSpan.FromSeconds(30));
         var returnedAt = clock.GetUtcNow();
-        (await store.RecordHeartbeatAsync(new NodeHeartbeat("b", ["report.monthly", "old-report"]), Ct)).Should().Equal(j);
-        (await store.RecordHeartbeatAsync(new NodeHeartbeat("b", ["report.monthly", "old-report"]), Ct)).Should().BeEmpty("repeating it is harmless");
+        var b = new NodeHeartbeat("b", ["report.monthly", "old-report"]);
+        await store.RecordHeartbeatAsync(b, Ct);
+        (await store.ReturnUnroutableJobsAsync(b, 10, Ct)).Should().Equal(j);
+        (await store.ReturnUnroutableJobsAsync(b, 10, Ct)).Should().BeEmpty("repeating it is harmless");
 
         (store.Job(j).State, store.Job(other).State).Should().Be((JobState.Enqueued, JobState.Unroutable));
         store.History(j)[^1].Should().BeEquivalentTo(new JobTransition
@@ -212,8 +214,52 @@ public sealed class UnroutableStoreTests
         clock.Advance(Tick);
         (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct)).Select(x => x.Id).Should().Equal(j);
 
-        await store.RecordHeartbeatAsync(new NodeHeartbeat("b", ["old-report"]), Ct);
+        await store.ReturnUnroutableJobsAsync(new NodeHeartbeat("b", ["old-report"]), 10, Ct);
         (await store.ClaimJobAsync(new JobClaim("b", ["default"], ["old-report"], Lease), Ct))!.Job.Id.Should().Be(j, "a returned job can be claimed");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-60")]
+    [Trait("Req", "REQ-125")]
+    public async Task Heartbeat_ChangesOnlyTheNodesRecord_HoweverManyOfItsJobsAreParked()
+    {
+        var clock = new FakeTimeProvider(JobNode.Start);
+        IJobStore store = new InMemoryJobStore(clock);
+        for (var i = 0; i < 3; i++)
+        {
+            await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct);
+        }
+
+        clock.Advance(FiveMinutes + Tick);
+        var parked = (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct)).Select(job => job.Id).ToList();
+
+        await store.RecordHeartbeatAsync(new NodeHeartbeat("b", ["old-report"]), Ct);
+
+        (await store.GetNodesAsync(Ct)).Should().ContainSingle().Which.LastHeartbeatAt.Should().Be(clock.GetUtcNow());
+        parked.Should().AllSatisfy(id => store.Job(id).State.Should().Be(JobState.Unroutable, "the return is a call of its own"));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-125")]
+    public async Task Return_EnqueuesAtMostItsCount_OldestFirst_UnderAnyOfTheNodesNames_AndEachJobOnce()
+    {
+        var clock = new FakeTimeProvider(JobNode.Start);
+        IJobStore store = new InMemoryJobStore(clock);
+        var ids = new List<JobId>();
+        foreach (var name in new[] { "old-report", "report.monthly", "other", "old-report" })
+        {
+            ids.Add(await store.CreateJobAsync(new NewJob(name, "{}", "default"), "client", Ct));
+        }
+
+        clock.Advance(FiveMinutes + Tick);
+        await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct);
+        var b = new NodeHeartbeat("b", ["report.monthly", "old-report"]);
+
+        (await store.ReturnUnroutableJobsAsync(b, 2, Ct)).Should().Equal(ids[0], ids[1]);
+        (await store.ReturnUnroutableJobsAsync(b, 2, Ct)).Should().Equal(ids[3]);
+        (await store.ReturnUnroutableJobsAsync(b, 2, Ct)).Should().BeEmpty();
+        store.Job(ids[2]).State.Should().Be(JobState.Unroutable, "b has no handler for its name");
+        ids.Should().AllSatisfy(id => store.History(id).Count(t => t.Reason == JobTransitionReason.HandlerRegistered).Should().BeLessThanOrEqualTo(1));
     }
 
     [Fact]
@@ -227,12 +273,15 @@ public sealed class UnroutableStoreTests
         await cancelled.CancelAsync();
 
         await FluentActions.Awaiting(() => store.RecordHeartbeatAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.ReturnUnroutableJobsAsync(null!, 1, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.ReturnUnroutableJobsAsync(new NodeHeartbeat("n", []), 0, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(TimeSpan.Zero, FiveMinutes, 1, "n", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(FiveMinutes, -Tick, 1, "n", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 0, "n", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 1, null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 1, "bad\nnode", Ct)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.RecordHeartbeatAsync(new NodeHeartbeat("n", []), cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.ReturnUnroutableJobsAsync(new NodeHeartbeat("n", []), 1, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 1, "n", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetNodesAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         (await store.GetNodesAsync(Ct)).Should().BeEmpty("no worker node has sent a heartbeat, even after a cancelled one");
@@ -292,7 +341,7 @@ public sealed class UnroutableStoreTests
     [Trait("Req", "REQ-123")]
     [Trait("Req", "INV-116")]
     [Trait("Req", "TECH-43")]
-    public async Task StoreMatchesAModel_ForRandomHeartbeatsSweepsClaimsAndClockMoves()
+    public async Task StoreMatchesAModel_ForRandomHeartbeatsReturnsSweepsClaimsAndClockMoves()
     {
         string[] names = ["alpha", "beta", "gamma"];
         string[] nodes = ["n1", "n2", "n3"];
@@ -308,7 +357,7 @@ public sealed class UnroutableStoreTests
             for (var step = 0; step < 150; step++)
             {
                 var now = clock.Now;
-                switch (random.Next(6))
+                switch (random.Next(7))
                 {
                     case 0:
                     {
@@ -322,10 +371,22 @@ public sealed class UnroutableStoreTests
                     {
                         var node = random.Pick(nodes);
                         var handled = names.Where(_ => random.Chance()).ToHashSet();
-                        var returned = await store.RecordHeartbeatAsync(new NodeHeartbeat(node, handled), Ct);
+                        await store.RecordHeartbeatAsync(new NodeHeartbeat(node, handled), Ct);
                         records[node] = (handled, now);
-                        var expected = jobs.Where(j => j.State == JobState.Unroutable && handled.Contains(j.Name)).ToList();
-                        returned.Should().Equal(expected.Select(j => j.Id), "a heartbeat returns exactly the Unroutable jobs it has a handler for");
+                        break;
+                    }
+
+                    case 4:
+                    {
+                        var node = random.Pick(nodes);
+                        var handled = names.Where(_ => random.Chance()).ToHashSet();
+                        var max = random.Next(1, 4);
+                        var returned = await store.ReturnUnroutableJobsAsync(new NodeHeartbeat(node, handled), max, Ct);
+                        var expected = jobs.Where(j => j.State == JobState.Unroutable && handled.Contains(j.Name))
+                            .OrderBy(j => j.Id.Value, StringComparer.Ordinal)
+                            .Take(max)
+                            .ToList();
+                        returned.Should().Equal(expected.Select(j => j.Id), "a return enqueues the oldest Unroutable jobs it has a handler for, up to its count");
                         foreach (var job in expected)
                         {
                             job.Move(JobState.Enqueued, JobTransitionReason.HandlerRegistered, node, now);

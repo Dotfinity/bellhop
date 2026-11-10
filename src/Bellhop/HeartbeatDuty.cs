@@ -9,15 +9,17 @@ namespace Bellhop;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Each pass records a heartbeat with the job names and aliases the node has handlers for, which in the same store
-/// step enqueues again the Unroutable jobs it can run. Then, and only after a heartbeat got through, it runs the
-/// sweep, so the node never marks a job it could run itself before its record is in the store. The store decides
-/// both against its own clock, in one atomic step each, so every worker node runs them with no leader.
+/// Each pass records a heartbeat with the job names and aliases the node has handlers for. Then, and only after a
+/// heartbeat got through, it enqueues again a batch of the Unroutable jobs it can run and runs the sweep, so the node
+/// never marks a job it could run itself before its record is in the store. The heartbeat changes nothing but the
+/// record, so however many jobs are parked, it stays cheap and the node stays alive. The store decides against its
+/// own clock, in one atomic step each, so every worker node runs them with no leader.
 /// </para>
 /// <para>
 /// A pass runs at once when the worker starts and then every LeaseDuration / 3, or NodeLostAfter / 3 when that is
-/// shorter, so a node sends at least three heartbeats within NodeLostAfter. A sweep that marked a full batch runs again
-/// at once. A node that stops simply sends no more heartbeats: its record counts until NodeLostAfter has passed.
+/// shorter, so a node sends at least three heartbeats within NodeLostAfter. A pass that returned or marked a full batch
+/// runs again at once. A node that stops simply sends no more heartbeats: its record counts until NodeLostAfter has
+/// passed.
 /// </para>
 /// </remarks>
 internal sealed class HeartbeatDuty(
@@ -81,13 +83,14 @@ internal sealed class HeartbeatDuty(
         var settings = options.Value;
         var interval = IntervalFor(settings);
         var heartbeatFailures = new FailureStreak(time);
+        var returnFailures = new FailureStreak(time);
         var sweepFailures = new FailureStreak(time);
         while (!stopping.IsCancellationRequested)
         {
             var recorded = false;
             try
             {
-                await RecordHeartbeatAsync(store, heartbeat, stopping).ConfigureAwait(false);
+                await store.RecordHeartbeatAsync(heartbeat, stopping).ConfigureAwait(false);
                 recorded = true;
                 if (heartbeatFailures.Succeeded() is > 0 and var failedHeartbeats)
                 {
@@ -115,7 +118,31 @@ internal sealed class HeartbeatDuty(
             {
                 try
                 {
-                    fullBatch = await SweepAsync(store, settings, stopping).ConfigureAwait(false);
+                    fullBatch = await ReturnAsync(store, heartbeat, stopping).ConfigureAwait(false);
+                    if (returnFailures.Succeeded() is > 0 and var failedReturns)
+                    {
+                        BellhopLog.UnroutableReturnRecovered(logger, failedReturns);
+                    }
+                }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception exception)
+                {
+                    if (returnFailures.Failed())
+                    {
+                        BellhopLog.UnroutableReturnFailed(logger, returnFailures.Count, interval, exception);
+                    }
+                    else
+                    {
+                        BellhopLog.UnroutableReturnStillFailing(logger, returnFailures.Count, interval, exception);
+                    }
+                }
+
+                try
+                {
+                    fullBatch |= await SweepAsync(store, settings, stopping).ConfigureAwait(false);
                     if (sweepFailures.Succeeded() is > 0 and var failedSweeps)
                     {
                         BellhopLog.UnroutableSweepRecovered(logger, failedSweeps);
@@ -154,15 +181,18 @@ internal sealed class HeartbeatDuty(
         }
     }
 
-    private async Task RecordHeartbeatAsync(IJobStore store, NodeHeartbeat heartbeat, CancellationToken stopping)
+    /// <returns>Whether a full batch was returned, so more jobs may qualify now.</returns>
+    private async Task<bool> ReturnAsync(IJobStore store, NodeHeartbeat heartbeat, CancellationToken stopping)
     {
-        var returned = await store.RecordHeartbeatAsync(heartbeat, stopping).ConfigureAwait(false)
+        var returned = await store.ReturnUnroutableJobsAsync(heartbeat, BatchSize, stopping).ConfigureAwait(false)
             ?? throw new InvalidOperationException(
-                $"The store {store.GetType().FullName} returned no list from RecordHeartbeatAsync; it must return the jobs it enqueued again.");
+                $"The store {store.GetType().FullName} returned no list from ReturnUnroutableJobsAsync; it must return the jobs it enqueued again.");
         if (returned.Count > 0)
         {
             BellhopLog.UnroutableJobsReturned(logger, returned.Count);
         }
+
+        return returned.Count >= BatchSize;
     }
 
     /// <returns>Whether a full batch was marked, so more jobs may qualify now.</returns>

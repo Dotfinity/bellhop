@@ -297,4 +297,18 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2044, EventName = "UnroutableSweepRecovered", Level = LogLevel.Information,
         Message = "Bellhop looks for jobs that no worker node can run again, after {FailedPasses} failed passes in a row.")]
     public static partial void UnroutableSweepRecovered(ILogger logger, int failedPasses);
+
+    [LoggerMessage(EventId = 2045, EventName = "UnroutableReturnFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not enqueue again the Unroutable jobs this node has a handler for (failed passes in a row: " +
+            "{FailedPasses}); it tries again in {Interval}. Until a pass succeeds, those jobs stay Unroutable. While the " +
+            "failures last, they are logged at Debug as UnroutableReturnStillFailing, and here again once a minute.")]
+    public static partial void UnroutableReturnFailed(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2046, EventName = "UnroutableReturnStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not enqueue again the Unroutable jobs this node has a handler for (failed passes in a row: {FailedPasses}); it tries again in {Interval}.")]
+    public static partial void UnroutableReturnStillFailing(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2047, EventName = "UnroutableReturnRecovered", Level = LogLevel.Information,
+        Message = "Bellhop enqueues again the Unroutable jobs this node has a handler for, after {FailedPasses} failed passes in a row.")]
+    public static partial void UnroutableReturnRecovered(ILogger logger, int failedPasses);
 }
