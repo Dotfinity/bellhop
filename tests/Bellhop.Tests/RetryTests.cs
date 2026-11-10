@@ -188,6 +188,35 @@ public sealed class RetryTests
     }
 
     [Fact]
+    [Trait("Req", "REQ-129")]
+    [Trait("Req", "TECH-26")]
+    public async Task RetryPolicyThatTakesLongerThanTheLease_DecidesWhileTheLeaseIsStillRenewed()
+    {
+        using var release = new ManualResetEventSlim();
+        var policy = new ScriptedRetryPolicy(_ => release.Wait(TimeSpan.FromSeconds(30)));
+        var (store, storeClock) = RetryTesting.FollowingStore();
+        await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(new RetryLog()).Services.AddSingleton<IRetryPolicy>(policy));
+        try
+        {
+            var id = await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct);
+            await node.RunUntilAsync(() => !policy.Asked.IsEmpty, "the policy was asked", TimeSpan.FromMilliseconds(50));
+
+            var renewed = store.RenewCalls;
+            await node.RunUntilAsync(
+                () => store.RenewCalls >= renewed + 3, "the lease was renewed while the policy decided", node.LeaseDuration / 6);
+            store.Inner.Job(id).LeaseExpiresAt.Should().BeAfter(storeClock.GetUtcNow(), "the lease never ran out");
+
+            release.Set();
+            await node.RunUntilAsync(() => store.Inner.Job(id).State == JobState.Failed, "the failure was written", TimeSpan.FromMilliseconds(50));
+            node.Logged("JobCompletionRefused").Should().BeEmpty();
+        }
+        finally
+        {
+            release.Set();
+        }
+    }
+
+    [Fact]
     [Trait("Req", "REQ-131")]
     [Trait("Req", "REQ-169")]
     [Trait("Req", "TECH-26")]

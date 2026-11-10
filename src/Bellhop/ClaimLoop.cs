@@ -203,6 +203,7 @@ internal sealed class ClaimLoop(
             BellhopLog.JobClaimed(logger, job.Id, job.Name, job.Attempt, job.LeaseExpiresAt);
 
             ExecutionOutcome outcome;
+            (Exception Exception, RetryVerdict Verdict)? failed = null;
             using (var heartbeatStop = new CancellationTokenSource())
             {
                 var heartbeat = HeartbeatAsync(store, claimed, lease, heartbeatStop.Token);
@@ -213,6 +214,13 @@ internal sealed class ClaimLoop(
 
                     // No token is cancelled for the handler yet: stopping a node lets its handlers finish.
                     outcome = await executor.ExecuteAsync(job, CancellationToken.None).ConfigureAwait(false);
+                    if (outcome.Failure is { } thrown)
+                    {
+                        BellhopLog.JobExecutionFailed(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, thrown);
+
+                        // Still under the heartbeat, so a slow retry policy cannot let the lease run out.
+                        failed = (thrown, await retries.DecideAsync(job, thrown).ConfigureAwait(false));
+                    }
                 }
                 finally
                 {
@@ -221,13 +229,13 @@ internal sealed class ClaimLoop(
                 }
             }
 
-            if (outcome.Failure is not { } failure)
+            if (failed is { } attempt)
             {
-                await SucceedAsync(store, claimed, outcome.Parameters, lease, stopping).ConfigureAwait(false);
+                await FailAsync(store, claimed, attempt.Exception, attempt.Verdict, outcome.Parameters, lease, stopping).ConfigureAwait(false);
             }
             else
             {
-                await FailAsync(store, claimed, failure, outcome.Parameters, lease, stopping).ConfigureAwait(false);
+                await SucceedAsync(store, claimed, outcome.Parameters, lease, stopping).ConfigureAwait(false);
             }
         }
         catch (Exception exception)
@@ -323,21 +331,19 @@ internal sealed class ClaimLoop(
     }
 
     /// <summary>
-    /// Marks the job failed, to be retried after its backoff, or dead-lettered, with the exception and the parameters the
-    /// run set, and then raises OnFailed or OnDeadLettered.
+    /// Marks the job failed, to be retried after its backoff, or dead-lettered, as <paramref name="verdict"/> says, with the
+    /// exception and the parameters the run set, and then raises OnFailed or OnDeadLettered.
     /// </summary>
     private async Task FailAsync(
         IJobStore store,
         ClaimedJob claimed,
         Exception exception,
+        RetryVerdict verdict,
         IReadOnlyDictionary<string, string>? parameters,
         LeaseReckoning lease,
         CancellationToken stopping)
     {
         var job = claimed.Job;
-        BellhopLog.JobExecutionFailed(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, exception);
-
-        var verdict = await retries.DecideAsync(job, exception).ConfigureAwait(false);
         var failure = JobFailure.From(exception);
         var recorded = await RecordAsync(
             store,
