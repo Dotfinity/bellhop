@@ -195,24 +195,31 @@ internal sealed class Cluster : IAsyncDisposable
         });
 
     /// <summary>
-    /// Moves every worker node's clock on by its PollInterval <paramref name="polls"/> times, each time giving the nodes
-    /// a moment to claim. A node whose slots are all taken does not poll, so this does not wait for its calls.
+    /// Runs <paramref name="polls"/> poll rounds. In each, every worker node with a free slot has its clock moved on by
+    /// its PollInterval until two more of its claim calls have answered, so at least one whole claim began after the
+    /// round did and saw the store as it then stood. A node whose slots are all taken does not poll and is not waited for.
     /// </summary>
-    public async Task PollAsync(int polls = 3)
+    /// <exception cref="TimeoutException">A node with a free slot made no such claim within <paramref name="timeout"/>.</exception>
+    public async Task PollAsync(int polls = 3, TimeSpan? timeout = null)
     {
         for (var i = 0; i < polls; i++)
         {
-            var target = Store.ClaimCalls + Workers.Count;
-            foreach (var (node, _) in Workers)
-            {
-                node.Clock.Advance(node.PollInterval);
-            }
-
-            var deadline = DateTime.UtcNow.AddMilliseconds(200);
-            while (Store.ClaimCalls < target && DateTime.UtcNow < deadline)
-            {
-                await Task.Delay(2, TestContext.Current.CancellationToken);
-            }
+            var before = Workers.Select(w => Store.ClaimsAnsweredBy(w.Node.Id)).ToList();
+            bool Done(int w) => Store.ClaimsAnsweredBy(Workers[w].Node.Id) >= before[w] + 2 || IsFull(Workers[w].Node.Id);
+            await Eventually.Async(
+                () => Enumerable.Range(0, Workers.Count).All(Done),
+                "every worker node with a free slot made a whole claim after the poll began",
+                () =>
+                {
+                    for (var w = 0; w < Workers.Count; w++)
+                    {
+                        if (!Done(w))
+                        {
+                            Workers[w].Node.Clock.Advance(Workers[w].Node.PollInterval);
+                        }
+                    }
+                },
+                timeout);
         }
     }
 
@@ -227,6 +234,15 @@ internal sealed class Cluster : IAsyncDisposable
         if (Operator is not null)
         {
             await Operator.DisposeAsync();
+        }
+    }
+
+    // By the claims and completions seen so far; a slot whose job just completed comes back and claims on its own.
+    private bool IsFull(string node)
+    {
+        lock (_linearize)
+        {
+            return _processing.Values.Count(p => p.Owner == node) >= _nodeLimits[node];
         }
     }
 

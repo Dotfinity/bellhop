@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
@@ -173,9 +174,9 @@ internal sealed class JobNode : IAsyncDisposable
 /// <summary>Waits, in real time, for something the node does in the background.</summary>
 internal static class Eventually
 {
-    public static async Task Async(Func<bool> condition, string what, Action? meanwhile = null)
+    public static async Task Async(Func<bool> condition, string what, Action? meanwhile = null, TimeSpan? timeout = null)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(30);
+        var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(30));
         while (!condition())
         {
             if (DateTime.UtcNow > deadline)
@@ -210,6 +211,7 @@ internal sealed class ManualClock(DateTimeOffset now) : TimeProvider
 [SuppressMessage("Design", "CA1001", Justification = "The store it wraps is owned by the test.")]
 internal sealed class ObservedStore(IJobStore inner) : IJobStore
 {
+    private readonly ConcurrentDictionary<string, int> _claimsAnswered = new(StringComparer.Ordinal);
     private int _promoteCalls;
     private int _capabilityReads;
     private int _claimCalls;
@@ -227,6 +229,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public int CapabilityReads => Volatile.Read(ref _capabilityReads);
 
     public int ClaimCalls => Volatile.Read(ref _claimCalls);
+
+    /// <summary>The claim calls of <paramref name="node"/> that have answered or thrown.</summary>
+    public int ClaimsAnsweredBy(string node) => _claimsAnswered.GetValueOrDefault(node);
 
     public int RenewCalls => Volatile.Read(ref _renewCalls);
 
@@ -379,12 +384,22 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public async Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct)
     {
         Interlocked.Increment(ref _claimCalls);
-        if (ClaimFailure is { } failure)
+        try
         {
-            throw failure;
-        }
+            if (ClaimFailure is { } failure)
+            {
+                throw failure;
+            }
 
-        return await CallAsync(async () => Corrupt(await inner.ClaimJobAsync(claim, ct)), OnClaim);
+            return await CallAsync(async () => Corrupt(await inner.ClaimJobAsync(claim, ct)), OnClaim);
+        }
+        finally
+        {
+            if (claim is not null)
+            {
+                _claimsAnswered.AddOrUpdate(claim.Node, 1, (_, n) => n + 1);
+            }
+        }
     }
 
     public async Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
