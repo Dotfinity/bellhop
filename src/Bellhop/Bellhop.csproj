@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>Bellhop</PackageId>
+    <RootNamespace>Bellhop</RootNamespace>
+    <Description>Background jobs and scheduling for .NET: fire-and-forget, delayed and recurring jobs with retries, leases and crash recovery.</Description>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+
+</Project>

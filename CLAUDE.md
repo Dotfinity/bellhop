@@ -109,9 +109,11 @@ because everything downstream inherits it.
 # Mechanics
 
 ## Project
-- Stack: 
-- Build: 
-- Test: 
+- Stack: C# on .NET 8 and .NET 10 (both targeted), xUnit v3 on Microsoft.Testing.Platform, AwesomeAssertions.
+- Build: `dotnet build Bellhop.slnx` (warnings are errors; the core has trim analysis on).
+- Test: `dotnet test --solution Bellhop.slnx`; filter with `-- --filter-trait "Req=TECH-1"`.
+- Gate: `bash eng/gate.sh` runs exactly what CI runs (audit, build, pack, every test with the package checks). Run it before every commit.
+- Packages: every project under `src/` is a first-party package and must pass the package checks in `tests/Bellhop.Packaging.Tests`. Package versions live in `Directory.Packages.props`.
 
 ## Stories
 - `stories/` holds stories and bugs; epics get a named sub folder.

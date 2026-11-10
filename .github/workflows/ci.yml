@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+  # Weekly, so a new advisory against unchanged dependencies still fails a build.
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  CONFIGURATION: Release
+
+# Keep these steps in step with eng/gate.sh.
+jobs:
+  build:
+    name: Build, test and package checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 8 and the SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 8.0.x
+
+      - name: NFR-44 vulnerability scan (restore with NuGet audit)
+        run: dotnet restore Bellhop.slnx
+
+      - name: TECH-1 TECH-3 build for net8.0 and net10.0 with trim analysis
+        run: dotnet build Bellhop.slnx --no-restore -c "$CONFIGURATION"
+
+      - name: TECH-1 pack every first-party package
+        run: dotnet pack Bellhop.slnx --no-build -c "$CONFIGURATION" -o artifacts/ci-packages
+
+      - name: TECH-1 tests on every target framework, package checks (TECH-1 TECH-2 TECH-50 TECH-124 NFR-37) and dependency audit (TECH-8 TECH-9 TECH-51)
+        env:
+          BELLHOP_PACKAGES_DIR: ${{ github.workspace }}/artifacts/ci-packages
+        run: dotnet test --solution Bellhop.slnx --no-build -c "$CONFIGURATION"
+
+      - name: Upload packages
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: artifacts/ci-packages
+          if-no-files-found: ignore
