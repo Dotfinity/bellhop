@@ -31,7 +31,9 @@ public sealed class BellhopOptions
     /// by default, at least 1 second and at most 1 day. A lost node's handlers no longer keep jobs from being marked
     /// Unroutable. A worker node sends a heartbeat every LeaseDuration / 3, or every NodeLostAfter / 3 when that is
     /// shorter. A node that stops counts until this has passed since its last heartbeat, so a rolling deploy does not
-    /// look like a cluster without the node's handlers.
+    /// look like a cluster without the node's handlers. Set the same value on every node: each node judges the others
+    /// by its own value, so a node with a value shorter than another's heartbeat interval sees that node as lost
+    /// between its heartbeats, and parks jobs only that node can run until its next heartbeat returns them.
     /// </summary>
     public TimeSpan NodeLostAfter { get; set; } = TimeSpan.FromMinutes(5);
 
