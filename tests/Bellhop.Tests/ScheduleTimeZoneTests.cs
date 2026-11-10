@@ -1,14 +1,10 @@
-using Microsoft.Extensions.Time.Testing;
+using System.Reflection;
 using static Bellhop.Tests.ScheduleTesting;
 
 namespace Bellhop.Tests;
 
 public sealed class ScheduleTimeZoneTests
 {
-    // Local zones the nodes' TimeProviders report; none of them may change an instant.
-    private static readonly string[] NodeZones =
-        ["Etc/UTC", "Asia/Tokyo", "America/New_York", "Europe/Berlin", "Asia/Kolkata", "Australia/Lord_Howe"];
-
     [Theory]
     [Trait("Req", "TECH-24")]
     [InlineData("Europe/Berlin", 1, 2)]
@@ -129,37 +125,40 @@ public sealed class ScheduleTimeZoneTests
 
     [Fact]
     [Trait("Req", "REQ-200")]
-    public void NoTimeMode_DailyAtThree_IsThreeUtcEveryDay_WhateverLocalZoneTheNodeReports()
+    public void NoTimeMode_DailyAtThree_IsThreeUtcEveryDay()
     {
-        var results = NodeZones.Select(nodeZone =>
-        {
-            var clock = new FakeTimeProvider(At(2026, 3, 1, 12));
-            clock.SetLocalTimeZone(ScheduleTimeZone.FindIanaZone(nodeZone));
-            return Occurrences(Cron.Daily(hour: 3), clock.GetUtcNow(), 400, ScheduleTimeZone.Resolve(default, null));
-        }).ToList();
+        var occurrences = Occurrences(Cron.Daily(hour: 3), At(2026, 3, 1, 12), 400, ScheduleTimeZone.Resolve(default, null));
 
-        results[0].Should().OnlyContain(o => o.TimeOfDay == TimeSpan.FromHours(3));
-        results[0].Should().HaveCount(400);
-        results.Should().AllSatisfy(r => r.Should().Equal(results[0]));
+        occurrences.Should().HaveCount(400).And.OnlyContain(o => o.TimeOfDay == TimeSpan.FromHours(3));
     }
 
     [Fact]
     [Trait("Req", "REQ-200")]
-    public void LocalBerlin_DailyAtThree_IsTwoUtcInWinterAndOneUtcInSummer_WhateverLocalZoneTheNodeReports()
+    public void LocalBerlin_DailyAtThree_IsTwoUtcInWinterAndOneUtcInSummer()
     {
         var berlin = ScheduleTimeZone.Resolve(TimeMode.Local, "Europe/Berlin");
 
-        var results = NodeZones.Select(nodeZone =>
-        {
-            var clock = new FakeTimeProvider(At(2026, 1, 10));
-            clock.SetLocalTimeZone(ScheduleTimeZone.FindIanaZone(nodeZone));
-            return Occurrences(Cron.Daily(hour: 3), clock.GetUtcNow(), 365, berlin);
-        }).ToList();
+        var occurrences = Occurrences(Cron.Daily(hour: 3), At(2026, 1, 10), 365, berlin);
 
-        var occurrences = results[0];
         occurrences.Should().Contain(At(2026, 1, 15, 2)).And.Contain(At(2026, 7, 15, 1)).And.Contain(At(2026, 12, 15, 2));
         occurrences.Should().OnlyContain(o => LocalTime(o, berlin).TimeOfDay == TimeSpan.FromHours(3));
-        results.Should().AllSatisfy(r => r.Should().Equal(occurrences));
+    }
+
+    // With no TimeProvider to read, the zone a node's TimeProvider reports cannot change an instant; the machine's
+    // own zone could only get in through the APIs the next test bans.
+    [Fact]
+    [Trait("Req", "REQ-200")]
+    public void ScheduleEvaluation_IsGivenNoTimeProvider()
+    {
+        MethodInfo[] evaluation =
+        [
+            typeof(ISchedule).GetMethod(nameof(ISchedule.GetNextOccurrence))!,
+            typeof(Schedule).GetMethod(nameof(Schedule.NextOccurrence), BindingFlags.NonPublic | BindingFlags.Static)!,
+            typeof(ScheduleTimeZone).GetMethod(nameof(ScheduleTimeZone.Resolve))!,
+        ];
+
+        evaluation.SelectMany(method => method.GetParameters()).Should()
+            .NotContain(parameter => typeof(TimeProvider).IsAssignableFrom(parameter.ParameterType));
     }
 
     [Fact]
@@ -177,14 +176,28 @@ public sealed class ScheduleTimeZoneTests
             "System.DateTime.ToUniversalTime",
             "System.DateTimeOffset.get_Now",
             "System.DateTimeOffset.get_UtcNow",
+            "System.DateTimeOffset.get_LocalDateTime",
             "System.DateTimeOffset.ToLocalTime",
+            "System.DateTimeOffset.op_Implicit",
             "System.TimeProvider.get_LocalTimeZone",
             "System.TimeProvider.GetLocalNow",
         ];
 
+        // Each of these reads a DateTime of unspecified or local kind in the machine's own zone.
+        string[] bannedOverloads =
+        [
+            "System.DateTimeOffset..ctor(System.DateTime)",
+            "System.DateTimeOffset..ctor(System.DateTime, System.TimeSpan)",
+            "System.TimeZoneInfo.ConvertTime(System.DateTime, System.TimeZoneInfo)",
+            "System.TimeZoneInfo.ConvertTimeBySystemTimeZoneId(System.DateTime, System.String)",
+        ];
+
         var referenced = CoreAssembly.ReferencedMembers();
+        var overloads = CoreAssembly.ReferencedMethodSignatures();
 
         referenced.Should().Contain("System.TimeZoneInfo.GetUtcOffset", "the scan sees the zone calls schedules make");
+        overloads.Should().Contain("System.DateTimeOffset..ctor(System.Int64, System.TimeSpan)", "the scan sees the constructors schedules call");
         referenced.Should().NotIntersectWith(banned);
+        overloads.Should().NotIntersectWith(bannedOverloads);
     }
 }
