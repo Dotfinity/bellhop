@@ -61,7 +61,7 @@ Issues are triaged on a best-effort basis; there is no guaranteed response time.
 
 ## Contributing
 
-Contributions are welcome under the Developer Certificate of Origin; there is no CLA. See [CONTRIBUTING.md](CONTRIBUTING.md) and [GOVERNANCE.md](GOVERNANCE.md).
+Contributions are welcome under MIT; there is no CLA. See [CONTRIBUTING.md](CONTRIBUTING.md) and [GOVERNANCE.md](GOVERNANCE.md).
 
 ## License
 

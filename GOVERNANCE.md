@@ -8,7 +8,7 @@ This is a permanent commitment. Every future version of every Bellhop package wi
 
 ## Contributions
 
-Contributions are accepted under the [Developer Certificate of Origin](https://developercertificate.org) (DCO). Each contributor keeps the copyright to their work and licenses it under MIT.
+Each contributor keeps the copyright to their work and licenses it under MIT.
 
 The project does not use a Contributor Licence Agreement. A CLA can let a project relicense contributions, and the project has committed not to relicense, so it doesn't need one. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
