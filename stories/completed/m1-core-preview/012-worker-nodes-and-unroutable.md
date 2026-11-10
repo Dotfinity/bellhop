@@ -184,7 +184,7 @@ Status: done (2026-11-10).
   - It runs only after the node's own heartbeat in that pass got through. Otherwise a node starting with a handler could park its own jobs before its record existed, or a cut-off node could judge a cluster it cannot see. A node whose heartbeat fails marks nothing.
   - Heartbeat, return and sweep share one loop for that ordering. The trade-off is that a return or sweep that hangs also delays the next heartbeat; the store's own timeout bounds that, and each call is bounded by its batch.
 - **"Lists a handler" means the name or an alias, whatever queues the node drains**, as REQ-124 says. A node that has the handler but does not drain the job's queue keeps the job routable, so it waits Enqueued. The tests use exactly that to model a backlog.
-- **Store contract: 15 → 19 members** (TECH-31's target is under 25).
+- **Store contract: 15 → 19 members** (TECH-31's target is under 25); 23 on top of ST-009's four queue and maintenance members.
   - `RecordHeartbeatAsync(NodeHeartbeat, ct)` only writes the node record and returns nothing.
   - `ReturnUnroutableJobsAsync(NodeHeartbeat, maxCount, ct)` enqueues again up to maxCount Unroutable jobs the heartbeat lists and returns their ids. The in-memory store returns the oldest first; the contract promises no order.
   - `MarkUnroutableJobsAsync(unroutableAfter, nodeLostAfter, maxCount, node, ct)` returns the jobs it marked, as JobInfo, so the warnings can name each job's name, queue and id.
@@ -194,10 +194,11 @@ Status: done (2026-11-10).
   - A store written against ST-008's contract no longer compiles. M1 is a preview (hosting REQ-36).
 - **Event ids:**
   - 1012 NodeHeartbeatFailed (Warning, through FailureStreak: the first failure, then once a minute), 1013 NodeHeartbeatStillFailing (Debug) and 1014 NodeHeartbeatRecovered (Information).
-  - 2040 JobsUnroutable (Warning, one per name and queue for each sweep call, with the count, the first five job ids, UnroutableAfter and a hint to check the name for a typo) and 2048 JobUnroutable (Debug, one per job, with its id).
-  - 2041 UnroutableJobsReturned (Information, with the count of each batch).
-  - 2042 UnroutableSweepFailed (Warning; it says a pass whose answer was lost may have marked jobs it does not report), 2043 UnroutableSweepStillFailing (Debug) and 2044 UnroutableSweepRecovered (Information).
-  - 2045 UnroutableReturnFailed (Warning, through FailureStreak), 2046 UnroutableReturnStillFailing (Debug) and 2047 UnroutableReturnRecovered (Information).
+  - 2060 JobsUnroutable (Warning, one per name and queue for each sweep call, with the count, the first five job ids, UnroutableAfter and a hint to check the name for a typo) and 2068 JobUnroutable (Debug, one per job, with its id).
+  - 2061 UnroutableJobsReturned (Information, with the count of each batch).
+  - 2062 UnroutableSweepFailed (Warning; it says a pass whose answer was lost may have marked jobs it does not report), 2063 UnroutableSweepStillFailing (Debug) and 2064 UnroutableSweepRecovered (Information).
+  - 2065 UnroutableReturnFailed (Warning, through FailureStreak), 2066 UnroutableReturnStillFailing (Debug) and 2067 UnroutableReturnRecovered (Information).
+  - Built as 2040–2048; renumbered to 2060–2068 when rebased onto ST-009, which had taken 2040–2047 for its queue controls.
 - **Stopping:** the worker stops promotion, then the heartbeat duty, then the claim loop, so the duties stop before the wait for long jobs.
 - **Files of other stories:**
   - `JobRegistry.HandledNames` replaces ST-008's inline list in ClaimLoop (refactor commit). The claim and the heartbeat must never disagree about what a node can run.
@@ -223,7 +224,7 @@ Status: done (2026-11-10).
   - A misspelt name (`sned-welcome-email`) is marked by the worker once UnroutableAfter has passed.
   - `IJobClient.GetAsync` reads it as Unroutable with everything else unchanged.
   - Its history is Created then Unroutable, with the store's time, the worker's id and the reason.
-  - It has no retryAt and no attempt, a job inserted at attempt 2 keeps attempt 2, and a 2040 warning names it.
+  - It has no retryAt and no attempt, a job inserted at attempt 2 keeps attempt 2, and a 2060 warning names it.
   - A job listed under its name or an alias by a live node is never marked over 48 hours.
   - Jobs two hours behind a backlog on a concurrency-1 worker are never marked, and then run.
   - A rolling deploy that replaces the node with the handler, with a 4-minute gap, never parks the job.
@@ -257,19 +258,19 @@ Two independent reviewers reported five findings. Each was checked against the c
   - Fix: both helpers move on only the clocks of the nodes still short of their passes. A gap remains between reading a node's count and moving its clock, but it is a few instructions wide and no longer a whole 2 ms poll.
   - Regression test: `RunningSeveralNodesPasses_LeavesANodeThatHasRunItsPassesIdle_WhileASlowerNodeCatchesUp` holds one node's sweep (new `ObservedStore.HoldSweep`) while the other runs its passes. Before the fix the fast node made 11 passes instead of 2.
 - **The heartbeat returned every matching Unroutable job in one unbounded atomic step (medium).** Real, and the contract was about to be frozen that way. On a SQL store, a node starting with the handler for a very large parked set would time out its first heartbeat, roll back, never get a record, never sweep, and repeat the same heavy step every pass.
-  - Fix: `RecordHeartbeatAsync` only writes the node record. A new member, `ReturnUnroutableJobsAsync(heartbeat, maxCount, ct)`, returns up to a batch of 1,000. The duty calls it after a heartbeat that got through and runs again at once on a full batch. A failing return is logged as 2045–2047 and costs neither the heartbeat nor the sweep. The in-memory store keeps its Unroutable jobs by name, so a return reads only the node's names under the lock. The contract has 19 members.
+  - Fix: `RecordHeartbeatAsync` only writes the node record. A new member, `ReturnUnroutableJobsAsync(heartbeat, maxCount, ct)`, returns up to a batch of 1,000. The duty calls it after a heartbeat that got through and runs again at once on a full batch. A failing return is logged as 2065–2067 and costs neither the heartbeat nor the sweep. The in-memory store keeps its Unroutable jobs by name, so a return reads only the node's names under the lock. The contract has 19 members.
   - This is safe because once the record is written the sweep cannot park a job the node lists. A job left for the next batch only waits a pass longer.
   - Regression tests: `Heartbeat_ChangesOnlyTheNodesRecord_HoweverManyOfItsJobsAreParked`, `NodeThatStartsWithTheHandlerForMoreThanABatchOfParkedJobs_ReturnsThemAll_ABatchAtATime` (2,500 jobs, logged as 1000, 1000, 500) and `FailingReturn_LeavesTheNodeAlive_IsWarnedAbout_AndTheJobComesBackOnceItRecovers`. With the in-memory heartbeat made to return everything again, these three fail, and so do the store model, `Return_EnqueuesTheUnroutableJobsTheNodeHasAHandlerFor_RecordsIt_AndTheJobWaitsAfreshFromThen` and `UnroutableJob_ReturnsOnlyWhenARunningWorkerNodeWithItsHandlerStarts` (6 tests). `Return_EnqueuesAtMostItsCount_OldestFirst_UnderAnyOfTheNodesNames_AndEachJobOnce` pins the bound and the order.
-- **2040 was one Warning per job (low).** Real. A rename without an alias, with producers still enqueuing under the old name, logged up to 1,000 warnings per sweep batch, and the full batch runs again at once.
-  - Fix: 2040 is now JobsUnroutable, one Warning per name and queue for each sweep call, with the count and the first five job ids. Each job is logged with its id at Debug as 2048 JobUnroutable.
+- **2060 was one Warning per job (low).** Real. A rename without an alias, with producers still enqueuing under the old name, logged up to 1,000 warnings per sweep batch, and the full batch runs again at once.
+  - Fix: 2060 is now JobsUnroutable, one Warning per name and queue for each sweep call, with the count and the first five job ids. Each job is logged with its id at Debug as 2068 JobUnroutable.
   - Throttling per name over time, with FailureStreak, was not chosen. It needs per-name state that grows with every misspelt name, and a warning per pass about a live problem is what the story wants ("surfaces in minutes").
   - Regression test: `ABurstOfJobsUnderAMisspeltName_IsWarnedAboutOncePerNameAndQueue_AndEachJobIsLoggedAtDebug` (30 jobs under one name, 1 under another). It logged 31 warnings with the old per-job grouping.
-- **A sweep whose answer was lost marked jobs that were never reported (low).** Real. The contract allows it, the node logged only 2042, which said such jobs "stay Enqueued", and later sweeps look only at Enqueued jobs.
-  - Fix: option (a). 2042 now says a pass whose answer was lost may have marked jobs Unroutable that are not reported as JobsUnroutable, and points to the store's Unroutable jobs and their histories. No store change; the history records each transition either way. This stays an accepted gap until the dashboard (ST-032, ST-033) shows Unroutable jobs.
+- **A sweep whose answer was lost marked jobs that were never reported (low).** Real. The contract allows it, the node logged only 2062, which said such jobs "stay Enqueued", and later sweeps look only at Enqueued jobs.
+  - Fix: option (a). 2062 now says a pass whose answer was lost may have marked jobs Unroutable that are not reported as JobsUnroutable, and points to the store's Unroutable jobs and their histories. No store change; the history records each transition either way. This stays an accepted gap until the dashboard (ST-032, ST-033) shows Unroutable jobs.
   - Regression test: `SweepWhoseAnswerIsLost_AfterItMarkedTheJob_IsWarnedAbout_AndTheWarningSaysJobsMayHaveBeenMarked`, with a store that marks and then throws (new `ObservedStore.SweepAnswerLost`). It failed on the old message.
 - **Nodes that disagree on NodeLostAfter can see each other as lost between heartbeats (low).** Real as a description, not changed in code. REQ-60 defines a lost node by NodeLostAfter alone, and NodeLostAfter was decided as one cluster-wide rule (open question 1).
   - Judging each record by its own promised interval would change that definition and add a field to the frozen record. A warning would need the same field.
-  - The harm is bounded: jobs only one such node can run flip Unroutable and back, nothing is failed, and each flip is in the history and 2040.
+  - The harm is bounded: jobs only one such node can run flip Unroutable and back, nothing is failed, and each flip is in the history and 2060.
   - `BellhopOptions.NodeLostAfter`'s documentation now says to set the same value on every node and what happens otherwise. If operators need to change it during a rolling deploy, the record can gain the interval later, additively.
 - The gate passes with 894 tests.
 
@@ -296,11 +297,11 @@ Two independent reviewers reported five findings. Each was checked against the c
 
 - **`HeartbeatDuty`'s ordering.** The sweep runs only after this pass's heartbeat got through, so a node never parks a job it lists itself.
   - A clock jump larger than NodeLostAfter between heartbeats (for example after a long process pause) can still park a job briefly before the next heartbeat returns it. The tests had to move the store's clock a minute at a time for that reason.
-  - That flip is recorded in the history and a 2040 warning. It is correct by the sentence, but it is noise.
+  - That flip is recorded in the history and a 2060 warning. It is correct by the sentence, but it is noise.
   - The same flip happens every pass if nodes disagree on NodeLostAfter and one node's value is shorter than another's heartbeat interval. The option's documentation says to set the same value everywhere.
 - **`MarkUnroutableJobsAsync`'s atomicity.** The live-record read and the job writes must be one step in every store, or a heartbeat landing in between would park a job a live node can run.
 - **The return is a separate, batched call.** Once the heartbeat is written, the sweep cannot park a job the node lists, so returning a large parked set over several calls only delays some jobs by a pass; a failing return leaves the node alive and sweeping.
 - **Queues are ignored when deciding "routable".** A job in a queue no worker drains, but whose name a worker handles, stays Enqueued for ever and nothing surfaces it. That is the spec as written; the dashboard (ST-032, ST-033) is where it would show.
 - **Stopped nodes count for NodeLostAfter.** For 5 minutes after the last node with a handler stops, nothing is parked. That is intended, and it is the same window the banner uses.
-- **2040 is one Warning per name and queue per sweep call.** A steady stream under a misspelt name still gives a warning per pass (every 20 s by default) while jobs keep qualifying; each job is at Debug.
+- **2060 is one Warning per name and queue per sweep call.** A steady stream under a misspelt name still gives a warning per pass (every 20 s by default) while jobs keep qualifying; each job is at Debug.
 - **Public names that NFR-20 will freeze:** `NodeHeartbeat`, `NodeRecord.IsAliveAt`, `JobTransitionReason.Unroutable` and `HandlerRegistered`, `BellhopOptions.NodeLostAfter` and `UnroutableAfter`, and the four store members.

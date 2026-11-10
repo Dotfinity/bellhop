@@ -108,10 +108,10 @@ public sealed class UnroutableTests
             (null, JobState.Enqueued, JobTransitionReason.Created, web.Id, JobNode.Start),
             (JobState.Enqueued, JobState.Unroutable, JobTransitionReason.Unroutable, a.Id, storeClock.Now));
         var warning = a.Logged("JobsUnroutable").Should().ContainSingle().Subject;
-        (warning.Level, warning.EventId.Id).Should().Be((LogLevel.Warning, 2040));
+        (warning.Level, warning.EventId.Id).Should().Be((LogLevel.Warning, 2060));
         warning.Message.Should().Contain(j.Value).And.Contain("sned-welcome-email").And.Contain("00:05:00");
         var entry = a.Logged("JobUnroutable").Should().ContainSingle().Subject;
-        (entry.Level, entry.EventId.Id).Should().Be((LogLevel.Debug, 2048));
+        (entry.Level, entry.EventId.Id).Should().Be((LogLevel.Debug, 2068));
         entry.Message.Should().Contain(j.Value).And.Contain("sned-welcome-email");
         a.Store.ClaimCalls.Should().BeGreaterThan(0, "the worker kept polling, and never claimed it");
     }
@@ -341,7 +341,7 @@ public sealed class UnroutableTests
             .Should().Be(storeClock.Now, "the heartbeat does not wait on the return, so c still counts as alive");
         c.Store.SweepCalls.Should().BeGreaterThan(sweeps, "the sweep runs after a heartbeat that got through");
         var warning = c.Logged("UnroutableReturnFailed").Should().ContainSingle().Subject;
-        (warning.Level, warning.EventId.Id).Should().Be((LogLevel.Warning, 2045));
+        (warning.Level, warning.EventId.Id).Should().Be((LogLevel.Warning, 2065));
         warning.Exception.Should().BeOfType<TimeoutException>();
         c.Logged("UnroutableReturnStillFailing").Should().NotBeEmpty().And.AllSatisfy(e => e.Level.Should().Be(LogLevel.Debug));
 

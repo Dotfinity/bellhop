@@ -353,6 +353,7 @@ public sealed class UnroutableStoreTests
             IJobStore store = new InMemoryJobStore(clock);
             var jobs = new List<ModelJob>();
             var records = new Dictionary<string, (HashSet<string> Names, DateTimeOffset At)>();
+            var lastEnqueueOrder = 0L;
 
             for (var step = 0; step < 150; step++)
             {
@@ -363,7 +364,7 @@ public sealed class UnroutableStoreTests
                     {
                         var name = random.Pick(names);
                         var id = await store.CreateJobAsync(new NewJob(name, "{}", "default"), "client", Ct);
-                        jobs.Add(new ModelJob(id, name) { EnqueuedAt = now, History = { (null, JobState.Enqueued, JobTransitionReason.Created, "client", now) } });
+                        jobs.Add(new ModelJob(id, name) { EnqueuedAt = now, EnqueueOrder = ++lastEnqueueOrder, History = { (null, JobState.Enqueued, JobTransitionReason.Created, "client", now) } });
                         break;
                     }
 
@@ -391,6 +392,7 @@ public sealed class UnroutableStoreTests
                         {
                             job.Move(JobState.Enqueued, JobTransitionReason.HandlerRegistered, node, now);
                             job.EnqueuedAt = now;
+                            job.EnqueueOrder = ++lastEnqueueOrder;
                         }
 
                         break;
@@ -427,7 +429,7 @@ public sealed class UnroutableStoreTests
 
                         var claimed = await store.ClaimJobAsync(new JobClaim(node, ["default"], handled, Lease), Ct);
                         var expected = jobs.Where(j => j.State == JobState.Enqueued && handled.Contains(j.Name))
-                            .OrderBy(j => j.Id.Value, StringComparer.Ordinal).FirstOrDefault();
+                            .OrderBy(j => j.EnqueueOrder).FirstOrDefault();
                         claimed?.Job.Id.Should().Be(expected?.Id, "only a node with a handler for the job's name claims it");
                         (claimed is null).Should().Be(expected is null);
                         expected?.Move(JobState.Processing, JobTransitionReason.Claimed, node, now);
@@ -465,6 +467,9 @@ public sealed class UnroutableStoreTests
         public JobState State => History[^1].To;
 
         public DateTimeOffset EnqueuedAt { get; set; }
+
+        /// <summary>A claim takes jobs of one priority in the order they last entered Enqueued.</summary>
+        public long EnqueueOrder { get; set; }
 
         public List<(JobState? From, JobState To, JobTransitionReason Reason, string Node, DateTimeOffset At)> History { get; } = [];
 
