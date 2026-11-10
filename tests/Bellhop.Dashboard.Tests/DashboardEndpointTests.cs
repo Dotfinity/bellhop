@@ -1,0 +1,215 @@
+using System.Net;
+using System.Reflection;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Mvc.ApiExplorer;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Bellhop.Dashboard.Tests;
+
+public sealed class DashboardEndpointTests
+{
+    private static readonly Principal Staff = new("olga", TestAuth.Staff);
+    private static readonly Principal Other = new("vic");
+
+    [Fact]
+    [Trait("Req", "TECH-88")]
+    public void MapBellhopDashboard_ReturnsAConventionBuilder_TheStandardConventionsChainOn()
+    {
+        _ = TestApp.Create("Production", a =>
+        {
+            IEndpointConventionBuilder plain = a.MapBellhopDashboard("/jobs");
+            plain.Should().NotBeNull();
+            return a.MapBellhopDashboard("/other")
+                .RequireAuthorization(TestAuth.StaffPolicy)
+                .AllowAnonymous()
+                .RequireHost("jobs.example")
+                .ReadOnly();
+        });
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-88")]
+    public void TheDashboardIsItsOwnAssembly_AndTheCoreReferencesNoAspNetCore()
+    {
+        typeof(BellhopDashboardConventionBuilder).Assembly.GetName().Name.Should().Be("Bellhop.Dashboard");
+        typeof(BellhopBuilder).Assembly.GetReferencedAssemblies()
+            .Should().NotContain(a => a.Name!.StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-88")]
+    public async Task RequireAuthorization_ProtectsEveryEndpoint_AsOnAControlEndpoint()
+    {
+        await using var app = TestApp.Create("Production", a =>
+        {
+            a.MapGet("/control", () => "ok").RequireAuthorization(TestAuth.StaffPolicy);
+            return a.MapBellhopDashboard(TestApp.Path).RequireAuthorization(TestAuth.StaffPolicy);
+        });
+        await app.StartAsync();
+
+        foreach (var principal in new[] { Principal.Anonymous, Other, Staff })
+        {
+            var control = (await app.GetAsync("/control", principal)).StatusCode;
+            foreach (var endpoint in DashboardAccessTests.Classify(app.DashboardEndpoints()))
+            {
+                (await app.SendAsync(endpoint.Method, endpoint.Path, principal)).StatusCode.Should().Be(control, $"{principal} -> {endpoint.Path}");
+            }
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-88")]
+    public async Task RequireHost_ServesOnlyThatHost_AsOnAControlEndpoint()
+    {
+        await using var app = TestApp.Create("Development", a =>
+        {
+            a.MapGet("/control", () => "ok").RequireHost("jobs.example");
+            return a.MapBellhopDashboard(TestApp.Path).RequireHost("jobs.example");
+        });
+        await app.StartAsync();
+
+        foreach (var host in new[] { "jobs.example", "other.example" })
+        {
+            var control = (await app.SendAsync(HttpMethod.Get, "/control", host: host)).StatusCode;
+            var dashboard = (await app.SendAsync(HttpMethod.Get, "/jobs/api/access", host: host)).StatusCode;
+            dashboard.Should().Be(control, host);
+        }
+
+        (await app.SendAsync(HttpMethod.Get, "/jobs/api/access", host: "other.example")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-90")]
+    public async Task TheHostsApiExplorerAndOpenApiDocument_LeaveOutEveryDashboardEndpoint()
+    {
+        await using var app = TestApp.Create(
+            "Development",
+            a =>
+            {
+                a.MapGet("/orders", () => "orders");
+                a.MapOpenApi();
+
+                // Makes the dashboard's endpoints look like route handlers to the API explorer, so only the exclusion keeps them out.
+                var handler = typeof(DashboardEndpointTests).GetMethod(nameof(Handler), BindingFlags.NonPublic | BindingFlags.Static)!;
+                var dashboard = a.MapBellhopDashboard(TestApp.Path);
+                dashboard.Add(b => b.Metadata.Add(handler));
+                return dashboard;
+            },
+            services: (s, _) =>
+            {
+                s.AddEndpointsApiExplorer();
+                s.AddOpenApi();
+            });
+        await app.StartAsync();
+
+        foreach (var endpoint in app.DashboardEndpoints())
+        {
+            endpoint.Metadata.GetMetadata<IExcludeFromDescriptionMetadata>()!.ExcludeFromDescription.Should().BeTrue(endpoint.DisplayName);
+        }
+
+        var described = app.App.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>().ApiDescriptionGroups.Items
+            .SelectMany(g => g.Items)
+            .Select(d => "/" + d.RelativePath)
+            .ToList();
+        described.Should().Contain("/orders");
+        described.Should().NotContain(p => p.StartsWith("/jobs", StringComparison.OrdinalIgnoreCase));
+
+        using var document = JsonDocument.Parse(await (await app.GetAsync("/openapi/v1.json")).Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        var paths = document.RootElement.GetProperty("paths").EnumerateObject().Select(p => p.Name).ToList();
+        paths.Should().Contain("/orders");
+        paths.Should().NotContain(p => p.StartsWith("/jobs", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-92")]
+    public async Task TheOpenApiDocument_DescribesExactlyTheJsonApiTheDashboardMaps()
+    {
+        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path));
+        await app.StartAsync();
+
+        var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
+
+        var mapped = DashboardAccessTests.Classify(app.DashboardEndpoints())
+            .Where(e => e.Path.StartsWith("/jobs/api/", StringComparison.Ordinal) && e.Path != "/jobs" + DashboardApi.DocumentRoute)
+            .Select(e => $"{e.Method.Method.ToUpperInvariant()} {e.Path["/jobs/api".Length..]}")
+            .ToList();
+        var documented = document.GetProperty("paths").EnumerateObject()
+            .SelectMany(p => p.Value.EnumerateObject().Select(o => $"{o.Name.ToUpperInvariant()} {p.Name}"))
+            .ToList();
+        mapped.Should().NotBeEmpty();
+        documented.Should().BeEquivalentTo(mapped);
+
+        // Every endpoint the dashboard maps is under its path, so the JSON API is too.
+        app.DashboardEndpoints().Should().OnlyContain(e => e.RoutePattern.RawText!.StartsWith("/jobs/", StringComparison.Ordinal));
+        document.GetProperty("servers")[0].GetProperty("url").GetString().Should().Be("/jobs/api");
+        document.GetProperty("openapi").GetString().Should().StartWith("3.");
+        document.GetProperty("info").GetProperty("version").GetString().Should().MatchRegex(@"^\d+\.\d+\.\d+");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-92")]
+    public async Task EveryDocumentedRead_AnswersWithTheDocumentedProperties()
+    {
+        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path));
+        await app.StartAsync();
+        var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
+        var schemas = document.GetProperty("components").GetProperty("schemas");
+
+        foreach (var path in document.GetProperty("paths").EnumerateObject())
+        {
+            var schemaRef = path.Value.GetProperty("get").GetProperty("responses").GetProperty("200")
+                .GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString()!;
+            var schema = schemas.GetProperty(schemaRef.Split('/')[^1]);
+            var documented = schema.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToList();
+
+            var response = await Json.ReadAsync(await app.GetAsync("/jobs/api" + path.Name));
+
+            response.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(documented, path.Name);
+            schema.GetProperty("required").EnumerateArray().Select(r => r.GetString()).Should().BeEquivalentTo(documented, path.Name);
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-92")]
+    public async Task TheDocumentsServer_FollowsThePathBase()
+    {
+        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), pipeline: a => a.UsePathBase("/base"));
+        await app.StartAsync();
+
+        var document = await Json.ReadAsync(await app.GetAsync("/base/jobs/api/openapi.json"));
+
+        document.GetProperty("servers")[0].GetProperty("url").GetString().Should().Be("/base/jobs/api");
+    }
+
+    public static TheoryData<string> Registrations => ["none", "client", "worker"];
+
+    [Theory]
+    [MemberData(nameof(Registrations))]
+    [Trait("Req", "REQ-51")]
+    public async Task TheDashboardIsServed_ExactlyWhenMapped_WhateverIsRegistered(string registration)
+    {
+        Action<BellhopBuilder> register = registration switch
+        {
+            "client" => b => b.AddClient(),
+            "worker" => b => b.AddWorker(),
+            _ => _ => { },
+        };
+        await using var mapped = TestApp.Create("Production", a => a.MapBellhopDashboard(TestApp.Path).RequireAuthorization(TestAuth.StaffPolicy), register);
+        await using var unmapped = TestApp.Create("Production", bellhop: register);
+        await mapped.StartAsync();
+        await unmapped.StartAsync();
+
+        (await mapped.GetAsync("/jobs/api/access", Staff)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await mapped.GetAsync("/jobs/api/openapi.json", Staff)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await mapped.GetAsync("/jobs/api/access", Other)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        var unmappedPath = (await unmapped.GetAsync("/not-mapped", Staff)).StatusCode;
+        (await unmapped.GetAsync("/jobs/api/access", Staff)).StatusCode.Should().Be(unmappedPath);
+        unmapped.DashboardEndpoints().Should().BeEmpty();
+    }
+
+    private static string Handler() => "dashboard";
+}

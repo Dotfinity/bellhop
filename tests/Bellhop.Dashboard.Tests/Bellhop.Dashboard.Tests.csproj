@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Bellhop.Dashboard.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
+  </ItemGroup>
+
+  <!-- The suite-wide secret scan and the recording store, shared with the core's tests. -->
+  <ItemGroup>
+    <Compile Include="..\Bellhop.Tests\SecretScan.cs" Link="Shared\SecretScan.cs" />
+    <Compile Include="..\Bellhop.Tests\HostingTesting.cs" Link="Shared\HostingTesting.cs" />
+  </ItemGroup>
+
+</Project>

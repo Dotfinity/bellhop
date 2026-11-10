@@ -1,0 +1,129 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Bellhop dashboard API",
+    "version": "set when served",
+    "description": "The JSON API the Bellhop dashboard's UI is built on, and the supported way to build a custom UI or script against the dashboard. It follows the package's semantic versioning: no breaking change in a minor or patch release. Every operation needs view permission, and operate actions need operate permission; a request without it is answered 403, or with the authentication scheme's challenge where signing in could grant it.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    }
+  },
+  "servers": [
+    {
+      "url": "set when served: the dashboard path followed by /api"
+    }
+  ],
+  "paths": {
+    "/access": {
+      "get": {
+        "operationId": "getAccess",
+        "summary": "What this request may do on the dashboard",
+        "description": "The permission the dashboard grants this request and the principal name actions are attributed to, so a UI can hide what the request may not do.",
+        "responses": {
+          "200": {
+            "description": "The request's access.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Access"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/NotStarted"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Access": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "principal",
+          "authenticated",
+          "permission",
+          "readOnly"
+        ],
+        "properties": {
+          "principal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name actions are attributed to: the signed-in user's name, \"anonymous\" on a Development dashboard with no authorization requirement, or null for an anonymous viewer."
+          },
+          "authenticated": {
+            "type": "boolean",
+            "description": "Whether the request carries a signed-in user."
+          },
+          "permission": {
+            "type": "string",
+            "enum": [
+              "view",
+              "operate"
+            ],
+            "description": "view reads every page and JSON API read; operate also performs actions."
+          },
+          "readOnly": {
+            "type": "boolean",
+            "description": "Whether the dashboard refuses every operate action, whatever the permission."
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "An RFC 9457 problem.",
+        "required": [
+          "title",
+          "status",
+          "detail"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "detail": {
+            "type": "string",
+            "description": "Why the request was refused."
+          }
+        }
+      }
+    },
+    "responses": {
+      "Forbidden": {
+        "description": "The request lacks the permission this needs, or the dashboard is read-only and this is an operate action.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "NotStarted": {
+        "description": "The Bellhop node has not finished starting, so the dashboard does not serve yet.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      }
+    }
+  }
+}

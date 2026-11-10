@@ -1,0 +1,300 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Bellhop.Dashboard;
+
+/// <summary>
+/// One MapBellhopDashboard call: its endpoints, the decision the node's start takes about who may use them, and the
+/// check every request passes.
+/// </summary>
+internal sealed class MappedDashboard : IMappedDashboard
+{
+    private readonly IServiceProvider _services;
+    private readonly ILogger _logger;
+    private readonly Lock _lock = new();
+    private bool _readOnly;
+    private PermissionPolicies? _policies;
+    private DashboardSettings? _settings;
+    private List<DashboardAccessRules> _rules = [];
+    private volatile DashboardSettings? _open;
+
+    public MappedDashboard(string path, IServiceProvider services)
+    {
+        Path = path;
+        _services = services;
+        _logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Bellhop.Dashboard");
+        Endpoints = new DashboardEndpointDataSource(path, Guard);
+    }
+
+    /// <summary>The route prefix: "/jobs", or "" at the root.</summary>
+    public string Path { get; }
+
+    public DashboardEndpointDataSource Endpoints { get; }
+
+    public void SetReadOnly() => Configure(() => _readOnly = true);
+
+    public void SetPolicies(PermissionPolicies policies) => Configure(() =>
+    {
+        if (_policies is not null)
+        {
+            throw new InvalidOperationException(
+                $"RequirePermissionPolicies was called twice on the Bellhop dashboard at {DashboardPath.Display(Path)}; call it once.");
+        }
+
+        _policies = policies;
+    });
+
+    public async Task<string> CheckAsync(CancellationToken ct)
+    {
+        var environment = _services.GetService<IHostEnvironment>();
+        var isDevelopment = environment?.IsDevelopment() == true;
+        var display = DashboardPath.Display(Path);
+
+        DashboardSettings settings;
+        lock (_lock)
+        {
+            settings = _settings = new DashboardSettings(isDevelopment, HasFallbackPolicy: false, _readOnly, _policies);
+        }
+
+        var protections = Endpoints.Endpoints.Select(e => e.Metadata.GetRequiredMetadata<EndpointProtection>()).Distinct().ToList();
+        var mayUseFallback = protections.Any(p => !p.HasRequirement && !p.AllowAnonymous);
+        if ((mayUseFallback || _policies is not null) && IsRegistered<IAuthorizationPolicyProvider>())
+        {
+            await using var scope = _services.CreateAsyncScope();
+            var provider = scope.ServiceProvider.GetRequiredService<IAuthorizationPolicyProvider>();
+            settings = settings with { HasFallbackPolicy = await provider.GetFallbackPolicyAsync().ConfigureAwait(false) is not null };
+            if (_policies is { } policies)
+            {
+                await ThrowIfMissingAsync(provider, policies.View, "view").ConfigureAwait(false);
+                await ThrowIfMissingAsync(provider, policies.Operate, "operate").ConfigureAwait(false);
+            }
+        }
+
+        var rules = protections.Select(p => DashboardAccessRules.For(p, settings)).Distinct().ToList();
+        if (rules.Any(r => r.Refused))
+        {
+            throw new InvalidOperationException(
+                $"The Bellhop dashboard at {display} has no authorization requirement, and the environment is " +
+                $"{environment?.EnvironmentName ?? "unknown"}, not Development, so the host does not start with it open to " +
+                $"anyone. Protect it with an authorization requirement, such as app.MapBellhopDashboard(\"{display}\")" +
+                ".RequireAuthorization(\"YourPolicy\"), or call .AllowAnonymous() on it to let anonymous requests view it, " +
+                "read-only.");
+        }
+
+        if (rules.Any(r => r.HasRequirement) || _policies is not null)
+        {
+            var missing = new[] { typeof(IAuthorizationService), typeof(IPolicyEvaluator), typeof(IAuthorizationMiddlewareResultHandler) }
+                .Where(t => !IsRegistered(t))
+                .Select(t => t.Name)
+                .ToList();
+            if (missing.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    $"The Bellhop dashboard at {display} has an authorization requirement, but the authorization services " +
+                    $"({string.Join(", ", missing)}) are not registered. Call builder.Services.AddAuthorization().");
+            }
+        }
+
+        lock (_lock)
+        {
+            _settings = settings;
+            _rules = rules;
+        }
+
+        return $"{display} ({string.Join(" | ", rules.Select(r => r.Describe(settings)).Distinct(StringComparer.Ordinal))})";
+    }
+
+    public void Open()
+    {
+        DashboardSettings settings;
+        List<DashboardAccessRules> rules;
+        lock (_lock)
+        {
+            settings = _settings ?? throw new InvalidOperationException("The dashboard is opened before it was checked.");
+            rules = _rules;
+        }
+
+        var display = DashboardPath.Display(Path);
+        if (rules.Any(r => r.AnonymousGrant == DashboardPermission.Operate))
+        {
+            DashboardLog.OpenInDevelopment(_logger, display);
+        }
+
+        if (rules.Any(r => r.AnonymousGrant == DashboardPermission.View))
+        {
+            var operators = rules.Any(r => r.HasRequirement)
+                ? "Requests that pass its authorization requirement can operate."
+                : "No request can operate; add an authorization requirement to let signed-in users operate.";
+            DashboardLog.OpenToAnonymousViewers(_logger, display, operators);
+        }
+
+        _open = settings;
+    }
+
+    private void Configure(Action change)
+    {
+        lock (_lock)
+        {
+            if (_settings is not null)
+            {
+                throw new InvalidOperationException(
+                    $"The Bellhop dashboard at {DashboardPath.Display(Path)} is already checked by the node's start; configure it before the host starts.");
+            }
+
+            change();
+        }
+    }
+
+    private bool IsRegistered<T>() => IsRegistered(typeof(T));
+
+    private bool IsRegistered(Type type) =>
+        _services.GetService<IServiceProviderIsService>() is { } isService ? isService.IsService(type) : _services.GetService(type) is not null;
+
+    private async Task ThrowIfMissingAsync(IAuthorizationPolicyProvider provider, string policy, string level)
+    {
+        if (await provider.GetPolicyAsync(policy).ConfigureAwait(false) is null)
+        {
+            throw new InvalidOperationException(
+                $"The {level} policy \"{policy}\" given to RequirePermissionPolicies on the Bellhop dashboard at " +
+                $"{DashboardPath.Display(Path)} is not registered. Add it with builder.Services.AddAuthorization(options => " +
+                $"options.AddPolicy(\"{policy}\", ...)).");
+        }
+    }
+
+    private RequestDelegate Guard(EndpointProtection protection, RequestDelegate next, DashboardPermission needs) =>
+        context => GuardAsync(context, protection, next, needs);
+
+    private async Task GuardAsync(HttpContext context, EndpointProtection protection, RequestDelegate next, DashboardPermission needs)
+    {
+        if (_open is not { } settings)
+        {
+            DashboardLog.NotOpen(_logger, DashboardPath.Display(Path), context.Request.Method, context.Request.Path.Value ?? string.Empty);
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status503ServiceUnavailable,
+                "The Bellhop node has not finished starting; try again shortly.").ConfigureAwait(false);
+            return;
+        }
+
+        if (needs == DashboardPermission.Operate && settings.ReadOnly)
+        {
+            await RefuseAsync(context, "The dashboard is read-only: every operate action is refused.").ConfigureAwait(false);
+            return;
+        }
+
+        var rules = DashboardAccessRules.For(protection, settings);
+        var permission = rules.AnonymousGrant;
+        AuthorizationPolicy? requirement = null;
+        PolicyAuthorizationResult? failed = null;
+
+        // Evaluated here as well as by the authorization middleware, which AllowAnonymous() skips and which may not be
+        // in the pipeline for a fallback policy: a permission is only granted for a requirement this check saw pass.
+        if (rules.HasRequirement)
+        {
+            var services = context.RequestServices;
+            requirement = await RequirementAsync(context.GetEndpoint()!, rules, services).ConfigureAwait(false);
+            var evaluator = services.GetRequiredService<IPolicyEvaluator>();
+            var authenticated = await evaluator.AuthenticateAsync(requirement, context).ConfigureAwait(false);
+            var result = await evaluator.AuthorizeAsync(requirement, authenticated, context, context).ConfigureAwait(false);
+            if (result.Succeeded)
+            {
+                var granted = await PermissionByPoliciesAsync(context, settings.Policies).ConfigureAwait(false);
+                permission = granted > permission ? granted : permission;
+            }
+            else
+            {
+                failed = result;
+            }
+        }
+
+        if (permission < needs)
+        {
+            if (failed is not null && requirement is not null)
+            {
+                // Signing in may grant the permission, so the scheme challenges or forbids as on any endpoint.
+                LogRefused(context, failed.Challenged ? StatusCodes.Status401Unauthorized : StatusCodes.Status403Forbidden,
+                    "the request does not pass the dashboard's authorization requirement");
+                var handler = context.RequestServices.GetRequiredService<IAuthorizationMiddlewareResultHandler>();
+
+                // Not the endpoint: a custom handler that calls next on a failure must still not reach it.
+                await handler.HandleAsync(
+                    c => RefuseAsync(c, "The request does not pass the dashboard's authorization requirement."),
+                    context,
+                    requirement,
+                    failed).ConfigureAwait(false);
+                return;
+            }
+
+            await RefuseAsync(context, permission == DashboardPermission.None
+                ? "This request has no permission to use the dashboard."
+                : $"This request has {permission.ToText()} permission; this needs {needs.ToText()}.").ConfigureAwait(false);
+            return;
+        }
+
+        var isAuthenticated = context.User.Identity?.IsAuthenticated == true;
+        var principal = isAuthenticated ? context.User.Identity!.Name : null;
+        if (principal is null && rules.AnonymousGrant == DashboardPermission.Operate)
+        {
+            principal = "anonymous";
+        }
+
+        context.Features.Set(new DashboardAccess(permission, principal, isAuthenticated, settings.ReadOnly));
+        await next(context).ConfigureAwait(false);
+    }
+
+    private static async Task<AuthorizationPolicy> RequirementAsync(Endpoint endpoint, DashboardAccessRules rules, IServiceProvider services)
+    {
+        var provider = services.GetRequiredService<IAuthorizationPolicyProvider>();
+        if (rules.UsesFallbackPolicy)
+        {
+            return await provider.GetFallbackPolicyAsync().ConfigureAwait(false)
+                ?? throw new InvalidOperationException("The host's fallback authorization policy was removed after the dashboard was checked.");
+        }
+
+        var metadata = endpoint.Metadata;
+        var policies = metadata.GetOrderedMetadata<AuthorizationPolicy>().ToList();
+        var requirements = metadata.GetOrderedMetadata<IAuthorizationRequirementData>().SelectMany(d => d.GetRequirements()).ToList();
+        if (requirements.Count > 0)
+        {
+            policies.Add(new AuthorizationPolicyBuilder().AddRequirements([.. requirements]).Build());
+        }
+
+        return await AuthorizationPolicy.CombineAsync(provider, metadata.GetOrderedMetadata<IAuthorizeData>(), policies).ConfigureAwait(false)
+            ?? throw new InvalidOperationException($"The authorization requirement of {endpoint.DisplayName} combines to no policy.");
+    }
+
+    private static async Task<DashboardPermission> PermissionByPoliciesAsync(HttpContext context, PermissionPolicies? policies)
+    {
+        if (policies is null)
+        {
+            return DashboardPermission.Operate;
+        }
+
+        var authorization = context.RequestServices.GetRequiredService<IAuthorizationService>();
+        if ((await authorization.AuthorizeAsync(context.User, context, policies.Operate).ConfigureAwait(false)).Succeeded)
+        {
+            return DashboardPermission.Operate;
+        }
+
+        return (await authorization.AuthorizeAsync(context.User, context, policies.View).ConfigureAwait(false)).Succeeded
+            ? DashboardPermission.View
+            : DashboardPermission.None;
+    }
+
+    private Task RefuseAsync(HttpContext context, string reason)
+    {
+        LogRefused(context, StatusCodes.Status403Forbidden, reason);
+        return DashboardResponses.ProblemAsync(context, StatusCodes.Status403Forbidden, reason);
+    }
+
+    private void LogRefused(HttpContext context, int statusCode, string reason)
+    {
+        if (_logger.IsEnabled(LogLevel.Debug))
+        {
+            DashboardLog.RequestRefused(_logger, context.Request.Method, context.Request.Path.Value ?? string.Empty, statusCode, reason);
+        }
+    }
+}

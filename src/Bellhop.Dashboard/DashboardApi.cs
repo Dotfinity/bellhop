@@ -1,0 +1,62 @@
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Http;
+
+namespace Bellhop.Dashboard;
+
+/// <summary>
+/// The JSON API the dashboard's UI is built on, under <c>{dashboard path}/api</c>. It is a public contract: every
+/// endpoint is described in the embedded OpenAPI document, which it serves at <c>/api/openapi.json</c>.
+/// </summary>
+internal static class DashboardApi
+{
+    public const string Prefix = "/api";
+    public const string DocumentRoute = Prefix + "/openapi.json";
+    private const string DocumentResource = "Bellhop.Dashboard.openapi.json";
+
+    public static void Map(MappedDashboard dashboard)
+    {
+        var endpoints = dashboard.Endpoints;
+        endpoints.Map(HttpMethods.Get, Prefix + "/access", DashboardPermission.View, WriteAccessAsync);
+        endpoints.Map(HttpMethods.Get, DocumentRoute, DashboardPermission.View, context => WriteDocumentAsync(context, dashboard.Path));
+    }
+
+    /// <summary>The embedded OpenAPI document, as written in the package.</summary>
+    public static JsonNode ReadDocument()
+    {
+        using var stream = typeof(DashboardApi).Assembly.GetManifestResourceStream(DocumentResource)
+            ?? throw new InvalidOperationException($"The dashboard package has no {DocumentResource} resource; the build is broken.");
+        return JsonNode.Parse(stream) ?? throw new InvalidOperationException($"{DocumentResource} is empty.");
+    }
+
+    private static Task WriteAccessAsync(HttpContext context)
+    {
+        var access = context.Features.Get<DashboardAccess>()
+            ?? throw new InvalidOperationException("The dashboard's access check did not run for this request.");
+        return DashboardResponses.JsonAsync(context, writer =>
+        {
+            writer.WriteStartObject();
+            writer.WriteString("principal", access.Principal);
+            writer.WriteBoolean("authenticated", access.Authenticated);
+            writer.WriteString("permission", access.Permission.ToText());
+            writer.WriteBoolean("readOnly", access.ReadOnly);
+            writer.WriteEndObject();
+        });
+    }
+
+    private static Task WriteDocumentAsync(HttpContext context, string path)
+    {
+        var document = ReadDocument();
+        document["servers"] = new JsonArray(new JsonObject { ["url"] = $"{context.Request.PathBase}{path}{Prefix}" });
+        document["info"]!["version"] = PackageVersion();
+        return DashboardResponses.JsonAsync(context, writer => document.WriteTo(writer));
+    }
+
+    private static string PackageVersion()
+    {
+        var version = typeof(DashboardApi).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
+        var metadata = version.IndexOf('+', StringComparison.Ordinal);
+        return metadata < 0 ? version : version[..metadata];
+    }
+}

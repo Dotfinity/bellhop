@@ -12,9 +12,10 @@ namespace Bellhop;
 /// </summary>
 /// <remarks>
 /// The start runs in a fixed order, so a node that will fail a check never writes to the shared store first: the
-/// checks that need no store (the host has already validated the options), the store connection, the schema check,
-/// the checks that read stored data, the migration, the reconciliation on a worker node, and only then running and
-/// the worker. The host's start waits for all of it, so any failure fails the host's start.
+/// checks that need no store, the mapped dashboards' among them (the host has already validated the options), the
+/// store connection, the schema check, the checks that read stored data, the migration, the reconciliation on a worker
+/// node, and only then running and the worker. The host's start waits for all of it, so any failure fails the host's
+/// start.
 /// </remarks>
 internal sealed class BellhopHostedService(
     BellhopRegistration registration,
@@ -129,6 +130,7 @@ internal sealed class BellhopHostedService(
     {
         var autoMigrate = options.Value.AutoMigrate;
         var steps = services.GetServices<INodeStartupStep>().ToList();
+        var dashboards = registration.TakeDashboards();
 
         var problems = registration.Jobs.FindConfigurationProblems();
         if (problems.Count > 0)
@@ -139,9 +141,10 @@ internal sealed class BellhopHostedService(
         // Described before the store is touched: describing can fail (a custom schedule's ToString), and a node that
         // fails must not have migrated or reconciled first.
         var worker = registration.HasWorker ? services.GetRequiredService<BellhopWorker>() : null;
-        var summary = Describe(worker);
+        var summary = Describe(worker, dashboards.Count > 0);
 
         await RunStepsAsync(steps, NodeStartupStage.NeedsNoStore, null, ct).ConfigureAwait(false);
+        var dashboardText = await CheckDashboardsAsync(dashboards, ct).ConfigureAwait(false);
 
         var store = services.GetRequiredService<IJobStore>();
         Store = store;
@@ -160,7 +163,11 @@ internal sealed class BellhopHostedService(
             await RunStepsAsync(steps, NodeStartupStage.Reconcile, store, ct).ConfigureAwait(false);
         }
 
-        LogConfigurationWarnings(store);
+        LogConfigurationWarnings(store, dashboards.Count > 0);
+        foreach (var dashboard in dashboards)
+        {
+            dashboard.Open();
+        }
 
         Volatile.Write(ref _state, (int)NodeState.Running);
         if (worker is not null)
@@ -178,7 +185,7 @@ internal sealed class BellhopHostedService(
             summary.Worker,
             summary.JobCount,
             summary.Recurring,
-            summary.Dashboard);
+            dashboardText);
     }
 
     private static async Task RunStepsAsync(List<INodeStartupStep> steps, NodeStartupStage stage, IJobStore? store, CancellationToken ct)
@@ -187,6 +194,17 @@ internal sealed class BellhopHostedService(
         {
             await step.RunAsync(store, ct).ConfigureAwait(false);
         }
+    }
+
+    private static async Task<string> CheckDashboardsAsync(IReadOnlyList<IMappedDashboard> dashboards, CancellationToken ct)
+    {
+        var described = new List<string>(dashboards.Count);
+        foreach (var dashboard in dashboards)
+        {
+            described.Add(await dashboard.CheckAsync(ct).ConfigureAwait(false));
+        }
+
+        return described.Count == 0 ? "not mapped" : string.Join("; ", described);
     }
 
     private static async Task<StoreSchema> ReadSchemaAsync(IJobStore store, CancellationToken ct) =>
@@ -239,7 +257,7 @@ internal sealed class BellhopHostedService(
             ? "nothing was applied"
             : "applied " + string.Join(", ", applied.Select(m => $"{m.Version.ToString(CultureInfo.InvariantCulture)} ({m.Description})"));
 
-    private void LogConfigurationWarnings(IJobStore store)
+    private void LogConfigurationWarnings(IJobStore store, bool hasDashboard)
     {
         if (!registration.HasConfiguredStore && store is InMemoryJobStore && environment?.IsDevelopment() != true)
         {
@@ -252,20 +270,21 @@ internal sealed class BellhopHostedService(
             BellhopLog.RecurringJobsWithoutWorker(logger, recurring.Count, ListRecurringNames(recurring));
         }
 
-        if (!registration.HasClient && !registration.HasWorker)
+        if (!registration.HasClient && !registration.HasWorker && !hasDashboard)
         {
             BellhopLog.NothingRegistered(logger);
         }
     }
 
     /// <summary>
-    /// The parts of the startup summary that need no store. The store is added by its type name alone when the summary
-    /// is logged: its ToString or connection details may hold a secret.
+    /// The parts of the startup summary that need no store, except the dashboards, which their checks describe. The
+    /// store is added by its type name alone when the summary is logged: its ToString or connection details may hold a
+    /// secret.
     /// </summary>
-    private NodeSummary Describe(BellhopWorker? worker)
+    private NodeSummary Describe(BellhopWorker? worker, bool hasDashboard)
     {
         var registered =
-            $"client {YesNo(registration.HasClient)}, worker {YesNo(registration.HasWorker)}, alerts no, dashboard no";
+            $"client {YesNo(registration.HasClient)}, worker {YesNo(registration.HasWorker)}, alerts no, dashboard {YesNo(hasDashboard)}";
 
         var workerText = "not registered";
         if (worker is not null)
@@ -283,8 +302,7 @@ internal sealed class BellhopHostedService(
             registered,
             workerText,
             registration.Jobs.Registrations.Count,
-            recurringText,
-            "not mapped");
+            recurringText);
     }
 
     private List<(string Name, ISchedule Schedule)> DeclaredRecurringJobs() =>
@@ -310,6 +328,5 @@ internal sealed class BellhopHostedService(
         string Registered,
         string Worker,
         int JobCount,
-        string Recurring,
-        string Dashboard);
+        string Recurring);
 }

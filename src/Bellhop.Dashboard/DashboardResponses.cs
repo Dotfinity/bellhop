@@ -1,0 +1,42 @@
+using System.Buffers;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
+
+namespace Bellhop.Dashboard;
+
+/// <summary>Writes the dashboard's JSON responses with Utf8JsonWriter, which needs no reflection, so trimming keeps it working.</summary>
+internal static class DashboardResponses
+{
+    public const string JsonContentType = "application/json; charset=utf-8";
+
+    public static Task JsonAsync(HttpContext context, Action<Utf8JsonWriter> write, int statusCode = StatusCodes.Status200OK, string contentType = JsonContentType)
+    {
+        var buffer = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            write(writer);
+        }
+
+        context.Response.StatusCode = statusCode;
+        context.Response.ContentType = contentType;
+        // What a request may see depends on who sends it.
+        context.Response.Headers.CacheControl = "no-store";
+        return context.Response.Body.WriteAsync(buffer.WrittenMemory, context.RequestAborted).AsTask();
+    }
+
+    /// <summary>An RFC 9457 problem; the detail says why and never names a secret.</summary>
+    public static Task ProblemAsync(HttpContext context, int statusCode, string detail) =>
+        JsonAsync(
+            context,
+            writer =>
+            {
+                writer.WriteStartObject();
+                writer.WriteString("title", ReasonPhrases.GetReasonPhrase(statusCode));
+                writer.WriteNumber("status", statusCode);
+                writer.WriteString("detail", detail);
+                writer.WriteEndObject();
+            },
+            statusCode,
+            "application/problem+json; charset=utf-8");
+}

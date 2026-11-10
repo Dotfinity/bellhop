@@ -1,0 +1,340 @@
+using System.Net;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Bellhop.Dashboard.Tests;
+
+/// <summary>
+/// The access rules over every endpoint the dashboard maps: generated principals against each way of protecting the
+/// dashboard, with ReadOnly() on and off, observing the response and the store.
+/// </summary>
+public sealed class DashboardAccessTests
+{
+    private const int PrincipalsPerSetup = 40;
+
+    public static TheoryData<string, bool> Setups()
+    {
+        var data = new TheoryData<string, bool>();
+        foreach (var setup in Setup.All)
+        {
+            data.Add(setup.Name, false);
+            data.Add(setup.Name, true);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Setups))]
+    [Trait("Req", "INV-300")]
+    [Trait("Req", "INV-301")]
+    [Trait("Req", "INV-302")]
+    [Trait("Req", "REQ-302")]
+    [Trait("Req", "REQ-300")]
+    [Trait("Req", "REQ-342")]
+    [Trait("Req", "NFR-41")]
+    public async Task EveryEndpoint_ServesExactlyWhatThePermissionAllows(string setupName, bool readOnly)
+    {
+        var setup = Setup.All.Single(s => s.Name == setupName);
+        await using var app = TestApp.Create(setup.Environment, a =>
+        {
+            var dashboard = setup.Map(a.MapBellhopDashboard(TestApp.Path)).WithOperateProbe();
+            return readOnly ? dashboard.ReadOnly() : dashboard;
+        }, recordingStore: false);
+        await app.StartAsync();
+
+        var endpoints = Classify(app.DashboardEndpoints());
+        endpoints.Should().Contain(e => e.Needs == DashboardPermission.Operate).And.Contain(e => e.Needs == DashboardPermission.View);
+
+        // Seeded, so a failure repeats.
+        var random = new Random((Array.IndexOf(Setup.All, setup) * 2) + (readOnly ? 1 : 0));
+        foreach (var principal in Principals(random).Take(PrincipalsPerSetup))
+        {
+            var level = setup.Level(principal);
+            foreach (var endpoint in endpoints)
+            {
+                var before = await app.WrittenAsync();
+                var response = await app.SendAsync(endpoint.Method, endpoint.Path, principal);
+                var written = await app.WrittenAsync() - before;
+                var status = (int)response.StatusCode;
+                var served = status is >= 200 and < 300;
+                var because = $"{setup.Name}{(readOnly ? " read-only" : "")}: {principal} -> {endpoint.Method} {endpoint.Path} answered {status}";
+
+                status.Should().Be(setup.Expected(principal, endpoint.Needs, readOnly), because);
+
+                // INV-301: served only with the permission it needs, and an operate action changes the store only then.
+                if (served)
+                {
+                    ((int)level).Should().BeGreaterThanOrEqualTo((int)endpoint.Needs, because);
+                }
+
+                written.Should().Be(served && endpoint.Needs == DashboardPermission.Operate ? 1 : 0, because);
+
+                // INV-300: an authenticated request without the permission is forbidden, never challenged.
+                if (principal.IsAuthenticated && level < endpoint.Needs)
+                {
+                    response.StatusCode.Should().Be(HttpStatusCode.Forbidden, because);
+                }
+
+                // INV-302: read-only refuses every operate action, whoever asks.
+                if (readOnly && endpoint.Needs == DashboardPermission.Operate)
+                {
+                    served.Should().BeFalse(because);
+                }
+
+                if (!readOnly && level >= endpoint.Needs)
+                {
+                    served.Should().BeTrue(because);
+                }
+            }
+
+            if (level > DashboardPermission.None)
+            {
+                var access = await Json.ReadAsync(await app.GetAsync("/jobs/api/access", principal));
+                access.GetProperty("permission").GetString().Should().Be(level.ToText());
+                access.GetProperty("readOnly").GetBoolean().Should().Be(readOnly);
+                access.GetProperty("authenticated").GetBoolean().Should().Be(principal.IsAuthenticated);
+                access.GetProperty("principal").GetString().Should().Be(principal.Name ?? (setup.OpenInDevelopment ? "anonymous" : null));
+            }
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "INV-300")]
+    public async Task AuthenticatedWithoutThePermission_Gets403_UnauthenticatedGetsTheChallenge()
+    {
+        await using var app = TestApp.Create("Production", a => a.MapBellhopDashboard(TestApp.Path)
+            .RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy).WithOperateProbe(), recordingStore: false);
+        await app.StartAsync();
+
+        (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, new Principal("vic", "view"))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.GetAsync("/jobs/api/access", new Principal("nobody"))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.GetAsync("/jobs/api/openapi.json", new Principal("nobody"))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var challenged = await app.GetAsync("/jobs/api/access");
+        challenged.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await app.WrittenAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("Req", "INV-300")]
+    public async Task Refusal_IsAProblemThatSaysWhy()
+    {
+        await using var app = TestApp.Create("Production", a => a.MapBellhopDashboard(TestApp.Path)
+            .RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy).WithOperateProbe(), recordingStore: false);
+        await app.StartAsync();
+
+        var response = await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, new Principal("vic", "view"));
+
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        body.Should().Be("{\"title\":\"Forbidden\",\"status\":403,\"detail\":\"This request has view permission; this needs operate.\"}");
+        app.Logged("DashboardRequestRefused").Should().ContainSingle().Which.Message.Should().Contain("POST /jobs/api/probe with 403");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-302")]
+    public async Task SeparatePolicies_GrantEachLevelByItsOwnPolicy()
+    {
+        await using var app = TestApp.Create("Production", a => a.MapBellhopDashboard(TestApp.Path)
+            .RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy).WithOperateProbe(), recordingStore: false);
+        await app.StartAsync();
+
+        await Expect(new Principal("vic", "view"), read: HttpStatusCode.OK, operate: HttpStatusCode.Forbidden);
+        await Expect(new Principal("olga", "operate"), read: HttpStatusCode.OK, operate: HttpStatusCode.NoContent);
+        await Expect(new Principal("both", "view", "operate"), read: HttpStatusCode.OK, operate: HttpStatusCode.NoContent);
+        await Expect(new Principal("nobody"), read: HttpStatusCode.Forbidden, operate: HttpStatusCode.Forbidden);
+        (await app.WrittenAsync()).Should().Be(2);
+
+        async Task Expect(Principal principal, HttpStatusCode read, HttpStatusCode operate)
+        {
+            (await app.GetAsync("/jobs/api/access", principal)).StatusCode.Should().Be(read, principal.ToString());
+            (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, principal)).StatusCode.Should().Be(operate, principal.ToString());
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "INV-302")]
+    public async Task ReadOnly_RefusesOperateForEveryone_AndServesReads()
+    {
+        await using var dev = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path).ReadOnly().WithOperateProbe(), recordingStore: false);
+        await using var guarded = TestApp.Create("Production", a => a.MapBellhopDashboard(TestApp.Path)
+            .RequireAuthorization(TestAuth.StaffPolicy).ReadOnly().WithOperateProbe(), recordingStore: false);
+        await dev.StartAsync();
+        await guarded.StartAsync();
+        var staff = new Principal("olga", TestAuth.Staff);
+
+        var anonymous = await dev.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute);
+        var operate = await guarded.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, staff);
+
+        anonymous.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        operate.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await operate.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Contain("read-only");
+        (await dev.WrittenAsync()).Should().Be(0);
+        (await guarded.WrittenAsync()).Should().Be(0);
+        var access = await Json.ReadAsync(await guarded.GetAsync("/jobs/api/access", staff));
+        access.GetProperty("permission").GetString().Should().Be("operate");
+        access.GetProperty("readOnly").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    [Trait("Req", "INV-301")]
+    public async Task AResultHandlerThatLetsFailuresThrough_StillDoesNotReachTheEndpoint()
+    {
+        await using var app = TestApp.Create(
+            "Production",
+            a => a.MapBellhopDashboard(TestApp.Path).AllowAnonymous().RequireAuthorization(TestAuth.StaffPolicy).WithOperateProbe(),
+            services: (s, _) => s.AddSingleton<IAuthorizationMiddlewareResultHandler, CallsNextOnFailure>(),
+            recordingStore: false);
+        await app.StartAsync();
+
+        var anonymous = await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute);
+        var signedIn = await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, new Principal("vic"));
+
+        anonymous.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        signedIn.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await app.WrittenAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("Req", "INV-301")]
+    public void AnEndpointWithoutAPermission_CannotBeMapped()
+    {
+        BellhopDashboardConventionBuilder? dashboard = null;
+        _ = TestApp.Create("Development", a => dashboard = a.MapBellhopDashboard(TestApp.Path));
+
+        var map = () => dashboard!.Dashboard.Endpoints.Map(HttpMethods.Get, "/api/unclassified", DashboardPermission.None, _ => Task.CompletedTask);
+
+        map.Should().Throw<ArgumentException>().WithMessage("A dashboard endpoint needs view or operate.*");
+    }
+
+    /// <summary>
+    /// Every endpoint the dashboard maps, with what it needs. An endpoint without a classification or with route
+    /// parameters fails the run, so endpoints added later cannot skip it.
+    /// </summary>
+    internal static List<(HttpMethod Method, string Path, DashboardPermission Needs)> Classify(IReadOnlyList<RouteEndpoint> endpoints)
+    {
+        var classified = new List<(HttpMethod, string, DashboardPermission)>();
+        foreach (var endpoint in endpoints)
+        {
+            var needs = endpoint.Metadata.GetMetadata<DashboardEndpointNeeds>();
+            needs.Should().NotBeNull($"{endpoint.DisplayName} must say whether it needs view or operate");
+            needs!.Permission.Should().BeOneOf(DashboardPermission.View, DashboardPermission.Operate);
+            endpoint.RoutePattern.Parameters.Should().BeEmpty($"{endpoint.DisplayName} has route parameters; give the run sample values for them");
+            var method = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Should().ContainSingle().Subject;
+            classified.Add((new HttpMethod(method), endpoint.RoutePattern.RawText!, needs.Permission));
+        }
+
+        return classified;
+    }
+
+    private static IEnumerable<Principal> Principals(Random random)
+    {
+        string[] claims = [TestAuth.Staff, "view", "operate"];
+        var count = 0;
+        while (true)
+        {
+            if (random.Next(4) == 0)
+            {
+                yield return Principal.Anonymous;
+                continue;
+            }
+
+            yield return new Principal($"user{count++}", [.. claims.Where(_ => random.Next(2) == 0)]);
+        }
+    }
+
+    /// <summary>
+    /// One way of protecting the dashboard, with the level a principal has under it and the response it should get:
+    /// the specs' rules and the decisions recorded in the story, written independently of the dashboard's code.
+    /// </summary>
+    private sealed record Setup(
+        string Name,
+        string Environment,
+        Func<BellhopDashboardConventionBuilder, BellhopDashboardConventionBuilder> Map,
+        Requirement Requirement,
+        bool AllowAnonymous)
+    {
+        public static Setup[] All { get; } =
+        [
+            new("open in Development", "Development", d => d, Requirement.None, AllowAnonymous: false),
+            new("anonymous viewers", "Production", d => d.AllowAnonymous(), Requirement.None, AllowAnonymous: true),
+            new("single policy", "Production", d => d.RequireAuthorization(TestAuth.StaffPolicy), Requirement.Staff, AllowAnonymous: false),
+            new("single policy in Development", "Development", d => d.RequireAuthorization(TestAuth.StaffPolicy), Requirement.Staff, AllowAnonymous: false),
+            new("separate policies", "Production", d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy), Requirement.Policies, AllowAnonymous: false),
+            new("anonymous viewers and a policy", "Production", d => d.AllowAnonymous().RequireAuthorization(TestAuth.StaffPolicy), Requirement.Staff, AllowAnonymous: true),
+            new("anonymous viewers and separate policies", "Staging",
+                d => d.AllowAnonymous().RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy), Requirement.Policies, AllowAnonymous: true),
+        ];
+
+        public bool OpenInDevelopment => Requirement == Requirement.None && Environment == "Development";
+
+        private DashboardPermission AnonymousGrant =>
+            OpenInDevelopment ? DashboardPermission.Operate : AllowAnonymous ? DashboardPermission.View : DashboardPermission.None;
+
+        public DashboardPermission Level(Principal principal)
+        {
+            if (!Passes(principal))
+            {
+                return AnonymousGrant;
+            }
+
+            // A single requirement gives operate; separate policies give each level by its own policy, operate including view.
+            var granted = Requirement != Requirement.Policies ? DashboardPermission.Operate
+                : principal.Has("operate") ? DashboardPermission.Operate
+                : principal.Has("view") ? DashboardPermission.View
+                : DashboardPermission.None;
+            return granted > AnonymousGrant ? granted : AnonymousGrant;
+        }
+
+        public int Expected(Principal principal, DashboardPermission needs, bool readOnly)
+        {
+            var challengeOrForbid = principal.IsAuthenticated ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized;
+
+            // The host's authorization middleware runs first, unless AllowAnonymous() skips it.
+            if (Requirement != Requirement.None && !AllowAnonymous && !Passes(principal))
+            {
+                return challengeOrForbid;
+            }
+
+            if (readOnly && needs == DashboardPermission.Operate)
+            {
+                return StatusCodes.Status403Forbidden;
+            }
+
+            if (Level(principal) >= needs)
+            {
+                return needs == DashboardPermission.Operate ? StatusCodes.Status204NoContent : StatusCodes.Status200OK;
+            }
+
+            // Where signing in could grant the permission, the scheme answers, as on any endpoint.
+            return Requirement != Requirement.None && !Passes(principal) ? challengeOrForbid : StatusCodes.Status403Forbidden;
+        }
+
+        private bool Passes(Principal principal) => Requirement switch
+        {
+            Requirement.Staff => principal.Has(TestAuth.Staff),
+            Requirement.Policies => principal.IsAuthenticated,
+            _ => false,
+        };
+
+        public override string ToString() => Name;
+    }
+
+    private enum Requirement
+    {
+        None,
+        Staff,
+        Policies,
+    }
+
+    /// <summary>A result handler that lets every request through, as a careless customisation might.</summary>
+    private sealed class CallsNextOnFailure : IAuthorizationMiddlewareResultHandler
+    {
+        public Task HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult) =>
+            next(context);
+    }
+}

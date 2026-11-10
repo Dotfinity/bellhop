@@ -14,6 +14,8 @@ internal sealed class BellhopRegistration
     private string? _storeDescription;
     private ServiceDescriptor? _storeService;
     private ServiceDescriptor? _indexService;
+    private readonly List<IMappedDashboard> _dashboards = [];
+    private bool _dashboardsTaken;
 
     public JobRegistry Jobs { get; } = new();
 
@@ -64,6 +66,36 @@ internal sealed class BellhopRegistration
 
         _storeFactory = factory;
         _storeDescription = description;
+    }
+
+    /// <summary>
+    /// Adds a dashboard the application mapped. Dashboards are mapped after the services are built, while the
+    /// application is configured, so this one method is locked against the node's start.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The node has already started, so it would never check the dashboard.</exception>
+    public void AddDashboard(IMappedDashboard dashboard)
+    {
+        lock (_dashboards)
+        {
+            if (_dashboardsTaken)
+            {
+                throw new InvalidOperationException(
+                    "MapBellhopDashboard was called after the Bellhop node started, so the node cannot check who may use " +
+                    "the dashboard. Map the dashboard before the host starts.");
+            }
+
+            _dashboards.Add(dashboard);
+        }
+    }
+
+    /// <summary>The dashboards mapped so far, for the node's start; a dashboard mapped later is refused.</summary>
+    public IReadOnlyList<IMappedDashboard> TakeDashboards()
+    {
+        lock (_dashboards)
+        {
+            _dashboardsTaken = true;
+            return [.. _dashboards];
+        }
     }
 
     /// <summary>Creates the configured store, or the in-memory store when none was configured.</summary>

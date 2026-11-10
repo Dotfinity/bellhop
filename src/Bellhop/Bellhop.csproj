@@ -20,6 +20,9 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Bellhop.Tests" />
+    <!-- First-party packages pin each other exactly, so the dashboard always runs against this build's internals. -->
+    <InternalsVisibleTo Include="Bellhop.Dashboard" />
+    <InternalsVisibleTo Include="Bellhop.Dashboard.Tests" />
   </ItemGroup>
 
 </Project>

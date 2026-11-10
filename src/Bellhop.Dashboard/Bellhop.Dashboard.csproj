@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>Bellhop.Dashboard</PackageId>
+    <RootNamespace>Bellhop.Dashboard</RootNamespace>
+    <Description>The Bellhop dashboard and its JSON API, mounted on ASP.NET Core endpoint routing with app.MapBellhopDashboard("/path") and protected by the host's authorization.</Description>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Bellhop\Bellhop.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="openapi.json" LogicalName="Bellhop.Dashboard.openapi.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Bellhop.Dashboard.Tests" />
+  </ItemGroup>
+
+</Project>
