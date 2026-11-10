@@ -1,0 +1,88 @@
+using Microsoft.EntityFrameworkCore;
+
+namespace Bellhop.BuildTooling.Sample;
+
+/// <summary>Appends one line per event to the file a test names, so the test can read what a tool's run did.</summary>
+public sealed class Recorder(string? path)
+{
+    public const string FileVariable = "BELLHOP_SAMPLE_RECORD";
+
+    private readonly Lock _gate = new();
+
+    public void Write(string line)
+    {
+        if (path is null)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            File.AppendAllLines(path, [line]);
+        }
+    }
+}
+
+/// <summary>Records its creation and every call; a tool run that starts nothing records neither.</summary>
+public sealed class RecordingJobStore : IJobStore
+{
+    private readonly Recorder _recorder;
+
+    public RecordingJobStore(Recorder recorder)
+    {
+        _recorder = recorder;
+        _recorder.Write("store created");
+    }
+
+    public Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct) => Record<DateTimeOffset>(nameof(GetUtcNowAsync));
+
+    public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
+
+    public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(RemoveAsync));
+
+    public Task<long> CountAsync(string index, string value, CancellationToken ct) => Record<long>(nameof(CountAsync));
+
+    public Task<IReadOnlyList<JobId>> QueryAsync(string index, string value, JobIndexPage page, CancellationToken ct) =>
+        Record<IReadOnlyList<JobId>>(nameof(QueryAsync));
+
+    private Task<T> Record<T>(string call)
+    {
+        _recorder.Write($"store {call}");
+        return Task.FromResult(default(T)!);
+    }
+}
+
+/// <summary>Records Bellhop's log events by name, so a test sees whether the node or the worker started.</summary>
+public sealed class RecordingLoggerProvider(Recorder recorder) : ILoggerProvider
+{
+    public ILogger CreateLogger(string categoryName) => new RecordingLogger(categoryName, recorder);
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class RecordingLogger(string category, Recorder recorder) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => category.StartsWith("Bellhop", StringComparison.Ordinal);
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+            {
+                recorder.Write($"log {eventId.Name}");
+            }
+        }
+    }
+}
+
+public sealed class SampleDbContext(DbContextOptions<SampleDbContext> options) : DbContext(options)
+{
+    public DbSet<Order> Orders => Set<Order>();
+}
+
+public sealed class Order
+{
+    public int Id { get; set; }
+}

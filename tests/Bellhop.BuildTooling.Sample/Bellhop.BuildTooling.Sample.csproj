@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!-- An application that build-time tools run: OpenAPI document generation and EF Core design-time services. -->
+  <PropertyGroup>
+    <RootNamespace>Bellhop.BuildTooling.Sample</RootNamespace>
+    <!-- The tests run the generator themselves, with a recording file; a build must not write a document. -->
+    <OpenApiGenerateDocumentsOnBuild>false</OpenApiGenerateDocumentsOnBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" PrivateAssets="all" GeneratePathProperty="true" />
+    <PackageReference Include="Microsoft.Extensions.ApiDescription.Server" PrivateAssets="all" GeneratePathProperty="true" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Bellhop\Bellhop.csproj" />
+  </ItemGroup>
+
+  <!-- The tools' own entry points, copied beside the application so the tests can run them as the tools do. -->
+  <ItemGroup>
+    <None Include="$(PkgMicrosoft_EntityFrameworkCore_Tools)\tools\net8.0\any\**"
+          LinkBase="build-tools\ef" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(PkgMicrosoft_Extensions_ApiDescription_Server)\tools\**"
+          LinkBase="build-tools\getdocument" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
+</Project>
