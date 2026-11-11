@@ -37,6 +37,9 @@ internal sealed class BellhopWorker(
 
     public bool IsRunning => Volatile.Read(ref _running) == 1;
 
+    /// <summary>Whether the worker has started and none of its loops has ended or faulted since.</summary>
+    public bool IsAlive => IsRunning && claims.IsAlive && promotion.IsAlive && heartbeat.IsAlive;
+
     private static int DefaultConcurrency => 2 * Environment.ProcessorCount;
 
     /// <summary>Starts the claim loop and the background duties on the store the node runs on.</summary>

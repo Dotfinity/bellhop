@@ -730,6 +730,8 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => _inner.GetNodesAsync(ct);
 
+        public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => _inner.GetSchedulingLagAsync(ct);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.AddAsync(jobId, index, value, ct);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.RemoveAsync(jobId, index, value, ct);

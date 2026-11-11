@@ -1,4 +1,5 @@
 using Bellhop.Events;
+using Bellhop.Health;
 using Bellhop.Jobs;
 using Bellhop.Logging;
 using Bellhop.Nodes;
@@ -34,6 +35,7 @@ internal sealed class ClaimLoop(
     JobExecutor executor,
     RetryDecider retries,
     JobEventDispatcher events,
+    HealthSignals health,
     NodeIdentity node,
     TimeProvider time,
     ILogger<ClaimLoop> logger) : IDisposable
@@ -43,6 +45,12 @@ internal sealed class ClaimLoop(
     private CancellationTokenSource? _stopping;
     private SemaphoreSlim? _slots;
     private Task? _loop;
+
+    /// <summary>
+    /// Whether the loop is claiming, or was never needed: false once it has ended or faulted. A node with no job it could
+    /// run starts no loop, and is not stalled for lacking one.
+    /// </summary>
+    public bool IsAlive => Volatile.Read(ref _loop) is not { IsCompleted: true };
 
     /// <summary>
     /// Starts claiming from <paramref name="queues"/>, at most <paramref name="limit"/> jobs at once. A node with no job
@@ -136,6 +144,7 @@ internal sealed class ClaimLoop(
             try
             {
                 claimed = await store.ClaimJobAsync(claim, stopping).ConfigureAwait(false);
+                health.Claims.PassSucceeded();
                 if (failures.Succeeded() is > 0 and var failedPasses)
                 {
                     BellhopLog.ClaimRecovered(logger, failedPasses);
@@ -148,6 +157,7 @@ internal sealed class ClaimLoop(
             }
             catch (Exception exception)
             {
+                health.Claims.PassFailed();
                 if (failures.Failed())
                 {
                     BellhopLog.ClaimFailed(logger, failures.Count, interval, exception);
@@ -222,6 +232,7 @@ internal sealed class ClaimLoop(
                     if (outcome.Failure is { } thrown)
                     {
                         BellhopLog.JobExecutionFailed(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, thrown);
+                        health.AttemptFailed();
 
                         // Still under the heartbeat, so a slow retry policy cannot let the lease run out.
                         failed = (thrown, await retries.DecideAsync(job, thrown).ConfigureAwait(false));
@@ -373,6 +384,7 @@ internal sealed class ClaimLoop(
         else
         {
             BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, verdict.Reason);
+            health.JobDeadLettered();
             await events.DeadLetteredAsync(jobEvent, stopping).ConfigureAwait(false);
         }
     }

@@ -40,6 +40,9 @@ internal sealed class HeartbeatDuty(
     private CancellationTokenSource? _stopping;
     private Task? _loop;
 
+    /// <summary>Whether the duty is running, or not started yet: false once its loop has ended or faulted.</summary>
+    public bool IsAlive => Volatile.Read(ref _loop) is not { IsCompleted: true };
+
     /// <summary>How often the node sends a heartbeat: LeaseDuration / 3, or NodeLostAfter / 3 when that is shorter.</summary>
     public static TimeSpan IntervalFor(BellhopOptions options)
     {

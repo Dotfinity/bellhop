@@ -54,6 +54,7 @@ internal sealed class JobNode : IAsyncDisposable
     /// <param name="claims">
     /// False gives the worker only <see cref="NoClaimsQueue"/> to drain, so it runs its duties but claims no job.
     /// </param>
+    /// <param name="nodeClock">The node's clock, such as one that can fail; a new fake set to <paramref name="clock"/> when null.</param>
     public static async Task<JobNode> StartAsync(
         IJobStore store,
         bool worker = false,
@@ -61,9 +62,10 @@ internal sealed class JobNode : IAsyncDisposable
         Action<BellhopBuilder>? configure = null,
         IDictionary<string, string?>? configuration = null,
         DateTimeOffset? clock = null,
-        bool claims = true)
+        bool claims = true,
+        FakeTimeProvider? nodeClock = null)
     {
-        var node = Create(store, worker, client, configure, configuration, clock, claims);
+        var node = Create(store, worker, client, configure, configuration, clock, claims, nodeClock);
         await node.Host.StartAsync(TestContext.Current.CancellationToken);
         return node;
     }
@@ -76,10 +78,11 @@ internal sealed class JobNode : IAsyncDisposable
         Action<BellhopBuilder>? configure = null,
         IDictionary<string, string?>? configuration = null,
         DateTimeOffset? clock = null,
-        bool claims = true)
+        bool claims = true,
+        FakeTimeProvider? nodeClock = null)
     {
         var observed = store as ObservedStore ?? new ObservedStore(store);
-        var nodeClock = new FakeTimeProvider(clock ?? Start);
+        nodeClock ??= new FakeTimeProvider(clock ?? Start);
         var logs = new CapturingLoggerProvider();
         var builder = HostingTesting.Builder(configuration);
         builder.Logging.AddProvider(logs);

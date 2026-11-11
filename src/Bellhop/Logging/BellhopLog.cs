@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Storage;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 
 namespace Bellhop.Logging;
@@ -86,6 +87,23 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 1014, EventName = "NodeHeartbeatRecovered", Level = LogLevel.Information,
         Message = "Bellhop records this node's heartbeat again, after {FailedPasses} failed heartbeats in a row.")]
     public static partial void NodeHeartbeatRecovered(ILogger logger, int failedPasses);
+
+    [LoggerMessage(EventId = 1020, EventName = "NodeHealthWorsened", Level = LogLevel.Warning,
+        Message = "Bellhop's health check reports this node {Status}, after {Previous}: {Reasons}.")]
+    public static partial void NodeHealthWorsened(ILogger logger, HealthStatus status, HealthStatus previous, string reasons);
+
+    [LoggerMessage(EventId = 1021, EventName = "NodeHealthImproved", Level = LogLevel.Information,
+        Message = "Bellhop's health check reports this node {Status}, after {Previous}: {Reasons}.")]
+    public static partial void NodeHealthImproved(ILogger logger, HealthStatus status, HealthStatus previous, string reasons);
+
+    [LoggerMessage(EventId = 1022, EventName = "HealthCheckStoreFailed", Level = LogLevel.Warning,
+        Message = "Bellhop's health check could not reach the store (failed runs in a row: {FailedRuns}), so it reports " +
+            "this node Unhealthy. While the failures last, they are logged at Debug as HealthCheckStoreStillFailing, and here again once a minute.")]
+    public static partial void HealthCheckStoreFailed(ILogger logger, int failedRuns, Exception exception);
+
+    [LoggerMessage(EventId = 1023, EventName = "HealthCheckStoreStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop's health check still could not reach the store (failed runs in a row: {FailedRuns}).")]
+    public static partial void HealthCheckStoreStillFailing(ILogger logger, int failedRuns, Exception exception);
 
     [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
         Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +

@@ -97,4 +97,50 @@ public sealed class BellhopOptions
     /// each job when the job is created. Assign a new list to replace the configured one: configuration and code are not merged.
     /// </summary>
     public IReadOnlyList<TimeSpan>? RetryDelays { get; set; }
+
+    /// <summary>
+    /// How long a job may wait to be claimed, by the store's clock, before the health check reports the node Degraded;
+    /// 60 seconds by default, at least 1 second and at most 1 day. The wait is the longest of the enqueued jobs in queues
+    /// that are not paused, counted from when each last entered Enqueued.
+    /// </summary>
+    public TimeSpan SchedulingLagThreshold { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// How many jobs this node may dead-letter within <see cref="DeadLetterGrowthWindow"/> before the health check
+    /// reports it Degraded: more than this many degrade it. 100 by default, from 0 to 100,000.
+    /// </summary>
+    public int DeadLetterGrowthThreshold { get; set; } = 100;
+
+    /// <summary>
+    /// The sliding window in which <see cref="DeadLetterGrowthThreshold"/> counts dead letters; 15 minutes by default, at
+    /// least 1 second and at most 1 day.
+    /// </summary>
+    public TimeSpan DeadLetterGrowthWindow { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// How many of this node's attempts may fail within <see cref="FailureWindow"/> before the health check reports it
+    /// Degraded: more than this many degrade it. An attempt fails when its job throws, including the attempt that
+    /// dead-letters it. 50 by default, from 0 to 100,000.
+    /// </summary>
+    public int FailureThreshold { get; set; } = 50;
+
+    /// <summary>
+    /// The sliding window in which <see cref="FailureThreshold"/> counts failed attempts; 5 minutes by default, at least
+    /// 1 second and at most 1 day.
+    /// </summary>
+    public TimeSpan FailureWindow { get; set; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// How many worker nodes must have sent a heartbeat within <see cref="NodeLostAfter"/> for a worker node's health
+    /// check to pass; fewer report every worker node Unhealthy at once. 1 by default, which never fails because the
+    /// reporting node counts itself; from 1 to 1,000. Nodes without the worker neither check nor count.
+    /// </summary>
+    public int MinNodesAlive { get; set; } = 1;
+
+    /// <summary>
+    /// How many health check runs in a row must pass before a Degraded node reports Healthy again; 3 by default, from 1
+    /// to 100. A node starts Unhealthy, and the first run that passes after it was Unhealthy reports Degraded and counts
+    /// as the first of these runs. Each time the health check service runs the check is one run.
+    /// </summary>
+    public int HealthyAfterPasses { get; set; } = 3;
 }

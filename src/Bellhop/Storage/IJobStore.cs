@@ -419,4 +419,19 @@ public interface IJobStore : IJobIndex
     /// <returns>The records; empty when no worker node has sent a heartbeat to this store.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Reads how long the job that has waited longest to be claimed has waited: the store's current time minus when it
+    /// last entered <see cref="JobState.Enqueued"/>, as its history records it, over the enqueued jobs in queues that
+    /// are not paused. Reads the store's clock once. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Jobs held back by a queue's concurrency limit count; jobs in a paused queue do not, and while the maintenance
+    /// pause is on nothing does, since an operator stopped those claims on purpose. Scheduled, failed and unroutable
+    /// jobs do not count until they are enqueued.
+    /// </remarks>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The longest wait; <see cref="TimeSpan.Zero"/> when no job counts.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct);
 }

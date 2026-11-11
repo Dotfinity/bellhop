@@ -6,6 +6,11 @@ namespace Bellhop.Hosting;
 
 internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
 {
+    // Each health window keeps up to its threshold + 1 times, so the bound caps that memory.
+    private const int MaxHealthCount = 100_000;
+    private const int MaxMinNodesAlive = 1000;
+    private const int MaxHealthyAfterPasses = 100;
+
     // Longer is almost always the bare-number trap ("30" is 30 days), and a timer cannot wait past about 49 days.
     private static readonly TimeSpan MaxPollInterval = TimeSpan.FromDays(1);
 
@@ -13,7 +18,8 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
     private static readonly TimeSpan MinLeaseDuration = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MaxLeaseDuration = TimeSpan.FromDays(1);
 
-    // NodeLostAfter and UnroutableAfter: shorter would outpace the heartbeats; longer has PollInterval's traps.
+    // NodeLostAfter and UnroutableAfter: shorter would outpace the heartbeats; longer has PollInterval's traps. The
+    // health check's windows and lag threshold share the bounds: below a second they would judge single store calls.
     private static readonly TimeSpan MinWait = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MaxWait = TimeSpan.FromDays(1);
 
@@ -109,21 +115,37 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 "Give durations such as 00:00:10, or remove it for 10 s, 1 min, 5 min and 30 min.");
         }
 
-        return ValidateOptionsResult.Success;
+        return FindHealthProblem(options) is { } health ? ValidateOptionsResult.Fail(health) : ValidateOptionsResult.Success;
     }
 
-    /// <summary>Why a wait whose default is 5 minutes is not valid; null when it is.</summary>
-    private static string? FindWaitProblem(string option, TimeSpan value)
+    /// <summary>Why one of the health check's thresholds is not valid; null when all are.</summary>
+    private static string? FindHealthProblem(BellhopOptions options) =>
+        FindWaitProblem(nameof(BellhopOptions.SchedulingLagThreshold), options.SchedulingLagThreshold, "00:01:00", "60 seconds", "60-second")
+        ?? FindCountProblem(nameof(BellhopOptions.DeadLetterGrowthThreshold), options.DeadLetterGrowthThreshold, 0, MaxHealthCount, "100")
+        ?? FindWaitProblem(nameof(BellhopOptions.DeadLetterGrowthWindow), options.DeadLetterGrowthWindow, "00:15:00", "15 minutes", "15-minute")
+        ?? FindCountProblem(nameof(BellhopOptions.FailureThreshold), options.FailureThreshold, 0, MaxHealthCount, "50")
+        ?? FindWaitProblem(nameof(BellhopOptions.FailureWindow), options.FailureWindow, "00:05:00", "5 minutes", "5-minute")
+        ?? FindCountProblem(nameof(BellhopOptions.MinNodesAlive), options.MinNodesAlive, 1, MaxMinNodesAlive, "1")
+        ?? FindCountProblem(nameof(BellhopOptions.HealthyAfterPasses), options.HealthyAfterPasses, 1, MaxHealthyAfterPasses, "3");
+
+    /// <summary>Why a wait of at least 1 second and at most 1 day is not valid; null when it is.</summary>
+    private static string? FindWaitProblem(
+        string option, TimeSpan value, string example = "00:05:00", string exampleWords = "5 minutes", string defaultText = "5-minute")
     {
         var name = $"{BellhopOptions.SectionName}:{option}";
         var text = value.ToString("c", CultureInfo.InvariantCulture);
         if (value < MinWait)
         {
-            return $"{name} is {text}; it must be at least 1 second. Set a duration such as 00:05:00, or remove it for the 5-minute default.";
+            return $"{name} is {text}; it must be at least 1 second. Set a duration such as {example}, or remove it for the {defaultText} default.";
         }
 
         return value > MaxWait
-            ? $"{name} is {text}; it must be at most 1 day. A bare number is read as days: write 00:05:00 for 5 minutes."
+            ? $"{name} is {text}; it must be at most 1 day. A bare number is read as days: write {example} for {exampleWords}."
             : null;
     }
+
+    private static string? FindCountProblem(string option, int value, int min, int max, string defaultText) =>
+        value < min || value > max
+            ? $"{BellhopOptions.SectionName}:{option} is {value}; it must be from {min} to {max}. Give a whole number, or remove it for the default of {defaultText}."
+            : null;
 }

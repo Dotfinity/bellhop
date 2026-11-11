@@ -166,9 +166,26 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         RecoveryFailure = failure;
     }
 
-    public Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct) => inner.GetUtcNowAsync(ct);
+    /// <summary>Thrown by GetUtcNowAsync instead of reading the store's clock, as by a store that cannot be reached.</summary>
+    public Exception? ClockFailure { get; set; }
 
-    public Task<StoreSchema> GetSchemaAsync(CancellationToken ct) => inner.GetSchemaAsync(ct);
+    /// <summary>Awaited by GetUtcNowAsync, with the call's token, before it reads the store's clock.</summary>
+    public Task? HoldClock { get; set; }
+
+    /// <summary>The schema state to report instead of the inner store's, as when another node migrated the store.</summary>
+    public StoreSchema? Schema { get; set; }
+
+    public async Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct)
+    {
+        if (HoldClock is { } hold)
+        {
+            await hold.WaitAsync(ct);
+        }
+
+        return ClockFailure is { } failure ? throw failure : await inner.GetUtcNowAsync(ct);
+    }
+
+    public async Task<StoreSchema> GetSchemaAsync(CancellationToken ct) => Schema ?? await inner.GetSchemaAsync(ct);
 
     public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct) => inner.MigrateAsync(ct);
 
@@ -420,6 +437,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     }
 
     public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => inner.GetNodesAsync(ct);
+
+    public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => inner.GetSchedulingLagAsync(ct);
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

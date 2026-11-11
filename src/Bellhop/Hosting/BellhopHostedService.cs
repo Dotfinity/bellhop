@@ -107,7 +107,7 @@ internal sealed class BellhopHostedService(
             return true;
         }
 
-        if (stored == expected - 1 && stored > 0)
+        if (IsAccepted(schema))
         {
             return false;
         }
@@ -120,6 +120,14 @@ internal sealed class BellhopHostedService(
             $", and {BellhopOptions.SectionName}:{nameof(BellhopOptions.AutoMigrate)} is false. Apply {script}, then " +
             $"restart; or set {BellhopOptions.SectionName}:{nameof(BellhopOptions.AutoMigrate)} to true to migrate at startup.");
     }
+
+    /// <summary>
+    /// Whether a node runs on the stored schema as it is: the expected version, or the one before it, during a rolling
+    /// deploy. A store with no Bellhop schema (version 0) is never accepted.
+    /// </summary>
+    internal static bool IsAccepted(StoreSchema schema) =>
+        schema.StoredVersion == schema.ExpectedVersion
+        || (schema.StoredVersion == schema.ExpectedVersion - 1 && schema.StoredVersion > 0);
 
     private static void ThrowIfNewer(StoreSchema schema)
     {

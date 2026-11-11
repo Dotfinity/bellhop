@@ -1,6 +1,7 @@
 using Bellhop;
 using Bellhop.Events;
 using Bellhop.Execution;
+using Bellhop.Health;
 using Bellhop.Hosting;
 using Bellhop.Nodes;
 using Bellhop.Serialization;
@@ -61,6 +62,7 @@ public static class BellhopServiceCollectionExtensions
         services.TryAddSingleton<JobContextAccessor>();
         services.TryAddSingleton<IJobContextAccessor>(provider => provider.GetRequiredService<JobContextAccessor>());
         services.TryAddSingleton<JobEventDispatcher>();
+        services.TryAddSingleton<HealthSignals>();
         registration.AddStoreServices(services);
         services.TryAddSingleton(_ => BuildTooling.FromEntryAssembly());
 

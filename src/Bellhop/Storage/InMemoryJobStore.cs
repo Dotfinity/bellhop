@@ -556,6 +556,42 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <inheritdoc/>
+    public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (_maintenance)
+            {
+                return Task.FromResult(TimeSpan.Zero);
+            }
+
+            var now = Now();
+            var lag = TimeSpan.Zero;
+            foreach (var (queue, waiting) in _enqueued)
+            {
+                if (_queues.TryGetValue(queue, out var settings) && settings.IsPaused)
+                {
+                    continue;
+                }
+
+                // Claim order puts priority first, so the longest wait can be anywhere in the queue.
+                foreach (var entry in waiting)
+                {
+                    var wait = now - _jobs[entry.Id].EnqueuedAt;
+                    if (wait > lag)
+                    {
+                        lag = wait;
+                    }
+                }
+            }
+
+            return Task.FromResult(lag);
+        }
+    }
+
     /// <summary>
     /// Writes a job in any state directly, for tests that need a state no operation produces yet, such as a failed job
     /// waiting for its retry, or a job left with the attempt and lease token of an earlier run. Scheduled and failed

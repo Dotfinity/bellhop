@@ -1,0 +1,233 @@
+using System.Globalization;
+using Bellhop.Hosting;
+using Bellhop.Logging;
+using Bellhop.Nodes;
+using Bellhop.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Bellhop.Health;
+
+/// <summary>
+/// The Bellhop health check that AddBellhopHealthCheck registers. Each time the health check service runs it is one
+/// run: it checks the node, its store and its worker, and moves the node's health on by <see cref="HealthState.Next"/>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Unhealthy while the node is not running, the store cannot be reached, the stored schema is neither the expected
+/// version nor the one before it, or, on a worker node, the worker's loops are not running, a loop has failed
+/// <see cref="StallWatch.StalledAfterFailedPasses"/> passes in a row, or fewer than MinNodesAlive worker nodes have
+/// sent a heartbeat within NodeLostAfter. Degraded while scheduling lag, this node's dead letters or its failed attempts
+/// pass their thresholds.
+/// </para>
+/// <para>
+/// One instance holds the node's health, however many registrations or endpoints run it; runs at the same time each
+/// count. The description never holds an exception's message, since it may reach an HTTP response; a store failure is
+/// the result's exception and is logged.
+/// </para>
+/// </remarks>
+internal sealed class BellhopHealthCheck(
+    BellhopRegistration registration,
+    HealthSignals signals,
+    IServiceProvider services,
+    IOptions<BellhopOptions> options,
+    TimeProvider time,
+    ILogger<BellhopHealthCheck> logger) : IHealthCheck
+{
+    private readonly Lock _gate = new();
+    private readonly FailureStreak _storeFailures = new(time);
+    private HealthState _state = HealthState.Initial;
+    private BellhopHostedService? _node;
+    private BellhopWorker? _worker;
+
+    public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
+    {
+        var settings = options.Value;
+        var unhealthy = new List<string>();
+        var degraded = new List<string>();
+        Exception? storeFailure = null;
+        var storeChecked = false;
+
+        var node = FindNode();
+        if (node?.State is not NodeState.Running)
+        {
+            unhealthy.Add(DescribeNotRunning(node?.State));
+        }
+        else
+        {
+            // A running node has connected, so it always has a store.
+            var store = node.Store ?? throw new InvalidOperationException("The Bellhop node is running without a store.");
+            storeChecked = true;
+            try
+            {
+                await CheckStoreAsync(store, settings, unhealthy, degraded, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                // A cancelled run is a store that did not answer in time: reported, not thrown, so the run still counts.
+                storeFailure = exception;
+                unhealthy.Add(exception is OperationCanceledException
+                    ? "the store did not answer before the health check was cancelled"
+                    : $"the store could not be reached ({exception.GetType().Name})");
+            }
+
+            CheckWorker(unhealthy);
+            CheckSignals(settings, degraded);
+        }
+
+        HealthState previous, next;
+        var failedRuns = 0;
+        var warn = false;
+        lock (_gate)
+        {
+            previous = _state;
+            next = previous.Next(unhealthy.Count > 0, degraded.Count > 0, settings.HealthyAfterPasses);
+            _state = next;
+            if (storeFailure is not null)
+            {
+                warn = _storeFailures.Failed();
+                failedRuns = _storeFailures.Count;
+            }
+            else if (storeChecked)
+            {
+                _storeFailures.Succeeded();
+            }
+        }
+
+        var reasons = Describe(next, unhealthy, degraded, settings.HealthyAfterPasses);
+        Log(previous.Status, next.Status, reasons, storeFailure, failedRuns, warn);
+        return new HealthCheckResult(next.Status, $"Bellhop is {next.Status}: {reasons}.", storeFailure);
+    }
+
+    private static string DescribeNotRunning(NodeState? state) => state switch
+    {
+        NodeState.Starting => "the Bellhop node is starting",
+        NodeState.StartupFailed => "the Bellhop node failed to start",
+        NodeState.Stopped => "the Bellhop node has stopped",
+        NodeState.NotStarted => "the Bellhop node has not started",
+        _ => "the Bellhop node is not registered",
+    };
+
+    private static string Describe(HealthState state, List<string> unhealthy, List<string> degraded, int healthyAfterPasses)
+    {
+        if (unhealthy.Count > 0)
+        {
+            return string.Join("; ", unhealthy);
+        }
+
+        if (degraded.Count > 0)
+        {
+            return string.Join("; ", degraded);
+        }
+
+        return state.Status == HealthStatus.Healthy
+            ? "every check passed"
+            : $"every check passed, {state.Passes.ToString(CultureInfo.InvariantCulture)} of the " +
+                $"{healthyAfterPasses.ToString(CultureInfo.InvariantCulture)} runs in a row it needs to report Healthy";
+    }
+
+    private static string Text(TimeSpan value) => value.ToString("c", CultureInfo.InvariantCulture);
+
+    private async Task CheckStoreAsync(IJobStore store, BellhopOptions settings, List<string> unhealthy, List<string> degraded, CancellationToken ct)
+    {
+        var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
+
+        var schema = await store.GetSchemaAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+            $"The store {store.GetType().FullName} returned no schema from GetSchemaAsync; it must report its schema versions.");
+        if (!BellhopHostedService.IsAccepted(schema))
+        {
+            var accepted = schema.ExpectedVersion > 1
+                ? $"{schema.ExpectedVersion} or {schema.ExpectedVersion - 1}"
+                : schema.ExpectedVersion.ToString(CultureInfo.InvariantCulture);
+            unhealthy.Add($"the store's schema is version {schema.StoredVersion}, and this node runs on version {accepted}");
+        }
+
+        if (registration.HasWorker)
+        {
+            var nodes = await store.GetNodesAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                $"The store {store.GetType().FullName} returned no list from GetNodesAsync; it must return its node records.");
+            var alive = nodes.Count(record => record.IsAliveAt(now, settings.NodeLostAfter));
+            if (alive < settings.MinNodesAlive)
+            {
+                unhealthy.Add(
+                    $"{alive} worker nodes have sent a heartbeat within {Text(settings.NodeLostAfter)}, fewer than " +
+                    $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.MinNodesAlive)} ({settings.MinNodesAlive})");
+            }
+        }
+
+        var lag = await store.GetSchedulingLagAsync(ct).ConfigureAwait(false);
+        if (lag > settings.SchedulingLagThreshold)
+        {
+            degraded.Add(
+                $"a job has waited {Text(lag)} to be claimed, longer than " +
+                $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.SchedulingLagThreshold)} ({Text(settings.SchedulingLagThreshold)})");
+        }
+    }
+
+    private void CheckWorker(List<string> unhealthy)
+    {
+        if (!registration.HasWorker)
+        {
+            return;
+        }
+
+        _worker ??= services.GetRequiredService<BellhopWorker>();
+        if (!_worker.IsAlive)
+        {
+            unhealthy.Add("the worker's loops are not running");
+        }
+
+        foreach (var loop in signals.StalledLoops())
+        {
+            unhealthy.Add($"{loop.Activity} failed {loop.FailedPasses.ToString(CultureInfo.InvariantCulture)} times in a row, stalling processing");
+        }
+    }
+
+    private void CheckSignals(BellhopOptions settings, List<string> degraded)
+    {
+        if (signals.DeadLettersExceeded())
+        {
+            degraded.Add(
+                $"this node dead-lettered more than {settings.DeadLetterGrowthThreshold.ToString(CultureInfo.InvariantCulture)} jobs " +
+                $"within {Text(settings.DeadLetterGrowthWindow)} ({BellhopOptions.SectionName}:{nameof(BellhopOptions.DeadLetterGrowthThreshold)})");
+        }
+
+        if (signals.FailuresExceeded())
+        {
+            degraded.Add(
+                $"more than {settings.FailureThreshold.ToString(CultureInfo.InvariantCulture)} attempts failed on this node " +
+                $"within {Text(settings.FailureWindow)} ({BellhopOptions.SectionName}:{nameof(BellhopOptions.FailureThreshold)})");
+        }
+    }
+
+    private BellhopHostedService? FindNode() =>
+        _node ??= services.GetServices<IHostedService>().OfType<BellhopHostedService>().FirstOrDefault();
+
+    private void Log(HealthStatus previous, HealthStatus status, string reasons, Exception? storeFailure, int failedRuns, bool warn)
+    {
+        if (storeFailure is not null)
+        {
+            if (warn)
+            {
+                BellhopLog.HealthCheckStoreFailed(logger, failedRuns, storeFailure);
+            }
+            else
+            {
+                BellhopLog.HealthCheckStoreStillFailing(logger, failedRuns, storeFailure);
+            }
+        }
+
+        // HealthStatus orders Unhealthy, Degraded, Healthy from worst to best.
+        if (status < previous)
+        {
+            BellhopLog.NodeHealthWorsened(logger, status, previous, reasons);
+        }
+        else if (status > previous)
+        {
+            BellhopLog.NodeHealthImproved(logger, status, previous, reasons);
+        }
+    }
+}

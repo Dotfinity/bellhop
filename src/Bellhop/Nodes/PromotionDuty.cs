@@ -1,3 +1,4 @@
+using Bellhop.Health;
 using Bellhop.Logging;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
@@ -15,7 +16,12 @@ namespace Bellhop.Nodes;
 /// full batch. The node's clock only paces it; whether a job is due is the store's decision. While the store keeps
 /// failing, only the first failure and then one a minute are warnings, so an outage does not flood the log.
 /// </remarks>
-internal sealed class PromotionDuty(IOptions<BellhopOptions> options, NodeIdentity node, TimeProvider time, ILogger<PromotionDuty> logger) : IDisposable
+internal sealed class PromotionDuty(
+    IOptions<BellhopOptions> options,
+    HealthSignals health,
+    NodeIdentity node,
+    TimeProvider time,
+    ILogger<PromotionDuty> logger) : IDisposable
 {
     public const int BatchSize = 1000;
 
@@ -23,6 +29,9 @@ internal sealed class PromotionDuty(IOptions<BellhopOptions> options, NodeIdenti
 
     private CancellationTokenSource? _stopping;
     private Task? _loop;
+
+    /// <summary>Whether the duty is running, or not started yet: false once its loop has ended or faulted.</summary>
+    public bool IsAlive => Volatile.Read(ref _loop) is not { IsCompleted: true };
 
     public void Start(IJobStore store)
     {
@@ -69,6 +78,7 @@ internal sealed class PromotionDuty(IOptions<BellhopOptions> options, NodeIdenti
             try
             {
                 fullBatch = await PromoteAsync(store, stopping).ConfigureAwait(false);
+                health.Promotion.PassSucceeded();
                 if (failures.Succeeded() is > 0 and var failedPasses)
                 {
                     BellhopLog.PromotionRecovered(logger, failedPasses);
@@ -80,6 +90,7 @@ internal sealed class PromotionDuty(IOptions<BellhopOptions> options, NodeIdenti
             }
             catch (Exception exception)
             {
+                health.Promotion.PassFailed();
                 if (failures.Failed())
                 {
                     BellhopLog.PromotionFailed(logger, failures.Count, interval, exception);
