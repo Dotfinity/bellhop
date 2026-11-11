@@ -24,9 +24,11 @@ namespace Bellhop.Health;
 /// pass their thresholds.
 /// </para>
 /// <para>
-/// One instance holds the node's health, however many registrations or endpoints run it; runs at the same time each
-/// count. The description never holds an exception's message, since it may reach an HTTP response; a store failure is
-/// the result's exception and is logged.
+/// One instance holds the node's health, however many registrations or endpoints run it. Passing runs that overlap each
+/// count. A run that finishes after a later-started run has counted is overtaken: it still counts if it passed and no
+/// failing run started after it, and otherwise changes nothing and reports the latest result, so a slow run cannot
+/// overwrite what newer runs saw. The description never holds an exception's message, since it may reach an HTTP
+/// response; a counted run's store failure is the result's exception and is logged.
 /// </para>
 /// </remarks>
 internal sealed class BellhopHealthCheck(
@@ -40,6 +42,10 @@ internal sealed class BellhopHealthCheck(
     private readonly Lock _gate = new();
     private readonly FailureStreak _storeFailures = new(time);
     private HealthState _state = HealthState.Initial;
+    private long _started;
+    private long _counted;
+    private long _lastFailed;
+    private HealthCheckResult _latest;
     private BellhopHostedService? _node;
     private BellhopWorker? _worker;
 
@@ -52,6 +58,12 @@ internal sealed class BellhopHealthCheck(
     /// </exception>
     public async Task<HealthCheckResult> CheckHealthAsync(TimeSpan timeout, CancellationToken ct)
     {
+        long run;
+        lock (_gate)
+        {
+            run = ++_started;
+        }
+
         var settings = options.Value;
         var unhealthy = new List<string>();
         var degraded = new List<string>();
@@ -69,10 +81,10 @@ internal sealed class BellhopHealthCheck(
             var store = node.Store ?? throw new InvalidOperationException("The Bellhop node is running without a store.");
             storeChecked = true;
             using var deadline = timeout == Timeout.InfiniteTimeSpan ? new CancellationTokenSource() : new CancellationTokenSource(timeout, time);
-            using var run = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+            using var calls = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
             try
             {
-                await CheckStoreAsync(store, settings, unhealthy, degraded, run.Token).ConfigureAwait(false);
+                await CheckStoreAsync(store, settings, unhealthy, degraded, calls.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -92,10 +104,24 @@ internal sealed class BellhopHealthCheck(
         }
 
         HealthState previous, next;
+        HealthCheckResult result;
+        string reasons;
         var failedRuns = 0;
         var warn = false;
+        var failed = unhealthy.Count > 0 || degraded.Count > 0;
         lock (_gate)
         {
+            if (run < _counted && (failed || run < _lastFailed))
+            {
+                return _latest;
+            }
+
+            _counted = Math.Max(_counted, run);
+            if (failed)
+            {
+                _lastFailed = run;
+            }
+
             previous = _state;
             next = previous.Next(unhealthy.Count > 0, degraded.Count > 0, settings.HealthyAfterPasses);
             _state = next;
@@ -108,11 +134,14 @@ internal sealed class BellhopHealthCheck(
             {
                 _storeFailures.Succeeded();
             }
+
+            reasons = Describe(next, unhealthy, degraded, settings.HealthyAfterPasses);
+            result = new HealthCheckResult(next.Status, $"Bellhop is {next.Status}: {reasons}.", storeFailure);
+            _latest = result;
         }
 
-        var reasons = Describe(next, unhealthy, degraded, settings.HealthyAfterPasses);
         Log(previous.Status, next.Status, reasons, storeFailure, failedRuns, warn);
-        return new HealthCheckResult(next.Status, $"Bellhop is {next.Status}: {reasons}.", storeFailure);
+        return result;
     }
 
     private static string DescribeNotRunning(NodeState? state) => state switch

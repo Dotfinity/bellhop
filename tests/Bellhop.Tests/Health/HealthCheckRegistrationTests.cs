@@ -239,7 +239,7 @@ public sealed class HealthCheckRegistrationTests
     [Fact]
     [Trait("Req", "TECH-101")]
     [Trait("Req", "REQ-35")]
-    public async Task RunsAtTheSameTime_EachCount_AndNoneIsLost()
+    public async Task PassingRunsAtTheSameTime_EachCount_AndNoneIsLost()
     {
         await using var node = await JobNode.StartAsync(
             new InMemoryJobStore(new ManualClock(JobNode.Start)),

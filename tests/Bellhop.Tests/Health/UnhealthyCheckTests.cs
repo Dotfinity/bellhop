@@ -164,6 +164,58 @@ public sealed class UnhealthyCheckTests
         node.Logged("NodeHealthWorsened").Should().BeEmpty();
     }
 
+    [Fact]
+    [Trait("Req", "REQ-31")]
+    [Trait("Req", "REQ-35")]
+    public async Task SlowRun_ThatFailsAfterALaterRunHasPassed_ChangesNothing_AndReportsTheLaterResult()
+    {
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)));
+        await using var node = await JobNode.StartAsync(store, configure: b => b.AddHealthCheck());
+        await node.BecomeHealthyAsync();
+        var hang = new TaskCompletionSource();
+        store.HoldClock = hang.Task;
+
+        var slow = node.CheckHealthAsync();
+        await Eventually.Async(() => store.HeldClockReads > 0, "the slow run is waiting for the store");
+        store.HoldClock = null;
+        var later = await node.CheckHealthAsync();
+        hang.SetException(new IOException("connection reset"));
+        var overtaken = await slow;
+        var next = await node.CheckHealthAsync();
+
+        later.Status.Should().Be(HealthStatus.Healthy);
+        overtaken.Status.Should().Be(HealthStatus.Healthy, "a run that a later-started run overtook reports the later result");
+        overtaken.Description.Should().Be(later.Description);
+        next.Status.Should().Be(HealthStatus.Healthy, "the overtaken run's failure is older than the later run's pass, so it did not count");
+        node.Logged("NodeHealthWorsened").Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-32")]
+    [Trait("Req", "REQ-58")]
+    public async Task SlowRun_ThatPassesAfterALaterRunHasFailed_ChangesNothing_AndReportsTheLaterResult()
+    {
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)));
+        await using var node = await JobNode.StartAsync(store, configure: b => b.AddHealthCheck());
+        await node.BecomeHealthyAsync();
+        var hang = new TaskCompletionSource();
+        store.HoldClock = hang.Task;
+
+        var slow = node.CheckHealthAsync();
+        await Eventually.Async(() => store.HeldClockReads > 0, "the slow run is waiting for the store");
+        store.HoldClock = null;
+        store.Schema = new StoreSchema(3, 1);
+        var later = await node.CheckHealthAsync();
+        store.Schema = null;
+        hang.SetResult();
+        var overtaken = await slow;
+        var next = await node.CheckHealthAsync();
+
+        later.Status.Should().Be(HealthStatus.Unhealthy);
+        overtaken.Status.Should().Be(HealthStatus.Unhealthy, "a pass that started before a counted failure is older than it");
+        next.Status.Should().Be(HealthStatus.Degraded, "the first pass after the failure takes the node to Degraded");
+    }
+
     [Theory]
     [Trait("Req", "REQ-32")]
     [InlineData(1, 1, true)]
