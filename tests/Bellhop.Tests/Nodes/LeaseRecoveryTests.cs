@@ -418,7 +418,7 @@ public sealed class LeaseRecoveryTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var shared = new InMemoryJobStore(storeClock);
-        var observer = new DeadLetterObserver();
+        var observer = new DeadLetterObserver(hangs: false);
         await using var node = await JobNode.StartAsync(
             shared, worker: true, claims: false, configure: b => b.AddObserver(observer, new EventLog()));
         var (id, leaseEnd) = await ClaimedByAnotherNodeAsync(shared, maxAttempts: 1);
@@ -436,6 +436,36 @@ public sealed class LeaseRecoveryTests
         node.Logged("JobDeadLettered").Should().ContainSingle().Which.Message.Should().Contain(id.Value);
     }
 
+    [Fact]
+    [Trait("Req", "LIV-101")]
+    [Trait("Req", "REQ-133")]
+    [Trait("Req", "REQ-169")]
+    public async Task DeadLetterObserverThatHangs_HoldsUpNeitherLaterRecoveryNorTheOtherDeadLettersOfItsPass()
+    {
+        var storeClock = new ManualClock(JobNode.Start);
+        var shared = new InMemoryJobStore(storeClock);
+        var observer = new DeadLetterObserver(hangs: true);
+        await using var node = await JobNode.StartAsync(
+            shared, worker: true, claims: false, configure: b => b.AddObserver(observer, new EventLog()));
+        var (first, firstLeaseEnd) = await ClaimedByAnotherNodeAsync(shared, maxAttempts: 1);
+        var (second, _) = await ClaimedByAnotherNodeAsync(shared, maxAttempts: 1);
+        storeClock.Now = firstLeaseEnd + TimeSpan.FromSeconds(1);
+        var (later, laterLeaseEnd) = await ClaimedByAnotherNodeAsync(shared);
+
+        await Eventually.Async(
+            () => observer.Entered.Count == 2, "both dead letters reached the observer", () => node.Clock.Advance(node.PollInterval), TimeSpan.FromSeconds(5));
+        node.Logged("JobDeadLettered").Select(e => e.Message).Should().SatisfyRespectively(
+            m => m.Should().Contain(first.Value), m => m.Should().Contain(second.Value));
+
+        storeClock.Now = laterLeaseEnd + TimeSpan.FromSeconds(1);
+        await Eventually.Async(
+            () => shared.Job(later).State == JobState.Enqueued,
+            "the job whose lease ended later was taken back while the observer still hangs",
+            () => node.Clock.Advance(node.PollInterval),
+            TimeSpan.FromSeconds(5));
+        observer.Entered.Should().HaveCount(2, "the observer has not returned, and no event was raised twice");
+    }
+
     /// <summary>Stores a plain job and claims it for a node that is not running, as one that crashed would leave it.</summary>
     private static async Task<(JobId Id, DateTimeOffset LeaseEnd)> ClaimedByAnotherNodeAsync(IJobStore store, int maxAttempts = 5)
     {
@@ -446,14 +476,17 @@ public sealed class LeaseRecoveryTests
     }
 }
 
-/// <summary>Hears dead letters.</summary>
-public sealed class DeadLetterObserver : IJobEvents
+/// <summary>Hears dead letters; one that hangs never returns from one until the node stops.</summary>
+public sealed class DeadLetterObserver(bool hangs) : IJobEvents
 {
     public ConcurrentQueue<JobId> Entered { get; } = new();
 
-    public Task OnDeadLettered(JobEvent jobEvent, CancellationToken ct)
+    public async Task OnDeadLettered(JobEvent jobEvent, CancellationToken ct)
     {
         Entered.Enqueue(jobEvent.JobId);
-        return Task.CompletedTask;
+        if (hangs)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+        }
     }
 }

@@ -21,7 +21,8 @@ namespace Bellhop.Nodes;
 /// </para>
 /// <para>
 /// A job enqueued again raises no event; one dead-lettered raises OnDeadLettered on this node once the store has moved
-/// it. While the store keeps failing, only the first failure and then one a minute are warnings.
+/// it, in a task of its own, as a run raises its events, so a slow observer holds up neither recovery nor the other
+/// events. While the store keeps failing, only the first failure and then one a minute are warnings.
 /// </para>
 /// </remarks>
 internal sealed class LeaseRecoveryDuty(
@@ -33,6 +34,8 @@ internal sealed class LeaseRecoveryDuty(
 {
     public const int BatchSize = 1000;
 
+    private readonly Lock _gate = new();
+    private readonly HashSet<Task> _raising = [];
     private CancellationTokenSource? _stopping;
     private Task? _loop;
 
@@ -49,7 +52,7 @@ internal sealed class LeaseRecoveryDuty(
         _loop = Task.Run(() => RunAsync(store, stopping), CancellationToken.None);
     }
 
-    /// <summary>Stops the duty and waits for the pass in progress, if any, to end.</summary>
+    /// <summary>Stops the duty and waits for the pass in progress, if any, and the events it still raises, to end.</summary>
     public async Task StopAsync(CancellationToken ct)
     {
         if (_loop is null || _stopping is null)
@@ -59,6 +62,13 @@ internal sealed class LeaseRecoveryDuty(
 
         await _stopping.CancelAsync().ConfigureAwait(false);
         await _loop.WaitAsync(ct).ConfigureAwait(false);
+        Task[] raising;
+        lock (_gate)
+        {
+            raising = [.. _raising];
+        }
+
+        await Task.WhenAll(raising).WaitAsync(ct).ConfigureAwait(false);
         _stopping.Dispose();
         _loop = null;
         _stopping = null;
@@ -131,7 +141,8 @@ internal sealed class LeaseRecoveryDuty(
             if (job.State == JobState.DeadLettered)
             {
                 BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, JobTransitionReason.Interrupted);
-                await events.DeadLetteredAsync(EventOf(job), stopping).ConfigureAwait(false);
+                var jobEvent = EventOf(job);
+                Track(Task.Run(() => events.DeadLetteredAsync(jobEvent, stopping), CancellationToken.None));
             }
             else
             {
@@ -140,6 +151,27 @@ internal sealed class LeaseRecoveryDuty(
         }
 
         return recovered.Count >= BatchSize;
+    }
+
+    private void Track(Task raise)
+    {
+        lock (_gate)
+        {
+            _raising.Add(raise);
+        }
+
+        // Runs at once when the raise has already ended.
+        _ = raise.ContinueWith(
+            ended =>
+            {
+                lock (_gate)
+                {
+                    _raising.Remove(ended);
+                }
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private JobEvent EventOf(JobInfo job) =>
