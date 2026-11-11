@@ -112,7 +112,14 @@ because everything downstream inherits it.
 - Stack: C# on .NET 10 (the only target; .NET 8 reached end of support on 2026-11-10), xUnit v3 on Microsoft.Testing.Platform, AwesomeAssertions.
 - Build: `dotnet build Bellhop.slnx` (warnings are errors; the core has trim analysis on).
 - Test: `dotnet test --solution Bellhop.slnx`; filter with `-- --filter-trait "Req=TECH-1"`.
-- Gate: `bash eng/gate.sh` runs exactly what CI runs (audit, build, pack, every test with the package checks). Run it before every commit.
+- Fast loop: while iterating, build and run only the project that covers the change, filtered:
+  `dotnet test --project tests/Bellhop.Tests -- --filter-class "*.RetryTests"` (also
+  `--filter-namespace "Bellhop.Tests.Scheduling"`, `--filter-method`, `--filter-trait`). Exit code 8
+  means the filter matched nothing, not a pass. `src/Bellhop` is covered by `Bellhop.Tests`,
+  `src/Bellhop.Dashboard` by `Bellhop.Dashboard.Tests`. A `TestSupport` file that Dashboard.Tests links
+  needs both. `Bellhop.Packaging.Tests` packs `src/` itself (the slowest project): run it when
+  package metadata, dependencies or public types change. Run the gate once the change is complete.
+- Gate: `bash eng/gate.sh` runs exactly what CI runs (audit, build, pack, every test with the package checks). Run it before every commit, not on every iteration.
 - Packages: every project under `src/` is a first-party package and must pass the package checks in `tests/Bellhop.Packaging.Tests`. Package versions live in `Directory.Packages.props`.
 
 ## Conventions
