@@ -25,6 +25,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _returnCalls;
     private int _failureCalls;
     private int _recoverCalls;
+    private int _heldClockReads;
 
     public IJobStore Inner => inner;
 
@@ -172,6 +173,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Awaited by GetUtcNowAsync, with the call's token, before it reads the store's clock.</summary>
     public Task? HoldClock { get; set; }
 
+    /// <summary>How many GetUtcNowAsync calls have started waiting on <see cref="HoldClock"/>.</summary>
+    public int HeldClockReads => Volatile.Read(ref _heldClockReads);
+
     /// <summary>The schema state to report instead of the inner store's, as when another node migrated the store.</summary>
     public StoreSchema? Schema { get; set; }
 
@@ -179,6 +183,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     {
         if (HoldClock is { } hold)
         {
+            Interlocked.Increment(ref _heldClockReads);
             await hold.WaitAsync(ct);
         }
 

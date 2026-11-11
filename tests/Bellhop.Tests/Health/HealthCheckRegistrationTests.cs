@@ -126,9 +126,21 @@ public sealed class HealthCheckRegistrationTests
         afterStop.Description.Should().Contain("stopped");
     }
 
+    [Theory]
+    [Trait("Req", "TECH-101")]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public void Timeout_ThatIsNotPositive_IsRejected(int milliseconds)
+    {
+        var builder = new ServiceCollection().AddHealthChecks();
+
+        FluentActions.Invoking(() => builder.AddBellhopHealthCheck(timeout: TimeSpan.FromMilliseconds(milliseconds)))
+            .Should().Throw<ArgumentOutOfRangeException>().WithParameterName("timeout");
+    }
+
     [Fact]
     [Trait("Req", "TECH-101")]
-    public async Task NameTagsAndTimeout_AreThoseGiven_AndTheTagsFilterTheCheck()
+    public async Task NameAndTags_AreThoseGiven_TheCheckKeepsTheTimeout_AndTheTagsFilterTheCheck()
     {
         await using var node = await JobNode.StartAsync(
             new InMemoryJobStore(new ManualClock(JobNode.Start)),
@@ -139,7 +151,8 @@ public sealed class HealthCheckRegistrationTests
         var liveness = await service.CheckHealthAsync(r => r.Tags.Contains("live"), Ct);
         var readiness = await service.CheckHealthAsync(r => r.Tags.Contains("ready"), Ct);
 
-        (registration.Name, registration.Timeout, registration.FailureStatus).Should().Be(("jobs", TimeSpan.FromSeconds(5), HealthStatus.Unhealthy));
+        (registration.Name, registration.FailureStatus).Should().Be(("jobs", HealthStatus.Unhealthy));
+        registration.Timeout.Should().Be(Timeout.InfiniteTimeSpan, "the check keeps the timeout itself, so it can tell a timeout from a cancelled probe");
         registration.Tags.Should().Equal("ready");
         liveness.Entries.Should().BeEmpty();
         readiness.Entries.Should().ContainKey("jobs").WhoseValue.Status.Should().Be(HealthStatus.Degraded);

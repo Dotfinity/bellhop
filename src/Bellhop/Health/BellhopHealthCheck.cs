@@ -43,7 +43,14 @@ internal sealed class BellhopHealthCheck(
     private BellhopHostedService? _node;
     private BellhopWorker? _worker;
 
-    public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
+    public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default) =>
+        CheckHealthAsync(Timeout.InfiniteTimeSpan, cancellationToken);
+
+    /// <summary>One run, which waits at most <paramref name="timeout"/> for the store.</summary>
+    /// <exception cref="OperationCanceledException">
+    /// <paramref name="ct"/> was cancelled; the run then does not count, since it learnt nothing about the node.
+    /// </exception>
+    public async Task<HealthCheckResult> CheckHealthAsync(TimeSpan timeout, CancellationToken ct)
     {
         var settings = options.Value;
         var unhealthy = new List<string>();
@@ -61,16 +68,22 @@ internal sealed class BellhopHealthCheck(
             // A running node has connected, so it always has a store.
             var store = node.Store ?? throw new InvalidOperationException("The Bellhop node is running without a store.");
             storeChecked = true;
+            using var deadline = timeout == Timeout.InfiniteTimeSpan ? new CancellationTokenSource() : new CancellationTokenSource(timeout, time);
+            using var run = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
             try
             {
-                await CheckStoreAsync(store, settings, unhealthy, degraded, cancellationToken).ConfigureAwait(false);
+                await CheckStoreAsync(store, settings, unhealthy, degraded, run.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception exception)
             {
-                // A cancelled run is a store that did not answer in time: reported, not thrown, so the run still counts.
+                // Past the deadline the store did not answer in time: reported, not thrown, so the run still counts.
                 storeFailure = exception;
-                unhealthy.Add(exception is OperationCanceledException
-                    ? "the store did not answer before the health check was cancelled"
+                unhealthy.Add(deadline.IsCancellationRequested
+                    ? $"the store did not answer within {Text(timeout)}"
                     : $"the store could not be reached ({exception.GetType().Name})");
             }
 

@@ -29,10 +29,16 @@ public static class BellhopHealthChecksBuilderExtensions
     /// <param name="builder">The application's health checks.</param>
     /// <param name="name">The registration's name; "bellhop" by default.</param>
     /// <param name="tags">Tags to filter the check by, such as "ready"; none by default.</param>
-    /// <param name="timeout">How long a run may take before the health check service gives up on it; no limit by default.</param>
+    /// <param name="timeout">
+    /// How long a run waits for the store before it reports the node Unhealthy as a store that did not answer; no limit by
+    /// default. The check keeps this time itself, on the node's TimeProvider, rather than leaving it to the health check
+    /// service, so that a run its caller cancels (an aborted probe, a stopping host) is told apart: that run throws and
+    /// does not count.
+    /// </param>
     /// <returns>The health checks.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="builder"/> or <paramref name="name"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="name"/> is empty or white space.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is zero or negative and not infinite.</exception>
     public static IHealthChecksBuilder AddBellhopHealthCheck(
         this IHealthChecksBuilder builder,
         string name = "bellhop",
@@ -41,16 +47,26 @@ public static class BellhopHealthChecksBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (timeout is { } limit && limit <= TimeSpan.Zero && limit != Timeout.InfiniteTimeSpan)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeout), limit, "The timeout must be positive, or infinite for no limit.");
+        }
 
         builder.Services.TryAddSingleton<BellhopHealthCheck>();
-        return builder.Add(new HealthCheckRegistration(name, Create, HealthStatus.Unhealthy, tags, timeout));
+        return builder.Add(new HealthCheckRegistration(name, services => Create(services, timeout), HealthStatus.Unhealthy, tags));
     }
 
     // The one instance holds the node's health across runs, so the health check service must not create one per run.
     // The health check service lets a factory's exception escape the whole report, so a host without AddBellhop gets a
     // check that reports the mistake as Unhealthy instead.
-    private static IHealthCheck Create(IServiceProvider services) =>
-        services.GetService<BellhopRegistration>() is null
-            ? new MissingBellhopHealthCheck()
-            : services.GetRequiredService<BellhopHealthCheck>();
+    private static IHealthCheck Create(IServiceProvider services, TimeSpan? timeout)
+    {
+        if (services.GetService<BellhopRegistration>() is null)
+        {
+            return new MissingBellhopHealthCheck();
+        }
+
+        var check = services.GetRequiredService<BellhopHealthCheck>();
+        return timeout is { } limit ? new TimeLimitedHealthCheck(check, limit) : check;
+    }
 }

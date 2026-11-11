@@ -127,13 +127,41 @@ public sealed class UnhealthyCheckTests
         await node.CheckHealthAsync();
         store.HoldClock = hang.Task;
 
-        var hung = await node.CheckHealthAsync();
+        var run = node.CheckHealthAsync();
+        await Eventually.Async(() => store.HeldClockReads > 0, "the run is waiting for the store");
+        node.Clock.Advance(TimeSpan.FromMilliseconds(50));
+        var hung = await run;
         store.HoldClock = null;
         var answered = await node.CheckHealthAsync();
 
         hung.Status.Should().Be(HealthStatus.Unhealthy);
-        hung.Description.Should().Contain("did not answer");
+        hung.Description.Should().Contain("did not answer within 00:00:00.0500000");
         answered.Status.Should().Be(HealthStatus.Degraded, "the timed-out run counted as a failing run, so the node recovers through Degraded");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-31")]
+    [Trait("Req", "REQ-35")]
+    public async Task RunCancelledByItsCaller_Throws_AndDoesNotCount_SoAnAbortedProbeLeavesTheNodeHealthy()
+    {
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)));
+        await using var node = await JobNode.StartAsync(
+            store, configure: b => b.Services.AddHealthChecks().AddBellhopHealthCheck(timeout: TimeSpan.FromMinutes(1)));
+        await node.BecomeHealthyAsync();
+        var service = node.Host.Services.GetRequiredService<HealthCheckService>();
+        using var probe = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        store.HoldClock = new TaskCompletionSource().Task;
+
+        var aborted = service.CheckHealthAsync(probe.Token);
+        await Eventually.Async(() => store.HeldClockReads > 0, "the run is waiting for the store");
+        await probe.CancelAsync();
+        await FluentActions.Awaiting(() => aborted).Should().ThrowAsync<OperationCanceledException>();
+        store.HoldClock = null;
+        var next = await node.CheckHealthAsync();
+
+        next.Status.Should().Be(HealthStatus.Healthy, "a run its caller cancelled says nothing about the store");
+        node.Logged("HealthCheckStoreFailed").Should().BeEmpty("the store did not fail");
+        node.Logged("NodeHealthWorsened").Should().BeEmpty();
     }
 
     [Theory]
