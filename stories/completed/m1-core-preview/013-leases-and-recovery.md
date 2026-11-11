@@ -208,7 +208,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in progress
+Status: done (2026-11-11)
 
 ### Decisions and trade-offs
 
@@ -226,6 +226,8 @@ Status: in progress
 - **"Has passed" is strict: a lease ending exactly at the store's time has not passed.** It is the conservative reading of INV-104, and it keeps REQ-10's "no earlier than leaseExpiresAt". A test that wants recovery must move the store's clock past the expiry, not onto it.
 - **The node that ran the lost attempt is not stored again.** ST-011 left open whether a recovered attempt records its lease owner, possibly through `JobFailure`. The Claimed transition of that attempt already names the node that ran it, so the history reads "Claimed by A, Interrupted by B, Claimed by B" (SCN-102) with no new member. The transition carries no `JobFailure`, since no exception exists.
 - **Events (REQ-169, ST-010's decision):** a recovery that enqueues the job raises nothing; one that dead-letters it raises OnDeadLettered once, on the recovering node, after the store call returned, with no exception. `JobEvent.Exception`'s doc now says so.
+  - Each dead letter's event is raised in a task of its own, not awaited by the pass, so a slow observer holds up no recovery (review change below). `StopAsync` waits for the events still being raised, within its token.
+  - The store call is not cancelled by stopping, so a pass the store has committed is always answered to the node. A pass whose answer is lost to a failure (a dropped connection) is an accepted gap, as for ST-012's sweep: its jobs are neither logged nor raised as events, and 2081 says so and points to their histories.
 - **Logging:**
   - 2080 JobInterrupted (Warning) for each job enqueued again, with the attempt and maxAttempts.
   - A dead letter on lease expiry reuses 2071 JobDeadLettered (Error) with reason Interrupted, so an alert on dead letters catches it.
@@ -252,7 +254,7 @@ Status: in progress
 
 - That a stale run keeps its slot until its handler ends, and that the node's own recovery cannot free that slot early.
 - The strict `<` in `InMemoryJobStore.RecoverExpiredLeasesAsync`: it is what keeps INV-104 at the exact lease end.
-- That `LeaseRecoveryDuty.RecoverAsync` logs and raises OnDeadLettered only after the store call returned.
+- That `LeaseRecoveryDuty.RecoverAsync` logs and raises OnDeadLettered only after the store call returned, that the call is made with `CancellationToken.None`, and that `StopAsync` waits for the events raised off the pass.
 - The progress gap under Assumed, until ST-045 stores progress.
 - In the tests: the SCN-103 clock-stepping loop and the `Eventually`-based waits in `LeaseRecoveryTests`, and the property test's rule that a write is accepted exactly when the job is Processing under the latest token.
 
@@ -264,3 +266,15 @@ Three ST-008/ST-011 tests and one pin asserted the behaviour before recovery exi
 - `ClaimAndRunTests.RenewalWhoseAnswerIsLost_CountsAsApplied_SoAFailedHandlersSlotOutlastsTheStoresLease` (both cases) ends with `State == Processing` after 20 s; the job is now recovered. The slot assertion, which is the test's point, still passes. The test now makes recovery fail too, so the job still stays Processing and every assertion is kept.
 - Tests: `Storage/LeaseRecoveryStoreTests` covers the store rule: the strict expiry boundary, enqueue against dead-letter, ordering and batching, maintenance and pauses, argument checks, a threaded race of recovering nodes and claimers, and a seeded property over random claims, renewals, writes, clock moves and recoveries. `Nodes/LeaseRecoveryTests` covers hosts over one store, with a node cut off through `ObservedStore.CutOff`: SCN-102 at the default and a 10 s lease, the dead letter and its event on the recovering node, SCN-117 with the 2028, 2034 and 2084 warnings, node clock ahead of the store's, SCN-103 on two nodes, no worker running, maintenance, failure logging, a full batch, and start and stop with the worker.
 - `UnroutableTests.FailingReturn_LeavesTheNodeAlive_IsWarnedAbout_AndTheJobComesBackOnceItRecovers` failed in isolation on this worktree both with and without this story's changes (a second UnroutableReturnFailed warning), and passed in a later full run: a timing flake on main, not caused here.
+
+### Review changes (2026-11-11)
+
+- **A recovery pass whose answer was cancelled or lost raised no OnDeadLettered and logged no 2071/2080 (medium).** Real, in part fixed.
+  - Fixed: the cancelled case. The pass passed the stopping token into `RecoverExpiredLeasesAsync`, so a stop that cancelled the call after the store committed left the dead letters unreported, and no later pass sees them. The call now uses `CancellationToken.None`, as ClaimLoop's writes do; `StopAsync`'s token still bounds the host's wait.
+  - Decided, not changed: an answer lost to a failure. Finding those jobs again would need a new store query (jobs moved by this node since a time), which the contract lacks; ST-012 accepted the same gap for the Unroutable sweep. 2081 now says such jobs are neither logged nor raised as events, and that their histories show them. Worth revisiting with the PostgreSQL store (ST-030), where it becomes reachable.
+  - Regression test: `LeaseRecoveryTests.RecoveryPassWhoseAnswerArrivesAfterTheNodeBeganToStop_StillLogsAndRaisesItsDeadLetter`, with a store that moves the job and then holds its answer until released, the duty stopped meanwhile (new `ObservedStore.HoldRecoveryAnswer`). It failed before the fix: no event was heard.
+- **OnDeadLettered observers were awaited inline in the recovery loop (low).** Real, fixed. A hung or slow observer stopped all further recovery on the node and withheld the rest of the batch's events.
+  - Fix: each dead letter's event is raised in a task of its own (tracked; `StopAsync` waits for them within its token), as a run's events are raised in the run's own task. The 2071 and 2080 lines are still written in the pass, so they are never held up.
+  - Regression test: `LeaseRecoveryTests.DeadLetterObserverThatHangs_HoldsUpNeitherLaterRecoveryNorTheOtherDeadLettersOfItsPass`: two last-attempt jobs dead-lettered in one pass with an observer that never returns, then a job whose lease ends later. It failed before the fix: only the first event reached the observer.
+- Verified: `bash eng/gate.sh` passes, 1083 of 1083 tests. `UnroutableTests.FailingReturn_LeavesTheNodeAlive_IsWarnedAbout_AndTheJobComesBackOnceItRecovers` fails in a debug isolation run on this worktree and on main's commit alike, and passed in the gate's run: the flake recorded above, not caused here.
+- Acceptance criteria: AC-1 to AC-9 are met as recorded under "What was verified"; the review changes keep them holding (the recovery tests pass), and REQ-169 now also holds for a pass stopped after the store committed.
