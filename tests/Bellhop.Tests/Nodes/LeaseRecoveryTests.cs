@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using Bellhop.Events;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Queues;
@@ -409,12 +411,49 @@ public sealed class LeaseRecoveryTests
         }
     }
 
-    /// <summary>Stores a plain job and claims it for a node that is not running, as one that crashed would leave it.</summary>
-    private static async Task<(JobId Id, DateTimeOffset LeaseEnd)> ClaimedByAnotherNodeAsync(IJobStore store)
+    [Fact]
+    [Trait("Req", "REQ-133")]
+    [Trait("Req", "REQ-169")]
+    public async Task RecoveryPassWhoseAnswerArrivesAfterTheNodeBeganToStop_StillLogsAndRaisesItsDeadLetter()
     {
-        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
+        var storeClock = new ManualClock(JobNode.Start);
+        var shared = new InMemoryJobStore(storeClock);
+        var observer = new DeadLetterObserver();
+        await using var node = await JobNode.StartAsync(
+            shared, worker: true, claims: false, configure: b => b.AddObserver(observer, new EventLog()));
+        var (id, leaseEnd) = await ClaimedByAnotherNodeAsync(shared, maxAttempts: 1);
+        var answer = new TaskCompletionSource();
+        node.Store.HoldRecoveryAnswer = answer.Task;
+
+        storeClock.Now = leaseEnd + TimeSpan.FromSeconds(1);
+        await node.RunUntilAsync(() => shared.Job(id).State == JobState.DeadLettered, "the store dead-lettered the job");
+        var stopping = node.Host.Services.GetRequiredService<LeaseRecoveryDuty>().StopAsync(Ct);
+        await Task.WhenAny(stopping, Task.Delay(TimeSpan.FromMilliseconds(200), Ct));
+        answer.SetResult();
+        await stopping;
+
+        observer.Entered.Should().Equal([id], "the store moved the job, so its event is owed");
+        node.Logged("JobDeadLettered").Should().ContainSingle().Which.Message.Should().Contain(id.Value);
+    }
+
+    /// <summary>Stores a plain job and claims it for a node that is not running, as one that crashed would leave it.</summary>
+    private static async Task<(JobId Id, DateTimeOffset LeaseEnd)> ClaimedByAnotherNodeAsync(IJobStore store, int maxAttempts = 5)
+    {
+        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: maxAttempts), "client", Ct);
         var claimed = await store.ClaimJobAsync(new JobClaim("crashed-node", ["default"], ["PlainJob"], DefaultLease), Ct);
         claimed!.Job.Id.Should().Be(id);
         return (id, claimed.Job.LeaseExpiresAt!.Value);
+    }
+}
+
+/// <summary>Hears dead letters.</summary>
+public sealed class DeadLetterObserver : IJobEvents
+{
+    public ConcurrentQueue<JobId> Entered { get; } = new();
+
+    public Task OnDeadLettered(JobEvent jobEvent, CancellationToken ct)
+    {
+        Entered.Enqueue(jobEvent.JobId);
+        return Task.CompletedTask;
     }
 }

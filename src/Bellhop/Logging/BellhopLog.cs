@@ -334,8 +334,9 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2081, EventName = "LeaseRecoveryFailed", Level = LogLevel.Warning,
         Message = "Bellhop could not look for jobs whose lease has ended (failed passes in a row: {FailedPasses}); it " +
             "tries again every {Interval}. Jobs of lost nodes stay processing until a pass succeeds. A pass whose answer " +
-            "was lost may still have taken some jobs back; their histories show it. While the failures last, they are " +
-            "logged at Debug as LeaseRecoveryStillFailing, and here again once a minute.")]
+            "was lost may still have taken some jobs back, which are then neither logged nor raised as events; their " +
+            "histories show it. While the failures last, they are logged at Debug as LeaseRecoveryStillFailing, and " +
+            "here again once a minute.")]
     public static partial void LeaseRecoveryFailed(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
 
     [LoggerMessage(EventId = 2082, EventName = "LeaseRecoveryStillFailing", Level = LogLevel.Debug,

@@ -121,7 +121,9 @@ internal sealed class LeaseRecoveryDuty(
     /// <returns>Whether a full batch moved, so more leases may have ended.</returns>
     private async Task<bool> RecoverAsync(IJobStore store, CancellationToken stopping)
     {
-        var recovered = await store.RecoverExpiredLeasesAsync(BatchSize, node.Id, stopping).ConfigureAwait(false)
+        // Not cancelled by stopping: once the store has moved jobs, the node must learn which, to log them and raise their
+        // events, and no later pass sees them again.
+        var recovered = await store.RecoverExpiredLeasesAsync(BatchSize, node.Id, CancellationToken.None).ConfigureAwait(false)
             ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no list from RecoverExpiredLeasesAsync; it must return the jobs it moved.");
         foreach (var job in recovered)

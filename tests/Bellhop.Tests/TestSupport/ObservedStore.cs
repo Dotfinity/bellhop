@@ -53,6 +53,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by RecoverExpiredLeasesAsync instead of recovering jobs.</summary>
     public Exception? RecoveryFailure { get; set; }
 
+    /// <summary>
+    /// Awaited by RecoverExpiredLeasesAsync after the inner store has moved the jobs and before it answers, as when the
+    /// answer is slow to come back; the call's token cancels the wait.
+    /// </summary>
+    public Task? HoldRecoveryAnswer { get; set; }
+
     /// <summary>Thrown by RecordHeartbeatAsync instead of recording the heartbeat.</summary>
     public Exception? HeartbeatFailure { get; set; }
 
@@ -399,7 +405,13 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
                 throw failure;
             }
 
-            return await inner.RecoverExpiredLeasesAsync(maxCount, node, ct);
+            var recovered = await inner.RecoverExpiredLeasesAsync(maxCount, node, ct);
+            if (HoldRecoveryAnswer is { } hold)
+            {
+                await hold.WaitAsync(ct);
+            }
+
+            return recovered;
         }
         finally
         {
