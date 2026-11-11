@@ -335,7 +335,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in progress
+Status: done (2026-11-11)
 
 ### Decisions and trade-offs
 
@@ -365,16 +365,16 @@ Status: in progress
 - **Scheduler pass (REQ-203 scheduler branch, REQ-205, REQ-206, REQ-207, REQ-241):** `RecurringReconciler.ReconcilePassAsync`. It reads the jobs, then (unless nothing is code-defined or declared) the node records and the store's clock, and considers code-origin jobs only:
   - Not declared by any running worker node: Active or Paused becomes Orphaned with the state recorded (orphanPolicy Orphan), or is removed (Delete). An Orphaned one is left.
   - Declared, but not by this node: left to a node that declares it.
-  - Orphaned and declared by this node: restored to its earlier state with nextRunAt from now. The definition is replaced by this node's code only if the hashes differ; otherwise the stored definition is kept, edits included. When the kept schedule is not this node's own (an operator edited it), its text is parsed and its zone resolved. If that fails, the job is left as it is and RecurringScheduleUnreadable is logged.
+  - Orphaned and declared by this node: restored to its earlier state with nextRunAt from now. The definition is replaced by this node's code only if the hashes differ; otherwise the stored definition is kept, edits included. When the kept schedule is not this node's own (an operator edited it), its text is parsed and its zone resolved. If that fails, the job is left as it is and the pass fails naming it (the last bullet of this list).
   - Active or Paused, declared, and the stored hash matches no running declaring node: updated to this node's code (REQ-241), with the state kept and nextRunAt recomputed only if the schedule changed. A null stored hash counts as matching none.
   - Declared by this node and not stored under any origin: created (REQ-203's scheduler branch).
   - A lost write is logged at Debug (RecurringWriteLost) and left to the next pass, which reads again. ST-026's INV-212 owns the reread rule.
-- **Event ids 2100–2110**, chosen away from the 2000s blocks that parallel stories take:
+  - A schedule that cannot be evaluated (an application schedule that throws or returns an instant not after `after`, or an edited stored schedule or zone this host cannot read) leaves only its job as it is. The rest of the pass goes on, and the pass then throws one AggregateException with an InvalidOperationException per such job, so the heartbeat duty logs it through FailureStreak like any failing pass. A store failure still ends the pass at once, so an outage costs one call, not one per job. At node start a throwing schedule still fails the start.
+- **Event ids 2100–2109**, chosen away from the 2000s blocks that parallel stories take:
   - 2100 RecurringJobCreated, 2101 RecurringJobUpdated (node start), 2102 RecurringJobReapplied (REQ-241) and 2105 RecurringJobRestored, all Information.
   - 2103 RecurringJobOrphaned and 2104 RecurringJobRemoved, Warning.
   - 2106 RecurringWriteLost, Debug.
   - 2107 RecurringReconciliationFailed (Warning, through FailureStreak), 2108 RecurringReconciliationStillFailing (Debug) and 2109 RecurringReconciliationRecovered (Information).
-  - 2110 RecurringScheduleUnreadable, Warning.
 - **Files of other stories:** every test store, and the build-tooling sample's store, gained the three members. `RecordingJobStore` accepts a create but keeps nothing, so a worker node that declares recurring jobs over it still starts.
 
 ### Assumed
@@ -403,5 +403,12 @@ Status: in progress
   - REQ-241 when the stored hash is null.
 - The 100-attempt limit at start (`MaxStartAttempts`), checked against INV-200's "every start eventually succeeds".
 - `RecordingJobStore.AddRecurringJobAsync` now returns true. Without that, a worker node with recurring jobs looped to the attempt limit.
-- Event ids 2100–2110, picked to avoid the 2000s blocks other stories are taking in parallel. `LogCatalogueTests` catches a clash at merge.
+- Event ids 2100–2109, picked to avoid the 2000s blocks other stories are taking in parallel. `LogCatalogueTests` catches a clash at merge.
 - The IJobStore contract has grown to 26 members, past TECH-31's design target of under 25.
+
+### Review changes (2026-11-11)
+
+Independent reviewers reported two low findings. Both were real and are fixed; none was rejected. Each regression test failed before its fix. The gate passes afterwards with 1188 tests, 0 failed, and no flakes were seen.
+
+- **One job whose schedule throws aborted the whole scheduler pass (low).** Confirmed: the update (REQ-241), the restore with changed code (REQ-206) and the create (REQ-203's scheduler branch) evaluated the code's schedule unguarded, so the first throwing job in name order stopped the pass, and every job after it was never orphaned, removed, restored or created while the schedule kept throwing. Each schedule evaluation in the pass is now isolated (`RecurringReconciler.TryEvaluate`): that job is left as it is, the others are reconciled, and the pass then throws an AggregateException naming each one. Only schedule evaluation is isolated, so a store failure still ends the pass at the first call. Regression test: `PassWithSchedulesThatThrow_LeavesThoseJobs_ReconcilesEveryOtherJob_AndThenFailsNamingThem` (a stale job and a missing job with throwing schedules, sorted before an undeclared job and a missing healthy one).
+- **RecurringScheduleUnreadable was warned on every pass by every declaring node (low).** Confirmed: an orphan whose edited schedule or zone could not be read logged a Warning every interval with no damping. The unreadable stored schedule is now one of the pass's evaluation failures, so the heartbeat duty warns once, then logs at Debug, and warns again once a minute, as FailureStreak does for every failing pass. RecurringScheduleUnreadable (2110) had no other use and was removed before any release shipped it, so the catalogue is 2100–2109. The RecurringReconciliationFailed text now says a failure holds back only the jobs it names, unless the store failed. Regression test: `OrphanWhoseEditedScheduleCannotBeRead_StaysOrphaned_AndFailsEachPass_WithNoWarningOfItsOwn`. It runs the reconciler directly, because the test host's clock moves on while a pass runs, so counting warnings across a node's passes was not deterministic; the damping itself is FailureStreak's, already covered for the other heartbeat-duty failures.
