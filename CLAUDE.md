@@ -130,9 +130,10 @@ because everything downstream inherits it.
 - One type per file, named after it; tests may keep small fixture jobs and handlers
   together (`TestJobs.cs`, a test class's own fixtures). Namespaces follow folders
   (IDE0130 fails the build): `src/Bellhop` has feature folders (`Scheduling`,
-  `Storage`, ...) and keeps the types an application names when it defines and
-  enqueues jobs at the root; `tests/Bellhop.Tests` mirrors them, with shared helpers
-  in `TestSupport`. Only the registration extensions live in the namespace they extend.
+  `Storage`, ...). The job contract (`IJob`, `IJobHandler`, `JobContext`, `JobId`,
+  ...) lives in `Jobs`, the job attributes in `Attributes`, and the root keeps
+  registration, options and the few cross-cutting types; `tests/Bellhop.Tests`
+  mirrors them, with shared helpers in `TestSupport`. Only the registration extensions live in the namespace they extend.
 - Every test carries `[Trait("Req", "<id>")]` for the spec items it proves; an
   untagged test counts as uncovered.
 
