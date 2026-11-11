@@ -3,9 +3,9 @@ namespace Bellhop.Hosting;
 /// <summary>The node's lifecycle.</summary>
 internal enum NodeState
 {
-    NotStarted,
-    Starting,
-    Running,
-    StartupFailed,
-    Stopped,
+    NotStarted = 0,
+    Starting = 1,
+    Running = 2,
+    StartupFailed = 3,
+    Stopped = 4,
 }

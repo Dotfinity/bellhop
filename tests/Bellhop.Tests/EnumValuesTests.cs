@@ -1,0 +1,50 @@
+using System.Globalization;
+using System.Reflection;
+using Bellhop.Hosting;
+using Bellhop.Scheduling;
+using Bellhop.Storage;
+
+namespace Bellhop.Tests;
+
+/// <summary>
+/// Stores keep enum values as numbers, and logs, configuration and code use the names, so neither may change. A
+/// failure here is a breaking change: add a member with a new value instead of renaming or renumbering one.
+/// </summary>
+public sealed class EnumValuesTests
+{
+    private static readonly Dictionary<Type, string> Pinned = new()
+    {
+        [typeof(DuplicatePolicy)] = "Ignore=0 Error=1 ReplaceSchedule=2",
+        [typeof(JobState)] = "Scheduled=0 Enqueued=1 Processing=2 Succeeded=3 Failed=4 DeadLettered=5 Cancelled=6 Awaiting=7 Unroutable=8",
+        [typeof(JobTransitionReason)] =
+            "Created=0 Promoted=1 Claimed=2 Succeeded=3 Unroutable=4 HandlerRegistered=5 Failed=6 AttemptsExhausted=7 RetryDeclined=8 PermanentFailure=9",
+        [typeof(NodeStartupStage)] = "NeedsNoStore=0 ReadsStoredData=1 Reconcile=2",
+        [typeof(NodeState)] = "NotStarted=0 Starting=1 Running=2 StartupFailed=3 Stopped=4",
+        [typeof(StoreCapabilities)] = "None=0 TransactionalEnqueue=1 PushNotifications=2 ResultStorage=4",
+        [typeof(TimeMode)] = "Utc=0 Local=1",
+    };
+
+    [Fact]
+    [Trait("Req", "NFR-20")]
+    public void EveryEnumInTheCore_IsPinned() =>
+        typeof(JobState).Assembly.GetTypes().Where(type => type.IsEnum).Select(type => type.FullName).Should().BeEquivalentTo(Pinned.Keys.Select(type => type.FullName));
+
+    [Fact]
+    [Trait("Req", "NFR-20")]
+    public void EnumNamesAndValues_NeverChange()
+    {
+        foreach (var (type, expected) in Pinned)
+        {
+            Describe(type).Should().Be(expected, $"{type.Name}'s names and values are a contract");
+        }
+    }
+
+    private static string Describe(Type type) =>
+        string.Join(
+            " ",
+            type.GetFields(BindingFlags.Public | BindingFlags.Static)
+                .Select(field => (field.Name, Value: Convert.ToInt64(field.GetRawConstantValue(), CultureInfo.InvariantCulture)))
+                .OrderBy(member => member.Value)
+                .ThenBy(member => member.Name, StringComparer.Ordinal)
+                .Select(member => string.Create(CultureInfo.InvariantCulture, $"{member.Name}={member.Value}")));
+}

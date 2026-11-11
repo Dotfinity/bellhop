@@ -3,42 +3,45 @@ using Bellhop.Execution;
 namespace Bellhop.Storage;
 
 /// <summary>Why a job changed state.</summary>
-/// <remarks>Stores keep the member's name, so a member is never renamed.</remarks>
+/// <remarks>
+/// Stores keep the member's value, as a 32-bit integer, so a value never changes and a removed member's value is
+/// never reused.
+/// </remarks>
 public enum JobTransitionReason
 {
     /// <summary>The job was created, enqueued or scheduled.</summary>
-    Created,
+    Created = 0,
 
     /// <summary>The job's scheduled time or retry time passed, by the store's clock, so it was enqueued.</summary>
-    Promoted,
+    Promoted = 1,
 
     /// <summary>A worker claimed the job to run it.</summary>
-    Claimed,
+    Claimed = 2,
 
     /// <summary>The job's handler returned without an exception.</summary>
-    Succeeded,
+    Succeeded = 3,
 
     /// <summary>
     /// The job waited longer than UnroutableAfter and no live worker node had a handler for its name, so it was
     /// parked; it was not failed, retried or deleted.
     /// </summary>
-    Unroutable,
+    Unroutable = 4,
 
     /// <summary>A running worker node has a handler for the job's name, so the job left Unroutable and was enqueued.</summary>
-    HandlerRegistered,
+    HandlerRegistered = 5,
 
     /// <summary>
     /// An attempt failed: its handler or execution middleware threw, or could not be created or given the job. The job
     /// has attempts left and the retry policy allowed another, so it waits for its retryAt.
     /// </summary>
-    Failed,
+    Failed = 6,
 
     /// <summary>An attempt failed, as for <see cref="Failed"/>, and it was the job's last, so the job was dead-lettered.</summary>
-    AttemptsExhausted,
+    AttemptsExhausted = 7,
 
     /// <summary>An attempt failed with attempts left, and the <see cref="IRetryPolicy"/> declined another, so the job was dead-lettered.</summary>
-    RetryDeclined,
+    RetryDeclined = 8,
 
     /// <summary>An attempt failed with a <see cref="PermanentJobFailureException"/>, so the job was dead-lettered without a retry.</summary>
-    PermanentFailure,
+    PermanentFailure = 9,
 }

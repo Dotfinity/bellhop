@@ -146,3 +146,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 ## Notes
 
 Status: not started
+
+### Decided before delivery (2026-11-11)
+
+- **Enums are stored as their value in an `integer` (32-bit) column**, never as the name and never in a `smallint`: an enum's underlying type is `int`, so every 32-bit value is a valid member value. This covers `JobState`, `JobTransitionReason` and any enum a later story stores. Each member's value is explicit and pinned by `EnumValuesTests`, so a value never changes, a removed member's value is not reused, and renaming a member leaves stored data alone. ST-007's sketch of `WHERE state = 'Scheduled'` becomes a comparison with the number (`WHERE state = 0`, from `(int)JobState.Scheduled` as a parameter). ST-030, ST-055 and ST-056 store them the same way, the Redis store (ST-057) writes the number in its hash fields, and ST-054's conformance suite can check that a job read back has the state it was written with. Bellhop.PostgreSql's own enums, if any, are pinned the same way: its test project copies `EnumValuesTests` (Bellhop.Tests and Bellhop.Dashboard.Tests each have one), and `EnumRulesTests` already covers its source. With a third copy it is worth one pin test in Bellhop.Packaging.Tests that reads every package's enums from metadata instead.

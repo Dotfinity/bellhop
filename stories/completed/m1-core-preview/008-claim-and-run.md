@@ -324,7 +324,7 @@ Status: done (2026-11-10).
   - Each state-changing store operation records its own transition: CreateJobAsync, PromoteDueJobsAsync, ClaimJobAsync and MarkJobSucceededAsync. So a crash between the change and the record cannot happen, and a transition never appears twice.
   - The store's clock gives one order across nodes whose clocks disagree. It is also the clock the change itself was decided by (INV-105).
   - `JobTransition` has `From` (null at creation), `To`, `At`, `Node` and `Reason`.
-  - `JobTransitionReason` has `Created`, `Promoted`, `Claimed` and `Succeeded`. Stores keep the member's name, so members are never renamed. ST-011, ST-012, ST-013 and ST-020 add theirs (Failed, Interrupted, Timeout, Unroutable, Requeued and so on). A promotion of a failed job is `Promoted` with `From = Failed`, so no separate "retry due" reason is needed.
+  - `JobTransitionReason` has `Created`, `Promoted`, `Claimed` and `Succeeded`. Stores keep the member's name, so members are never renamed (superseded on 2026-11-11: stores keep the value, see Later change below). ST-011, ST-012, ST-013 and ST-020 add theirs (Failed, Interrupted, Timeout, Unroutable, Requeued and so on). A promotion of a failed job is `Promoted` with `From = Failed`, so no separate "retry due" reason is needed.
   - The history is read through `IJobStore.GetJobHistoryAsync` (null for an unknown job), not as a member of JobInfo. GetJobAsync stays one row for a SQL store. Only the dashboard's detail page (ST-033) needs the history.
   - `InMemoryJobStore.InsertForTest` records no transition, because it writes a job "as an earlier version left it".
   - This also records ST-007's enqueue, schedule and promotion transitions. CreateJobAsync and PromoteDueJobsAsync now take the acting node (see the store contract below).
@@ -528,3 +528,7 @@ Two independent reviewers reported five findings. Each was checked against the c
 - **2038 NothingToClaim is a Warning.** A node that adds the worker only for its duties would see it at every start.
 - **Public names that NFR-20 will freeze**: `EnqueuedAt` (createdAt, also for scheduled jobs), `BatchId` as a string, Parameters that throw, `IJobContextAccessor.JobContext`, `JobClaim`, `ClaimedJob`, `JobTransition` and `JobTransitionReason`.
 - **The in-memory claim scans a queue from its oldest job until it finds a name the node can run.** That is fine for tests and development, but slow for a queue holding many jobs of another node's names.
+
+### Later change (2026-11-11): stores keep enum values, not names
+
+The owner decided that stores persist every enum as its explicit value in a 32-bit integer column, not as the member's name. This replaces "Stores keep the member's name, so members are never renamed" above. Every enum under src/ now sets each member's value (`JobTransitionReason`: Created = 0 to PermanentFailure = 9, in the order they were declared), and the values never change. The names still never change either, because logs, configuration and code use them. `EnumRulesTests` (packaging) fails on a member without a value, and the `EnumValuesTests` in Bellhop.Tests and Bellhop.Dashboard.Tests pin every enum's names and values.
