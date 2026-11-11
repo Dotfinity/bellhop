@@ -534,6 +534,32 @@ public sealed class RecurringReconciliationTests
         (await store.RecurringAsync("weekly-report")).Should().Be(stored);
     }
 
+    [Fact]
+    [Trait("Req", "REQ-241")]
+    [Trait("Req", "REQ-203")]
+    [Trait("Req", "REQ-205")]
+    public async Task PassWithSchedulesThatThrow_LeavesThoseJobs_ReconcilesEveryOtherJob_AndThenFailsNamingThem()
+    {
+        var release = new Release(
+            ("a-report", new Throwing(), null, null),
+            ("m-report", new Throwing(), null, null),
+            ("z-report", Cron.Hourly(), null, null));
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var stale = await store.AddDirectlyAsync(WithWeekly["weekly-report"].Create(JobNode.Start) with { Name = "a-report" });
+        await store.AddDirectlyAsync(WithWeekly["weekly-report"].Create(JobNode.Start));
+
+        var failure = await FluentActions.Awaiting(() => release.Reconciler().ReconcilePassAsync(store, Ct)).Should().ThrowAsync<AggregateException>();
+
+        failure.Which.InnerExceptions.Should().SatisfyRespectively(
+            first => first.Message.Should().Contain("\"a-report\""),
+            second => second.Message.Should().Contain("\"m-report\""));
+        failure.Which.InnerExceptions.Should().AllSatisfy(e => e.InnerException.Should().BeOfType<TimeoutException>());
+        (await store.RecurringAsync("a-report")).Should().Be(stale, "the update to this node's code needs its schedule");
+        (await store.RecurringAsync("m-report")).Should().BeNull("the creation needs its schedule");
+        (await store.RecurringAsync("weekly-report"))!.State.Should().Be(RecurringJobState.Orphaned, "a job sorted after a failing one is still reconciled");
+        (await store.RecurringAsync("z-report")).Should().NotBeNull("a job created after a failing one is still created");
+    }
+
     [Theory]
     [Trait("Req", "REQ-205")]
     [Trait("Req", "REQ-241")]
@@ -556,5 +582,14 @@ public sealed class RecurringReconciliationTests
         var node = await JobNode.StartAsync(store, worker: true, claims: false, configure: release.Configure);
         await node.RunHeartbeatsAsync();
         return node;
+    }
+
+    /// <summary>An application's schedule whose calendar service is down.</summary>
+    private sealed class Throwing : ISchedule
+    {
+        public DateTimeOffset? GetNextOccurrence(DateTimeOffset after, TimeZoneInfo timeZone) =>
+            throw new TimeoutException("calendar service did not answer");
+
+        public override string ToString() => "calendar";
     }
 }

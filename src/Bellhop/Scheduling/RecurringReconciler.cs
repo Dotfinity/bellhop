@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Bellhop.Logging;
 using Bellhop.Nodes;
 using Bellhop.Storage;
@@ -55,6 +56,9 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
     /// node's code, and creates each one this node declares that is not stored. A write that loses is left to the next
     /// pass, which reads again.
     /// </summary>
+    /// <exception cref="AggregateException">
+    /// A schedule could not be evaluated: its job was left as it is, and every other job was reconciled first.
+    /// </exception>
     public async Task ReconcilePassAsync(IJobStore store, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -69,16 +73,28 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
                 $"The store {store.GetType().FullName} returned no list from GetNodesAsync; it must return the node records.");
         var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
         var declared = Declarations(nodes, now);
+        var unevaluable = new List<Exception>();
 
         foreach (var job in stored.Where(j => j.Origin == RecurringJobOrigin.Code))
         {
-            await ReconcileStoredAsync(store, job, declared, now, ct).ConfigureAwait(false);
+            await ReconcileStoredAsync(store, job, declared, now, unevaluable, ct).ConfigureAwait(false);
         }
 
         var storedNames = stored.Select(j => j.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var job in code.Declared.Values.Where(j => !storedNames.Contains(j.Name)).OrderBy(j => j.Name, StringComparer.Ordinal))
         {
-            await CreateAsync(store, job, now, ct).ConfigureAwait(false);
+            if (TryEvaluate(job.Name, () => job.Create(now), unevaluable, out var created))
+            {
+                await AddAsync(store, created, ct).ConfigureAwait(false);
+            }
+        }
+
+        if (unevaluable.Count > 0)
+        {
+            throw new AggregateException(
+                $"Bellhop reconciled the other recurring jobs, but could not evaluate the schedule of {unevaluable.Count} " +
+                "of them on this node, so it left those as they are.",
+                unevaluable);
         }
     }
 
@@ -89,7 +105,7 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
             if (current is null)
             {
                 var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
-                if (await CreateAsync(store, job, now, ct).ConfigureAwait(false))
+                if (await AddAsync(store, job.Create(now), ct).ConfigureAwait(false))
                 {
                     return;
                 }
@@ -126,7 +142,12 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
     }
 
     private async Task ReconcileStoredAsync(
-        IJobStore store, RecurringJobRecord stored, Dictionary<string, HashSet<string>> declared, DateTimeOffset now, CancellationToken ct)
+        IJobStore store,
+        RecurringJobRecord stored,
+        Dictionary<string, HashSet<string>> declared,
+        DateTimeOffset now,
+        List<Exception> unevaluable,
+        CancellationToken ct)
     {
         if (!declared.TryGetValue(stored.Name, out var hashes))
         {
@@ -142,11 +163,11 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
 
         if (stored.State == RecurringJobState.Orphaned)
         {
-            await RestoreAsync(store, stored, job, now, ct).ConfigureAwait(false);
+            await RestoreAsync(store, stored, job, now, unevaluable, ct).ConfigureAwait(false);
         }
         else if (stored.DefinitionHash is null || !hashes.Contains(stored.DefinitionHash))
         {
-            await ReapplyAsync(store, stored, job, now, ct).ConfigureAwait(false);
+            await ReapplyAsync(store, stored, job, now, unevaluable, ct).ConfigureAwait(false);
         }
     }
 
@@ -174,14 +195,18 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
         }
     }
 
-    private async Task RestoreAsync(IJobStore store, RecurringJobRecord stored, CodeRecurringJob job, DateTimeOffset now, CancellationToken ct)
+    private async Task RestoreAsync(
+        IJobStore store, RecurringJobRecord stored, CodeRecurringJob job, DateTimeOffset now, List<Exception> unevaluable, CancellationToken ct)
     {
         var state = stored.StateBeforeOrphan ?? RecurringJobState.Active;
         var definitionChanged = !string.Equals(stored.DefinitionHash, job.DefinitionHash, StringComparison.Ordinal);
-        RecurringJobRecord restored;
+        RecurringJobRecord? restored;
         if (definitionChanged)
         {
-            restored = job.Definition with { Origin = stored.Origin, State = state, NextRunAt = job.NextAfter(now) };
+            if (!TryEvaluate(stored.Name, () => job.Definition with { Origin = stored.Origin, State = state, NextRunAt = job.NextAfter(now) }, unevaluable, out restored))
+            {
+                return;
+            }
         }
         else if (TryNextAfterStored(stored, job, now, out var nextRunAt))
         {
@@ -199,9 +224,14 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
         }
     }
 
-    private async Task ReapplyAsync(IJobStore store, RecurringJobRecord stored, CodeRecurringJob job, DateTimeOffset now, CancellationToken ct)
+    private async Task ReapplyAsync(
+        IJobStore store, RecurringJobRecord stored, CodeRecurringJob job, DateTimeOffset now, List<Exception> unevaluable, CancellationToken ct)
     {
-        var updated = job.ApplyTo(stored, now);
+        if (!TryEvaluate(stored.Name, () => job.ApplyTo(stored, now), unevaluable, out var updated))
+        {
+            return;
+        }
+
         var scheduleChanged = !updated.HasSameScheduleAs(stored);
         if (await ReplaceAsync(store, stored, updated, "update to a running release's code", ct).ConfigureAwait(false))
         {
@@ -209,17 +239,38 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
         }
     }
 
-    private async Task<bool> CreateAsync(IJobStore store, CodeRecurringJob job, DateTimeOffset now, CancellationToken ct)
+    private async Task<bool> AddAsync(IJobStore store, RecurringJobRecord created, CancellationToken ct)
     {
-        var created = job.Create(now);
         if (await store.AddRecurringJobAsync(created, ct).ConfigureAwait(false))
         {
-            BellhopLog.RecurringJobCreated(logger, job.Name, created.Schedule, created.NextRunAt);
+            BellhopLog.RecurringJobCreated(logger, created.Name, created.Schedule, created.NextRunAt);
             return true;
         }
 
-        BellhopLog.RecurringWriteLost(logger, job.Name, "creation");
+        BellhopLog.RecurringWriteLost(logger, created.Name, "creation");
         return false;
+    }
+
+    /// <summary>
+    /// The job <paramref name="evaluate"/> builds with a schedule's next occurrence; false, with the failure added to
+    /// <paramref name="unevaluable"/>, when the schedule throws, so one job's schedule cannot hold up the rest of a pass.
+    /// </summary>
+    private static bool TryEvaluate(
+        string name, Func<RecurringJobRecord> evaluate, List<Exception> unevaluable, [NotNullWhen(true)] out RecurringJobRecord? record)
+    {
+        try
+        {
+            record = evaluate();
+            return true;
+        }
+        catch (Exception exception)
+        {
+            unevaluable.Add(new InvalidOperationException(
+                $"The schedule of the recurring job \"{name}\" cannot be evaluated on this node, so Bellhop left the job as it is: {exception.Message}",
+                exception));
+            record = null;
+            return false;
+        }
     }
 
     private async Task<bool> ReplaceAsync(IJobStore store, RecurringJobRecord read, RecurringJobRecord? replacement, string write, CancellationToken ct)
