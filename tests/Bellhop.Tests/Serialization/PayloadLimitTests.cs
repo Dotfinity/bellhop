@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Bellhop.Jobs;
 using Bellhop.Serialization;
 using Bellhop.Storage;
 using Bellhop.Tests.Jobs;

@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 /// <summary>The behaviour of a job of type <typeparamref name="TJob"/>, constructed through dependency injection.</summary>
 /// <typeparam name="TJob">The job type.</typeparam>

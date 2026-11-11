@@ -1,3 +1,5 @@
+using Bellhop.Jobs;
+
 namespace Bellhop.Tests.Queues;
 
 /// <summary>A queue's concurrency limit, which holds across every node sharing the store.</summary>

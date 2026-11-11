@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Tests.Execution;
 

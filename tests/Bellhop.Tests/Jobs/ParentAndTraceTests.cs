@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Bellhop.Events;
 using Bellhop.Execution;
+using Bellhop.Jobs;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 

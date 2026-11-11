@@ -1,8 +1,9 @@
 using System.Collections.Frozen;
 using System.Globalization;
+using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Queues;
-using WaitingJob = (int Priority, long Order, Bellhop.JobId Id);
+using WaitingJob = (int Priority, long Order, Bellhop.Jobs.JobId Id);
 
 namespace Bellhop.Storage;
 

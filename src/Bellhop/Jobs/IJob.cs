@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 /// <summary>
 /// Marks a type as a job: plain serializable data, stored under its job name, whose behaviour lives in an

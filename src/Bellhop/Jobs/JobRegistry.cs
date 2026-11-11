@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using Bellhop.Attributes;
 using Bellhop.Storage;
 
 namespace Bellhop.Jobs;

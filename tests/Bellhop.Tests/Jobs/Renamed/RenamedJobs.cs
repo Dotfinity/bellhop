@@ -1,3 +1,6 @@
+using Bellhop.Attributes;
+using Bellhop.Jobs;
+
 namespace Bellhop.Tests.Jobs.Renamed;
 
 // The same job as SendWelcomeEmail after a rename and a move to another namespace.

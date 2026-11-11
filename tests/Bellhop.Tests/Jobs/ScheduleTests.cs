@@ -1,3 +1,4 @@
+using Bellhop.Jobs;
 using Bellhop.Storage;
 
 namespace Bellhop.Tests.Jobs;

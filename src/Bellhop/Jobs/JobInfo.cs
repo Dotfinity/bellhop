@@ -1,7 +1,7 @@
 using Bellhop.Execution;
 using Bellhop.Storage;
 
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 /// <summary>A stored job as it was when it was read.</summary>
 /// <remarks>A class, not a record, so that printing it never prints the payload.</remarks>

@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 /// <summary>Where a stored job is in its life.</summary>
 /// <remarks>

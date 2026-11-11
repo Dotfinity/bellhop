@@ -1,3 +1,5 @@
+using Bellhop.Jobs;
+
 namespace Bellhop.Serialization;
 
 /// <summary>

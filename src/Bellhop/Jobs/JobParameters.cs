@@ -3,7 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using Bellhop.Serialization;
 using Bellhop.Storage;
 
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 /// <summary>
 /// The typed per-job parameters of a job: values stored with the job under a key, read and set by execution

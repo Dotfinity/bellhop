@@ -1,4 +1,5 @@
 using System.Data;
+using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;

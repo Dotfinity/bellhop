@@ -1,4 +1,5 @@
 using System.Reflection;
+using Bellhop.Attributes;
 using Bellhop.Execution;
 using Bellhop.Jobs;
 using Bellhop.Storage;

@@ -1,3 +1,4 @@
+using Bellhop.Attributes;
 using Bellhop.Jobs;
 using Bellhop.Serialization;
 using WelcomeMessage = Bellhop.Tests.Jobs.Renamed.WelcomeMessage;

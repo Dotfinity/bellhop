@@ -1,8 +1,8 @@
+using Bellhop.Attributes;
 using Bellhop.Execution;
-using Bellhop.Jobs;
 using Bellhop.Scheduling;
 
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 /// <summary>
 /// Sets a job type's metadata in code. A value set here wins over the same value set by an attribute on the

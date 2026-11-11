@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 
-namespace Bellhop;
+namespace Bellhop.Attributes;
 
 /// <summary>
 /// Sets how many attempts a job of this type gets in total, the first one included, and optionally the waits between

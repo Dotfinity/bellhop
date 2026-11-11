@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using Bellhop.Jobs;
 
 namespace Bellhop.Tests.TestSupport;
 

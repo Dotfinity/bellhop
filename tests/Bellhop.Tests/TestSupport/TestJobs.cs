@@ -1,4 +1,6 @@
 using System.Text.Json.Serialization;
+using Bellhop.Attributes;
+using Bellhop.Jobs;
 
 namespace Bellhop.Tests.TestSupport;
 

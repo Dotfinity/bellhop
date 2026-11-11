@@ -1,3 +1,5 @@
+using Bellhop.Jobs;
+
 namespace Bellhop.Execution;
 
 /// <summary>The AsyncLocal-backed accessor, per Bellhop instance.</summary>

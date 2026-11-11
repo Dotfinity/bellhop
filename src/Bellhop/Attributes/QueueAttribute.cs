@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Attributes;
 
 // This and the other job metadata attributes hold values only; the registry validates them when the job type is
 // registered, so reading one never throws.

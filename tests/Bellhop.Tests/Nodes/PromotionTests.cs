@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Bellhop.Hosting;
+using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Storage;
 using Microsoft.Extensions.Hosting;

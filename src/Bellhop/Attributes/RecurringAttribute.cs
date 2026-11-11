@@ -1,6 +1,6 @@
 using Bellhop.Scheduling;
 
-namespace Bellhop;
+namespace Bellhop.Attributes;
 
 /// <summary>Declares a recurring job that creates a job of this type on a schedule.</summary>
 /// <param name="name">The recurring job's name, unique among recurring jobs.</param>

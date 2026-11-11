@@ -1,3 +1,5 @@
+using Bellhop.Jobs;
+
 namespace Bellhop.Execution;
 
 /// <summary>A failed attempt, as <see cref="IRetryPolicy"/> is asked about it.</summary>

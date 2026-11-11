@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Queues;
 using Bellhop.Storage;

@@ -2,7 +2,7 @@ using Bellhop.Events;
 using Bellhop.Serialization;
 using Bellhop.Storage;
 
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 /// <summary>
 /// Creates and reads jobs. Inject it where application code enqueues or schedules work; it is registered by

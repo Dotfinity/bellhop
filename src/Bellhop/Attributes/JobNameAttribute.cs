@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Attributes;
 
 /// <summary>
 /// Gives a job type a stable name, its identity in storage. Without it the type's simple name is used, so

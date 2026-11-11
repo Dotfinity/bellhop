@@ -1,3 +1,4 @@
+using Bellhop.Jobs;
 using Bellhop.Logging;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;

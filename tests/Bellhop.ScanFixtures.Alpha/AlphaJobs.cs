@@ -1,3 +1,6 @@
+using Bellhop.Attributes;
+using Bellhop.Jobs;
+
 namespace Bellhop.ScanFixtures.Alpha;
 
 public sealed record AlphaJob(string Text) : IJob;

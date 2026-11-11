@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Attributes;
 
 /// <summary>Sets how long one execution of a job of this type may run.</summary>
 /// <param name="seconds">The timeout in seconds, at least 1.</param>

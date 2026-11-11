@@ -1,3 +1,4 @@
+using Bellhop.Jobs;
 using Bellhop.ScanFixtures.Alpha;
 
 namespace Bellhop.ScanFixtures.Beta;

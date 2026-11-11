@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json.Nodes;
+using Bellhop.Attributes;
 using Bellhop.Jobs;
 using Bellhop.Serialization;
 

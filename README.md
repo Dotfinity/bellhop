@@ -27,6 +27,9 @@ app.MapBellhopDashboard("/jobs").RequireAuthorization("Admins");
 ```
 
 ```csharp
+using Bellhop.Attributes;
+using Bellhop.Jobs;
+
 [JobName("send-welcome-email")]
 public sealed record SendWelcomeEmail(Guid UserId) : IJob;
 

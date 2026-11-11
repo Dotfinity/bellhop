@@ -1,4 +1,4 @@
-namespace Bellhop;
+namespace Bellhop.Attributes;
 
 /// <summary>Sets the priority of jobs of this type within their queue.</summary>
 /// <param name="priority">The priority.</param>

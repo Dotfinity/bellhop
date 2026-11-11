@@ -1,6 +1,6 @@
 using System.Buffers;
 
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 /// <summary>The id a store gives a job. Two ids are equal when their values are the same, character for character.</summary>
 /// <remarks>

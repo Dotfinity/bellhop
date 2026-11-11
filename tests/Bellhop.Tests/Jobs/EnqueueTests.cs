@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Reflection;
 using Bellhop.Hosting;
+using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Queues;
 using Bellhop.Serialization;

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bellhop.Jobs;
 
 namespace Bellhop.Tests.TestSupport;
 

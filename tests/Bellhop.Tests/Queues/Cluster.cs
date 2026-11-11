@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Bellhop.Jobs;
 using Bellhop.Queues;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;

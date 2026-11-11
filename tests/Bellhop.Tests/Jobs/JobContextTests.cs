@@ -2,11 +2,12 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using Bellhop.Execution;
+using Bellhop.Jobs;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-namespace Bellhop.Tests;
+namespace Bellhop.Tests.Jobs;
 
 /// <summary>What a handler sees of its execution: the JobContext, the accessor, and the test factory.</summary>
 public sealed class JobContextTests

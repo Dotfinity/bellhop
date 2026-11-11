@@ -1,3 +1,5 @@
+using Bellhop.Jobs;
+
 namespace Bellhop.Tests.TestSupport;
 
 internal static class Payloads

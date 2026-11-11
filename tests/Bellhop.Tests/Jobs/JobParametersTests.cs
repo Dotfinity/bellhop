@@ -1,10 +1,11 @@
 using System.Collections.Concurrent;
+using Bellhop.Jobs;
 using Bellhop.Serialization;
 using Bellhop.Storage;
 using Bellhop.Tests.Execution;
 using Microsoft.Extensions.Logging;
 
-namespace Bellhop.Tests;
+namespace Bellhop.Tests.Jobs;
 
 /// <summary>Typed per-job parameters: set and read by middleware and handler, and stored with the job.</summary>
 public sealed class JobParametersTests

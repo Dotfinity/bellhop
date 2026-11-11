@@ -13,6 +13,9 @@ builder.Services.AddBellhop(bellhop =>
 ```
 
 ```csharp
+using Bellhop.Attributes;
+using Bellhop.Jobs;
+
 [JobName("send-welcome-email")]
 public sealed record SendWelcomeEmail(Guid UserId) : IJob;
 

@@ -1,12 +1,11 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using Bellhop.Execution;
-using Bellhop.Jobs;
 using Bellhop.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace Bellhop;
+namespace Bellhop.Jobs;
 
 /// <summary>
 /// The context of one execution of a job, passed to its handler and exposed to the services of the execution through
