@@ -2,6 +2,7 @@ using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Queues;
+using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -424,6 +425,12 @@ public sealed class SchemaStartupTests
         public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<NodeRecord>>([]);
 
         public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => Task.FromResult(TimeSpan.Zero);
+
+        public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
+
+        public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) => Task.FromResult(false);
+
+        public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) => Task.FromResult(false);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 

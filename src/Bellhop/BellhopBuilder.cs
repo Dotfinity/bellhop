@@ -127,6 +127,8 @@ public sealed class BellhopBuilder
             Services.TryAddSingleton<PromotionDuty>();
             Services.TryAddSingleton<LeaseRecoveryDuty>();
             Services.TryAddSingleton<HeartbeatDuty>();
+            Services.TryAddSingleton<RecurringReconciler>();
+            Services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringStartupReconciliation>());
             Services.TryAddSingleton<JobExecutor>();
             Services.TryAddSingleton<RetryDecider>();
             Services.TryAddSingleton<IRetryPolicy, DefaultRetryPolicy>();
@@ -263,9 +265,9 @@ public sealed class BellhopBuilder
     /// <param name="name">The recurring job's name, unique among recurring jobs.</param>
     /// <param name="schedule">When it occurs, such as <c>Cron.Daily(3)</c> or <c>Schedule.Every(...)</c>.</param>
     /// <param name="job">The payload each run gets, or null for none.</param>
-    /// <param name="options">How the schedule is evaluated; UTC when null.</param>
+    /// <param name="options">How the schedule is evaluated and the job's policies; UTC and the default policies when null.</param>
     /// <returns>This builder.</returns>
-    /// <exception cref="ArgumentException">The name is blank or padded, or the time zone is invalid.</exception>
+    /// <exception cref="ArgumentException">The name is blank or padded, or an option such as the time zone is invalid.</exception>
     /// <exception cref="InvalidOperationException">This job type already declares a recurring job with the name in code.</exception>
     public BellhopBuilder AddRecurring<TJob>(string name, ISchedule schedule, TJob? job = default, RecurringJobOptions? options = null)
         where TJob : notnull
@@ -281,7 +283,7 @@ public sealed class BellhopBuilder
         options ??= RecurringJobOptions.Default;
         try
         {
-            ScheduleTimeZone.Resolve(options.TimeMode, options.TimeZone);
+            options.Validate();
         }
         catch (ArgumentException exception)
         {
@@ -308,9 +310,9 @@ public sealed class BellhopBuilder
     /// <param name="name">The recurring job's name, unique among recurring jobs.</param>
     /// <param name="schedule">The schedule's text.</param>
     /// <param name="job">The payload each run gets, or null for none.</param>
-    /// <param name="options">How the schedule is evaluated; UTC when null.</param>
+    /// <param name="options">How the schedule is evaluated and the job's policies; UTC and the default policies when null.</param>
     /// <returns>This builder.</returns>
-    /// <exception cref="ArgumentException">The schedule cannot be read, the name is blank or padded, or the time zone is invalid.</exception>
+    /// <exception cref="ArgumentException">The schedule cannot be read, the name is blank or padded, or an option such as the time zone is invalid.</exception>
     /// <exception cref="InvalidOperationException">This job type already declares a recurring job with the name in code.</exception>
     public BellhopBuilder AddRecurring<TJob>(string name, string schedule, TJob? job = default, RecurringJobOptions? options = null)
         where TJob : notnull

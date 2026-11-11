@@ -4,6 +4,7 @@ using Bellhop.Execution;
 using Bellhop.Health;
 using Bellhop.Hosting;
 using Bellhop.Nodes;
+using Bellhop.Scheduling;
 using Bellhop.Serialization;
 using Bellhop.Storage;
 using Microsoft.Extensions.Configuration;
@@ -63,6 +64,8 @@ public static class BellhopServiceCollectionExtensions
         services.TryAddSingleton<IJobContextAccessor>(provider => provider.GetRequiredService<JobContextAccessor>());
         services.TryAddSingleton<JobEventDispatcher>();
         services.TryAddSingleton<HealthSignals>();
+        services.TryAddSingleton<CodeRecurringJobs>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringDefinitionCheck>());
         registration.AddStoreServices(services);
         services.TryAddSingleton(_ => BuildTooling.FromEntryAssembly());
 

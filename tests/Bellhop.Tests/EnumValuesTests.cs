@@ -19,8 +19,13 @@ public sealed class EnumValuesTests
         [typeof(JobState)] = "Scheduled=0 Enqueued=1 Processing=2 Succeeded=3 Failed=4 DeadLettered=5 Cancelled=6 Awaiting=7 Unroutable=8",
         [typeof(JobTransitionReason)] =
             "Created=0 Promoted=1 Claimed=2 Succeeded=3 Unroutable=4 HandlerRegistered=5 Failed=6 AttemptsExhausted=7 RetryDeclined=8 PermanentFailure=9 Interrupted=10",
+        [typeof(MisfirePolicy)] = "RunOnce=0 Skip=1 RunAll=2",
         [typeof(NodeStartupStage)] = "NeedsNoStore=0 ReadsStoredData=1 Reconcile=2",
         [typeof(NodeState)] = "NotStarted=0 Starting=1 Running=2 StartupFailed=3 Stopped=4",
+        [typeof(OrphanPolicy)] = "Orphan=0 Delete=1",
+        [typeof(OverlapPolicy)] = "Skip=0 Queue=1 Allow=2 CancelPrevious=3",
+        [typeof(RecurringJobOrigin)] = "Code=0 Runtime=1 Configuration=2",
+        [typeof(RecurringJobState)] = "Active=0 Paused=1 Orphaned=2",
         [typeof(StoreCapabilities)] = "None=0 TransactionalEnqueue=1 PushNotifications=2 ResultStorage=4",
         [typeof(TimeMode)] = "Utc=0 Local=1",
     };

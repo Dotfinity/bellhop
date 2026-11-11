@@ -1,4 +1,5 @@
 using Bellhop.Jobs;
+using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
@@ -6,8 +7,8 @@ using Microsoft.Extensions.Logging;
 namespace Bellhop.Logging;
 
 /// <summary>
-/// Bellhop's log events: the node's in the 1000s, jobs' in the 2000s. The event ids are stable: operators filter and
-/// alert on them.
+/// Bellhop's log events: the node's in the 1000s, jobs' in the 2000s (recurring jobs' from 2100). The event ids are
+/// stable: operators filter and alert on them.
 /// </summary>
 internal static partial class BellhopLog
 {
@@ -394,4 +395,64 @@ internal static partial class BellhopLog
         Message = "The retry delays stored on job {JobId} are not ones Bellhop accepts, so the default delays are used. " +
             "Another writer stored them; Bellhop stores only valid ones.")]
     public static partial void StoredRetryDelaysInvalid(ILogger logger, JobId jobId);
+
+    [LoggerMessage(EventId = 2100, EventName = "RecurringJobCreated", Level = LogLevel.Information,
+        Message = "Bellhop stored the recurring job \"{RecurringJobName}\" from this node's code ({Schedule}); it next runs at {NextRunAt:O}, by the store's clock.")]
+    public static partial void RecurringJobCreated(ILogger logger, string recurringJobName, string schedule, DateTimeOffset? nextRunAt);
+
+    [LoggerMessage(EventId = 2101, EventName = "RecurringJobUpdated", Level = LogLevel.Information,
+        Message = "Bellhop updated the recurring job \"{RecurringJobName}\" to this node's code ({Schedule}), because the code " +
+            "changed; it stays {State}. Schedule changed: {ScheduleChanged}; it next runs at {NextRunAt:O}, by the store's clock.")]
+    public static partial void RecurringJobUpdated(
+        ILogger logger, string recurringJobName, string schedule, RecurringJobState state, bool scheduleChanged, DateTimeOffset? nextRunAt);
+
+    [LoggerMessage(EventId = 2102, EventName = "RecurringJobReapplied", Level = LogLevel.Information,
+        Message = "No running worker node runs the stored definition of the recurring job \"{RecurringJobName}\" any more, " +
+            "so Bellhop updated it to this node's code ({Schedule}); it stays {State}. Schedule changed: {ScheduleChanged}; it " +
+            "next runs at {NextRunAt:O}, by the store's clock.")]
+    public static partial void RecurringJobReapplied(
+        ILogger logger, string recurringJobName, string schedule, RecurringJobState state, bool scheduleChanged, DateTimeOffset? nextRunAt);
+
+    [LoggerMessage(EventId = 2103, EventName = "RecurringJobOrphaned", Level = LogLevel.Warning,
+        Message = "No running worker node declares the recurring job \"{RecurringJobName}\" any more, so it is orphaned: it " +
+            "is kept but creates no occurrence. It was {StateBeforeOrphan}, and returns to that state when a worker node " +
+            "whose code declares it runs again. Set its orphan policy to Delete to remove such a job instead.")]
+    public static partial void RecurringJobOrphaned(ILogger logger, string recurringJobName, RecurringJobState stateBeforeOrphan);
+
+    [LoggerMessage(EventId = 2104, EventName = "RecurringJobRemoved", Level = LogLevel.Warning,
+        Message = "No running worker node declares the recurring job \"{RecurringJobName}\" any more, and its orphan policy " +
+            "is Delete, so its definition was removed. A worker node whose code declares it creates it again.")]
+    public static partial void RecurringJobRemoved(ILogger logger, string recurringJobName);
+
+    [LoggerMessage(EventId = 2105, EventName = "RecurringJobRestored", Level = LogLevel.Information,
+        Message = "This node declares the orphaned recurring job \"{RecurringJobName}\", so it is {State} again, as before " +
+            "it was orphaned. Its definition was updated to this node's code: {DefinitionChanged}. Instants that fell due " +
+            "while it was orphaned are not caught up; it next runs at {NextRunAt:O}, by the store's clock.")]
+    public static partial void RecurringJobRestored(
+        ILogger logger, string recurringJobName, RecurringJobState state, bool definitionChanged, DateTimeOffset? nextRunAt);
+
+    [LoggerMessage(EventId = 2106, EventName = "RecurringWriteLost", Level = LogLevel.Debug,
+        Message = "The recurring job \"{RecurringJobName}\" changed after Bellhop read it, so its {Write} changed nothing; " +
+            "Bellhop reads it again and decides anew.")]
+    public static partial void RecurringWriteLost(ILogger logger, string recurringJobName, string write);
+
+    [LoggerMessage(EventId = 2107, EventName = "RecurringReconciliationFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not keep the stored recurring jobs in line with what running worker nodes declare (failed " +
+            "passes in a row: {FailedPasses}); it tries again in {Interval}. Until a pass succeeds, no recurring job is " +
+            "created, orphaned, removed, restored or updated by the scheduler. While the failures last, they are logged at " +
+            "Debug as RecurringReconciliationStillFailing, and here again once a minute.")]
+    public static partial void RecurringReconciliationFailed(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2108, EventName = "RecurringReconciliationStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not keep the stored recurring jobs in line with what running worker nodes declare (failed passes in a row: {FailedPasses}); it tries again in {Interval}.")]
+    public static partial void RecurringReconciliationStillFailing(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2109, EventName = "RecurringReconciliationRecovered", Level = LogLevel.Information,
+        Message = "Bellhop keeps the stored recurring jobs in line with what running worker nodes declare again, after {FailedPasses} failed passes in a row.")]
+    public static partial void RecurringReconciliationRecovered(ILogger logger, int failedPasses);
+
+    [LoggerMessage(EventId = 2110, EventName = "RecurringScheduleUnreadable", Level = LogLevel.Warning,
+        Message = "The stored schedule of the recurring job \"{RecurringJobName}\" cannot be evaluated on this node, so " +
+            "Bellhop left the job as it is: {Problem}")]
+    public static partial void RecurringScheduleUnreadable(ILogger logger, string recurringJobName, string problem);
 }

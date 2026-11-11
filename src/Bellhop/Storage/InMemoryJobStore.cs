@@ -3,6 +3,7 @@ using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Queues;
+using Bellhop.Scheduling;
 using WaitingJob = (int Priority, long Order, Bellhop.Jobs.JobId Id);
 
 namespace Bellhop.Storage;
@@ -49,6 +50,14 @@ public sealed class InMemoryJobStore : IJobStore
             return byTime != 0 ? byTime : string.CompareOrdinal(x.Id.Value, y.Id.Value);
         });
 
+    // The earliest NextRunAt first; names break ties.
+    private static readonly Comparer<(DateTimeOffset NextRunAt, string Name)> ByNextRunAt =
+        Comparer<(DateTimeOffset NextRunAt, string Name)>.Create((x, y) =>
+        {
+            var byTime = x.NextRunAt.CompareTo(y.NextRunAt);
+            return byTime != 0 ? byTime : string.CompareOrdinal(x.Name, y.Name);
+        });
+
     private const int SchemaVersion = 1;
 
     private readonly object _gate = new();
@@ -68,9 +77,14 @@ public sealed class InMemoryJobStore : IJobStore
     // Unroutable jobs by name, oldest first: exactly the jobs a return can take.
     private readonly Dictionary<string, SortedSet<JobId>> _unroutable = new(StringComparer.Ordinal);
     private readonly Dictionary<string, NodeRecord> _nodes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RecurringJobRecord> _recurring = new(StringComparer.Ordinal);
+
+    // Active recurring jobs by NextRunAt: exactly the ones a trigger can find due.
+    private readonly SortedSet<(DateTimeOffset NextRunAt, string Name)> _recurringDue = new(ByNextRunAt);
     private long _lastId;
     private long _lastLeaseToken;
     private long _lastEnqueueOrder;
+    private long _lastRecurringVersion;
     private bool _maintenance;
 
     /// <summary>Creates an empty store.</summary>
@@ -468,7 +482,13 @@ public sealed class InMemoryJobStore : IJobStore
 
         lock (_gate)
         {
-            _nodes[heartbeat.Node] = new NodeRecord { Node = heartbeat.Node, Names = heartbeat.Names, LastHeartbeatAt = Now() };
+            _nodes[heartbeat.Node] = new NodeRecord
+            {
+                Node = heartbeat.Node,
+                Names = heartbeat.Names,
+                RecurringJobs = heartbeat.RecurringJobs,
+                LastHeartbeatAt = Now(),
+            };
             return Task.CompletedTask;
         }
     }
@@ -592,6 +612,85 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<RecurringJobRecord>>(
+                _recurring.Values.OrderBy(job => job.Name, StringComparer.Ordinal).ToList());
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
+    {
+        RecurringJobRecord.Validate(job, nameof(job));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (_recurring.ContainsKey(job.Name))
+            {
+                return Task.FromResult(false);
+            }
+
+            StoreRecurring(job);
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        if (replacement is not null)
+        {
+            RecurringJobRecord.Validate(replacement, nameof(replacement));
+            if (!string.Equals(replacement.Name, read.Name, StringComparison.Ordinal))
+            {
+                throw new ArgumentException(
+                    $"The replacement is named \"{replacement.Name}\", but the job read is \"{read.Name}\"; a write replaces the job it read.",
+                    nameof(replacement));
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (!_recurring.TryGetValue(read.Name, out var stored) || stored.Version != read.Version)
+            {
+                return Task.FromResult(false);
+            }
+
+            RemoveRecurring(stored);
+            if (replacement is not null)
+            {
+                StoreRecurring(replacement);
+            }
+
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <summary>
+    /// The names of the active recurring jobs whose NextRunAt has come by <paramref name="asOf"/>, earliest first,
+    /// read from the NextRunAt index rather than from every definition.
+    /// </summary>
+    internal IReadOnlyList<string> FindDueRecurringJobs(DateTimeOffset asOf)
+    {
+        lock (_gate)
+        {
+            return _recurringDue
+                .TakeWhile(entry => entry.NextRunAt <= asOf)
+                .Select(entry => entry.Name)
+                .ToList();
+        }
+    }
+
     /// <summary>
     /// Writes a job in any state directly, for tests that need a state no operation produces yet, such as a failed job
     /// waiting for its retry, or a job left with the attempt and lease token of an earlier run. Scheduled and failed
@@ -699,6 +798,25 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     private DateTimeOffset Now() => _timeProvider.GetUtcNow().ToUniversalTime();
+
+    private void StoreRecurring(RecurringJobRecord job)
+    {
+        var stored = job with { NextRunAt = job.NextRunAt?.ToUniversalTime(), Version = ++_lastRecurringVersion };
+        _recurring[stored.Name] = stored;
+        if (stored is { State: RecurringJobState.Active, NextRunAt: { } nextRunAt })
+        {
+            _recurringDue.Add((nextRunAt, stored.Name));
+        }
+    }
+
+    private void RemoveRecurring(RecurringJobRecord stored)
+    {
+        _recurring.Remove(stored.Name);
+        if (stored is { State: RecurringJobState.Active, NextRunAt: { } nextRunAt })
+        {
+            _recurringDue.Remove((nextRunAt, stored.Name));
+        }
+    }
 
     private static DateTimeOffset Later(DateTimeOffset now, TimeSpan duration, string what = "the lease duration") =>
         duration > DateTimeOffset.MaxValue - now

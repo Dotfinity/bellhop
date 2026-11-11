@@ -3,6 +3,7 @@ using System.Diagnostics.CodeAnalysis;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Queues;
+using Bellhop.Scheduling;
 using Bellhop.Storage;
 
 namespace Bellhop.Tests.TestSupport;
@@ -26,6 +27,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _failureCalls;
     private int _recoverCalls;
     private int _heldClockReads;
+    private int _recurringReads;
 
     public IJobStore Inner => inner;
 
@@ -62,6 +64,18 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     /// <summary>Thrown by RecordHeartbeatAsync instead of recording the heartbeat.</summary>
     public Exception? HeartbeatFailure { get; set; }
+
+    /// <summary>How many times GetRecurringJobsAsync was called, failed or not.</summary>
+    public int RecurringReads => Volatile.Read(ref _recurringReads);
+
+    /// <summary>Thrown by GetRecurringJobsAsync instead of reading the recurring jobs.</summary>
+    public Exception? RecurringReadFailure { get; set; }
+
+    /// <summary>
+    /// Awaited with the job's name before each recurring add or replace reaches the inner store, so a test can land
+    /// another write between a caller's read and its write.
+    /// </summary>
+    public Func<string, Task>? BeforeRecurringWrite { get; set; }
 
     /// <summary>Thrown by ReturnUnroutableJobsAsync instead of returning jobs.</summary>
     public Exception? ReturnFailure { get; set; }
@@ -444,6 +458,43 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => inner.GetNodesAsync(ct);
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => inner.GetSchedulingLagAsync(ct);
+
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct)
+    {
+        try
+        {
+            if (RecurringReadFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            return await inner.GetRecurringJobsAsync(ct);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _recurringReads);
+        }
+    }
+
+    public async Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
+    {
+        if (BeforeRecurringWrite is { } before)
+        {
+            await before(job.Name);
+        }
+
+        return await inner.AddRecurringJobAsync(job, ct);
+    }
+
+    public async Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct)
+    {
+        if (BeforeRecurringWrite is { } before)
+        {
+            await before(read.Name);
+        }
+
+        return await inner.ReplaceRecurringJobAsync(read, replacement, ct);
+    }
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

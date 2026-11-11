@@ -4,6 +4,7 @@ using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Queues;
+using Bellhop.Scheduling;
 using Bellhop.Serialization;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -731,6 +732,13 @@ public sealed class EnqueueTests
         public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => _inner.GetNodesAsync(ct);
 
         public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => _inner.GetSchedulingLagAsync(ct);
+
+        public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct) => _inner.GetRecurringJobsAsync(ct);
+
+        public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) => _inner.AddRecurringJobAsync(job, ct);
+
+        public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) =>
+            _inner.ReplaceRecurringJobAsync(read, replacement, ct);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.AddAsync(jobId, index, value, ct);
 

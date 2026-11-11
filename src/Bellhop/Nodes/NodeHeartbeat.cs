@@ -1,19 +1,26 @@
+using System.Collections.ObjectModel;
 using Bellhop.Storage;
 
 namespace Bellhop.Nodes;
 
 /// <summary>
-/// What a running worker node publishes with <see cref="IJobStore.RecordHeartbeatAsync"/>: that it is alive, and the
-/// job names and aliases it has handlers for.
+/// What a running worker node publishes with <see cref="IJobStore.RecordHeartbeatAsync"/>: that it is alive, the job
+/// names and aliases it has handlers for, and the recurring jobs its code declares.
 /// </summary>
 public sealed class NodeHeartbeat
 {
-    /// <summary>Creates the heartbeat. The names are copied.</summary>
+    /// <summary>Creates the heartbeat. The names and recurring jobs are copied.</summary>
     /// <param name="node">The id of the node.</param>
     /// <param name="names">The job names and aliases the node has handlers for; empty when it has none.</param>
-    /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="ArgumentException">The node id or a name is not one every store can keep (see <see cref="NewJob"/>).</exception>
-    public NodeHeartbeat(string node, IReadOnlyCollection<string> names)
+    /// <param name="recurringJobs">
+    /// The names of the recurring jobs the node's code declares, each with the hash of its code definition; null or
+    /// empty when it declares none.
+    /// </param>
+    /// <exception cref="ArgumentNullException">The node id or the names are null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The node id, a name, a recurring job's name or its hash is not one every store can keep (see <see cref="NewJob"/>).
+    /// </exception>
+    public NodeHeartbeat(string node, IReadOnlyCollection<string> names, IReadOnlyDictionary<string, string>? recurringJobs = null)
     {
         JobTransition.RequireNode(node, nameof(node));
         ArgumentNullException.ThrowIfNull(names);
@@ -32,6 +39,7 @@ public sealed class NodeHeartbeat
 
         Node = node;
         Names = copied;
+        RecurringJobs = CopyRecurringJobs(recurringJobs);
     }
 
     /// <summary>Gets the id of the node.</summary>
@@ -39,4 +47,30 @@ public sealed class NodeHeartbeat
 
     /// <summary>Gets the job names and aliases the node has handlers for, compared ordinally.</summary>
     public IReadOnlySet<string> Names { get; }
+
+    /// <summary>Gets the recurring jobs the node's code declares, by name, each with the hash of its code definition.</summary>
+    public IReadOnlyDictionary<string, string> RecurringJobs { get; }
+
+    private static ReadOnlyDictionary<string, string> CopyRecurringJobs(IReadOnlyDictionary<string, string>? recurringJobs)
+    {
+        if (recurringJobs is null || recurringJobs.Count == 0)
+        {
+            return ReadOnlyDictionary<string, string>.Empty;
+        }
+
+        var copied = new Dictionary<string, string>(recurringJobs.Count, StringComparer.Ordinal);
+        foreach (var (name, hash) in recurringJobs)
+        {
+            var problem = NewJob.FindIdentifierProblem(name, NewJob.MaxNameLength)
+                ?? (hash is null ? "Its hash is null." : NewJob.FindIdentifierProblem(hash, NewJob.MaxNameLength));
+            if (problem is not null)
+            {
+                throw new ArgumentException($"The recurring job \"{name}\" cannot be published. {problem}", nameof(recurringJobs));
+            }
+
+            copied.Add(name, hash!);
+        }
+
+        return copied.AsReadOnly();
+    }
 }

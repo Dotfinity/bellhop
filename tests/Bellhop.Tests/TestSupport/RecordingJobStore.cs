@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Queues;
+using Bellhop.Scheduling;
 using Bellhop.Storage;
 
 namespace Bellhop.Tests.TestSupport;
@@ -149,6 +150,18 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<NodeRecord>>([]);
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => Task.FromResult(TimeSpan.Zero);
+
+    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
+
+    /// <summary>Records the call and accepts the job, but keeps nothing: the recurring jobs read back are always none.</summary>
+    public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
+    {
+        _events.Enqueue($"store {nameof(AddRecurringJobAsync)}");
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) =>
+        Record<bool>(nameof(ReplaceRecurringJobAsync));
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 

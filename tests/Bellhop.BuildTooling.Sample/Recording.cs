@@ -1,6 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Queues;
+using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Microsoft.EntityFrameworkCore;
 
@@ -109,6 +110,14 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => Record<IReadOnlyList<NodeRecord>>(nameof(GetNodesAsync));
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => Record<TimeSpan>(nameof(GetSchedulingLagAsync));
+
+    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct) =>
+        Record<IReadOnlyList<RecurringJobRecord>>(nameof(GetRecurringJobsAsync));
+
+    public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) => Record<bool>(nameof(AddRecurringJobAsync));
+
+    public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) =>
+        Record<bool>(nameof(ReplaceRecurringJobAsync));
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 

@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Logging;
+using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -7,14 +8,16 @@ using Microsoft.Extensions.Options;
 namespace Bellhop.Nodes;
 
 /// <summary>
-/// The background duty that keeps this worker node's record in the store and marks jobs that no worker node can run
-/// as Unroutable. Only the worker runs it, so a node without AddWorker publishes no heartbeat and marks nothing.
+/// The background duty that keeps this worker node's record in the store, marks jobs that no worker node can run as
+/// Unroutable and keeps the stored recurring jobs in line with what running worker nodes declare. Only the worker runs
+/// it, so a node without AddWorker publishes no heartbeat, marks nothing and reconciles nothing.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Each pass records a heartbeat with the job names and aliases the node has handlers for. Then, and only after a
-/// heartbeat got through, it enqueues again a batch of the Unroutable jobs it can run and runs the sweep, so the node
-/// never marks a job it could run itself before its record is in the store. The heartbeat changes nothing but the
+/// Each pass records a heartbeat with the job names and aliases the node has handlers for and the recurring jobs its
+/// code declares. Then, and only after a heartbeat got through, it enqueues again a batch of the Unroutable jobs it can
+/// run, runs the sweep and reconciles the recurring jobs, so the node never marks a job it could run itself, or
+/// orphans a recurring job, from records that do not have its own yet. The heartbeat changes nothing but the
 /// record, so however many jobs are parked, it stays cheap and the node stays alive. The store decides against its
 /// own clock, in one atomic step each, so every worker node runs them with no leader.
 /// </para>
@@ -29,6 +32,8 @@ internal sealed class HeartbeatDuty(
     IOptions<BellhopOptions> options,
     JobRegistry jobs,
     NodeIdentity node,
+    CodeRecurringJobs recurring,
+    RecurringReconciler reconciler,
     TimeProvider time,
     ILogger<HeartbeatDuty> logger) : IDisposable
 {
@@ -59,7 +64,7 @@ internal sealed class HeartbeatDuty(
             return;
         }
 
-        var heartbeat = new NodeHeartbeat(node.Id, jobs.HandledNames());
+        var heartbeat = new NodeHeartbeat(node.Id, jobs.HandledNames(), recurring.Hashes());
         _stopping = new CancellationTokenSource();
         var stopping = _stopping.Token;
         _loop = Task.Run(() => RunAsync(store, heartbeat, stopping), CancellationToken.None);
@@ -94,6 +99,7 @@ internal sealed class HeartbeatDuty(
         var heartbeatFailures = new FailureStreak(time);
         var returnFailures = new FailureStreak(time);
         var sweepFailures = new FailureStreak(time);
+        var reconcileFailures = new FailureStreak(time);
         while (!stopping.IsCancellationRequested)
         {
             var recorded = false;
@@ -170,6 +176,30 @@ internal sealed class HeartbeatDuty(
                     else
                     {
                         BellhopLog.UnroutableSweepStillFailing(logger, sweepFailures.Count, interval, exception);
+                    }
+                }
+
+                try
+                {
+                    await reconciler.ReconcilePassAsync(store, stopping).ConfigureAwait(false);
+                    if (reconcileFailures.Succeeded() is > 0 and var failedReconciles)
+                    {
+                        BellhopLog.RecurringReconciliationRecovered(logger, failedReconciles);
+                    }
+                }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception exception)
+                {
+                    if (reconcileFailures.Failed())
+                    {
+                        BellhopLog.RecurringReconciliationFailed(logger, reconcileFailures.Count, interval, exception);
+                    }
+                    else
+                    {
+                        BellhopLog.RecurringReconciliationStillFailing(logger, reconcileFailures.Count, interval, exception);
                     }
                 }
             }

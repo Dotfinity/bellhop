@@ -1,0 +1,90 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Bellhop.Scheduling;
+
+/// <summary>
+/// A recurring job as this node's code declares it: the definition it stores, with the hash every node with the same
+/// code computes alike, and the schedule instance it evaluates.
+/// </summary>
+internal sealed class CodeRecurringJob
+{
+    public CodeRecurringJob(string name, string jobName, ISchedule schedule, TimeZoneInfo zone, RecurringJobOptions options, string? payload)
+    {
+        Name = name;
+        Schedule = schedule;
+        Zone = zone;
+
+        var definition = new RecurringJobRecord
+        {
+            Name = name,
+            Origin = RecurringJobOrigin.Code,
+            State = RecurringJobState.Active,
+            JobName = jobName,
+            Schedule = schedule.ToString() ?? string.Empty,
+            TimeMode = options.TimeMode,
+            TimeZone = options.TimeZone,
+            MisfirePolicy = options.MisfirePolicy,
+            OverlapPolicy = options.OverlapPolicy,
+            OrphanPolicy = options.OrphanPolicy,
+            AllowRuntimeOverride = options.AllowRuntimeOverride,
+            Payload = payload,
+        };
+        Definition = definition with { DefinitionHash = Hash(definition) };
+    }
+
+    public string Name { get; }
+
+    public ISchedule Schedule { get; }
+
+    /// <summary>The zone the schedule is evaluated in: UTC, or the job's IANA zone.</summary>
+    public TimeZoneInfo Zone { get; }
+
+    /// <summary>The code definition as a new Active job with no NextRunAt yet.</summary>
+    public RecurringJobRecord Definition { get; }
+
+    public string DefinitionHash => Definition.DefinitionHash!;
+
+    /// <summary>The job to create from this code, Active and next due after <paramref name="now"/>.</summary>
+    public RecurringJobRecord Create(DateTimeOffset now) => Definition with { NextRunAt = NextAfter(now) };
+
+    /// <summary>
+    /// <paramref name="stored"/> with this code's definition and hash. Its origin and state are kept, and its NextRunAt
+    /// too unless the schedule, time mode or zone changed, when it is the new schedule's next occurrence after
+    /// <paramref name="now"/>.
+    /// </summary>
+    public RecurringJobRecord ApplyTo(RecurringJobRecord stored, DateTimeOffset now) =>
+        Definition with
+        {
+            Origin = stored.Origin,
+            State = stored.State,
+            StateBeforeOrphan = stored.StateBeforeOrphan,
+            NextRunAt = Definition.HasSameScheduleAs(stored) ? stored.NextRunAt : NextAfter(now),
+        };
+
+    /// <summary>The first occurrence of this code's schedule strictly after <paramref name="after"/>; null when there is none.</summary>
+    public DateTimeOffset? NextAfter(DateTimeOffset after) => Scheduling.Schedule.NextOccurrence(Schedule, after, Zone);
+
+    // Each field is written with its length, so no two definitions give the same text; null is written as length -1.
+    // The leading version lets a later release change what is hashed on purpose.
+    private static string Hash(RecurringJobRecord definition)
+    {
+        var text = new StringBuilder("bellhop-recurring-1;");
+        Append(text, definition.JobName);
+        Append(text, definition.Schedule);
+        Append(text, ((int)definition.TimeMode).ToString(CultureInfo.InvariantCulture));
+        Append(text, definition.TimeZone);
+        Append(text, ((int)definition.MisfirePolicy).ToString(CultureInfo.InvariantCulture));
+        Append(text, ((int)definition.OverlapPolicy).ToString(CultureInfo.InvariantCulture));
+        Append(text, ((int)definition.OrphanPolicy).ToString(CultureInfo.InvariantCulture));
+        Append(text, definition.AllowRuntimeOverride ? "1" : "0");
+        Append(text, definition.Payload);
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
+    }
+
+    private static void Append(StringBuilder text, string? value)
+    {
+        text.Append((value?.Length ?? -1).ToString(CultureInfo.InvariantCulture)).Append(':').Append(value).Append(';');
+    }
+}

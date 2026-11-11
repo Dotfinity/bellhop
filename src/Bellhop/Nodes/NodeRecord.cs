@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 namespace Bellhop.Nodes;
 
 /// <summary>A worker node as the store records it: its latest heartbeat.</summary>
@@ -8,6 +10,12 @@ public sealed class NodeRecord
 
     /// <summary>Gets the job names and aliases the node had handlers for at its latest heartbeat.</summary>
     public required IReadOnlySet<string> Names { get; init; }
+
+    /// <summary>
+    /// Gets the recurring jobs the node's code declared at its latest heartbeat, by name, each with the hash of its code
+    /// definition.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> RecurringJobs { get; init; } = ReadOnlyDictionary<string, string>.Empty;
 
     /// <summary>Gets when the store recorded the node's latest heartbeat, by the store's clock.</summary>
     public required DateTimeOffset LastHeartbeatAt { get; init; }

@@ -1,6 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Queues;
+using Bellhop.Scheduling;
 
 namespace Bellhop.Storage;
 
@@ -434,4 +435,44 @@ public interface IJobStore : IJobIndex
     /// <returns>The longest wait; <see cref="TimeSpan.Zero"/> when no job counts.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct);
+
+    /// <summary>Reads every recurring job, of every origin and state, ordered by name. Changes nothing.</summary>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The recurring jobs as they are now, each with its current version; empty when there are none.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Stores a new recurring job, only if no recurring job of any origin has its name: the store keeps at most one per
+    /// name however many callers on any number of nodes add it at once. The store gives the record a new version and
+    /// ignores the one it is given. Changes nothing else.
+    /// </summary>
+    /// <param name="job">The recurring job.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the job was stored; false when a recurring job with its name exists, which is left as it was.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="job"/> is not one every store can keep.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct);
+
+    /// <summary>
+    /// Replaces or removes a recurring job, in one atomic compare-and-set: only when the stored job with
+    /// <paramref name="read"/>'s name still has <paramref name="read"/>'s version, so its state, NextRunAt and definition
+    /// are all still what the caller read. The replacement gets a new version; the store ignores the one it is given.
+    /// </summary>
+    /// <remarks>
+    /// Every write that changes a recurring job's state, NextRunAt or definition, or removes it, goes through this call.
+    /// A write that loses changes nothing, and never brings back a job removed after it was read; the caller reads again
+    /// and decides anew. Of two writes prepared from the same read, exactly one lands.
+    /// </remarks>
+    /// <param name="read">The job as the caller read it.</param>
+    /// <param name="replacement">The job as it is to be stored, with the same name; null to remove the job.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the write landed; false when the job changed or was removed since it was read.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="read"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="replacement"/> has another name than <paramref name="read"/>, or is not one every store can keep.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct);
 }

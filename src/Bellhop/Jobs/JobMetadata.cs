@@ -114,7 +114,11 @@ internal sealed record JobMetadata
             {
                 problems.Add($"[Recurring(\"{definition.Name}\")] has an invalid schedule: {problem}");
             }
-            else if (!recurring.TryAdd(definition.Name, new RecurringDefinition(schedule)))
+            else if (!TryReadOptions(definition, out var options, out var optionsProblem))
+            {
+                problems.Add($"[Recurring(\"{definition.Name}\")] has invalid options: {optionsProblem}");
+            }
+            else if (!recurring.TryAdd(definition.Name, new RecurringDefinition(schedule, Options: options)))
             {
                 problems.Add($"[Recurring(\"{definition.Name}\")] is declared more than once.");
             }
@@ -137,6 +141,34 @@ internal sealed record JobMetadata
             ConcurrencyKey = concurrency?.Key,
             Recurring = recurring.AsReadOnly(),
         };
+    }
+
+    private static bool TryReadOptions(
+        RecurringAttribute definition, [NotNullWhen(true)] out RecurringJobOptions? options, [NotNullWhen(false)] out string? problem)
+    {
+        var read = new RecurringJobOptions
+        {
+            TimeMode = definition.TimeMode,
+            TimeZone = definition.TimeZone,
+            MisfirePolicy = definition.MisfirePolicy,
+            OverlapPolicy = definition.OverlapPolicy,
+            OrphanPolicy = definition.OrphanPolicy,
+            AllowRuntimeOverride = definition.AllowRuntimeOverride,
+        };
+
+        try
+        {
+            read.Validate();
+            options = read;
+            problem = null;
+            return true;
+        }
+        catch (ArgumentException exception)
+        {
+            options = null;
+            problem = exception.Message;
+            return false;
+        }
     }
 
     private static bool TryParseSchedule(

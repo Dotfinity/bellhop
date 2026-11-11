@@ -2,6 +2,7 @@ using System.Net;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Queues;
+using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -136,6 +137,13 @@ public sealed class NoWorkerDashboardTests
         public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => inner.GetNodesAsync(ct);
 
         public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => inner.GetSchedulingLagAsync(ct);
+
+        public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct) => inner.GetRecurringJobsAsync(ct);
+
+        public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) => inner.AddRecurringJobAsync(job, ct);
+
+        public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) =>
+            inner.ReplaceRecurringJobAsync(read, replacement, ct);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 
