@@ -267,6 +267,37 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct);
 
     /// <summary>
+    /// Takes back the <see cref="JobState.Processing"/> jobs whose lease ended before the store's current time, whose
+    /// runs are taken to be lost. A job whose attempt number is below its <see cref="JobInfo.MaxAttempts"/> returns to
+    /// <see cref="JobState.Enqueued"/>; one that has reached it becomes <see cref="JobState.DeadLettered"/> and is never
+    /// claimed again. Either way its lease ends, its attempt number stays, and the move is recorded with reason
+    /// <see cref="JobTransitionReason.Interrupted"/>, the given node and no failure. Reads the store's clock once and
+    /// changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A lease that ends exactly at the store's current time has not passed yet, so a job is never taken back while its
+    /// lease lasts, however long it has been running. The maintenance pause and queue pauses do not stop it: they stop
+    /// claims, and a job taken back waits behind the jobs of its priority already enqueued.
+    /// </para>
+    /// <para>
+    /// The jobs whose lease ended first move first. Each job moves in one atomic step that first checks it is still
+    /// processing under the same expired lease, so callers on any number of nodes at once take each job back once, and a
+    /// claim, renewal or completion made before that step keeps the job from moving. A call that fails or is cancelled
+    /// after it started may have moved some jobs; calling again moves the rest.
+    /// </para>
+    /// </remarks>
+    /// <param name="maxCount">The most jobs to move, at least 1.</param>
+    /// <param name="node">The id of the node that takes them back.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The jobs this call moved, as it left them; fewer than <paramref name="maxCount"/>, possibly none, when no more had expired.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct);
+
+    /// <summary>
     /// Pauses or resumes a queue for every node sharing the store: no job is claimed from a paused queue. Changes nothing
     /// else; the queue's jobs keep their state, attempt and order, and jobs still go into it.
     /// </summary>

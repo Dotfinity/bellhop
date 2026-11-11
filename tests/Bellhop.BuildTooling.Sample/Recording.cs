@@ -103,6 +103,9 @@ public sealed class RecordingJobStore : IJobStore
         TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct) =>
         Record<IReadOnlyList<JobInfo>>(nameof(MarkUnroutableJobsAsync));
 
+    public Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct) =>
+        Record<IReadOnlyList<JobInfo>>(nameof(RecoverExpiredLeasesAsync));
+
     public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => Record<IReadOnlyList<NodeRecord>>(nameof(GetNodesAsync));
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));

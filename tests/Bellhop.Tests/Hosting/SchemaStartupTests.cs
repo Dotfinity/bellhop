@@ -418,6 +418,9 @@ public sealed class SchemaStartupTests
             TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<JobInfo>>([]);
 
+        public Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<JobInfo>>([]);
+
         public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<NodeRecord>>([]);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);

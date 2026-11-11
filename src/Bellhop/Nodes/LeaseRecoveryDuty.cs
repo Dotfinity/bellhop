@@ -1,0 +1,145 @@
+using Bellhop.Events;
+using Bellhop.Jobs;
+using Bellhop.Logging;
+using Bellhop.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Bellhop.Nodes;
+
+/// <summary>
+/// The background duty that takes back the jobs whose lease has ended, because the node running them crashed, was cut
+/// off from the store or stalled: each is enqueued again with its attempt counted, or dead-lettered at its last attempt.
+/// Only the worker runs it, so a node without AddWorker recovers nothing.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every worker node runs it at once, with no leader: the store decides against its own clock which leases have ended
+/// and moves each job in one atomic step, so each is taken back once. The maintenance pause does not stop it; it stops
+/// only claims. It runs right away and then every PollInterval, and again at once after a full batch, so a lost node's
+/// job runs again within about LeaseDuration plus PollInterval. The node's clock only paces it.
+/// </para>
+/// <para>
+/// A job enqueued again raises no event; one dead-lettered raises OnDeadLettered on this node once the store has moved
+/// it. While the store keeps failing, only the first failure and then one a minute are warnings.
+/// </para>
+/// </remarks>
+internal sealed class LeaseRecoveryDuty(
+    IOptions<BellhopOptions> options,
+    JobEventDispatcher events,
+    NodeIdentity node,
+    TimeProvider time,
+    ILogger<LeaseRecoveryDuty> logger) : IDisposable
+{
+    public const int BatchSize = 1000;
+
+    private CancellationTokenSource? _stopping;
+    private Task? _loop;
+
+    public void Start(IJobStore store)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        if (_loop is not null)
+        {
+            return;
+        }
+
+        _stopping = new CancellationTokenSource();
+        var stopping = _stopping.Token;
+        _loop = Task.Run(() => RunAsync(store, stopping), CancellationToken.None);
+    }
+
+    /// <summary>Stops the duty and waits for the pass in progress, if any, to end.</summary>
+    public async Task StopAsync(CancellationToken ct)
+    {
+        if (_loop is null || _stopping is null)
+        {
+            return;
+        }
+
+        await _stopping.CancelAsync().ConfigureAwait(false);
+        await _loop.WaitAsync(ct).ConfigureAwait(false);
+        _stopping.Dispose();
+        _loop = null;
+        _stopping = null;
+    }
+
+    /// <summary>Ends a duty the host disposes without stopping it first.</summary>
+    public void Dispose()
+    {
+        _stopping?.Cancel();
+        _stopping?.Dispose();
+    }
+
+    private async Task RunAsync(IJobStore store, CancellationToken stopping)
+    {
+        var interval = options.Value.PollInterval;
+        var failures = new FailureStreak(time);
+        while (!stopping.IsCancellationRequested)
+        {
+            var fullBatch = false;
+            try
+            {
+                fullBatch = await RecoverAsync(store, stopping).ConfigureAwait(false);
+                if (failures.Succeeded() is > 0 and var failedPasses)
+                {
+                    BellhopLog.LeaseRecoveryRecovered(logger, failedPasses);
+                }
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception)
+            {
+                if (failures.Failed())
+                {
+                    BellhopLog.LeaseRecoveryFailed(logger, failures.Count, interval, exception);
+                }
+                else
+                {
+                    BellhopLog.LeaseRecoveryStillFailing(logger, failures.Count, interval, exception);
+                }
+            }
+
+            if (fullBatch)
+            {
+                continue;
+            }
+
+            try
+            {
+                await Task.Delay(interval, time, stopping).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                return;
+            }
+        }
+    }
+
+    /// <returns>Whether a full batch moved, so more leases may have ended.</returns>
+    private async Task<bool> RecoverAsync(IJobStore store, CancellationToken stopping)
+    {
+        var recovered = await store.RecoverExpiredLeasesAsync(BatchSize, node.Id, stopping).ConfigureAwait(false)
+            ?? throw new InvalidOperationException(
+                $"The store {store.GetType().FullName} returned no list from RecoverExpiredLeasesAsync; it must return the jobs it moved.");
+        foreach (var job in recovered)
+        {
+            if (job.State == JobState.DeadLettered)
+            {
+                BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, JobTransitionReason.Interrupted);
+                await events.DeadLetteredAsync(EventOf(job), stopping).ConfigureAwait(false);
+            }
+            else
+            {
+                BellhopLog.JobInterrupted(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts);
+            }
+        }
+
+        return recovered.Count >= BatchSize;
+    }
+
+    private JobEvent EventOf(JobInfo job) =>
+        new() { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = node.Id };
+}

@@ -120,6 +120,15 @@ internal sealed class JobNode : IAsyncDisposable
         RunTwoMorePassesAsync(nodes, n => n.Store.PromoteCalls, n => n.PollInterval, "every worker node ran promotion");
 
     /// <summary>
+    /// Moves the node's clock on until two more lease recovery passes have reached the store, so at least one of them
+    /// read the store's clock after this call began.
+    /// </summary>
+    public Task RunRecoveryAsync() => RunRecoveryAsync([this]);
+
+    public static Task RunRecoveryAsync(IReadOnlyList<JobNode> nodes) =>
+        RunTwoMorePassesAsync(nodes, n => n.Store.RecoverCalls, n => n.PollInterval, "every worker node ran lease recovery");
+
+    /// <summary>
     /// Moves each node's clock on until two more Unroutable sweeps of each have reached the store, so at least one whole
     /// pass, its heartbeat included, began after this call did.
     /// </summary>

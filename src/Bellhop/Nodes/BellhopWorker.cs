@@ -15,6 +15,7 @@ internal sealed class BellhopWorker(
     IOptions<BellhopWorkerOptions> options,
     ClaimLoop claims,
     PromotionDuty promotion,
+    LeaseRecoveryDuty recovery,
     HeartbeatDuty heartbeat,
     ILogger<BellhopWorker> logger)
 {
@@ -46,6 +47,7 @@ internal sealed class BellhopWorker(
         if (Interlocked.Exchange(ref _running, 1) == 0)
         {
             promotion.Start(store);
+            recovery.Start(store);
             heartbeat.Start(store);
             claims.Start(store, Queues, ConcurrencyLimit);
             var queues = string.Join(", ", Queues);
@@ -68,7 +70,14 @@ internal sealed class BellhopWorker(
             {
                 try
                 {
-                    await promotion.StopAsync(ct).ConfigureAwait(false);
+                    try
+                    {
+                        await promotion.StopAsync(ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        await recovery.StopAsync(ct).ConfigureAwait(false);
+                    }
                 }
                 finally
                 {

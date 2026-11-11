@@ -346,6 +346,46 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    public Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+
+            // Scanned, not kept: renewals move leases all the time, and a scan cannot leave an index behind.
+            var expired = _jobs.Values
+                .Where(job => job.State == JobState.Processing && job.LeaseExpiresAt < now)
+                .OrderBy(job => job.LeaseExpiresAt)
+                .ThenBy(job => job.Id, ByValue)
+                .Take(maxCount)
+                .ToList();
+
+            var recovered = new List<JobInfo>(expired.Count);
+            foreach (var job in expired)
+            {
+                var state = job.Attempt < job.MaxAttempts ? JobState.Enqueued : JobState.DeadLettered;
+                job.State = state;
+                job.LeaseOwner = null;
+                job.LeaseToken = null;
+                job.LeaseExpiresAt = null;
+                if (state == JobState.Enqueued)
+                {
+                    Enqueue(job, now);
+                }
+
+                job.Record(JobState.Processing, state, now, node, JobTransitionReason.Interrupted);
+                recovered.Add(job.ToInfo());
+            }
+
+            return Task.FromResult<IReadOnlyList<JobInfo>>(recovered);
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct)
     {
         RequireQueue(queue);
@@ -786,6 +826,8 @@ public sealed class InMemoryJobStore : IJobStore
 
         public int Priority { get; } = job.Priority;
 
+        public int MaxAttempts { get; } = job.MaxAttempts;
+
         public JobState State { get; set; }
 
         public DateTimeOffset? ScheduledAt { get; init; }
@@ -822,7 +864,7 @@ public sealed class InMemoryJobStore : IJobStore
             ScheduledAt = ScheduledAt,
             RetryAt = RetryAt,
             Attempt = Attempt,
-            MaxAttempts = job.MaxAttempts,
+            MaxAttempts = MaxAttempts,
             RetryDelays = job.RetryDelays,
             LeaseOwner = LeaseOwner,
             LeaseExpiresAt = LeaseExpiresAt,

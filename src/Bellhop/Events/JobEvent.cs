@@ -20,6 +20,9 @@ public sealed class JobEvent
     /// <summary>Gets the id of the node that made the transition, where the event is raised.</summary>
     public required string Node { get; init; }
 
-    /// <summary>Gets the exception the attempt failed with, for a failure or a dead letter; null otherwise.</summary>
+    /// <summary>
+    /// Gets the exception the attempt failed with, for a failure or a dead letter whose last attempt threw; null otherwise,
+    /// as for a job dead-lettered because its lease ended.
+    /// </summary>
     public Exception? Exception { get; init; }
 }

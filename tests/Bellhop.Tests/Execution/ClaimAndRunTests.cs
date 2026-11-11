@@ -214,8 +214,13 @@ public sealed class ClaimAndRunTests
     {
         var gate = new WaitGate();
         var storeClock = new FollowingClock();
-        // Its failure cannot be written either, so only the lease reckoning gives its slot back.
-        var store = new ObservedStore(new InMemoryJobStore(storeClock)) { FailureWriteFailure = new IOException("the store is down") };
+        // Its failure cannot be written either, so only the lease reckoning gives its slot back. Nor can the node take the
+        // job back once the lease ends, so the job stays processing and the test sees only the slot.
+        var store = new ObservedStore(new InMemoryJobStore(storeClock))
+        {
+            FailureWriteFailure = new IOException("the store is down"),
+            RecoveryFailure = new IOException("the store is down"),
+        };
         var node = JobNode.Create(store, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Concurrency = 1));
         storeClock.Source = node.Clock;
         var nodeId = node.Id;
@@ -372,6 +377,8 @@ public sealed class ClaimAndRunTests
                 await node.RunUntilAsync(() => gate.Running == 1, "the handler started");
                 var failure = new IOException("connection reset");
                 observed.RenewFailure = failure;
+                // A partition: the node cannot take the passed lease back either, so the late renewal finds the run current.
+                observed.RecoveryFailure = new IOException("connection reset");
                 var expiry = observed.Job(id).LeaseExpiresAt!.Value;
 
                 await node.RunUntilAsync(() => storeClock.GetUtcNow() > expiry + TimeSpan.FromSeconds(30), "the lease passed by the store's clock", TimeSpan.FromSeconds(1));
@@ -391,6 +398,9 @@ public sealed class ClaimAndRunTests
                 (renewed.State, renewed.LeaseOwner).Should().Be((JobState.Processing, node.Id));
                 node.Logged("LeaseRenewalRecovered").Single().Level.Should().Be(LogLevel.Information);
 
+                observed.RecoveryFailure = null;
+                await node.RunRecoveryAsync();
+                observed.Job(id).State.Should().Be(JobState.Processing, "the renewed lease has not passed, so recovery leaves the job alone");
                 gate.Release(1);
                 await node.RunUntilAsync(() => observed.Job(id).State == JobState.Succeeded, "the job succeeded");
             }

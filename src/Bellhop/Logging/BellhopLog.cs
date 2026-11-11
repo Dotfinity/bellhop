@@ -159,7 +159,8 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 2028, EventName = "LeaseRenewalRefused", Level = LogLevel.Warning,
         Message = "The store refused to renew the lease of job {JobId}: it no longer has the job processing under this " +
-            "run's claim. Bellhop stops renewing it; the handler keeps running, and its result will not be recorded.")]
+            "run's claim, for example because the lease ended and a node took the job back. This run is stale: Bellhop " +
+            "stops renewing it, the handler keeps running, and its result and progress will not be recorded.")]
     public static partial void LeaseRenewalRefused(ILogger logger, JobId jobId);
 
     [LoggerMessage(EventId = 2029, EventName = "LeaseRenewed", Level = LogLevel.Debug,
@@ -188,7 +189,8 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 2034, EventName = "JobCompletionRefused", Level = LogLevel.Warning,
         Message = "The attempt of job {JobId} (\"{JobName}\") ended, but the store refused to mark it {Outcome}: it no " +
-            "longer has the job processing under this run's claim. The job is left as the store has it.")]
+            "longer has the job processing under this run's claim, for example because the lease ended and a node took the " +
+            "job back. This run is stale, so its result is discarded and the job is left as the store has it.")]
     public static partial void JobCompletionRefused(ILogger logger, JobId jobId, string jobName, string outcome);
 
     [LoggerMessage(EventId = 2035, EventName = "ExecutionScopeDisposalFailed", Level = LogLevel.Error,
@@ -322,6 +324,32 @@ internal static partial class BellhopLog
         Message = "Job {JobId} (\"{JobName}\") in queue \"{Queue}\" waited longer than {UnroutableAfter} and no running worker " +
             "node has a handler for its name, so it is now Unroutable.")]
     public static partial void JobUnroutable(ILogger logger, JobId jobId, string jobName, string queue, TimeSpan unroutableAfter);
+
+    [LoggerMessage(EventId = 2080, EventName = "JobInterrupted", Level = LogLevel.Warning,
+        Message = "The lease of job {JobId} (\"{JobName}\") ended at attempt {Attempt} of {MaxAttempts} without a renewal, " +
+            "by the store's clock, so its run is taken to be lost: its node crashed, was cut off from the store or stalled. " +
+            "The job is enqueued again with the attempt counted. If that run is still going, its writes are refused.")]
+    public static partial void JobInterrupted(ILogger logger, JobId jobId, string jobName, int attempt, int maxAttempts);
+
+    [LoggerMessage(EventId = 2081, EventName = "LeaseRecoveryFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not look for jobs whose lease has ended (failed passes in a row: {FailedPasses}); it " +
+            "tries again every {Interval}. Jobs of lost nodes stay processing until a pass succeeds. A pass whose answer " +
+            "was lost may still have taken some jobs back; their histories show it. While the failures last, they are " +
+            "logged at Debug as LeaseRecoveryStillFailing, and here again once a minute.")]
+    public static partial void LeaseRecoveryFailed(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2082, EventName = "LeaseRecoveryStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not look for jobs whose lease has ended (failed passes in a row: {FailedPasses}); it tries again in {Interval}.")]
+    public static partial void LeaseRecoveryStillFailing(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2083, EventName = "LeaseRecoveryRecovered", Level = LogLevel.Information,
+        Message = "Bellhop looks for jobs whose lease has ended again, after {FailedPasses} failed passes in a row.")]
+    public static partial void LeaseRecoveryRecovered(ILogger logger, int failedPasses);
+
+    [LoggerMessage(EventId = 2084, EventName = "StaleProgressRefused", Level = LogLevel.Warning,
+        Message = "The run of job {JobId} reported progress after the store refused to renew its lease, so the run is " +
+            "stale and the report is dropped. Its later reports are dropped without a log entry.")]
+    public static partial void StaleProgressRefused(ILogger logger, JobId jobId);
 
     [LoggerMessage(EventId = 2070, EventName = "JobRetryScheduled", Level = LogLevel.Information,
         Message = "Job {JobId} (\"{JobName}\") was marked failed after attempt {Attempt} of {MaxAttempts}; it is enqueued " +

@@ -194,6 +194,6 @@ public sealed class JobContext
             onProgress ?? DropProgress);
     }
 
-    /// <summary>What a report does on a worker until progress is stored.</summary>
-    internal static Task DropProgress(double fraction, string? message) => Task.CompletedTask;
+    /// <summary>What a report does in a test context built without <c>onProgress</c>.</summary>
+    private static Task DropProgress(double fraction, string? message) => Task.CompletedTask;
 }

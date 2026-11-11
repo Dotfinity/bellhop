@@ -24,6 +24,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _sweepCalls;
     private int _returnCalls;
     private int _failureCalls;
+    private int _recoverCalls;
 
     public IJobStore Inner => inner;
 
@@ -45,6 +46,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public int SweepCalls => Volatile.Read(ref _sweepCalls);
 
     public int ReturnCalls => Volatile.Read(ref _returnCalls);
+
+    /// <summary>The lease recovery calls that have answered or thrown.</summary>
+    public int RecoverCalls => Volatile.Read(ref _recoverCalls);
+
+    /// <summary>Thrown by RecoverExpiredLeasesAsync instead of recovering jobs.</summary>
+    public Exception? RecoveryFailure { get; set; }
 
     /// <summary>Thrown by RecordHeartbeatAsync instead of recording the heartbeat.</summary>
     public Exception? HeartbeatFailure { get; set; }
@@ -135,6 +142,23 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     /// <summary>Called on each promotion, before the inner store promotes.</summary>
     public Action? OnPromote { get; set; }
+
+    /// <summary>
+    /// Makes every call a worker makes in the background fail with <paramref name="failure"/>, as for a node cut off from
+    /// the store or crashed while its handlers run; null lets them through again.
+    /// </summary>
+    public void CutOff(Exception? failure)
+    {
+        ClaimFailure = failure;
+        RenewFailure = failure;
+        CompletionFailure = failure;
+        FailureWriteFailure = failure;
+        HeartbeatFailure = failure;
+        ReturnFailure = failure;
+        SweepFailure = failure;
+        PromoteFailure = failure;
+        RecoveryFailure = failure;
+    }
 
     public Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct) => inner.GetUtcNowAsync(ct);
 
@@ -363,6 +387,23 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         finally
         {
             Interlocked.Increment(ref _sweepCalls);
+        }
+    }
+
+    public async Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct)
+    {
+        try
+        {
+            if (RecoveryFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            return await inner.RecoverExpiredLeasesAsync(maxCount, node, ct);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _recoverCalls);
         }
     }
 

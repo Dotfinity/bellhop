@@ -44,4 +44,11 @@ public enum JobTransitionReason
 
     /// <summary>An attempt failed with a <see cref="PermanentJobFailureException"/>, so the job was dead-lettered without a retry.</summary>
     PermanentFailure = 9,
+
+    /// <summary>
+    /// The job's lease ended, by the store's clock, while it was processing, so its run was taken to be lost: a crashed,
+    /// partitioned or stalled node. The attempt stays counted; the job was enqueued again, or dead-lettered when it was
+    /// the job's last attempt.
+    /// </summary>
+    Interrupted = 10,
 }
