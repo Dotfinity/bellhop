@@ -7,7 +7,7 @@ namespace Bellhop.Tests.Storage;
 public sealed class InMemoryJobStoreTests
 {
     private static readonly DateTimeOffset Start = new(2026, 11, 10, 9, 30, 0, TimeSpan.Zero);
-    private static readonly string[] Ids = ["j1", "j2", "j3", "j10", "J1", "a"];
+    private static readonly string[] Ids = ["j1", "j2", "j3", "j10", "j_1", "a"];
     private static readonly string[] Names = ["tag", "Tag", "correlation-id"];
     private static readonly string[] Values = ["vip", "VIP", "eu"];
 

@@ -2,8 +2,8 @@ namespace Bellhop.Storage;
 
 /// <summary>Which page of an <see cref="IJobIndex.QueryAsync"/> result to read.</summary>
 /// <remarks>
-/// Pages are keyed by job id, not by position: a query returns the ids after <see cref="After"/> in ascending ordinal
-/// order of their values. To read the next page, pass the last id of this one. Entries that change between pages
+/// Pages are keyed by job id, not by position: a query returns the ids after <see cref="After"/> in the store's
+/// ascending order of their values (see <see cref="IJobIndex.QueryAsync"/>). To read the next page, pass the last id of this one. Entries that change between pages
 /// therefore never shift other entries into or out of a page.
 /// </remarks>
 public sealed class JobIndexPage

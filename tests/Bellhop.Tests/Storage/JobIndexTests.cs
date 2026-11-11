@@ -78,10 +78,10 @@ public sealed class JobIndexTests
 
     [Fact]
     [Trait("Req", "TECH-32")]
-    public async Task Query_ReturnsIdsInAscendingOrdinalOrder_NotInsertionOrder()
+    public async Task InMemoryQuery_ReturnsIdsInAscendingOrdinalOrder_NotInsertionOrder()
     {
         IJobIndex index = NewStore();
-        string[] ids = ["j9", "j10", "J2", "j1", "a", "_", "~", "-"];
+        string[] ids = ["j9", "j10", "j-2", "j1", "a", "_", "z", "-"];
         foreach (var id in ids)
         {
             await index.AddAsync(new JobId(id), "tag", "vip", Ct);
@@ -118,7 +118,7 @@ public sealed class JobIndexTests
     [Trait("Req", "TECH-32")]
     public async Task PagingThroughAQuery_AfterRandomAddsAndRemoves_ReturnsEachIndexedJobOnce_AndCountAgrees()
     {
-        string[] ids = ["j1", "j2", "j3", "j9", "j10", "j11", "J1", "a", "b", "z"];
+        string[] ids = ["j1", "j2", "j3", "j9", "j10", "j11", "j_1", "a", "b", "z"];
         string[] names = ["tag", "Tag", "correlation-id"];
         string[] values = ["vip", "VIP", "eu", " "];
 
@@ -328,37 +328,60 @@ public sealed class JobIndexTests
         FluentActions.Invoking(() => new JobId(WithSurrogates(value))).Should().Throw<ArgumentException>();
 
     /// <summary>
-    /// UTF-16 order (.NET's ordinal) and code-point or byte order (PostgreSQL COLLATE "C", SQLite, Redis) disagree
-    /// outside ASCII, e.g. on U+FF21 against an emoji, so ids are visible ASCII and every store pages them alike.
+    /// Ids have no upper case, so a case-insensitive collation cannot take two for one, and they need no escaping in a
+    /// URL, a key or HTML.
     /// </summary>
     [Theory]
     [Trait("Req", "TECH-32")]
-    [InlineData("\uFF21")]
-    [InlineData("j\U0001F600")]
-    [InlineData("\u00E9")]
+    [InlineData("J1")]
+    [InlineData("jA")]
+    [InlineData("j:1")]
+    [InlineData("j/1")]
+    [InlineData("j.1")]
+    [InlineData("j~1")]
+    [InlineData("j<1")]
+    [InlineData("j%1")]
     [InlineData("j 1")]
     [InlineData("j\t1")]
     [InlineData("j\u007F")]
-    public void JobIdOutsideVisibleAscii_IsRejected(string value) =>
+    [InlineData("\u00E9")]
+    [InlineData("\uFF41")]
+    [InlineData("j\U0001F600")]
+    [InlineData("j\u0131")]
+    [InlineData("j\u212A")]
+    [InlineData("j\u0660")]
+    public void JobIdOutsideTheAllowedCharacters_IsRejected(string value) =>
         FluentActions.Invoking(() => new JobId(value)).Should().Throw<ArgumentException>();
 
     [Fact]
     [Trait("Req", "TECH-32")]
-    public void EveryVisibleAsciiCharacter_IsAllowedInAJobId()
+    public void EveryAllowedCharacter_IsAcceptedInAJobId_AndNoOtherAsciiCharacter()
     {
-        for (var c = '!'; c <= '~'; c++)
+        const string allowed = "-0123456789_abcdefghijklmnopqrstuvwxyz";
+        for (var c = '\0'; c <= '\u007F'; c++)
         {
-            new JobId($"j{c}").Value.Should().Be($"j{c}");
+            var id = $"j{c}";
+            if (allowed.Contains(c, StringComparison.Ordinal))
+            {
+                new JobId(id).Value.Should().Be(id);
+            }
+            else
+            {
+                FluentActions.Invoking(() => new JobId(id)).Should().Throw<ArgumentException>($"U+{(int)c:X4} is not allowed");
+            }
         }
     }
 
     [Fact]
     [Trait("Req", "TECH-32")]
-    public void JobIds_CompareOrdinally_AndAreAtMostMaxLength()
+    public void JobIds_AreEqualByValue_AndAreAtMostMaxLength()
     {
         new JobId("j1").Should().Be(new JobId("j1"));
-        new JobId("j1").Should().NotBe(new JobId("J1"));
+        new JobId("j1").Should().NotBe(new JobId("j2"));
         (new JobId("j1") == new JobId("j1")).Should().BeTrue();
+        new JobId("-").Value.Should().Be("-");
+        new JobId("_").Value.Should().Be("_");
+        new JobId("0").Value.Should().Be("0");
         new JobId("j1").ToString().Should().Be("j1");
         new JobId(new string('x', JobId.MaxLength)).Value.Should().HaveLength(JobId.MaxLength);
         FluentActions.Invoking(() => new JobId(new string('x', JobId.MaxLength + 1))).Should().Throw<ArgumentException>();
@@ -386,7 +409,10 @@ public sealed class JobIndexTests
         return read;
     }
 
-    /// <summary>Fails a page that repeats its cursor, which would otherwise page forever.</summary>
+    /// <summary>
+    /// Fails a page that repeats its cursor, which would otherwise page forever. It compares ordinally, which is the
+    /// in-memory store's order; a store with another order needs its own comparison.
+    /// </summary>
     private static void ShouldStartAfter(IReadOnlyList<JobId> page, JobId? after)
     {
         if (after is not null && page.Count > 0)

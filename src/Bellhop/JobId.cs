@@ -1,20 +1,28 @@
+using System.Buffers;
+
 namespace Bellhop;
 
-/// <summary>The id a store gives a job. Ids are compared ordinally and case-sensitively.</summary>
+/// <summary>The id a store gives a job. Two ids are equal when their values are the same, character for character.</summary>
 /// <remarks>
-/// The value is opaque: each store chooses its format. It is 1 to <see cref="MaxLength"/> visible ASCII characters,
-/// U+0021 to U+007E. Outside ASCII, .NET's ordinal (UTF-16) order and the code-point or byte order of most databases
-/// disagree, so this keeps the order of ids, and with it paging, the same in every store.
+/// The value is opaque: each store chooses its format. It is 1 to <see cref="MaxLength"/> characters from
+/// <c>a-z</c>, <c>0-9</c>, <c>-</c> and <c>_</c>. With no upper case, a case-insensitive database collation cannot
+/// take two ids for one, and an id goes into a URL, a key or HTML without escaping.
 /// </remarks>
 public sealed record JobId
 {
     /// <summary>The longest id value, in characters.</summary>
     public const int MaxLength = 64;
 
+    private static readonly SearchValues<char> Allowed =
+        SearchValues.Create("-0123456789_abcdefghijklmnopqrstuvwxyz");
+
     /// <summary>Creates an id from a store's value.</summary>
     /// <param name="value">The value.</param>
     /// <exception cref="ArgumentNullException"><paramref name="value"/> is null.</exception>
-    /// <exception cref="ArgumentException"><paramref name="value"/> is empty, too long or not visible ASCII.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="value"/> is empty, too long or holds a character other than <c>a-z</c>, <c>0-9</c>, <c>-</c>
+    /// and <c>_</c>.
+    /// </exception>
     public JobId(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -24,14 +32,12 @@ public sealed record JobId
             throw new ArgumentException($"The id is {value.Length} characters long; 1 to {MaxLength} are allowed.", nameof(value));
         }
 
-        for (var i = 0; i < value.Length; i++)
+        var i = value.AsSpan().IndexOfAnyExcept(Allowed);
+        if (i >= 0)
         {
-            if (value[i] is < '!' or > '~')
-            {
-                throw new ArgumentException(
-                    $"The id holds U+{(int)value[i]:X4} at position {i}; ids are visible ASCII, U+0021 to U+007E.",
-                    nameof(value));
-            }
+            throw new ArgumentException(
+                $"The id holds U+{(int)value[i]:X4} at position {i}; ids use only a-z, 0-9, '-' and '_'.",
+                nameof(value));
         }
 
         Value = value;

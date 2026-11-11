@@ -20,8 +20,8 @@ namespace Bellhop.Storage;
 /// ids and lease tokens included. Nothing depends on hash order, random numbers or the real clock.
 /// </para>
 /// <para>
-/// Job ids and lease tokens are per-instance counters written as 19 digits, so the ordinal order of job ids is the
-/// order the jobs were created in. It reports none of the optional <see cref="StoreCapabilities"/>.
+/// Job ids and lease tokens are per-instance counters written as 19 digits. Index queries page ids in ordinal order,
+/// which is the order the jobs were created in. It reports none of the optional <see cref="StoreCapabilities"/>.
 /// </para>
 /// <para>
 /// Every call completes synchronously under one lock, so each is atomic and calls from several threads are safe.
