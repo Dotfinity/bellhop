@@ -243,14 +243,14 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in progress
+Status: done (2026-11-11)
 
 ### Decisions and trade-offs
 
 - **Open question 1 (TECH-101, REQ-35, REQ-46 to REQ-50): a run is one call of the check by the health check service.**
   - There is no Bellhop timer. The probe, or a health check publisher, already runs the check on an interval, and a client-only node keeps no timer of its own (hosting REQ-40). The "HealthyAfterPasses check intervals" in REQ-35's notes are the probe's intervals.
-  - Trade-off: two endpoints or probes that run the check on one node count passing runs twice as fast. The doc comment of `AddBellhopHealthCheck` says to run it from one endpoint or publisher. Runs that overlap each count; the state moves under a lock, so none is lost.
-  - Registration: `AddBellhopHealthCheck(this IHealthChecksBuilder builder, string name = "bellhop", IEnumerable<string>? tags = null, TimeSpan? timeout = null)`, in `Microsoft.Extensions.DependencyInjection` (the registration-namespace rule, TECH-124). It has no default tags; the doc comment advises mapping it to readiness. A check that throws reports Unhealthy. Without AddBellhop the check reports Unhealthy with a message saying to call it. The health check service lets an exception from a registration's factory escape the whole report, so the factory returns a stand-in check (`MissingBellhopHealthCheck`) instead of throwing; the tests found this.
+  - Trade-off: two endpoints or probes that run the check on one node count passing runs twice as fast. The doc comment of `AddBellhopHealthCheck` says to run it from one endpoint or publisher. Runs count in the order they started: passing runs that overlap each count, and a run overtaken by a later-started one that has counted changes nothing unless it passed and no failing run started after it (review change).
+  - Registration: `AddBellhopHealthCheck(this IHealthChecksBuilder builder, string name = "bellhop", IEnumerable<string>? tags = null, TimeSpan? timeout = null)`, in `Microsoft.Extensions.DependencyInjection` (the registration-namespace rule, TECH-124). The check keeps the timeout itself on the node's TimeProvider; the registration has none (review change). It has no default tags; the doc comment advises mapping it to readiness. A check that throws reports Unhealthy. Without AddBellhop the check reports Unhealthy with a message saying to call it. The health check service lets an exception from a registration's factory escape the whole report, so the factory returns a stand-in check (`MissingBellhopHealthCheck`) instead of throwing; the tests found this.
   - One `BellhopHealthCheck` singleton holds the node's health, however many registrations use it.
   - **The thresholds are Bellhop options**, validated at start with REQ-9 messages, like NodeLostAfter (ST-012). MinNodesAlive and NodeLostAfter are cluster rules, and TECH-10 binds options from the Bellhop section. The new options are:
     - `Bellhop:SchedulingLagThreshold`: 60 s, from 1 s to 1 day.
@@ -264,6 +264,7 @@ Status: in progress
   - The lag needs the store, so **the store contract gains `Task<TimeSpan> GetSchedulingLagAsync(ct)`, taking it from 23 to 24 members** (TECH-31's target is under 25). The store reads its own clock, as it does for every wait (INV-105).
   - Every test store and the build-tooling sample gained the member. A store written against ST-012's contract no longer compiles; M1 is a preview (hosting REQ-36).
   - The lag is checked on every node, client-only nodes too, because a backlog belongs to the whole cluster.
+  - Consequence, kept on purpose: a job that no live worker can claim (its queue has no worker, or its name has no handler yet and is not unroutable until UnroutableAfter) counts too, so every node reports Degraded while it waits. Degraded is the signal that the cluster has work nobody is taking; an operator pauses the queue to stop it counting. `JobWaitingLongerThanSchedulingLagThreshold_ReportsAHealthyNodeDegraded` pins it with a client-only node and no worker.
 - **Open question 3 (REQ-34, REQ-47, REQ-48): failed attempts and dead letters are counted for this node only, in sliding windows on the node's monotonic clock.**
   - The rule says "report the node Degraded", and a node reports on the jobs it ran. Counting the whole cluster would need every store to query history by time on every probe.
   - A failed attempt is one whose job threw. It is counted where JobExecutionFailed (2022) is logged, so it includes the attempt that dead-letters the job, as integrations REQ-401's notes count them. A lease-expiry interruption is not a failed attempt. ST-014's timeouts will count once they end attempts through the same path. A dead letter is counted when the store recorded it (where 2071 is logged).
@@ -294,7 +295,7 @@ Status: in progress
   - The schema (`GetSchemaAsync`). What is accepted is ST-006's rule, now `BellhopHostedService.IsAccepted` and shared with the start: the expected version, or the one before it when that is not 0.
   - On a worker node, the node records (`GetNodesAsync`). A node is alive by `NodeRecord.IsAliveAt` against the store's time.
   - The lag.
-  - Any exception or null answer from these makes the store unreachable for that run. A run that the health check service cancels (its timeout) is reported as a store that did not answer, not thrown, so it still counts as a failing run.
+  - Any exception or null answer from these makes the store unreachable for that run. A run past its timeout is reported as a store that did not answer, not thrown, so it still counts as a failing run. A run whose caller cancels it (an aborted probe, a stopping host) throws and does not count (review change).
 - **REQ-32 changes only the reported health**: the worker keeps working on a newer schema.
 - **What the result says**: the status, and a description that lists every failing check, or the passes so far while recovering. It never holds an exception's message, which may reach an HTTP response; a store failure is attached as the result's exception.
 - **Event ids 1020 to 1023:**
@@ -307,8 +308,15 @@ Status: in progress
 - **Inspection (TECH-101 against TECH-8 and TECH-9):** the core references `Microsoft.Extensions.Diagnostics.HealthChecks` and its Abstractions, and no `Microsoft.AspNetCore` assembly; `HealthCheckRegistrationTests` checks that no ASP.NET Core assembly is referenced, and the package audit in the gate checks the package's dependencies.
 - **Noticed, not changed:** right after a worker node starts, a run can come before its first heartbeat is recorded, and then reports "0 worker nodes" Unhealthy even with MinNodesAlive 1. The node starts Unhealthy, so this delays readiness by at most one run; the tests wait for the first heartbeat.
 
+### Review changes (2026-11-11)
+
+- **Fixed: a run its caller cancelled counted as a store that did not answer.** The token the health check service passes links the caller's token and the registration's timeout, so the check could not tell an aborted probe from a timeout; an aborted probe took a Healthy node to Unhealthy and logged 1022 for a healthy store. `AddBellhopHealthCheck` now leaves the timeout off the registration and the check enforces it itself (`TimeLimitedHealthCheck`, a deadline on the node's TimeProvider). Past the deadline the run reports "the store did not answer within ..." and counts; a run whose caller cancelled throws `OperationCanceledException` and changes nothing. Regression test: `RunCancelledByItsCaller_Throws_AndDoesNotCount_SoAnAbortedProbeLeavesTheNodeHealthy`. The registration test now expects `registration.Timeout` to be infinite, and `StoreThatDoesNotAnswerBeforeTheTimeout_...` drives the deadline with the fake clock; a non-positive timeout is still rejected (`Timeout_ThatIsNotPositive_IsRejected`).
+- **Fixed: overlapping runs were applied in completion order.** A slow run that saw a hung store could overwrite the state after newer runs had seen it recover. Each run now takes a start number; an overtaken run counts only if it passed and no failing run started after it, and otherwise reports the latest result. Overtaken failures are not logged, since newer runs have already reported the store. Regression tests: `SlowRun_ThatFailsAfterALaterRunHasPassed_ChangesNothing_AndReportsTheLaterResult` and `SlowRun_ThatPassesAfterALaterRunHasFailed_ChangesNothing_AndReportsTheLaterResult`; the existing overlap test, renamed `PassingRunsAtTheSameTime_EachCount_AndNoneIsLost`, still passes unchanged.
+- **Kept, now recorded: scheduling lag counts jobs no live worker can claim.** This follows the answer to open question 2 (the longest wait to be claimed, across the store) and REQ-34 says a backlog makes the node Degraded, not Unhealthy, so readiness is not lost. Excluding queues or names no live worker serves would need the store to know each node's queues and handlers, a contract change beyond this story. The consequence is recorded under open question 2 and pinned by the existing client-only test.
+
 ### What was verified
 
+- After the review changes, `bash eng/gate.sh` passed: 1158 tests, 0 failed. No flaky test was seen.
 - `bash eng/gate.sh` passed on the committed feature: audit, build with warnings as errors, pack, and 1153 tests with 0 failed (968 in Bellhop.Tests). No flaky test was seen; the Health namespace's 93 tests passed 5 runs in a row.
 - `stories.py coverage tests` reports no gap for ST-015: every owned item (REQ-30 to REQ-35, REQ-44, REQ-46 to REQ-50, REQ-58, TECH-101) has a tagged test.
 - The missing-AddBellhop regression test failed before the fix and passes after it.
@@ -318,7 +326,7 @@ Status: in progress
 ### Assumed
 
 - Scheduling lag is the longest wait to be claimed across the store (open question 2), and failures and dead letters are counted for this node only (open question 3). Both choices are recorded above; refiner-requirements should define "scheduling lag" in the hosting glossary.
-- A health check run that the health check service cancels at its timeout counts as a failing store run (Unhealthy), not as no run.
+- A health check run that passes its timeout counts as a failing store run (Unhealthy), not as no run; a run its caller cancels is no run.
 - Microsoft.Extensions.Diagnostics.HealthChecks is allowed in the core under TECH-8, because ST-001's audit already allows every Microsoft.Extensions.* package (open question 5).
 
 ### Where to look hardest
