@@ -560,6 +560,35 @@ public sealed class RecurringReconciliationTests
         (await store.RecurringAsync("z-report")).Should().NotBeNull("a job created after a failing one is still created");
     }
 
+    [Fact]
+    [Trait("Req", "REQ-206")]
+    public async Task OrphanWhoseEditedScheduleCannotBeRead_StaysOrphaned_AndFailsEachPass_WithNoWarningOfItsOwn()
+    {
+        var release = new Release(("weekly-report", Cron.Hourly(), null, new RecurringJobOptions { AllowRuntimeOverride = true }));
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var orphaned = await store.AddDirectlyAsync(release["weekly-report"].Create(JobNode.Start) with
+        {
+            Schedule = "not a schedule",
+            State = RecurringJobState.Orphaned,
+            StateBeforeOrphan = RecurringJobState.Active,
+        });
+        var logs = new CapturingLoggerProvider();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+        var reconciler = release.Reconciler(factory);
+
+        for (var pass = 0; pass < 3; pass++)
+        {
+            // The heartbeat duty logs a failing pass, warning once and then at Debug while the failures last.
+            var failure = await FluentActions.Awaiting(() => reconciler.ReconcilePassAsync(store, Ct)).Should().ThrowAsync<AggregateException>();
+            var unreadable = failure.Which.InnerExceptions.Should().ContainSingle().Subject;
+            unreadable.Message.Should().Contain("\"weekly-report\"");
+            unreadable.InnerException.Should().BeOfType<FormatException>();
+        }
+
+        (await store.RecurringAsync("weekly-report")).Should().Be(orphaned);
+        logs.Entries.Should().NotContain(e => e.Level >= LogLevel.Warning, "a warning on every pass would flood the log");
+    }
+
     [Theory]
     [Trait("Req", "REQ-205")]
     [Trait("Req", "REQ-241")]

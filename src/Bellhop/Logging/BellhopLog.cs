@@ -438,8 +438,9 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 2107, EventName = "RecurringReconciliationFailed", Level = LogLevel.Warning,
         Message = "Bellhop could not keep the stored recurring jobs in line with what running worker nodes declare (failed " +
-            "passes in a row: {FailedPasses}); it tries again in {Interval}. Until a pass succeeds, no recurring job is " +
-            "created, orphaned, removed, restored or updated by the scheduler. While the failures last, they are logged at " +
+            "passes in a row: {FailedPasses}); it tries again in {Interval}. Until a pass succeeds, the scheduler does not " +
+            "create, orphan, remove, restore or update the jobs whose schedule the failure names, or any job when the store " +
+            "failed. While the failures last, they are logged at " +
             "Debug as RecurringReconciliationStillFailing, and here again once a minute.")]
     public static partial void RecurringReconciliationFailed(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
 
@@ -450,9 +451,4 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2109, EventName = "RecurringReconciliationRecovered", Level = LogLevel.Information,
         Message = "Bellhop keeps the stored recurring jobs in line with what running worker nodes declare again, after {FailedPasses} failed passes in a row.")]
     public static partial void RecurringReconciliationRecovered(ILogger logger, int failedPasses);
-
-    [LoggerMessage(EventId = 2110, EventName = "RecurringScheduleUnreadable", Level = LogLevel.Warning,
-        Message = "The stored schedule of the recurring job \"{RecurringJobName}\" cannot be evaluated on this node, so " +
-            "Bellhop left the job as it is: {Problem}")]
-    public static partial void RecurringScheduleUnreadable(ILogger logger, string recurringJobName, string problem);
 }
