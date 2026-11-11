@@ -243,4 +243,88 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### Decisions and trade-offs
+
+- **Open question 1 (TECH-101, REQ-35, REQ-46 to REQ-50): a run is one call of the check by the health check service.**
+  - There is no Bellhop timer. The probe, or a health check publisher, already runs the check on an interval, and a client-only node keeps no timer of its own (hosting REQ-40). The "HealthyAfterPasses check intervals" in REQ-35's notes are the probe's intervals.
+  - Trade-off: two endpoints or probes that run the check on one node count passing runs twice as fast. The doc comment of `AddBellhopHealthCheck` says to run it from one endpoint or publisher. Runs that overlap each count; the state moves under a lock, so none is lost.
+  - Registration: `AddBellhopHealthCheck(this IHealthChecksBuilder builder, string name = "bellhop", IEnumerable<string>? tags = null, TimeSpan? timeout = null)`, in `Microsoft.Extensions.DependencyInjection` (the registration-namespace rule, TECH-124). It has no default tags; the doc comment advises mapping it to readiness. A check that throws reports Unhealthy. Without AddBellhop the check reports Unhealthy with a message saying to call it. The health check service lets an exception from a registration's factory escape the whole report, so the factory returns a stand-in check (`MissingBellhopHealthCheck`) instead of throwing; the tests found this.
+  - One `BellhopHealthCheck` singleton holds the node's health, however many registrations use it.
+  - **The thresholds are Bellhop options**, validated at start with REQ-9 messages, like NodeLostAfter (ST-012). MinNodesAlive and NodeLostAfter are cluster rules, and TECH-10 binds options from the Bellhop section. The new options are:
+    - `Bellhop:SchedulingLagThreshold`: 60 s, from 1 s to 1 day.
+    - `Bellhop:DeadLetterGrowthThreshold`: 100, from 0 to 100,000, with `Bellhop:DeadLetterGrowthWindow`: 15 min, from 1 s to 1 day.
+    - `Bellhop:FailureThreshold`: 50, from 0 to 100,000, with `Bellhop:FailureWindow`: 5 min, from 1 s to 1 day.
+    - `Bellhop:MinNodesAlive`: 1, from 1 to 1,000.
+    - `Bellhop:HealthyAfterPasses`: 3, from 1 to 100.
+    - The windows are options of their own because AC-2 and AC-3 configure them ("10 jobs in 5 minutes").
+- **Open question 2 (REQ-34, REQ-46): scheduling lag is the longest time any job has waited to be claimed, across the store.**
+  - The wait is counted from when the job last entered Enqueued (ST-012's definition). Only enqueued jobs in queues that are not paused count, and nothing counts while the maintenance pause is on, since an operator stopped those claims on purpose. Jobs held back by a queue's concurrency limit count. Scheduled, failed and unroutable jobs count only once they are enqueued; a promotion that keeps failing is a stall (REQ-30) instead.
+  - The lag needs the store, so **the store contract gains `Task<TimeSpan> GetSchedulingLagAsync(ct)`, taking it from 23 to 24 members** (TECH-31's target is under 25). The store reads its own clock, as it does for every wait (INV-105).
+  - Every test store and the build-tooling sample gained the member. A store written against ST-012's contract no longer compiles; M1 is a preview (hosting REQ-36).
+  - The lag is checked on every node, client-only nodes too, because a backlog belongs to the whole cluster.
+- **Open question 3 (REQ-34, REQ-47, REQ-48): failed attempts and dead letters are counted for this node only, in sliding windows on the node's monotonic clock.**
+  - The rule says "report the node Degraded", and a node reports on the jobs it ran. Counting the whole cluster would need every store to query history by time on every probe.
+  - A failed attempt is one whose job threw. It is counted where JobExecutionFailed (2022) is logged, so it includes the attempt that dead-letters the job, as integrations REQ-401's notes count them. A lease-expiry interruption is not a failed attempt. ST-014's timeouts will count once they end attempts through the same path. A dead letter is counted when the store recorded it (where 2071 is logged).
+  - An event counts while less than the window has passed since it. Each window keeps only the latest threshold + 1 times, which is all "more than the threshold" needs, so a failure storm uses bounded memory (the 100,000 cap sets the bound).
+  - On a node without the worker these never fire.
+- **Open question 4 (REQ-30, REQ-33):**
+  - **A loop stalls processing after 3 failed passes in a row** (`StallWatch.StalledAfterFailedPasses`). This covers the claim loop's claims and the promotion of due jobs, each tracked by a `StallWatch` on the `HealthSignals` singleton.
+    - One failure is retried at the next PollInterval and may be a blip; three in a row is a pattern.
+    - One successful pass ends the stall, so the next run reports Degraded (REQ-58).
+    - ST-013's lease recovery adds its own `StallWatch`.
+    - Each failure is already logged with a stable id (2011, 2023; NFR-51).
+  - One job's serialization error is not a stall, because other jobs still progress. It counts as a failed attempt (REQ-48).
+  - **"Not alive" is a worker loop that has ended or faulted**: the claim loop, the promotion duty or the heartbeat duty (`IsAlive` on each, and `BellhopWorker.IsAlive`).
+    - A loop that hangs without ending is not detected. A hung claim makes no more passes, so it does not count as failing either.
+    - A worker with no job to claim starts no claim loop (2038 NothingToClaim), and counts as alive.
+- **Open question 5 (TECH-101, TECH-8): the core references Microsoft.Extensions.Diagnostics.HealthChecks 10.0.15.**
+  - ST-001's dependency audit already allows every Microsoft.Extensions.* package, and its comment names health checks; the gate's audit passes.
+  - The package's dependencies are Microsoft.Extensions.* only, so the core takes no ASP.NET Core dependency (TECH-9). A worker service registers the check with `services.AddHealthChecks().AddBellhopHealthCheck()`.
+- **The state machine is `HealthState.Next`, a line-for-line copy of the model's `HealthCheck` action (hosting A-15).**
+  - The Unhealthy checks decide first.
+  - An Unhealthy node whose Unhealthy checks all pass becomes Degraded. The run counts as a pass only if no threshold is exceeded.
+  - A Healthy or Degraded node with a threshold exceeded becomes Degraded, and the count restarts.
+  - Otherwise the run counts, and a Degraded node becomes Healthy on the run that reaches HealthyAfterPasses.
+  - It starts Unhealthy with no pass (`HealthState.Initial`), so Unhealthy is never followed by Healthy, even with HealthyAfterPasses 1.
+- **A node that is not running reports Unhealthy**: NotStarted (also after a failed host start, as ST-006 asked), Starting, StartupFailed or Stopped. The store is not probed then. So SCN-6's "Unhealthy while Starting" holds; ST-016 may probe the store while it retries.
+- **The checks of a run on a running node**, in order:
+  - The store's clock (`GetUtcNowAsync`), which is the reachability probe.
+  - The schema (`GetSchemaAsync`). What is accepted is ST-006's rule, now `BellhopHostedService.IsAccepted` and shared with the start: the expected version, or the one before it when that is not 0.
+  - On a worker node, the node records (`GetNodesAsync`). A node is alive by `NodeRecord.IsAliveAt` against the store's time.
+  - The lag.
+  - Any exception or null answer from these makes the store unreachable for that run. A run that the health check service cancels (its timeout) is reported as a store that did not answer, not thrown, so it still counts as a failing run.
+- **REQ-32 changes only the reported health**: the worker keeps working on a newer schema.
+- **What the result says**: the status, and a description that lists every failing check, or the passes so far while recovering. It never holds an exception's message, which may reach an HTTP response; a store failure is attached as the result's exception.
+- **Event ids 1020 to 1023:**
+  - 1020 NodeHealthWorsened (Warning, with the reasons) and 1021 NodeHealthImproved (Information), each logged only when the status changes.
+  - 1022 HealthCheckStoreFailed (Warning, with the exception) through FailureStreak: the first failure, then once a minute.
+  - 1023 HealthCheckStoreStillFailing (Debug).
+  - 1015 to 1019 are left free for ST-016's startup events.
+- **`HealthSignals` reads the options on first use**, not when it is created. Some tests resolve the worker (`WorkerIsRunning`) after a start that failed option validation, and creating the worker must not throw the validation error there.
+- **Tests.** The health state machine has unit and seeded property tests; the thresholds, the stall rule and the windows have unit tests on `HealthSignals` at their defaults and boundaries; every check runs end to end through `HealthCheckService` on hosts over the in-memory store with fake clocks. A worker loop is faulted with `FaultingClock`, a node clock whose new timers throw. Stopping a host whose worker loop faulted rethrows the fault from `Host.StopAsync`; the health check is unaffected, and the test expects it.
+- **Inspection (TECH-101 against TECH-8 and TECH-9):** the core references `Microsoft.Extensions.Diagnostics.HealthChecks` and its Abstractions, and no `Microsoft.AspNetCore` assembly; `HealthCheckRegistrationTests` checks that no ASP.NET Core assembly is referenced, and the package audit in the gate checks the package's dependencies.
+- **Noticed, not changed:** right after a worker node starts, a run can come before its first heartbeat is recorded, and then reports "0 worker nodes" Unhealthy even with MinNodesAlive 1. The node starts Unhealthy, so this delays readiness by at most one run; the tests wait for the first heartbeat.
+
+### What was verified
+
+- `bash eng/gate.sh` passed on the committed feature: audit, build with warnings as errors, pack, and 1153 tests with 0 failed (968 in Bellhop.Tests). No flaky test was seen; the Health namespace's 93 tests passed 5 runs in a row.
+- `stories.py coverage tests` reports no gap for ST-015: every owned item (REQ-30 to REQ-35, REQ-44, REQ-46 to REQ-50, REQ-58, TECH-101) has a tagged test.
+- The missing-AddBellhop regression test failed before the fix and passes after it.
+- TECH-101's dependency was inspected against TECH-8 and TECH-9 (above).
+- Not automated: lease-recovery stalls (no recovery loop until ST-013) and a worker loop that hangs without ending (not detected, by open question 4's answer).
+
+### Assumed
+
+- Scheduling lag is the longest wait to be claimed across the store (open question 2), and failures and dead letters are counted for this node only (open question 3). Both choices are recorded above; refiner-requirements should define "scheduling lag" in the hosting glossary.
+- A health check run that the health check service cancels at its timeout counts as a failing store run (Unhealthy), not as no run.
+- Microsoft.Extensions.Diagnostics.HealthChecks is allowed in the core under TECH-8, because ST-001's audit already allows every Microsoft.Extensions.* package (open question 5).
+
+### Where to look hardest
+
+- The new store member `GetSchedulingLagAsync`: a contract change every store must implement, with paused queues and maintenance excluded and the lag measured across the cluster.
+- Node-local counting of failed attempts and dead letters, where a cluster-wide count was the other reading.
+- The stall rule of 3 failed passes in a row, and one success ending it.
+- The run right after a worker starts, before its first heartbeat, which reports Unhealthy against AC-4's "never fires" for one run.
+- `HealthSignals` reading the options lazily, so that resolving the worker after a failed option validation does not throw.
