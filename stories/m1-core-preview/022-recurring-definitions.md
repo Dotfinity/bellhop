@@ -335,4 +335,73 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### Decisions and trade-offs
+
+- **Open question 1 (public names).** `RecurringJobOptions` (AddRecurring's `options`) and `[Recurring]` (named properties) both carry `TimeMode`, `TimeZone`, `MisfirePolicy`, `OverlapPolicy`, `OrphanPolicy` and `AllowRuntimeOverride`. The enums are `MisfirePolicy { RunOnce = 0, Skip = 1, RunAll = 2 }`, `OverlapPolicy { Skip = 0, Queue = 1, Allow = 2, CancelPrevious = 3 }` and `OrphanPolicy { Orphan = 0, Delete = 1 }`, so the defaults (RunOnce, Skip, Orphan) are the zero values. The stored record adds `RecurringJobState { Active, Paused, Orphaned }` and `RecurringJobOrigin { Code, Runtime, Configuration }`. All live in `Bellhop.Scheduling` beside `TimeMode` and are pinned in `EnumValuesTests`.
+  - The maximums of RunAll(max) and Queue(max) are not options yet: the stories that give those policies behaviour (ST-026, ST-024) add them, and they go into the definition hash then.
+  - Undefined enum values and the zone are checked by `RecurringJobOptions.Validate()`, which both AddRecurring and the attribute reader use, at registration (ST-002's rule for attribute values) with a message that names the recurring job.
+- **Open question 2 (the hash).** SHA-256 over every part of the code definition the store keeps: job name, schedule text, time mode, zone, misfire, overlap and orphan policies, AllowRuntimeOverride and the serialized payload. Each field is length-prefixed, after a leading version tag `bellhop-recurring-1`. So a change to the job type, AllowRuntimeOverride or orphanPolicy alone is changed code that REQ-204 reapplies. Leaving orphanPolicy out would have meant a switch to Delete never reached the stored job. Written as 64 lowercase hex characters (`CodeRecurringJob`).
+- **Open question 3.** A change of time mode or zone alone counts as a schedule change (`RecurringJobRecord.HasSameScheduleAs` compares schedule text, time mode and zone), so nextRunAt is never left at an instant of the old zone.
+- **Open question 4.** No new option. The scheduler pass runs in the heartbeat duty's loop, after the Unroutable sweep and only after the node's own heartbeat got through, so it runs every LeaseDuration / 3 or NodeLostAfter / 3 (ST-012's interval). A running worker node is one whose record is live by `NodeRecord.IsAliveAt(storeTime, NodeLostAfter)`, the definition ST-012 uses. The node running the pass always counts its own declarations. So a release that drops a job orphans it at most NodeLostAfter plus one interval after the last declaring node stopped.
+- **Open question 5.** The restore compares the code of the node running the pass. A node writes only its own code, because it can only evaluate its own schedule instances (ST-003's TECH-25 note). Every running worker node runs the pass, so a job any running node declares is restored by one of them (recurring A-36).
+- **Open question 6.** The REQ-210 check (`RecurringDefinitionCheck`, stage NeedsNoStore) runs on every node, worker or not. REQ-210 has no worker condition. A client node with an invalid declaration is broken code too.
+- **REQ-210 is checked at two points.** The values that registration can check (schedule text, zone, policies) still fail registration, as ST-002 and ST-003 decided, with the job and the problem named. The start check also builds every declared definition before the store is touched: the name and job name must fit the store, an application schedule must have text, the zone must resolve and the payload must serialize. A failure fails the host's start with every bad job named. ST-047's configuration-defined jobs need this start check.
+- **Store contract (TECH-31, TECH-45): three members, 23 → 26**, over the "under 25" design target (TECH-31's notes say it is not a hard limit):
+  - `GetRecurringJobsAsync(ct)`: all jobs, ordered by name.
+  - `AddRecurringJobAsync(job, ct)`: an insert keyed by name, false when the name exists.
+  - `ReplaceRecurringJobAsync(read, replacement?, ct)`: the one compare-and-set for every write that changes state, NextRunAt or definition, or removes a job (a null replacement removes it). It lands only while the stored record still has `read.Version`.
+  - `RecurringJobRecord.Version` is a store-wide counter, never reused for a name even after a removal and re-add, so a stale read can never land on a re-created job (TECH-45's "for example on a row version"). The version covers every field, so a write that only changes something else (ST-026's last outcome) also makes a concurrent writer reread. That is safe, only sometimes unnecessary.
+  - ST-026 adds the trigger's maintenance condition to this write, as its Context expects.
+- **NextRunAt index (TECH-45, inspection):** `InMemoryJobStore._recurringDue`, a SortedSet of (NextRunAt, name) holding exactly the Active jobs with a NextRunAt. `StoreRecurring` and `RemoveRecurring` keep it in step on every write. `FindDueRecurringJobs(asOf)` (internal, for ST-026's trigger) reads it with no scan of the definitions.
+- **Heartbeat:** `NodeHeartbeat` gains an optional `recurringJobs` (name → definition hash), and `NodeRecord` gains `RecurringJobs` (empty by default, so existing callers compile). Only worker nodes publish heartbeats, so a node without the worker declares nothing (REQ-203's notes).
+- **Node start (REQ-203, REQ-204):** `RecurringStartupReconciliation` (stage Reconcile, registered by AddWorker) calls `RecurringReconciler.ReconcileAtStartAsync`. For each declared name:
+  - Not stored: create, Active, with nextRunAt from the store's clock (`GetUtcNowAsync`).
+  - Stored with another origin, Orphaned, or the same hash: nothing.
+  - Code-defined, Active or Paused, with another hash: update the definition and hash, keep the state, and recompute nextRunAt only if the schedule changed.
+  - A lost create or update reads again and decides anew (INV-200, recurring A-26). After 100 losses in a row for one name the start fails with a message about the store. Each loss means another write landed, so only a store that drops what it accepts gets there.
+  - A node that declares no recurring job makes no store call at start.
+- **Scheduler pass (REQ-203 scheduler branch, REQ-205, REQ-206, REQ-207, REQ-241):** `RecurringReconciler.ReconcilePassAsync`. It reads the jobs, then (unless nothing is code-defined or declared) the node records and the store's clock, and considers code-origin jobs only:
+  - Not declared by any running worker node: Active or Paused becomes Orphaned with the state recorded (orphanPolicy Orphan), or is removed (Delete). An Orphaned one is left.
+  - Declared, but not by this node: left to a node that declares it.
+  - Orphaned and declared by this node: restored to its earlier state with nextRunAt from now. The definition is replaced by this node's code only if the hashes differ; otherwise the stored definition is kept, edits included. When the kept schedule is not this node's own (an operator edited it), its text is parsed and its zone resolved. If that fails, the job is left as it is and RecurringScheduleUnreadable is logged.
+  - Active or Paused, declared, and the stored hash matches no running declaring node: updated to this node's code (REQ-241), with the state kept and nextRunAt recomputed only if the schedule changed. A null stored hash counts as matching none.
+  - Declared by this node and not stored under any origin: created (REQ-203's scheduler branch).
+  - A lost write is logged at Debug (RecurringWriteLost) and left to the next pass, which reads again. ST-026's INV-212 owns the reread rule.
+- **Event ids 2100–2110**, chosen away from the 2000s blocks that parallel stories take:
+  - 2100 RecurringJobCreated, 2101 RecurringJobUpdated (node start), 2102 RecurringJobReapplied (REQ-241) and 2105 RecurringJobRestored, all Information.
+  - 2103 RecurringJobOrphaned and 2104 RecurringJobRemoved, Warning.
+  - 2106 RecurringWriteLost, Debug.
+  - 2107 RecurringReconciliationFailed (Warning, through FailureStreak), 2108 RecurringReconciliationStillFailing (Debug) and 2109 RecurringReconciliationRecovered (Information).
+  - 2110 RecurringScheduleUnreadable, Warning.
+- **Files of other stories:** every test store, and the build-tooling sample's store, gained the three members. `RecordingJobStore` accepts a create but keeps nothing, so a worker node that declares recurring jobs over it still starts.
+
+### Assumed
+
+- The RunAll and Queue maximums are left to ST-026 and ST-024, which add them to the options, the record and the hash.
+- The orphan sweep judges "no running worker node declares" from the node records it read. A node that starts declaring a job between that read and the write can see the job orphaned or removed for one pass. The restore or create fixes it at the next pass (REQ-207's notes, recurring A-26).
+- Moving a stored definition back and forth during a rolling deploy is accepted until the new release's heartbeat is published, as REQ-204's notes describe. A node's start writes its code before its first heartbeat, so an old node's pass in that window can write the old definition back. It settles once both releases' heartbeats are visible.
+
+### What was verified
+
+- `bash eng/gate.sh` passes on the committed feature: audit, build (warnings as errors, trim analysis), pack, and 1186 tests with 0 failed (1051 before this story's tests). No flakes were seen.
+- `stories.py coverage tests`: every item this story owns has a tagged test. The only warnings are ST-001's items that were verified by inspection.
+- `dotnet format whitespace --verify-no-changes` passes on every changed file.
+- Mutation checks: nine production rules were broken one at a time, and each break failed tests in `Bellhop.Tests.Scheduling` or `RecurringStoreTests`. The rules were: start ignores the hash, Delete is ignored, no compare-and-set in the store, restore always takes the code, stopped nodes never count as lost, REQ-241 always moves the job, restore always returns Active, a schedule change keeps nextRunAt, and no scheduler create.
+- Inspection: the NextRunAt index (`_recurringDue` and `FindDueRecurringJobs`) holds exactly the Active jobs that have a NextRunAt.
+- Not observable yet:
+  - "Creates no occurrence" waits for ST-026's trigger. For now it is shown by the orphaned job's absence from the due index.
+  - Rolling deploys are simulated with in-process nodes on different code. ST-037 adds the real-process check.
+
+### Where to look hardest
+
+- The version-only compare-and-set in `InMemoryJobStore.ReplaceRecurringJobAsync`, and the store-wide version counter that is never reused.
+- `RecurringReconciler.ReconcilePassAsync`:
+  - the node always counts its own declarations as declared;
+  - jobs that other nodes declare are left to them;
+  - REQ-241 when the stored hash is null.
+- The 100-attempt limit at start (`MaxStartAttempts`), checked against INV-200's "every start eventually succeeds".
+- `RecordingJobStore.AddRecurringJobAsync` now returns true. Without that, a worker node with recurring jobs looped to the attempt limit.
+- Event ids 2100–2110, picked to avoid the 2000s blocks other stories are taking in parallel. `LogCatalogueTests` catches a clash at merge.
+- The IJobStore contract has grown to 26 members, past TECH-31's design target of under 25.

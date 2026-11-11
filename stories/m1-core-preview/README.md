@@ -32,7 +32,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 19 | [ST-019 Enforce unique keys](019-uniqueness.md) | ST-008, ST-018 | 14 | not started |
 | 20 | [ST-020 Requeue and delete jobs](020-requeue-and-delete.md) | ST-018, ST-019 | 15 | not started |
 | 21 | [ST-021 Clean up finished jobs after their retention](021-retention-cleanup.md) | ST-020 | 16 | not started |
-| 22 | [ST-022 Declare recurring jobs in code and reconcile them across nodes](022-recurring-definitions.md) | ST-003, ST-006, ST-012 | 9 | not started |
+| 22 | [ST-022 Declare recurring jobs in code and reconcile them across nodes](022-recurring-definitions.md) | ST-003, ST-006, ST-012 | 9 | in progress |
 | 23 | [ST-023 Manage recurring jobs at runtime](023-recurring-management.md) | ST-022 | 10 | not started |
 | 24 | [ST-024 Start recurring occurrences under each overlap policy](024-recurring-overlap.md) | ST-023, ST-018, ST-019 | 15 | not started |
 | 25 | [ST-025 Skip waiting occurrences when a recurring job stops, and record each outcome](025-recurring-overlap-outcomes.md) | ST-024, ST-018 | 16 | not started |
