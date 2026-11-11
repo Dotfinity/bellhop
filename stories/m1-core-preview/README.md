@@ -23,7 +23,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 10 | [ST-010 Hook into execution: middleware, parameters and job events](../completed/m1-core-preview/010-execution-pipeline.md) | ST-008 | 8 | done (2026-11-10) |
 | 11 | [ST-011 Retry failing jobs and dead-letter them](../completed/m1-core-preview/011-retries-and-dead-letters.md) | ST-008, ST-010 | 9 | done (2026-11-10) |
 | 12 | [ST-012 Track worker nodes and mark jobs no worker can handle as unroutable](../completed/m1-core-preview/012-worker-nodes-and-unroutable.md) | ST-008 | 8 | done (2026-11-10) |
-| 13 | [ST-013 Renew leases and recover jobs from lost nodes](013-leases-and-recovery.md) | ST-011, ST-012, ST-009 | 10 | not started |
+| 13 | [ST-013 Renew leases and recover jobs from lost nodes](013-leases-and-recovery.md) | ST-011, ST-012, ST-009 | 10 | in progress |
 | 14 | [ST-014 Time out handlers that run too long](014-timeouts.md) | ST-013 | 11 | not started |
 | 15 | [ST-015 Report node health](015-health-check.md) | ST-011, ST-012 | 10 | not started |
 | 16 | [ST-016 Survive store outages, migration races and clock skew](016-startup-resilience.md) | ST-006, ST-015 | 11 | not started |

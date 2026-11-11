@@ -208,4 +208,59 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### Decisions and trade-offs
+
+- **Open question 1 (REQ-132, REQ-133, LIV-101): every worker node looks for expired leases every PollInterval (1 s by default), and again at once after a full batch of 1000.**
+  - It is a duty of its own, `LeaseRecoveryDuty`, built like `PromotionDuty`: it runs when the worker starts, then every PollInterval, with no leader. The node's clock only paces it; the store decides which leases have ended.
+  - So a lost node's job runs again within about LeaseDuration + PollInterval of its last renewal. PollInterval is the setting that already bounds how stale a node's view of due work may be, so no new option was added.
+  - The cost is one store call per worker node per PollInterval. Promotion already pays the same.
+- **The store contract grows by one method, `RecoverExpiredLeasesAsync(maxCount, node, ct)`** (from 20 to 21, the index aside; ST-011 kept it under the target of 25).
+  - It returns the jobs it moved as it left them (JobInfo), as `MarkUnroutableJobsAsync` does, so the node can log and raise events without reading them again.
+  - A Processing job whose leaseExpiresAt is earlier than the store's time moves: to Enqueued when its attempt is below its stored maxAttempts (REQ-132), to DeadLettered when it has reached it (REQ-133). Exactly one of the two applies to each expired lease, because the guard is `attempt < maxAttempts` against its complement in one step.
+  - The lease fields (owner, token, expiry) are cleared, the attempt stays, and the move is recorded with the new reason `Interrupted` (value 10), the recovering node and no failure (INV-116).
+  - The jobs whose lease ended first move first; ties by id. Each move happens under the store's lock with the expiry check, so concurrent callers recover each job once, and a claim another node made after the recovery is a new Processing job with an unexpired lease, which no recovery touches (INV-103).
+  - The maintenance pause and queue pauses do not stop it (INV-114's notes): they stop claims. A recovered job goes behind the jobs of its priority already waiting, like a promoted retry.
+  - Stores written for the earlier contract must add the method; M1 is a preview. Every test store got a plain one (empty, or delegating to the inner store).
+- **"Has passed" is strict: a lease ending exactly at the store's time has not passed.** It is the conservative reading of INV-104, and it keeps REQ-10's "no earlier than leaseExpiresAt". A test that wants recovery must move the store's clock past the expiry, not onto it.
+- **The node that ran the lost attempt is not stored again.** ST-011 left open whether a recovered attempt records its lease owner, possibly through `JobFailure`. The Claimed transition of that attempt already names the node that ran it, so the history reads "Claimed by A, Interrupted by B, Claimed by B" (SCN-102) with no new member. The transition carries no `JobFailure`, since no exception exists.
+- **Events (REQ-169, ST-010's decision):** a recovery that enqueues the job raises nothing; one that dead-letters it raises OnDeadLettered once, on the recovering node, after the store call returned, with no exception. `JobEvent.Exception`'s doc now says so.
+- **Logging:**
+  - 2080 JobInterrupted (Warning) for each job enqueued again, with the attempt and maxAttempts.
+  - A dead letter on lease expiry reuses 2071 JobDeadLettered (Error) with reason Interrupted, so an alert on dead letters catches it.
+  - 2081 LeaseRecoveryFailed (Warning, first failure and then once a minute through `FailureStreak`), 2082 LeaseRecoveryStillFailing (Debug), 2083 LeaseRecoveryRecovered (Information), named like promotion's.
+- **INV-128's stale-completion warning is 2028 LeaseRenewalRefused and 2034 JobCompletionRefused** (both Warning), not a new event: their ids are already stable and they already fire for exactly the refused writes. Their messages now say the run is stale and that a node may have taken the job back. The store-side refusal (token not current, or job not processing) was built by ST-008 and ST-011 and is unchanged; clearing the token on recovery and the Processing check both fence the old run.
+- **Progress (INV-128's progress clause) is fenced on the node, not in the store, until ST-045 stores progress.** Once a renewal of the run has been refused, the run is stale, and its next progress report logs 2084 StaleProgressRefused (Warning) once per run; later ones are dropped silently so a handler reporting in a loop cannot flood the log. Reports are dropped either way, so the job is never changed. `JobExecutor.ExecuteAsync` now takes the report callback, and `JobContext.DropProgress` is private to the test context.
+- **A stale run keeps its slot until its handler ends** (ST-008 left this to ST-013). Giving it back at once would let the node run more handlers than its concurrency limit while the stale one keeps going. The store's view is not affected: the job no longer shows this node's lease.
+- **A node recovers its own expired leases too.** REQ-132 says any running worker node, and a node whose renewals fail while other calls succeed cannot tell its run is still wanted. A late renewal of the current run (jobs A-2) still renews the lease when no recovery has run first.
+
+### Assumed
+
+- Progress after the lease was lost but before any renewal was refused is not warned about: until ST-045 the node only learns its run is stale from a refused renewal (every LeaseDuration / 3) or a refused completion. ST-045's fenced store write closes this gap.
+- REQ-132's "its cancellation was not requested" is not checked; cancellation does not exist yet (ST-018 adds it and keeps REQ-132 holding).
+
+### What was verified
+
+- `bash eng/gate.sh` passes on the committed feature: 1081 of 1081 tests (Bellhop.Tests 896, Dashboard.Tests 82), 0 warnings, packages built and checked.
+- `stories.py coverage tests` reports no gap for this story: every owned item has a tagged test.
+- The new tests and `ClaimAndRunTests` passed four repeat runs in a row (58 of 58 each).
+- The tests can fail: with `<` turned into `<=` in the expiry check, the OnDeadLettered raise removed and `lease.Lost()` removed, 8 tests failed (the boundary theory, the random-runs property, both SCN-102 cases, the dead-letter test and both SCN-117 cases). The code was restored byte for byte afterwards.
+- Not automated: a real network partition and a killed process, simulated here by failing store calls; ST-037 runs them for real.
+
+### Where to look hardest
+
+- That a stale run keeps its slot until its handler ends, and that the node's own recovery cannot free that slot early.
+- The strict `<` in `InMemoryJobStore.RecoverExpiredLeasesAsync`: it is what keeps INV-104 at the exact lease end.
+- That `LeaseRecoveryDuty.RecoverAsync` logs and raises OnDeadLettered only after the store call returned.
+- The progress gap under Assumed, until ST-045 stores progress.
+- In the tests: the SCN-103 clock-stepping loop and the `Eventually`-based waits in `LeaseRecoveryTests`, and the property test's rule that a write is accepted exactly when the job is Processing under the latest token.
+
+### Must keep holding: tests changed by this story's behaviour
+
+Three ST-008/ST-011 tests and one pin asserted the behaviour before recovery existed and failed once it was in place. The test stage updated them without weakening any assertion:
+- `EnumValuesTests.EnumNamesAndValues_NeverChange` pins JobTransitionReason; it needs `Interrupted = 10`.
+- `ClaimAndRunTests.RenewalsThatDoNotReachTheStore_LetTheLeasePass_AndALateRenewalOfTheCurrentRun_IsApplied` lets the lease pass by 30 s on a running worker, so the node's own recovery now takes the job back. To keep testing jobs A-2, the store's recovery must fail too in that test (a partition, as the story's tests describe). Done with `ObservedStore.RecoveryFailure`. Once the late renewal has landed, the test lets recovery through again and checks that it leaves the renewed job alone.
+- `ClaimAndRunTests.RenewalWhoseAnswerIsLost_CountsAsApplied_SoAFailedHandlersSlotOutlastsTheStoresLease` (both cases) ends with `State == Processing` after 20 s; the job is now recovered. The slot assertion, which is the test's point, still passes. The test now makes recovery fail too, so the job still stays Processing and every assertion is kept.
+- Tests: `Storage/LeaseRecoveryStoreTests` covers the store rule: the strict expiry boundary, enqueue against dead-letter, ordering and batching, maintenance and pauses, argument checks, a threaded race of recovering nodes and claimers, and a seeded property over random claims, renewals, writes, clock moves and recoveries. `Nodes/LeaseRecoveryTests` covers hosts over one store, with a node cut off through `ObservedStore.CutOff`: SCN-102 at the default and a 10 s lease, the dead letter and its event on the recovering node, SCN-117 with the 2028, 2034 and 2084 warnings, node clock ahead of the store's, SCN-103 on two nodes, no worker running, maintenance, failure logging, a full batch, and start and stop with the worker.
+- `UnroutableTests.FailingReturn_LeavesTheNodeAlive_IsWarnedAbout_AndTheJobComesBackOnceItRecovers` failed in isolation on this worktree both with and without this story's changes (a second UnroutableReturnFailed warning), and passed in a later full run: a timing flake on main, not caused here.
