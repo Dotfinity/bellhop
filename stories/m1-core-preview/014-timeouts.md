@@ -147,4 +147,53 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### Decisions and trade-offs
+
+- **Open question 1 (REQ-187, REQ-189): both are global options in `BellhopOptions`; the grace period is not set per job type.**
+  - `BellhopOptions.DefaultJobTimeout` (`Bellhop:DefaultJobTimeout`, 5 min) and `BellhopOptions.TimeoutGracePeriod` (`Bellhop:TimeoutGracePeriod`, 30 s), validated at start like the other options. The terms are named like options, REQ-187 says "by default", and `MaxAttempts` already sets the same precedence (per enqueue, fluent, attribute, global). Leaving DefaultJobTimeout fixed would force every long-running type to carry an attribute even where one value suits the whole application.
+  - Precedence: `EnqueueOptions.Timeout`, then fluent `Timeout(TimeSpan)`, then `[Timeout(seconds)]`, then DefaultJobTimeout (INV-123). `EnqueueOptions.Timeout` is no longer refused as unsupported.
+  - **The resolved timeout is stored with each job when it is created**, as ST-011 did for MaxAttempts and RetryDelays: `NewJob` gains a `timeout` parameter (null for 5 min) and `Timeout` property, `JobInfo` gains `Timeout` (5 min when a store does not set it), and the in-memory store keeps it. A per-enqueue value has to travel to the worker anyway. Trade-off: changing DefaultJobTimeout does not change jobs already stored. A stored value Bellhop would refuse (another writer) logs 2093 StoredTimeoutInvalid and the node's DefaultJobTimeout is used.
+  - TimeoutGracePeriod is read by the worker that runs the attempt, not stored: it is the node's policy for abandoning its own handlers. A per-type grace period was not asked for.
+- **Open question 2 (REQ-189, REQ-137): zero, negative and infinite timeouts are refused; the longest is 30 days.**
+  - Every job has a timeout (REQ-137's notes), so there is no "no timeout". `Timeout.InfiniteTimeSpan` is negative and refused like any non-positive value. 30 days (`NewJob.MaxTimeout`) matches `NewJob.MaxRetryDelay`, keeps the timer under its ~49-day limit, and is far beyond an attempt meant to run in one go.
+  - Where: an attribute outside 1 to 2,592,000 seconds fails registration; the fluent setter and `NewJob` throw ArgumentOutOfRangeException; `EnqueueOptions.Timeout` throws ArgumentOutOfRangeException naming the setting and stores nothing; a global value outside the range fails the start. The grace period must be greater than zero and at most 1 day (the bound of Bellhop's other waits); zero would abandon a handler without giving it any time.
+- **Open question 3 (REQ-138, REQ-186, INV-117): a timed-out attempt stores a `TimeoutException` that Bellhop creates.**
+  - Its message says the timeout and, for an abandoned handler, the grace period; for a handler that threw OperationCanceledException within the grace period, that exception is its inner exception, so the stored stack trace (`Exception.ToString()`) still holds the handler's frames. The abandoned case has no stack trace, since nothing was thrown. The type, message, stack trace and node are stored on the transition as for any failure, so INV-117 holds.
+  - The same TimeoutException is what the retry policy sees (`RetryContext.Exception`) and what OnFailed or OnDeadLettered carries (`JobEvent.Exception`). One type for every timeout lets a policy or observer recognise it without knowing whether the handler cooperated.
+- **New reason `JobTransitionReason.Timeout` (value 11)**, used for both outcomes as REQ-138 and REQ-186 ask: Processing → Failed with retryAt from the backoff, or Processing → DeadLettered when attempts are exhausted or the policy declines. `MarkJobFailedAsync` now accepts it. The decision is the ordinary `RetryDecider` one with the reason replaced, so the policy is asked exactly when attempts remain, as for any failure.
+- **How a run is timed** (`Execution/RunTimeout.cs`, used by `ClaimLoop`):
+  - The timeout counts from the claim's answer, per run (a later attempt gets a fresh one), so slow OnStarted observers use up the attempt's time too. It is a `CancellationTokenSource` created with the TimeProvider, and its token is the handler's token (TECH-15) and the middleware's.
+  - The execution runs on a task of its own, so a handler that blocks without awaiting can still be abandoned.
+  - When the signal comes while the handler runs: 2090 JobTimeoutSignalled (Warning). The job stays Processing and its lease is still renewed through the grace period and the retry decision.
+  - After the signal, a normal return is a success (REQ-127) and any exception other than OperationCanceledException takes REQ-129 or REQ-131. An OperationCanceledException thrown after the signal is a timeout (jobs A-5), logged as 2091 JobTimedOut with the exception, instead of 2022. One thrown before the signal is still an ordinary failure, as in ST-011.
+  - Still running after the grace period: the handler is abandoned, 2092 HandlerAbandoned (Warning, naming the job, the attempt and the node), the failure is written and the slot comes back (INV-106), so the node may claim another job. The handler keeps running; the node never writes anything for it, so its return or throw changes nothing, and any write that would reach the store under its token is fenced by INV-128. The parameters it set are not stored. The token source is disposed only when the abandoned handler ends, so the handler can keep reading its token.
+  - Then 2070 JobRetryScheduled or 2071 JobDeadLettered with reason Timeout, as for any failure.
+- **Event ids 2090 to 2093**: 2090 JobTimeoutSignalled, 2091 JobTimedOut, 2092 HandlerAbandoned, 2093 StoredTimeoutInvalid, clear of ST-022's 2100s.
+- **A timed-out attempt counts toward the health check's failure rate** (ST-015's `FailureThreshold`), like any failed attempt: ClaimLoop calls `health.AttemptFailed()` for it as for a thrown exception.
+- **REQ-191 is ST-018's**: 2092 already logs the warning REQ-191 asks for at a timeout (job, attempt, node); recording the abandonment in the attempt, and the other reasons, are left to ST-018, which may reuse 2092.
+- **Existing tests changed because this story replaced what they pinned**: `EnumValuesTests` pins `Timeout=11`; `EnqueueTests` no longer lists Timeout among unsupported settings; `ClaimAndRunTests.LongRunningHandler_HasItsLeaseRenewedEveryThirdOfTheLease_AndItNeverExpires` and `LeaseRecoveryTests.HealthyJobRunningForTenLeases_IsNeverRecovered_ByAnotherNodeLookingAllTheWhile` run a handler for ten leases (over 5 minutes), so they now enqueue it with a 1-day timeout, as REQ-137's notes ask of long-running jobs.
+
+### Assumed
+
+- A timed-out handler at shutdown is ST-017's: `ClaimLoop.StopAsync` waits for the run, which now ends at most TimeoutGracePeriod after the signal, but not for an abandoned handler.
+- REQ-138's and REQ-186's "its cancellation was not requested" is not checked; cancellation does not exist yet (ST-018 adds it and keeps both holding).
+- An OperationCanceledException is a timeout when the timeout's token is signalled by the time the node looks at the handler's result (jobs A-5). One the handler threw on its own a moment before the timer fired is therefore also classed as a timeout. Under a real clock this window is tiny, and the outcome is still a failed attempt that is retried or dead-lettered.
+
+### What was verified
+
+- `bash eng/gate.sh` passes on the committed feature: 1380 of 1380 tests (Bellhop.Tests 1195, Dashboard.Tests 82), 0 warnings, packages built and checked.
+- `stories.py coverage tests` reports no gap for this story: REQ-187, REQ-189, REQ-137, REQ-138 and REQ-186 each have tagged tests.
+- `TimeoutTests` and `DegradedCheckTests` passed five repeat runs in a row (40 of 40 each); no flakes seen.
+- The tests can fail: disposing the token source at once for an abandoned handler (`RunTimeout.Dispose`) and skipping `health.AttemptFailed()` for a timed-out attempt each made the new tests fail. The code was restored byte for byte afterwards.
+- The work was merged onto ST-015 and ST-022: `BellhopOptionsValidator` still ends with the health-check validation, and `JobNode` keeps both `nodeClock` and `recordTimers`.
+- Not automated: the docs warning about the 5-minute default (REQ-189's notes), written and inspected in ST-035; and the real-clock race under Assumed, which the fake clock cannot interleave with the handler's thread.
+
+### Where to look hardest
+
+- `RunTimeout.WaitAsync` and the `IsSignalled` check in `ClaimLoop.ExecuteAsync`: the order of the signal, the grace-period wait and the handler's end, and the race under Assumed.
+- `RunTimeout.Dispose`: the token source of an abandoned handler is disposed only when that handler ends, by a continuation.
+- That an abandoned handler holds no slot (INV-106) and that nothing the node does writes for it afterwards; INV-128 fences any write under its old token.
+- `Task.Run` around the executor in `ClaimLoop.ExecuteAsync`: it is what lets a handler that blocks without awaiting be abandoned.
+- In the tests: the `Eventually`-based waits for the abandoned handler, and the stop test that stops the host twice (`Host.StopAsync`, then `await using`).
