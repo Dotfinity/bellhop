@@ -19,7 +19,8 @@ public static class BellhopSchema
     /// </summary>
     /// <remarks>
     /// Apply the whole script and stop at the first error, for example with <c>psql -v ON_ERROR_STOP=1 -f</c>. A
-    /// migration that fails changes nothing, and those before it stay applied.
+    /// migration that fails changes nothing, and those before it stay applied. A script for a later version than the
+    /// schema's fails at its first migration, so a migration is never skipped.
     /// </remarks>
     /// <param name="provider">The database: <see cref="Postgres"/>, in any case.</param>
     /// <param name="fromVersion">

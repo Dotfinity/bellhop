@@ -16,12 +16,37 @@ internal sealed record Migration(int Version, string Description, string Templat
     /// The exact SQL a node runs for this migration inside one transaction, and that the DBA script holds: the
     /// migration and the stamp of its version. Every statement is idempotent, so running it again changes nothing.
     /// </summary>
+    /// <remarks>
+    /// From the second migration on, the SQL first fails when the stored version is older than the version before
+    /// this one, so a script started from the wrong version stops instead of stamping a schema whose earlier
+    /// migrations never ran. The first migration needs no such check: it creates the table the check reads.
+    /// </remarks>
     public string Render(string schema)
     {
         var quoted = SchemaName.Quote(schema);
+        var migration = Template.Replace(SchemaPlaceholder, quoted, StringComparison.Ordinal).TrimEnd();
         var stamp = string.Create(
             CultureInfo.InvariantCulture,
             $"UPDATE {quoted}.store_state SET schema_version = {Version} WHERE schema_version < {Version};");
-        return $"{Template.Replace(SchemaPlaceholder, quoted, StringComparison.Ordinal).TrimEnd()}\n\n{stamp}\n";
+        return Version == 1
+            ? $"{migration}\n\n{stamp}\n"
+            : $"{RequirePreviousVersion(schema, quoted)}\n\n{migration}\n\n{stamp}\n";
+    }
+
+    private string RequirePreviousVersion(string schema, string quoted)
+    {
+        var previous = Version - 1;
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"""
+            DO $guard$
+            DECLARE stored integer := (SELECT schema_version FROM {quoted}.store_state);
+            BEGIN
+                IF stored < {previous} THEN
+                    RAISE EXCEPTION 'The Bellhop schema "{schema}" is at version %, but migration {Version} applies only to version {previous} or later: apply the migrations before it first.', stored;
+                END IF;
+            END
+            $guard$;
+            """);
     }
 }

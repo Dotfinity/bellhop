@@ -1,4 +1,5 @@
 using Bellhop.Hosting;
+using Npgsql;
 
 namespace Bellhop.PostgreSql.Tests;
 
@@ -200,6 +201,47 @@ public sealed class SchemaScriptTests(PostgresServer server)
         (await node).Should().BeNull();
         cluster.StateOf(0).Should().Be(NodeState.Running);
         SchemaSnapshot.Diff(await db.SnapshotAsync(), await reference.SnapshotAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-47")]
+    [Trait("Req", "TECH-46")]
+    public async Task MigrationAppliedToASchemaMoreThanOneVersionBehind_FailsNamingBothVersions_AndChangesNothing()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using (var store = db.CreateStore())
+        {
+            await store.MigrateAsync(Ct);
+        }
+
+        var skipping = new Migration(Expected + 2, "adds a table", "CREATE TABLE IF NOT EXISTS {schema}.later (id bigint);");
+
+        var applying = () => db.ExecuteAsync($"BEGIN;\n{skipping.Render("bellhop")}\nCOMMIT;");
+
+        (await applying.Should().ThrowAsync<PostgresException>()).Which.MessageText.Should()
+            .Contain($"version {Expected}").And.Contain($"version {Expected + 1}");
+        (await db.ScalarAsync<int>("SELECT schema_version FROM bellhop.store_state")).Should().Be(Expected, "a skipped migration is never stamped");
+        (await db.ScalarAsync<bool>("SELECT to_regclass('bellhop.later') IS NULL")).Should().BeTrue("the failed migration rolled back");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-47")]
+    [Trait("Req", "TECH-46")]
+    public async Task MigrationAppliedToTheVersionBeforeIt_IsApplied_AndStampsItsVersion()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using (var store = db.CreateStore())
+        {
+            await store.MigrateAsync(Ct);
+        }
+
+        var next = new Migration(Expected + 1, "adds a table", "CREATE TABLE IF NOT EXISTS {schema}.later (id bigint);");
+
+        await db.ExecuteAsync($"BEGIN;\n{next.Render("bellhop")}\nCOMMIT;");
+        await db.ExecuteAsync($"BEGIN;\n{next.Render("bellhop")}\nCOMMIT;");
+
+        (await db.ScalarAsync<int>("SELECT schema_version FROM bellhop.store_state")).Should().Be(Expected + 1);
+        (await db.ScalarAsync<bool>("SELECT to_regclass('bellhop.later') IS NOT NULL")).Should().BeTrue();
     }
 
     private static int CountOf(string text, string part)
