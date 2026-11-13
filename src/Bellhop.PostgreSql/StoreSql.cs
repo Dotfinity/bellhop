@@ -1,0 +1,420 @@
+using System.Globalization;
+using Bellhop.Jobs;
+using Bellhop.Storage;
+
+namespace Bellhop.PostgreSql;
+
+/// <summary>
+/// The statements the PostgreSQL store runs, written once for its schema. Every one is a single atomic statement, or
+/// runs inside the transaction its caller opens.
+/// </summary>
+/// <remarks>
+/// States and reasons are written into the text as numbers, not passed as parameters: the partial indexes are declared
+/// on literal states, and the planner uses one only when the query names the same literal.
+/// </remarks>
+internal sealed class StoreSql
+{
+    /// <summary>The latest time .NET represents, at PostgreSQL's microsecond precision.</summary>
+    public const string MaxTime = "'9999-12-31 23:59:59.999999+00'::timestamptz";
+
+    /// <summary>The earliest time .NET represents.</summary>
+    public const string MinTime = "'0001-01-01 00:00:00+00'::timestamptz";
+
+    public StoreSql(string schema)
+    {
+        var s = SchemaName.Quote(schema);
+        var scheduled = Number(JobState.Scheduled);
+        var enqueued = Number(JobState.Enqueued);
+        var processing = Number(JobState.Processing);
+        var succeeded = Number(JobState.Succeeded);
+        var failed = Number(JobState.Failed);
+        var deadLettered = Number(JobState.DeadLettered);
+        var unroutable = Number(JobState.Unroutable);
+        var nextEnqueueOrder = $"nextval('{s}.enqueue_order')";
+
+        StoreStateTable = $"{s}.store_state";
+        RecurringJobsTable = $"{s}.recurring_jobs";
+
+        StoredVersion = $"SELECT schema_version FROM {s}.store_state";
+
+        CreateJob = $"""
+            WITH due AS (
+                SELECT coalesce(@scheduled_at, now() + @delay) AS at
+            ), job AS (
+                INSERT INTO {s}.jobs (name, queue, priority, state, payload, created_at, scheduled_at, enqueued_at,
+                    enqueue_order, max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state)
+                SELECT @name, @queue, @priority,
+                    CASE WHEN due.at > now() THEN {scheduled} ELSE {enqueued} END,
+                    @payload, now(), due.at,
+                    CASE WHEN due.at > now() THEN NULL ELSE now() END,
+                    CASE WHEN due.at > now() THEN NULL ELSE {nextEnqueueOrder} END,
+                    @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state
+                FROM due
+                WHERE @delay IS NULL OR due.at BETWEEN {MinTime} AND {MaxTime}
+                RETURNING id, state
+            )
+            INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+            SELECT id, NULL, state, now(), @node, {Number(JobTransitionReason.Created)} FROM job
+            RETURNING job_id
+            """;
+
+        GetJob = $"SELECT {JobColumns("j")} FROM {s}.jobs AS j WHERE j.id = @id";
+
+        PromoteDueJobs = $"""
+            WITH due AS (
+                SELECT id, state, CASE WHEN state = {scheduled} THEN scheduled_at ELSE retry_at END AS due_at
+                FROM {s}.jobs
+                WHERE (state = {scheduled} AND scheduled_at <= now()) OR (state = {failed} AND retry_at <= now())
+                ORDER BY due_at, id
+                LIMIT @max_count
+                FOR UPDATE SKIP LOCKED
+            ), moved AS (
+                UPDATE {s}.jobs AS j
+                SET state = {enqueued}, retry_at = NULL, enqueued_at = now(), enqueue_order = {nextEnqueueOrder}
+                FROM due
+                WHERE j.id = due.id
+                RETURNING j.id, due.state AS from_state, due.due_at
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+                SELECT id, from_state, {enqueued}, now(), @node, {Number(JobTransitionReason.Promoted)} FROM moved
+            )
+            SELECT id FROM moved ORDER BY due_at, id
+            """;
+
+        TakeControlsShared = "SELECT pg_advisory_xact_lock_shared(@controls_key)";
+
+        TakeControlsExclusive = "SELECT pg_advisory_xact_lock(@controls_key)";
+
+        TakeConcurrencyLimitsIfLimited = $"""
+            SELECT pg_advisory_xact_lock(@limits_key)
+            WHERE EXISTS (
+                SELECT 1 FROM {s}.queues
+                WHERE name = ANY(@queues) AND concurrency_limit IS NOT NULL AND NOT is_paused
+            )
+            """;
+
+        // The queues are judged once each, before any job: a paused queue, or one with as many jobs processing as its
+        // limit, admits no claim. One row always comes back: whether the lease fits, then the claimed job or nulls.
+        ClaimJob = $"""
+            WITH admitted AS (
+                SELECT q.name, q.position
+                FROM unnest(@queues) WITH ORDINALITY AS q(name, position)
+                LEFT JOIN {s}.queues AS c ON c.name = q.name
+                WHERE NOT (SELECT maintenance_on FROM {s}.store_state)
+                    AND (c.name IS NULL OR (NOT c.is_paused AND (c.concurrency_limit IS NULL
+                        OR (SELECT count(*) FROM {s}.jobs AS p WHERE p.state = {processing} AND p.queue = q.name) < c.concurrency_limit)))
+            ), candidate AS (
+                SELECT j.id
+                FROM {s}.jobs AS j
+                JOIN admitted AS a ON j.queue = a.name
+                WHERE j.state = {enqueued} AND j.name = ANY(@names)
+                ORDER BY a.position, j.priority DESC, j.enqueue_order
+                LIMIT 1
+                FOR UPDATE OF j SKIP LOCKED
+            ), claimed AS (
+                UPDATE {s}.jobs AS j
+                SET state = {processing}, attempt = j.attempt + 1, lease_owner = @node,
+                    lease_token = lpad(nextval('{s}.lease_tokens')::text, 19, '0'), lease_expires_at = now() + @lease
+                FROM candidate
+                WHERE j.id = candidate.id AND now() + @lease <= {MaxTime}
+                RETURNING {JobColumns("j")}
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+                SELECT id, {enqueued}, {processing}, now(), @node, {Number(JobTransitionReason.Claimed)} FROM claimed
+            )
+            SELECT now() + @lease <= {MaxTime} AS fits, claimed.*
+            FROM (SELECT 1) AS one LEFT JOIN claimed ON true
+            """;
+
+        RenewLease = $"""
+            WITH renewed AS (
+                UPDATE {s}.jobs
+                SET lease_expires_at = greatest(lease_expires_at, now() + @lease)
+                WHERE id = @id AND state = {processing} AND lease_token = @lease_token AND now() + @lease <= {MaxTime}
+                RETURNING lease_expires_at
+            )
+            SELECT now() + @lease <= {MaxTime} AS fits, renewed.lease_expires_at
+            FROM (SELECT 1) AS one LEFT JOIN renewed ON true
+            """;
+
+        MarkJobSucceeded = $"""
+            WITH done AS (
+                UPDATE {s}.jobs
+                SET state = {succeeded}, parameters = coalesce(jsonb_object(@parameter_keys, @parameter_values), parameters),
+                    lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
+                WHERE id = @id AND state = {processing} AND lease_token = @lease_token
+                RETURNING id
+            )
+            INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+            SELECT id, {processing}, {succeeded}, now(), @node, {Number(JobTransitionReason.Succeeded)} FROM done
+            """;
+
+        // One row always: whether retryAt fits, then the job's id when it was marked.
+        MarkJobFailed = $"""
+            WITH done AS (
+                UPDATE {s}.jobs
+                SET state = CASE WHEN @retry_delay IS NULL THEN {deadLettered} ELSE {failed} END,
+                    retry_at = now() + @retry_delay,
+                    parameters = coalesce(jsonb_object(@parameter_keys, @parameter_values), parameters),
+                    lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
+                WHERE id = @id AND state = {processing} AND lease_token = @lease_token
+                    AND (@retry_delay IS NULL OR now() + @retry_delay <= {MaxTime})
+                RETURNING id, state
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason, exception_type, message, stack_trace)
+                SELECT id, {processing}, state, now(), @node, @reason, @exception_type, @message, @stack_trace FROM done
+            )
+            SELECT @retry_delay IS NULL OR now() + @retry_delay <= {MaxTime} AS fits, done.id
+            FROM (SELECT 1) AS one LEFT JOIN done ON true
+            """;
+
+        // No row means no such job: creating a job records its first transition in the same statement.
+        GetJobHistory = $"""
+            SELECT t.from_state, t.to_state, t.at, t.node, t.reason, t.exception_type, t.message, t.stack_trace
+            FROM {s}.jobs AS j
+            JOIN {s}.job_transitions AS t ON t.job_id = j.id
+            WHERE j.id = @id
+            ORDER BY t.id
+            """;
+
+        RecoverExpiredLeases = $"""
+            WITH expired AS (
+                SELECT id, lease_expires_at
+                FROM {s}.jobs
+                WHERE state = {processing} AND lease_expires_at < now()
+                ORDER BY lease_expires_at, id
+                LIMIT @max_count
+                FOR UPDATE SKIP LOCKED
+            ), moved AS (
+                UPDATE {s}.jobs AS j
+                SET state = CASE WHEN j.attempt < j.max_attempts THEN {enqueued} ELSE {deadLettered} END,
+                    lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
+                    enqueued_at = CASE WHEN j.attempt < j.max_attempts THEN now() ELSE j.enqueued_at END,
+                    enqueue_order = CASE WHEN j.attempt < j.max_attempts THEN {nextEnqueueOrder} ELSE j.enqueue_order END
+                FROM expired
+                WHERE j.id = expired.id
+                RETURNING {JobColumns("j")}, expired.lease_expires_at AS expired_at
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+                SELECT id, {processing}, state, now(), @node, {Number(JobTransitionReason.Interrupted)} FROM moved
+            )
+            SELECT * FROM moved ORDER BY expired_at, id
+            """;
+
+        ReleaseJob = $"""
+            WITH released AS (
+                UPDATE {s}.jobs
+                SET state = {enqueued}, attempt = attempt - 1, lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
+                    enqueued_at = now(), enqueue_order = {nextEnqueueOrder}
+                WHERE id = @id AND state = {processing} AND lease_token = @lease_token
+                RETURNING id
+            )
+            INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+            SELECT id, {processing}, {enqueued}, now(), @node, {Number(JobTransitionReason.Shutdown)} FROM released
+            """;
+
+        GetQueue = $"SELECT is_paused, concurrency_limit FROM {s}.queues WHERE name = @name";
+
+        UpsertQueue = $"""
+            INSERT INTO {s}.queues (name, is_paused, concurrency_limit) VALUES (@name, @is_paused, @concurrency_limit)
+            ON CONFLICT (name) DO UPDATE SET is_paused = excluded.is_paused, concurrency_limit = excluded.concurrency_limit
+            """;
+
+        DeleteQueue = $"DELETE FROM {s}.queues WHERE name = @name";
+
+        SetMaintenance = $"UPDATE {s}.store_state SET maintenance_on = @maintenance_on WHERE maintenance_on <> @maintenance_on";
+
+        GetProcessingControls = $"""
+            SELECT maintenance_on FROM {s}.store_state;
+            SELECT name, is_paused, concurrency_limit FROM {s}.queues ORDER BY name
+            """;
+
+        RecordHeartbeat = $"""
+            INSERT INTO {s}.nodes (node, names, recurring_jobs, last_heartbeat_at)
+            VALUES (@node, @names, jsonb_object(@recurring_keys, @recurring_values), now())
+            ON CONFLICT (node) DO UPDATE
+            SET names = excluded.names, recurring_jobs = excluded.recurring_jobs, last_heartbeat_at = excluded.last_heartbeat_at
+            """;
+
+        ReturnUnroutableJobs = $"""
+            WITH parked AS (
+                SELECT id
+                FROM {s}.jobs
+                WHERE state = {unroutable} AND name = ANY(@names)
+                ORDER BY id
+                LIMIT @max_count
+                FOR UPDATE SKIP LOCKED
+            ), moved AS (
+                UPDATE {s}.jobs AS j
+                SET state = {enqueued}, enqueued_at = now(), enqueue_order = {nextEnqueueOrder}
+                FROM parked
+                WHERE j.id = parked.id
+                RETURNING j.id
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+                SELECT id, {unroutable}, {enqueued}, now(), @node, {Number(JobTransitionReason.HandlerRegistered)} FROM moved
+            )
+            SELECT id FROM moved ORDER BY id
+            """;
+
+        MarkUnroutableJobs = $"""
+            WITH routable AS (
+                SELECT DISTINCT unnest(names) AS name
+                FROM {s}.nodes
+                WHERE last_heartbeat_at > now() - @node_lost_after
+            ), stale AS (
+                SELECT w.id, w.enqueued_at
+                FROM {s}.jobs AS w
+                WHERE w.state = {enqueued} AND w.enqueued_at < now() - @unroutable_after
+                    AND NOT EXISTS (SELECT 1 FROM routable WHERE routable.name = w.name)
+                ORDER BY w.enqueued_at, w.id
+                LIMIT @max_count
+                FOR UPDATE SKIP LOCKED
+            ), moved AS (
+                UPDATE {s}.jobs AS j
+                SET state = {unroutable}
+                FROM stale
+                WHERE j.id = stale.id
+                RETURNING {JobColumns("j")}, stale.enqueued_at AS waited_since
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+                SELECT id, {enqueued}, {unroutable}, now(), @node, {Number(JobTransitionReason.Unroutable)} FROM moved
+            )
+            SELECT * FROM moved ORDER BY waited_since, id
+            """;
+
+        GetNodes = $"SELECT node, names, recurring_jobs::text, last_heartbeat_at FROM {s}.nodes ORDER BY node";
+
+        GetSchedulingLag = $"""
+            SELECT now(), min(j.enqueued_at)
+            FROM {s}.jobs AS j
+            WHERE j.state = {enqueued}
+                AND NOT (SELECT maintenance_on FROM {s}.store_state)
+                AND NOT EXISTS (SELECT 1 FROM {s}.queues AS c WHERE c.name = j.queue AND c.is_paused)
+            """;
+
+        const string RecurringColumns =
+            "name, origin, state, state_before_orphan, job_name, schedule, time_mode, time_zone, misfire_policy, " +
+            "overlap_policy, orphan_policy, allow_runtime_override, payload, definition_hash, next_run_at, version";
+        const string RecurringValues =
+            "@name, @origin, @state, @state_before_orphan, @job_name, @schedule, @time_mode, @time_zone, @misfire_policy, " +
+            "@overlap_policy, @orphan_policy, @allow_runtime_override, @payload, @definition_hash, @next_run_at";
+
+        GetRecurringJobs = $"SELECT {RecurringColumns} FROM {s}.recurring_jobs ORDER BY name";
+
+        AddRecurringJob = $"""
+            INSERT INTO {s}.recurring_jobs ({RecurringColumns})
+            VALUES ({RecurringValues}, nextval('{s}.recurring_versions'))
+            ON CONFLICT (name) DO NOTHING
+            """;
+
+        ReplaceRecurringJob = $"""
+            UPDATE {s}.recurring_jobs
+            SET ({RecurringColumns}) = ({RecurringValues}, nextval('{s}.recurring_versions'))
+            WHERE name = @name AND version = @read_version
+            """;
+
+        RemoveRecurringJob = $"DELETE FROM {s}.recurring_jobs WHERE name = @name AND version = @read_version";
+
+        AddIndexEntry = $"""
+            INSERT INTO {s}.job_index (index_name, value, job_id) VALUES (@index_name, @value, @job_id)
+            ON CONFLICT DO NOTHING
+            """;
+
+        RemoveIndexEntry = $"DELETE FROM {s}.job_index WHERE index_name = @index_name AND value = @value AND job_id = @job_id";
+
+        QueryIndex = $"""
+            SELECT job_id
+            FROM {s}.job_index
+            WHERE index_name = @index_name AND value = @value AND (@after IS NULL OR job_id > @after)
+            ORDER BY job_id
+            LIMIT @size
+            """;
+
+        CountIndex = $"SELECT count(*) FROM {s}.job_index WHERE index_name = @index_name AND value = @value";
+    }
+
+    /// <summary>The table that holds the schema version, for a check that it exists.</summary>
+    public string StoreStateTable { get; }
+
+    /// <summary>The recurring jobs' table, for a check that it exists.</summary>
+    public string RecurringJobsTable { get; }
+
+    public string StoredVersion { get; }
+
+    public string CreateJob { get; }
+
+    public string GetJob { get; }
+
+    public string PromoteDueJobs { get; }
+
+    public string TakeControlsShared { get; }
+
+    public string TakeControlsExclusive { get; }
+
+    public string TakeConcurrencyLimitsIfLimited { get; }
+
+    public string ClaimJob { get; }
+
+    public string RenewLease { get; }
+
+    public string MarkJobSucceeded { get; }
+
+    public string MarkJobFailed { get; }
+
+    public string GetJobHistory { get; }
+
+    public string RecoverExpiredLeases { get; }
+
+    public string ReleaseJob { get; }
+
+    public string GetQueue { get; }
+
+    public string UpsertQueue { get; }
+
+    public string DeleteQueue { get; }
+
+    public string SetMaintenance { get; }
+
+    public string GetProcessingControls { get; }
+
+    public string RecordHeartbeat { get; }
+
+    public string ReturnUnroutableJobs { get; }
+
+    public string MarkUnroutableJobs { get; }
+
+    public string GetNodes { get; }
+
+    public string GetSchedulingLag { get; }
+
+    public string GetRecurringJobs { get; }
+
+    public string AddRecurringJob { get; }
+
+    public string ReplaceRecurringJob { get; }
+
+    public string RemoveRecurringJob { get; }
+
+    public string AddIndexEntry { get; }
+
+    public string RemoveIndexEntry { get; }
+
+    public string QueryIndex { get; }
+
+    public string CountIndex { get; }
+
+    /// <summary>
+    /// The job columns in the order <see cref="PostgreSqlJobStore"/> reads them, the lease token last; parameters as
+    /// JSON text.
+    /// </summary>
+    private static string JobColumns(string alias) =>
+        $"{alias}.id, {alias}.name, {alias}.queue, {alias}.priority, {alias}.state, {alias}.payload, {alias}.created_at, " +
+        $"{alias}.scheduled_at, {alias}.retry_at, {alias}.attempt, {alias}.max_attempts, {alias}.retry_delay_ticks, " +
+        $"{alias}.timeout_ticks, {alias}.lease_owner, {alias}.lease_expires_at, {alias}.parent_id, {alias}.trace_parent, " +
+        $"{alias}.trace_state, {alias}.parameters::text AS parameters, {alias}.lease_token";
+
+    private static string Number(JobState state) => ((int)state).ToString(CultureInfo.InvariantCulture);
+
+    private static string Number(JobTransitionReason reason) => ((int)reason).ToString(CultureInfo.InvariantCulture);
+}

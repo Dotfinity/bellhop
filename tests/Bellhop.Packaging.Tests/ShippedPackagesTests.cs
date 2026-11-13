@@ -87,6 +87,25 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
             .SelectMany(p => DependencyAudit.LockLibraryViolations(Path.GetFileNameWithoutExtension(p), RuntimeDependenciesOf(p)))
             .Should().BeEmpty();
 
+    [Fact]
+    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-48")]
+    public void NoPackage_DependsOnEntityFrameworkCoreOrDapper() =>
+        Repository.PackableProjects
+            .SelectMany(p => DependencyAudit.DataAccessViolations(Path.GetFileNameWithoutExtension(p), RuntimeDependenciesOf(p)))
+            .Should().BeEmpty();
+
+    [Fact]
+    [Trait("Req", "TECH-37")]
+    [Trait("Req", "TECH-124")]
+    public void PostgreSqlStore_ShipsAsBellhopPostgreSql_OnNpgsqlAndTheCore()
+    {
+        var package = Packages.Should().ContainSingle(p => p.Id == "Bellhop.PostgreSql").Subject;
+
+        package.Dependencies.Select(d => d.Id).Should().Contain(["Bellhop", "Npgsql"]);
+        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.PostgreSql.dll", StringComparison.Ordinal));
+    }
+
     private static RuntimeDependencies RuntimeDependenciesOf(string project)
     {
         var path = Repository.AssetsFile(project);

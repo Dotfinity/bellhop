@@ -1,0 +1,978 @@
+using System.Collections.Frozen;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Text.Json;
+using Bellhop.Jobs;
+using Bellhop.Nodes;
+using Bellhop.Queues;
+using Bellhop.Scheduling;
+using Bellhop.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using Npgsql;
+using NpgsqlTypes;
+
+namespace Bellhop.PostgreSql;
+
+/// <summary>
+/// The job store on PostgreSQL, through plain ADO.NET (Npgsql). Every Bellhop object lives in one schema, which
+/// <see cref="MigrateAsync"/> creates and upgrades with the migrations embedded in this assembly.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every decision about time (due jobs, claims, leases, live nodes) uses the database's clock, <c>now()</c>, so nodes
+/// whose clocks drift still agree. Times are kept at PostgreSQL's precision, microseconds: a time given with finer
+/// ticks is stored truncated.
+/// </para>
+/// <para>
+/// Job ids are the database's identity values written as 19 digits, so their ordinal order is creation order; an id
+/// in any other form names no job here. Lease tokens come from a sequence and are never issued twice.
+/// </para>
+/// <para>
+/// Migrations hold a session-level advisory lock on a connection of their own that is never pooled: a pooled
+/// connection would keep its session, and the lock with it, after being returned. Closing that connection, whether the
+/// call succeeded, failed or was cancelled, ends the session, and PostgreSQL releases the lock. So does a node that dies.
+/// </para>
+/// </remarks>
+internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposable
+{
+    private const int IdLength = 19;
+
+    private readonly NpgsqlDataSource _dataSource;
+    private readonly NpgsqlDataSource _migrationDataSource;
+    private readonly string _schema;
+    private readonly StoreSql _sql;
+    private readonly long _controlsKey;
+    private readonly long _limitsKey;
+    private readonly ILogger _logger;
+    private int _disposed;
+
+    /// <summary>Creates the store. Does no I/O: the first call connects.</summary>
+    /// <param name="connectionString">The Npgsql connection string.</param>
+    /// <param name="options">The store's options.</param>
+    /// <param name="loggerFactory">Creates the store's logger.</param>
+    /// <exception cref="ArgumentException">The connection string is blank or cannot be read.</exception>
+    /// <exception cref="OptionsValidationException">An option is not valid.</exception>
+    public PostgreSqlJobStore(string connectionString, PostgreSqlStoreOptions options, ILoggerFactory loggerFactory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(loggerFactory);
+        if (!SchemaName.IsValid(options.Schema))
+        {
+            var value = options.Schema is null ? "null" : $"\"{options.Schema}\"";
+            throw new OptionsValidationException(
+                nameof(PostgreSqlStoreOptions),
+                typeof(PostgreSqlStoreOptions),
+                [
+                    $"{nameof(PostgreSqlStoreOptions)}.{nameof(PostgreSqlStoreOptions.Schema)} is {value}; {SchemaName.Rule}. " +
+                    $"Set it in UsePostgres to a name such as \"{SchemaName.Default}\", or leave it unset for the default.",
+                ]);
+        }
+
+        // Parsed before either data source exists, so a connection string that cannot be read leaves nothing to dispose.
+        var unpooled = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false };
+        _schema = options.Schema;
+        _sql = new StoreSql(_schema);
+        _controlsKey = AdvisoryLockKey.Controls(_schema);
+        _limitsKey = AdvisoryLockKey.ConcurrencyLimits(_schema);
+        _logger = loggerFactory.CreateLogger<PostgreSqlJobStore>();
+        _dataSource = NpgsqlDataSource.Create(connectionString);
+        _migrationDataSource = NpgsqlDataSource.Create(unpooled);
+    }
+
+    /// <inheritdoc/>
+    public async Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var command = _dataSource.CreateCommand("SELECT now()");
+        return await ReadSingleAsync(command, static reader => reader.GetFieldValue<DateTimeOffset>(0), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// <see cref="StoreSchema.MigrationScript"/> names the <see cref="BellhopSchema.GetScript"/> call that gives the SQL
+    /// from the stored version, for this store's schema.
+    /// </remarks>
+    public async Task<StoreSchema> GetSchemaAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        int stored;
+        await using (var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false))
+        {
+            stored = await ReadStoredVersionAsync(connection, ct).ConfigureAwait(false);
+        }
+
+        var script = string.Create(
+            CultureInfo.InvariantCulture,
+            $"BellhopSchema.GetScript(\"{BellhopSchema.Postgres}\", fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.PostgreSql package");
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The lock is a PostgreSQL advisory lock whose key is derived from the schema's name, the one a script from
+    /// <see cref="BellhopSchema.GetScript"/> also takes. Each migration runs in its own transaction with the stamp of
+    /// its version, so one that is interrupted changes nothing and the next call applies it again.
+    /// </remarks>
+    public async Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var connection = await _migrationDataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await TakeMigrationLockAsync(connection, ct).ConfigureAwait(false);
+
+        var stored = await ReadStoredVersionAsync(connection, ct).ConfigureAwait(false);
+        var applied = new List<SchemaMigration>();
+        foreach (var migration in EmbeddedMigrations.After(stored))
+        {
+            await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await using (var command = new NpgsqlCommand(migration.Render(_schema), connection, transaction))
+            {
+                // A migration may rewrite large tables: it runs until it ends or ct cancels it.
+                command.CommandTimeout = 0;
+                await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+            }
+
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+            applied.Add(new SchemaMigration(migration.Version, migration.Description));
+        }
+
+        return applied;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>None yet: notifications come with the store's LISTEN/NOTIFY support.</remarks>
+    public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(StoreCapabilities.None);
+    }
+
+    /// <inheritdoc/>
+    public async Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = _dataSource.CreateCommand(_sql.CreateJob);
+        var parameters = command.Parameters;
+        Add(parameters, "scheduled_at", NpgsqlDbType.TimestampTz, job.ScheduledAt);
+        Add(parameters, "delay", NpgsqlDbType.Interval, job.Delay);
+        Add(parameters, "name", NpgsqlDbType.Text, job.Name);
+        Add(parameters, "queue", NpgsqlDbType.Text, job.Queue);
+        Add(parameters, "priority", NpgsqlDbType.Integer, job.Priority);
+        Add(parameters, "payload", NpgsqlDbType.Text, job.Payload);
+        Add(parameters, "max_attempts", NpgsqlDbType.Integer, job.MaxAttempts);
+        Add(parameters, "retry_delay_ticks", NpgsqlDbType.Array | NpgsqlDbType.Bigint, job.RetryDelays.Select(static d => d.Ticks).ToArray());
+        Add(parameters, "timeout_ticks", NpgsqlDbType.Bigint, job.Timeout.Ticks);
+        Add(parameters, "parent_id", NpgsqlDbType.Text, job.ParentId?.Value);
+        Add(parameters, "trace_parent", NpgsqlDbType.Text, job.TraceParent);
+        Add(parameters, "trace_state", NpgsqlDbType.Text, job.TraceState);
+        Add(parameters, "node", NpgsqlDbType.Text, node);
+
+        try
+        {
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                return ToJobId(reader.GetInt64(0));
+            }
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.DatetimeFieldOverflow)
+        {
+            // Below PostgreSQL's earliest time; the statement stored nothing.
+        }
+
+        // The statement stores the job unless the delay puts it outside the times .NET represents.
+        throw new ArgumentOutOfRangeException(
+            nameof(job), job.Delay, "The store's time plus the delay is not a representable time.");
+    }
+
+    /// <inheritdoc/>
+    public async Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return null;
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.GetJob);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadJob(reader, 0) : null;
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = _dataSource.CreateCommand(_sql.PromoteDueJobs);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The claim holds the controls lock shared, so a change of the maintenance pause or a queue's controls waits for
+    /// it, and, when one of its queues has a concurrency limit, the limits lock, so two claims never both count the same
+    /// slot free. The job itself is taken with <c>FOR UPDATE SKIP LOCKED</c>: a job another claim has locked is skipped.
+    /// </remarks>
+    public async Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(claim);
+        ct.ThrowIfCancellationRequested();
+
+        var queues = claim.Queues.ToArray();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await using var batch = new NpgsqlBatch(connection, transaction);
+
+        var controls = new NpgsqlBatchCommand(_sql.TakeControlsShared);
+        Add(controls.Parameters, "controls_key", NpgsqlDbType.Bigint, _controlsKey);
+        var limits = new NpgsqlBatchCommand(_sql.TakeConcurrencyLimitsIfLimited);
+        Add(limits.Parameters, "limits_key", NpgsqlDbType.Bigint, _limitsKey);
+        Add(limits.Parameters, "queues", NpgsqlDbType.Array | NpgsqlDbType.Text, queues);
+        var take = new NpgsqlBatchCommand(_sql.ClaimJob);
+        Add(take.Parameters, "queues", NpgsqlDbType.Array | NpgsqlDbType.Text, queues);
+        Add(take.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, claim.Names.ToArray());
+        Add(take.Parameters, "node", NpgsqlDbType.Text, claim.Node);
+        Add(take.Parameters, "lease", NpgsqlDbType.Interval, claim.LeaseDuration);
+        batch.BatchCommands.Add(controls);
+        batch.BatchCommands.Add(limits);
+        batch.BatchCommands.Add(take);
+
+        ClaimedJob? claimed = null;
+        await using (var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        {
+            // The two lock statements' results come first.
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+            await reader.ReadAsync(ct).ConfigureAwait(false);
+            if (!reader.GetBoolean(0))
+            {
+                throw LeasePastLatestTime(nameof(claim), claim.LeaseDuration);
+            }
+
+            if (!reader.IsDBNull(1))
+            {
+                claimed = new ClaimedJob(ReadJob(reader, 1), reader.GetString(20));
+            }
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return claimed;
+    }
+
+    /// <inheritdoc/>
+    public async Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return null;
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.RenewLease);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
+        Add(command.Parameters, "lease", NpgsqlDbType.Interval, leaseDuration);
+        var (fits, renewed) = await ReadSingleAsync(
+            command,
+            static reader => (reader.GetBoolean(0), reader.IsDBNull(1) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(1)),
+            ct).ConfigureAwait(false);
+        return fits ? renewed : throw LeasePastLatestTime(nameof(leaseDuration), leaseDuration);
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> MarkJobSucceededAsync(
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobTransition.RequireNode(node, nameof(node));
+        var (keys, values) = SplitParameters(parameters, nameof(parameters));
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return false;
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.MarkJobSucceeded);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
+        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        Add(command.Parameters, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, keys);
+        Add(command.Parameters, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, values);
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> MarkJobFailedAsync(
+        JobId jobId,
+        string leaseToken,
+        string node,
+        JobFailure failure,
+        TimeSpan? retryDelay,
+        JobTransitionReason reason,
+        IReadOnlyDictionary<string, string>? parameters,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobTransition.RequireNode(node, nameof(node));
+        ArgumentNullException.ThrowIfNull(failure);
+        if (retryDelay < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(retryDelay), retryDelay, "A retry delay must not be negative.");
+        }
+
+        if (reason is not (JobTransitionReason.Failed or JobTransitionReason.AttemptsExhausted or JobTransitionReason.RetryDeclined
+            or JobTransitionReason.PermanentFailure or JobTransitionReason.Timeout))
+        {
+            throw new ArgumentOutOfRangeException(nameof(reason), reason, "The reason is not one that ends a failed attempt.");
+        }
+
+        var (keys, values) = SplitParameters(parameters, nameof(parameters));
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return false;
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.MarkJobFailed);
+        var p = command.Parameters;
+        Add(p, "id", NpgsqlDbType.Bigint, id);
+        Add(p, "lease_token", NpgsqlDbType.Text, leaseToken);
+        Add(p, "node", NpgsqlDbType.Text, node);
+        Add(p, "retry_delay", NpgsqlDbType.Interval, retryDelay);
+        Add(p, "reason", NpgsqlDbType.Integer, (int)reason);
+        Add(p, "exception_type", NpgsqlDbType.Text, failure.ExceptionType);
+        Add(p, "message", NpgsqlDbType.Text, failure.Message);
+        Add(p, "stack_trace", NpgsqlDbType.Text, failure.StackTrace);
+        Add(p, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, keys);
+        Add(p, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, values);
+        var (fits, marked) = await ReadSingleAsync(
+            command, static reader => (reader.GetBoolean(0), !reader.IsDBNull(1)), ct).ConfigureAwait(false);
+        return fits
+            ? marked
+            : throw new ArgumentOutOfRangeException(
+                nameof(retryDelay), retryDelay, "The store's time plus the retry delay is not a representable time.");
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return null;
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.GetJobHistory);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        var history = await ReadAllAsync(command, ReadTransition, ct).ConfigureAwait(false);
+        return history.Count == 0 ? null : history;
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = _dataSource.CreateCommand(_sql.RecoverExpiredLeases);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        return await ReadAllAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>This store keeps no cancellation requests yet, so a job held under the token is always handed back.</remarks>
+    public async Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return false;
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.ReleaseJob);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
+        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct)
+    {
+        RequireQueue(queue);
+        ct.ThrowIfCancellationRequested();
+        return ChangeQueueAsync(queue, current => (paused, current?.ConcurrencyLimit), ct);
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct)
+    {
+        RequireQueue(queue);
+        if (limit is { } value)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, 1, nameof(limit));
+        }
+
+        ct.ThrowIfCancellationRequested();
+        return ChangeQueueAsync(queue, current => (current?.IsPaused ?? false, limit), ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await TakeControlsExclusiveAsync(connection, transaction, ct).ConfigureAwait(false);
+
+        int changed;
+        await using (var command = new NpgsqlCommand(_sql.SetMaintenance, connection, transaction))
+        {
+            Add(command.Parameters, "maintenance_on", NpgsqlDbType.Boolean, maintenanceOn);
+            changed = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return changed == 1;
+    }
+
+    /// <inheritdoc/>
+    public async Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var command = _dataSource.CreateCommand(_sql.GetProcessingControls);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await reader.ReadAsync(ct).ConfigureAwait(false);
+        var maintenanceOn = reader.GetBoolean(0);
+
+        await reader.NextResultAsync(ct).ConfigureAwait(false);
+        var queues = new List<QueueSettings>();
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            queues.Add(new QueueSettings
+            {
+                Name = reader.GetString(0),
+                IsPaused = reader.GetBoolean(1),
+                ConcurrencyLimit = reader.IsDBNull(2) ? null : reader.GetInt32(2),
+            });
+        }
+
+        return new ProcessingControls { MaintenanceOn = maintenanceOn, Queues = queues };
+    }
+
+    /// <inheritdoc/>
+    public async Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(heartbeat);
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = _dataSource.CreateCommand(_sql.RecordHeartbeat);
+        Add(command.Parameters, "node", NpgsqlDbType.Text, heartbeat.Node);
+        Add(command.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.Names.Order(StringComparer.Ordinal).ToArray());
+        Add(command.Parameters, "recurring_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.RecurringJobs.Keys.ToArray());
+        Add(command.Parameters, "recurring_values", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.RecurringJobs.Values.ToArray());
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>This store returns the oldest jobs first.</remarks>
+    public async Task<IReadOnlyList<JobId>> ReturnUnroutableJobsAsync(NodeHeartbeat heartbeat, int maxCount, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(heartbeat);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+        if (heartbeat.Names.Count == 0)
+        {
+            return [];
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.ReturnUnroutableJobs);
+        Add(command.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.Names.ToArray());
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        Add(command.Parameters, "node", NpgsqlDbType.Text, heartbeat.Node);
+        return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<JobInfo>> MarkUnroutableJobsAsync(
+        TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(unroutableAfter, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(nodeLostAfter, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = _dataSource.CreateCommand(_sql.MarkUnroutableJobs);
+        Add(command.Parameters, "unroutable_after", NpgsqlDbType.Interval, unroutableAfter);
+        Add(command.Parameters, "node_lost_after", NpgsqlDbType.Interval, nodeLostAfter);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        return await ReadAllAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var command = _dataSource.CreateCommand(_sql.GetNodes);
+        return await ReadAllAsync(
+            command,
+            static reader =>
+            {
+                var recurring = ReadStringMap(reader.GetString(2));
+                return new NodeRecord
+                {
+                    Node = reader.GetString(0),
+                    Names = reader.GetFieldValue<string[]>(1).ToFrozenSet(StringComparer.Ordinal),
+                    RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
+                    LastHeartbeatAt = reader.GetFieldValue<DateTimeOffset>(3),
+                };
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var command = _dataSource.CreateCommand(_sql.GetSchedulingLag);
+        var (now, waitingSince) = await ReadSingleAsync(
+            command,
+            static reader => (reader.GetFieldValue<DateTimeOffset>(0), reader.IsDBNull(1) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(1)),
+            ct).ConfigureAwait(false);
+        return waitingSince is { } since && now > since ? now - since : TimeSpan.Zero;
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        if (!await TableExistsAsync(connection, _sql.RecurringJobsTable, ct).ConfigureAwait(false))
+        {
+            return [];
+        }
+
+        await using var command = new NpgsqlCommand(_sql.GetRecurringJobs, connection);
+        return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
+    {
+        RecurringJobRecord.Validate(job, nameof(job));
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = _dataSource.CreateCommand(_sql.AddRecurringJob);
+        AddRecurringJob(command.Parameters, job);
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(read);
+        if (replacement is not null)
+        {
+            RecurringJobRecord.Validate(replacement, nameof(replacement));
+            if (!string.Equals(replacement.Name, read.Name, StringComparison.Ordinal))
+            {
+                throw new ArgumentException(
+                    $"The replacement is named \"{replacement.Name}\", but the job read is \"{read.Name}\"; a write replaces the job it read.",
+                    nameof(replacement));
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = _dataSource.CreateCommand(replacement is null ? _sql.RemoveRecurringJob : _sql.ReplaceRecurringJob);
+        if (replacement is null)
+        {
+            Add(command.Parameters, "name", NpgsqlDbType.Text, read.Name);
+        }
+        else
+        {
+            AddRecurringJob(command.Parameters, replacement);
+        }
+
+        Add(command.Parameters, "read_version", NpgsqlDbType.Bigint, read.Version);
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ValidateEntry(index, value);
+        ct.ThrowIfCancellationRequested();
+        return await ChangeIndexAsync(_sql.AddIndexEntry, jobId, index, value, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ValidateEntry(index, value);
+        ct.ThrowIfCancellationRequested();
+        return await ChangeIndexAsync(_sql.RemoveIndexEntry, jobId, index, value, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Ids are ordered by their UTF-8 bytes (the "C" collation), which for ids is their ordinal order.</remarks>
+    public async Task<IReadOnlyList<JobId>> QueryAsync(string index, string value, JobIndexPage page, CancellationToken ct)
+    {
+        ValidateEntry(index, value);
+        ArgumentNullException.ThrowIfNull(page);
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = _dataSource.CreateCommand(_sql.QueryIndex);
+        Add(command.Parameters, "index_name", NpgsqlDbType.Text, index);
+        Add(command.Parameters, "value", NpgsqlDbType.Text, value);
+        Add(command.Parameters, "after", NpgsqlDbType.Text, page.After?.Value);
+        Add(command.Parameters, "size", NpgsqlDbType.Integer, page.Size);
+        return await ReadAllAsync(command, static reader => new JobId(reader.GetString(0)), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<long> CountAsync(string index, string value, CancellationToken ct)
+    {
+        ValidateEntry(index, value);
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = _dataSource.CreateCommand(_sql.CountIndex);
+        Add(command.Parameters, "index_name", NpgsqlDbType.Text, index);
+        Add(command.Parameters, "value", NpgsqlDbType.Text, value);
+        return await ReadSingleAsync(command, static reader => reader.GetInt64(0), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Closes the store's connections. Every call after the first does nothing.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        await _dataSource.DisposeAsync().ConfigureAwait(false);
+        await _migrationDataSource.DisposeAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Closes the store's connections. Every call after the first does nothing.</summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _dataSource.Dispose();
+        _migrationDataSource.Dispose();
+    }
+
+    /// <summary>Waits for the migration lock, logging once when another session holds it.</summary>
+    private async Task TakeMigrationLockAsync(NpgsqlConnection connection, CancellationToken ct)
+    {
+        var key = AdvisoryLockKey.Migration(_schema);
+        await using (var attempt = new NpgsqlCommand("SELECT pg_try_advisory_lock(@key)", connection))
+        {
+            Add(attempt.Parameters, "key", NpgsqlDbType.Bigint, key);
+            if (await ReadSingleAsync(attempt, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false))
+            {
+                return;
+            }
+        }
+
+        PostgreSqlLog.MigrationLockWaiting(_logger, _schema);
+        await using var wait = new NpgsqlCommand("SELECT pg_advisory_lock(@key)", connection);
+        Add(wait.Parameters, "key", NpgsqlDbType.Bigint, key);
+
+        // The wait has no limit of its own: it ends when the holder releases the lock or ends, or ct cancels it.
+        wait.CommandTimeout = 0;
+        await wait.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The stored schema version; 0 when the schema or its version table does not exist yet.</summary>
+    private async Task<int> ReadStoredVersionAsync(NpgsqlConnection connection, CancellationToken ct)
+    {
+        if (!await TableExistsAsync(connection, _sql.StoreStateTable, ct).ConfigureAwait(false))
+        {
+            return 0;
+        }
+
+        await using var command = new NpgsqlCommand(_sql.StoredVersion, connection);
+        return await ReadSingleAsync(command, static reader => reader.GetInt32(0), ct).ConfigureAwait(false);
+    }
+
+    // to_regclass answers null for a missing table, so an empty database leaves no error in the server's log.
+    private static async Task<bool> TableExistsAsync(NpgsqlConnection connection, string table, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand("SELECT to_regclass(@table) IS NOT NULL", connection);
+        Add(command.Parameters, "table", NpgsqlDbType.Text, table);
+        return await ReadSingleAsync(command, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false);
+    }
+
+    private async Task TakeControlsExclusiveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(_sql.TakeControlsExclusive, connection, transaction);
+        Add(command.Parameters, "controls_key", NpgsqlDbType.Bigint, _controlsKey);
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sets a queue's pause and limit to what <paramref name="change"/> makes of the current ones, under the controls
+    /// lock. A queue that is neither paused nor limited has no row.
+    /// </summary>
+    private async Task<bool> ChangeQueueAsync(
+        string queue, Func<QueueSettings?, (bool IsPaused, int? Limit)> change, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await TakeControlsExclusiveAsync(connection, transaction, ct).ConfigureAwait(false);
+
+        QueueSettings? current;
+        await using (var read = new NpgsqlCommand(_sql.GetQueue, connection, transaction))
+        {
+            Add(read.Parameters, "name", NpgsqlDbType.Text, queue);
+            await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            current = await reader.ReadAsync(ct).ConfigureAwait(false)
+                ? new QueueSettings { Name = queue, IsPaused = reader.GetBoolean(0), ConcurrencyLimit = reader.IsDBNull(1) ? null : reader.GetInt32(1) }
+                : null;
+        }
+
+        var (isPaused, limit) = change(current);
+        if ((current?.IsPaused ?? false) == isPaused && current?.ConcurrencyLimit == limit)
+        {
+            return false;
+        }
+
+        var keep = isPaused || limit is not null;
+        await using (var write = new NpgsqlCommand(keep ? _sql.UpsertQueue : _sql.DeleteQueue, connection, transaction))
+        {
+            Add(write.Parameters, "name", NpgsqlDbType.Text, queue);
+            if (keep)
+            {
+                Add(write.Parameters, "is_paused", NpgsqlDbType.Boolean, isPaused);
+                Add(write.Parameters, "concurrency_limit", NpgsqlDbType.Integer, limit);
+            }
+
+            await write.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return true;
+    }
+
+    private async Task<bool> ChangeIndexAsync(string sql, JobId jobId, string index, string value, CancellationToken ct)
+    {
+        await using var command = _dataSource.CreateCommand(sql);
+        Add(command.Parameters, "index_name", NpgsqlDbType.Text, index);
+        Add(command.Parameters, "value", NpgsqlDbType.Text, value);
+        Add(command.Parameters, "job_id", NpgsqlDbType.Text, jobId.Value);
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+    }
+
+    private static async Task<T> ReadSingleAsync<T>(NpgsqlCommand command, Func<NpgsqlDataReader, T> read, CancellationToken ct)
+    {
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            throw new InvalidOperationException(
+                "A statement of the Bellhop PostgreSQL store returned no row where it always returns one; the schema may " +
+                "have been changed by hand.");
+        }
+
+        return read(reader);
+    }
+
+    private static async Task<IReadOnlyList<T>> ReadAllAsync<T>(NpgsqlCommand command, Func<NpgsqlDataReader, T> read, CancellationToken ct)
+    {
+        var rows = new List<T>();
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            rows.Add(read(reader));
+        }
+
+        return rows;
+    }
+
+    /// <summary>Reads a job from the columns <see cref="StoreSql"/> lists, starting at <paramref name="first"/>.</summary>
+    private static JobInfo ReadJob(NpgsqlDataReader reader, int first) => new()
+    {
+        Id = ToJobId(reader.GetInt64(first)),
+        Name = reader.GetString(first + 1),
+        Queue = reader.GetString(first + 2),
+        Priority = reader.GetInt32(first + 3),
+        State = (JobState)reader.GetInt32(first + 4),
+        Payload = reader.GetString(first + 5),
+        CreatedAt = reader.GetFieldValue<DateTimeOffset>(first + 6),
+        ScheduledAt = ReadTime(reader, first + 7),
+        RetryAt = ReadTime(reader, first + 8),
+        Attempt = reader.GetInt32(first + 9),
+        MaxAttempts = reader.GetInt32(first + 10),
+        RetryDelays = Array.ConvertAll(reader.GetFieldValue<long[]>(first + 11), TimeSpan.FromTicks),
+        Timeout = TimeSpan.FromTicks(reader.GetInt64(first + 12)),
+        LeaseOwner = ReadText(reader, first + 13),
+        LeaseExpiresAt = ReadTime(reader, first + 14),
+        ParentId = ReadText(reader, first + 15) is { } parentId ? new JobId(parentId) : null,
+        TraceParent = ReadText(reader, first + 16),
+        TraceState = ReadText(reader, first + 17),
+        Parameters = ReadParameters(reader.GetString(first + 18)),
+    };
+
+    private static JobTransition ReadTransition(NpgsqlDataReader reader) => new()
+    {
+        From = reader.IsDBNull(0) ? null : (JobState)reader.GetInt32(0),
+        To = (JobState)reader.GetInt32(1),
+        At = reader.GetFieldValue<DateTimeOffset>(2),
+        Node = reader.GetString(3),
+        Reason = (JobTransitionReason)reader.GetInt32(4),
+        Failure = ReadText(reader, 5) is { } exceptionType
+            ? new JobFailure(exceptionType, ReadText(reader, 6) ?? string.Empty, ReadText(reader, 7) ?? string.Empty)
+            : null,
+    };
+
+    private static RecurringJobRecord ReadRecurringJob(NpgsqlDataReader reader) => new()
+    {
+        Name = reader.GetString(0),
+        Origin = (RecurringJobOrigin)reader.GetInt32(1),
+        State = (RecurringJobState)reader.GetInt32(2),
+        StateBeforeOrphan = reader.IsDBNull(3) ? null : (RecurringJobState)reader.GetInt32(3),
+        JobName = reader.GetString(4),
+        Schedule = reader.GetString(5),
+        TimeMode = (TimeMode)reader.GetInt32(6),
+        TimeZone = ReadText(reader, 7),
+        MisfirePolicy = (MisfirePolicy)reader.GetInt32(8),
+        OverlapPolicy = (OverlapPolicy)reader.GetInt32(9),
+        OrphanPolicy = (OrphanPolicy)reader.GetInt32(10),
+        AllowRuntimeOverride = reader.GetBoolean(11),
+        Payload = ReadText(reader, 12),
+        DefinitionHash = ReadText(reader, 13),
+        NextRunAt = ReadTime(reader, 14),
+        Version = reader.GetInt64(15),
+    };
+
+    private static void AddRecurringJob(NpgsqlParameterCollection parameters, RecurringJobRecord job)
+    {
+        Add(parameters, "name", NpgsqlDbType.Text, job.Name);
+        Add(parameters, "origin", NpgsqlDbType.Integer, (int)job.Origin);
+        Add(parameters, "state", NpgsqlDbType.Integer, (int)job.State);
+        Add(parameters, "state_before_orphan", NpgsqlDbType.Integer, (int?)job.StateBeforeOrphan);
+        Add(parameters, "job_name", NpgsqlDbType.Text, job.JobName);
+        Add(parameters, "schedule", NpgsqlDbType.Text, job.Schedule);
+        Add(parameters, "time_mode", NpgsqlDbType.Integer, (int)job.TimeMode);
+        Add(parameters, "time_zone", NpgsqlDbType.Text, job.TimeZone);
+        Add(parameters, "misfire_policy", NpgsqlDbType.Integer, (int)job.MisfirePolicy);
+        Add(parameters, "overlap_policy", NpgsqlDbType.Integer, (int)job.OverlapPolicy);
+        Add(parameters, "orphan_policy", NpgsqlDbType.Integer, (int)job.OrphanPolicy);
+        Add(parameters, "allow_runtime_override", NpgsqlDbType.Boolean, job.AllowRuntimeOverride);
+        Add(parameters, "payload", NpgsqlDbType.Text, job.Payload);
+        Add(parameters, "definition_hash", NpgsqlDbType.Text, job.DefinitionHash);
+        Add(parameters, "next_run_at", NpgsqlDbType.TimestampTz, job.NextRunAt?.ToUniversalTime());
+    }
+
+    private static void Add(NpgsqlParameterCollection parameters, string name, NpgsqlDbType type, object? value) =>
+        parameters.Add(new NpgsqlParameter(name, type) { Value = value ?? DBNull.Value });
+
+    private static string? ReadText(NpgsqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+
+    private static DateTimeOffset? ReadTime(NpgsqlDataReader reader, int ordinal) =>
+        reader.IsDBNull(ordinal) ? null : reader.GetFieldValue<DateTimeOffset>(ordinal);
+
+    private static IReadOnlyDictionary<string, string> ReadParameters(string json)
+    {
+        var parameters = ReadStringMap(json);
+        return parameters.Count == 0 ? JobParameters.None : parameters;
+    }
+
+    /// <summary>Reads a JSON object whose values are strings, as the store writes them with jsonb_object.</summary>
+    private static FrozenDictionary<string, string> ReadStringMap(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var property in document.RootElement.EnumerateObject())
+        {
+            map[property.Name] = property.Value.GetString()!;
+        }
+
+        return map.ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
+    /// <summary>The parameters as keys and values in matching order, after the checks every store makes; nulls for none.</summary>
+    private static (string[]? Keys, string[]? Values) SplitParameters(IReadOnlyDictionary<string, string>? parameters, string paramName)
+    {
+        if (parameters is null)
+        {
+            return (null, null);
+        }
+
+        var keys = new string[parameters.Count];
+        var values = new string[parameters.Count];
+        var i = 0;
+        foreach (var (key, value) in parameters)
+        {
+            ArgumentNullException.ThrowIfNull(key, paramName);
+            ArgumentNullException.ThrowIfNull(value, paramName);
+            if ((JobParameters.FindKeyProblem(key) ?? JobParameters.FindValueProblem(value)) is { } problem)
+            {
+                throw new ArgumentException($"A parameter cannot be stored. {problem}", paramName);
+            }
+
+            keys[i] = key;
+            values[i] = value;
+            i++;
+        }
+
+        return (keys, values);
+    }
+
+    private static bool TryParseId(JobId jobId, out long id)
+    {
+        id = 0;
+        return jobId.Value.Length == IdLength
+            && long.TryParse(jobId.Value, NumberStyles.None, CultureInfo.InvariantCulture, out id);
+    }
+
+    private static JobId ToJobId(long id) => new(id.ToString("D19", CultureInfo.InvariantCulture));
+
+    private static ArgumentOutOfRangeException LeasePastLatestTime(string paramName, TimeSpan duration) =>
+        new(paramName, duration, "The store's time plus the lease duration is not a representable time.");
+
+    private static void RequireQueue(string queue)
+    {
+        ArgumentNullException.ThrowIfNull(queue);
+        if (NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is { } problem)
+        {
+            throw new ArgumentException($"The queue is not valid. {problem}", nameof(queue));
+        }
+    }
+
+    private static void ValidateEntry(string index, string value)
+    {
+        StoreText.Validate(index, IJobIndex.MaxIndexLength, allowBlank: false, nameof(index));
+        StoreText.Validate(value, IJobIndex.MaxValueLength, allowBlank: true, nameof(value));
+    }
+}

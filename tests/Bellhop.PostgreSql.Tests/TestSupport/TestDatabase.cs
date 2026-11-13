@@ -1,0 +1,105 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
+
+namespace Bellhop.PostgreSql.Tests.TestSupport;
+
+/// <summary>
+/// A database of its own for one test on the suite's server. Disposing it drops the database, ending any session still
+/// connected to it.
+/// </summary>
+public sealed class TestDatabase : IAsyncDisposable
+{
+    private readonly NpgsqlDataSource _admin;
+    private readonly NpgsqlDataSource _dataSource;
+
+    internal TestDatabase(string name, string connectionString, NpgsqlDataSource admin)
+    {
+        Name = name;
+        ConnectionString = connectionString;
+        _admin = admin;
+        _dataSource = NpgsqlDataSource.Create(connectionString);
+    }
+
+    public string Name { get; }
+
+    public string ConnectionString { get; }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>A store on this database, as <c>UsePostgres</c> creates it.</summary>
+    internal PostgreSqlJobStore CreateStore(string schema = "bellhop", ILoggerFactory? loggerFactory = null) =>
+        new(ConnectionString, new PostgreSqlStoreOptions { Schema = schema }, loggerFactory ?? NullLoggerFactory.Instance);
+
+    /// <summary>A session of the test's own, outside every store.</summary>
+    public async Task<NpgsqlConnection> OpenAsync() => await _dataSource.OpenConnectionAsync(Ct);
+
+    /// <summary>Runs SQL in a session of its own, as a DBA applying a script with psql would.</summary>
+    public async Task ExecuteAsync(string sql)
+    {
+        await using var command = _dataSource.CreateCommand(sql);
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    public async Task<T> ScalarAsync<T>(string sql)
+    {
+        await using var command = _dataSource.CreateCommand(sql);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        (await reader.ReadAsync(Ct)).Should().BeTrue($"\"{sql}\" returns a row");
+        return await reader.GetFieldValueAsync<T>(0, Ct);
+    }
+
+    /// <summary>The database server's clock, so a node's fake clock can start where the store's clock is.</summary>
+    public Task<DateTimeOffset> NowAsync() => ScalarAsync<DateTimeOffset>("SELECT now()");
+
+    /// <summary>Everything that defines the schema, for comparing two databases: see <see cref="SchemaSnapshot"/>.</summary>
+    public async Task<IReadOnlyList<string>> SnapshotAsync(string schema = "bellhop")
+    {
+        await using var connection = await OpenAsync();
+        return await SchemaSnapshot.ReadAsync(connection, schema, Ct);
+    }
+
+    /// <summary>Every user object of the database that is not in <paramref name="schema"/>.</summary>
+    public async Task<IReadOnlyList<string>> ObjectsOutsideAsync(string schema)
+    {
+        await using var connection = await OpenAsync();
+        return await SchemaSnapshot.ObjectsOutsideAsync(connection, schema, Ct);
+    }
+
+    /// <summary>The sessions that hold or wait for the advisory lock with <paramref name="key"/>, from pg_locks.</summary>
+    public async Task<IReadOnlyList<(int Pid, bool Granted)>> AdvisoryLockSessionsAsync(long key)
+    {
+        await using var command = _dataSource.CreateCommand(
+            """
+            SELECT pid, granted FROM pg_locks
+            WHERE locktype = 'advisory' AND objsubid = 1
+              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+              AND ((classid::bigint << 32) | objid::bigint) = $1
+            ORDER BY granted DESC, pid
+            """);
+        command.Parameters.AddWithValue(key);
+        var sessions = new List<(int, bool)>();
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        while (await reader.ReadAsync(Ct))
+        {
+            sessions.Add((reader.GetInt32(0), reader.GetBoolean(1)));
+        }
+
+        return sessions;
+    }
+
+    /// <summary>Ends a session from the server's side, as when its node is killed or its connection is cut.</summary>
+    public async Task TerminateAsync(int pid)
+    {
+        await using var command = _dataSource.CreateCommand("SELECT pg_terminate_backend($1, 10000)");
+        command.Parameters.AddWithValue(pid);
+        (await command.ExecuteScalarAsync(Ct)).Should().Be(true, $"session {pid} is ended");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _dataSource.DisposeAsync();
+        await using var command = _admin.CreateCommand($"DROP DATABASE IF EXISTS {Name} WITH (FORCE)");
+        await command.ExecuteNonQueryAsync(CancellationToken.None);
+    }
+}

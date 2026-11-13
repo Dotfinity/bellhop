@@ -140,6 +140,61 @@ public sealed class DependencyAuditTests
         DependencyAudit.LockLibraryViolations("Bellhop.PostgreSql", Read(assets)).Should().ContainSingle();
     }
 
+    [Theory]
+    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-48")]
+    [InlineData("Microsoft.EntityFrameworkCore")]
+    [InlineData("Microsoft.EntityFrameworkCore.Relational")]
+    [InlineData("Npgsql.EntityFrameworkCore.PostgreSQL")]
+    [InlineData("Dapper")]
+    [InlineData("Dapper.Contrib")]
+    [InlineData("Dapper.StrongName")]
+    public void EfCoreOrDapperInAStorePackage_Fails(string id)
+    {
+        var assets = Assets(direct: ["Npgsql", id], packages: new() { ["Npgsql"] = [], [id] = [] });
+
+        DependencyAudit.DataAccessViolations("Bellhop.PostgreSql", Read(assets))
+            .Should().ContainSingle().Which.Should().StartWith("TECH-36 TECH-48").And.Contain(id);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-48")]
+    [InlineData("Microsoft.EntityFrameworkCore.Relational")]
+    [InlineData("Dapper")]
+    public void EfCoreOrDapperReachedTransitively_Fails(string id)
+    {
+        var assets = Assets(
+            direct: ["Npgsql.Helpers"],
+            packages: new() { ["Npgsql.Helpers"] = [id], [id] = [] });
+
+        DependencyAudit.DataAccessViolations("Bellhop.PostgreSql", Read(assets)).Should().ContainSingle().Which.Should().Contain(id);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-48")]
+    public void EfCoreReachedThroughAProjectReference_Fails()
+    {
+        var assets = Assets(
+            direct: [],
+            packages: new() { ["Microsoft.EntityFrameworkCore"] = [] },
+            projects: new() { ["Bellhop"] = ["Microsoft.EntityFrameworkCore"] });
+
+        DependencyAudit.DataAccessViolations("Bellhop.PostgreSql", Read(assets)).Should().ContainSingle();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-36")]
+    public void PlainAdoNetProvider_Passes()
+    {
+        var assets = Assets(
+            direct: ["Npgsql", "Microsoft.Extensions.Logging.Abstractions"],
+            packages: new() { ["Npgsql"] = ["Microsoft.Extensions.Logging.Abstractions"], ["Microsoft.Extensions.Logging.Abstractions"] = [] });
+
+        DependencyAudit.DataAccessViolations("Bellhop.PostgreSql", Read(assets)).Should().BeEmpty();
+    }
+
     private static RuntimeDependencies Read(string assets) =>
         DependencyAudit.ReadRuntimeDependencies(assets, (_, _) => Microsoft);
 

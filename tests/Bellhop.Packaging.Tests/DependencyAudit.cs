@@ -110,6 +110,16 @@ public static class DependencyAudit
             .DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
             .Select(p => $"TECH-51: {packageId} depends on the distributed-lock library {p.Id} {p.Version}.");
 
+    /// <summary>
+    /// The SQL stores use plain ADO.NET, and no store needs a DbContext: no package may bring in EF Core, an EF Core
+    /// provider (Npgsql.EntityFrameworkCore.PostgreSQL and the like) or Dapper.
+    /// </summary>
+    public static IEnumerable<string> DataAccessViolations(string packageId, RuntimeDependencies dependencies) =>
+        dependencies.Packages
+            .Where(p => p.Id.Contains("EntityFrameworkCore", StringComparison.OrdinalIgnoreCase) || p.Id.Equals("Dapper", StringComparison.OrdinalIgnoreCase) || Starts(p.Id, "Dapper."))
+            .DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(p => $"TECH-36 TECH-48: {packageId} depends on {p.Id} {p.Version}; the SQL stores use plain ADO.NET, without EF Core or Dapper.");
+
     public static Func<string, string, string?> AuthorsFromPackageFolders(string assetsJson)
     {
         using var document = JsonDocument.Parse(assetsJson);

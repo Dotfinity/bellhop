@@ -60,3 +60,29 @@ jobs:
           name: packages
           path: artifacts/ci-packages
           if-no-files-found: ignore
+
+  # The PostgreSQL store's tests on each of the three most recent PostgreSQL major versions. The build job
+  # runs them on the newest, the default of tests/Bellhop.PostgreSql.Tests; Docker on the runner starts each server.
+  postgres:
+    name: PostgreSQL ${{ matrix.postgres }} store tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "17", "18"]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: TECH-37 TECH-46 TECH-47 TECH-48 TECH-126 TECH-127 tests on PostgreSQL ${{ matrix.postgres }}
+        env:
+          BELLHOP_POSTGRES_IMAGE: postgres:${{ matrix.postgres }}-alpine
+        run: dotnet test --project tests/Bellhop.PostgreSql.Tests -c "$CONFIGURATION"
