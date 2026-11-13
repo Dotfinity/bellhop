@@ -23,11 +23,13 @@ namespace Bellhop.Hosting;
 /// start.
 /// </para>
 /// <para>
-/// Except when the first attempt to reach the store fails: then the host's start completes, so a store outage does not
-/// keep the application down, and the node keeps trying in the background, with waits that double up to
+/// Except when the store cannot be reached: then the host's start completes, so a store outage does not keep the
+/// application down, and the node keeps trying in the background, with waits that double up to
 /// <see cref="LongestRetryDelay"/>. It stays Starting meanwhile, so it claims no job and its health check reports
-/// Unhealthy. Once the store answers, the rest of the start runs in the same order, and a failure then stops the
-/// application, as the failed start of its host would have.
+/// Unhealthy. The store counts as unreachable when it does not answer the schema read, or when a later step fails and
+/// the store then does not answer it; each attempt runs every step from the schema read on again. Once the store
+/// answers, the rest of the start runs in the same order, and a failure then stops the application, as the failed start
+/// of its host would have.
 /// </para>
 /// </remarks>
 internal sealed class BellhopHostedService(
@@ -80,9 +82,9 @@ internal sealed class BellhopHostedService(
         try
         {
             startup = await PrepareAsync(cancellationToken).ConfigureAwait(false);
-            if (await TryConnectAsync(startup, cancellationToken).ConfigureAwait(false) is { } schema)
+            if (await TryUseStoreAsync(startup, cancellationToken).ConfigureAwait(false) is { } schema)
             {
-                await FinishAsync(startup, schema, cancellationToken).ConfigureAwait(false);
+                await RunAsync(startup, schema, cancellationToken).ConfigureAwait(false);
                 return;
             }
         }
@@ -192,8 +194,7 @@ internal sealed class BellhopHostedService(
         Volatile.Write(ref _state, (int)NodeState.StartupFailed);
         nodeStore.StartFailed();
 
-        // Only a cancellation the host asked for is not a failure; a client's timeout also surfaces as one.
-        if (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+        if (!IsCancelledBy(exception, ct))
         {
             BellhopLog.NodeStartFailed(logger, exception);
         }
@@ -224,41 +225,94 @@ internal sealed class BellhopHostedService(
         return new Startup(steps, dashboards, worker, summary, dashboardText, store, new FailureStreak(time));
     }
 
-    /// <summary>One attempt to reach the store, by reading its schema.</summary>
-    /// <returns>The stored schema, or null when the store could not be reached, which is logged.</returns>
-    private async Task<StoreSchema?> TryConnectAsync(Startup startup, CancellationToken ct)
+    /// <summary>
+    /// One attempt at every step that uses the store: the schema read and check, the checks that read stored data, the
+    /// migration and, on a worker node, the reconciliation.
+    /// </summary>
+    /// <returns>The schema the node runs on, or null when the store could not be reached, which is logged.</returns>
+    private async Task<StoreSchema?> TryUseStoreAsync(Startup startup, CancellationToken ct)
     {
-        StoreSchema? schema;
+        var (steps, _, _, _, _, store, failures) = startup;
+        StoreSchema? read;
         try
         {
-            schema = await startup.Store.GetSchemaAsync(ct).ConfigureAwait(false);
+            read = await store.GetSchemaAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception exception) when (!IsCancelledBy(exception, ct))
         {
-            var failures = startup.Failures;
-            var warn = failures.Failed();
-            var retryIn = RetryDelay(failures.Count);
-            if (warn)
-            {
-                BellhopLog.StoreUnreachableAtStartup(logger, failures.Count, retryIn, LongestRetryDelay, exception);
-            }
-            else
-            {
-                BellhopLog.StoreStillUnreachableAtStartup(logger, failures.Count, retryIn, exception);
-            }
-
+            LogUnreachable(failures, exception);
             return null;
         }
 
-        if (startup.Failures.Succeeded() is > 0 and var failedAttempts)
+        if (failures.Count > 0)
         {
-            BellhopLog.StoreReachedAtStartup(logger, failedAttempts);
+            BellhopLog.StoreReachedAtStartup(logger, failures.Count);
         }
 
-        return RequireSchema(startup.Store, schema);
+        var schema = RequireSchema(store, read);
+        var migrationDue = IsMigrationDue(schema, options.Value.AutoMigrate);
+        try
+        {
+            await RunStepsAsync(steps, NodeStartupStage.ReadsStoredData, store, ct).ConfigureAwait(false);
+            if (migrationDue)
+            {
+                schema = await MigrateAsync(store, schema, ct).ConfigureAwait(false);
+            }
+
+            if (registration.HasWorker)
+            {
+                await RunStepsAsync(steps, NodeStartupStage.Reconcile, store, ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception exception) when (!IsCancelledBy(exception, ct))
+        {
+            // The exception cannot tell a dropped connection from a failed check, so the store is asked once more: one
+            // that no longer answers had an outage, retried like the first read; the steps are safe to run again.
+            if (await AnswersAsync(store, ct).ConfigureAwait(false))
+            {
+                throw;
+            }
+
+            LogUnreachable(failures, exception);
+            return null;
+        }
+
+        failures.Succeeded();
+        return schema;
     }
 
-    /// <summary>Keeps trying to reach the store after the host's start has completed, then finishes the start.</summary>
+    private void LogUnreachable(FailureStreak failures, Exception exception)
+    {
+        var warn = failures.Failed();
+        var retryIn = RetryDelay(failures.Count);
+        if (warn)
+        {
+            BellhopLog.StoreUnreachableAtStartup(logger, failures.Count, retryIn, LongestRetryDelay, exception);
+        }
+        else
+        {
+            BellhopLog.StoreStillUnreachableAtStartup(logger, failures.Count, retryIn, exception);
+        }
+    }
+
+    private static async Task<bool> AnswersAsync(IJobStore store, CancellationToken ct)
+    {
+        try
+        {
+            await store.GetSchemaAsync(ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception exception) when (!IsCancelledBy(exception, ct))
+        {
+            return false;
+        }
+    }
+
+    // Only a cancellation the host asked for is not a failure; a client's own timeout also surfaces as one.
+    private static bool IsCancelledBy(Exception exception, CancellationToken ct) =>
+        exception is OperationCanceledException && ct.IsCancellationRequested;
+
+    /// <summary>Keeps trying the store after the host's start has completed, then finishes the start.</summary>
     private async Task KeepStartingAsync(Startup startup, CancellationToken stopping)
     {
         try
@@ -267,10 +321,10 @@ internal sealed class BellhopHostedService(
             while (schema is null)
             {
                 await Task.Delay(RetryDelay(startup.Failures.Count), time, stopping).ConfigureAwait(false);
-                schema = await TryConnectAsync(startup, stopping).ConfigureAwait(false);
+                schema = await TryUseStoreAsync(startup, stopping).ConfigureAwait(false);
             }
 
-            await FinishAsync(startup, schema, stopping).ConfigureAwait(false);
+            await RunAsync(startup, schema, stopping).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
@@ -286,23 +340,10 @@ internal sealed class BellhopHostedService(
         }
     }
 
-    /// <summary>Everything from the schema decision on, once the store has answered.</summary>
-    private async Task FinishAsync(Startup startup, StoreSchema schema, CancellationToken ct)
+    /// <summary>Marks the node running and starts the worker, once every step that uses the store has passed.</summary>
+    private async Task RunAsync(Startup startup, StoreSchema schema, CancellationToken ct)
     {
-        var (steps, dashboards, worker, summary, dashboardText, store, _) = startup;
-        var migrationDue = IsMigrationDue(schema, options.Value.AutoMigrate);
-
-        await RunStepsAsync(steps, NodeStartupStage.ReadsStoredData, store, ct).ConfigureAwait(false);
-
-        if (migrationDue)
-        {
-            schema = await MigrateAsync(store, schema, ct).ConfigureAwait(false);
-        }
-
-        if (registration.HasWorker)
-        {
-            await RunStepsAsync(steps, NodeStartupStage.Reconcile, store, ct).ConfigureAwait(false);
-        }
+        var (_, dashboards, worker, summary, dashboardText, store, _) = startup;
 
         // A start cancelled meanwhile, such as one that waited for the migration lock, never becomes running.
         ct.ThrowIfCancellationRequested();
@@ -365,7 +406,7 @@ internal sealed class BellhopHostedService(
         {
             applied = await store.MigrateAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception exception) when (!IsCancelledBy(exception, ct))
         {
             throw new InvalidOperationException(
                 $"Bellhop could not migrate the store's schema from version {before.StoredVersion} to version " +

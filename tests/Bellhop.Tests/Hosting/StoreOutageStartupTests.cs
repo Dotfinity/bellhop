@@ -172,6 +172,67 @@ public sealed class StoreOutageStartupTests
 
     [Fact]
     [Trait("Req", "REQ-25")]
+    [Trait("Req", "REQ-24")]
+    [Trait("Req", "REQ-56")]
+    public async Task StoreDropsDuringTheMigration_AfterTheHostStarted_TheNodeKeepsTrying_AndTheApplicationKeepsRunning()
+    {
+        var outage = new IOException("The database did not answer.");
+        using var schema = new SharedSchema(1, 2);
+        var clock = new WaitRecordingClock(JobNode.Start);
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start))) { SharedSchema = schema, SchemaFailure = outage };
+        DropOnceWhileMigrating(schema, store, outage);
+        await using var node = await JobNode.StartAsync(store, worker: true, nodeClock: clock);
+        schema.StateOf = _ => node.Host.Node().State;
+
+        store.SchemaFailure = null;
+        await node.RunUntilAsync(() => schema.BeforeApply is null, "the store answered once and dropped during the migration", TimeSpan.FromSeconds(1));
+        await Eventually.Async(
+            () => node.Logged("StoreStillUnreachableAtStartup").Count > 0 || node.Host.Node().State != NodeState.Starting,
+            "the node decided what the dropped store means");
+
+        node.Host.Node().State.Should().Be(NodeState.Starting, "a store that dropped again is still an outage");
+        Stopping(node).Should().BeFalse("an outage does not stop the application");
+        node.Logged("NodeStartFailed").Should().BeEmpty();
+        node.Logged("StoreStillUnreachableAtStartup").Should().ContainSingle()
+            .Which.Exception!.InnerException.Should().BeSameAs(outage, "the failure the store gave is the one logged");
+
+        store.SchemaFailure = null;
+        await node.RunUntilAsync(() => node.Host.Node().State == NodeState.Running, "the node ran", TimeSpan.FromSeconds(1));
+
+        schema.Applied.Should().Equal([(2, store)], "the migration was applied once, on the attempt after the outage");
+        schema.Violations.Should().BeEmpty();
+        node.Host.WorkerIsRunning().Should().BeTrue();
+        Stopping(node).Should().BeFalse();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-25")]
+    [Trait("Req", "REQ-24")]
+    public async Task StoreAnswersTheFirstReadThenDropsDuringTheMigration_TheHostStartCompletes_AndTheNodeKeepsTrying()
+    {
+        var outage = new IOException("The database did not answer.");
+        using var schema = new SharedSchema(1, 2);
+        var clock = new WaitRecordingClock(JobNode.Start);
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start))) { SharedSchema = schema };
+        DropOnceWhileMigrating(schema, store, outage);
+
+        await using var node = await JobNode.StartAsync(store, worker: true, nodeClock: clock);
+
+        node.Host.Node().State.Should().Be(NodeState.Starting, "the store dropped before the node could run");
+        node.Logged("NodeStartFailed").Should().BeEmpty("a store that dropped is retried, not a failed start");
+        node.Logged("StoreUnreachableAtStartup").Should().ContainSingle()
+            .Which.Exception!.InnerException.Should().BeSameAs(outage);
+
+        store.SchemaFailure = null;
+        await node.RunUntilAsync(() => node.Host.Node().State == NodeState.Running, "the node ran", TimeSpan.FromSeconds(1));
+
+        schema.Applied.Should().Equal([(2, store)]);
+        node.Logged("StoreReachedAtStartup").Should().ContainSingle();
+        Stopping(node).Should().BeFalse();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-25")]
     public async Task HostDisposedWithoutAStopWhileTheNodeRetries_TheNodeGivesUpTheStore()
     {
         var clock = new WaitRecordingClock(JobNode.Start);
@@ -260,6 +321,15 @@ public sealed class StoreOutageStartupTests
 
     private static ObservedStore Unreachable(InMemoryJobStore inner) =>
         new(inner) { SchemaFailure = new IOException("The database did not answer.") };
+
+    /// <summary>Makes the store drop in the middle of the next migration and stay down until the test lets it through.</summary>
+    private static void DropOnceWhileMigrating(SharedSchema schema, ObservedStore store, IOException outage) =>
+        schema.BeforeApply = (_, _, _) =>
+        {
+            store.SchemaFailure = outage;
+            schema.BeforeApply = null;
+            throw outage;
+        };
 
     private static bool Stopping(JobNode node) =>
         node.Host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping.IsCancellationRequested;

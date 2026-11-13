@@ -169,18 +169,22 @@ public sealed class SchemaStartupTests
 
     [Fact]
     [Trait("Req", "REQ-22")]
-    public async Task ReadingTheSchemaFailsAfterMigrating_WhatWasAppliedIsStillLogged()
+    [Trait("Req", "REQ-25")]
+    public async Task ReadingTheSchemaFailsAfterMigrating_WhatWasAppliedIsStillLogged_AndTheStoreIsRetried()
     {
         var blip = new TimeoutException("network blip");
         using var node = TestNode.Create(
             bellhop => bellhop.AddWorker(),
             store: events => new RecordingJobStore(events, 1, 3) { ReadFailureAfterMigration = blip });
 
-        (await node.StartFailsAsync()).Should().BeSameAs(blip);
+        await node.StartAsync();
 
         node.Logged("SchemaMigrated").Should().ContainSingle().Which.Message.Should().Be(
             "Bellhop migrated the store's schema from version 1 to version 3: applied 2 (step 2), 3 (step 3).");
-        node.Logged("NodeStartFailed").Should().ContainSingle().Which.Exception.Should().BeSameAs(blip);
+        node.Logged("StoreUnreachableAtStartup").Should().ContainSingle().Which.Exception.Should().BeSameAs(blip,
+            "a store that stops answering after migrating is an outage, not a failed start");
+        node.Logged("NodeStartFailed").Should().BeEmpty();
+        node.Node.State.Should().Be(NodeState.Starting);
         node.IsRunning.Should().BeFalse();
     }
 
