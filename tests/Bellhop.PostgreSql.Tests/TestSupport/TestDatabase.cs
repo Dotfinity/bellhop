@@ -1,3 +1,5 @@
+using System.Globalization;
+using Bellhop.Jobs;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
@@ -38,6 +40,15 @@ public sealed class TestDatabase : IAsyncDisposable
         await store.MigrateAsync(Ct);
         return store;
     }
+
+    /// <summary>
+    /// Moves one of a job's stored times in the default schema back by <paramref name="seconds"/>, as if that much of
+    /// the store's time had passed since it was written.
+    /// </summary>
+    public Task MoveBackAsync(JobId job, string column, int seconds) =>
+        ExecuteAsync(string.Create(
+            CultureInfo.InvariantCulture,
+            $"UPDATE bellhop.jobs SET {column} = {column} - interval '{seconds} seconds' WHERE id = {long.Parse(job.Value, CultureInfo.InvariantCulture)}"));
 
     /// <summary>A session of the test's own, outside every store.</summary>
     public async Task<NpgsqlConnection> OpenAsync() => await _dataSource.OpenConnectionAsync(Ct);

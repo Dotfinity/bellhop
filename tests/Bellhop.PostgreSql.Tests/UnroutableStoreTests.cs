@@ -15,6 +15,62 @@ public sealed class UnroutableStoreTests(PostgresServer server)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
+    [Trait("Req", "REQ-60")]
+    [Trait("Req", "TECH-37")]
+    public async Task Heartbeat_RecordsTheNodesNamesAndRecurringJobs_ReplacingItsEarlierRecord()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        (await store.GetNodesAsync(Ct)).Should().BeEmpty();
+
+        await store.RecordHeartbeatAsync(new NodeHeartbeat("b", ["report.monthly", "old-report"], new Dictionary<string, string> { ["nightly"] = "h1" }), Ct);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat("a", []), Ct);
+        var first = (await store.GetNodesAsync(Ct)).Single(n => n.Node == "b");
+        await store.RecordHeartbeatAsync(new NodeHeartbeat("b", ["report.monthly"]), Ct);
+
+        var nodes = await store.GetNodesAsync(Ct);
+        nodes.Select(n => n.Node).Should().Equal("a", "b");
+        nodes[0].Names.Should().BeEmpty();
+        nodes[0].RecurringJobs.Should().BeEmpty();
+        first.Names.Should().BeEquivalentTo(["report.monthly", "old-report"]);
+        first.RecurringJobs.Should().Equal(new Dictionary<string, string> { ["nightly"] = "h1" });
+        nodes[1].Names.Should().BeEquivalentTo(["report.monthly"], "a heartbeat replaces what the node's earlier one recorded");
+        nodes[1].RecurringJobs.Should().BeEmpty();
+        nodes[1].LastHeartbeatAt.Should().BeOnOrAfter(first.LastHeartbeatAt);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-125")]
+    [Trait("Req", "INV-116")]
+    [Trait("Req", "TECH-37")]
+    public async Task Return_EnqueuesTheUnroutableJobsTheNodeHasAHandlerFor_OldestFirst_UpToItsCount_AndEachOnce()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var ids = new List<JobId>();
+        foreach (var name in new[] { "old-report", "report.monthly", "other", "old-report" })
+        {
+            ids.Add(await store.CreateJobAsync(new NewJob(name, "{}", "default"), "client", Ct));
+        }
+
+        await db.ExecuteAsync("UPDATE bellhop.jobs SET enqueued_at = enqueued_at - interval '1 hour'");
+        await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct);
+        var b = new NodeHeartbeat("b", ["report.monthly", "old-report"]);
+
+        (await store.ReturnUnroutableJobsAsync(new NodeHeartbeat("c", []), 10, Ct)).Should().BeEmpty("c has no handlers");
+        (await store.ReturnUnroutableJobsAsync(b, 2, Ct)).Should().Equal(ids[0], ids[1]);
+        (await store.ReturnUnroutableJobsAsync(b, 2, Ct)).Should().Equal(ids[3]);
+        (await store.ReturnUnroutableJobsAsync(b, 2, Ct)).Should().BeEmpty("each job is returned once");
+
+        (await store.GetJobAsync(ids[2], Ct))!.State.Should().Be(JobState.Unroutable, "b has no handler for its name");
+        var returned = (await store.GetJobHistoryAsync(ids[0], Ct))![^1];
+        (returned.From, returned.To, returned.Reason, returned.Node).Should().Be(
+            (JobState.Unroutable, JobState.Enqueued, JobTransitionReason.HandlerRegistered, "b"));
+        (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct)).Should().BeEmpty("a returned job waits afresh from its return");
+        (await store.ClaimJobAsync(new JobClaim("b", ["default"], ["old-report"], FiveMinutes), Ct))!.Job.Id.Should().Be(ids[0]);
+    }
+
+    [Fact]
     [Trait("Req", "REQ-124")]
     [Trait("Req", "INV-116")]
     [Trait("Req", "TECH-37")]
