@@ -179,7 +179,7 @@ internal sealed class BellhopHealthCheck(
     {
         var before = time.GetUtcNow();
         var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
-        skew.Record(ClockSkewMonitor.Measure(before, now, time.GetUtcNow()));
+        skew.Record(before, now, time.GetUtcNow());
 
         var schema = await store.GetSchemaAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
             $"The store {store.GetType().FullName} returned no schema from GetSchemaAsync; it must report its schema versions.");

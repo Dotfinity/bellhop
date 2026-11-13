@@ -131,6 +131,36 @@ public sealed class ClockSkewTests
         warning.Value("Threshold").Should().Be(threshold ?? TimeSpan.FromSeconds(5));
     }
 
+    [Theory]
+    [Trait("Req", "REQ-26")]
+    [InlineData(0, false)]
+    [InlineData(3, false)]
+    [InlineData(60, true)]
+    public async Task SlowStoreCall_WarnsOnlyWhenTheSkewIsAboveTheThresholdWhereverInTheCallTheStoreReadItsClock(int storeBehindSeconds, bool warns)
+    {
+        var nodeClock = new FakeTimeProvider(T);
+        var (monitor, logs) = Monitor(nodeClock);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(T.AddSeconds(-storeBehindSeconds)))) { HoldClock = answer.Task };
+
+        // The call takes 12 seconds, and the store reads its clock as the call ends, so the middle of the call is 6
+        // seconds off the store's reading even when the clocks agree.
+        var check = monitor.CheckAsync(store, Ct);
+        await Eventually.Async(() => store.HeldClockReads == 1, "the store call has begun");
+        nodeClock.Advance(TimeSpan.FromSeconds(12));
+        answer.SetResult();
+        await check;
+
+        if (warns)
+        {
+            logs.Entries.Should().ContainSingle().Which.EventId.Id.Should().Be(1018);
+        }
+        else
+        {
+            logs.Entries.Should().BeEmpty($"a skew of {storeBehindSeconds} s is within the threshold, and the call's length is not skew");
+        }
+    }
+
     [Fact]
     [Trait("Req", "REQ-26")]
     public void LastingSkew_WarnsAtFirst_ThenAtDebug_ThenWarnsAgainAfterAMinute()

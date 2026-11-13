@@ -11,7 +11,10 @@ namespace Bellhop.Nodes;
 /// </summary>
 /// <remarks>
 /// A lasting skew is a warning when it is first measured and then once a minute, at Debug in between, and the
-/// measurement that is back within the threshold is logged once. Measurements may come from several loops at once.
+/// measurement that is back within the threshold is logged once. The store reads its clock somewhere within the call,
+/// so a measurement is only as exact as half the call's round trip; one that cannot tell which side of the threshold the
+/// skew is on is left out, so a slow store is never taken for a skewed clock. Measurements may come from several loops
+/// at once.
 /// </remarks>
 internal sealed class ClockSkewMonitor
 {
@@ -31,7 +34,8 @@ internal sealed class ClockSkewMonitor
 
     /// <summary>
     /// The difference between the node's clock at the middle of a store call and the store's time read by that call:
-    /// positive when the node's clock is ahead. Taking the middle keeps the call's round trip out of the skew.
+    /// positive when the node's clock is ahead. The middle is the best estimate: the store may have read its clock
+    /// anywhere within the call.
     /// </summary>
     public static TimeSpan Measure(DateTimeOffset nodeBefore, DateTimeOffset storeNow, DateTimeOffset nodeAfter) =>
         nodeBefore + ((nodeAfter - nodeBefore) / 2) - storeNow;
@@ -39,12 +43,11 @@ internal sealed class ClockSkewMonitor
     /// <summary>Reads the store's clock and records the skew; a failed read is logged and measured again next time.</summary>
     public async Task CheckAsync(IJobStore store, CancellationToken ct)
     {
-        TimeSpan skew;
+        var before = _time.GetUtcNow();
+        DateTimeOffset storeNow;
         try
         {
-            var before = _time.GetUtcNow();
-            var storeNow = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
-            skew = Measure(before, storeNow, _time.GetUtcNow());
+            storeNow = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -52,15 +55,32 @@ internal sealed class ClockSkewMonitor
             return;
         }
 
-        Record(skew);
+        Record(before, storeNow, _time.GetUtcNow());
     }
 
+    /// <summary>
+    /// Records the store's time read by a call that began at <paramref name="nodeBefore"/> and ended at
+    /// <paramref name="nodeAfter"/> on this node's clock.
+    /// </summary>
+    public void Record(DateTimeOffset nodeBefore, DateTimeOffset storeNow, DateTimeOffset nodeAfter) =>
+        Record(Measure(nodeBefore, storeNow, nodeAfter), (nodeAfter - nodeBefore).Duration() / 2);
+
     /// <summary>Records a measured skew, and logs it when it is above the threshold or has just come back within it.</summary>
-    public void Record(TimeSpan skew)
+    /// <param name="skew">The measured skew.</param>
+    /// <param name="uncertainty">
+    /// How far the true skew may be from <paramref name="skew"/>, ahead or behind. A measurement that may be on either
+    /// side of the threshold changes nothing.
+    /// </param>
+    public void Record(TimeSpan skew, TimeSpan uncertainty = default)
     {
         var threshold = _options.Value.ClockSkewThreshold;
         var size = skew.Duration();
         var direction = skew < TimeSpan.Zero ? "behind" : "ahead of";
+        if (size - uncertainty <= threshold && size + uncertainty > threshold)
+        {
+            return;
+        }
+
         if (size <= threshold)
         {
             int ended;
