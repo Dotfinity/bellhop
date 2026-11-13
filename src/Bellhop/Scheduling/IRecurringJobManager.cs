@@ -4,8 +4,8 @@ using Bellhop.Serialization;
 namespace Bellhop.Scheduling;
 
 /// <summary>
-/// Manages recurring jobs at runtime: adds and edits jobs defined at runtime, pauses, resumes and removes jobs, lists
-/// them and previews their next occurrences. It is registered by <see cref="BellhopBuilder.AddClient"/> and by
+/// Manages recurring jobs at runtime: adds and edits jobs defined at runtime, pauses, resumes, triggers and removes jobs,
+/// lists them, previews their next occurrences and reads their last outcome. It is registered by <see cref="BellhopBuilder.AddClient"/> and by
 /// <see cref="BellhopBuilder.AddWorker(Action{BellhopWorkerOptions})"/>; replace it with a test double to test code that
 /// uses it.
 /// </summary>
@@ -112,6 +112,19 @@ public interface IRecurringJobManager
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<bool> RemoveAsync(string name, CancellationToken ct = default);
 
+    /// <summary>
+    /// Triggers a recurring job now, of any origin and in any state, optionally with another payload; its next run is
+    /// kept. This version does not trigger recurring jobs yet, so every call is refused and changes nothing.
+    /// </summary>
+    /// <param name="name">The recurring job's name.</param>
+    /// <param name="job">The payload this occurrence gets in place of the stored one, an instance of the job's job type; null for the stored one.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>A task that completes once the occurrence is created.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentException">The name is not a valid recurring job name.</exception>
+    /// <exception cref="NotSupportedException">This version does not trigger recurring jobs.</exception>
+    Task TriggerAsync(string name, object? job = null, CancellationToken ct = default);
+
     /// <summary>Pauses an Active recurring job of any origin: it creates no occurrence until it is resumed. Its next run is kept.</summary>
     /// <param name="name">The recurring job's name.</param>
     /// <param name="ct">Cancels the call.</param>
@@ -166,4 +179,15 @@ public interface IRecurringJobManager
     /// <exception cref="InvalidOperationException">The node is not running, or this node cannot evaluate the job's schedule.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<DateTimeOffset>> GetNextOccurrencesAsync(string name, int count, CancellationToken ct = default);
+
+    /// <summary>Reads the outcome last recorded for a recurring job: how one of its occurrences ended.</summary>
+    /// <param name="name">The recurring job's name.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The last outcome; null while none is recorded, which in this version is always.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentException">The name is not a valid recurring job name.</exception>
+    /// <exception cref="RecurringJobRejectedException">No job with the name is stored (<see cref="RecurringJobRejection.NotFound"/>).</exception>
+    /// <exception cref="InvalidOperationException">The node is not running.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<RecurringJobOutcome?> GetLastOutcomeAsync(string name, CancellationToken ct = default);
 }

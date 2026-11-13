@@ -25,6 +25,7 @@ public sealed class EnumValuesTests
         [typeof(OrphanPolicy)] = "Orphan=0 Delete=1",
         [typeof(OverlapPolicy)] = "Skip=0 Queue=1 Allow=2 CancelPrevious=3",
         [typeof(RecurringJobOrigin)] = "Code=0 Runtime=1 Configuration=2",
+        [typeof(RecurringJobOutcomeKind)] = "Succeeded=0 DeadLettered=1 Cancelled=2 Skipped=3",
         [typeof(RecurringJobRejection)] = "NameTaken=0 DefinedInCode=1 DefinedInConfiguration=2 WouldBeRecreated=3 NotFound=4 Orphaned=5 Changed=6",
         [typeof(RecurringJobState)] = "Active=0 Paused=1 Orphaned=2",
         [typeof(StoreCapabilities)] = "None=0 TransactionalEnqueue=1 PushNotifications=2 ResultStorage=4",

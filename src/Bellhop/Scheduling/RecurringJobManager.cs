@@ -124,6 +124,14 @@ internal sealed class RecurringJobManager(
         return true;
     }
 
+    public Task TriggerAsync(string name, object? job = null, CancellationToken ct = default)
+    {
+        RequireName(name);
+        throw new NotSupportedException(
+            $"The recurring job \"{name}\" was not triggered: this version of Bellhop does not trigger recurring jobs yet, " +
+            "because it cannot yet decide an occurrence by the job's overlap policy. Nothing was changed.");
+    }
+
     public async Task<bool> PauseAsync(string name, CancellationToken ct = default)
     {
         RequireName(name);
@@ -200,6 +208,16 @@ internal sealed class RecurringJobManager(
 
             return occurrences;
         });
+    }
+
+    public async Task<RecurringJobOutcome?> GetLastOutcomeAsync(string name, CancellationToken ct = default)
+    {
+        RequireName(name);
+        var store = node.Get();
+        await RequireStoredAsync(store, name, $"read the last outcome of the recurring job \"{name}\"", ct).ConfigureAwait(false);
+
+        // No occurrence is created yet, so no outcome is ever recorded.
+        return null;
     }
 
     /// <summary>Checks a call's arguments and builds the runtime-defined job they describe, with no NextRunAt yet.</summary>

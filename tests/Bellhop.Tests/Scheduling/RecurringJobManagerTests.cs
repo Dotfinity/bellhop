@@ -30,10 +30,42 @@ public sealed class RecurringJobManagerTests
             nameof(IRecurringJobManager.AddAsync),
             nameof(IRecurringJobManager.AddOrUpdateAsync),
             nameof(IRecurringJobManager.RemoveAsync),
+            nameof(IRecurringJobManager.TriggerAsync),
             nameof(IRecurringJobManager.PauseAsync),
             nameof(IRecurringJobManager.ResumeAsync),
             nameof(IRecurringJobManager.ListAsync),
-            nameof(IRecurringJobManager.GetNextOccurrencesAsync));
+            nameof(IRecurringJobManager.GetNextOccurrencesAsync),
+            nameof(IRecurringJobManager.GetLastOutcomeAsync));
+        type.GetMethod(nameof(IRecurringJobManager.TriggerAsync))!.GetParameters()
+            .Select(p => (p.Name, p.ParameterType, p.IsOptional))
+            .Should().Equal(("name", typeof(string), false), ("job", typeof(object), true), ("ct", typeof(CancellationToken), true));
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-21")]
+    public async Task TriggeringNow_IsDeclared_ButRefusedUntilOccurrencesCanBeDecided_AndChangesNothing()
+    {
+        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await op.Manager.AddAsync("tenant-7-export", "0 * * * *", new PlainJob("tenant-7", 7), ct: Ct);
+        var before = await op.StoredAsync();
+
+        await FluentActions.Awaiting(() => op.Manager.TriggerAsync("tenant-7-export", new PlainJob("now", 1), Ct))
+            .Should().ThrowAsync<NotSupportedException>().WithMessage("*\"tenant-7-export\"*");
+        await FluentActions.Awaiting(() => op.Manager.TriggerAsync(null!, ct: Ct)).Should().ThrowAsync<ArgumentNullException>();
+
+        (await op.StoredAsync()).Should().Equal(before);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-21")]
+    public async Task TheLastOutcome_OfAJobWithNoOccurrenceYet_IsNull_AndOfANameNotStored_IsRejectedAsNotFound()
+    {
+        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", ct: Ct);
+
+        (await op.Manager.GetLastOutcomeAsync("tenant-7-export", Ct)).Should().BeNull();
+        (await FluentActions.Awaiting(() => op.Manager.GetLastOutcomeAsync("never-stored", Ct))
+            .Should().ThrowAsync<RecurringJobRejectedException>()).Which.Reason.Should().Be(RecurringJobRejection.NotFound);
     }
 
     public static TheoryData<string> Registrations() => ["AddClient", "AddWorker", "AddClient and AddWorker"];
@@ -317,6 +349,7 @@ public sealed class RecurringJobManagerTests
             () => manager.PauseAsync(name, token),
             () => manager.ResumeAsync(name, token),
             () => manager.GetNextOccurrencesAsync(name, 3, token),
+            () => manager.GetLastOutcomeAsync(name, token),
         ];
     }
 
@@ -341,7 +374,12 @@ public sealed class RecurringJobManagerTests
 
         public Task<IReadOnlyList<RecurringJobRecord>> ListAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
 
+        public Task TriggerAsync(string name, object? job = null, CancellationToken ct = default) => Task.CompletedTask;
+
         public Task<IReadOnlyList<DateTimeOffset>> GetNextOccurrencesAsync(string name, int count, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<DateTimeOffset>>([]);
+
+        public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string name, CancellationToken ct = default) =>
+            Task.FromResult<RecurringJobOutcome?>(null);
     }
 }
