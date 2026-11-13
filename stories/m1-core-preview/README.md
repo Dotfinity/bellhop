@@ -26,7 +26,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 13 | [ST-013 Renew leases and recover jobs from lost nodes](../completed/m1-core-preview/013-leases-and-recovery.md) | ST-011, ST-012, ST-009 | 10 | done (2026-11-13) |
 | 14 | [ST-014 Time out handlers that run too long](../completed/m1-core-preview/014-timeouts.md) | ST-013 | 11 | done (2026-11-13) |
 | 15 | [ST-015 Report node health](../completed/m1-core-preview/015-health-check.md) | ST-011, ST-012 | 10 | done (2026-11-11) |
-| 16 | [ST-016 Survive store outages, migration races and clock skew](016-startup-resilience.md) | ST-006, ST-015 | 11 | not started |
+| 16 | [ST-016 Survive store outages, migration races and clock skew](016-startup-resilience.md) | ST-006, ST-015 | 11 | in progress |
 | 17 | [ST-017 Shut down gracefully and hand unfinished jobs to other nodes](017-graceful-shutdown.md) | ST-014, ST-016 | 12 | not started |
 | 18 | [ST-018 Cancel jobs, including running ones](018-cancellation.md) | ST-017 | 13 | not started |
 | 19 | [ST-019 Enforce unique keys](019-uniqueness.md) | ST-008, ST-018 | 14 | not started |
