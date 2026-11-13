@@ -31,6 +31,14 @@ public sealed class TestDatabase : IAsyncDisposable
     internal PostgreSqlJobStore CreateStore(string schema = "bellhop", ILoggerFactory? loggerFactory = null) =>
         new(ConnectionString, new PostgreSqlStoreOptions { Schema = schema }, loggerFactory ?? NullLoggerFactory.Instance);
 
+    /// <summary>A store on this database with the schema migrated, for tests of the store's operations.</summary>
+    internal async Task<PostgreSqlJobStore> CreateMigratedStoreAsync()
+    {
+        var store = CreateStore();
+        await store.MigrateAsync(Ct);
+        return store;
+    }
+
     /// <summary>A session of the test's own, outside every store.</summary>
     public async Task<NpgsqlConnection> OpenAsync() => await _dataSource.OpenConnectionAsync(Ct);
 

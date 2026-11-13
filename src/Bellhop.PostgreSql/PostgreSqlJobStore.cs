@@ -516,6 +516,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// The sweep holds the node records in SHARE mode for its transaction: it waits for a heartbeat being written, and
+    /// a heartbeat waits for it, so the marking reads every heartbeat that came before it.
+    /// </remarks>
     public async Task<IReadOnlyList<JobInfo>> MarkUnroutableJobsAsync(
         TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct)
     {
@@ -525,12 +529,28 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.MarkUnroutableJobs);
-        Add(command.Parameters, "unroutable_after", NpgsqlDbType.Interval, unroutableAfter);
-        Add(command.Parameters, "node_lost_after", NpgsqlDbType.Interval, nodeLostAfter);
-        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
-        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
-        return await ReadAllAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await using var batch = new NpgsqlBatch(connection, transaction);
+        var mark = new NpgsqlBatchCommand(_sql.MarkUnroutableJobs);
+        Add(mark.Parameters, "unroutable_after", NpgsqlDbType.Interval, unroutableAfter);
+        Add(mark.Parameters, "node_lost_after", NpgsqlDbType.Interval, nodeLostAfter);
+        Add(mark.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        Add(mark.Parameters, "node", NpgsqlDbType.Text, node);
+        batch.BatchCommands.Add(new NpgsqlBatchCommand(_sql.LockNodesAgainstHeartbeats));
+        batch.BatchCommands.Add(mark);
+
+        var marked = new List<JobInfo>();
+        await using (var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        {
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                marked.Add(ReadJob(reader, 0));
+            }
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return marked;
     }
 
     /// <inheritdoc/>

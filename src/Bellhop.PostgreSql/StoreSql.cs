@@ -257,6 +257,11 @@ internal sealed class StoreSql
             SELECT id FROM moved ORDER BY id
             """;
 
+        // SHARE mode waits for heartbeats being written and holds new ones back until the transaction ends, while the
+        // sweeps of other nodes still run side by side. The marking statement after it then reads every heartbeat
+        // committed before it, so no job is marked while a live node lists its name.
+        LockNodesAgainstHeartbeats = $"LOCK TABLE {s}.nodes IN SHARE MODE";
+
         MarkUnroutableJobs = $"""
             WITH routable AS (
                 SELECT DISTINCT unnest(names) AS name
@@ -381,6 +386,8 @@ internal sealed class StoreSql
     public string RecordHeartbeat { get; }
 
     public string ReturnUnroutableJobs { get; }
+
+    public string LockNodesAgainstHeartbeats { get; }
 
     public string MarkUnroutableJobs { get; }
 
