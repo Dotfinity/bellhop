@@ -517,6 +517,53 @@ public sealed class GracefulShutdownTests
         }
     }
 
+    [Theory]
+    [Trait("Req", "REQ-29")]
+    [Trait("Req", "REQ-140")]
+    [InlineData(TimeoutBehaviour.IgnoresToken, JobState.Enqueued)]
+    [InlineData(TimeoutBehaviour.ReturnsBeforeItsTokenCallbackEnds, JobState.Succeeded)]
+    public async Task StoreWriteThatHangsAfterShutdownTimeout_HoldsTheStopOnlyUntilTheHostStopsWaiting(TimeoutBehaviour behaviour, JobState landed)
+    {
+        var log = new TimeoutLog();
+        var (store, storeClock) = RetryTesting.FollowingStore();
+        await using var node = ShutdownTesting.CreateWorker(store, log, storeClock, configuration: ShutdownTesting.ShutdownTimeout(5));
+        var id = store.Insert(1, behaviour);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.HoldRelease = answer.Task;
+        store.HoldOutcome = answer.Task;
+        using var hostLimit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var signalBlocks = behaviour == TimeoutBehaviour.ReturnsBeforeItsTokenCallbackEnds;
+        try
+        {
+            await node.Host.StartAsync(Ct);
+            await Eventually.Async(() => log.HasStarted(1) && (!signalBlocks || log.Run(1).IsHoldingTheSignal), "the handler started");
+            var (stop, stoppedAt) = await node.BeginStopAsync(hostLimit.Token);
+            await node.AdvanceToAsync(stoppedAt + TimeSpan.FromSeconds(5));
+            await Eventually.Async(() => store.HeldReleases + store.HeldOutcomes == 1, "the node's write reached a store that does not answer");
+            if (signalBlocks)
+            {
+                // Lets the token's callback end, so the node checks the run while its write is unanswered.
+                log.Run(1).Release();
+            }
+
+            await TimeoutTesting.SettleAsync();
+            stop.IsCompleted.Should().BeFalse("the node waits for the write while the host waits for the node");
+
+            await hostLimit.CancelAsync();
+            await stop.StoppedAsync();
+
+            node.Host.Node().State.Should().Be(NodeState.Stopped, "a store that does not answer holds the stop up no longer than the host's limit");
+            store.Inner.Job(id).State.Should().Be(JobState.Processing, "the write has not landed yet");
+            answer.SetResult();
+            await Eventually.Async(() => store.Inner.Job(id).State == landed, "the write landed once the store answered");
+        }
+        finally
+        {
+            answer.TrySetResult();
+            log.ReleaseAll();
+        }
+    }
+
     [Fact]
     [Trait("Req", "REQ-29")]
     [Trait("Req", "REQ-138")]

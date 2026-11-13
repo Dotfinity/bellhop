@@ -39,7 +39,7 @@ namespace Bellhop.Execution;
 /// one check of each run: a job whose handler is still running, or threw OperationCanceledException for the shutdown,
 /// is handed back with its attempt taken back, so another node can claim it at once. A job whose timeout signalled its
 /// token first is left on its timeout path. The loop then waits for the releases, and for the outcomes of the runs whose
-/// handlers had ended by the check, but not for the handlers still running.
+/// handlers had ended by the check, until the host stops waiting, but not for the handlers still running.
 /// </para>
 /// </remarks>
 internal sealed class ClaimLoop(
@@ -132,8 +132,9 @@ internal sealed class ClaimLoop(
     /// running, signals their handlers' tokens and hands their jobs back, and returns without waiting for those handlers.
     /// </summary>
     /// <remarks>
-    /// The store calls that hand jobs back are not cancelled by <paramref name="ct"/>, and each is made once: one that
-    /// fails leaves its job to lease expiry, so a store outage never holds the stop up for longer than its calls take.
+    /// The store calls that hand jobs back are made once each, and one that fails leaves its job to lease expiry.
+    /// <paramref name="ct"/> does not cancel them, but ends the wait for them, so a store that does not answer holds the
+    /// stop up no longer than the host's own limit.
     /// </remarks>
     public async Task DrainAsync(CancellationToken ct)
     {
@@ -197,7 +198,8 @@ internal sealed class ClaimLoop(
     /// handlers' tokens are signalled, and each run is checked once. A job whose handler is still running, or ended
     /// cancelled for the shutdown, is released with its attempt taken back; one whose handler ended otherwise writes its
     /// own outcome; one whose timeout signalled its token first is left on its timeout path. It returns once the releases
-    /// and the outcomes being written have answered, so the host does not end the process under them.
+    /// and the outcomes being written have answered, so the host does not end the process under them, or once
+    /// <paramref name="ct"/> is cancelled.
     /// </summary>
     private async Task HandBackAsync(IJobStore store, List<KeyValuePair<Task, JobRun>> runs, CancellationToken ct)
     {
@@ -245,7 +247,14 @@ internal sealed class ClaimLoop(
             }
         }
 
-        await Task.WhenAll(writes).ConfigureAwait(false);
+        try
+        {
+            await Task.WhenAll(writes).WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The host stopped waiting: the writes go on for as long as the process does, and log how they ended.
+        }
     }
 
     /// <summary>Hands one job back to the store, once; never throws: the outcome is logged.</summary>

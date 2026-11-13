@@ -29,6 +29,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _releaseCalls;
     private int _heldClockReads;
     private int _heldOutcomes;
+    private int _heldReleases;
     private int _recurringReads;
     private int _schemaReads;
     private int _migrateCalls;
@@ -63,6 +64,15 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     /// <summary>Thrown by ReleaseJobAsync instead of releasing the job.</summary>
     public Exception? ReleaseFailure { get; set; }
+
+    /// <summary>
+    /// Awaited by ReleaseJobAsync, without the call's token, before the inner store releases the job, as by a store
+    /// whose connection hangs.
+    /// </summary>
+    public Task? HoldRelease { get; set; }
+
+    /// <summary>How many releases have started waiting on <see cref="HoldRelease"/>.</summary>
+    public int HeldReleases => Volatile.Read(ref _heldReleases);
 
     /// <summary>Thrown by RecoverExpiredLeasesAsync instead of recovering jobs.</summary>
     public Exception? RecoveryFailure { get; set; }
@@ -516,6 +526,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     {
         try
         {
+            if (HoldRelease is { } hold)
+            {
+                Interlocked.Increment(ref _heldReleases);
+                await hold;
+            }
+
             if (ReleaseFailure is { } failure)
             {
                 throw failure;
