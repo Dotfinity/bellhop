@@ -26,7 +26,12 @@ public sealed class RecurringJobRejectedException : InvalidOperationException
     {
     }
 
-    internal RecurringJobRejectedException(string recurringJobName, RecurringJobRejection reason, RecurringJobOrigin? origin, string message)
+    /// <summary>Creates the exception for a refusal of a call about a recurring job, as a test double of the manager may.</summary>
+    /// <param name="recurringJobName">The name of the recurring job the call named.</param>
+    /// <param name="reason">Why the call was refused.</param>
+    /// <param name="origin">The origin of the stored job the refusal is about; null when no such job is stored.</param>
+    /// <param name="message">The message.</param>
+    public RecurringJobRejectedException(string recurringJobName, RecurringJobRejection reason, RecurringJobOrigin? origin, string message)
         : base(message)
     {
         RecurringJobName = recurringJobName;

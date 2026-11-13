@@ -89,6 +89,20 @@ public sealed class RecurringJobManagerTests
 
     [Fact]
     [Trait("Req", "TECH-21")]
+    public void ATestDouble_CanRefuseACallWithAnyReason_AsTheManagerDoes()
+    {
+        var constructor = typeof(RecurringJobRejectedException).GetConstructor(
+            [typeof(string), typeof(RecurringJobRejection), typeof(RecurringJobOrigin?), typeof(string)]);
+
+        constructor.Should().NotBeNull("application code branches on the reason, so its test doubles must be able to set it");
+        var rejection = (RecurringJobRejectedException)constructor!.Invoke(
+            ["nightly-cleanup", RecurringJobRejection.Changed, RecurringJobOrigin.Code, "It changed."]);
+        (rejection.RecurringJobName, rejection.Reason, rejection.Origin, rejection.Message)
+            .Should().Be(("nightly-cleanup", RecurringJobRejection.Changed, (RecurringJobOrigin?)RecurringJobOrigin.Code, "It changed."));
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-21")]
     public async Task BeforeTheNodeRuns_EveryCallFails_AndStoresNothing()
     {
         var memory = new InMemoryJobStore(new ManualClock(StoreNow));
