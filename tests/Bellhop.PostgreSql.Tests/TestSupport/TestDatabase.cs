@@ -67,6 +67,13 @@ public sealed class TestDatabase : IAsyncDisposable
         return await SchemaSnapshot.ReadAsync(connection, schema, Ct);
     }
 
+    /// <summary>The schema's column types, keyed by <c>table.column</c>: see <see cref="SchemaSnapshot.ColumnTypesAsync"/>.</summary>
+    public async Task<IReadOnlyDictionary<string, string>> ColumnTypesAsync(string schema = "bellhop")
+    {
+        await using var connection = await OpenAsync();
+        return await SchemaSnapshot.ColumnTypesAsync(connection, schema, Ct);
+    }
+
     /// <summary>Every user object of the database that is not in <paramref name="schema"/>.</summary>
     public async Task<IReadOnlyList<string>> ObjectsOutsideAsync(string schema)
     {

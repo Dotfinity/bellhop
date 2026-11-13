@@ -7,8 +7,18 @@ namespace Bellhop.PostgreSql.Tests;
 /// The CI check over the embedded migrations: within a major version they only add, so nodes of the release before
 /// keep working on the schema the next release leaves, and a released migration is never edited.
 /// </summary>
-public sealed class AdditiveMigrationTests
+public sealed class AdditiveMigrationTests(PostgresServer server)
 {
+    /// <summary>The columns the cases below change, with their types at schema version 1.</summary>
+    private static readonly Dictionary<string, string> VersionOneColumns = new(StringComparer.Ordinal)
+    {
+        ["jobs.name"] = "text",
+        ["jobs.priority"] = "integer",
+        ["jobs.state"] = "integer",
+        ["jobs.created_at"] = "timestamp with time zone",
+        ["jobs.timeout_ticks"] = "bigint",
+    };
+
     /// <summary>
     /// The SHA-256 of every released migration's SQL. A migration is never edited once released: nodes that applied it
     /// would never apply the edit. A change is a new migration, which gets its line here.
@@ -18,12 +28,47 @@ public sealed class AdditiveMigrationTests
         [1] = "d8c61b9bb5fb8a442e6c143232d7f44f9611afc2fab8510295de34e8ca962ef6",
     };
 
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    // The check reads the migration's own SQL; the version check and stamp that Render adds around it are the store's.
     [Fact]
     [Trait("Req", "TECH-127")]
-    public void EveryMigrationAfterTheFirst_OnlyAddsOrWidens() =>
-        EmbeddedMigrations.All.Skip(1)
-            .SelectMany(m => AdditiveMigrationRules.Violations(m.Render("bellhop")).Select(v => $"Migration {m.Version}: {v}"))
-            .Should().BeEmpty("a removal waits for the next major version");
+    public async Task EveryMigrationAfterTheFirst_OnlyAddsOrWidens()
+    {
+        var violations = new List<string>();
+        foreach (var migration in EmbeddedMigrations.All.Skip(1))
+        {
+            await using var db = await server.CreateDatabaseAsync();
+            foreach (var earlier in EmbeddedMigrations.All.Where(m => m.Version < migration.Version))
+            {
+                await db.ExecuteAsync($"BEGIN;\n{earlier.Render("bellhop")}\nCOMMIT;");
+            }
+
+            var columns = await db.ColumnTypesAsync();
+            violations.AddRange(AdditiveMigrationRules.Violations(migration.Template, columns).Select(v => $"Migration {migration.Version}: {v}"));
+        }
+
+        violations.Should().BeEmpty("a removal waits for the next major version");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-127")]
+    public async Task TypeChange_IsJudgedAgainstTheColumnsTypeInTheSchemaBeforeIt()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using (var store = db.CreateStore())
+        {
+            await store.MigrateAsync(Ct);
+        }
+
+        var columns = await db.ColumnTypesAsync();
+
+        columns.Should().Contain(VersionOneColumns, "the cases below assume these types");
+        AdditiveMigrationRules.Violations("ALTER TABLE {schema}.jobs ALTER COLUMN priority TYPE bigint;", columns).Should().BeEmpty();
+        AdditiveMigrationRules.Violations("ALTER TABLE {schema}.jobs ALTER COLUMN priority TYPE text;", columns).Should().ContainSingle()
+            .Which.Should().Contain("changes jobs.priority from integer to text");
+        AdditiveMigrationRules.Violations("ALTER TABLE {schema}.jobs ALTER COLUMN created_at TYPE text;", columns).Should().ContainSingle();
+    }
 
     [Fact]
     [Trait("Req", "TECH-127")]
@@ -84,8 +129,18 @@ public sealed class AdditiveMigrationTests
     [InlineData("TRUNCATE {schema}.job_index;")]
     [InlineData("CREATE OR REPLACE VIEW {schema}.waiting AS SELECT id FROM {schema}.jobs;")]
     [InlineData("CREATE TABLE IF NOT EXISTS {schema}.tags (job_id bigint);\n-- the old way\ndrop table {schema}.labels;")]
+    [InlineData("ALTER TABLE {schema}.jobs ALTER COLUMN priority TYPE text;")]
+    [InlineData("ALTER TABLE {schema}.jobs ALTER COLUMN state TYPE text;")]
+    [InlineData("ALTER TABLE {schema}.jobs ALTER COLUMN created_at TYPE text;")]
+    [InlineData("ALTER TABLE {schema}.jobs ALTER COLUMN timeout_ticks TYPE bigint USING timeout_ticks / 10;")]
+    [InlineData("ALTER TABLE {schema}.jobs ALTER COLUMN unknown_column TYPE bigint;")]
+    [InlineData("ALTER SEQUENCE {schema}.lease_tokens RESTART;")]
+    [InlineData("SELECT setval('{schema}.lease_tokens', 1);")]
+    [InlineData("UPDATE {schema}.jobs SET state = 9 WHERE state = 1;")]
+    [InlineData("ALTER TABLE {schema}.jobs ADD COLUMN tenant text PRIMARY KEY;")]
+    [InlineData("GRANT ALL ON {schema}.jobs TO PUBLIC;")]
     public void Check_RefusesAMigrationThatRemovesRenamesOrNarrows(string sql) =>
-        AdditiveMigrationRules.Violations(sql).Should().NotBeEmpty();
+        AdditiveMigrationRules.Violations(sql, VersionOneColumns).Should().NotBeEmpty();
 
     [Theory]
     [Trait("Req", "TECH-127")]
@@ -104,7 +159,7 @@ public sealed class AdditiveMigrationTests
     [InlineData("UPDATE {schema}.store_state SET schema_version = 2 WHERE schema_version < 2;")]
     [InlineData("-- Nothing here is dropped or renamed.\nCREATE INDEX IF NOT EXISTS jobs_x ON {schema}.jobs (id);")]
     public void Check_AcceptsAMigrationThatOnlyAddsOrWidens(string sql) =>
-        AdditiveMigrationRules.Violations(sql).Should().BeEmpty();
+        AdditiveMigrationRules.Violations(sql, VersionOneColumns).Should().BeEmpty();
 
     private static string RepositoryRoot()
     {

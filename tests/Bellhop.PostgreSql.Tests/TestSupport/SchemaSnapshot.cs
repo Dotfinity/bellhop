@@ -96,6 +96,29 @@ public static class SchemaSnapshot
             .. expected.Except(actual, StringComparer.Ordinal).Select(l => "- " + l),
         ];
 
+    /// <summary>The type of every column of the schema's tables, keyed by <c>table.column</c>, as <c>format_type</c> writes it.</summary>
+    public static async Task<IReadOnlyDictionary<string, string>> ColumnTypesAsync(NpgsqlConnection connection, string schema, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT c.relname || '.' || a.attname, format_type(a.atttypid, a.atttypmod)
+            FROM pg_attribute a
+            JOIN pg_class c ON c.oid = a.attrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = $1 AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a.attisdropped
+            """,
+            connection);
+        command.Parameters.AddWithValue(schema);
+        var types = new Dictionary<string, string>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            types.Add(reader.GetString(0), reader.GetString(1));
+        }
+
+        return types;
+    }
+
     public static async Task<IReadOnlyList<string>> ObjectsOutsideAsync(NpgsqlConnection connection, string schema, CancellationToken ct) =>
         (await ReadLinesAsync(connection, Outside, schema, ct)).Order(StringComparer.Ordinal).ToList();
 
