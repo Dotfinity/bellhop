@@ -74,8 +74,8 @@ public interface IJobStore : IJobIndex
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The job keeps the request's parent id, traceparent, tracestate, max attempts and retry delays exactly as given,
-    /// and starts with no parameters.
+    /// The job keeps the request's parent id, traceparent, tracestate, max attempts, retry delays and timeout exactly as
+    /// given, and starts with no parameters. A store that drops the timeout runs every job under the 5-minute default.
     /// </para>
     /// <para>
     /// Without a time or a delay the job is stored <see cref="JobState.Enqueued"/>, with no scheduledAt. With one, the

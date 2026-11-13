@@ -32,6 +32,28 @@ public sealed class ClaimStoreTests
 
     [Fact]
     [Trait("Req", "REQ-123")]
+    [Trait("Req", "REQ-189")]
+    public async Task ClaimedJob_CarriesTheMaxAttemptsRetryDelaysAndTimeoutItWasCreatedWith()
+    {
+        IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var created = new NewJob(
+            "PlainJob",
+            "{}",
+            "default",
+            maxAttempts: 3,
+            retryDelays: [TimeSpan.FromSeconds(7)],
+            timeout: TimeSpan.FromHours(1));
+        var id = await store.CreateJobAsync(created, "client", Ct);
+
+        var claimed = (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["PlainJob"], Lease), Ct))!.Job;
+
+        claimed.Id.Should().Be(id);
+        (claimed.MaxAttempts, claimed.Timeout).Should().Be((3, TimeSpan.FromHours(1)), "not the defaults a JobInfo falls back to");
+        claimed.RetryDelays.Should().Equal(TimeSpan.FromSeconds(7));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-123")]
     [Trait("Req", "REQ-126")]
     [Trait("Req", "REQ-127")]
     public async Task WorkerOperations_RejectInvalidArguments_AndHonourCancellation()
