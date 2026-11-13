@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Bellhop.Execution;
+using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Tests.Events;
@@ -197,6 +198,48 @@ public sealed class ShutdownReleaseTests
         }
         finally
         {
+            log.ReleaseAll();
+        }
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-29")]
+    [Trait("Req", "REQ-140")]
+    [Trait("Req", "REQ-127")]
+    [Trait("Req", "REQ-129")]
+    [InlineData(TimeoutBehaviour.ReturnsBeforeItsTokenCallbackEnds, JobState.Succeeded)]
+    [InlineData(TimeoutBehaviour.ThrowsOtherBeforeItsTokenCallbackEnds, JobState.Failed)]
+    public async Task HandlerThatEndedWithItsOwnOutcomeBeforeTheCheck_IsWaitedFor_SoTheNodeStopsOnlyOnceThatOutcomeIsWritten(
+        TimeoutBehaviour behaviour, JobState state)
+    {
+        var log = new TimeoutLog();
+        var (store, storeClock) = RetryTesting.FollowingStore();
+        await using var node = ShutdownTesting.CreateWorker(store, log, storeClock, configuration: ShutdownTesting.ShutdownTimeout(5));
+        var id = store.Insert(1, behaviour);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.HoldOutcome = answer.Task;
+        try
+        {
+            await node.Host.StartAsync(Ct);
+            await Eventually.Async(() => log.HasStarted(1) && log.Run(1).IsHoldingTheSignal, "the handler started");
+            var (stop, stoppedAt) = await node.BeginStopAsync();
+            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await Eventually.Async(() => store.HeldOutcomes == 1, "the run began to write its own outcome");
+
+            // Lets the token's callback end, so the node checks the run while its write is still unanswered.
+            log.Run(1).Release();
+            await TimeoutTesting.SettleAsync();
+
+            stop.IsCompleted.Should().BeFalse("the node waits for the outcome its run is writing, as a store with real I/O answers later");
+            node.Host.Node().State.Should().Be(NodeState.Draining);
+            answer.SetResult();
+            await stop.StoppedAsync();
+            (store.Inner.Job(id).State, store.Inner.Job(id).Attempt).Should().Be((state, 1));
+            store.ReleaseCalls.Should().Be(0);
+        }
+        finally
+        {
+            answer.TrySetResult();
             log.ReleaseAll();
         }
     }

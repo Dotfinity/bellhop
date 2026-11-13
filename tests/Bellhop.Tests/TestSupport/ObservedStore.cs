@@ -28,6 +28,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _recoverCalls;
     private int _releaseCalls;
     private int _heldClockReads;
+    private int _heldOutcomes;
     private int _recurringReads;
     private int _schemaReads;
     private int _migrateCalls;
@@ -149,6 +150,15 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// after it made its change.
     /// </summary>
     public Task? HoldRenewal { get; set; }
+
+    /// <summary>
+    /// Awaited by MarkJobSucceededAsync and MarkJobFailedAsync, without the call's token, before the inner store marks the
+    /// job, as by a store slow to answer.
+    /// </summary>
+    public Task? HoldOutcome { get; set; }
+
+    /// <summary>How many success and failure writes have started waiting on <see cref="HoldOutcome"/>.</summary>
+    public int HeldOutcomes => Volatile.Read(ref _heldOutcomes);
 
     /// <summary>Called on each completion, before the inner store marks the job.</summary>
     public Action<JobId>? OnCompletion { get; set; }
@@ -347,6 +357,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         {
             OnCompletion?.Invoke(jobId);
             OnCompletionParameters?.Invoke(parameters);
+            await HeldOutcomeAsync();
             if (CompletionFailure is { } failure)
             {
                 throw failure;
@@ -376,6 +387,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         {
             OnFailure?.Invoke(jobId, retryDelay, reason);
             OnFailureParameters?.Invoke(parameters);
+            await HeldOutcomeAsync();
             if (FailureWriteFailure is { } thrown)
             {
                 throw thrown;
@@ -622,6 +634,15 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         var answer = await call();
         answered?.Invoke(answer);
         return answer;
+    }
+
+    private async Task HeldOutcomeAsync()
+    {
+        if (HoldOutcome is { } hold)
+        {
+            Interlocked.Increment(ref _heldOutcomes);
+            await hold;
+        }
     }
 
     private async Task<T> AfterControlAsync<T>(Task<T> call)

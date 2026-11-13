@@ -38,7 +38,8 @@ namespace Bellhop.Execution;
 /// leases meanwhile. Once it has passed, it stops renewing, signals the tokens of the handlers still running and makes
 /// one check of each run: a job whose handler is still running, or threw OperationCanceledException for the shutdown,
 /// is handed back with its attempt taken back, so another node can claim it at once. A job whose timeout signalled its
-/// token first is left on its timeout path. The loop then returns without waiting for those handlers.
+/// token first is left on its timeout path. The loop then waits for the releases, and for the outcomes of the runs whose
+/// handlers had ended by the check, but not for the handlers still running.
 /// </para>
 /// </remarks>
 internal sealed class ClaimLoop(
@@ -188,23 +189,24 @@ internal sealed class ClaimLoop(
     /// <summary>Ends a loop the host disposes without stopping it first.</summary>
     public void Dispose() => _stopping?.Cancel();
 
-    private static List<JobRun> StillRunning(KeyValuePair<Task, JobRun>[] running) =>
-        [.. running.Where(r => !r.Key.IsCompleted).Select(r => r.Value)];
+    private static List<KeyValuePair<Task, JobRun>> StillRunning(KeyValuePair<Task, JobRun>[] running) =>
+        [.. running.Where(r => !r.Key.IsCompleted)];
 
     /// <summary>
     /// Hands back the jobs still running once ShutdownTimeout has passed: their leases are no longer renewed, their
     /// handlers' tokens are signalled, and each run is checked once. A job whose handler is still running, or ended
     /// cancelled for the shutdown, is released with its attempt taken back; one whose handler ended otherwise writes its
-    /// own outcome; one whose timeout signalled its token first is left on its timeout path.
+    /// own outcome; one whose timeout signalled its token first is left on its timeout path. It returns once the releases
+    /// and the outcomes being written have answered, so the host does not end the process under them.
     /// </summary>
-    private async Task HandBackAsync(IJobStore store, List<JobRun> runs, CancellationToken ct)
+    private async Task HandBackAsync(IJobStore store, List<KeyValuePair<Task, JobRun>> runs, CancellationToken ct)
     {
         if (_handingBack is { } handingBack)
         {
             await handingBack.CancelAsync().ConfigureAwait(false);
         }
 
-        var signalled = runs.Select(run => run.Timeout.SignalShutdownAsync()).ToArray();
+        var signalled = runs.Select(r => r.Value.Timeout.SignalShutdownAsync()).ToArray();
         try
         {
             // A handler that reacts to its token at once has ended by the check; the host's limit bounds a callback that blocks.
@@ -216,24 +218,34 @@ internal sealed class ClaimLoop(
             // handler's own failure; either way every run is still checked.
         }
 
-        var releases = new List<Task>(runs.Count);
-        foreach (var run in runs)
+        // A release is made once, and a run of a stopping node gives up its outcome after one failed write.
+        var writes = new List<Task>(runs.Count);
+        foreach (var (execution, run) in runs)
         {
             if (run.Timeout.TimedOut)
             {
-                // One that has already ended, or been abandoned, is writing its timeout now.
-                if (!run.HandlerHasEnded)
+                if (run.HandlerHasEnded)
+                {
+                    // Ended, or abandoned: the run is writing its timeout.
+                    writes.Add(execution);
+                }
+                else
                 {
                     BellhopLog.TimedOutJobLeftAtShutdown(logger, run.Job.Id, run.Job.Name, run.Job.Attempt, run.Job.MaxAttempts);
                 }
             }
             else if (run.TryTakeForShutdown())
             {
-                releases.Add(ReleaseAsync(store, run));
+                writes.Add(ReleaseAsync(store, run));
+            }
+            else
+            {
+                // The handler ended first, and the run is writing its own outcome.
+                writes.Add(execution);
             }
         }
 
-        await Task.WhenAll(releases).ConfigureAwait(false);
+        await Task.WhenAll(writes).ConfigureAwait(false);
     }
 
     /// <summary>Hands one job back to the store, once; never throws: the outcome is logged.</summary>
