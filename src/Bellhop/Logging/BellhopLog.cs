@@ -475,4 +475,36 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2109, EventName = "RecurringReconciliationRecovered", Level = LogLevel.Information,
         Message = "Bellhop keeps the stored recurring jobs in line with what running worker nodes declare again, after {FailedPasses} failed passes in a row.")]
     public static partial void RecurringReconciliationRecovered(ILogger logger, int failedPasses);
+
+    [LoggerMessage(EventId = 2110, EventName = "RecurringJobAdded", Level = LogLevel.Information,
+        Message = "An operator added the recurring job \"{RecurringJobName}\" ({Schedule}); it next runs at {NextRunAt:O}, by the store's clock.")]
+    public static partial void RecurringJobAdded(ILogger logger, string recurringJobName, string schedule, DateTimeOffset? nextRunAt);
+
+    [LoggerMessage(EventId = 2111, EventName = "RecurringJobEdited", Level = LogLevel.Information,
+        Message = "An operator changed the definition of the {Origin} recurring job \"{RecurringJobName}\" ({Schedule}); it " +
+            "stays {State}. Schedule changed: {ScheduleChanged}; it next runs at {NextRunAt:O}, by the store's clock.")]
+    public static partial void RecurringJobEdited(
+        ILogger logger, string recurringJobName, RecurringJobOrigin origin, string schedule, RecurringJobState state, bool scheduleChanged, DateTimeOffset? nextRunAt);
+
+    [LoggerMessage(EventId = 2112, EventName = "RecurringJobRemovedByOperator", Level = LogLevel.Information,
+        Message = "An operator removed the {Origin} recurring job \"{RecurringJobName}\", which was {State}.")]
+    public static partial void RecurringJobRemovedByOperator(ILogger logger, string recurringJobName, RecurringJobOrigin origin, RecurringJobState state);
+
+    [LoggerMessage(EventId = 2113, EventName = "RecurringJobPaused", Level = LogLevel.Information,
+        Message = "An operator paused the recurring job \"{RecurringJobName}\"; it creates no occurrence until it is resumed.")]
+    public static partial void RecurringJobPaused(ILogger logger, string recurringJobName);
+
+    [LoggerMessage(EventId = 2114, EventName = "RecurringJobResumed", Level = LogLevel.Information,
+        Message = "An operator resumed the recurring job \"{RecurringJobName}\". Instants that fell due while it was paused " +
+            "are not caught up; it next runs at {NextRunAt:O}, by the store's clock.")]
+    public static partial void RecurringJobResumed(ILogger logger, string recurringJobName, DateTimeOffset? nextRunAt);
+
+    [LoggerMessage(EventId = 2115, EventName = "RecurringJobUnchanged", Level = LogLevel.Debug,
+        Message = "The recurring job \"{RecurringJobName}\" already is {State}; nothing changed.")]
+    public static partial void RecurringJobUnchanged(ILogger logger, string recurringJobName, string state);
+
+    [LoggerMessage(EventId = 2116, EventName = "RecurringManagementFailed", Level = LogLevel.Error,
+        Message = "Bellhop could not {Action}. The failure is thrown to the caller. When the store failed or did not " +
+            "answer, the change may still have been made; read the recurring jobs before calling again.")]
+    public static partial void RecurringManagementFailed(ILogger logger, string action, Exception exception);
 }

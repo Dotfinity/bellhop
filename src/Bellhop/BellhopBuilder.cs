@@ -94,8 +94,8 @@ public sealed class BellhopBuilder
     }
 
     /// <summary>
-    /// Registers <see cref="IJobClient"/> and <see cref="IQueueManager"/> for application code. A node with the client
-    /// only creates jobs; it never runs them. Calling it again changes nothing.
+    /// Registers <see cref="IJobClient"/>, <see cref="IQueueManager"/> and <see cref="IRecurringJobManager"/> for
+    /// application code. A node with the client only creates jobs; it never runs them. Calling it again changes nothing.
     /// </summary>
     /// <returns>This builder.</returns>
     public BellhopBuilder AddClient()
@@ -103,6 +103,7 @@ public sealed class BellhopBuilder
         _registration.HasClient = true;
         Services.TryAddSingleton<IJobClient, JobClient>();
         Services.TryAddSingleton<IQueueManager, QueueManager>();
+        Services.TryAddSingleton<IRecurringJobManager, RecurringJobManager>();
         return this;
     }
 
@@ -128,6 +129,7 @@ public sealed class BellhopBuilder
             Services.TryAddSingleton<LeaseRecoveryDuty>();
             Services.TryAddSingleton<HeartbeatDuty>();
             Services.TryAddSingleton<RecurringReconciler>();
+            Services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringNameCheck>());
             Services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringStartupReconciliation>());
             Services.TryAddSingleton<JobExecutor>();
             Services.TryAddSingleton<RetryDecider>();

@@ -1,0 +1,169 @@
+using Bellhop.Jobs;
+using Bellhop.Serialization;
+
+namespace Bellhop.Scheduling;
+
+/// <summary>
+/// Manages recurring jobs at runtime: adds and edits jobs defined at runtime, pauses, resumes and removes jobs, lists
+/// them and previews their next occurrences. It is registered by <see cref="BellhopBuilder.AddClient"/> and by
+/// <see cref="BellhopBuilder.AddWorker(Action{BellhopWorkerOptions})"/>; replace it with a test double to test code that
+/// uses it.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Recurring job names are unique across origins. A job defined in code can be paused and resumed, but its definition
+/// can be edited only when it is marked <see cref="RecurringJobOptions.AllowRuntimeOverride"/>, and it can be removed
+/// only once it is orphaned, because the next start would create it again. A job defined in configuration is treated
+/// alike, and its definition cannot be edited here.
+/// </para>
+/// <para>
+/// Every write is one compare-and-set on the job as the call read it. A call that loses to another write changes
+/// nothing and throws <see cref="RecurringJobRejectedException"/> with <see cref="RecurringJobRejection.Changed"/>.
+/// Every refusal of this kind changes nothing. Times come from the store's clock.
+/// </para>
+/// <para>
+/// A schedule given here is text that every node can read: a cron expression of 5 or 6 fields, or <c>@every</c> and an
+/// interval such as <c>@every 00:15:00</c> (see <see cref="Schedule.Parse(string)"/>).
+/// <see cref="RecurringJobOptions.OrphanPolicy"/> and <see cref="RecurringJobOptions.AllowRuntimeOverride"/> belong to
+/// jobs defined in code: a job added here keeps the defaults, and an edit keeps the stored values.
+/// </para>
+/// <para>
+/// It works once the node is running, as <see cref="IJobClient"/> does; earlier calls fail with
+/// <see cref="InvalidOperationException"/>. A call that fails because the store failed is logged and thrown, and may
+/// have made its change.
+/// </para>
+/// </remarks>
+public interface IRecurringJobManager
+{
+    /// <summary>
+    /// Adds a recurring job defined at runtime, Active, next due at its schedule's first occurrence after now. Fails when
+    /// a recurring job of any origin has the name.
+    /// </summary>
+    /// <typeparam name="TJob">The registered job type each occurrence creates.</typeparam>
+    /// <param name="name">The recurring job's name, unique among recurring jobs of every origin.</param>
+    /// <param name="schedule">The schedule's text.</param>
+    /// <param name="job">The payload each occurrence gets, or null for none.</param>
+    /// <param name="options">The time mode, zone and policies; UTC and the default policies when null.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>A task that completes once the job is stored.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="schedule"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The name is not one a store can keep, the schedule cannot be read, or the time mode, zone or a policy is not
+    /// valid; the message says what is wrong.
+    /// </exception>
+    /// <exception cref="RecurringJobRejectedException">
+    /// A recurring job with the name is stored (<see cref="RecurringJobRejection.NameTaken"/>, naming its origin), or
+    /// was added and removed again while the call ran (<see cref="RecurringJobRejection.Changed"/>).
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
+    /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
+    /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task AddAsync<TJob>(
+        string name, string schedule, TJob? job = default, RecurringJobOptions? options = null, CancellationToken ct = default)
+        where TJob : notnull;
+
+    /// <summary>
+    /// Adds a recurring job defined at runtime as <see cref="AddAsync{TJob}"/> does when no job has the name, and
+    /// otherwise stores the new definition of the stored job: its schedule, time mode and zone, misfire and overlap
+    /// policies and payload. The job keeps its origin, state and job type. Its next run is unchanged, unless the
+    /// schedule, time mode or zone changed, when it is the new schedule's first occurrence after now and no occurrence
+    /// of the old schedule is caught up.
+    /// </summary>
+    /// <typeparam name="TJob">The registered job type each occurrence creates; for a stored job, its own job type.</typeparam>
+    /// <param name="name">The recurring job's name.</param>
+    /// <param name="schedule">The schedule's text.</param>
+    /// <param name="job">The payload each occurrence gets, or null for none.</param>
+    /// <param name="options">The time mode, zone and policies; UTC and the default policies when null.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the job was added; false when the stored job was updated, or already had this definition.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="schedule"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The name is not one a store can keep, the schedule cannot be read, the time mode, zone or a policy is not valid,
+    /// or the stored job creates another job type; the message says what is wrong.
+    /// </exception>
+    /// <exception cref="RecurringJobRejectedException">
+    /// The stored job is defined in code and not marked AllowRuntimeOverride (<see cref="RecurringJobRejection.DefinedInCode"/>),
+    /// is defined in configuration (<see cref="RecurringJobRejection.DefinedInConfiguration"/>), is orphaned
+    /// (<see cref="RecurringJobRejection.Orphaned"/>), or changed while the call ran (<see cref="RecurringJobRejection.Changed"/>).
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
+    /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
+    /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> AddOrUpdateAsync<TJob>(
+        string name, string schedule, TJob? job = default, RecurringJobOptions? options = null, CancellationToken ct = default)
+        where TJob : notnull;
+
+    /// <summary>
+    /// Removes a recurring job defined at runtime, in any state, or an orphaned one of any origin. A job defined in code
+    /// and declared again by a node is created again by that node.
+    /// </summary>
+    /// <param name="name">The recurring job's name.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the job was removed; false when no job with the name is stored.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="RecurringJobRejectedException">
+    /// The job is defined in code or configuration and not orphaned, so it would be created again at the next start
+    /// (<see cref="RecurringJobRejection.WouldBeRecreated"/>), or it changed while the call ran
+    /// (<see cref="RecurringJobRejection.Changed"/>).
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The node is not running.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> RemoveAsync(string name, CancellationToken ct = default);
+
+    /// <summary>Pauses an Active recurring job of any origin: it creates no occurrence until it is resumed. Its next run is kept.</summary>
+    /// <param name="name">The recurring job's name.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the job was Active and is now Paused; false when it already was Paused.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="RecurringJobRejectedException">
+    /// No job with the name is stored (<see cref="RecurringJobRejection.NotFound"/>), the job is orphaned
+    /// (<see cref="RecurringJobRejection.Orphaned"/>), or it changed while the call ran (<see cref="RecurringJobRejection.Changed"/>).
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The node is not running.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> PauseAsync(string name, CancellationToken ct = default);
+
+    /// <summary>
+    /// Resumes a Paused recurring job of any origin: it is Active again, next due at its schedule's first occurrence
+    /// after now. Instants that fell due while it was paused are not caught up.
+    /// </summary>
+    /// <param name="name">The recurring job's name.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the job was Paused and is now Active; false when it already was Active.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="RecurringJobRejectedException">
+    /// No job with the name is stored (<see cref="RecurringJobRejection.NotFound"/>), the job is orphaned
+    /// (<see cref="RecurringJobRejection.Orphaned"/>), or it changed while the call ran (<see cref="RecurringJobRejection.Changed"/>).
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The node is not running, or this node cannot evaluate the job's schedule.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> ResumeAsync(string name, CancellationToken ct = default);
+
+    /// <summary>Reads every stored recurring job, of every origin and state, ordered by name.</summary>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The recurring jobs as the store has them now; empty when there are none.</returns>
+    /// <exception cref="InvalidOperationException">The node is not running.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<RecurringJobRecord>> ListAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Computes a recurring job's next occurrences from its stored schedule, in its own time mode and zone. For an Active
+    /// job the list starts at its next run, even when that has passed and the occurrence is still to be created; for a
+    /// Paused or orphaned job, which would run again from now, it starts at the schedule's first occurrence after now.
+    /// </summary>
+    /// <param name="name">The recurring job's name.</param>
+    /// <param name="count">How many occurrences to compute, 1 to 1000.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The occurrences as UTC instants, strictly increasing; fewer than <paramref name="count"/> when the schedule has no
+    /// more.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is less than 1 or more than 1000.</exception>
+    /// <exception cref="RecurringJobRejectedException">No job with the name is stored (<see cref="RecurringJobRejection.NotFound"/>).</exception>
+    /// <exception cref="InvalidOperationException">The node is not running, or this node cannot evaluate the job's schedule.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<DateTimeOffset>> GetNextOccurrencesAsync(string name, int count, CancellationToken ct = default);
+}

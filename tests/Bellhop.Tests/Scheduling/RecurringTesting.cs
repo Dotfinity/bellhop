@@ -10,6 +10,20 @@ internal static class RecurringTesting
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    /// <summary>The job name <see cref="PlainJob"/> is registered under, as a recurring job stores it.</summary>
+    public static string PlainJobName => PayloadRelease(null)["payload"].Definition.JobName;
+
+    /// <summary>The payload a recurring job of <see cref="PlainJob"/> stores for <paramref name="job"/>.</summary>
+    public static string? PayloadOf(PlainJob job) => PayloadRelease(job)["payload"].Definition.Payload;
+
+    /// <summary>
+    /// The job as a node whose code declares it, with <paramref name="schedule"/> and <paramref name="options"/>, creates
+    /// it at <paramref name="now"/>; give it another origin or state with <c>with</c>.
+    /// </summary>
+    public static RecurringJobRecord Declared(
+        string name, DateTimeOffset now, string schedule = "0 * * * *", PlainJob? job = null, RecurringJobOptions? options = null) =>
+        new Release((name, Schedule.Parse(schedule), job, options))[name].Create(now);
+
     /// <summary>The stored recurring job with the name; null when there is none.</summary>
     public static async Task<RecurringJobRecord?> RecurringAsync(this IJobStore store, string name) =>
         (await store.GetRecurringJobsAsync(Ct)).SingleOrDefault(j => j.Name == name);
@@ -48,4 +62,6 @@ internal static class RecurringTesting
             await JobNode.RunHeartbeatsAsync(nodes);
         }
     }
+
+    private static Release PayloadRelease(PlainJob? job) => new(("payload", Cron.Hourly(), job, null));
 }

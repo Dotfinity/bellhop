@@ -438,6 +438,11 @@ public interface IJobStore : IJobIndex
     Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct);
 
     /// <summary>Reads every recurring job, of every origin and state, ordered by name. Changes nothing.</summary>
+    /// <remarks>
+    /// A starting node calls it before migrating, to check recurring job names, so it must work at every schema version
+    /// the node accepts or migrates from: each job's name and origin are kept by every version. A store with no Bellhop
+    /// schema yet returns an empty list rather than fail.
+    /// </remarks>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>The recurring jobs as they are now, each with its current version; empty when there are none.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>

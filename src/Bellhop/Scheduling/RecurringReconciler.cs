@@ -203,7 +203,7 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
         // When the code is unchanged, the stored definition stays, with any edit an operator made under AllowRuntimeOverride.
         Func<RecurringJobRecord> restore = definitionChanged
             ? () => job.Definition with { Origin = stored.Origin, State = state, NextRunAt = job.NextAfter(now) }
-            : () => stored with { State = state, StateBeforeOrphan = null, NextRunAt = NextAfterStored(stored, job, now) };
+            : () => stored with { State = state, StateBeforeOrphan = null, NextRunAt = NextAfterStored(stored, now) };
         if (!TryEvaluate(stored.Name, restore, unevaluable, out var restored))
         {
             return;
@@ -275,14 +275,12 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
         return false;
     }
 
-    /// <summary>
-    /// The next occurrence of the stored schedule, which an operator may have edited. It is this node's own schedule
-    /// instance while the stored text is the code's, because an application's schedule cannot be read from its text.
-    /// </summary>
-    private static DateTimeOffset? NextAfterStored(RecurringJobRecord stored, CodeRecurringJob job, DateTimeOffset now) =>
-        stored.HasSameScheduleAs(job.Definition)
-            ? job.NextAfter(now)
-            : Schedule.NextOccurrence(Schedule.Parse(stored.Schedule), now, ScheduleTimeZone.Resolve(stored.TimeMode, stored.TimeZone));
+    /// <summary>The next occurrence of the stored schedule, which an operator may have edited.</summary>
+    private DateTimeOffset? NextAfterStored(RecurringJobRecord stored, DateTimeOffset now)
+    {
+        var (schedule, zone) = code.ScheduleOf(stored);
+        return Schedule.NextOccurrence(schedule, now, zone);
+    }
 
     /// <summary>The names every running worker node declares, each with the hashes of the code definitions declaring it.</summary>
     private Dictionary<string, HashSet<string>> Declarations(IReadOnlyList<NodeRecord> nodes, DateTimeOffset now)

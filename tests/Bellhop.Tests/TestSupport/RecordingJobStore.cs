@@ -50,6 +50,9 @@ public sealed class RecordingJobStore : IJobStore
     /// <summary>What ToString gives; a connection string makes the store a trap for anything that prints it.</summary>
     public string? Description { get; init; }
 
+    /// <summary>The recurring jobs every read returns, as stored at whatever schema version the store is at; none by default.</summary>
+    public IReadOnlyList<RecurringJobRecord> RecurringJobs { get; init; } = [];
+
     public IReadOnlyList<SchemaMigration> Applied { get; private set; } = [];
 
     public Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct) => Record<DateTimeOffset>(nameof(GetUtcNowAsync));
@@ -151,9 +154,9 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => Task.FromResult(TimeSpan.Zero);
 
-    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
+    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct) => Task.FromResult(RecurringJobs);
 
-    /// <summary>Records the call and accepts the job, but keeps nothing: the recurring jobs read back are always none.</summary>
+    /// <summary>Records the call and accepts the job, but keeps nothing: the recurring jobs read back are always <see cref="RecurringJobs"/>.</summary>
     public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
     {
         _events.Enqueue($"store {nameof(AddRecurringJobAsync)}");

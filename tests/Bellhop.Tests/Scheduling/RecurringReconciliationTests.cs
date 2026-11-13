@@ -123,13 +123,15 @@ public sealed class RecurringReconciliationTests
             OrphanPolicy = policy,
             DefinitionHash = null,
         });
-        var declared = await store.AddDirectlyAsync(WithWeeklyChanged["weekly-report"].Create(storeClock.Now) with
+        await using var worker = await StartWorkerAsync(store, WithWeekly);
+
+        // A start fails on a runtime job with a declared name, but a client can add one once the node has started.
+        var declared = await store.EditDirectlyAsync("weekly-report", _ => WithWeeklyChanged["weekly-report"].Create(storeClock.Now) with
         {
             Origin = RecurringJobOrigin.Runtime,
             OrphanPolicy = policy,
             DefinitionHash = null,
         });
-        await using var worker = await StartWorkerAsync(store, WithWeekly);
 
         await PassAsync(storeClock, NodeLost, worker);
 

@@ -24,6 +24,17 @@ internal sealed class CodeRecurringJobs(JobRegistry jobs, JobPayloads payloads)
 
     public bool TryGet(string name, [NotNullWhen(true)] out CodeRecurringJob? job) => Declared.TryGetValue(name, out job);
 
+    /// <summary>
+    /// The schedule and zone a stored job is evaluated with. While the stored schedule is this node's code's, it is the
+    /// code's own schedule instance, because an application's schedule cannot be read back from its text.
+    /// </summary>
+    /// <exception cref="FormatException">The stored schedule is not text this node can read.</exception>
+    /// <exception cref="ArgumentException">The stored time mode and zone do not resolve to a zone on this host.</exception>
+    public (ISchedule Schedule, TimeZoneInfo Zone) ScheduleOf(RecurringJobRecord stored) =>
+        TryGet(stored.Name, out var job) && stored.HasSameScheduleAs(job.Definition)
+            ? (job.Schedule, job.Zone)
+            : (Scheduling.Schedule.Parse(stored.Schedule), ScheduleTimeZone.Resolve(stored.TimeMode, stored.TimeZone));
+
     private static FrozenDictionary<string, CodeRecurringJob> Build(JobRegistry jobs, JobPayloads payloads)
     {
         var declared = new Dictionary<string, CodeRecurringJob>(StringComparer.Ordinal);
