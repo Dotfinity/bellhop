@@ -147,7 +147,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in progress
+Status: done (2026-11-13)
 
 ### Decisions and trade-offs
 
@@ -164,11 +164,11 @@ Status: in progress
   - The same TimeoutException is what the retry policy sees (`RetryContext.Exception`) and what OnFailed or OnDeadLettered carries (`JobEvent.Exception`). One type for every timeout lets a policy or observer recognise it without knowing whether the handler cooperated.
 - **New reason `JobTransitionReason.Timeout` (value 11)**, used for both outcomes as REQ-138 and REQ-186 ask: Processing → Failed with retryAt from the backoff, or Processing → DeadLettered when attempts are exhausted or the policy declines. `MarkJobFailedAsync` now accepts it. The decision is the ordinary `RetryDecider` one with the reason replaced, so the policy is asked exactly when attempts remain, as for any failure.
 - **How a run is timed** (`Execution/RunTimeout.cs`, used by `ClaimLoop`):
-  - The timeout counts from the claim's answer, per run (a later attempt gets a fresh one), so slow OnStarted observers use up the attempt's time too. It is a `CancellationTokenSource` created with the TimeProvider, and its token is the handler's token (TECH-15) and the middleware's.
+  - The timeout counts from the claim's answer, per run (a later attempt gets a fresh one), so slow OnStarted observers use up the attempt's time too. A timer from the TimeProvider signals a `CancellationTokenSource` whose token is the handler's token (TECH-15) and the middleware's. It signals with `CancelAsync`, so the handler's own callbacks on the token run on the thread pool, and the node learns of the timeout from the timer itself, not from a registration on that token (see the review changes).
   - The execution runs on a task of its own, so a handler that blocks without awaiting can still be abandoned.
   - When the signal comes while the handler runs: 2090 JobTimeoutSignalled (Warning). The job stays Processing and its lease is still renewed through the grace period and the retry decision.
   - After the signal, a normal return is a success (REQ-127) and any exception other than OperationCanceledException takes REQ-129 or REQ-131. An OperationCanceledException thrown after the signal is a timeout (jobs A-5), logged as 2091 JobTimedOut with the exception, instead of 2022. One thrown before the signal is still an ordinary failure, as in ST-011.
-  - Still running after the grace period: the handler is abandoned, 2092 HandlerAbandoned (Warning, naming the job, the attempt and the node), the failure is written and the slot comes back (INV-106), so the node may claim another job. The handler keeps running; the node never writes anything for it, so its return or throw changes nothing, and any write that would reach the store under its token is fenced by INV-128. The parameters it set are not stored. The token source is disposed only when the abandoned handler ends, so the handler can keep reading its token.
+  - Still running after the grace period: the handler is abandoned, 2092 HandlerAbandoned (Warning, naming the job, the attempt and the node), the failure is written and the slot comes back (INV-106), so the node may claim another job. The handler keeps running; the node never writes anything for it, so its return or throw changes nothing, and any write that would reach the store under its token is fenced by INV-128. The parameters it set are not stored. The token source is disposed only when the abandoned handler and the token's callbacks have ended, so the handler can keep reading its token.
   - Then 2070 JobRetryScheduled or 2071 JobDeadLettered with reason Timeout, as for any failure.
 - **Event ids 2090 to 2093**: 2090 JobTimeoutSignalled, 2091 JobTimedOut, 2092 HandlerAbandoned, 2093 StoredTimeoutInvalid, clear of ST-022's 2100s.
 - **A timed-out attempt counts toward the health check's failure rate** (ST-015's `FailureThreshold`), like any failed attempt: ClaimLoop calls `health.AttemptFailed()` for it as for a thrown exception.
@@ -197,3 +197,15 @@ Status: in progress
 - That an abandoned handler holds no slot (INV-106) and that nothing the node does writes for it afterwards; INV-128 fences any write under its old token.
 - `Task.Run` around the executor in `ClaimLoop.ExecuteAsync`: it is what lets a handler that blocks without awaiting be abandoned.
 - In the tests: the `Eventually`-based waits for the abandoned handler, and the stop test that stops the host twice (`Host.StopAsync`, then `await using`).
+
+### Review changes (2026-11-13)
+
+- **The node learned of the timeout through a registration on the handler's own token, so a blocking handler callback on that token delayed the grace period, and one that never returned kept the handler from being abandoned (medium).** Real, fixed. A timer-cancelled token runs its callbacks one after another on the timer's thread, the node's among them, so 2090 was not logged, the grace period did not start and the heartbeat kept the lease for as long as the handler's callback blocked.
+  - Fix: `RunTimeout` starts its own TimeProvider timer at the claim. When it fires, it signals the token with `CancelAsync`, which marks the token at once and runs its callbacks on the thread pool, and it completes a wait of the node's own. `WaitAsync` waits for the run or that wait, never for the token's callbacks, then starts the grace period. The token source is disposed once both the run and the callbacks have ended. A handler callback that throws now faults that task instead of throwing on the timer's thread.
+  - Regression test: `TimeoutTests.HandlerWhoseTokenCallbackBlocks_IsStillSignalledOnTime_AndAbandonedOnceTheGracePeriodHasPassed`, with a new `TimeoutBehaviour.BlocksInItsTokenCallback` whose callback blocks until the test releases it. The clock is moved off the test's thread with a 10-second real-time bound. It failed before the fix: moving the clock to the timeout blocked inside the handler's callback (TimeoutException at the bound).
+- **`CreateJobAsync`'s contract did not name the stored timeout, and `JobInfo.Timeout` falls back to 5 minutes when a store does not set it (low).** Real for the contract text, fixed; the fallback was kept.
+  - Fix: the remarks now list the timeout among the fields a store keeps exactly as given, and say that a store that drops it runs every job under the 5-minute default. `ClaimJobAsync` already says the job returned "carries everything the job holds".
+  - The 5-minute fallback on `JobInfo` stays. It is the pattern `MaxAttempts` and `RetryDelays` already follow (ST-011), and making the timeout `required` would make it the only stored setting a store must set.
+  - Test: `ClaimStoreTests.ClaimedJob_CarriesTheMaxAttemptsRetryDelaysAndTimeoutItWasCreatedWith` creates and claims a job through `IJobStore` and checks that its max attempts, retry delays and timeout come back as created. A wording fix has no failing state to test against, so this test pins the behaviour the text promises. It failed with the in-memory store's copy of the timeout removed, which was restored afterwards. There is no store-agnostic suite yet that the PostgreSQL store could run, so ST-029 and ST-030 need their own round-trip test.
+- Verified: `bash eng/gate.sh` passes, 1382 of 1382 tests, 0 warnings. `TimeoutTests` passed five repeat runs in a row (28 of 28 each); no flakes seen.
+- Acceptance criteria: every criterion for REQ-187, REQ-189, REQ-137, REQ-138 and REQ-186 is still met by the tests listed under "What was verified", which pass unchanged. REQ-187 and REQ-138 now also hold for a handler whose own callback on its token blocks. The docs warning in REQ-189's notes is ST-035's, as recorded above.
