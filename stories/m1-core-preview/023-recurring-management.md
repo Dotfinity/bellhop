@@ -288,4 +288,69 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### Decisions and trade-offs
+
+- **Open question 1 (add or update).** IRecurringJobManager has a strict `AddAsync` beside TECH-21's `AddOrUpdateAsync`. `AddAsync` is the add of REQ-208 and INV-211: any stored name, of any origin, is refused with `NameTaken` and its origin, whatever AllowRuntimeOverride says. So SCN-214 holds either way, and no add ever changes a stored job. `AddOrUpdateAsync` adds a new name, and for a stored name it is an edit under REQ-211 and REQ-212. The dashboard's "Make recurring" (ST-068) should call `AddAsync`, and its edit form (ST-034) `AddOrUpdateAsync`.
+- **Open question 2 (surface and refusals).** All in `Bellhop.Scheduling`:
+  - `Task AddAsync<TJob>(name, schedule, job?, options?, ct)`.
+  - `Task<bool> AddOrUpdateAsync<TJob>(...)`, true when it added.
+  - `Task<bool> RemoveAsync(name, ct)`, `PauseAsync` and `ResumeAsync`. Each returns true when it changed something, as IQueueManager does.
+  - `Task<IReadOnlyList<RecurringJobRecord>> ListAsync(ct)`: the store's records, every state.
+  - `Task<IReadOnlyList<DateTimeOffset>> GetNextOccurrencesAsync(name, count, ct)`, with count from 1 to 1000.
+  - The schedule is text (`Schedule.Parse`), because every node must read a runtime job's schedule. There is no ISchedule overload.
+  - Invalid arguments (REQ-209: the schedule, time mode, zone or policies; the name) throw `ArgumentException` that says what is wrong.
+  - A refusal caused by the stored job throws `RecurringJobRejectedException : InvalidOperationException`, with `Reason` (`RecurringJobRejection`: NameTaken, DefinedInCode, DefinedInConfiguration, WouldBeRecreated, NotFound, Orphaned, Changed, pinned in EnumValuesTests), `RecurringJobName` and `Origin`. The dashboard can map the reasons to its answers.
+  - Trigger now and last outcome are not declared yet. ST-024 and ST-025 decide what they return (their open questions 7 and 1), and they add the methods then, before any release freezes the interface (NFR-20).
+- **Open question 3 (from-states).**
+  - Pause of a Paused job and resume of an Active job return false and log RecurringJobUnchanged.
+  - Pause, resume or edit of an Orphaned job is refused with `Orphaned`: only a declaring node's restore brings it back.
+  - A name that is not stored: remove returns false, so a retried removal is harmless. Pause, resume and next occurrences are refused with `NotFound`. `AddOrUpdateAsync` adds it.
+  - A lost compare-and-set throws `Changed` and changes nothing. ST-026's INV-212 replaces this with a reread.
+- **Edits keep some fields.** An edit sets the schedule, time mode, zone, misfire and overlap policies and payload. It keeps the origin, state, job type, definition hash, OrphanPolicy and AllowRuntimeOverride, which belong to the code. A runtime add stores the defaults for those two. An edit that names another job type is refused with `ArgumentException`. An edit that changes nothing writes nothing. NextRunAt is recomputed from the store's now only when the schedule, time mode or zone changed (REQ-227, using ST-022's `HasSameScheduleAs`), for a Paused job too.
+- **Open question 4.** Nothing is done to waiting occurrences when an edit changes the overlap policy. No waiting occurrence exists until ST-024 and ST-026 build them, so those stories own the answer.
+- **Open question 5 (next N).** For an Active job the list starts at NextRunAt, even when that has passed, because that is the occurrence the trigger creates next. For a Paused or Orphaned job it starts at the first occurrence after the store's now, because resume and restore compute from now. A schedule that cannot be evaluated on this node throws `InvalidOperationException` naming the job. While the stored schedule is the node's own code's, the code's instance is used (`CodeRecurringJobs.ScheduleOf`, which the reconciler's restore now uses too).
+- **Open question 6 (REQ-236 on nodes without the worker).** `RecurringNameCheck` (stage ReadsStoredData) is registered by AddWorker only. REQ-203's notes say a node without the worker declares no recurring jobs, and ST-022's tests pin that such a node makes no recurring read. REQ-210 still runs on every node: it is about broken code, and this check is about a clash with stored data that only a declaring node creates.
+- **REQ-236 and the schema.** `IJobStore.GetRecurringJobsAsync`'s contract now says it must work before migration at every accepted version, and must return empty when there is no Bellhop schema. The check reads only Name and Origin.
+- **Event ids 2110–2116:**
+  - RecurringJobAdded, RecurringJobEdited, RecurringJobRemovedByOperator, RecurringJobPaused and RecurringJobResumed, all Information.
+  - RecurringJobUnchanged, Debug.
+  - RecurringManagementFailed, Error: a store failure, logged and rethrown as QueueManager does.
+  - A lost write also logs RecurringWriteLost (2106).
+- **Times** come from the store's clock (`GetUtcNowAsync`), per TECH-25.
+
+### Assumed
+
+- A runtime add that passes `AllowRuntimeOverride` or `OrphanPolicy` gets the defaults instead: both options only mean something for jobs defined in code. The interface's remarks say so.
+- Configuration-origin jobs cannot be edited through the manager (`DefinedInConfiguration`), the conservative reading until ST-047 (INV-209).
+- TECH-21's inspection criterion is met here for add-or-update, remove, pause, resume, list and next N only. Trigger now and last outcome are declared by ST-024 and ST-025, which own their return shapes; a method declared now would either guess them or throw until then.
+
+### What was verified
+
+- `bash eng/gate.sh` passes on the committed feature: audit, build (warnings as errors, trim analysis), pack, and 1448 tests with 0 failed. Bellhop.Tests has 1263 of them; there were 1142 before this story's tests. No flakes were seen.
+- `stories.py coverage tests`: every item this story owns has a tagged test. The only warnings are ST-001's items that were verified by inspection.
+- `dotnet format` whitespace, style and analyzers `--verify-no-changes` pass on every changed C# file. The exceptions are ENDOFLINE (autocrlf checkout) and IDE1006 on PascalCase `static readonly` test fields, which existing test files on main use too.
+- Mutation checks: five rules were broken one at a time, and each break failed tests in `Bellhop.Tests.Scheduling`:
+  - no removal guard;
+  - no edit guard for code-defined jobs;
+  - `RecurringNameCheck` not registered;
+  - next occurrences always counted from now;
+  - a payload edit recomputing nextRunAt. That one first passed; the test's store clock was moved to 13:20 so the two answers differ.
+- Not automated:
+  - REQ-236 with a configuration-defined job on the declaring side waits for ST-047. Configuration-origin jobs on the stored side are covered.
+  - Trigger now and last outcome (TECH-21) are not declared yet (see Assumed). The surface test pins the seven methods that exist.
+  - The dashboard paths belong to ST-034, ST-068 and ST-072.
+
+### Where to look hardest
+
+- `RecurringJobManager.AddOrUpdateAsync`:
+  - an unchanged definition is detected (record equality) before any write;
+  - the store's clock is read only when the schedule, time mode or zone changed;
+  - an insert that loses to a concurrent add throws `Changed` rather than overwrite the job it never read.
+- `RecurringNameCheck` runs before migration and relies on `IJobStore.GetRecurringJobsAsync`'s new contract: it must work at every accepted schema version, and return empty with no schema. ST-029's Postgres store must honour it. The older-schema test relies on `RecordingJobStore.RecurringJobs` returning the same list at every version.
+- The adapted test in `RecurringReconciliationTests`: it now writes the runtime-named record after the worker starts, because the new check refuses it at start.
+- `CodeRecurringJobs.ScheduleOf` is now shared by the reconciler's restore and the manager. A difference between it and the old private helper would change restores.
+- The INV-211 property uses `Release.Reconciler().ReconcileAtStartAsync` in place of a whole node start.
+- Event ids 2110–2116: no clash with main or the parallel worktrees (ST-014: 2090–2093; ST-016: 1009, 1015–1019, 1024, 1025). `LogCatalogueTests` catches a clash at merge.
+- The branch starts at 7623a08, before ST-013's three commits on main; the merge combines them.
