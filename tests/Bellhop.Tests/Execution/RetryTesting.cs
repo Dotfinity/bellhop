@@ -86,7 +86,7 @@ public sealed class ScriptedRetryPolicy(Func<RetryContext, bool> answer) : IRetr
     }
 }
 
-/// <summary>Hears failures and dead letters, and reads the job through the client when it does.</summary>
+/// <summary>Hears successes, failures, dead letters and cancellations, and reads the job through the client when it does.</summary>
 public sealed class FailureObserver(EventLog log, IJobClient client) : IJobEvents
 {
     public Task OnSucceeded(JobEvent jobEvent, CancellationToken ct) => ReadAsync(nameof(OnSucceeded), jobEvent, ct);
@@ -94,6 +94,8 @@ public sealed class FailureObserver(EventLog log, IJobClient client) : IJobEvent
     public Task OnFailed(JobEvent jobEvent, CancellationToken ct) => ReadAsync(nameof(OnFailed), jobEvent, ct);
 
     public Task OnDeadLettered(JobEvent jobEvent, CancellationToken ct) => ReadAsync(nameof(OnDeadLettered), jobEvent, ct);
+
+    public Task OnCancelled(JobEvent jobEvent, CancellationToken ct) => ReadAsync(nameof(OnCancelled), jobEvent, ct);
 
     private async Task ReadAsync(string name, JobEvent jobEvent, CancellationToken ct)
     {

@@ -262,7 +262,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
             if (!reader.IsDBNull(1))
             {
-                claimed = new ClaimedJob(ReadJob(reader, 1), reader.GetString(20));
+                claimed = new ClaimedJob(ReadJob(reader, 1), reader.GetString(21));
             }
         }
 
@@ -399,7 +399,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    /// <remarks>This store keeps no cancellation requests yet, so a job held under the token is always handed back.</remarks>
     public async Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -415,6 +414,87 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
         Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
         Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+    }
+
+    /// <inheritdoc/>
+    public async Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return null;
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.CancelJob);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false)
+            ? new JobCancellation(ReadJob(reader, 1), (JobState)reader.GetInt32(22), reader.GetBoolean(0))
+            : null;
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct)
+    {
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = _dataSource.CreateCommand(_sql.GetCancellationRequests);
+        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> MarkJobCancelledAsync(
+        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobTransition.RequireNode(node, nameof(node));
+        var (keys, values) = SplitParameters(parameters, nameof(parameters));
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return false;
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.MarkJobCancelled);
+        var p = command.Parameters;
+        Add(p, "id", NpgsqlDbType.Bigint, id);
+        Add(p, "lease_token", NpgsqlDbType.Text, leaseToken);
+        Add(p, "node", NpgsqlDbType.Text, node);
+        Add(p, "exception_type", NpgsqlDbType.Text, failure?.ExceptionType);
+        Add(p, "message", NpgsqlDbType.Text, failure?.Message);
+        Add(p, "stack_trace", NpgsqlDbType.Text, failure?.StackTrace);
+        Add(p, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, keys);
+        Add(p, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, values);
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        if (!Enum.IsDefined(detachment))
+        {
+            throw new ArgumentOutOfRangeException(nameof(detachment), detachment, "The reason is not a defined value.");
+        }
+
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return false;
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.RecordDetachment);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
+        Add(command.Parameters, "detachment", NpgsqlDbType.Integer, (int)detachment);
         return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
     }
 
@@ -861,6 +941,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         TraceParent = ReadText(reader, first + 16),
         TraceState = ReadText(reader, first + 17),
         Parameters = ReadParameters(reader.GetString(first + 18)),
+        CancellationRequested = reader.GetBoolean(first + 19),
     };
 
     private static JobTransition ReadTransition(NpgsqlDataReader reader) => new()
@@ -873,6 +954,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Failure = ReadText(reader, 5) is { } exceptionType
             ? new JobFailure(exceptionType, ReadText(reader, 6) ?? string.Empty, ReadText(reader, 7) ?? string.Empty)
             : null,
+        Detachment = reader.IsDBNull(8) ? null : (AttemptDetachment)reader.GetInt32(8),
     };
 
     private static RecurringJobRecord ReadRecurringJob(NpgsqlDataReader reader) => new()

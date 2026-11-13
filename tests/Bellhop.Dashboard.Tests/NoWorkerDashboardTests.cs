@@ -137,6 +137,19 @@ public sealed class NoWorkerDashboardTests
         public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
             inner.ReleaseJobAsync(jobId, leaseToken, node, ct);
 
+        public Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct) =>
+            inner.CancelJobAsync(jobId, node, ct);
+
+        public Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct) =>
+            inner.GetCancellationRequestsAsync(node, ct);
+
+        public Task<bool> MarkJobCancelledAsync(
+            JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+            inner.MarkJobCancelledAsync(jobId, leaseToken, node, failure, parameters, ct);
+
+        public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
+            inner.RecordDetachmentAsync(jobId, leaseToken, detachment, ct);
+
         public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => inner.GetNodesAsync(ct);
 
         public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => inner.GetSchedulingLagAsync(ct);

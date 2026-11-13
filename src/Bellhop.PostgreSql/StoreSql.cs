@@ -30,6 +30,9 @@ internal sealed class StoreSql
         var failed = Number(JobState.Failed);
         var deadLettered = Number(JobState.DeadLettered);
         var unroutable = Number(JobState.Unroutable);
+        var cancelled = Number(JobState.Cancelled);
+        var cancellable = string.Join(
+            ", ", Number(JobState.Scheduled), enqueued, Number(JobState.Awaiting), failed, unroutable);
         var nextEnqueueOrder = $"nextval('{s}.enqueue_order')";
 
         StoreStateTable = $"{s}.store_state";
@@ -119,8 +122,8 @@ internal sealed class StoreSql
                 WHERE j.id = candidate.id AND now() + @lease <= {MaxTime}
                 RETURNING {JobColumns("j")}
             ), recorded AS (
-                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
-                SELECT id, {enqueued}, {processing}, now(), @node, {Number(JobTransitionReason.Claimed)} FROM claimed
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason, lease_token)
+                SELECT id, {enqueued}, {processing}, now(), @node, {Number(JobTransitionReason.Claimed)}, lease_token FROM claimed
             )
             SELECT now() + @lease <= {MaxTime} AS fits, claimed.*
             FROM (SELECT 1) AS one LEFT JOIN claimed ON true
@@ -159,6 +162,7 @@ internal sealed class StoreSql
                     lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
                 WHERE id = @id AND state = {processing} AND lease_token = @lease_token
                     AND (@retry_delay IS NULL OR now() + @retry_delay <= {MaxTime})
+                    AND NOT (cancel_requested AND (@retry_delay IS NOT NULL OR @reason = {Number(JobTransitionReason.Timeout)}))
                 RETURNING id, state
             ), recorded AS (
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason, exception_type, message, stack_trace)
@@ -170,7 +174,7 @@ internal sealed class StoreSql
 
         // No row means no such job: creating a job records its first transition in the same statement.
         GetJobHistory = $"""
-            SELECT t.from_state, t.to_state, t.at, t.node, t.reason, t.exception_type, t.message, t.stack_trace
+            SELECT t.from_state, t.to_state, t.at, t.node, t.reason, t.exception_type, t.message, t.stack_trace, t.detachment
             FROM {s}.jobs AS j
             JOIN {s}.job_transitions AS t ON t.job_id = j.id
             WHERE j.id = @id
@@ -187,10 +191,13 @@ internal sealed class StoreSql
                 FOR UPDATE SKIP LOCKED
             ), moved AS (
                 UPDATE {s}.jobs AS j
-                SET state = CASE WHEN j.attempt < j.max_attempts THEN {enqueued} ELSE {deadLettered} END,
+                SET state = CASE
+                        WHEN j.attempt >= j.max_attempts THEN {deadLettered}
+                        WHEN j.cancel_requested THEN {cancelled}
+                        ELSE {enqueued} END,
                     lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
-                    enqueued_at = CASE WHEN j.attempt < j.max_attempts THEN now() ELSE j.enqueued_at END,
-                    enqueue_order = CASE WHEN j.attempt < j.max_attempts THEN {nextEnqueueOrder} ELSE j.enqueue_order END
+                    enqueued_at = CASE WHEN j.attempt < j.max_attempts AND NOT j.cancel_requested THEN now() ELSE j.enqueued_at END,
+                    enqueue_order = CASE WHEN j.attempt < j.max_attempts AND NOT j.cancel_requested THEN {nextEnqueueOrder} ELSE j.enqueue_order END
                 FROM expired
                 WHERE j.id = expired.id
                 RETURNING {JobColumns("j")}, expired.lease_expires_at AS expired_at
@@ -206,11 +213,66 @@ internal sealed class StoreSql
                 UPDATE {s}.jobs
                 SET state = {enqueued}, attempt = attempt - 1, lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
                     enqueued_at = now(), enqueue_order = {nextEnqueueOrder}
-                WHERE id = @id AND state = {processing} AND lease_token = @lease_token
+                WHERE id = @id AND state = {processing} AND lease_token = @lease_token AND NOT cancel_requested
                 RETURNING id
             )
             INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
             SELECT id, {processing}, {enqueued}, now(), @node, {Number(JobTransitionReason.Shutdown)} FROM released
+            """;
+
+        // The row is locked first, so a claim, promotion or recovery of the job either commits before and is seen, or
+        // waits. One UPDATE either cancels the job or records the request; an unchanged job is returned as the lock read
+        // it, which is its latest version, unlike the statement's snapshot.
+        CancelJob = $"""
+            WITH target AS (
+                SELECT {JobColumns("j")}, j.state AS from_state, j.cancel_requested AS was_requested
+                FROM {s}.jobs AS j
+                WHERE j.id = @id
+                FOR UPDATE
+            ), changed AS (
+                UPDATE {s}.jobs AS j
+                SET state = CASE WHEN target.from_state = {processing} THEN {processing} ELSE {cancelled} END,
+                    cancel_requested = j.cancel_requested OR target.from_state = {processing},
+                    retry_at = CASE WHEN target.from_state = {processing} THEN j.retry_at ELSE NULL END
+                FROM target
+                WHERE j.id = target.id AND (target.from_state IN ({cancellable})
+                    OR (target.from_state = {processing} AND NOT target.was_requested))
+                RETURNING {JobColumns("j")}, target.from_state
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+                SELECT id, from_state, {cancelled}, now(), @node, {Number(JobTransitionReason.Cancelled)}
+                FROM changed WHERE from_state <> {processing}
+            )
+            SELECT true AS changed, changed.* FROM changed
+            UNION ALL
+            SELECT false, {JobColumns("target")}, target.from_state
+            FROM target
+            WHERE NOT EXISTS (SELECT 1 FROM changed)
+            """;
+
+        GetCancellationRequests = $"""
+            SELECT id FROM {s}.jobs
+            WHERE state = {processing} AND lease_owner = @node AND cancel_requested
+            ORDER BY id
+            """;
+
+        MarkJobCancelled = $"""
+            WITH done AS (
+                UPDATE {s}.jobs
+                SET state = {cancelled}, parameters = coalesce(jsonb_object(@parameter_keys, @parameter_values), parameters),
+                    lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
+                WHERE id = @id AND state = {processing} AND lease_token = @lease_token AND cancel_requested
+                RETURNING id
+            )
+            INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason, exception_type, message, stack_trace)
+            SELECT id, {processing}, {cancelled}, now(), @node, {Number(JobTransitionReason.Cancelled)}, @exception_type, @message, @stack_trace
+            FROM done
+            """;
+
+        RecordDetachment = $"""
+            UPDATE {s}.job_transitions
+            SET detachment = coalesce(detachment, @detachment)
+            WHERE job_id = @id AND reason = {Number(JobTransitionReason.Claimed)} AND lease_token = @lease_token
             """;
 
         GetQueue = $"SELECT is_paused, concurrency_limit FROM {s}.queues WHERE name = @name";
@@ -373,6 +435,14 @@ internal sealed class StoreSql
 
     public string ReleaseJob { get; }
 
+    public string CancelJob { get; }
+
+    public string GetCancellationRequests { get; }
+
+    public string MarkJobCancelled { get; }
+
+    public string RecordDetachment { get; }
+
     public string GetQueue { get; }
 
     public string UpsertQueue { get; }
@@ -419,7 +489,7 @@ internal sealed class StoreSql
         $"{alias}.id, {alias}.name, {alias}.queue, {alias}.priority, {alias}.state, {alias}.payload, {alias}.created_at, " +
         $"{alias}.scheduled_at, {alias}.retry_at, {alias}.attempt, {alias}.max_attempts, {alias}.retry_delay_ticks, " +
         $"{alias}.timeout_ticks, {alias}.lease_owner, {alias}.lease_expires_at, {alias}.parent_id, {alias}.trace_parent, " +
-        $"{alias}.trace_state, {alias}.parameters::text AS parameters, {alias}.lease_token";
+        $"{alias}.trace_state, {alias}.parameters::text AS parameters, {alias}.cancel_requested, {alias}.lease_token";
 
     private static string Number(JobState state) => ((int)state).ToString(CultureInfo.InvariantCulture);
 

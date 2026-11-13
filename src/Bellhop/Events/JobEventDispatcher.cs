@@ -31,6 +31,9 @@ internal sealed class JobEventDispatcher(
     public Task DeadLetteredAsync(JobEvent jobEvent, CancellationToken ct) =>
         RaiseAsync(jobEvent, nameof(IJobEvents.OnDeadLettered), static (observer, e, ct) => observer.OnDeadLettered(e, ct), ct);
 
+    public Task CancelledAsync(JobEvent jobEvent, CancellationToken ct) =>
+        RaiseAsync(jobEvent, nameof(IJobEvents.OnCancelled), static (observer, e, ct) => observer.OnCancelled(e, ct), ct);
+
     private async Task RaiseAsync(
         JobEvent jobEvent, string eventName, Func<IJobEvents, JobEvent, CancellationToken, Task> call, CancellationToken ct)
     {

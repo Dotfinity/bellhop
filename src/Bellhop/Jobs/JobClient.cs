@@ -49,6 +49,40 @@ internal sealed class JobClient(
         }
     }
 
+    public async Task<JobState?> CancelAsync(JobId jobId, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        var store = node.Get();
+        JobCancellation? cancellation;
+        try
+        {
+            cancellation = await store.CancelJobAsync(jobId, identity.Id, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!IsCallersCancellation(exception, ct))
+        {
+            BellhopLog.JobCancelFailed(logger, jobId, exception);
+            throw;
+        }
+
+        if (cancellation is not { Job: var job, Changed: var changed })
+        {
+            return null;
+        }
+
+        if (changed && job.State == JobState.Cancelled)
+        {
+            BellhopLog.JobCancelled(logger, job.Id, job.Name, cancellation.PreviousState, identity.Id);
+            await events.CancelledAsync(
+                new JobEvent { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = identity.Id }, ct).ConfigureAwait(false);
+        }
+        else if (changed)
+        {
+            BellhopLog.JobCancellationRequested(logger, job.Id, job.Name, job.LeaseOwner, job.Attempt);
+        }
+
+        return job.State;
+    }
+
     private async Task<JobId> CreateAsync(object job, Type declaredType, EnqueueOptions? options, DateTimeOffset? at, TimeSpan? delay, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);

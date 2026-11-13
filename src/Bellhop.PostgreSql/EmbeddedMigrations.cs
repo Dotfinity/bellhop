@@ -14,6 +14,7 @@ internal static class EmbeddedMigrations
     public static IReadOnlyList<Migration> All { get; } =
     [
         new(1, "creates the schema with its tables for jobs, transitions, the index, queues, nodes and recurring jobs", Load("0001-create-schema.sql")),
+        new(2, "adds jobs' cancellation requests, and the claims' lease tokens and detached handlers to the transitions", Load("0002-cancellation.sql")),
     ];
 
     public static int ExpectedVersion => All[^1].Version;

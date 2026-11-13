@@ -26,6 +26,7 @@ public sealed class AdditiveMigrationTests(PostgresServer server)
     private static readonly Dictionary<int, string> Released = new()
     {
         [1] = "d8c61b9bb5fb8a442e6c143232d7f44f9611afc2fab8510295de34e8ca962ef6",
+        [2] = "3c08cea7d448339cee35c190fde38dfbc1a6935f2ee0de098d2724f942e656af",
     };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

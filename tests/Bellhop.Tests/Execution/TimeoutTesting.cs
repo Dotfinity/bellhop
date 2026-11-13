@@ -28,6 +28,9 @@ public enum TimeoutBehaviour
     /// <summary>Throws an InvalidOperationException once its token is signalled.</summary>
     ThrowsOtherWhenSignalled,
 
+    /// <summary>Throws a PermanentJobFailureException once its token is signalled.</summary>
+    ThrowsPermanentWhenSignalled,
+
     /// <summary>
     /// Registers a callback on its token that blocks until the test's release, then awaits the release without looking
     /// at its token.
@@ -113,6 +116,9 @@ public sealed class TimeoutJobHandler(TimeoutLog log) : IJobHandler<TimeoutJob>
                 case TimeoutBehaviour.ThrowsOtherWhenSignalled:
                     await run.Signalled;
                     throw new InvalidOperationException($"timeout job {job.Number} fails after its signal at attempt {ctx.Attempt}");
+                case TimeoutBehaviour.ThrowsPermanentWhenSignalled:
+                    await run.Signalled;
+                    throw new PermanentJobFailureException($"timeout job {job.Number} fails for good after its signal at attempt {ctx.Attempt}");
                 case TimeoutBehaviour.BlocksInItsTokenCallback:
                     // A real wait as a backstop, so a test that forgets to release cannot block the callback for ever.
                     using (ct.Register(() => run.Released.Wait(TimeSpan.FromSeconds(30), CancellationToken.None)))

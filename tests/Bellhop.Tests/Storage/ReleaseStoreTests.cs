@@ -101,7 +101,7 @@ public sealed class ReleaseStoreTests
     public async Task Release_OfAJobWhoseCancellationWasRequested_IsRefused_AndChangesNothing()
     {
         var (store, _, id, claimed) = await ClaimedAsync();
-        store.RequestCancellation(id).Should().BeTrue();
+        (await store.CancelJobAsync(id, "operator", Ct))!.Job.CancellationRequested.Should().BeTrue();
         var before = Shape(store, id);
 
         var released = await store.ReleaseJobAsync(id, claimed.LeaseToken, "node-a", Ct);

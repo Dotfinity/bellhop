@@ -66,4 +66,13 @@ public enum JobTransitionReason
     /// again with the attempt not counted, and any node can claim it at once.
     /// </summary>
     Shutdown = 12,
+
+    /// <summary>
+    /// The job was cancelled. Either an application or operator cancelled it while it was not processing, or its
+    /// cancellation was requested while it was processing and its run then ended: its handler threw
+    /// OperationCanceledException, threw another exception that would have been retried, was still running
+    /// TimeoutGracePeriod after its timeout, or was still running when its node shut down. A job whose lease ended while
+    /// its cancellation was requested is recorded with <see cref="Interrupted"/> instead.
+    /// </summary>
+    Cancelled = 13,
 }

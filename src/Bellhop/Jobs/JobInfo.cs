@@ -63,6 +63,13 @@ public sealed class JobInfo
     /// </summary>
     public DateTimeOffset? LeaseExpiresAt { get; init; }
 
+    /// <summary>
+    /// Gets whether the job's cancellation was requested while it was processing. Its handler's token is then signalled,
+    /// and the job is cancelled rather than run again when its run ends without succeeding or being dead-lettered. It
+    /// stays set after the job has left processing.
+    /// </summary>
+    public bool CancellationRequested { get; init; }
+
     /// <summary>Gets the id of the job whose execution created this one; null for a job created outside any execution.</summary>
     public JobId? ParentId { get; init; }
 

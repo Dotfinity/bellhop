@@ -34,13 +34,23 @@ namespace Bellhop.Execution;
 /// process, outside the limit, and whatever it returns or throws is ignored.
 /// </para>
 /// <para>
+/// While it runs jobs, the loop reads every PollInterval which of them have a cancellation request
+/// (<see cref="CancellationWatch"/>) and signals their handlers' tokens. A run whose job's cancellation was requested
+/// marks the job cancelled when its handler throws OperationCanceledException, and when it would otherwise be retried
+/// or fail for its timeout; a normal return still succeeds, and a failure that dead-letters still does. A handler that
+/// keeps running after its run gave it up, for its timeout, at shutdown or because the store refused its lease renewal,
+/// is warned about and recorded in its attempt, and its slot comes back at once.
+/// </para>
+/// <para>
 /// When the host stops, the loop stops claiming and gives the running jobs ShutdownTimeout to finish, renewing their
-/// leases meanwhile. Once it has passed, it stops renewing, signals the tokens of the handlers still running and makes
-/// one check of each run: a job whose handler is still running, or threw OperationCanceledException for the shutdown,
-/// is handed back with its attempt taken back, so another node can claim it at once. A job whose timeout signalled its
-/// token first is left on its timeout path. The loop then waits for the releases, and for the outcomes of the runs whose
-/// handlers had ended by the check, until the host stops waiting, but not for the handlers still running. A claim whose
-/// answer the host stopped waiting for, and which lands once the drain has begun, is handed back without being run.
+/// leases meanwhile. Once it has passed, it stops renewing, signals the tokens of the handlers still running, reads the
+/// cancellation requests once more, and makes one check of each run: a job whose handler is still running, or threw
+/// OperationCanceledException for the shutdown, is cancelled when its cancellation was requested, and otherwise handed
+/// back with its attempt taken back, so another node can claim it at once. A job whose timeout signalled its token first
+/// is left on its timeout path, unless its cancellation was requested. The loop then waits for those writes, and for the
+/// outcomes of the runs whose handlers had ended by the check, until the host stops waiting, but not for the handlers
+/// still running. A claim whose answer the host stopped waiting for, and which lands once the drain has begun, is handed
+/// back without being run.
 /// </para>
 /// </remarks>
 internal sealed class ClaimLoop(
@@ -60,6 +70,8 @@ internal sealed class ClaimLoop(
     private CancellationTokenSource? _stopping;
     private CancellationTokenSource? _handingBack;
     private SemaphoreSlim? _slots;
+    private CancellationWatch? _watch;
+    private Task? _watching;
     private Task? _loop;
     private long? _stopRequestedAt;
     private bool _draining;
@@ -97,6 +109,10 @@ internal sealed class ClaimLoop(
         var slots = _slots;
         var stopping = _stopping.Token;
         var handingBack = _handingBack.Token;
+        var watch = _watch = new CancellationWatch(store, node, options.Value.PollInterval, time, logger);
+
+        // Until the jobs are handed back: a draining node still signals the handlers of the jobs it runs.
+        _watching = Task.Run(() => watch.RunAsync(RunningJobs, handingBack), CancellationToken.None);
         _loop = Task.Run(() => RunAsync(store, claim, slots, stopping, handingBack), CancellationToken.None);
     }
 
@@ -141,7 +157,7 @@ internal sealed class ClaimLoop(
     public async Task DrainAsync(CancellationToken ct)
     {
         await StopClaimingAsync(ct).ConfigureAwait(false);
-        if (_store is not { } store || _stopping is null)
+        if (_store is not { } store || _stopping is not { } stopping)
         {
             return;
         }
@@ -167,14 +183,14 @@ internal sealed class ClaimLoop(
         {
             var remaining = StillRunning(running);
             BellhopLog.ShutdownTimeoutPassed(logger, remaining.Count, shutdownTimeout);
-            await HandBackAsync(store, remaining, ct).ConfigureAwait(false);
+            await HandBackAsync(store, remaining, stopping.Token, ct).ConfigureAwait(false);
             return;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             var remaining = StillRunning(running);
             BellhopLog.WorkerStoppedWithRunningJobs(logger, remaining.Count, shutdownTimeout);
-            await HandBackAsync(store, remaining, ct).ConfigureAwait(false);
+            await HandBackAsync(store, remaining, stopping.Token, ct).ConfigureAwait(false);
             return;
         }
 
@@ -184,10 +200,28 @@ internal sealed class ClaimLoop(
             return;
         }
 
-        _stopping.Dispose();
+        if (_handingBack is { } watchStop)
+        {
+            // No job is left to signal.
+            await watchStop.CancelAsync().ConfigureAwait(false);
+        }
+
+        try
+        {
+            await (_watching ?? Task.CompletedTask).WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The host stopped waiting before the watch had ended; it may still use the resources, so they are kept.
+            return;
+        }
+
+        stopping.Dispose();
         _handingBack?.Dispose();
         _slots?.Dispose();
         _loop = null;
+        _watching = null;
+        _watch = null;
         _stopping = null;
         _handingBack = null;
         _slots = null;
@@ -197,20 +231,33 @@ internal sealed class ClaimLoop(
     }
 
     /// <summary>Ends a loop the host disposes without stopping it first.</summary>
-    public void Dispose() => _stopping?.Cancel();
+    public void Dispose()
+    {
+        _stopping?.Cancel();
+        _handingBack?.Cancel();
+    }
 
     private static List<KeyValuePair<Task, JobRun>> StillRunning(KeyValuePair<Task, JobRun>[] running) =>
         [.. running.Where(r => !r.Key.IsCompleted)];
 
+    private JobRun[] RunningJobs()
+    {
+        lock (_gate)
+        {
+            return [.. _executions.Values];
+        }
+    }
+
     /// <summary>
     /// Hands back the jobs still running once ShutdownTimeout has passed: their leases are no longer renewed, their
-    /// handlers' tokens are signalled, and each run is checked once. A job whose handler is still running, or ended
-    /// cancelled for the shutdown, is released with its attempt taken back; one whose handler ended otherwise writes its
-    /// own outcome; one whose timeout signalled its token first is left on its timeout path. It returns once the releases
-    /// and the outcomes being written have answered, so the host does not end the process under them, or once
-    /// <paramref name="ct"/> is cancelled.
+    /// handlers' tokens are signalled, their cancellation requests are read, and each run is checked once. A job whose
+    /// handler is still running, or ended cancelled for the shutdown, is cancelled when its cancellation was requested,
+    /// and otherwise released with its attempt taken back; one whose handler ended otherwise writes its own outcome; one
+    /// whose timeout signalled its token first is left on its timeout path unless its cancellation was requested. It
+    /// returns once those writes and the outcomes being written have answered, so the host does not end the process under
+    /// them, or once <paramref name="ct"/> is cancelled.
     /// </summary>
-    private async Task HandBackAsync(IJobStore store, List<KeyValuePair<Task, JobRun>> runs, CancellationToken ct)
+    private async Task HandBackAsync(IJobStore store, List<KeyValuePair<Task, JobRun>> runs, CancellationToken stopping, CancellationToken ct)
     {
         if (_handingBack is { } handingBack)
         {
@@ -229,11 +276,13 @@ internal sealed class ClaimLoop(
             // handler's own failure; either way every run is still checked.
         }
 
-        // A release is made once, and a run of a stopping node gives up its outcome after one failed write.
+        await ReadRequestsForCheckAsync(runs.Select(r => r.Value).ToArray(), ct).ConfigureAwait(false);
+
+        // A write is made once, and a run of a stopping node gives up its outcome after one failed write.
         var writes = new List<Task>(runs.Count);
         foreach (var (execution, run) in runs)
         {
-            if (run.Timeout.TimedOut)
+            if (run.Timeout.TimedOut && !run.CancellationRequested)
             {
                 if (run.HandlerHasEnded)
                 {
@@ -247,7 +296,7 @@ internal sealed class ClaimLoop(
             }
             else if (run.TryTakeForShutdown())
             {
-                writes.Add(ReleaseAsync(store, run));
+                writes.Add(SettleAtShutdownAsync(store, run, stopping));
             }
             else
             {
@@ -285,6 +334,103 @@ internal sealed class ClaimLoop(
         catch (Exception exception)
         {
             BellhopLog.JobReleaseFailed(logger, job.Id, job.Name, options.Value.LeaseDuration, exception);
+        }
+    }
+
+    /// <summary>
+    /// Reads the node's cancellation requests for the shutdown check, which decides on them as they are now. A read that
+    /// fails leaves the check with the requests the node already knew of; a job whose request it misses is refused its
+    /// release and left to its lease, whose end cancels it, or dead-letters it at its last attempt.
+    /// </summary>
+    private async Task ReadRequestsForCheckAsync(JobRun[] runs, CancellationToken ct)
+    {
+        if (_watch is not { } watch || runs.All(run => run.CancellationRequested))
+        {
+            return;
+        }
+
+        try
+        {
+            watch.Mark(runs, await watch.ReadAsync(ct).ConfigureAwait(false), signal: false);
+        }
+        catch (Exception exception) when (!ct.IsCancellationRequested)
+        {
+            BellhopLog.CancellationCheckFailedAtShutdown(logger, exception);
+        }
+        catch (Exception)
+        {
+            // The host stopped waiting: the check goes on with the requests already known.
+        }
+    }
+
+    /// <summary>
+    /// The shutdown check's write for a run it took: the job is cancelled when its cancellation was requested, and handed
+    /// back otherwise. A handler still running is abandoned, which is warned about and recorded in its attempt. Never
+    /// throws: the outcome is logged.
+    /// </summary>
+    private async Task SettleAtShutdownAsync(IJobStore store, JobRun run, CancellationToken stopping)
+    {
+        var job = run.Job;
+        var detached = run.TryDetach();
+        if (detached)
+        {
+            BellhopLog.HandlerAbandonedAtShutdown(
+                logger, job.Id, job.Name, job.Attempt, node.Id, run.CancellationRequested ? "cancelled" : "handed back");
+        }
+
+        if (run.CancellationRequested)
+        {
+            await CancelAtShutdownAsync(store, run, detached, stopping).ConfigureAwait(false);
+        }
+        else
+        {
+            await ReleaseAsync(store, run).ConfigureAwait(false);
+        }
+
+        if (detached)
+        {
+            await RecordDetachmentAsync(store, run, AttemptDetachment.Abandoned).ConfigureAwait(false);
+        }
+    }
+
+    private async Task CancelAtShutdownAsync(IJobStore store, JobRun run, bool stillRunning, CancellationToken stopping)
+    {
+        var job = run.Job;
+        try
+        {
+            // Not cancelled by the host's stop, as a release is not.
+            if (!await store.MarkJobCancelledAsync(job.Id, run.Claimed.LeaseToken, node.Id, null, null, CancellationToken.None).ConfigureAwait(false))
+            {
+                BellhopLog.JobCompletionRefused(logger, job.Id, job.Name, "cancelled");
+                return;
+            }
+        }
+        catch (Exception exception)
+        {
+            BellhopLog.JobCompletionAbandoned(logger, job.Id, job.Name, "cancelled", 1, exception);
+            return;
+        }
+
+        var ending = stillRunning ? "was still running at shutdown"
+            : run.HandlerWasCalled ? "threw OperationCanceledException at shutdown"
+            : "was stopped by the shutdown before its handler was called";
+        BellhopLog.RequestedCancellationDone(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, ending);
+        await events.CancelledAsync(EventOf(job), stopping).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Records in the run's attempt that its handler runs on without its claim. Never throws: a record that fails, or
+    /// finds no attempt because the job is gone, leaves only the warning already logged.
+    /// </summary>
+    private async Task RecordDetachmentAsync(IJobStore store, JobRun run, AttemptDetachment detachment)
+    {
+        try
+        {
+            await store.RecordDetachmentAsync(run.Job.Id, run.Claimed.LeaseToken, detachment, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            BellhopLog.DetachmentNotRecorded(logger, run.Job.Id, run.Job.Attempt, detachment, exception);
         }
     }
 
@@ -396,7 +542,7 @@ internal sealed class ClaimLoop(
 
     /// <summary>
     /// Runs one claimed job to its end. Never throws: every failure is logged with the job's id. A run that the node's
-    /// shutdown cancelled, or took to hand its job back, writes nothing: the shutdown check does.
+    /// shutdown cancelled, or took to hand its job back or cancel it, writes nothing: the shutdown check does.
     /// </summary>
     private async Task RunJobAsync(
         IJobStore store, JobRun run, LeaseReckoning lease, SemaphoreSlim slots, CancellationToken stopping, CancellationToken handingBack)
@@ -407,52 +553,41 @@ internal sealed class ClaimLoop(
         {
             using var timeout = run.Timeout;
             ExecutionOutcome outcome;
-            (Exception Exception, RetryVerdict Verdict)? failed = null;
+            RunEnd end;
 
             // Linked to the hand-back, so a node that hands its jobs back renews none of their leases from then on.
             using (var heartbeatStop = CancellationTokenSource.CreateLinkedTokenSource(handingBack))
             {
-                var heartbeat = HeartbeatAsync(store, claimed, lease, heartbeatStop.Token);
+                var heartbeat = HeartbeatAsync(store, run, lease, slots, heartbeatStop.Token);
                 try
                 {
                     // After the heartbeat started, so a slow observer cannot let the lease run out.
                     await events.StartedAsync(EventOf(job), stopping).ConfigureAwait(false);
                     if (timeout.ShutdownSignalled)
                     {
-                        // The shutdown came before the handler started, so it never runs here: the job is handed back.
+                        // The shutdown came before the handler started, so it never runs here: the check settles the job.
                         run.EndCancelledForShutdown();
                         return;
                     }
 
-                    // The timeout signals the handler's token, and so does the shutdown once ShutdownTimeout has passed.
-                    (outcome, var timedOut) = await ExecuteAsync(job, lease, timeout).ConfigureAwait(false);
-                    if (!timedOut && timeout.ShutdownSignalled && outcome.Failure is OperationCanceledException)
+                    // The timeout signals the handler's token, and so do a cancellation request and the shutdown.
+                    (outcome, var abandoned) = await ExecuteAsync(run, lease).ConfigureAwait(false);
+                    if (!abandoned && !run.CancellationRequested && !timeout.TimedOut && timeout.ShutdownSignalled &&
+                        outcome.Failure is OperationCanceledException)
                     {
-                        // The handler honoured the shutdown: not a failure, and the job is handed back as if still running.
+                        // The handler honoured the shutdown: not a failure, and the check settles the job as if still running.
                         run.EndCancelledForShutdown();
                         return;
                     }
 
                     if (!run.TryEnd())
                     {
-                        // The shutdown check found the handler still running and handed the job back first.
+                        // The shutdown check found the handler still running and settled the job first.
                         return;
                     }
 
-                    if (outcome.Failure is { } thrown)
-                    {
-                        if (!timedOut)
-                        {
-                            BellhopLog.JobExecutionFailed(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, thrown);
-                        }
-
-                        // A timed-out attempt is an ordinary failed attempt, so it counts toward the failure rate too.
-                        health.AttemptFailed();
-
-                        // Still under the heartbeat, so a slow retry policy cannot let the lease run out.
-                        var verdict = await retries.DecideAsync(job, thrown).ConfigureAwait(false);
-                        failed = (thrown, timedOut ? verdict with { Reason = JobTransitionReason.Timeout } : verdict);
-                    }
+                    // Still under the heartbeat, so a slow retry policy cannot let the lease run out.
+                    end = await DecideAsync(store, run, outcome, abandoned).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -461,9 +596,13 @@ internal sealed class ClaimLoop(
                 }
             }
 
-            if (failed is { } attempt)
+            if (end.Cancel)
             {
-                await FailAsync(store, claimed, attempt.Exception, attempt.Verdict, outcome.Parameters, lease, stopping).ConfigureAwait(false);
+                await CancelAsync(store, claimed, end.Exception, outcome.Parameters, end.Ending, lease, stopping).ConfigureAwait(false);
+            }
+            else if (end.Verdict is { } verdict)
+            {
+                await FailAsync(store, claimed, end.Exception!, verdict, outcome.Parameters, lease, stopping).ConfigureAwait(false);
             }
             else
             {
@@ -476,44 +615,89 @@ internal sealed class ClaimLoop(
         }
         finally
         {
-            slots.Release();
+            if (run.TryGiveSlotBack())
+            {
+                slots.Release();
+            }
         }
     }
 
     /// <summary>
-    /// Runs the job's middleware and handler with the timeout's token. A run still going when the timeout signals it
-    /// gets the grace period to end, and one still going after that is abandoned to run on in the process. A run that is
-    /// abandoned, or throws OperationCanceledException after the signal, timed out: its failure is a
-    /// <see cref="TimeoutException"/> that says so, holding the OperationCanceledException when there is one.
+    /// Runs the job's middleware and handler with the run's token. A run still going when the timeout signals it gets the
+    /// grace period to end, and one still going after that is abandoned to run on in the process.
     /// </summary>
-    private async Task<(ExecutionOutcome Outcome, bool TimedOut)> ExecuteAsync(JobInfo job, LeaseReckoning lease, RunTimeout timeout)
+    /// <returns>How the handler ended, and whether it was abandoned instead, still running.</returns>
+    private async Task<(ExecutionOutcome Outcome, bool Abandoned)> ExecuteAsync(JobRun run, LeaseReckoning lease)
     {
+        var job = run.Job;
+        var timeout = run.Timeout;
+
         // On a thread of its own, so a handler that blocks without awaiting can still be abandoned.
         var execution = Task.Run(() => executor.ExecuteAsync(job, lease.ReportProgressAsync, timeout.Token), CancellationToken.None);
+        run.Started(execution);
         var ended = await timeout.WaitAsync(
             execution,
             () => BellhopLog.JobTimeoutSignalled(logger, job.Id, job.Name, job.Attempt, timeout.Timeout, timeout.GracePeriod)).ConfigureAwait(false);
-        if (!ended)
+        return ended ? (await execution.ConfigureAwait(false), false) : (new ExecutionOutcome(null, null), true);
+    }
+
+    /// <summary>
+    /// Decides how a run whose handler ended, or was abandoned after its timeout, ends: exactly one rule applies. A
+    /// cancellation request makes it cancelled when the handler threw OperationCanceledException, was abandoned, or threw
+    /// a failure the retry policy would retry. Otherwise an abandoned handler, or one that threw OperationCanceledException
+    /// after its timeout, timed out; any other exception is an ordinary failure; and a return is a success.
+    /// </summary>
+    private async Task<RunEnd> DecideAsync(IJobStore store, JobRun run, ExecutionOutcome outcome, bool abandoned)
+    {
+        var job = run.Job;
+        var timeout = run.Timeout;
+        if (abandoned)
         {
             BellhopLog.HandlerAbandoned(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, timeout.GracePeriod, node.Id);
-            var abandoned = new TimeoutException(
+            if (run.TryDetach())
+            {
+                await RecordDetachmentAsync(store, run, AttemptDetachment.Abandoned).ConfigureAwait(false);
+            }
+
+            // A timed-out attempt is an ordinary failed attempt, so it counts toward the failure rate too.
+            health.AttemptFailed();
+            var timedOut = new TimeoutException(
                 $"Job {job.Id} ran longer than its timeout of {JobTimeout.Format(timeout.Timeout)}, and its handler was still " +
                 $"running {JobTimeout.Format(timeout.GracePeriod)} after its cancellation token was signalled, so it was abandoned.");
-            return (new ExecutionOutcome(abandoned, Parameters: null), true);
+            return run.CancellationRequested
+                ? RunEnd.Cancelled(timedOut, "was still running TimeoutGracePeriod after its timeout")
+                : await TimedOutAsync(job, timedOut).ConfigureAwait(false);
         }
 
-        var outcome = await execution.ConfigureAwait(false);
-        if (timeout.TimedOut && outcome.Failure is OperationCanceledException canceled)
+        switch (outcome.Failure)
         {
-            BellhopLog.JobTimedOut(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, canceled);
-            var timedOut = new TimeoutException(
-                $"Job {job.Id} ran longer than its timeout of {JobTimeout.Format(timeout.Timeout)}, and its handler threw " +
-                "OperationCanceledException after its cancellation token was signalled.",
-                canceled);
-            return (outcome with { Failure = timedOut }, true);
+            case OperationCanceledException when run.CancellationRequested:
+                return RunEnd.Cancelled(null, "threw OperationCanceledException");
+            case OperationCanceledException canceled when timeout.TimedOut:
+                BellhopLog.JobTimedOut(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, canceled);
+                health.AttemptFailed();
+                return await TimedOutAsync(
+                    job,
+                    new TimeoutException(
+                        $"Job {job.Id} ran longer than its timeout of {JobTimeout.Format(timeout.Timeout)}, and its handler threw " +
+                        "OperationCanceledException after its cancellation token was signalled.",
+                        canceled)).ConfigureAwait(false);
+            case { } thrown:
+                BellhopLog.JobExecutionFailed(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, thrown);
+                health.AttemptFailed();
+                var verdict = await retries.DecideAsync(job, thrown).ConfigureAwait(false);
+                return verdict.Delay is not null && run.CancellationRequested
+                    ? RunEnd.Cancelled(thrown, "threw an exception that would have been retried")
+                    : RunEnd.Failed(thrown, verdict);
+            default:
+                return default;
         }
+    }
 
-        return (outcome, false);
+    private async Task<RunEnd> TimedOutAsync(JobInfo job, TimeoutException timedOut)
+    {
+        var verdict = await retries.DecideAsync(job, timedOut).ConfigureAwait(false);
+        return RunEnd.Failed(timedOut, verdict with { Reason = JobTransitionReason.Timeout });
     }
 
     /// <summary>The job's stored timeout, or DefaultJobTimeout when another writer stored one Bellhop would refuse.</summary>
@@ -529,8 +713,14 @@ internal sealed class ClaimLoop(
         return fallback;
     }
 
-    private async Task HeartbeatAsync(IJobStore store, ClaimedJob claimed, LeaseReckoning lease, CancellationToken stop)
+    /// <summary>
+    /// Renews the run's lease every LeaseDuration / 3 until <paramref name="stop"/>. A renewal the store refuses makes the
+    /// run stale and ends the renewals; a handler still running then is warned about and recorded in its attempt, and its
+    /// slot comes back, since the node no longer holds its claim.
+    /// </summary>
+    private async Task HeartbeatAsync(IJobStore store, JobRun run, LeaseReckoning lease, SemaphoreSlim slots, CancellationToken stop)
     {
+        var claimed = run.Claimed;
         var interval = lease.Duration / 3;
         var failing = false;
         while (true)
@@ -576,6 +766,7 @@ internal sealed class ClaimLoop(
             {
                 lease.Lost();
                 BellhopLog.LeaseRenewalRefused(logger, claimed.Job.Id);
+                await LostLeaseAsync(store, run, slots).ConfigureAwait(false);
                 return;
             }
 
@@ -592,6 +783,27 @@ internal sealed class ClaimLoop(
         }
     }
 
+    /// <summary>
+    /// Lets go of a run whose renewal the store refused while its handler still runs: the store no longer shows this
+    /// node's lease, so the slot comes back and the node may claim again, while the handler runs on outside the limit.
+    /// </summary>
+    private async Task LostLeaseAsync(IJobStore store, JobRun run, SemaphoreSlim slots)
+    {
+        if (!run.TryDetach())
+        {
+            return;
+        }
+
+        var job = run.Job;
+        BellhopLog.HandlerLostLease(logger, job.Id, job.Name, job.Attempt, node.Id);
+        if (run.TryGiveSlotBack())
+        {
+            slots.Release();
+        }
+
+        await RecordDetachmentAsync(store, run, AttemptDetachment.LeaseLost).ConfigureAwait(false);
+    }
+
     /// <summary>Marks the job succeeded, with the parameters the run set, and then raises OnSucceeded.</summary>
     private async Task SucceedAsync(
         IJobStore store, ClaimedJob claimed, IReadOnlyDictionary<string, string>? parameters, LeaseReckoning lease, CancellationToken stopping)
@@ -601,11 +813,13 @@ internal sealed class ClaimLoop(
             store,
             claimed,
             "succeeded",
-            JobTransitionReason.Succeeded,
-            () => store.MarkJobSucceededAsync(job.Id, claimed.LeaseToken, node.Id, parameters, CancellationToken.None),
+            [JobTransitionReason.Succeeded],
+            async () => await store.MarkJobSucceededAsync(job.Id, claimed.LeaseToken, node.Id, parameters, CancellationToken.None).ConfigureAwait(false)
+                ? JobState.Succeeded
+                : null,
             lease,
             stopping).ConfigureAwait(false);
-        if (recorded)
+        if (recorded is not null)
         {
             BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
             await events.SucceededAsync(EventOf(job), stopping).ConfigureAwait(false);
@@ -614,7 +828,9 @@ internal sealed class ClaimLoop(
 
     /// <summary>
     /// Marks the job failed, to be retried after its backoff, or dead-lettered, as <paramref name="verdict"/> says, with the
-    /// exception and the parameters the run set, and then raises OnFailed or OnDeadLettered.
+    /// exception and the parameters the run set, and then raises OnFailed or OnDeadLettered. A retry or a timeout that the
+    /// store refuses because the job's cancellation was requested meanwhile marks the job cancelled instead, and raises
+    /// OnCancelled.
     /// </summary>
     private async Task FailAsync(
         IJobStore store,
@@ -627,44 +843,95 @@ internal sealed class ClaimLoop(
     {
         var job = claimed.Job;
         var failure = JobFailure.From(exception);
+        var cancellable = verdict.Delay is not null || verdict.Reason == JobTransitionReason.Timeout;
         var recorded = await RecordAsync(
             store,
             claimed,
             verdict.Delay is null ? "dead-lettered" : "failed",
-            verdict.Reason,
-            () => store.MarkJobFailedAsync(job.Id, claimed.LeaseToken, node.Id, failure, verdict.Delay, verdict.Reason, parameters, CancellationToken.None),
+            cancellable ? [verdict.Reason, JobTransitionReason.Cancelled] : [verdict.Reason],
+            async () =>
+            {
+                var state = verdict.Delay is null ? JobState.DeadLettered : JobState.Failed;
+                if (await store.MarkJobFailedAsync(
+                    job.Id, claimed.LeaseToken, node.Id, failure, verdict.Delay, verdict.Reason, parameters, CancellationToken.None).ConfigureAwait(false))
+                {
+                    return state;
+                }
+
+                // Refused also when the job's cancellation was requested since this node last read the requests.
+                return cancellable && await store.MarkJobCancelledAsync(
+                    job.Id, claimed.LeaseToken, node.Id, failure, parameters, CancellationToken.None).ConfigureAwait(false)
+                    ? JobState.Cancelled
+                    : null;
+            },
             lease,
             stopping).ConfigureAwait(false);
-        if (!recorded)
-        {
-            return;
-        }
 
         var jobEvent = EventOf(job, exception);
-        if (verdict.Delay is { } delay)
+        switch (recorded)
         {
-            BellhopLog.JobRetryScheduled(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, delay);
-            await events.FailedAsync(jobEvent, stopping).ConfigureAwait(false);
+            case JobState.Failed:
+                BellhopLog.JobRetryScheduled(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, verdict.Delay!.Value);
+                await events.FailedAsync(jobEvent, stopping).ConfigureAwait(false);
+                break;
+            case JobState.DeadLettered:
+                BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, verdict.Reason);
+                health.JobDeadLettered();
+                await events.DeadLetteredAsync(jobEvent, stopping).ConfigureAwait(false);
+                break;
+            case JobState.Cancelled:
+                BellhopLog.RequestedCancellationDone(
+                    logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, "ended in a failure that would have been retried, or a timeout");
+                await events.CancelledAsync(jobEvent, stopping).ConfigureAwait(false);
+                break;
         }
-        else
+    }
+
+    /// <summary>
+    /// Marks the job cancelled, as its cancellation was requested, with the exception, if any, and the parameters the run
+    /// set, and then raises OnCancelled.
+    /// </summary>
+    private async Task CancelAsync(
+        IJobStore store,
+        ClaimedJob claimed,
+        Exception? exception,
+        IReadOnlyDictionary<string, string>? parameters,
+        string ending,
+        LeaseReckoning lease,
+        CancellationToken stopping)
+    {
+        var job = claimed.Job;
+        var failure = exception is null ? null : JobFailure.From(exception);
+        var recorded = await RecordAsync(
+            store,
+            claimed,
+            "cancelled",
+            [JobTransitionReason.Cancelled],
+            async () => await store.MarkJobCancelledAsync(job.Id, claimed.LeaseToken, node.Id, failure, parameters, CancellationToken.None).ConfigureAwait(false)
+                ? JobState.Cancelled
+                : null,
+            lease,
+            stopping).ConfigureAwait(false);
+        if (recorded is not null)
         {
-            BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, verdict.Reason);
-            health.JobDeadLettered();
-            await events.DeadLetteredAsync(jobEvent, stopping).ConfigureAwait(false);
+            BellhopLog.RequestedCancellationDone(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, ending);
+            await events.CancelledAsync(EventOf(job, exception), stopping).ConfigureAwait(false);
         }
     }
 
     /// <summary>
     /// Writes the attempt's outcome. A write that fails is tried again every PollInterval, and once more when the lease
-    /// ends by the node's reckoning, unless the worker is stopping; after that the job is left to its lease.
+    /// ends by the node's reckoning, unless the worker is stopping; after that the job is left to its lease. The write
+    /// answers the state it left the job in, or null when the store refused it, and <paramref name="reasons"/> are the
+    /// reasons it records, by which a try whose answer was lost is recognised.
     /// </summary>
-    /// <returns>Whether the store recorded the outcome; a refusal or a write given up is logged here.</returns>
-    private async Task<bool> RecordAsync(
+    /// <returns>The state the store left the job in; null when it recorded nothing, a refusal or a write given up, which is logged here.</returns>
+    private async Task<JobState?> RecordAsync(
         IJobStore store,
         ClaimedJob claimed,
         string outcome,
-        JobTransitionReason reason,
-        Func<Task<bool>> write,
+        IReadOnlyList<JobTransitionReason> reasons,
+        Func<Task<JobState?>> write,
         LeaseReckoning lease,
         CancellationToken stopping)
     {
@@ -672,11 +939,13 @@ internal sealed class ClaimLoop(
         var interval = options.Value.PollInterval;
         for (var attempts = 1; ; attempts++)
         {
-            bool? marked = null;
+            var answered = false;
+            JobState? marked = null;
             try
             {
                 // Not cancelled by stopping: a stopping node still records how the attempts it ran ended.
                 marked = await write().ConfigureAwait(false);
+                answered = true;
             }
             catch (Exception exception)
             {
@@ -684,7 +953,7 @@ internal sealed class ClaimLoop(
                 if (stopping.IsCancellationRequested || lease.Remaining <= TimeSpan.Zero)
                 {
                     BellhopLog.JobCompletionAbandoned(logger, job.Id, job.Name, outcome, attempts, exception);
-                    return false;
+                    return null;
                 }
 
                 if (attempts == 1)
@@ -697,16 +966,21 @@ internal sealed class ClaimLoop(
                 }
             }
 
-            if (marked is { } answered)
+            if (answered)
             {
-                // Outside the try: a failed check is not a failed write, and is not tried again.
-                if (answered || (attempts > 1 && await EarlierTryMarkedAsync(store, job, reason).ConfigureAwait(false)))
+                if (marked is not null)
                 {
-                    return true;
+                    return marked;
+                }
+
+                // Outside the try: a failed check is not a failed write, and is not tried again.
+                if (attempts > 1 && await EarlierTryMarkedAsync(store, job, reasons).ConfigureAwait(false) is { } earlier)
+                {
+                    return earlier;
                 }
 
                 BellhopLog.JobCompletionRefused(logger, job.Id, job.Name, outcome);
-                return false;
+                return null;
             }
 
             // A PollInterval longer than what is left of the lease still leaves a last try when the lease ends.
@@ -732,14 +1006,15 @@ internal sealed class ClaimLoop(
     /// history that brought the count to the run's attempt, whatever came after it: a failed job may already have been
     /// retried. No later claim can bring it there again, since only this node's shutdown could release this run's claim,
     /// and it does not once the run writes its outcome. The transition right after that claim must be this node's, with
-    /// the outcome's reason.
+    /// one of the outcome's reasons.
     /// </summary>
-    private async Task<bool> EarlierTryMarkedAsync(IJobStore store, JobInfo job, JobTransitionReason reason)
+    /// <returns>The state the earlier try left the job in; null when no earlier try wrote the outcome.</returns>
+    private async Task<JobState?> EarlierTryMarkedAsync(IJobStore store, JobInfo job, IReadOnlyList<JobTransitionReason> reasons)
     {
         var history = await store.GetJobHistoryAsync(job.Id, CancellationToken.None).ConfigureAwait(false);
         if (history is null)
         {
-            return false;
+            return null;
         }
 
         var attempt = 0;
@@ -758,11 +1033,23 @@ internal sealed class ClaimLoop(
 
         if (claimAt < 0)
         {
-            return false;
+            return null;
         }
 
         var ended = history[claimAt + 1];
-        return history[claimAt].Node == node.Id && ended.From == JobState.Processing && ended.Reason == reason && ended.Node == node.Id;
+        return history[claimAt].Node == node.Id && ended.From == JobState.Processing && reasons.Contains(ended.Reason) && ended.Node == node.Id
+            ? ended.To
+            : null;
+    }
+
+    /// <summary>
+    /// How a run whose handler ended is written: cancelled, failed with a verdict, or, when neither, succeeded.
+    /// </summary>
+    private readonly record struct RunEnd(bool Cancel, Exception? Exception, RetryVerdict? Verdict, string Ending)
+    {
+        public static RunEnd Cancelled(Exception? exception, string ending) => new(true, exception, null, ending);
+
+        public static RunEnd Failed(Exception exception, RetryVerdict verdict) => new(false, exception, verdict, string.Empty);
     }
 
     /// <summary>

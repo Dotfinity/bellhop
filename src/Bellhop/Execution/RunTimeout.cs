@@ -3,7 +3,8 @@ namespace Bellhop.Execution;
 /// <summary>
 /// The timeout of one run of a job, counted from when it is created: once the timeout has passed, <see cref="Token"/>
 /// is signalled, and a run still going <see cref="GracePeriod"/> later is abandoned. The node's shutdown can signal the
-/// token instead, which ends the timeout: whichever signals first decides why the run was cancelled.
+/// token instead, which ends the timeout: whichever of the two signals first decides why the run was cancelled. A
+/// cancellation request signals the token too, and leaves the timeout running.
 /// </summary>
 internal sealed class RunTimeout : IDisposable
 {
@@ -30,7 +31,10 @@ internal sealed class RunTimeout : IDisposable
 
     public TimeSpan GracePeriod { get; }
 
-    /// <summary>Gets the token the run's handler is given, signalled once the timeout has passed or the node shuts down.</summary>
+    /// <summary>
+    /// Gets the token the run's handler is given, signalled once the timeout has passed, the node shuts down or the job's
+    /// cancellation was requested.
+    /// </summary>
     public CancellationToken Token => _signal.Token;
 
     /// <summary>Whether the timeout signalled the token, before any shutdown did.</summary>
@@ -93,7 +97,8 @@ internal sealed class RunTimeout : IDisposable
 
     /// <summary>
     /// Signals the token because the node is shutting down, unless the timeout has signalled it already, and stops the
-    /// timeout, so a run signalled for the shutdown never times out afterwards.
+    /// timeout, so a run signalled for the shutdown never times out afterwards. A token already signalled for a
+    /// cancellation request still counts as signalled for the shutdown.
     /// </summary>
     /// <returns>The token's callbacks, which run on the thread pool; completed when there was nothing to signal.</returns>
     public Task SignalShutdownAsync()
@@ -107,11 +112,24 @@ internal sealed class RunTimeout : IDisposable
             }
 
             _shutdown = true;
-            signalling = _signalling = _signal.CancelAsync();
+            signalling = Signal();
         }
 
         _timer.Dispose();
         return signalling;
+    }
+
+    /// <summary>
+    /// Signals the token because the job's cancellation was requested. The timeout keeps running, so a handler that
+    /// ignores the token is still abandoned <see cref="GracePeriod"/> after its timeout.
+    /// </summary>
+    /// <returns>The token's callbacks, which run on the thread pool; completed when there was nothing to signal.</returns>
+    public Task SignalCancellationAsync()
+    {
+        lock (_gate)
+        {
+            return _disposed ? Task.CompletedTask : Signal();
+        }
     }
 
     public void Dispose()
@@ -155,9 +173,23 @@ internal sealed class RunTimeout : IDisposable
             }
 
             _timedOut = true;
-            _signalling = _signal.CancelAsync();
+            Signal();
         }
 
         _elapsed.TrySetResult();
+    }
+
+    /// <summary>
+    /// Signals the token once, under the lock; a later signal returns the first one's callbacks rather than replacing
+    /// them, so <see cref="Dispose"/> still waits for those.
+    /// </summary>
+    private Task Signal()
+    {
+        if (!_signal.IsCancellationRequested)
+        {
+            _signalling = _signal.CancelAsync();
+        }
+
+        return _signalling;
     }
 }

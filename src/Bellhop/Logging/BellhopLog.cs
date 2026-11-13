@@ -286,6 +286,12 @@ internal static partial class BellhopLog
             "AddJob or AddJobsFromAssemblyContaining; the background duties still run.")]
     public static partial void NothingToClaim(ILogger logger);
 
+    [LoggerMessage(EventId = 2039, EventName = "CancellationCheckFailedAtShutdown", Level = LogLevel.Warning,
+        Message = "Bellhop could not read which of this draining node's jobs have a cancellation request, so its shutdown " +
+            "check decides with the requests it read before. A job whose request it missed is not handed back: the store " +
+            "refuses that, and the job ends when its lease does: cancelled, or dead-lettered at its last attempt.")]
+    public static partial void CancellationCheckFailedAtShutdown(ILogger logger, Exception exception);
+
     [LoggerMessage(EventId = 2040, EventName = "QueuePaused", Level = LogLevel.Information,
         Message = "Queue \"{Queue}\" is paused: no node claims its jobs until it is resumed. Jobs already running keep running.")]
     public static partial void QueuePaused(ILogger logger, string queue);
@@ -466,7 +472,7 @@ internal static partial class BellhopLog
         Message = "Job {JobId} (\"{JobName}\") timed out at attempt {Attempt} of {MaxAttempts}: its handler was still " +
             "running {GracePeriod} after its timeout signalled its token, so node {Node} abandoned it. The handler keeps " +
             "running in the process, outside the node's concurrency limit, and whatever it returns or throws is ignored. " +
-            "The job is retried or dead-lettered; the next entry for it says which.")]
+            "The job is retried, dead-lettered, or cancelled when its cancellation was requested; the next entry for it says which.")]
     public static partial void HandlerAbandoned(ILogger logger, JobId jobId, string jobName, int attempt, int maxAttempts, TimeSpan gracePeriod, string node);
 
     [LoggerMessage(EventId = 2093, EventName = "StoredTimeoutInvalid", Level = LogLevel.Warning,
@@ -503,6 +509,69 @@ internal static partial class BellhopLog
             "still within TimeoutGracePeriod when ShutdownTimeout passed, so it is not handed back, and the attempt counts: " +
             "it fails with reason Timeout if the handler still ends in this process, and is taken back once its lease ends otherwise.")]
     public static partial void TimedOutJobLeftAtShutdown(ILogger logger, JobId jobId, string jobName, int attempt, int maxAttempts);
+
+    [LoggerMessage(EventId = 2075, EventName = "JobCancelled", Level = LogLevel.Information,
+        Message = "Job {JobId} (\"{JobName}\") was cancelled from {FromState} by node {Node}. It does not run again.")]
+    public static partial void JobCancelled(ILogger logger, JobId jobId, string jobName, JobState fromState, string node);
+
+    [LoggerMessage(EventId = 2076, EventName = "JobCancellationRequested", Level = LogLevel.Information,
+        Message = "The cancellation of job {JobId} (\"{JobName}\") was requested while node {LeaseOwner} runs attempt " +
+            "{Attempt}. That node signals the handler's cancellation token within PollInterval; the job is cancelled when " +
+            "the handler throws OperationCanceledException, and is never run again unless it succeeds or is dead-lettered.")]
+    public static partial void JobCancellationRequested(ILogger logger, JobId jobId, string jobName, string? leaseOwner, int attempt);
+
+    [LoggerMessage(EventId = 2077, EventName = "JobCancellationSignalled", Level = LogLevel.Information,
+        Message = "The cancellation of job {JobId} (\"{JobName}\") was requested, so node {Node} signalled the cancellation " +
+            "token of its handler at attempt {Attempt}.")]
+    public static partial void JobCancellationSignalled(ILogger logger, JobId jobId, string jobName, int attempt, string node);
+
+    [LoggerMessage(EventId = 2078, EventName = "RequestedCancellationDone", Level = LogLevel.Information,
+        Message = "Job {JobId} (\"{JobName}\") was cancelled at attempt {Attempt} of {MaxAttempts}, as its cancellation was " +
+            "requested and its run {Ending}. It does not run again.")]
+    public static partial void RequestedCancellationDone(ILogger logger, JobId jobId, string jobName, int attempt, int maxAttempts, string ending);
+
+    [LoggerMessage(EventId = 2079, EventName = "JobCancelledOnLeaseExpiry", Level = LogLevel.Warning,
+        Message = "The lease of job {JobId} (\"{JobName}\") ended at attempt {Attempt} of {MaxAttempts} without a renewal, " +
+            "by the store's clock, while its cancellation was requested, so the job is cancelled instead of being enqueued " +
+            "again. If its run is still going, its writes are refused.")]
+    public static partial void JobCancelledOnLeaseExpiry(ILogger logger, JobId jobId, string jobName, int attempt, int maxAttempts);
+
+    [LoggerMessage(EventId = 2085, EventName = "CancellationCheckFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not read which of this node's jobs have a cancellation request (failed checks in a row: " +
+            "{FailedPasses}); it tries again every {Interval}. Until a check succeeds, the handlers of those jobs are not " +
+            "signalled. While the failures last, they are logged at Debug as CancellationCheckStillFailing, and here again " +
+            "once a minute.")]
+    public static partial void CancellationCheckFailed(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2086, EventName = "CancellationCheckStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not read which of this node's jobs have a cancellation request (failed checks in a row: {FailedPasses}); it tries again in {Interval}.")]
+    public static partial void CancellationCheckStillFailing(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2087, EventName = "CancellationCheckRecovered", Level = LogLevel.Information,
+        Message = "Bellhop reads this node's cancellation requests again, after {FailedPasses} failed checks in a row.")]
+    public static partial void CancellationCheckRecovered(ILogger logger, int failedPasses);
+
+    [LoggerMessage(EventId = 2088, EventName = "HandlerAbandonedAtShutdown", Level = LogLevel.Warning,
+        Message = "The handler of job {JobId} (\"{JobName}\") was still running attempt {Attempt} when node {Node} shut down, " +
+            "so the node abandoned it and {Outcome} the job. The handler keeps running in the process, outside the node's " +
+            "concurrency limit, and whatever it returns or throws is ignored.")]
+    public static partial void HandlerAbandonedAtShutdown(ILogger logger, JobId jobId, string jobName, int attempt, string node, string outcome);
+
+    [LoggerMessage(EventId = 2089, EventName = "HandlerLostLease", Level = LogLevel.Warning,
+        Message = "The handler of job {JobId} (\"{JobName}\") is still running attempt {Attempt} on node {Node}, but the " +
+            "store refused to renew its lease: the lease ended and the job was taken back. The handler keeps running " +
+            "outside the node's concurrency limit, which no longer counts it, and whatever it returns or throws is ignored.")]
+    public static partial void HandlerLostLease(ILogger logger, JobId jobId, string jobName, int attempt, string node);
+
+    [LoggerMessage(EventId = 2099, EventName = "DetachmentNotRecorded", Level = LogLevel.Warning,
+        Message = "Bellhop could not record in attempt {Attempt} of job {JobId} that its handler keeps running without its " +
+            "claim ({Detachment}). The handler is still logged here, and the job is unchanged.")]
+    public static partial void DetachmentNotRecorded(ILogger logger, JobId jobId, int attempt, AttemptDetachment detachment, Exception exception);
+
+    [LoggerMessage(EventId = 2003, EventName = "JobCancelFailed", Level = LogLevel.Error,
+        Message = "Bellhop could not cancel job {JobId}. The failure is thrown to the caller. When the store failed or did " +
+            "not answer, the job may still have been cancelled or its request recorded; calling again is safe.")]
+    public static partial void JobCancelFailed(ILogger logger, JobId jobId, Exception exception);
 
     [LoggerMessage(EventId = 2100, EventName = "RecurringJobCreated", Level = LogLevel.Information,
         Message = "Bellhop stored the recurring job \"{RecurringJobName}\" from this node's code ({Schedule}); it next runs at {NextRunAt:O}, by the store's clock.")]

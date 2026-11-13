@@ -5,7 +5,7 @@ using Bellhop.Storage;
 namespace Bellhop.Jobs;
 
 /// <summary>
-/// Creates and reads jobs. Inject it where application code enqueues or schedules work; it is registered by
+/// Creates, reads and cancels jobs. Inject it where application code enqueues or schedules work; it is registered by
 /// <see cref="BellhopBuilder.AddClient"/> and by <see cref="BellhopBuilder.AddWorker(Action{BellhopWorkerOptions})"/>.
 /// Bellhop has no static entry point: replace this interface with a test double to test code that uses it.
 /// </summary>
@@ -119,4 +119,29 @@ public interface IJobClient
     /// <exception cref="InvalidOperationException">The node is not running.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<JobInfo?> GetAsync(JobId jobId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Cancels a job. A job that is scheduled, enqueued, awaiting, failed or unroutable is cancelled at once and never
+    /// runs. For a processing job the request is recorded and its handler's cancellation token is signalled on the node
+    /// running it, within that node's PollInterval; the job is then cancelled when the handler throws
+    /// OperationCanceledException, or when its run would otherwise end in a retry, a timeout, a shutdown or a lost lease.
+    /// A handler that returns normally still makes the job succeeded, and a failure that dead-letters it still does.
+    /// </summary>
+    /// <remarks>
+    /// Cancelling a finished job, or one already cancelled or requested, changes nothing, so calling again is safe. A job
+    /// this call cancels raises <see cref="IJobEvents.OnCancelled"/> on this node before the call returns; one cancelled
+    /// later, once its run has ended, raises it on the node that ran it.
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The job's state after the call: <see cref="JobState.Cancelled"/> when it is cancelled, by this call or before;
+    /// <see cref="JobState.Processing"/> when its cancellation is requested and its handler's outcome decides the rest;
+    /// <see cref="JobState.Succeeded"/> or <see cref="JobState.DeadLettered"/> when it had already finished and nothing
+    /// changed; null when no job has that id.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">The node is not running.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobState?> CancelAsync(JobId jobId, CancellationToken ct = default);
 }

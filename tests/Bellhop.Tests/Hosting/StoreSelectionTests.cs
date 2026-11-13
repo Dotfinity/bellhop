@@ -275,6 +275,19 @@ internal sealed class DisposableJobStore : IJobStore, IDisposable
     public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
         Task.FromResult(false);
 
+    public Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct) =>
+        Task.FromResult<JobCancellation?>(null);
+
+    public Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<JobId>>([]);
+
+    public Task<bool> MarkJobCancelledAsync(
+        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+        Task.FromResult(false);
+
+    public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
+        Task.FromResult(false);
+
     public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<NodeRecord>>([]);
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => Task.FromResult(TimeSpan.Zero);

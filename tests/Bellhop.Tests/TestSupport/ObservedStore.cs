@@ -34,6 +34,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _recurringReads;
     private int _schemaReads;
     private int _migrateCalls;
+    private int _cancellationReads;
     private Exception? _schemaFailure;
 
     public IJobStore Inner => inner;
@@ -222,6 +223,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         SweepFailure = failure;
         PromoteFailure = failure;
         RecoveryFailure = failure;
+        CancellationReadFailure = failure;
+        DetachmentRecordFailure = failure;
     }
 
     /// <summary>Thrown by GetUtcNowAsync instead of reading the store's clock, as by a store that cannot be reached.</summary>
@@ -561,6 +564,46 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             Interlocked.Increment(ref _releaseCalls);
         }
     }
+
+    /// <summary>Thrown by CancelJobAsync instead of cancelling the job.</summary>
+    public Exception? CancelFailure { get; set; }
+
+    public Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct) =>
+        CancelFailure is { } failure ? Task.FromException<JobCancellation?>(failure) : inner.CancelJobAsync(jobId, node, ct);
+
+    /// <summary>Thrown by GetCancellationRequestsAsync instead of reading the requests.</summary>
+    public Exception? CancellationReadFailure { get; set; }
+
+    /// <summary>The GetCancellationRequestsAsync calls so far, failed ones included.</summary>
+    public int CancellationReads => Volatile.Read(ref _cancellationReads);
+
+    public Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _cancellationReads);
+        return CancellationReadFailure is { } failure
+            ? Task.FromException<IReadOnlyList<JobId>>(failure)
+            : inner.GetCancellationRequestsAsync(node, ct);
+    }
+
+    public async Task<bool> MarkJobCancelledAsync(
+        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
+    {
+        await HeldOutcomeAsync();
+        if (CompletionFailure is { } thrown)
+        {
+            throw thrown;
+        }
+
+        return await inner.MarkJobCancelledAsync(jobId, leaseToken, node, failure, parameters, ct);
+    }
+
+    /// <summary>Thrown by RecordDetachmentAsync instead of recording the handler.</summary>
+    public Exception? DetachmentRecordFailure { get; set; }
+
+    public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
+        DetachmentRecordFailure is { } failure
+            ? Task.FromException<bool>(failure)
+            : inner.RecordDetachmentAsync(jobId, leaseToken, detachment, ct);
 
     public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => inner.GetNodesAsync(ct);
 

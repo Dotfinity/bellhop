@@ -30,6 +30,14 @@ public sealed class JobTransition
     public JobFailure? Failure { get; init; }
 
     /// <summary>
+    /// Gets, on the transition that started an attempt (<see cref="JobTransitionReason.Claimed"/>), why that attempt's
+    /// handler kept running after its node gave it up, outside the node's concurrency limit; null when it did not, and
+    /// on every other transition.
+    /// </summary>
+    /// <seealso cref="IJobStore.RecordDetachmentAsync"/>
+    public AttemptDetachment? Detachment { get; init; }
+
+    /// <summary>
     /// Why a node id cannot be stored, or null when it can. It never quotes the value, so control characters in it
     /// cannot reach a log line or an exception message.
     /// </summary>

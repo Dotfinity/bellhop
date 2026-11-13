@@ -351,6 +351,8 @@ public class RecordingObserver(EventLog log) : IJobEvents
     public Task OnStarted(JobEvent jobEvent, CancellationToken ct) => log.Record(nameof(OnStarted), jobEvent, this);
 
     public Task OnSucceeded(JobEvent jobEvent, CancellationToken ct) => log.Record(nameof(OnSucceeded), jobEvent, this);
+
+    public Task OnCancelled(JobEvent jobEvent, CancellationToken ct) => log.Record(nameof(OnCancelled), jobEvent, this);
 }
 
 public sealed class SecondObserver(EventLog log) : RecordingObserver(log);

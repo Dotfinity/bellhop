@@ -666,6 +666,8 @@ public sealed class EnqueueTests
             where TJob : notnull => EnqueueAsync(job, options, ct);
 
         public Task<JobInfo?> GetAsync(JobId jobId, CancellationToken ct = default) => Task.FromResult<JobInfo?>(null);
+
+        public Task<JobState?> CancelAsync(JobId jobId, CancellationToken ct = default) => Task.FromResult<JobState?>(null);
     }
 
     private sealed class ThrowingSerializer : IJobSerializer
@@ -730,6 +732,19 @@ public sealed class EnqueueTests
 
         public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
             _inner.ReleaseJobAsync(jobId, leaseToken, node, ct);
+
+        public Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct) =>
+            _inner.CancelJobAsync(jobId, node, ct);
+
+        public Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct) =>
+            _inner.GetCancellationRequestsAsync(node, ct);
+
+        public Task<bool> MarkJobCancelledAsync(
+            JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+            _inner.MarkJobCancelledAsync(jobId, leaseToken, node, failure, parameters, ct);
+
+        public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
+            _inner.RecordDetachmentAsync(jobId, leaseToken, detachment, ct);
 
         public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => _inner.GetNodesAsync(ct);
 

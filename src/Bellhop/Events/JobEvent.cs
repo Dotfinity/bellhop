@@ -21,8 +21,9 @@ public sealed class JobEvent
     public required string Node { get; init; }
 
     /// <summary>
-    /// Gets the exception the attempt failed with, for a failure or a dead letter whose last attempt threw or timed out (a
-    /// <see cref="TimeoutException"/>); null otherwise, as for a job dead-lettered because its lease ended.
+    /// Gets the exception the attempt failed with, for a failure, a dead letter or a cancellation whose last attempt threw
+    /// or timed out (a <see cref="TimeoutException"/>); null otherwise, as for a job dead-lettered because its lease ended
+    /// or cancelled because its handler honoured the cancellation.
     /// </summary>
     public Exception? Exception { get; init; }
 }

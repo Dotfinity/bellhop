@@ -10,8 +10,8 @@ namespace Bellhop.Nodes;
 
 /// <summary>
 /// The background duty that takes back the jobs whose lease has ended, because the node running them crashed, was cut
-/// off from the store or stalled: each is enqueued again with its attempt counted, or dead-lettered at its last attempt.
-/// Only the worker runs it, so a node without AddWorker recovers nothing.
+/// off from the store or stalled: each is enqueued again with its attempt counted, cancelled when its cancellation was
+/// requested, or dead-lettered at its last attempt. Only the worker runs it, so a node without AddWorker recovers nothing.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -21,9 +21,9 @@ namespace Bellhop.Nodes;
 /// job runs again within about LeaseDuration plus PollInterval. The node's clock only paces it.
 /// </para>
 /// <para>
-/// A job enqueued again raises no event; one dead-lettered raises OnDeadLettered on this node once the store has moved
-/// it, in a task of its own, as a run raises its events, so a slow observer holds up neither recovery nor the other
-/// events. While the store keeps failing, only the first failure and then one a minute are warnings. Each pass and each
+/// A job enqueued again raises no event; one dead-lettered or cancelled raises OnDeadLettered or OnCancelled on this
+/// node once the store has moved it, in a task of its own, as a run raises its events, so a slow observer holds up
+/// neither recovery nor the other events. While the store keeps failing, only the first failure and then one a minute are warnings. Each pass and each
 /// dead letter is reported to <see cref="HealthSignals"/>, as the claim loop's are.
 /// </para>
 /// </remarks>
@@ -146,16 +146,21 @@ internal sealed class LeaseRecoveryDuty(
                 $"The store {store.GetType().FullName} returned no list from RecoverExpiredLeasesAsync; it must return the jobs it moved.");
         foreach (var job in recovered)
         {
-            if (job.State == JobState.DeadLettered)
+            var jobEvent = EventOf(job);
+            switch (job.State)
             {
-                BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, JobTransitionReason.Interrupted);
-                health.JobDeadLettered();
-                var jobEvent = EventOf(job);
-                Track(Task.Run(() => events.DeadLetteredAsync(jobEvent, stopping), CancellationToken.None));
-            }
-            else
-            {
-                BellhopLog.JobInterrupted(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts);
+                case JobState.DeadLettered:
+                    BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, JobTransitionReason.Interrupted);
+                    health.JobDeadLettered();
+                    Track(Task.Run(() => events.DeadLetteredAsync(jobEvent, stopping), CancellationToken.None));
+                    break;
+                case JobState.Cancelled:
+                    BellhopLog.JobCancelledOnLeaseExpiry(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts);
+                    Track(Task.Run(() => events.CancelledAsync(jobEvent, stopping), CancellationToken.None));
+                    break;
+                default:
+                    BellhopLog.JobInterrupted(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts);
+                    break;
             }
         }
 

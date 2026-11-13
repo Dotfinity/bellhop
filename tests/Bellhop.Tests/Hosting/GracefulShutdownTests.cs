@@ -655,8 +655,10 @@ public sealed class GracefulShutdownTests
 
     [Fact]
     [Trait("Req", "REQ-140")]
+    [Trait("Req", "REQ-190")]
+    [Trait("Req", "REQ-191")]
     [Trait("Req", "REQ-29")]
-    public async Task JobWhoseCancellationWasRequestedBeforeTheCheck_IsNotHandedBack_AndTheNodeStillStops()
+    public async Task JobWhoseCancellationWasRequestedBeforeTheCheck_IsCancelledNotHandedBack_AndTheNodeStopsAfterThatWrite()
     {
         var log = new TimeoutLog();
         var (store, storeClock) = RetryTesting.FollowingStore();
@@ -667,20 +669,23 @@ public sealed class GracefulShutdownTests
             await node.Host.StartAsync(Ct);
             await Eventually.Async(() => log.HasStarted(1), "the handler started");
             var (stop, stoppedAt) = await node.BeginStopAsync();
-            ((InMemoryJobStore)store.Inner).RequestCancellation(id).Should().BeTrue();
+            (await store.Inner.CancelJobAsync(id, "operator", Ct))!.Job.CancellationRequested.Should().BeTrue();
 
             await node.AdvanceToAsync(stoppedAt + TimeSpan.FromSeconds(5));
             await stop.StoppedAsync();
 
             node.Host.Node().State.Should().Be(NodeState.Stopped);
             log.Run(1).Token.IsCancellationRequested.Should().BeTrue();
+            log.Run(1).HasEnded.Should().BeFalse("the node stops without waiting for the abandoned handler");
             var job = store.Inner.Job(id);
-            (job.State, job.Attempt, job.LeaseOwner).Should().Be((JobState.Processing, 1, node.Id), "its cancellation, not a release, decides it");
+            (job.State, job.Attempt, job.LeaseOwner).Should().Be((JobState.Cancelled, 1, (string?)null), "its cancellation, not a release, decides it");
+            var cancelled = store.Inner.History(id)[^1];
+            (cancelled.From, cancelled.Reason, cancelled.Node).Should().Be((JobState.Processing, JobTransitionReason.Cancelled, node.Id));
             store.Inner.History(id).Should().NotContain(t => t.Reason == JobTransitionReason.Shutdown);
-            var refused = node.Logged("JobReleaseRefused").Should().ContainSingle().Subject;
-            (refused.EventId.Id, refused.Level).Should().Be((2096, LogLevel.Warning));
-            refused.Message.Should().Contain(id.Value);
+            store.ReleaseCalls.Should().Be(0, "a job whose cancellation was requested is not offered for release");
             node.Logged("JobReleasedAtShutdown").Should().BeEmpty();
+            node.Logged("JobReleaseRefused").Should().BeEmpty();
+            node.Logged("HandlerAbandonedAtShutdown").Should().ContainSingle().Which.Message.Should().Contain(id.Value).And.Contain("cancelled");
         }
         finally
         {

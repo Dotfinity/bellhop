@@ -234,6 +234,7 @@ public sealed class InMemoryJobStore : IJobStore
                 job.LeaseOwner = claim.Node;
                 job.LeaseToken = (++_lastLeaseToken).ToString("D19", CultureInfo.InvariantCulture);
                 job.LeaseExpiresAt = expiresAt;
+                job.ClaimsByToken.Add(job.LeaseToken, job.History.Count);
                 job.Record(JobState.Enqueued, JobState.Processing, now, claim.Node, JobTransitionReason.Claimed);
                 return Task.FromResult<ClaimedJob?>(new ClaimedJob(job.ToInfo(), job.LeaseToken));
             }
@@ -326,7 +327,8 @@ public sealed class InMemoryJobStore : IJobStore
 
         lock (_gate)
         {
-            if (FindHeld(jobId, leaseToken) is not { } job)
+            if (FindHeld(jobId, leaseToken) is not { } job ||
+                (job.CancellationRequested && (retryDelay is not null || reason == JobTransitionReason.Timeout)))
             {
                 return Task.FromResult(false);
             }
@@ -384,7 +386,9 @@ public sealed class InMemoryJobStore : IJobStore
             var recovered = new List<JobInfo>(expired.Count);
             foreach (var job in expired)
             {
-                var state = job.Attempt < job.MaxAttempts ? JobState.Enqueued : JobState.DeadLettered;
+                var state = job.Attempt >= job.MaxAttempts ? JobState.DeadLettered
+                    : job.CancellationRequested ? JobState.Cancelled
+                    : JobState.Enqueued;
                 job.State = state;
                 job.LeaseOwner = null;
                 job.LeaseToken = null;
@@ -429,23 +433,122 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
-    /// <summary>
-    /// Records that a processing job's cancellation was requested, which keeps <see cref="ReleaseJobAsync"/> from handing
-    /// it back. Requesting a job's cancellation is not part of the store contract yet, so tests set it here.
-    /// </summary>
-    /// <returns>True when the job is processing and the request was recorded; false when it is unknown or not processing.</returns>
-    internal bool RequestCancellation(JobId jobId)
+    /// <inheritdoc/>
+    public Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
         lock (_gate)
         {
-            if (_jobs.GetValueOrDefault(jobId) is not { State: JobState.Processing } job)
+            if (_jobs.GetValueOrDefault(jobId) is not { } job)
             {
-                return false;
+                return Task.FromResult<JobCancellation?>(null);
             }
 
-            job.CancellationRequested = true;
-            return true;
+            var previous = job.State;
+            var changed = true;
+            switch (job.State)
+            {
+                case JobState.Processing:
+                    changed = !job.CancellationRequested;
+                    job.CancellationRequested = true;
+                    break;
+                case JobState.Scheduled or JobState.Enqueued or JobState.Awaiting or JobState.Failed or JobState.Unroutable:
+                    RemoveFromQueues(job);
+                    job.State = JobState.Cancelled;
+                    job.RetryAt = null;
+                    job.Record(previous, JobState.Cancelled, Now(), node, JobTransitionReason.Cancelled);
+                    break;
+                default:
+                    changed = false;
+                    break;
+            }
+
+            return Task.FromResult<JobCancellation?>(new JobCancellation(job.ToInfo(), previous, changed));
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct)
+    {
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<JobId>>(
+                _jobs.Values
+                    .Where(job => job is { State: JobState.Processing, CancellationRequested: true } &&
+                        string.Equals(job.LeaseOwner, node, StringComparison.Ordinal))
+                    .Select(job => job.Id)
+                    .Order(ByValue)
+                    .ToList());
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> MarkJobCancelledAsync(
+        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobTransition.RequireNode(node, nameof(node));
+        var stored = parameters is null ? null : CopyParameters(parameters, nameof(parameters));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (FindHeld(jobId, leaseToken) is not { CancellationRequested: true } job)
+            {
+                return Task.FromResult(false);
+            }
+
+            job.State = JobState.Cancelled;
+            job.Parameters = stored ?? job.Parameters;
+            job.LeaseOwner = null;
+            job.LeaseToken = null;
+            job.LeaseExpiresAt = null;
+            job.Record(JobState.Processing, JobState.Cancelled, Now(), node, JobTransitionReason.Cancelled, failure);
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        if (!Enum.IsDefined(detachment))
+        {
+            throw new ArgumentOutOfRangeException(nameof(detachment), detachment, "The reason is not a defined value.");
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (_jobs.GetValueOrDefault(jobId) is not { } job || !job.ClaimsByToken.TryGetValue(leaseToken, out var index))
+            {
+                return Task.FromResult(false);
+            }
+
+            if (job.History[index] is { Detachment: null } claim)
+            {
+                job.History[index] = new JobTransition
+                {
+                    From = claim.From,
+                    To = claim.To,
+                    At = claim.At,
+                    Node = claim.Node,
+                    Reason = claim.Reason,
+                    Failure = claim.Failure,
+                    Detachment = detachment,
+                };
+            }
+
+            return Task.FromResult(true);
         }
     }
 
@@ -766,6 +869,25 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <summary>
+    /// Removes a job and its history directly, for tests that need a job that is no longer stored before deletion and
+    /// retention exist. No transition is recorded.
+    /// </summary>
+    /// <returns>True when the job was stored.</returns>
+    internal bool RemoveForTest(JobId jobId)
+    {
+        lock (_gate)
+        {
+            if (!_jobs.Remove(jobId, out var job))
+            {
+                return false;
+            }
+
+            RemoveFromQueues(job);
+            return true;
+        }
+    }
+
     /// <inheritdoc/>
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
@@ -922,7 +1044,8 @@ public sealed class InMemoryJobStore : IJobStore
             _enqueued.Add(job.Queue, waiting);
         }
 
-        waiting.Add((job.Priority, ++_lastEnqueueOrder, job.Id));
+        job.EnqueueOrder = ++_lastEnqueueOrder;
+        waiting.Add((job.Priority, job.EnqueueOrder, job.Id));
     }
 
     private void AddUnroutable(StoredJob job)
@@ -943,6 +1066,28 @@ public sealed class InMemoryJobStore : IJobStore
         if (parked.Count == 0)
         {
             _unroutable.Remove(job.Name);
+        }
+    }
+
+    /// <summary>Takes the job out of the set its state keeps it in: due, waiting for a claim, or parked as Unroutable.</summary>
+    private void RemoveFromQueues(StoredJob job)
+    {
+        switch (job.State)
+        {
+            case JobState.Scheduled or JobState.Failed:
+                if ((job.State == JobState.Scheduled ? job.ScheduledAt : job.RetryAt) is { } due)
+                {
+                    _due.Remove((due, job.Id));
+                }
+
+                break;
+            case JobState.Enqueued:
+                var waiting = _enqueued[job.Queue];
+                RemoveEnqueued(job.Queue, waiting, (job.Priority, job.EnqueueOrder, job.Id));
+                break;
+            case JobState.Unroutable:
+                RemoveUnroutable(job);
+                break;
         }
     }
 
@@ -1041,6 +1186,9 @@ public sealed class InMemoryJobStore : IJobStore
         /// <summary>When the job last entered Enqueued, which is when its wait for a claim began.</summary>
         public DateTimeOffset EnqueuedAt { get; set; }
 
+        /// <summary>The job's place among the waiting jobs of its priority, from its latest entry to Enqueued.</summary>
+        public long EnqueueOrder { get; set; }
+
         public int Attempt { get; set; }
 
         public string? LeaseOwner { get; set; }
@@ -1054,6 +1202,9 @@ public sealed class InMemoryJobStore : IJobStore
         public IReadOnlyDictionary<string, string> Parameters { get; set; } = JobParameters.None;
 
         public List<JobTransition> History { get; } = [];
+
+        /// <summary>The index in <see cref="History"/> of the Claimed transition each lease token started.</summary>
+        public Dictionary<string, int> ClaimsByToken { get; } = new(StringComparer.Ordinal);
 
         public void Record(JobState? from, JobState to, DateTimeOffset at, string node, JobTransitionReason reason, JobFailure? failure = null) =>
             History.Add(new JobTransition { From = from, To = to, At = at, Node = node, Reason = reason, Failure = failure });
@@ -1075,6 +1226,7 @@ public sealed class InMemoryJobStore : IJobStore
             Timeout = job.Timeout,
             LeaseOwner = LeaseOwner,
             LeaseExpiresAt = LeaseExpiresAt,
+            CancellationRequested = CancellationRequested,
             ParentId = job.ParentId,
             TraceParent = job.TraceParent,
             TraceState = job.TraceState,
