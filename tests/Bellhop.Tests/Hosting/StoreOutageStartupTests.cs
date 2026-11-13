@@ -273,6 +273,32 @@ public sealed class StoreOutageStartupTests
         store.ClaimCalls.Should().Be(0);
     }
 
+    [Theory]
+    [Trait("Req", "REQ-25")]
+    [Trait("Req", "REQ-43")]
+    [InlineData(0, 1)]
+    [InlineData(3, 3)]
+    public async Task StartFailsAfterTheHostStarted_TheProcessExitCodeSaysItFailed_UnlessTheApplicationSetItsOwn(int before, int after)
+    {
+        Environment.ExitCode = before;
+        try
+        {
+            var clock = new WaitRecordingClock(JobNode.Start);
+            var store = Unreachable(new InMemoryJobStore(new ManualClock(JobNode.Start)));
+            await using var node = await JobNode.StartAsync(store, worker: true, nodeClock: clock);
+
+            store.Schema = new StoreSchema(2, 1);
+            store.SchemaFailure = null;
+            await node.RunUntilAsync(() => Stopping(node), "the node stopped the application", TimeSpan.FromSeconds(1));
+
+            Environment.ExitCode.Should().Be(after, "a supervisor must not read a node that never ran as a clean exit");
+        }
+        finally
+        {
+            Environment.ExitCode = 0;
+        }
+    }
+
     [Fact]
     [Trait("Req", "REQ-25")]
     public async Task HostStopsWhileTheNodeRetries_TheNodeStops_AndNeverStartsTheWorker()

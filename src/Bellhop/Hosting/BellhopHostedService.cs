@@ -28,8 +28,8 @@ namespace Bellhop.Hosting;
 /// <see cref="LongestRetryDelay"/>. It stays Starting meanwhile, so it claims no job and its health check reports
 /// Unhealthy. The store counts as unreachable when it does not answer the schema read, or when a later step fails and
 /// the store then does not answer it; each attempt runs every step from the schema read on again. Once the store
-/// answers, the rest of the start runs in the same order, and a failure then stops the application, as the failed start
-/// of its host would have.
+/// answers, the rest of the start runs in the same order, and a failure then stops the application with exit code 1, as
+/// the failed start of its host would have.
 /// </para>
 /// </remarks>
 internal sealed class BellhopHostedService(
@@ -336,6 +336,13 @@ internal sealed class BellhopHostedService(
         {
             Fail(exception, stopping);
             BellhopLog.StoppingApplication(logger);
+
+            // A graceful stop exits 0, which a supervisor reads as success; a code the application set is its own.
+            if (Environment.ExitCode == 0)
+            {
+                Environment.ExitCode = 1;
+            }
+
             lifetime?.StopApplication();
         }
     }
