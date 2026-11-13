@@ -242,13 +242,59 @@ public sealed class ShutdownCancellationTests
             logB.Started.Should().Be(0, "the job never runs again");
             (JobState? From, JobTransitionReason Reason, string Node) expected = cancelAt switch
             {
-                CancelAt.BeforeTheCheck => (JobState.Processing, JobTransitionReason.Cancelled, a.Id),
-                CancelAt.BetweenTheCheckAndTheRelease => (JobState.Processing, JobTransitionReason.Interrupted, b.Id),
-                _ => (JobState.Enqueued, JobTransitionReason.Cancelled, "operator"),
+                CancelAt.AfterTheRelease => (JobState.Enqueued, JobTransitionReason.Cancelled, "operator"),
+                _ => (JobState.Processing, JobTransitionReason.Cancelled, a.Id),
             };
             var last = store.Inner.History(id)[^1];
-            (last.From, last.Reason, last.Node).Should().Be(expected, "cancelled at the check, at the lease's end, or by the cancel itself");
-            a.Logged("JobReleaseRefused").Should().HaveCount(cancelAt == CancelAt.BetweenTheCheckAndTheRelease ? 1 : 0);
+            (last.From, last.Reason, last.Node).Should().Be(expected, "cancelled at the check, after its refused release, or by the cancel itself");
+            a.Logged("JobReleaseRefused").Should().BeEmpty();
+        }
+        finally
+        {
+            hold.TrySetResult();
+            log.ReleaseAll();
+        }
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-190")]
+    [Trait("Req", "REQ-140")]
+    [Trait("Req", "REQ-29")]
+    [Trait("Req", "REQ-169")]
+    [Trait("Req", "REQ-191")]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task RequestLandingBetweenTheCheckAndTheRelease_HasTheRefusedReleaseCancelTheJob_AtAnyAttempt(int attempt)
+    {
+        var log = new TimeoutLog();
+        var events = new EventLog();
+        var (store, storeClock) = RetryTesting.FollowingStore();
+        await using var node = ShutdownTesting.CreateWorker(
+            store, log, storeClock, b => b.AddObserver<RecordingObserver>(events), ShutdownTesting.ShutdownTimeout(5));
+        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, maxAttempts: 3, attempt: attempt);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            await node.Host.StartAsync(Ct);
+            await Eventually.Async(() => log.HasStarted(1, attempt), "the handler started");
+            store.HoldRelease = hold.Task;
+            var (stop, stoppedAt) = await node.BeginStopAsync();
+            await node.AdvanceToAsync(stoppedAt + FiveSeconds);
+            await Eventually.Async(() => store.HeldReleases == 1, "the check found no request and began to hand the job back");
+            await store.Inner.CancelJobAsync(id, "operator", Ct);
+            hold.SetResult();
+            await stop.StoppedAsync();
+
+            var job = store.Inner.Job(id);
+            (job.State, job.Attempt, job.LeaseOwner).Should().Be(
+                (JobState.Cancelled, attempt, (string?)null), "the store refused the release, so the node cancelled the job instead of leaving it to its lease");
+            var cancelled = store.Inner.History(id)[^1];
+            (cancelled.From, cancelled.To, cancelled.Reason, cancelled.Node).Should().Be(
+                (JobState.Processing, JobState.Cancelled, JobTransitionReason.Cancelled, node.Id));
+            store.Inner.History(id).Single(t => t.Reason == JobTransitionReason.Claimed).Detachment.Should().Be(AttemptDetachment.Abandoned);
+            node.Logged("JobReleaseRefused").Should().BeEmpty();
+            node.Logged("RequestedCancellationDone").Should().ContainSingle().Which.Message.Should().Contain("still running at shutdown");
+            events.Of(id).Where(e => e.Event == "OnCancelled").Should().ContainSingle().Which.Job.Node.Should().Be(node.Id);
         }
         finally
         {

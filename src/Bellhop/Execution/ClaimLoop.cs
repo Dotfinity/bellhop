@@ -315,8 +315,11 @@ internal sealed class ClaimLoop(
         }
     }
 
-    /// <summary>Hands one job back to the store, once; never throws: the outcome is logged.</summary>
-    private async Task ReleaseAsync(IJobStore store, JobRun run)
+    /// <summary>
+    /// Hands one job back to the store, once, or cancels it when the store refuses the release because its cancellation
+    /// was requested since the node last read the requests. Never throws: the outcome is logged.
+    /// </summary>
+    private async Task ReleaseAsync(IJobStore store, JobRun run, bool stillRunning, CancellationToken stopping)
     {
         var job = run.Job;
         try
@@ -325,22 +328,26 @@ internal sealed class ClaimLoop(
             if (await store.ReleaseJobAsync(job.Id, run.Claimed.LeaseToken, node.Id, CancellationToken.None).ConfigureAwait(false))
             {
                 BellhopLog.JobReleasedAtShutdown(logger, job.Id, job.Name, job.Attempt, node.Id);
-            }
-            else
-            {
-                BellhopLog.JobReleaseRefused(logger, job.Id, job.Name);
+                return;
             }
         }
         catch (Exception exception)
         {
             BellhopLog.JobReleaseFailed(logger, job.Id, job.Name, options.Value.LeaseDuration, exception);
+            return;
+        }
+
+        // Left to its lease instead, the job would be dead-lettered at its last attempt although its cancellation was requested.
+        if (!await CancelAtShutdownAsync(store, run, stillRunning, stopping).ConfigureAwait(false))
+        {
+            BellhopLog.JobReleaseRefused(logger, job.Id, job.Name);
         }
     }
 
     /// <summary>
     /// Reads the node's cancellation requests for the shutdown check, which decides on them as they are now. A read that
     /// fails leaves the check with the requests the node already knew of; a job whose request it misses is refused its
-    /// release and left to its lease, whose end cancels it, or dead-letters it at its last attempt.
+    /// release, and is cancelled then.
     /// </summary>
     private async Task ReadRequestsForCheckAsync(JobRun[] runs, CancellationToken ct)
     {
@@ -378,13 +385,13 @@ internal sealed class ClaimLoop(
                 logger, job.Id, job.Name, job.Attempt, node.Id, run.CancellationRequested ? "cancelled" : "handed back");
         }
 
-        if (run.CancellationRequested)
+        if (!run.CancellationRequested)
         {
-            await CancelAtShutdownAsync(store, run, detached, stopping).ConfigureAwait(false);
+            await ReleaseAsync(store, run, detached, stopping).ConfigureAwait(false);
         }
-        else
+        else if (!await CancelAtShutdownAsync(store, run, detached, stopping).ConfigureAwait(false))
         {
-            await ReleaseAsync(store, run).ConfigureAwait(false);
+            BellhopLog.JobCompletionRefused(logger, job.Id, job.Name, "cancelled");
         }
 
         if (detached)
@@ -393,7 +400,12 @@ internal sealed class ClaimLoop(
         }
     }
 
-    private async Task CancelAtShutdownAsync(IJobStore store, JobRun run, bool stillRunning, CancellationToken stopping)
+    /// <summary>
+    /// Marks a job the node gives up at shutdown cancelled, as its cancellation was requested, and raises OnCancelled.
+    /// Never throws: a failed write is logged here.
+    /// </summary>
+    /// <returns>False when the store refused the write, which the caller logs; true otherwise.</returns>
+    private async Task<bool> CancelAtShutdownAsync(IJobStore store, JobRun run, bool stillRunning, CancellationToken stopping)
     {
         var job = run.Job;
         try
@@ -401,14 +413,13 @@ internal sealed class ClaimLoop(
             // Not cancelled by the host's stop, as a release is not.
             if (!await store.MarkJobCancelledAsync(job.Id, run.Claimed.LeaseToken, node.Id, null, null, CancellationToken.None).ConfigureAwait(false))
             {
-                BellhopLog.JobCompletionRefused(logger, job.Id, job.Name, "cancelled");
-                return;
+                return false;
             }
         }
         catch (Exception exception)
         {
             BellhopLog.JobCompletionAbandoned(logger, job.Id, job.Name, "cancelled", 1, exception);
-            return;
+            return true;
         }
 
         var ending = stillRunning ? "was still running at shutdown"
@@ -416,6 +427,7 @@ internal sealed class ClaimLoop(
             : "was stopped by the shutdown before its handler was called";
         BellhopLog.RequestedCancellationDone(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, ending);
         await events.CancelledAsync(EventOf(job), stopping).ConfigureAwait(false);
+        return true;
     }
 
     /// <summary>
@@ -504,7 +516,7 @@ internal sealed class ClaimLoop(
                 // The host stopped waiting for this claim's answer and the drain began without it: the job is handed back
                 // unrun, and the loop ends without giving the slot back, as the drain may already have disposed of them.
                 run.Timeout.Dispose();
-                await ReleaseAsync(store, run).ConfigureAwait(false);
+                await ReleaseAsync(store, run, stillRunning: false, stopping).ConfigureAwait(false);
                 return;
             }
         }

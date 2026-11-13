@@ -494,8 +494,8 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 2096, EventName = "JobReleaseRefused", Level = LogLevel.Warning,
         Message = "The store did not hand back job {JobId} (\"{JobName}\") at shutdown: it no longer has the job " +
-            "processing under this run's claim, for example because the lease ended and a node took the job back, or the " +
-            "job's cancellation was requested. The job is left as the store has it.")]
+            "processing under this run's claim, for example because the lease ended and a node took the job back. The job " +
+            "is left as the store has it.")]
     public static partial void JobReleaseRefused(ILogger logger, JobId jobId, string jobName);
 
     [LoggerMessage(EventId = 2097, EventName = "JobReleaseFailed", Level = LogLevel.Warning,
