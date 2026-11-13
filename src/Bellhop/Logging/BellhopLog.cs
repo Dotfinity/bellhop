@@ -396,6 +396,30 @@ internal static partial class BellhopLog
             "Another writer stored them; Bellhop stores only valid ones.")]
     public static partial void StoredRetryDelaysInvalid(ILogger logger, JobId jobId);
 
+    [LoggerMessage(EventId = 2090, EventName = "JobTimeoutSignalled", Level = LogLevel.Warning,
+        Message = "Job {JobId} (\"{JobName}\") ran longer than its timeout of {Timeout} at attempt {Attempt}, so its " +
+            "handler's cancellation token was signalled. A handler still running {GracePeriod} later is abandoned, and the " +
+            "attempt fails with reason Timeout.")]
+    public static partial void JobTimeoutSignalled(ILogger logger, JobId jobId, string jobName, int attempt, TimeSpan timeout, TimeSpan gracePeriod);
+
+    [LoggerMessage(EventId = 2091, EventName = "JobTimedOut", Level = LogLevel.Warning,
+        Message = "Job {JobId} (\"{JobName}\") timed out at attempt {Attempt} of {MaxAttempts}: its handler threw " +
+            "OperationCanceledException after its timeout signalled its token. The job is retried or dead-lettered; the " +
+            "next entry for it says which.")]
+    public static partial void JobTimedOut(ILogger logger, JobId jobId, string jobName, int attempt, int maxAttempts, Exception exception);
+
+    [LoggerMessage(EventId = 2092, EventName = "HandlerAbandoned", Level = LogLevel.Warning,
+        Message = "Job {JobId} (\"{JobName}\") timed out at attempt {Attempt} of {MaxAttempts}: its handler was still " +
+            "running {GracePeriod} after its timeout signalled its token, so node {Node} abandoned it. The handler keeps " +
+            "running in the process, outside the node's concurrency limit, and whatever it returns or throws is ignored. " +
+            "The job is retried or dead-lettered; the next entry for it says which.")]
+    public static partial void HandlerAbandoned(ILogger logger, JobId jobId, string jobName, int attempt, int maxAttempts, TimeSpan gracePeriod, string node);
+
+    [LoggerMessage(EventId = 2093, EventName = "StoredTimeoutInvalid", Level = LogLevel.Warning,
+        Message = "The timeout stored on job {JobId} is not one Bellhop accepts, so DefaultJobTimeout ({Timeout}) is " +
+            "used. Another writer stored it; Bellhop stores only valid ones.")]
+    public static partial void StoredTimeoutInvalid(ILogger logger, JobId jobId, TimeSpan timeout);
+
     [LoggerMessage(EventId = 2100, EventName = "RecurringJobCreated", Level = LogLevel.Information,
         Message = "Bellhop stored the recurring job \"{RecurringJobName}\" from this node's code ({Schedule}); it next runs at {NextRunAt:O}, by the store's clock.")]
     public static partial void RecurringJobCreated(ILogger logger, string recurringJobName, string schedule, DateTimeOffset? nextRunAt);

@@ -8,7 +8,7 @@ namespace Bellhop;
 /// configuration; a value left null falls back to them.
 /// </summary>
 /// <remarks>
-/// This preview stores the queue, the priority, the max attempts and the retry delays. The other settings are not
+/// This preview stores the queue, the priority, the max attempts, the retry delays and the timeout. The other settings are not
 /// supported yet, and a call that sets one fails with <see cref="NotSupportedException"/> and stores nothing, rather
 /// than ignoring it.
 /// </remarks>
@@ -29,7 +29,11 @@ public sealed class EnqueueOptions
     /// <summary>Gets the key/value tags the job can be found by. Not supported yet.</summary>
     public IReadOnlyDictionary<string, string>? Tags { get; init; }
 
-    /// <summary>Gets how long one execution may run; null for the job type's timeout. Not supported yet.</summary>
+    /// <summary>
+    /// Gets how long one execution may run, counted from its claim, before its handler's cancellation token is
+    /// signalled; null for the job type's timeout, or <see cref="BellhopOptions.DefaultJobTimeout"/>. Greater than zero
+    /// and at most 30 days.
+    /// </summary>
     public TimeSpan? Timeout { get; init; }
 
     /// <summary>

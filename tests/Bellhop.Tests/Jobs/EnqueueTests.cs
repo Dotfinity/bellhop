@@ -376,7 +376,6 @@ public sealed class EnqueueTests
         { nameof(EnqueueOptions.UniqueKey), new EnqueueOptions { UniqueKey = "order-1" } },
         { nameof(EnqueueOptions.DuplicatePolicy), new EnqueueOptions { DuplicatePolicy = DuplicatePolicy.Error } },
         { nameof(EnqueueOptions.Tags), new EnqueueOptions { Tags = new Dictionary<string, string> { ["tenant"] = "a" } } },
-        { nameof(EnqueueOptions.Timeout), new EnqueueOptions { Timeout = TimeSpan.FromMinutes(1) } },
         { nameof(EnqueueOptions.ConcurrencyKey), new EnqueueOptions { ConcurrencyKey = "smtp" } },
     };
 

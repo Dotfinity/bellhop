@@ -115,6 +115,28 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 "Give durations such as 00:00:10, or remove it for 10 s, 1 min, 5 min and 30 min.");
         }
 
+        if (JobTimeout.FindProblem(options.DefaultJobTimeout) is { } timeoutProblem)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.DefaultJobTimeout)} is not valid. {timeoutProblem} " +
+                "Give a duration such as 00:05:00 (a bare number is read as days), or remove it for the 5-minute default.");
+        }
+
+        const string Grace = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.TimeoutGracePeriod)}";
+        if (options.TimeoutGracePeriod <= TimeSpan.Zero)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{Grace} is {JobTimeout.Format(options.TimeoutGracePeriod)}; it must be greater than zero. " +
+                "Set a duration such as 00:00:30, or remove it for the 30-second default.");
+        }
+
+        if (options.TimeoutGracePeriod > JobTimeout.MaxGracePeriod)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{Grace} is {JobTimeout.Format(options.TimeoutGracePeriod)}; it must be at most 1 day. " +
+                "A bare number is read as days: write 00:00:30 for 30 seconds.");
+        }
+
         return FindHealthProblem(options) is { } health ? ValidateOptionsResult.Fail(health) : ValidateOptionsResult.Success;
     }
 

@@ -12,8 +12,8 @@ namespace Bellhop.Execution;
 /// <summary>
 /// The worker's claim loop: it claims the next job it has a handler for while it holds fewer claims than its
 /// concurrency limit, runs each as an async task, renews each lease every LeaseDuration / 3, and marks the job succeeded
-/// when its handler returns, or failed or dead-lettered when it threw, raising OnStarted, OnSucceeded, OnFailed or
-/// OnDeadLettered after those writes. Only the worker runs it, so a node without AddWorker never claims.
+/// when its handler returns, or failed or dead-lettered when it threw or timed out, raising OnStarted, OnSucceeded,
+/// OnFailed or OnDeadLettered after those writes. Only the worker runs it, so a node without AddWorker never claims.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -27,6 +27,11 @@ namespace Bellhop.Execution;
 /// the store's time of the write, so the node never gives back a run's slot before the store's lease has ended. A claim
 /// whose answer was lost is the exception: no run holds its token, so its slot comes back at once and the job is left
 /// to its lease.
+/// </para>
+/// <para>
+/// A run's timeout is counted from its claim. A handler still running TimeoutGracePeriod after the timeout signalled its
+/// token is abandoned: the attempt fails with reason Timeout and its slot comes back, while the handler runs on in the
+/// process, outside the limit, and whatever it returns or throws is ignored.
 /// </para>
 /// </remarks>
 internal sealed class ClaimLoop(
@@ -217,6 +222,8 @@ internal sealed class ClaimLoop(
         {
             BellhopLog.JobClaimed(logger, job.Id, job.Name, job.Attempt, job.LeaseExpiresAt);
 
+            // Counted from the claim, so the attempt's time includes its OnStarted observers.
+            using var timeout = new RunTimeout(TimeoutOf(job), options.Value.TimeoutGracePeriod, time);
             ExecutionOutcome outcome;
             (Exception Exception, RetryVerdict Verdict)? failed = null;
             using (var heartbeatStop = new CancellationTokenSource())
@@ -227,15 +234,21 @@ internal sealed class ClaimLoop(
                     // After the heartbeat started, so a slow observer cannot let the lease run out.
                     await events.StartedAsync(EventOf(job), stopping).ConfigureAwait(false);
 
-                    // No token is cancelled for the handler yet: stopping a node lets its handlers finish.
-                    outcome = await executor.ExecuteAsync(job, lease.ReportProgressAsync, CancellationToken.None).ConfigureAwait(false);
+                    // Only the timeout signals the handler's token: stopping a node lets its handlers finish.
+                    (outcome, var timedOut) = await ExecuteAsync(job, lease, timeout).ConfigureAwait(false);
                     if (outcome.Failure is { } thrown)
                     {
-                        BellhopLog.JobExecutionFailed(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, thrown);
+                        if (!timedOut)
+                        {
+                            BellhopLog.JobExecutionFailed(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, thrown);
+                        }
+
+                        // A timed-out attempt is an ordinary failed attempt, so it counts toward the failure rate too.
                         health.AttemptFailed();
 
                         // Still under the heartbeat, so a slow retry policy cannot let the lease run out.
-                        failed = (thrown, await retries.DecideAsync(job, thrown).ConfigureAwait(false));
+                        var verdict = await retries.DecideAsync(job, thrown).ConfigureAwait(false);
+                        failed = (thrown, timedOut ? verdict with { Reason = JobTransitionReason.Timeout } : verdict);
                     }
                 }
                 finally
@@ -262,6 +275,55 @@ internal sealed class ClaimLoop(
         {
             slots.Release();
         }
+    }
+
+    /// <summary>
+    /// Runs the job's middleware and handler with the timeout's token. A run still going when the timeout signals it
+    /// gets the grace period to end, and one still going after that is abandoned to run on in the process. A run that is
+    /// abandoned, or throws OperationCanceledException after the signal, timed out: its failure is a
+    /// <see cref="TimeoutException"/> that says so, holding the OperationCanceledException when there is one.
+    /// </summary>
+    private async Task<(ExecutionOutcome Outcome, bool TimedOut)> ExecuteAsync(JobInfo job, LeaseReckoning lease, RunTimeout timeout)
+    {
+        // On a thread of its own, so a handler that blocks without awaiting can still be abandoned.
+        var execution = Task.Run(() => executor.ExecuteAsync(job, lease.ReportProgressAsync, timeout.Token), CancellationToken.None);
+        var ended = await timeout.WaitAsync(
+            execution,
+            () => BellhopLog.JobTimeoutSignalled(logger, job.Id, job.Name, job.Attempt, timeout.Timeout, timeout.GracePeriod)).ConfigureAwait(false);
+        if (!ended)
+        {
+            BellhopLog.HandlerAbandoned(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, timeout.GracePeriod, node.Id);
+            var abandoned = new TimeoutException(
+                $"Job {job.Id} ran longer than its timeout of {JobTimeout.Format(timeout.Timeout)}, and its handler was still " +
+                $"running {JobTimeout.Format(timeout.GracePeriod)} after its cancellation token was signalled, so it was abandoned.");
+            return (new ExecutionOutcome(abandoned, Parameters: null), true);
+        }
+
+        var outcome = await execution.ConfigureAwait(false);
+        if (timeout.IsSignalled && outcome.Failure is OperationCanceledException canceled)
+        {
+            BellhopLog.JobTimedOut(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, canceled);
+            var timedOut = new TimeoutException(
+                $"Job {job.Id} ran longer than its timeout of {JobTimeout.Format(timeout.Timeout)}, and its handler threw " +
+                "OperationCanceledException after its cancellation token was signalled.",
+                canceled);
+            return (outcome with { Failure = timedOut }, true);
+        }
+
+        return (outcome, false);
+    }
+
+    /// <summary>The job's stored timeout, or DefaultJobTimeout when another writer stored one Bellhop would refuse.</summary>
+    private TimeSpan TimeoutOf(JobInfo job)
+    {
+        if (JobTimeout.FindProblem(job.Timeout) is null)
+        {
+            return job.Timeout;
+        }
+
+        var fallback = options.Value.DefaultJobTimeout;
+        BellhopLog.StoredTimeoutInvalid(logger, job.Id, fallback);
+        return fallback;
     }
 
     private async Task HeartbeatAsync(IJobStore store, ClaimedJob claimed, LeaseReckoning lease, CancellationToken stop)

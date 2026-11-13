@@ -234,7 +234,8 @@ public sealed class LeaseRecoveryTests
             await using var b = await JobNode.StartAsync(shared, worker: true, claims: false);
             try
             {
-                var id = await a.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
+                // A job that runs for ten leases needs a timeout longer than the 5-minute default.
+                var id = await a.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { Timeout = TimeSpan.FromDays(1) }, Ct);
                 await a.RunUntilAsync(() => gate.Running == 1, "node A started the job", TimeSpan.FromMilliseconds(100));
                 var firstLeaseEnd = shared.Job(id).LeaseExpiresAt!.Value;
                 int? passesAfterTheFirstLease = null;

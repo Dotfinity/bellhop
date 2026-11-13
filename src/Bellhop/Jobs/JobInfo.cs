@@ -49,6 +49,12 @@ public sealed class JobInfo
     /// </summary>
     public IReadOnlyList<TimeSpan> RetryDelays { get; init; } = RetryBackoff.DefaultDelays;
 
+    /// <summary>
+    /// Gets how long one attempt of the job may run, counted from its claim, before its handler's token is signalled,
+    /// as stored when the job was created (see <see cref="NewJob.Timeout"/>); 5 minutes when not set.
+    /// </summary>
+    public TimeSpan Timeout { get; init; } = JobTimeout.Default;
+
     /// <summary>Gets the id of the node whose worker holds the job's lease; null when the job is not processing.</summary>
     public string? LeaseOwner { get; init; }
 

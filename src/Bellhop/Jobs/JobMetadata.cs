@@ -86,6 +86,10 @@ internal sealed record JobMetadata
         {
             problems.Add($"[Timeout] has {timeout.Seconds} seconds; it needs at least 1.");
         }
+        else if (timeout is not null && TimeSpan.FromSeconds(timeout.Seconds) > JobTimeout.Max)
+        {
+            problems.Add($"[Timeout] has {timeout.Seconds} seconds; it allows at most {(long)JobTimeout.Max.TotalSeconds} (30 days).");
+        }
 
         var unique = jobType.GetCustomAttribute<UniqueAttribute>(inherit: false);
         if (unique is not null && !Enum.IsDefined(unique.Policy))

@@ -313,7 +313,7 @@ public sealed class InMemoryJobStore : IJobStore
         }
 
         if (reason is not (JobTransitionReason.Failed or JobTransitionReason.AttemptsExhausted or JobTransitionReason.RetryDeclined
-            or JobTransitionReason.PermanentFailure))
+            or JobTransitionReason.PermanentFailure or JobTransitionReason.Timeout))
         {
             throw new ArgumentOutOfRangeException(nameof(reason), reason, "The reason is not one that ends a failed attempt.");
         }
@@ -1020,6 +1020,7 @@ public sealed class InMemoryJobStore : IJobStore
             Attempt = Attempt,
             MaxAttempts = MaxAttempts,
             RetryDelays = job.RetryDelays,
+            Timeout = job.Timeout,
             LeaseOwner = LeaseOwner,
             LeaseExpiresAt = LeaseExpiresAt,
             ParentId = job.ParentId,

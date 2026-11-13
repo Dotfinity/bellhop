@@ -125,6 +125,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>The retry delays claimed jobs are handed out with instead of their own, as from a store another writer corrupted.</summary>
     public IReadOnlyList<TimeSpan>? CorruptRetryDelays { get; init; }
 
+    /// <summary>The timeout claimed jobs are handed out with instead of their own, as from a store another writer corrupted.</summary>
+    public TimeSpan? CorruptTimeout { get; init; }
+
     /// <summary>Called with each claim's result, once the inner store has answered.</summary>
     public Action<ClaimedJob?>? OnClaim { get; set; }
 
@@ -507,7 +510,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     private ClaimedJob? Corrupt(ClaimedJob? claimed)
     {
-        if (claimed is null || (CorruptTraceParent is null && CorruptParameters is null && CorruptRetryDelays is null))
+        if (claimed is null || (CorruptTraceParent is null && CorruptParameters is null && CorruptRetryDelays is null && CorruptTimeout is null))
         {
             return claimed;
         }
@@ -528,6 +531,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
                 Attempt = job.Attempt,
                 MaxAttempts = job.MaxAttempts,
                 RetryDelays = CorruptRetryDelays ?? job.RetryDelays,
+                Timeout = CorruptTimeout ?? job.Timeout,
                 LeaseOwner = job.LeaseOwner,
                 LeaseExpiresAt = job.LeaseExpiresAt,
                 ParentId = job.ParentId,

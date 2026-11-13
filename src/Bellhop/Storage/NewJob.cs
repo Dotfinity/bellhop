@@ -28,6 +28,9 @@ public sealed class NewJob
     /// <summary>The longest retry delay: 30 days, as long as dead letters are kept by default.</summary>
     public static readonly TimeSpan MaxRetryDelay = RetryBackoff.MaxDelay;
 
+    /// <summary>The longest timeout: 30 days.</summary>
+    public static readonly TimeSpan MaxTimeout = JobTimeout.Max;
+
     /// <summary>Creates the request.</summary>
     /// <param name="name">The job's stable name.</param>
     /// <param name="payload">The serialized job, a JSON document.</param>
@@ -45,6 +48,10 @@ public sealed class NewJob
     /// The waits after its failed attempts, the last one repeating (see <see cref="RetryDelays"/>); null for 10 s, 1 min,
     /// 5 min and 30 min. The list is copied.
     /// </param>
+    /// <param name="timeout">
+    /// How long one attempt may run before its handler's token is signalled, greater than zero and at most
+    /// <see cref="MaxTimeout"/>; null for 5 minutes.
+    /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="name"/>, <paramref name="payload"/> or <paramref name="queue"/> is null.</exception>
     /// <exception cref="ArgumentException">
     /// The name or queue is blank, padded, longer than <see cref="MaxNameLength"/> or <see cref="MaxQueueLength"/>, or
@@ -54,7 +61,10 @@ public sealed class NewJob
     /// character outside printable ASCII; or <paramref name="retryDelays"/> is empty, has more than
     /// <see cref="MaxRetryDelayCount"/> delays, or one that is negative or longer than <see cref="MaxRetryDelay"/>.
     /// </exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxAttempts"/> is less than 1.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="maxAttempts"/> is less than 1, or <paramref name="timeout"/> is not greater than zero or is longer
+    /// than <see cref="MaxTimeout"/>.
+    /// </exception>
     public NewJob(
         string name,
         string payload,
@@ -66,7 +76,8 @@ public sealed class NewJob
         string? traceParent = null,
         string? traceState = null,
         int maxAttempts = RetryBackoff.DefaultMaxAttempts,
-        IReadOnlyList<TimeSpan>? retryDelays = null)
+        IReadOnlyList<TimeSpan>? retryDelays = null,
+        TimeSpan? timeout = null)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(payload);
@@ -87,6 +98,11 @@ public sealed class NewJob
             throw new ArgumentException($"The retry delays are not valid. {delayProblem}", nameof(retryDelays));
         }
 
+        if (timeout is { } given && JobTimeout.FindProblem(given) is { } timeoutProblem)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeout), given, timeoutProblem);
+        }
+
         Name = name;
         Payload = payload;
         Queue = queue;
@@ -98,6 +114,7 @@ public sealed class NewJob
         TraceState = traceState;
         MaxAttempts = maxAttempts;
         RetryDelays = delays;
+        Timeout = timeout ?? JobTimeout.Default;
     }
 
     /// <summary>Gets the job's stable name.</summary>
@@ -135,6 +152,11 @@ public sealed class NewJob
     /// last one after every later attempt. Each wait is spread by up to a fifth either way when it is used.
     /// </summary>
     public IReadOnlyList<TimeSpan> RetryDelays { get; }
+
+    /// <summary>
+    /// Gets how long one attempt of the job may run, counted from its claim, before its handler's token is signalled.
+    /// </summary>
+    public TimeSpan Timeout { get; }
 
     /// <summary>
     /// Why a name or queue cannot be stored, or null when it can. It never quotes the value, so control characters in

@@ -143,4 +143,21 @@ public sealed class BellhopOptions
     /// as the first of these runs. Each time the health check service runs the check is one run.
     /// </summary>
     public int HealthyAfterPasses { get; set; } = 3;
+
+    /// <summary>
+    /// How long one attempt of a job may run, counted from its claim, when the job sets no timeout; 5 minutes by
+    /// default, greater than zero and at most 30 days. Once an attempt has run longer, its handler's cancellation token
+    /// is signalled, and a handler still running <see cref="TimeoutGracePeriod"/> later is abandoned and the attempt
+    /// fails with reason Timeout. A job type's <see cref="TimeoutAttribute"/> or fluent
+    /// <see cref="JobMetadataBuilder.Timeout(TimeSpan)"/>, and <see cref="EnqueueOptions.Timeout"/>, win over it. It is
+    /// stored with each job when the job is created. Give a long-running job a longer timeout: a job is never without one.
+    /// </summary>
+    public TimeSpan DefaultJobTimeout { get; set; } = JobTimeout.Default;
+
+    /// <summary>
+    /// How long a handler gets, after its timeout signalled its cancellation token, to end before it is abandoned; 30
+    /// seconds by default, greater than zero and at most 1 day. An abandoned handler keeps running in the process, and
+    /// whatever it returns or throws later is ignored. Read by the worker node that runs the attempt.
+    /// </summary>
+    public TimeSpan TimeoutGracePeriod { get; set; } = JobTimeout.DefaultGracePeriod;
 }

@@ -21,11 +21,12 @@ internal sealed class JobNode : IAsyncDisposable
     /// <summary>The queue a worker started without claims drains: no test job is ever in it.</summary>
     public const string NoClaimsQueue = "no-jobs-here";
 
-    private JobNode(IHost host, ObservedStore store, FakeTimeProvider clock, CapturingLoggerProvider logs)
+    private JobNode(IHost host, ObservedStore store, FakeTimeProvider clock, TimerRecordingClock? timers, CapturingLoggerProvider logs)
     {
         Host = host;
         Store = store;
         Clock = clock;
+        Timers = timers;
         Logs = logs;
     }
 
@@ -36,6 +37,9 @@ internal sealed class JobNode : IAsyncDisposable
 
     /// <summary>The node's own clock, which paces the worker but decides no due time.</summary>
     public FakeTimeProvider Clock { get; }
+
+    /// <summary>The timers the node started on its clock, when it was built to record them; null otherwise.</summary>
+    public TimerRecordingClock? Timers { get; }
 
     public CapturingLoggerProvider Logs { get; }
 
@@ -55,6 +59,7 @@ internal sealed class JobNode : IAsyncDisposable
     /// False gives the worker only <see cref="NoClaimsQueue"/> to drain, so it runs its duties but claims no job.
     /// </param>
     /// <param name="nodeClock">The node's clock, such as one that can fail; a new fake set to <paramref name="clock"/> when null.</param>
+    /// <param name="recordTimers">True records every timer the node starts, in <see cref="Timers"/>.</param>
     public static async Task<JobNode> StartAsync(
         IJobStore store,
         bool worker = false,
@@ -63,9 +68,10 @@ internal sealed class JobNode : IAsyncDisposable
         IDictionary<string, string?>? configuration = null,
         DateTimeOffset? clock = null,
         bool claims = true,
-        FakeTimeProvider? nodeClock = null)
+        FakeTimeProvider? nodeClock = null,
+        bool recordTimers = false)
     {
-        var node = Create(store, worker, client, configure, configuration, clock, claims, nodeClock);
+        var node = Create(store, worker, client, configure, configuration, clock, claims, nodeClock, recordTimers);
         await node.Host.StartAsync(TestContext.Current.CancellationToken);
         return node;
     }
@@ -79,15 +85,17 @@ internal sealed class JobNode : IAsyncDisposable
         IDictionary<string, string?>? configuration = null,
         DateTimeOffset? clock = null,
         bool claims = true,
-        FakeTimeProvider? nodeClock = null)
+        FakeTimeProvider? nodeClock = null,
+        bool recordTimers = false)
     {
         var observed = store as ObservedStore ?? new ObservedStore(store);
         nodeClock ??= new FakeTimeProvider(clock ?? Start);
+        var timers = recordTimers ? new TimerRecordingClock(nodeClock) : null;
         var logs = new CapturingLoggerProvider();
         var builder = HostingTesting.Builder(configuration);
         builder.Logging.AddProvider(logs);
         builder.Logging.AddFilter<CapturingLoggerProvider>(null, LogLevel.Trace);
-        builder.Services.AddSingleton<TimeProvider>(nodeClock);
+        builder.Services.AddSingleton<TimeProvider>(timers ?? (TimeProvider)nodeClock);
         builder.Services.AddBellhop(bellhop =>
         {
             bellhop.UseStore(observed)
@@ -108,7 +116,7 @@ internal sealed class JobNode : IAsyncDisposable
             configure?.Invoke(bellhop);
         });
 
-        return new JobNode(builder.Build(), observed, nodeClock, logs);
+        return new JobNode(builder.Build(), observed, nodeClock, timers, logs);
     }
 
     public IReadOnlyList<LogEntry> Logged(string eventName) => [.. Logs.Entries.Where(e => e.EventId.Name == eventName)];

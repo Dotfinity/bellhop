@@ -20,6 +20,9 @@ public sealed class RetryContext
     /// <summary>Gets how many attempts the job gets in all.</summary>
     public required int MaxAttempts { get; init; }
 
-    /// <summary>Gets the exception the attempt failed with.</summary>
+    /// <summary>
+    /// Gets the exception the attempt failed with; a <see cref="TimeoutException"/> for an attempt that timed out, holding
+    /// the handler's OperationCanceledException when it threw one.
+    /// </summary>
     public required Exception Exception { get; init; }
 }

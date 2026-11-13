@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Storage;
+using Bellhop.Tests.Execution;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace Bellhop.Tests.Health;
@@ -173,6 +174,29 @@ public sealed class DegradedCheckTests
         windowPassed.Status.Should().Be(HealthStatus.Degraded, "the window has passed, and the node needs passing runs in a row again");
         windowPassed.Description.Should().NotContain("DeadLetterGrowthThreshold");
         counter.DeadLettered.Should().Be(count + 1);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-48")]
+    [Trait("Req", "REQ-138")]
+    public async Task TimedOutAttempt_CountsTowardFailureThreshold_LikeAnyFailedAttempt()
+    {
+        var counter = new FailureCounter();
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var configuration = Configure(("FailureThreshold", "0"), ("PollInterval", FastPolls));
+        await using var worker = await JobNode.StartAsync(
+            store, worker: true, configure: b => b.AddTimeoutJobs(new TimeoutLog()).AddFailureCounter(counter).AddHealthCheck(), configuration: configuration);
+        await worker.FirstHeartbeatAsync();
+        await worker.BecomeHealthyAsync();
+
+        var id = await worker.Client.EnqueueAsync(
+            new TimeoutJob(1, TimeoutBehaviour.ThrowsWhenSignalled), new EnqueueOptions { Timeout = TimeSpan.FromSeconds(1) }, Ct);
+        await worker.RunUntilAsync(() => counter.Failed == 1, "the attempt timed out");
+        var after = await worker.CheckHealthAsync();
+
+        store.History(id)[^1].Reason.Should().Be(JobTransitionReason.Timeout);
+        after.Status.Should().Be(HealthStatus.Degraded, "a timed-out attempt is an ordinary failed attempt");
+        after.Description.Should().Contain("FailureThreshold");
     }
 
     [Fact]

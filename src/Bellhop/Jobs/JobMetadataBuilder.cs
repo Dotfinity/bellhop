@@ -67,11 +67,16 @@ public sealed class JobMetadataBuilder
     }
 
     /// <summary>Sets how long one execution may run, as <see cref="TimeoutAttribute"/> does.</summary>
-    /// <param name="timeout">The timeout, greater than zero.</param>
+    /// <param name="timeout">The timeout, greater than zero and at most 30 days.</param>
     /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="timeout"/> is not greater than zero or is longer than 30 days.</exception>
     public JobMetadataBuilder Timeout(TimeSpan timeout)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
+        if (JobTimeout.FindProblem(timeout) is { } problem)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeout), timeout, problem);
+        }
+
         Metadata = Metadata with { Timeout = timeout };
         return this;
     }

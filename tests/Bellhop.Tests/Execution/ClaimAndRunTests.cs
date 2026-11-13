@@ -316,7 +316,8 @@ public sealed class ClaimAndRunTests
             await node.Host.StartAsync(Ct);
             try
             {
-                var id = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
+                // A job that runs for ten leases needs a timeout longer than the 5-minute default.
+                var id = await node.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { Timeout = TimeSpan.FromDays(1) }, Ct);
                 await node.RunUntilAsync(() => gate.Running == 1, "the handler started", TimeSpan.FromMilliseconds(100));
                 var claimedAtNode = await atClaim.Task;
                 var claimed = observed.Job(id);

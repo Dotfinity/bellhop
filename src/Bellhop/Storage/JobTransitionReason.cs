@@ -51,4 +51,11 @@ public enum JobTransitionReason
     /// the job's last attempt.
     /// </summary>
     Interrupted = 10,
+
+    /// <summary>
+    /// An attempt ran longer than the job's timeout, and its handler was still running TimeoutGracePeriod after its token
+    /// was signalled, so it was abandoned, or it threw OperationCanceledException within that time. The job waits for
+    /// its retryAt when it has attempts left and the retry policy allowed another, and was dead-lettered otherwise.
+    /// </summary>
+    Timeout = 11,
 }

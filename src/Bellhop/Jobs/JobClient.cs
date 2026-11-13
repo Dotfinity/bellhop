@@ -75,6 +75,7 @@ internal sealed class JobClient(
 
         var limits = bellhopOptions.Value;
         var (maxAttempts, retryDelays) = ResolveRetries(options, metadata, limits);
+        var timeout = ResolveTimeout(options, metadata, limits);
         var store = node.Get();
         string payload;
         try
@@ -110,7 +111,8 @@ internal sealed class JobClient(
             traceParent,
             traceState,
             maxAttempts,
-            retryDelays);
+            retryDelays,
+            timeout);
         var id = await CallStoreAsync(
             async () => await store.CreateJobAsync(request, identity.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no id from CreateJobAsync; it must return the new job's id."),
@@ -237,6 +239,20 @@ internal sealed class JobClient(
             options?.RetryDelays ?? metadata.RetryDelays ?? global.RetryDelays ?? RetryBackoff.DefaultDelays);
     }
 
+    /// <summary>Per enqueue, then the job type's, then the global DefaultJobTimeout; the job is stored with what wins.</summary>
+    private static TimeSpan ResolveTimeout(EnqueueOptions? options, JobMetadata metadata, BellhopOptions global)
+    {
+        if (options?.Timeout is { } given && JobTimeout.FindProblem(given) is { } problem)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                given,
+                $"{nameof(EnqueueOptions)}.{nameof(EnqueueOptions.Timeout)} is not valid, so nothing was stored. {problem}");
+        }
+
+        return options?.Timeout ?? metadata.Timeout ?? global.DefaultJobTimeout;
+    }
+
     private static void RejectUnsupported(EnqueueOptions? enqueue)
     {
         if (enqueue is null)
@@ -258,11 +274,6 @@ internal sealed class JobClient(
         if (enqueue.Tags is not null)
         {
             unsupported.Add(nameof(EnqueueOptions.Tags));
-        }
-
-        if (enqueue.Timeout is not null)
-        {
-            unsupported.Add(nameof(EnqueueOptions.Timeout));
         }
 
         if (enqueue.ConcurrencyKey is not null)

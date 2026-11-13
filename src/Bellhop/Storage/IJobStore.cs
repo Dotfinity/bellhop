@@ -229,7 +229,8 @@ public interface IJobStore : IJobIndex
     /// <param name="reason">
     /// Why the job moved: <see cref="JobTransitionReason.Failed"/> for a retry, or the reason it was dead-lettered:
     /// <see cref="JobTransitionReason.AttemptsExhausted"/>, <see cref="JobTransitionReason.RetryDeclined"/> or
-    /// <see cref="JobTransitionReason.PermanentFailure"/>.
+    /// <see cref="JobTransitionReason.PermanentFailure"/>; or <see cref="JobTransitionReason.Timeout"/> for an attempt
+    /// that timed out, whether it is retried or dead-lettered.
     /// </param>
     /// <param name="parameters">
     /// The job's parameters as the run left them, which replace the stored ones in the same atomic step; null leaves the
