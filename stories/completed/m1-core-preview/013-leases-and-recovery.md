@@ -208,7 +208,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: done (2026-11-11)
+Status: done (2026-11-13)
 
 ### Decisions and trade-offs
 
@@ -278,3 +278,16 @@ Three ST-008/ST-011 tests and one pin asserted the behaviour before recovery exi
   - Regression test: `LeaseRecoveryTests.DeadLetterObserverThatHangs_HoldsUpNeitherLaterRecoveryNorTheOtherDeadLettersOfItsPass`: two last-attempt jobs dead-lettered in one pass with an observer that never returns, then a job whose lease ends later. It failed before the fix: only the first event reached the observer.
 - Verified: `bash eng/gate.sh` passes, 1083 of 1083 tests. `UnroutableTests.FailingReturn_LeavesTheNodeAlive_IsWarnedAbout_AndTheJobComesBackOnceItRecovers` fails in a debug isolation run on this worktree and on main's commit alike, and passed in the gate's run: the flake recorded above, not caused here.
 - Acceptance criteria: AC-1 to AC-9 are met as recorded under "What was verified"; the review changes keep them holding (the recovery tests pass), and REQ-169 now also holds for a pass stopped after the store committed.
+
+### Review changes (2026-11-13)
+
+A second review ran after ST-015 (health check) was merged. The story had already been merged and filed, so the fixes were made on a new `story/st-013` branch from main.
+
+- **Lease recovery reported nothing to the health check (medium).** Real, fixed in two commits. ST-015's notes expected this story to add the recovery's own `StallWatch` and to count a dead letter where 2071 is logged. This story did neither, and each story left the work to the other.
+  - Stalls: `HealthSignals.Recovery` ("lease recovery") is reported by every pass of `LeaseRecoveryDuty` and listed by `StalledLoops()`, so recovery that fails 3 passes in a row makes the node Unhealthy, as ST-015's criterion for REQ-30 requires. `LeaseRecoveryDuty.IsAlive` was added and `BellhopWorker.IsAlive` now includes it, as for promotion and heartbeats. Regression test: `UnhealthyCheckTests.LeaseRecoveryFailingThreePassesInARow_ReportsUnhealthy_UntilARecoverySucceeds`. It failed before the fix: Healthy. A recovery loop that faults on its own has no separate test. The only way to fault the loops in tests (`FaultingClock`) ends all of them together, and `WorkerLoopsThatFaulted_ReportUnhealthy` covers that case.
+  - Dead letters: recovery calls `HealthSignals.JobDeadLettered()` where it logs 2071, so DeadLetterGrowthThreshold (REQ-34, REQ-47) counts them. Regression test: `DegradedCheckTests.JobAtItsLastAttempt_DeadLetteredByLeaseRecovery_CountsTowardDeadLetterGrowth`. It failed before the fix: Healthy.
+  - This also covers the ST-015 note that lease-recovery stalls were "not automated (no recovery loop until ST-013)".
+- **A dead-letter event of a pass that answers after the node began to stop gets the already-cancelled stopping token (low).** Rejected. `IJobEvents.OnDeadLettered` documents its token as "Cancelled when the worker stops", and ClaimLoop raises its OnFailed and OnDeadLettered events with the same token. The event is still delivered: the observer is called, and the token tells it the worker is stopping. An observer that still has to finish its work after a stop can ignore the token or use one of its own. Giving recovery's events an uncancelled token would make them the only events that cannot tell a stop has begun. Changing the contract for every event belongs in a spec change, not in this story.
+- **The reviewed branch and worktree no longer existed (low, informational).** No code change. The reviewer reviewed the merged commits against main, and the findings above came from that review.
+- Verified: `bash eng/gate.sh` passes, 1329 of 1329 tests, 0 warnings. Both regression tests failed before their fixes. `UnhealthyCheckTests`, `DegradedCheckTests`, `LeaseRecoveryTests` and `HealthSignalsTests` passed after them.
+- Acceptance criteria: AC-1 to AC-9 still hold (`LeaseRecoveryTests` and `LeaseRecoveryStoreTests` pass unchanged). The fixes only add health reporting.
