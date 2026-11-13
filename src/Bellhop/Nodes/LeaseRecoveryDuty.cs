@@ -1,4 +1,5 @@
 using Bellhop.Events;
+using Bellhop.Health;
 using Bellhop.Jobs;
 using Bellhop.Logging;
 using Bellhop.Storage;
@@ -28,6 +29,7 @@ namespace Bellhop.Nodes;
 internal sealed class LeaseRecoveryDuty(
     IOptions<BellhopOptions> options,
     JobEventDispatcher events,
+    HealthSignals health,
     NodeIdentity node,
     TimeProvider time,
     ILogger<LeaseRecoveryDuty> logger) : IDisposable
@@ -38,6 +40,9 @@ internal sealed class LeaseRecoveryDuty(
     private readonly HashSet<Task> _raising = [];
     private CancellationTokenSource? _stopping;
     private Task? _loop;
+
+    /// <summary>Whether the duty is running, or not started yet: false once its loop has ended or faulted.</summary>
+    public bool IsAlive => Volatile.Read(ref _loop) is not { IsCompleted: true };
 
     public void Start(IJobStore store)
     {
@@ -91,6 +96,7 @@ internal sealed class LeaseRecoveryDuty(
             try
             {
                 fullBatch = await RecoverAsync(store, stopping).ConfigureAwait(false);
+                health.Recovery.PassSucceeded();
                 if (failures.Succeeded() is > 0 and var failedPasses)
                 {
                     BellhopLog.LeaseRecoveryRecovered(logger, failedPasses);
@@ -102,6 +108,7 @@ internal sealed class LeaseRecoveryDuty(
             }
             catch (Exception exception)
             {
+                health.Recovery.PassFailed();
                 if (failures.Failed())
                 {
                     BellhopLog.LeaseRecoveryFailed(logger, failures.Count, interval, exception);

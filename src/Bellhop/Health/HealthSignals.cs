@@ -23,8 +23,11 @@ internal sealed class HealthSignals(IOptions<BellhopOptions> options, TimeProvid
     /// <summary>The promotion of due scheduled and failed jobs.</summary>
     public StallWatch Promotion { get; } = new("the promotion of due jobs");
 
+    /// <summary>The recovery of jobs whose lease has ended.</summary>
+    public StallWatch Recovery { get; } = new("lease recovery");
+
     /// <summary>The loops that have failed enough passes in a row to stall processing.</summary>
-    public IReadOnlyList<StallWatch> StalledLoops() => [.. new[] { Claims, Promotion }.Where(loop => loop.IsStalled)];
+    public IReadOnlyList<StallWatch> StalledLoops() => [.. new[] { Claims, Promotion, Recovery }.Where(loop => loop.IsStalled)];
 
     /// <summary>Counts an attempt that ended with an exception, including one that dead-letters its job.</summary>
     public void AttemptFailed()

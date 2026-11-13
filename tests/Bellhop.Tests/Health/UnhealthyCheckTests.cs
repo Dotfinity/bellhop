@@ -87,6 +87,30 @@ public sealed class UnhealthyCheckTests
     }
 
     [Fact]
+    [Trait("Req", "REQ-30")]
+    [Trait("Req", "REQ-58")]
+    public async Task LeaseRecoveryFailingThreePassesInARow_ReportsUnhealthy_UntilARecoverySucceeds()
+    {
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)));
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, configure: b => b.AddHealthCheck());
+        await node.FirstHeartbeatAsync();
+        await node.BecomeHealthyAsync();
+
+        store.RecoveryFailure = new IOException("connection reset");
+        var recoveries = store.RecoverCalls;
+        await node.RunUntilAsync(() => store.RecoverCalls >= recoveries + 5, "lease recovery failed at least three times in a row");
+        var stalled = await node.CheckHealthAsync();
+        store.RecoveryFailure = null;
+        recoveries = store.RecoverCalls;
+        await node.RunUntilAsync(() => store.RecoverCalls >= recoveries + 3, "a lease recovery pass succeeded");
+        var recovered = await node.CheckHealthAsync();
+
+        stalled.Status.Should().Be(HealthStatus.Unhealthy, "jobs of lost nodes stay Processing while recovery keeps failing");
+        stalled.Description.Should().Contain("lease recovery failed").And.NotContain("connection reset");
+        recovered.Status.Should().Be(HealthStatus.Degraded);
+    }
+
+    [Fact]
     [Trait("Req", "REQ-31")]
     [Trait("Req", "REQ-58")]
     [Trait("Req", "NFR-51")]
