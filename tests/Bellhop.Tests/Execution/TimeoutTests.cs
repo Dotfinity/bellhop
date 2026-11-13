@@ -132,6 +132,40 @@ public sealed class TimeoutTests
     }
 
     [Fact]
+    [Trait("Req", "REQ-187")]
+    [Trait("Req", "REQ-138")]
+    public async Task HandlerWhoseTokenCallbackBlocks_IsStillSignalledOnTime_AndAbandonedOnceTheGracePeriodHasPassed()
+    {
+        var grace = TimeSpan.FromSeconds(5);
+        var log = new TimeoutLog();
+        var (store, storeClock) = RetryTesting.FollowingStore();
+        await using var node = Create(store, storeClock, log, configuration: Grace(5));
+        var id = Insert(store, 1, TimeoutBehaviour.BlocksInItsTokenCallback, OneMinute);
+        try
+        {
+            await node.Host.StartAsync(Ct);
+            await Eventually.Async(() => log.HasStarted(1), "the handler started");
+            var signal = JobNode.Start + OneMinute;
+
+            // Off the test's thread, because the clock runs due timer callbacks on the thread that moves it.
+            await Task.Run(() => node.AdvanceToAsync(signal), Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            log.Run(1).Token.IsCancellationRequested.Should().BeTrue();
+            await Eventually.Async(() => node.Logged("JobTimeoutSignalled").Count == 1, "the signal was logged");
+            await Eventually.Async(() => node.Timers!.StartsOf(grace).Contains(signal), "the grace period started at the signal");
+
+            await Task.Run(() => node.AdvanceToAsync(signal + grace), Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await Eventually.Async(() => store.Inner.Job(id).State == JobState.Failed, "the handler was abandoned");
+
+            store.Inner.History(id)[^1].Reason.Should().Be(JobTransitionReason.Timeout);
+            node.Logged("HandlerAbandoned").Should().ContainSingle();
+        }
+        finally
+        {
+            log.ReleaseAll();
+        }
+    }
+
+    [Fact]
     [Trait("Req", "REQ-137")]
     [Trait("Req", "REQ-126")]
     public async Task SignalledRun_StaysProcessing_UnderTheSameClaim_WithItsLeaseStillRenewed()
