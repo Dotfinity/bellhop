@@ -81,9 +81,12 @@ public sealed class ClaimRaceTests
                 var clientGate = new WaitGate();
                 var client = await JobNode.StartAsync(store, configure: b => b.AddWaitJobs(clientGate));
                 nodes.Add((client, clientGate));
+                // The workers' clocks move on by many minutes while the handlers wait for the test, so the jobs get the
+                // longest timeout: one that timed out would be retried, and the frozen store clock never brings its retry due.
+                var noTimeout = new EnqueueOptions { Timeout = TimeSpan.FromDays(30) };
                 for (var i = 0; i < 60; i++)
                 {
-                    ids.Add(await client.Client.EnqueueAsync(new WaitJob(i), ct: Ct));
+                    ids.Add(await client.Client.EnqueueAsync(new WaitJob(i), noTimeout, Ct));
                 }
 
                 // The workers start one after another in a random order of limits, so the early ones race the late ones.
