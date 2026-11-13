@@ -27,7 +27,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 14 | [ST-014 Time out handlers that run too long](../completed/m1-core-preview/014-timeouts.md) | ST-013 | 11 | done (2026-11-13) |
 | 15 | [ST-015 Report node health](../completed/m1-core-preview/015-health-check.md) | ST-011, ST-012 | 10 | done (2026-11-11) |
 | 16 | [ST-016 Survive store outages, migration races and clock skew](../completed/m1-core-preview/016-startup-resilience.md) | ST-006, ST-015 | 11 | done (2026-11-13) |
-| 17 | [ST-017 Shut down gracefully and hand unfinished jobs to other nodes](017-graceful-shutdown.md) | ST-014, ST-016 | 12 | not started |
+| 17 | [ST-017 Shut down gracefully and hand unfinished jobs to other nodes](017-graceful-shutdown.md) | ST-014, ST-016 | 12 | in progress |
 | 18 | [ST-018 Cancel jobs, including running ones](018-cancellation.md) | ST-017 | 13 | not started |
 | 19 | [ST-019 Enforce unique keys](019-uniqueness.md) | ST-008, ST-018 | 14 | not started |
 | 20 | [ST-020 Requeue and delete jobs](020-requeue-and-delete.md) | ST-018, ST-019 | 15 | not started |

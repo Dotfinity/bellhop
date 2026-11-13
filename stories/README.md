@@ -48,7 +48,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 14 | [ST-014 Time out handlers that run too long](completed/m1-core-preview/014-timeouts.md) | m1-core-preview | M1 | ST-013 | 11 | done (2026-11-13) |
 | 15 | [ST-015 Report node health](completed/m1-core-preview/015-health-check.md) | m1-core-preview | M1 | ST-011, ST-012 | 10 | done (2026-11-11) |
 | 16 | [ST-016 Survive store outages, migration races and clock skew](completed/m1-core-preview/016-startup-resilience.md) | m1-core-preview | M1 | ST-006, ST-015 | 11 | done (2026-11-13) |
-| 17 | [ST-017 Shut down gracefully and hand unfinished jobs to other nodes](m1-core-preview/017-graceful-shutdown.md) | m1-core-preview | M1 | ST-014, ST-016 | 12 | not started |
+| 17 | [ST-017 Shut down gracefully and hand unfinished jobs to other nodes](m1-core-preview/017-graceful-shutdown.md) | m1-core-preview | M1 | ST-014, ST-016 | 12 | in progress |
 | 18 | [ST-018 Cancel jobs, including running ones](m1-core-preview/018-cancellation.md) | m1-core-preview | M1 | ST-017 | 13 | not started |
 | 19 | [ST-019 Enforce unique keys](m1-core-preview/019-uniqueness.md) | m1-core-preview | M1 | ST-008, ST-018 | 14 | not started |
 | 20 | [ST-020 Requeue and delete jobs](m1-core-preview/020-requeue-and-delete.md) | m1-core-preview | M1 | ST-018, ST-019 | 15 | not started |
