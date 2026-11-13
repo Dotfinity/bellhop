@@ -177,6 +177,29 @@ public sealed class DegradedCheckTests
 
     [Fact]
     [Trait("Req", "REQ-47")]
+    [Trait("Req", "REQ-34")]
+    public async Task JobAtItsLastAttempt_DeadLetteredByLeaseRecovery_CountsTowardDeadLetterGrowth()
+    {
+        var storeClock = new ManualClock(JobNode.Start);
+        var store = new InMemoryJobStore(storeClock);
+        var configuration = Configure(("DeadLetterGrowthThreshold", "0"), ("PollInterval", FastPolls));
+        await using var worker = await JobNode.StartAsync(
+            store, worker: true, claims: false, configure: b => b.AddHealthCheck(), configuration: configuration);
+        await worker.FirstHeartbeatAsync();
+        await worker.BecomeHealthyAsync();
+
+        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: 1), "client", Ct);
+        var claimed = await store.ClaimJobAsync(new JobClaim("crashed-node", ["default"], ["PlainJob"], TimeSpan.FromSeconds(60)), Ct);
+        storeClock.Now = claimed!.Job.LeaseExpiresAt!.Value + TimeSpan.FromSeconds(1);
+        await worker.RunUntilAsync(() => store.Job(id).State == JobState.DeadLettered, "lease recovery dead-lettered the job");
+        var after = await worker.CheckHealthAsync();
+
+        after.Status.Should().Be(HealthStatus.Degraded, "this node dead-lettered the job when it took back the lost node's lease");
+        after.Description.Should().Contain("DeadLetterGrowthThreshold");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-47")]
     [Trait("Req", "REQ-48")]
     public async Task FailuresOnAnotherNode_DoNotDegradeThisOne()
     {

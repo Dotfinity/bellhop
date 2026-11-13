@@ -23,7 +23,8 @@ namespace Bellhop.Nodes;
 /// <para>
 /// A job enqueued again raises no event; one dead-lettered raises OnDeadLettered on this node once the store has moved
 /// it, in a task of its own, as a run raises its events, so a slow observer holds up neither recovery nor the other
-/// events. While the store keeps failing, only the first failure and then one a minute are warnings.
+/// events. While the store keeps failing, only the first failure and then one a minute are warnings. Each pass and each
+/// dead letter is reported to <see cref="HealthSignals"/>, as the claim loop's are.
 /// </para>
 /// </remarks>
 internal sealed class LeaseRecoveryDuty(
@@ -148,6 +149,7 @@ internal sealed class LeaseRecoveryDuty(
             if (job.State == JobState.DeadLettered)
             {
                 BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, JobTransitionReason.Interrupted);
+                health.JobDeadLettered();
                 var jobEvent = EventOf(job);
                 Track(Task.Run(() => events.DeadLetteredAsync(jobEvent, stopping), CancellationToken.None));
             }
