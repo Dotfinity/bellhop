@@ -130,7 +130,10 @@ public interface IJobClient
     /// <remarks>
     /// Cancelling a finished job, or one already cancelled or requested, changes nothing, so calling again is safe. A job
     /// this call cancels raises <see cref="IJobEvents.OnCancelled"/> on this node before the call returns; one cancelled
-    /// later, once its run has ended, raises it on the node that ran it.
+    /// later, once its run has ended, raises it on the node that ran it. Events are raised at most once: a call that
+    /// throws because the store's answer was lost may still have cancelled the job, and a call made again then returns
+    /// <see cref="JobState.Cancelled"/> without raising the event, since it cannot tell that cancel from an earlier one
+    /// that did.
     /// </remarks>
     /// <param name="jobId">The job's id.</param>
     /// <param name="ct">Cancels the call.</param>
