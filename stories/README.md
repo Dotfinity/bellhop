@@ -54,7 +54,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 20 | [ST-020 Requeue and delete jobs](m1-core-preview/020-requeue-and-delete.md) | m1-core-preview | M1 | ST-018, ST-019 | 15 | not started |
 | 21 | [ST-021 Clean up finished jobs after their retention](m1-core-preview/021-retention-cleanup.md) | m1-core-preview | M1 | ST-020 | 16 | not started |
 | 22 | [ST-022 Declare recurring jobs in code and reconcile them across nodes](completed/m1-core-preview/022-recurring-definitions.md) | m1-core-preview | M1 | ST-003, ST-006, ST-012 | 9 | done (2026-11-11) |
-| 23 | [ST-023 Manage recurring jobs at runtime](m1-core-preview/023-recurring-management.md) | m1-core-preview | M1 | ST-022 | 10 | in progress |
+| 23 | [ST-023 Manage recurring jobs at runtime](completed/m1-core-preview/023-recurring-management.md) | m1-core-preview | M1 | ST-022 | 10 | done (2026-11-13) |
 | 24 | [ST-024 Start recurring occurrences under each overlap policy](m1-core-preview/024-recurring-overlap.md) | m1-core-preview | M1 | ST-023, ST-018, ST-019 | 15 | not started |
 | 25 | [ST-025 Skip waiting occurrences when a recurring job stops, and record each outcome](m1-core-preview/025-recurring-overlap-outcomes.md) | m1-core-preview | M1 | ST-024, ST-018 | 16 | not started |
 | 26 | [ST-026 Trigger recurring jobs on schedule, once across nodes, with misfire handling](m1-core-preview/026-recurring-trigger.md) | m1-core-preview | M1 | ST-025, ST-009, ST-010, ST-021 | 17 | not started |

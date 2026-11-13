@@ -288,7 +288,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in progress
+Status: done (2026-11-13)
 
 ### Decisions and trade-offs
 
@@ -302,7 +302,10 @@ Status: in progress
   - The schedule is text (`Schedule.Parse`), because every node must read a runtime job's schedule. There is no ISchedule overload.
   - Invalid arguments (REQ-209: the schedule, time mode, zone or policies; the name) throw `ArgumentException` that says what is wrong.
   - A refusal caused by the stored job throws `RecurringJobRejectedException : InvalidOperationException`, with `Reason` (`RecurringJobRejection`: NameTaken, DefinedInCode, DefinedInConfiguration, WouldBeRecreated, NotFound, Orphaned, Changed, pinned in EnumValuesTests), `RecurringJobName` and `Origin`. The dashboard can map the reasons to its answers.
-  - Trigger now and last outcome are not declared yet. ST-024 and ST-025 decide what they return (their open questions 7 and 1), and they add the methods then, before any release freezes the interface (NFR-20).
+  - `Task TriggerAsync(name, object? job = null, ct)`: the payload is an instance of the stored job type, untyped so the dashboard can call it knowing only the name. Until ST-024 builds occurrences it throws `NotSupportedException` and changes nothing.
+  - `Task<RecurringJobOutcome?> GetLastOutcomeAsync(name, ct)`: null for every stored job, which is true while no occurrence runs; `NotFound` for a name that is not stored. `RecurringJobOutcome` holds only `Kind` (`RecurringJobOutcomeKind`: Succeeded, DeadLettered, Cancelled, Skipped, REQ-231's four outcomes, pinned in EnumValuesTests).
+  - Both return shapes are the least that TECH-21 needs. ST-024 (its open question 7) may make trigger now return the occurrence, and ST-025 (its open question 1) adds what the outcome holds as properties of the record, before any release freezes the interface (NFR-20).
+  - `RecurringJobRejectedException` has a public constructor taking the name, reason, origin and message, so an application's test double can refuse with any reason. The conventional constructors leave `Reason` at `NameTaken`, as its docs say.
 - **Open question 3 (from-states).**
   - Pause of a Paused job and resume of an Active job return false and log RecurringJobUnchanged.
   - Pause, resume or edit of an Orphaned job is refused with `Orphaned`: only a declaring node's restore brings it back.
@@ -324,7 +327,7 @@ Status: in progress
 
 - A runtime add that passes `AllowRuntimeOverride` or `OrphanPolicy` gets the defaults instead: both options only mean something for jobs defined in code. The interface's remarks say so.
 - Configuration-origin jobs cannot be edited through the manager (`DefinedInConfiguration`), the conservative reading until ST-047 (INV-209).
-- TECH-21's inspection criterion is met here for add-or-update, remove, pause, resume, list and next N only. Trigger now and last outcome are declared by ST-024 and ST-025, which own their return shapes; a method declared now would either guess them or throw until then.
+- TECH-21 is met by declaration: all eight operations are on the interface. Trigger now refuses until ST-024, and last outcome reads nothing until ST-025, because their behaviour (REQ-226, REQ-231) is owned there. The quoted TECH-21 is this story's, so the declarations could not move to those stories without a spec change.
 
 ### What was verified
 
@@ -339,8 +342,14 @@ Status: in progress
   - a payload edit recomputing nextRunAt. That one first passed; the test's store clock was moved to 13:20 so the two answers differ.
 - Not automated:
   - REQ-236 with a configuration-defined job on the declaring side waits for ST-047. Configuration-origin jobs on the stored side are covered.
-  - Trigger now and last outcome (TECH-21) are not declared yet (see Assumed). The surface test pins the seven methods that exist.
+  - Trigger now's and last outcome's behaviour (REQ-226, REQ-231) belongs to ST-024 and ST-025; here they are declared and their placeholder answers are tested.
   - The dashboard paths belong to ST-034, ST-068 and ST-072.
+
+### Review changes (2026-11-13)
+
+- **Fixed: TECH-21 was not met as written.** The interface had seven methods and no trigger now or last outcome, yet the surface test pinned those seven, so coverage reported TECH-21 as proven. `TriggerAsync` and `GetLastOutcomeAsync` are declared now (see open question 2 above), so the surface test does not change when ST-024 and ST-025 give them behaviour. Regression tests in `RecurringJobManagerTests`: `TheCorePackage_DeclaresThePublicInterface_WithOneOrdinaryMethodForEachOperation` (now nine names and trigger now's parameters), `TriggeringNow_IsDeclared_ButRefusedUntilOccurrencesCanBeDecided_AndChangesNothing` and `TheLastOutcome_OfAJobWithNoOccurrenceYet_IsNull_AndOfANameNotStored_IsRejectedAsNotFound`. Last outcome joined the shared call list, so it is also tested before the node runs, on a store failure, when cancelled and with invalid names. Neither compiled before the fix.
+- **Fixed: the constructor that sets `Reason` was internal.** A test double of the manager could only throw a refusal reading `NameTaken`. It is public now. Regression test: `ATestDouble_CanRefuseACallWithAnyReason_AsTheManagerDoes`, which failed before the fix. `Reason` stays non-nullable: making it nullable would make every caller handle null for a case only a hand-built exception reaches, and the default is documented.
+- `bash eng/gate.sh` passes after both fixes: 1451 tests, 0 failed. No flakes were seen.
 
 ### Where to look hardest
 
@@ -353,4 +362,5 @@ Status: in progress
 - `CodeRecurringJobs.ScheduleOf` is now shared by the reconciler's restore and the manager. A difference between it and the old private helper would change restores.
 - The INV-211 property uses `Release.Reconciler().ReconcileAtStartAsync` in place of a whole node start.
 - Event ids 2110–2116: no clash with main or the parallel worktrees (ST-014: 2090–2093; ST-016: 1009, 1015–1019, 1024, 1025). `LogCatalogueTests` catches a clash at merge.
+- `TriggerAsync` throws `NotSupportedException` until ST-024; ST-024 must replace it and its test, and ST-025 must replace `GetLastOutcomeAsync`'s null.
 - The branch starts at 7623a08, before ST-013's three commits on main; the merge combines them.
