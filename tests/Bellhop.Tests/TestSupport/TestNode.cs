@@ -66,11 +66,11 @@ internal sealed class TestNode : IDisposable
         {
             if (store is not null)
             {
-                bellhop.UseStore(_ => recording = store(events));
+                bellhop.UseStore(sp => recording = OnNodeClock(store(events), sp));
             }
             else if (storedVersion is { } version)
             {
-                bellhop.UseStore(_ => recording = new RecordingJobStore(events, version, expectedVersion));
+                bellhop.UseStore(sp => recording = OnNodeClock(new RecordingJobStore(events, version, expectedVersion), sp));
             }
 
             configure?.Invoke(bellhop);
@@ -103,4 +103,11 @@ internal sealed class TestNode : IDisposable
     public IReadOnlyList<LogEntry> Logged(string eventName) => [.. Logs.Entries.Where(e => e.EventId.Name == eventName)];
 
     public void Dispose() => Host.Dispose();
+
+    // The store's clock agrees with the node's, so a worker node's clock check logs no skew into the order.
+    private static RecordingJobStore OnNodeClock(RecordingJobStore store, IServiceProvider services)
+    {
+        store.Clock ??= services.GetRequiredService<TimeProvider>();
+        return store;
+    }
 }

@@ -66,6 +66,11 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
             return ValidateOptionsResult.Fail(unroutable);
         }
 
+        if (FindWaitProblem(nameof(BellhopOptions.ClockSkewThreshold), options.ClockSkewThreshold, "00:00:05", "5 seconds", "5-second") is { } skew)
+        {
+            return ValidateOptionsResult.Fail(skew);
+        }
+
         const string Soft = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PayloadSoftLimit)}";
         const string Hard = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PayloadHardLimit)}";
         if (options.PayloadSoftLimit < 1)

@@ -23,9 +23,10 @@ namespace Bellhop.Nodes;
 /// </para>
 /// <para>
 /// A pass runs at once when the worker starts and then every LeaseDuration / 3, or NodeLostAfter / 3 when that is
-/// shorter, so a node sends at least three heartbeats within NodeLostAfter. A pass that returned or marked a full batch
-/// runs again at once. A node that stops simply sends no more heartbeats: its record counts until NodeLostAfter has
-/// passed.
+/// shorter, so a node sends at least three heartbeats within NodeLostAfter. After each heartbeat that got through, the
+/// pass compares the node's clock with the store's (<see cref="ClockSkewMonitor"/>). A pass that returned or marked a
+/// full batch runs again at once. A node that stops simply sends no more heartbeats: its record counts until
+/// NodeLostAfter has passed.
 /// </para>
 /// </remarks>
 internal sealed class HeartbeatDuty(
@@ -34,6 +35,7 @@ internal sealed class HeartbeatDuty(
     NodeIdentity node,
     CodeRecurringJobs recurring,
     RecurringReconciler reconciler,
+    ClockSkewMonitor skew,
     TimeProvider time,
     ILogger<HeartbeatDuty> logger) : IDisposable
 {
@@ -111,6 +113,8 @@ internal sealed class HeartbeatDuty(
                 {
                     BellhopLog.NodeHeartbeatRecovered(logger, failedHeartbeats);
                 }
+
+                await skew.CheckAsync(store, stopping).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {

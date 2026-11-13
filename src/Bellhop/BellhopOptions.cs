@@ -57,6 +57,14 @@ public sealed class BellhopOptions
     public bool AutoMigrate { get; set; } = true;
 
     /// <summary>
+    /// How far this node's clock may be from the store's clock, ahead or behind, before the node logs a warning that
+    /// names the measured difference; 5 seconds by default, at least 1 second and at most 1 day. Bellhop decides due
+    /// times, claims and lease expiry by the store's clock, so a skewed node keeps working; the warning points at a node
+    /// whose clock is not synchronised. A worker node measures at every heartbeat, and every node at every health check run.
+    /// </summary>
+    public TimeSpan ClockSkewThreshold { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
     /// The payload size, in bytes, above which creating a job logs a warning that gives its size; 64 KB (65,536 bytes)
     /// by default. The size is the UTF-8 length of the serialized payload. At least 1, and at most
     /// <see cref="PayloadHardLimit"/>.

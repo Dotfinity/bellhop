@@ -15,6 +15,7 @@ public sealed class RecordingJobStore : IJobStore
 {
     private readonly ConcurrentQueue<string> _events;
     private bool _migrated;
+    private Exception? _unreachable;
 
     public RecordingJobStore(ConcurrentQueue<string> events, int storedVersion = 1, int expectedVersion = 1)
     {
@@ -30,8 +31,12 @@ public sealed class RecordingJobStore : IJobStore
 
     public int ExpectedVersion { get; }
 
-    /// <summary>Thrown by every schema call, as by a store that cannot be reached.</summary>
-    public Exception? Unreachable { get; init; }
+    /// <summary>Thrown by every schema call, as by a store that cannot be reached; null lets the calls through again.</summary>
+    public Exception? Unreachable
+    {
+        get => Volatile.Read(ref _unreachable);
+        set => Volatile.Write(ref _unreachable, value);
+    }
 
     /// <summary>Thrown by MigrateAsync once it has applied the migrations up to <see cref="MigrationFailsAfter"/>.</summary>
     public Exception? MigrationFailure { get; init; }
@@ -55,14 +60,18 @@ public sealed class RecordingJobStore : IJobStore
 
     public IReadOnlyList<SchemaMigration> Applied { get; private set; } = [];
 
-    public Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct) => Record<DateTimeOffset>(nameof(GetUtcNowAsync));
+    /// <summary>The clock GetUtcNowAsync reads; the default DateTimeOffset when null.</summary>
+    public TimeProvider? Clock { get; set; }
+
+    // Not recorded: a worker node reads the store's clock after each heartbeat, in the background, outside the start's order.
+    public Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct) => Task.FromResult(Clock?.GetUtcNow() ?? default);
 
     public Task<StoreSchema> GetSchemaAsync(CancellationToken ct)
     {
         _events.Enqueue($"store {nameof(GetSchemaAsync)}");
-        if (Unreachable is not null)
+        if (Unreachable is { } unreachable)
         {
-            throw Unreachable;
+            throw unreachable;
         }
 
         if (_migrated && ReadFailureAfterMigration is not null)

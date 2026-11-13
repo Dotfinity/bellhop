@@ -15,11 +15,20 @@ namespace Bellhop.Hosting;
 /// it: the store is created here, not when services are registered or the host is built.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The start runs in a fixed order, so a node that will fail a check never writes to the shared store first: the
 /// checks that need no store, the mapped dashboards' among them (the host has already validated the options), the
 /// store connection, the schema check, the checks that read stored data, the migration, the reconciliation on a worker
 /// node, and only then running and the worker. The host's start waits for all of it, so any failure fails the host's
 /// start.
+/// </para>
+/// <para>
+/// Except when the first attempt to reach the store fails: then the host's start completes, so a store outage does not
+/// keep the application down, and the node keeps trying in the background, with waits that double up to
+/// <see cref="LongestRetryDelay"/>. It stays Starting meanwhile, so it claims no job and its health check reports
+/// Unhealthy. Once the store answers, the rest of the start runs in the same order, and a failure then stops the
+/// application, as the failed start of its host would have.
+/// </para>
 /// </remarks>
 internal sealed class BellhopHostedService(
     BellhopRegistration registration,
@@ -27,13 +36,26 @@ internal sealed class BellhopHostedService(
     NodeStore nodeStore,
     IServiceProvider services,
     IOptions<BellhopOptions> options,
+    TimeProvider time,
     ILogger<BellhopHostedService> logger,
-    IHostEnvironment? environment = null) : IHostedService
+    IHostEnvironment? environment = null,
+    IHostApplicationLifetime? lifetime = null) : IHostedService, IDisposable
 {
+    /// <summary>The wait after the first failed attempt to reach the store at startup; each further failure doubles it.</summary>
+    public static readonly TimeSpan FirstRetryDelay = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// The longest wait between attempts to reach the store at startup, which bounds how long a node stays Starting
+    /// after the store is back.
+    /// </summary>
+    public static readonly TimeSpan LongestRetryDelay = TimeSpan.FromSeconds(30);
+
     private const int MaxListedRecurringJobs = 10;
 
+    private readonly CancellationTokenSource _stopping = new();
     private int _state;
     private BellhopWorker? _worker;
+    private Task? _background;
 
     /// <summary>The store the node works against, once it has connected.</summary>
     public IJobStore? Store { get; private set; }
@@ -54,27 +76,35 @@ internal sealed class BellhopHostedService(
         }
 
         BellhopLog.NodeStarting(logger);
+        Startup startup;
         try
         {
-            await StartNodeAsync(cancellationToken).ConfigureAwait(false);
+            startup = await PrepareAsync(cancellationToken).ConfigureAwait(false);
+            if (await TryConnectAsync(startup, cancellationToken).ConfigureAwait(false) is { } schema)
+            {
+                await FinishAsync(startup, schema, cancellationToken).ConfigureAwait(false);
+                return;
+            }
         }
         catch (Exception exception)
         {
-            Volatile.Write(ref _state, (int)NodeState.StartupFailed);
-            nodeStore.StartFailed();
-
-            // Only a cancellation the host asked for is not a failure; a client's timeout also surfaces as one.
-            if (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            {
-                BellhopLog.NodeStartFailed(logger, exception);
-            }
-
+            Fail(exception, cancellationToken);
             throw;
         }
+
+        var stopping = _stopping.Token;
+        _background = Task.Run(() => KeepStartingAsync(startup, stopping), CancellationToken.None);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        // A node still trying to reach the store gives up first, so it never starts a worker after the host has stopped.
+        if (_background is { } background)
+        {
+            await _stopping.CancelAsync().ConfigureAwait(false);
+            await background.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         if (Interlocked.CompareExchange(ref _state, (int)NodeState.Stopped, (int)NodeState.Running) == (int)NodeState.Running)
         {
             BellhopLog.NodeStopping(logger);
@@ -85,6 +115,23 @@ internal sealed class BellhopHostedService(
         {
             await _worker.StopAsync(cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Ends a background start the host disposes without stopping it first.</summary>
+    public void Dispose()
+    {
+        _stopping.Cancel();
+        _stopping.Dispose();
+    }
+
+    /// <summary>
+    /// The wait before the next attempt to reach the store at startup: <see cref="FirstRetryDelay"/> after the first
+    /// failure, doubling with each further one up to <see cref="LongestRetryDelay"/>.
+    /// </summary>
+    internal static TimeSpan RetryDelay(int failedAttempts)
+    {
+        var delay = FirstRetryDelay * (1 << Math.Clamp(failedAttempts - 1, 0, 5));
+        return delay < LongestRetryDelay ? delay : LongestRetryDelay;
     }
 
     /// <summary>
@@ -140,9 +187,21 @@ internal sealed class BellhopHostedService(
         }
     }
 
-    private async Task StartNodeAsync(CancellationToken ct)
+    private void Fail(Exception exception, CancellationToken ct)
     {
-        var autoMigrate = options.Value.AutoMigrate;
+        Volatile.Write(ref _state, (int)NodeState.StartupFailed);
+        nodeStore.StartFailed();
+
+        // Only a cancellation the host asked for is not a failure; a client's timeout also surfaces as one.
+        if (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            BellhopLog.NodeStartFailed(logger, exception);
+        }
+    }
+
+    /// <summary>Everything before the store connection: the checks that need no store, then the store's creation.</summary>
+    private async Task<Startup> PrepareAsync(CancellationToken ct)
+    {
         var steps = services.GetServices<INodeStartupStep>().ToList();
         var dashboards = registration.TakeDashboards();
 
@@ -162,8 +221,76 @@ internal sealed class BellhopHostedService(
 
         var store = services.GetRequiredService<IJobStore>();
         Store = store;
-        var schema = await ReadSchemaAsync(store, ct).ConfigureAwait(false);
-        var migrationDue = IsMigrationDue(schema, autoMigrate);
+        return new Startup(steps, dashboards, worker, summary, dashboardText, store, new FailureStreak(time));
+    }
+
+    /// <summary>One attempt to reach the store, by reading its schema.</summary>
+    /// <returns>The stored schema, or null when the store could not be reached, which is logged.</returns>
+    private async Task<StoreSchema?> TryConnectAsync(Startup startup, CancellationToken ct)
+    {
+        StoreSchema? schema;
+        try
+        {
+            schema = await startup.Store.GetSchemaAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var failures = startup.Failures;
+            var warn = failures.Failed();
+            var retryIn = RetryDelay(failures.Count);
+            if (warn)
+            {
+                BellhopLog.StoreUnreachableAtStartup(logger, failures.Count, retryIn, LongestRetryDelay, exception);
+            }
+            else
+            {
+                BellhopLog.StoreStillUnreachableAtStartup(logger, failures.Count, retryIn, exception);
+            }
+
+            return null;
+        }
+
+        if (startup.Failures.Succeeded() is > 0 and var failedAttempts)
+        {
+            BellhopLog.StoreReachedAtStartup(logger, failedAttempts);
+        }
+
+        return RequireSchema(startup.Store, schema);
+    }
+
+    /// <summary>Keeps trying to reach the store after the host's start has completed, then finishes the start.</summary>
+    private async Task KeepStartingAsync(Startup startup, CancellationToken stopping)
+    {
+        try
+        {
+            StoreSchema? schema = null;
+            while (schema is null)
+            {
+                await Task.Delay(RetryDelay(startup.Failures.Count), time, stopping).ConfigureAwait(false);
+                schema = await TryConnectAsync(startup, stopping).ConfigureAwait(false);
+            }
+
+            await FinishAsync(startup, schema, stopping).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+            // The host stopped before the node could run. A migration call has returned by now, so no lock is held.
+            Volatile.Write(ref _state, (int)NodeState.Stopped);
+            nodeStore.StartFailed();
+        }
+        catch (Exception exception)
+        {
+            Fail(exception, stopping);
+            BellhopLog.StoppingApplication(logger);
+            lifetime?.StopApplication();
+        }
+    }
+
+    /// <summary>Everything from the schema decision on, once the store has answered.</summary>
+    private async Task FinishAsync(Startup startup, StoreSchema schema, CancellationToken ct)
+    {
+        var (steps, dashboards, worker, summary, dashboardText, store, _) = startup;
+        var migrationDue = IsMigrationDue(schema, options.Value.AutoMigrate);
 
         await RunStepsAsync(steps, NodeStartupStage.ReadsStoredData, store, ct).ConfigureAwait(false);
 
@@ -177,6 +304,8 @@ internal sealed class BellhopHostedService(
             await RunStepsAsync(steps, NodeStartupStage.Reconcile, store, ct).ConfigureAwait(false);
         }
 
+        // A start cancelled meanwhile, such as one that waited for the migration lock, never becomes running.
+        ct.ThrowIfCancellationRequested();
         LogConfigurationWarnings(store, dashboards.Count > 0);
         foreach (var dashboard in dashboards)
         {
@@ -223,7 +352,10 @@ internal sealed class BellhopHostedService(
     }
 
     private static async Task<StoreSchema> ReadSchemaAsync(IJobStore store, CancellationToken ct) =>
-        await store.GetSchemaAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+        RequireSchema(store, await store.GetSchemaAsync(ct).ConfigureAwait(false));
+
+    private static StoreSchema RequireSchema(IJobStore store, StoreSchema? schema) =>
+        schema ?? throw new InvalidOperationException(
             $"The store {store.GetType().FullName} returned no schema from GetSchemaAsync; it must report its schema versions.");
 
     private async Task<StoreSchema> MigrateAsync(IJobStore store, StoreSchema before, CancellationToken ct)
@@ -343,4 +475,14 @@ internal sealed class BellhopHostedService(
         string Worker,
         int JobCount,
         string Recurring);
+
+    /// <summary>What the start has gathered before it connects, kept for the attempts that follow.</summary>
+    private sealed record Startup(
+        List<INodeStartupStep> Steps,
+        IReadOnlyList<IMappedDashboard> Dashboards,
+        BellhopWorker? Worker,
+        NodeSummary Summary,
+        string DashboardText,
+        IJobStore Store,
+        FailureStreak Failures);
 }

@@ -112,7 +112,10 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    /// <remarks>Applies nothing: the in-memory store always has the expected schema.</remarks>
+    /// <remarks>
+    /// Applies nothing and so takes no lock: the in-memory store always has the expected schema, and only this process
+    /// sees it.
+    /// </remarks>
     public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();

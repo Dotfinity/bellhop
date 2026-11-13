@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Bellhop.Hosting;
+using Bellhop.Jobs;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -66,6 +67,27 @@ public sealed class StartupScenarioTests
         node.WorkerIsRunning.Should().BeFalse();
         node.Logged("WorkerStarted").Should().BeEmpty();
         node.Logged("NodeRunning").Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "SCN-5")]
+    [Trait("Req", "REQ-12")]
+    [Trait("Req", "REQ-18")]
+    public async Task RollingDeploy_NewNodeWithAutoMigrateOff_RunsOnThePreviousSchema_AndAppliesNoMigration()
+    {
+        using var schema = new SharedSchema(2, 3);
+        var inner = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var store = new ObservedStore(inner) { SharedSchema = schema };
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.Configure(o => o.AutoMigrate = false));
+
+        var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: TestContext.Current.CancellationToken);
+        await node.RunUntilAsync(() => inner.Job(id).State == JobState.Succeeded, "the job ran");
+
+        node.Host.Node().State.Should().Be(NodeState.Running);
+        node.Logged("NodeRunning").Should().ContainSingle().Which.Value("SchemaVersion").Should().Be(2, "the node runs on schema N");
+        (store.MigrateCalls, schema.StoredVersion).Should().Be((0, 2), "no migration was applied");
+        schema.Applied.Should().BeEmpty();
+        node.Logged("SchemaMigrated").Should().BeEmpty();
     }
 
     [Theory]

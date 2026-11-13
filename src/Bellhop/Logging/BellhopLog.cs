@@ -66,6 +66,12 @@ internal static partial class BellhopLog
         Message = "Bellhop migrated the store's schema from version {FromVersion} to version {ToVersion}: {Migrations}.")]
     public static partial void SchemaMigrated(ILogger logger, int fromVersion, int toVersion, string migrations);
 
+    [LoggerMessage(EventId = 1009, EventName = "StoppingApplication", Level = LogLevel.Critical,
+        Message = "Bellhop is stopping the application: the node failed to start after the host's start had completed, " +
+            "because the store could not be reached at first. A failed start fails the host's start; the NodeStartFailed " +
+            "entry before this one gives the reason.")]
+    public static partial void StoppingApplication(ILogger logger);
+
     [LoggerMessage(EventId = 1010, EventName = "WorkerStarted", Level = LogLevel.Information,
         Message = "Bellhop worker started on queues {Queues} with concurrency {Concurrency}.")]
     public static partial void WorkerStarted(ILogger logger, string queues, string concurrency);
@@ -89,6 +95,31 @@ internal static partial class BellhopLog
         Message = "Bellhop records this node's heartbeat again, after {FailedPasses} failed heartbeats in a row.")]
     public static partial void NodeHeartbeatRecovered(ILogger logger, int failedPasses);
 
+    [LoggerMessage(EventId = 1015, EventName = "StoreUnreachableAtStartup", Level = LogLevel.Warning,
+        Message = "Bellhop could not reach the store while the node is starting (failed attempts in a row: {FailedAttempts}); " +
+            "it tries again in {RetryIn}, and keeps trying with longer waits, up to {LongestWait}, until the store answers. " +
+            "The host keeps running, the node stays Starting and claims no job, and its health check reports Unhealthy. While " +
+            "the failures last, they are logged at Debug as StoreStillUnreachableAtStartup, and here again once a minute.")]
+    public static partial void StoreUnreachableAtStartup(ILogger logger, int failedAttempts, TimeSpan retryIn, TimeSpan longestWait, Exception exception);
+
+    [LoggerMessage(EventId = 1016, EventName = "StoreStillUnreachableAtStartup", Level = LogLevel.Debug,
+        Message = "Bellhop still could not reach the store while the node is starting (failed attempts in a row: {FailedAttempts}); it tries again in {RetryIn}.")]
+    public static partial void StoreStillUnreachableAtStartup(ILogger logger, int failedAttempts, TimeSpan retryIn, Exception exception);
+
+    [LoggerMessage(EventId = 1017, EventName = "StoreReachedAtStartup", Level = LogLevel.Information,
+        Message = "Bellhop reached the store after {FailedAttempts} failed attempts in a row, and continues starting the node.")]
+    public static partial void StoreReachedAtStartup(ILogger logger, int failedAttempts);
+
+    [LoggerMessage(EventId = 1018, EventName = "ClockSkewDetected", Level = LogLevel.Warning,
+        Message = "This node's clock is {Skew} {Direction} the store's clock, more than the ClockSkewThreshold of {Threshold}. " +
+            "Bellhop still decides due times, claims and lease expiry by the store's clock; synchronise this machine's clock. " +
+            "While the skew lasts, it is logged at Debug as ClockSkewStillDetected, and here again once a minute.")]
+    public static partial void ClockSkewDetected(ILogger logger, TimeSpan skew, string direction, TimeSpan threshold);
+
+    [LoggerMessage(EventId = 1019, EventName = "ClockSkewCleared", Level = LogLevel.Information,
+        Message = "This node's clock is within the ClockSkewThreshold of {Threshold} of the store's clock again ({Skew} {Direction} it).")]
+    public static partial void ClockSkewCleared(ILogger logger, TimeSpan skew, string direction, TimeSpan threshold);
+
     [LoggerMessage(EventId = 1020, EventName = "NodeHealthWorsened", Level = LogLevel.Warning,
         Message = "Bellhop's health check reports this node {Status}, after {Previous}: {Reasons}.")]
     public static partial void NodeHealthWorsened(ILogger logger, HealthStatus status, HealthStatus previous, string reasons);
@@ -105,6 +136,14 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 1023, EventName = "HealthCheckStoreStillFailing", Level = LogLevel.Debug,
         Message = "Bellhop's health check still could not reach the store (failed runs in a row: {FailedRuns}).")]
     public static partial void HealthCheckStoreStillFailing(ILogger logger, int failedRuns, Exception exception);
+
+    [LoggerMessage(EventId = 1024, EventName = "ClockSkewStillDetected", Level = LogLevel.Debug,
+        Message = "This node's clock is still {Skew} {Direction} the store's clock, more than the ClockSkewThreshold of {Threshold}.")]
+    public static partial void ClockSkewStillDetected(ILogger logger, TimeSpan skew, string direction, TimeSpan threshold);
+
+    [LoggerMessage(EventId = 1025, EventName = "ClockSkewCheckFailed", Level = LogLevel.Debug,
+        Message = "Bellhop could not read the store's clock to compare it with this node's; it measures again at the next heartbeat or health check run.")]
+    public static partial void ClockSkewCheckFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
         Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +

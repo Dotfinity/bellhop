@@ -1,6 +1,8 @@
 using Bellhop.Hosting;
 using Bellhop.Scheduling;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Bellhop.Tests.Hosting;
 
@@ -256,16 +258,79 @@ public sealed class StartupSequenceTests
 
     [Fact]
     [Trait("Req", "REQ-12")]
-    public async Task UnreachableStore_FailsTheStart_AndIsLogged()
+    [Trait("Req", "REQ-25")]
+    [Trait("Req", "NFR-41")]
+    public async Task UnreachableStore_TheHostStartCompletes_BeforeAnyCheckThatReadsStoredData()
     {
         using var node = TestNode.Create(
             bellhop => bellhop.AddWorker(),
-            store: events => new RecordingJobStore(events) { Unreachable = new TimeoutException("The store did not answer.") });
+            store: events => new RecordingJobStore(events, expectedVersion: 2)
+            {
+                Unreachable = new TimeoutException("The store did not answer."),
+                Description = SecretScan.CanaryConnectionString,
+            },
+            services: (services, events) =>
+            {
+                services.AddStepInEveryStage(events);
+                services.AddSingleton<TimeProvider>(new FakeTimeProvider());
+            });
 
-        (await node.StartFailsAsync()).Should().BeOfType<TimeoutException>();
+        await node.StartAsync();
 
-        node.Logged("NodeStartFailed").Should().ContainSingle().Which.Exception.Should().BeOfType<TimeoutException>();
+        node.Order.Should().Equal("options validated", "step NeedsNoStore", "store created", "store GetSchemaAsync", "log StoreUnreachableAtStartup");
+        node.Node.State.Should().Be(NodeState.Starting);
+        node.Logged("StoreUnreachableAtStartup").Should().ContainSingle().Which.Exception.Should().BeOfType<TimeoutException>();
+        node.Logs.Entries.SelectMany(e => SecretScan.Find($"{e.Message} {e.Exception}"))
+            .Should().BeEmpty("the store's connection details are never logged");
         node.WorkerIsRunning.Should().BeFalse();
+        await node.StopAsync();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-12")]
+    [Trait("Req", "REQ-18")]
+    [Trait("Req", "REQ-22")]
+    [Trait("Req", "REQ-25")]
+    public async Task StoreReachedOnlyAfterTheHostStarted_TheNodeRunsTheRestOfTheStepsInTheFixedOrder_ThenRuns()
+    {
+        var clock = new WaitRecordingClock(JobNode.Start);
+        using var node = TestNode.Create(
+            bellhop => bellhop.AddWorker().AddJob<PlainJob, PlainJobHandler>(),
+            store: events => new RecordingJobStore(events, storedVersion: 1, expectedVersion: 2)
+            {
+                Unreachable = new TimeoutException("The store did not answer."),
+            },
+            services: (services, events) =>
+            {
+                services.AddStepInEveryStage(events);
+                services.AddSingleton<TimeProvider>(clock);
+            });
+        await node.StartAsync();
+
+        node.Store!.Unreachable = null;
+        await Eventually.Async(() => !clock.Waits.IsEmpty, "the node waits before its next attempt");
+        clock.Advance(clock.Waits.First());
+        await Eventually.Async(() => node.Logged("NodeRunning").Count == 1, "the node ran");
+
+        node.Order.Should().Equal(
+            "options validated",
+            "step NeedsNoStore",
+            "store created",
+            "store GetSchemaAsync",
+            "log StoreUnreachableAtStartup",
+            "store GetSchemaAsync",
+            "log StoreReachedAtStartup",
+            "step ReadsStoredData",
+            "store MigrateAsync",
+            "log SchemaMigrated",
+            "store GetSchemaAsync",
+            "step Reconcile",
+            "log WorkerStarted",
+            "log NodeRunning");
+        node.IsRunning.Should().BeTrue();
+        node.WorkerIsRunning.Should().BeTrue();
+        node.Store.StoredVersion.Should().Be(2, "the migration still runs under AutoMigrate once the store answers");
+        await node.StopAsync();
     }
 
     [Fact]

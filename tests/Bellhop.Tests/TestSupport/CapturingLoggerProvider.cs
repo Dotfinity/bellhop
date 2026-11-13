@@ -20,6 +20,14 @@ public sealed class CapturingLoggerProvider : ILoggerProvider
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            entries.Enqueue(new LogEntry(category, logLevel, eventId, formatter(state, exception), exception));
+            entries.Enqueue(new LogEntry(
+                category,
+                logLevel,
+                eventId,
+                formatter(state, exception),
+                exception,
+                state is IEnumerable<KeyValuePair<string, object?>> values
+                    ? values.GroupBy(v => v.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last().Value, StringComparer.Ordinal)
+                    : null));
     }
 }

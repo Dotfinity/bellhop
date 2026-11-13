@@ -21,7 +21,8 @@ namespace Bellhop.Health;
 /// version nor the one before it, or, on a worker node, the worker's loops are not running, a loop has failed
 /// <see cref="StallWatch.StalledAfterFailedPasses"/> passes in a row, or fewer than MinNodesAlive worker nodes have
 /// sent a heartbeat within NodeLostAfter. Degraded while scheduling lag, this node's dead letters or its failed attempts
-/// pass their thresholds.
+/// pass their thresholds. A run that reads the store's clock also measures this node's clock skew
+/// (<see cref="ClockSkewMonitor"/>), which is logged and does not change the health.
 /// </para>
 /// <para>
 /// One instance holds the node's health, however many registrations or endpoints run it. Passing runs that overlap each
@@ -36,6 +37,7 @@ internal sealed class BellhopHealthCheck(
     HealthSignals signals,
     IServiceProvider services,
     IOptions<BellhopOptions> options,
+    ClockSkewMonitor skew,
     TimeProvider time,
     ILogger<BellhopHealthCheck> logger) : IHealthCheck
 {
@@ -175,7 +177,9 @@ internal sealed class BellhopHealthCheck(
 
     private async Task CheckStoreAsync(IJobStore store, BellhopOptions settings, List<string> unhealthy, List<string> degraded, CancellationToken ct)
     {
+        var before = time.GetUtcNow();
         var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
+        skew.Record(ClockSkewMonitor.Measure(before, now, time.GetUtcNow()));
 
         var schema = await store.GetSchemaAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
             $"The store {store.GetType().FullName} returned no schema from GetSchemaAsync; it must report its schema versions.");

@@ -47,15 +47,29 @@ public interface IJobStore : IJobIndex
     Task<StoreSchema> GetSchemaAsync(CancellationToken ct);
 
     /// <summary>
-    /// Applies the embedded migrations from the stored schema version up to the expected one, in order. It never
-    /// migrates past the expected version, and changes nothing when the stored version is the expected one or newer.
+    /// Applies the embedded migrations from the stored schema version up to the expected one, in order, while holding
+    /// the store's migration lock. It never migrates past the expected version, and changes nothing when the stored
+    /// version is the expected one or newer.
     /// </summary>
     /// <remarks>
-    /// A migration that fails throws; the migrations applied before it stay applied, and the stored version says how
-    /// far the store got.
+    /// <para>
+    /// The call first waits for the migration lock, a lock native to the store, and then reads the stored version again
+    /// and applies only the migrations still missing. So when several nodes start at once, only the one holding the
+    /// lock applies migrations, and the others find the schema current and apply nothing. The wait has no limit of its
+    /// own: it ends when the lock is free or <paramref name="ct"/> is cancelled.
+    /// </para>
+    /// <para>
+    /// The call releases the lock before it returns or throws, also when it is cancelled. A lock still held by a process
+    /// that ended is freed by the store, so a node that dies while migrating does not leave the others waiting.
+    /// </para>
+    /// <para>
+    /// Applying a migration that is already applied leaves the schema unchanged. A migration that fails throws; the
+    /// migrations applied before it stay applied, the stored version says how far the store got, and the next call
+    /// applies the rest.
+    /// </para>
     /// </remarks>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>The migrations applied, in order; empty when none was needed.</returns>
+    /// <param name="ct">Cancels the call, including its wait for the lock.</param>
+    /// <returns>The migrations this call applied, in order; empty when none was needed, also when another node applied them first.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct);
 

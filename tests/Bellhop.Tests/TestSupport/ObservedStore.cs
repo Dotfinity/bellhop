@@ -28,6 +28,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _recoverCalls;
     private int _heldClockReads;
     private int _recurringReads;
+    private int _schemaReads;
+    private int _migrateCalls;
+    private Exception? _schemaFailure;
 
     public IJobStore Inner => inner;
 
@@ -207,9 +210,41 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return ClockFailure is { } failure ? throw failure : await inner.GetUtcNowAsync(ct);
     }
 
-    public async Task<StoreSchema> GetSchemaAsync(CancellationToken ct) => Schema ?? await inner.GetSchemaAsync(ct);
+    /// <summary>Thrown by GetSchemaAsync, as by a store that cannot be reached; null lets it through again.</summary>
+    public Exception? SchemaFailure
+    {
+        get => Volatile.Read(ref _schemaFailure);
+        set => Volatile.Write(ref _schemaFailure, value);
+    }
 
-    public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct) => inner.MigrateAsync(ct);
+    /// <summary>The GetSchemaAsync calls so far, failed ones included.</summary>
+    public int SchemaReads => Volatile.Read(ref _schemaReads);
+
+    /// <summary>The MigrateAsync calls so far.</summary>
+    public int MigrateCalls => Volatile.Read(ref _migrateCalls);
+
+    /// <summary>
+    /// The schema this store shares with other nodes' stores, read and migrated under its lock instead of the inner
+    /// store's.
+    /// </summary>
+    public SharedSchema? SharedSchema { get; init; }
+
+    public async Task<StoreSchema> GetSchemaAsync(CancellationToken ct)
+    {
+        Interlocked.Increment(ref _schemaReads);
+        if (SchemaFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        return Schema ?? SharedSchema?.Read() ?? await inner.GetSchemaAsync(ct);
+    }
+
+    public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct)
+    {
+        Interlocked.Increment(ref _migrateCalls);
+        return SharedSchema is { } shared ? shared.MigrateAsync(this, ct) : inner.MigrateAsync(ct);
+    }
 
     public async Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct)
     {
