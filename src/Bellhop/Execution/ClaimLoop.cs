@@ -665,9 +665,10 @@ internal sealed class ClaimLoop(
         var timeout = run.Timeout;
         if (abandoned)
         {
-            BellhopLog.HandlerAbandoned(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, timeout.GracePeriod, node.Id);
+            // Not when the node already gave the handler up, because its renewal was refused or at shutdown.
             if (run.TryDetach())
             {
+                BellhopLog.HandlerAbandoned(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, timeout.GracePeriod, node.Id);
                 await RecordDetachmentAsync(store, run, AttemptDetachment.Abandoned).ConfigureAwait(false);
             }
 

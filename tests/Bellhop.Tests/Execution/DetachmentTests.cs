@@ -195,6 +195,43 @@ public sealed class DetachmentTests
     [Fact]
     [Trait("Req", "REQ-191")]
     [Trait("Req", "INV-128")]
+    [Trait("Req", "REQ-138")]
+    public async Task LeaseLostHandler_ThatThenOutlivesItsTimeout_IsWarnedAboutOnce_AsLeaseLost()
+    {
+        var log = new TimeoutLog();
+        var storeClock = new ManualClock(JobNode.Start);
+        var store = new ObservedStore(new InMemoryJobStore(storeClock));
+        await using var node = ShutdownTesting.CreateWorker(store, log, configuration: Grace(5));
+        var timeout = TimeSpan.FromMinutes(2);
+        var id = store.Insert(1, TimeoutBehaviour.IgnoresToken, timeout);
+        try
+        {
+            await node.Host.StartAsync(Ct);
+            await Eventually.Async(() => log.HasStarted(1), "the handler started");
+            storeClock.Now = JobNode.Start.AddSeconds(61);
+            await store.Inner.RecoverExpiredLeasesAsync(10, "node-b", Ct);
+            (await store.Inner.ClaimJobAsync(new JobClaim("node-b", ["default"], ["TimeoutJob"], OneMinute), Ct)).Should().NotBeNull();
+            await node.RunUntilAsync(() => node.Logged("HandlerLostLease").Count == 1, "the node's renewal was refused", RenewalInterval);
+
+            await node.AdvanceToAsync(JobNode.Start + timeout);
+            await Eventually.Async(() => node.Timers!.StartsOf(FiveSeconds).Count > 0, "the grace period started");
+            await node.AdvanceToAsync(JobNode.Start + timeout + FiveSeconds);
+            await Eventually.Async(() => node.Logged("JobCompletionRefused").Count == 1, "the stale run's timeout write was refused");
+
+            WarningsFor(node, id).Should().Equal([2089], "the node gave the handler up once, when its renewal was refused");
+            store.Inner.History(id).Where(t => t.Reason == JobTransitionReason.Claimed).Select(t => t.Detachment)
+                .Should().Equal([AttemptDetachment.LeaseLost, null]);
+            log.Run(1).HasEnded.Should().BeFalse();
+        }
+        finally
+        {
+            log.ReleaseAll();
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-191")]
+    [Trait("Req", "INV-128")]
     public async Task RefusedRenewal_OfAJobNoLongerStored_IsOnlyWarnedAbout()
     {
         var log = new TimeoutLog();
