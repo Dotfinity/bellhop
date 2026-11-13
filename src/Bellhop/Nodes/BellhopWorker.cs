@@ -62,8 +62,16 @@ internal sealed class BellhopWorker(
     }
 
     /// <summary>
-    /// Stops the duties, then stops claiming and waits for the running jobs as long as <paramref name="ct"/> allows. The
-    /// duties go first, so the wait for long jobs cannot use up the time they need.
+    /// Stops claiming: once this returns, the worker claims no job. The time its running jobs get to finish,
+    /// ShutdownTimeout, is counted from here.
+    /// </summary>
+    public Task StopClaimingAsync(CancellationToken ct) => IsRunning ? claims.StopClaimingAsync(ct) : Task.CompletedTask;
+
+    /// <summary>
+    /// Stops claiming, then the duties, then drains: the running jobs get until ShutdownTimeout has passed, or
+    /// <paramref name="ct"/> is cancelled, to finish, and those still running are then handed back to other nodes. The
+    /// duties stop first, so a draining node recovers no lease and promotes no job, and the drain cannot use up the
+    /// time they need to stop.
     /// </summary>
     public async Task StopAsync(CancellationToken ct)
     {
@@ -71,6 +79,7 @@ internal sealed class BellhopWorker(
         {
             try
             {
+                await claims.StopClaimingAsync(ct).ConfigureAwait(false);
                 try
                 {
                     try
@@ -89,7 +98,7 @@ internal sealed class BellhopWorker(
             }
             finally
             {
-                await claims.StopAsync(ct).ConfigureAwait(false);
+                await claims.DrainAsync(ct).ConfigureAwait(false);
             }
 
             BellhopLog.WorkerStopped(logger);

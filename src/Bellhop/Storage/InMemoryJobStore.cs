@@ -403,6 +403,53 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (FindHeld(jobId, leaseToken) is not { CancellationRequested: false } job)
+            {
+                return Task.FromResult(false);
+            }
+
+            var now = Now();
+            job.State = JobState.Enqueued;
+            job.Attempt--;
+            job.LeaseOwner = null;
+            job.LeaseToken = null;
+            job.LeaseExpiresAt = null;
+            Enqueue(job, now);
+            job.Record(JobState.Processing, JobState.Enqueued, now, node, JobTransitionReason.Shutdown);
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <summary>
+    /// Records that a processing job's cancellation was requested, which keeps <see cref="ReleaseJobAsync"/> from handing
+    /// it back. Requesting a job's cancellation is not part of the store contract yet, so tests set it here.
+    /// </summary>
+    /// <returns>True when the job is processing and the request was recorded; false when it is unknown or not processing.</returns>
+    internal bool RequestCancellation(JobId jobId)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        lock (_gate)
+        {
+            if (_jobs.GetValueOrDefault(jobId) is not { State: JobState.Processing } job)
+            {
+                return false;
+            }
+
+            job.CancellationRequested = true;
+            return true;
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct)
     {
         RequireQueue(queue);
@@ -1001,6 +1048,8 @@ public sealed class InMemoryJobStore : IJobStore
         public string? LeaseToken { get; set; }
 
         public DateTimeOffset? LeaseExpiresAt { get; set; }
+
+        public bool CancellationRequested { get; set; }
 
         public IReadOnlyDictionary<string, string> Parameters { get; set; } = JobParameters.None;
 

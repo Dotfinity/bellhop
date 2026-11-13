@@ -107,6 +107,9 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct) =>
         Record<IReadOnlyList<JobInfo>>(nameof(RecoverExpiredLeasesAsync));
 
+    public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
+        Record<bool>(nameof(ReleaseJobAsync));
+
     public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => Record<IReadOnlyList<NodeRecord>>(nameof(GetNodesAsync));
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => Record<TimeSpan>(nameof(GetSchedulingLagAsync));

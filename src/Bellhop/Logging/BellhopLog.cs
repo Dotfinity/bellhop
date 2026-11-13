@@ -145,6 +145,20 @@ internal static partial class BellhopLog
         Message = "Bellhop could not read the store's clock to compare it with this node's; it measures again at the next heartbeat or health check run.")]
     public static partial void ClockSkewCheckFailed(ILogger logger, Exception exception);
 
+    [LoggerMessage(EventId = 1026, EventName = "NodeDraining", Level = LogLevel.Information,
+        Message = "Bellhop node draining: it claims no new jobs, and the jobs it runs get up to {ShutdownTimeout} to finish. " +
+            "Those still running then have their cancellation tokens signalled and are handed back to other nodes.")]
+    public static partial void NodeDraining(ILogger logger, TimeSpan shutdownTimeout);
+
+    [LoggerMessage(EventId = 1027, EventName = "NodeStopped", Level = LogLevel.Information,
+        Message = "Bellhop node stopped.")]
+    public static partial void NodeStopped(ILogger logger);
+
+    [LoggerMessage(EventId = 1028, EventName = "NodeStoppedWhileStarting", Level = LogLevel.Information,
+        Message = "The host stopped while the Bellhop node was still starting, so the node stopped without running: it " +
+            "makes no further attempt to reach the store, and started no worker and no background duty.")]
+    public static partial void NodeStoppedWhileStarting(ILogger logger);
+
     [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
         Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +
             "The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job.")]
@@ -262,9 +276,10 @@ internal static partial class BellhopLog
     public static partial void JobRunFailed(ILogger logger, JobId jobId, string jobName, Exception exception);
 
     [LoggerMessage(EventId = 2037, EventName = "WorkerStoppedWithRunningJobs", Level = LogLevel.Warning,
-        Message = "The Bellhop worker stopped while {Count} jobs were still running, because the host's stop timed out. " +
-            "Their handlers keep running until the process ends; their leases are renewed until then.")]
-    public static partial void WorkerStoppedWithRunningJobs(ILogger logger, int count);
+        Message = "The host stopped waiting for the Bellhop worker before ShutdownTimeout ({ShutdownTimeout}) had passed, " +
+            "while {Count} jobs were still running, so their cancellation tokens are signalled and their jobs handed back " +
+            "now. Give the host's shutdown limit (HostOptions.ShutdownTimeout) a few seconds more than Bellhop:ShutdownTimeout.")]
+    public static partial void WorkerStoppedWithRunningJobs(ILogger logger, int count, TimeSpan shutdownTimeout);
 
     [LoggerMessage(EventId = 2038, EventName = "NothingToClaim", Level = LogLevel.Warning,
         Message = "The Bellhop worker claims no jobs, because no job is registered on this node. Register jobs with " +
@@ -458,6 +473,36 @@ internal static partial class BellhopLog
         Message = "The timeout stored on job {JobId} is not one Bellhop accepts, so DefaultJobTimeout ({Timeout}) is " +
             "used. Another writer stored it; Bellhop stores only valid ones.")]
     public static partial void StoredTimeoutInvalid(ILogger logger, JobId jobId, TimeSpan timeout);
+
+    [LoggerMessage(EventId = 2094, EventName = "ShutdownTimeoutPassed", Level = LogLevel.Warning,
+        Message = "ShutdownTimeout ({ShutdownTimeout}) passed while {Count} jobs were still running on this draining node, " +
+            "so their cancellation tokens are signalled and their jobs handed back to other nodes. The node stops without " +
+            "waiting for those handlers.")]
+    public static partial void ShutdownTimeoutPassed(ILogger logger, int count, TimeSpan shutdownTimeout);
+
+    [LoggerMessage(EventId = 2095, EventName = "JobReleasedAtShutdown", Level = LogLevel.Information,
+        Message = "Node {Node} handed back job {JobId} (\"{JobName}\") at shutdown: its handler had not finished attempt " +
+            "{Attempt}, so the job is enqueued again with that attempt not counted, and any node can claim it now. A handler " +
+            "that keeps running here is not stopped, and whatever it returns or throws is ignored.")]
+    public static partial void JobReleasedAtShutdown(ILogger logger, JobId jobId, string jobName, int attempt, string node);
+
+    [LoggerMessage(EventId = 2096, EventName = "JobReleaseRefused", Level = LogLevel.Warning,
+        Message = "The store did not hand back job {JobId} (\"{JobName}\") at shutdown: it no longer has the job " +
+            "processing under this run's claim, for example because the lease ended and a node took the job back, or the " +
+            "job's cancellation was requested. The job is left as the store has it.")]
+    public static partial void JobReleaseRefused(ILogger logger, JobId jobId, string jobName);
+
+    [LoggerMessage(EventId = 2097, EventName = "JobReleaseFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not hand back job {JobId} (\"{JobName}\") at shutdown, and does not try again, so a " +
+            "store outage does not hold up the stop. The job stays processing until its lease ends, at most {LeaseDuration} " +
+            "after its last renewal, and is then taken back with the attempt counted.")]
+    public static partial void JobReleaseFailed(ILogger logger, JobId jobId, string jobName, TimeSpan leaseDuration, Exception exception);
+
+    [LoggerMessage(EventId = 2098, EventName = "TimedOutJobLeftAtShutdown", Level = LogLevel.Warning,
+        Message = "Job {JobId} (\"{JobName}\") had timed out at attempt {Attempt} of {MaxAttempts} and its handler was " +
+            "still within TimeoutGracePeriod when ShutdownTimeout passed, so it is not handed back, and the attempt counts: " +
+            "it fails with reason Timeout if the handler still ends in this process, and is taken back once its lease ends otherwise.")]
+    public static partial void TimedOutJobLeftAtShutdown(ILogger logger, JobId jobId, string jobName, int attempt, int maxAttempts);
 
     [LoggerMessage(EventId = 2100, EventName = "RecurringJobCreated", Level = LogLevel.Information,
         Message = "Bellhop stored the recurring job \"{RecurringJobName}\" from this node's code ({Schedule}); it next runs at {NextRunAt:O}, by the store's clock.")]

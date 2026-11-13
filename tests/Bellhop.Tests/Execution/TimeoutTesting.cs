@@ -33,6 +33,30 @@ public enum TimeoutBehaviour
     /// at its token.
     /// </summary>
     BlocksInItsTokenCallback,
+
+    /// <summary>
+    /// Awaits the test's release without looking at its token, then throws OperationCanceledException if its token was
+    /// signalled by then, and returns otherwise.
+    /// </summary>
+    HonoursItsTokenOnRelease,
+
+    /// <summary>
+    /// Returns once its token is signalled, while a callback it registered on the token blocks until the test's
+    /// release, so whoever signalled the token waits until the test has seen how the handler ended.
+    /// </summary>
+    ReturnsBeforeItsTokenCallbackEnds,
+
+    /// <summary>
+    /// Throws OperationCanceledException once its token is signalled, while a callback it registered on the token blocks
+    /// until the test's release.
+    /// </summary>
+    ThrowsBeforeItsTokenCallbackEnds,
+
+    /// <summary>
+    /// Throws an InvalidOperationException once its token is signalled, while a callback it registered on the token
+    /// blocks until the test's release.
+    /// </summary>
+    ThrowsOtherBeforeItsTokenCallbackEnds,
 }
 
 /// <summary>A job whose handler does with its token what it says, at every attempt.</summary>
@@ -97,6 +121,20 @@ public sealed class TimeoutJobHandler(TimeoutLog log) : IJobHandler<TimeoutJob>
                     }
 
                     return;
+                case TimeoutBehaviour.HonoursItsTokenOnRelease:
+                    await run.Released;
+                    ct.ThrowIfCancellationRequested();
+                    return;
+                case TimeoutBehaviour.ReturnsBeforeItsTokenCallbackEnds:
+                    await run.HoldingTheSignal(ct);
+                    return;
+                case TimeoutBehaviour.ThrowsBeforeItsTokenCallbackEnds:
+                    await run.HoldingTheSignal(ct);
+                    ct.ThrowIfCancellationRequested();
+                    return;
+                case TimeoutBehaviour.ThrowsOtherBeforeItsTokenCallbackEnds:
+                    await run.HoldingTheSignal(ct);
+                    throw new InvalidOperationException($"timeout job {job.Number} fails after its signal at attempt {ctx.Attempt}");
                 default:
                     throw new ArgumentOutOfRangeException(nameof(job));
             }
@@ -130,6 +168,7 @@ public sealed class TimeoutRun
     private readonly TaskCompletionSource<bool> _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _signalled = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile bool _holding;
 
     public TimeoutRun(CancellationToken token)
     {
@@ -146,7 +185,33 @@ public sealed class TimeoutRun
 
     public bool HasEnded => _ended.Task.IsCompleted;
 
+    /// <summary>
+    /// Whether the handler has registered the callback of <see cref="HoldingTheSignal"/>. A test signals the token only
+    /// after that: a callback registered on a token already signalled runs at once on the handler's own thread, and
+    /// would block the handler instead of the code that signalled it.
+    /// </summary>
+    public bool IsHoldingTheSignal => _holding;
+
     public void Release(bool fail = false) => _released.TrySetResult(fail);
+
+    /// <summary>
+    /// Completes once the token is signalled, from a callback that then blocks until the test's release, so the code
+    /// that signalled the token, waiting for its callbacks, waits for the test too. The registration is never disposed:
+    /// disposing it would wait for that callback.
+    /// </summary>
+    public Task HoldingTheSignal(CancellationToken token)
+    {
+        var reacted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = token.Register(() =>
+        {
+            reacted.TrySetResult();
+
+            // A real wait as a backstop, so a test that forgets to release cannot block the callback for ever.
+            _released.Task.Wait(TimeSpan.FromSeconds(30), CancellationToken.None);
+        });
+        _holding = true;
+        return reacted.Task;
+    }
 
     public void End() => _ended.TrySetResult();
 }

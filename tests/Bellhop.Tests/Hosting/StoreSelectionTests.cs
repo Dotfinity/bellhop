@@ -272,6 +272,9 @@ internal sealed class DisposableJobStore : IJobStore, IDisposable
     public Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<JobInfo>>([]);
 
+    public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
+        Task.FromResult(false);
+
     public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<NodeRecord>>([]);
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => Task.FromResult(TimeSpan.Zero);

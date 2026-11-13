@@ -150,6 +150,7 @@ internal sealed class BellhopHealthCheck(
     {
         NodeState.Starting => "the Bellhop node is starting",
         NodeState.StartupFailed => "the Bellhop node failed to start",
+        NodeState.Draining => "the Bellhop node is shutting down, finishing the jobs it runs",
         NodeState.Stopped => "the Bellhop node has stopped",
         NodeState.NotStarted => "the Bellhop node has not started",
         _ => "the Bellhop node is not registered",

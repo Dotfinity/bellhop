@@ -31,6 +31,11 @@ namespace Bellhop.Hosting;
 /// answers, the rest of the start runs in the same order, and a failure then stops the application with exit code 1, as
 /// the failed start of its host would have.
 /// </para>
+/// <para>
+/// A host stop while the node is starting, in the host's start or in the background, ends the start: the node is
+/// Stopped and never starts its worker. A running node drains when the host stops: it stops claiming, becomes Draining,
+/// and stops once its jobs have finished, or once ShutdownTimeout has passed and those still running were handed back.
+/// </para>
 /// </remarks>
 internal sealed class BellhopHostedService(
     BellhopRegistration registration,
@@ -56,6 +61,7 @@ internal sealed class BellhopHostedService(
 
     private readonly CancellationTokenSource _stopping = new();
     private int _state;
+    private int _stopRequested;
     private BellhopWorker? _worker;
     private Task? _background;
 
@@ -98,6 +104,14 @@ internal sealed class BellhopHostedService(
         _background = Task.Run(() => KeepStartingAsync(startup, stopping), CancellationToken.None);
     }
 
+    /// <summary>
+    /// Stops the node. One still starting gives up and stops without starting its worker. A running one stops claiming,
+    /// becomes Draining, gives the jobs it runs ShutdownTimeout to finish, hands back those still running, and stops.
+    /// </summary>
+    /// <param name="cancellationToken">
+    /// The host's shutdown limit. When it runs out before ShutdownTimeout has passed, the jobs still running are handed
+    /// back at once.
+    /// </param>
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         // A node still trying to reach the store gives up first, so it never starts a worker after the host has stopped.
@@ -107,15 +121,37 @@ internal sealed class BellhopHostedService(
             await background.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        if (Interlocked.CompareExchange(ref _state, (int)NodeState.Stopped, (int)NodeState.Running) == (int)NodeState.Running)
+        if (State != NodeState.Running || Interlocked.Exchange(ref _stopRequested, 1) == 1)
         {
-            BellhopLog.NodeStopping(logger);
+            // Also after a start that failed once the worker had started; stopping a stopped worker does nothing.
+            if (_worker is not null)
+            {
+                await _worker.StopAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            return;
         }
 
-        // Also after a start that failed once the worker had started; stopping a stopped worker does nothing.
-        if (_worker is not null)
+        BellhopLog.NodeStopping(logger);
+        try
         {
-            await _worker.StopAsync(cancellationToken).ConfigureAwait(false);
+            // Claiming stops before the node is Draining, so a draining node never claims, not even with a claim already sent.
+            if (_worker is not null)
+            {
+                await _worker.StopClaimingAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            Volatile.Write(ref _state, (int)NodeState.Draining);
+            BellhopLog.NodeDraining(logger, options.Value.ShutdownTimeout);
+            if (_worker is not null)
+            {
+                await _worker.StopAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _state, (int)NodeState.Stopped);
+            BellhopLog.NodeStopped(logger);
         }
     }
 
@@ -191,6 +227,13 @@ internal sealed class BellhopHostedService(
 
     private void Fail(Exception exception, CancellationToken ct)
     {
+        // The host's start is cancelled when the application stops: that is a stop of a starting node, not a failed start.
+        if (IsCancelledBy(exception, ct) && lifetime?.ApplicationStopping.IsCancellationRequested == true)
+        {
+            StoppedWhileStarting();
+            return;
+        }
+
         Volatile.Write(ref _state, (int)NodeState.StartupFailed);
         nodeStore.StartFailed();
 
@@ -198,6 +241,17 @@ internal sealed class BellhopHostedService(
         {
             BellhopLog.NodeStartFailed(logger, exception);
         }
+    }
+
+    /// <summary>
+    /// Marks a node the host stopped before it was running as stopped. Its worker was never started: a start checks the
+    /// stop before it marks the node running, and a migration has released its lock by the time the start returns.
+    /// </summary>
+    private void StoppedWhileStarting()
+    {
+        Volatile.Write(ref _state, (int)NodeState.Stopped);
+        nodeStore.StartFailed();
+        BellhopLog.NodeStoppedWhileStarting(logger);
     }
 
     /// <summary>Everything before the store connection: the checks that need no store, then the store's creation.</summary>
@@ -328,9 +382,7 @@ internal sealed class BellhopHostedService(
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
-            // The host stopped before the node could run. A migration call has returned by now, so no lock is held.
-            Volatile.Write(ref _state, (int)NodeState.Stopped);
-            nodeStore.StartFailed();
+            StoppedWhileStarting();
         }
         catch (Exception exception)
         {

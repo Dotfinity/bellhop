@@ -728,6 +728,9 @@ public sealed class EnqueueTests
         public Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct) =>
             _inner.RecoverExpiredLeasesAsync(maxCount, node, ct);
 
+        public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
+            _inner.ReleaseJobAsync(jobId, leaseToken, node, ct);
+
         public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => _inner.GetNodesAsync(ct);
 
         public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => _inner.GetSchedulingLagAsync(ct);

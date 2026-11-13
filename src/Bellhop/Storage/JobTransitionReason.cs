@@ -58,4 +58,12 @@ public enum JobTransitionReason
     /// its retryAt when it has attempts left and the retry policy allowed another, and was dead-lettered otherwise.
     /// </summary>
     Timeout = 11,
+
+    /// <summary>
+    /// The node running the job shut down, and the job's handler was still running ShutdownTimeout after the host
+    /// stopped, or ended by throwing OperationCanceledException once its token was cancelled for the shutdown. The node
+    /// released the lease and took back the attempt, since the shutdown was not the job's fault, so the job was enqueued
+    /// again with the attempt not counted, and any node can claim it at once.
+    /// </summary>
+    Shutdown = 12,
 }

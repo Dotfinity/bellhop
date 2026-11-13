@@ -142,6 +142,11 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 "A bare number is read as days: write 00:00:30 for 30 seconds.");
         }
 
+        if (FindWaitProblem(nameof(BellhopOptions.ShutdownTimeout), options.ShutdownTimeout, "00:00:30", "30 seconds", "30-second") is { } shutdown)
+        {
+            return ValidateOptionsResult.Fail(shutdown);
+        }
+
         return FindHealthProblem(options) is { } health ? ValidateOptionsResult.Fail(health) : ValidateOptionsResult.Success;
     }
 

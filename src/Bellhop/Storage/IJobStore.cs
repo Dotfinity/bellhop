@@ -314,6 +314,37 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct);
 
     /// <summary>
+    /// Hands back a <see cref="JobState.Processing"/> job held under the given lease token because its node is shutting
+    /// down: the job returns to <see cref="JobState.Enqueued"/>, its lease ends, its attempt number goes back down by one
+    /// so the interrupted attempt is not counted, and the move is recorded with reason
+    /// <see cref="JobTransitionReason.Shutdown"/>, the given node and no failure. Reads the store's clock once and changes
+    /// nothing else.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The job can be claimed at once, without waiting for its lease to end; it waits behind the jobs of its priority
+    /// already enqueued, as one taken back by <see cref="RecoverExpiredLeasesAsync"/> does. The run whose claim it ends is
+    /// stale from then on, so its renewals, completions and failures are refused.
+    /// </para>
+    /// <para>
+    /// A job whose cancellation was requested is not handed back, since its cancellation, not a new attempt, decides how
+    /// it ends. A call whose outcome is unknown may have released the job; repeating it then returns false.
+    /// </para>
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim whose run is handed back.</param>
+    /// <param name="node">The id of the node that ran it and is shutting down.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// True when the job was released; false, with nothing changed, when it is unknown, not processing, held under
+    /// another token, or its cancellation was requested.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct);
+
+    /// <summary>
     /// Pauses or resumes a queue for every node sharing the store: no job is claimed from a paused queue. Changes nothing
     /// else; the queue's jobs keep their state, attempt and order, and jobs still go into it.
     /// </summary>

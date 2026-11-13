@@ -2,7 +2,8 @@ namespace Bellhop.Execution;
 
 /// <summary>
 /// The timeout of one run of a job, counted from when it is created: once the timeout has passed, <see cref="Token"/>
-/// is signalled, and a run still going <see cref="GracePeriod"/> later is abandoned.
+/// is signalled, and a run still going <see cref="GracePeriod"/> later is abandoned. The node's shutdown can signal the
+/// token instead, which ends the timeout: whichever signals first decides why the run was cancelled.
 /// </summary>
 internal sealed class RunTimeout : IDisposable
 {
@@ -14,6 +15,8 @@ internal sealed class RunTimeout : IDisposable
     private Task _signalling = Task.CompletedTask;
     private Task? _abandoned;
     private bool _disposed;
+    private bool _timedOut;
+    private bool _shutdown;
 
     public RunTimeout(TimeSpan timeout, TimeSpan gracePeriod, TimeProvider time)
     {
@@ -27,13 +30,36 @@ internal sealed class RunTimeout : IDisposable
 
     public TimeSpan GracePeriod { get; }
 
-    /// <summary>Gets the token the run's handler is given, signalled once the timeout has passed.</summary>
+    /// <summary>Gets the token the run's handler is given, signalled once the timeout has passed or the node shuts down.</summary>
     public CancellationToken Token => _signal.Token;
 
-    public bool IsSignalled => _signal.IsCancellationRequested;
+    /// <summary>Whether the timeout signalled the token, before any shutdown did.</summary>
+    public bool TimedOut
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _timedOut;
+            }
+        }
+    }
+
+    /// <summary>Whether the node's shutdown signalled the token, before the timeout did.</summary>
+    public bool ShutdownSignalled
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _shutdown;
+            }
+        }
+    }
 
     /// <summary>
-    /// Waits until <paramref name="execution"/> ends, or until <see cref="GracePeriod"/> has passed since the signal.
+    /// Waits until <paramref name="execution"/> ends, or until <see cref="GracePeriod"/> has passed since the timeout
+    /// signalled the token. A run signalled for the shutdown first is waited for until it ends.
     /// </summary>
     /// <param name="execution">The run.</param>
     /// <param name="signalled">Called once when the timeout signals the token while the run is still going.</param>
@@ -63,6 +89,29 @@ internal sealed class RunTimeout : IDisposable
             _abandoned = execution;
             return false;
         }
+    }
+
+    /// <summary>
+    /// Signals the token because the node is shutting down, unless the timeout has signalled it already, and stops the
+    /// timeout, so a run signalled for the shutdown never times out afterwards.
+    /// </summary>
+    /// <returns>The token's callbacks, which run on the thread pool; completed when there was nothing to signal.</returns>
+    public Task SignalShutdownAsync()
+    {
+        Task signalling;
+        lock (_gate)
+        {
+            if (_disposed || _timedOut || _shutdown)
+            {
+                return Task.CompletedTask;
+            }
+
+            _shutdown = true;
+            signalling = _signalling = _signal.CancelAsync();
+        }
+
+        _timer.Dispose();
+        return signalling;
     }
 
     public void Dispose()
@@ -99,12 +148,13 @@ internal sealed class RunTimeout : IDisposable
     {
         lock (_gate)
         {
-            // A timer that fires as the run is disposed has no run left to signal.
-            if (_disposed)
+            // A timer that fires as the run is disposed, or after the shutdown signalled it, has nothing left to signal.
+            if (_disposed || _shutdown)
             {
                 return;
             }
 
+            _timedOut = true;
             _signalling = _signal.CancelAsync();
         }
 

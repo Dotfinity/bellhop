@@ -26,6 +26,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _returnCalls;
     private int _failureCalls;
     private int _recoverCalls;
+    private int _releaseCalls;
     private int _heldClockReads;
     private int _recurringReads;
     private int _schemaReads;
@@ -55,6 +56,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     /// <summary>The lease recovery calls that have answered or thrown.</summary>
     public int RecoverCalls => Volatile.Read(ref _recoverCalls);
+
+    /// <summary>The shutdown release calls that have answered or thrown.</summary>
+    public int ReleaseCalls => Volatile.Read(ref _releaseCalls);
+
+    /// <summary>Thrown by ReleaseJobAsync instead of releasing the job.</summary>
+    public Exception? ReleaseFailure { get; set; }
 
     /// <summary>Thrown by RecoverExpiredLeasesAsync instead of recovering jobs.</summary>
     public Exception? RecoveryFailure { get; set; }
@@ -490,6 +497,23 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         finally
         {
             Interlocked.Increment(ref _recoverCalls);
+        }
+    }
+
+    public async Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
+    {
+        try
+        {
+            if (ReleaseFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            return await inner.ReleaseJobAsync(jobId, leaseToken, node, ct);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _releaseCalls);
         }
     }
 

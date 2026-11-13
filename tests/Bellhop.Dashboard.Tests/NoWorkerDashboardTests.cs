@@ -134,6 +134,9 @@ public sealed class NoWorkerDashboardTests
         public Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct) =>
             inner.RecoverExpiredLeasesAsync(maxCount, node, ct);
 
+        public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
+            inner.ReleaseJobAsync(jobId, leaseToken, node, ct);
+
         public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => inner.GetNodesAsync(ct);
 
         public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => inner.GetSchedulingLagAsync(ct);

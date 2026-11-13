@@ -8,4 +8,7 @@ internal enum NodeState
     Running = 2,
     StartupFailed = 3,
     Stopped = 4,
+
+    /// <summary>The host has stopped it: it claims nothing more and gives its running jobs ShutdownTimeout to finish.</summary>
+    Draining = 5,
 }

@@ -168,4 +168,15 @@ public sealed class BellhopOptions
     /// whatever it returns or throws later is ignored. Read by the worker node that runs the attempt.
     /// </summary>
     public TimeSpan TimeoutGracePeriod { get; set; } = JobTimeout.DefaultGracePeriod;
+
+    /// <summary>
+    /// How long a worker node's running jobs get to finish once the host stops; 30 seconds by default, at least 1 second
+    /// and at most 1 day. The node claims nothing more from the stop on. Once this has passed, the handlers still running
+    /// have their cancellation token signalled and their jobs are handed back, with the attempt not counted, so another
+    /// node can claim them at once; the node then stops without waiting for those handlers. A job whose timeout has
+    /// already signalled its token is not handed back. Give the host's own shutdown limit
+    /// (<c>HostOptions.ShutdownTimeout</c>, also 30 seconds by default) a few seconds more than this: a host that stops
+    /// waiting first makes the node hand its jobs back at once.
+    /// </summary>
+    public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(30);
 }
