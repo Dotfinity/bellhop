@@ -30,6 +30,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _heldClockReads;
     private int _heldOutcomes;
     private int _heldReleases;
+    private int _heldClaims;
     private int _recurringReads;
     private int _schemaReads;
     private int _migrateCalls;
@@ -127,6 +128,15 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     /// <summary>Thrown by ClaimJobAsync instead of claiming.</summary>
     public Exception? ClaimFailure { get; set; }
+
+    /// <summary>
+    /// Awaited by ClaimJobAsync, without the call's token, before the inner store claims, and the claim is then made
+    /// without the token either, as by a store that does not honour cancellation.
+    /// </summary>
+    public Task? HoldClaim { get; set; }
+
+    /// <summary>How many claims have started waiting on <see cref="HoldClaim"/>.</summary>
+    public int HeldClaims => Volatile.Read(ref _heldClaims);
 
     /// <summary>Thrown by RenewLeaseAsync instead of renewing.</summary>
     public Exception? RenewFailure { get; set; }
@@ -323,6 +333,13 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             if (ClaimFailure is { } failure)
             {
                 throw failure;
+            }
+
+            if (HoldClaim is { } hold)
+            {
+                Interlocked.Increment(ref _heldClaims);
+                await hold;
+                ct = CancellationToken.None;
             }
 
             return await CallAsync(async () => Corrupt(await inner.ClaimJobAsync(claim, ct)), OnClaim);

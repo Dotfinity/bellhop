@@ -354,6 +354,53 @@ public sealed class GracefulShutdownTests
 
     [Fact]
     [Trait("Req", "REQ-27")]
+    [Trait("Req", "REQ-140")]
+    [Trait("Req", "SCN-4")]
+    public async Task ClaimAnsweredAfterTheHostStoppedWaitingForIt_IsHandedBackUnrun_AndTheStoppedNodeRunsNothing()
+    {
+        var log = new TimeoutLog();
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)));
+        await using var node = ShutdownTesting.CreateWorker(store, log);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.HoldClaim = answer.Task;
+        var id = store.Insert(1, TimeoutBehaviour.Returns);
+        using var hostLimit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        try
+        {
+            await node.Host.StartAsync(Ct);
+            await Eventually.Async(() => store.HeldClaims == 1, "the claim reached a store that does not honour cancellation");
+
+            var stop = Task.Run(() => node.Host.StopAsync(hostLimit.Token), CancellationToken.None);
+            await TimeoutTesting.SettleAsync();
+            stop.IsCompleted.Should().BeFalse("the node waits for the answer to the claim it sent");
+            await hostLimit.CancelAsync();
+
+            // The host may report its own limit running out as a cancelled stop; only that the stop ended matters here.
+            await Eventually.Async(() => stop.IsCompleted, "the host's stop ended");
+            node.Host.Node().State.Should().Be(NodeState.Stopped);
+
+            answer.SetResult();
+            await Eventually.Async(() => store.ReleaseCalls == 1, "the job the late claim took was handed back");
+            await TimeoutTesting.SettleAsync();
+
+            log.HasStarted(1).Should().BeFalse("a stopped node runs no job");
+            var job = store.Inner.Job(id);
+            (job.State, job.Attempt, job.LeaseOwner).Should().Be((JobState.Enqueued, 0, (string?)null), "the claim's attempt is taken back");
+            store.Inner.History(id)[^1].Reason.Should().Be(JobTransitionReason.Shutdown);
+            node.Logged("JobReleasedAtShutdown").Should().ContainSingle().Which.Message.Should().Contain(id.Value);
+            node.Logged("JobRunFailed").Should().BeEmpty();
+            store.ClaimCalls.Should().Be(1, "the loop ends with the late claim");
+            node.Host.Node().State.Should().Be(NodeState.Stopped);
+        }
+        finally
+        {
+            answer.TrySetResult();
+            log.ReleaseAll();
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-27")]
     [Trait("Req", "REQ-123")]
     [Trait("Req", "SCN-4")]
     public async Task Property_ClaimsRacingTheStop_EachLandsWhileTheNodeRuns_AndItsJobFinishes_OrIsNotMade()

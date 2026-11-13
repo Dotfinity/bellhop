@@ -39,7 +39,8 @@ namespace Bellhop.Execution;
 /// one check of each run: a job whose handler is still running, or threw OperationCanceledException for the shutdown,
 /// is handed back with its attempt taken back, so another node can claim it at once. A job whose timeout signalled its
 /// token first is left on its timeout path. The loop then waits for the releases, and for the outcomes of the runs whose
-/// handlers had ended by the check, until the host stops waiting, but not for the handlers still running.
+/// handlers had ended by the check, until the host stops waiting, but not for the handlers still running. A claim whose
+/// answer the host stopped waiting for, and which lands once the drain has begun, is handed back without being run.
 /// </para>
 /// </remarks>
 internal sealed class ClaimLoop(
@@ -61,6 +62,7 @@ internal sealed class ClaimLoop(
     private SemaphoreSlim? _slots;
     private Task? _loop;
     private long? _stopRequestedAt;
+    private bool _draining;
 
     /// <summary>
     /// Whether the loop is claiming, or was never needed: false once it has ended or faulted. A node with no job it could
@@ -150,6 +152,7 @@ internal sealed class ClaimLoop(
         {
             running = [.. _executions];
             stopRequestedAt = _stopRequestedAt ?? time.GetTimestamp();
+            _draining = true;
         }
 
         var shutdownTimeout = options.Value.ShutdownTimeout;
@@ -175,7 +178,12 @@ internal sealed class ClaimLoop(
             return;
         }
 
-        // Disposed only when no run is left that could still use them.
+        // Disposed only when nothing is left that could still use them: no run, and no claim still waiting for its answer.
+        if (_loop is { IsCompleted: false })
+        {
+            return;
+        }
+
         _stopping.Dispose();
         _handingBack?.Dispose();
         _slots?.Dispose();
@@ -185,6 +193,7 @@ internal sealed class ClaimLoop(
         _slots = null;
         _store = null;
         _stopRequestedAt = null;
+        _draining = false;
     }
 
     /// <summary>Ends a loop the host disposes without stopping it first.</summary>
@@ -344,14 +353,29 @@ internal sealed class ClaimLoop(
             // Counted from the claim, so the attempt's time includes its OnStarted observers. Made before the run starts, so
             // a shutdown that finds the run can always signal its token.
             var run = new JobRun(claimed, new RunTimeout(TimeoutOf(job), options.Value.TimeoutGracePeriod, time));
-            Track(run, Task.Run(() => RunJobAsync(store, run, lease, slots, stopping, handingBack), CancellationToken.None));
+            if (!TryTrack(run, () => RunJobAsync(store, run, lease, slots, stopping, handingBack)))
+            {
+                // The host stopped waiting for this claim's answer and the drain began without it: the job is handed back
+                // unrun, and the loop ends without giving the slot back, as the drain may already have disposed of them.
+                run.Timeout.Dispose();
+                await ReleaseAsync(store, run).ConfigureAwait(false);
+                return;
+            }
         }
     }
 
-    private void Track(JobRun run, Task execution)
+    /// <summary>Starts the run and tracks it for the drain, unless the drain has begun.</summary>
+    private bool TryTrack(JobRun run, Func<Task> execute)
     {
+        Task execution;
         lock (_gate)
         {
+            if (_draining)
+            {
+                return false;
+            }
+
+            execution = Task.Run(execute, CancellationToken.None);
             _executions.Add(execution, run);
         }
 
@@ -367,6 +391,7 @@ internal sealed class ClaimLoop(
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
+        return true;
     }
 
     /// <summary>
