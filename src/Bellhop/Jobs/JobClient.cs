@@ -167,6 +167,10 @@ internal sealed class JobClient(
                 throw new InvalidOperationException(
                     $"The store {store.GetType().FullName} reported job {id} as holding the unique key of a job that has none; " +
                     "it must store a job without a unique key.");
+            case JobCreationOutcome.Rescheduled when duplicatePolicy != DuplicatePolicy.ReplaceSchedule || (at is null && delay is null):
+                throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} reported job {id} as rescheduled for a call that cannot move a job's time; " +
+                    $"it must reschedule only for a call with a time or a delay under {nameof(DuplicatePolicy)}.{nameof(DuplicatePolicy.ReplaceSchedule)}.");
             case JobCreationOutcome.Duplicate when duplicatePolicy == DuplicatePolicy.Error:
                 BellhopLog.DuplicateJobRejected(logger, registration.Name, id);
                 throw new DuplicateJobException(registration.Name, uniqueKey, id);

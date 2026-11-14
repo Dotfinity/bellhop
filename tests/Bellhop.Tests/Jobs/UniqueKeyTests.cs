@@ -474,6 +474,38 @@ public sealed class UniqueKeyTests
             .WithMessage($"The store {typeof(ObservedStore).FullName} reported job * as holding the unique key of a job that has none*");
     }
 
+    public static TheoryData<string> CallsThatCannotReschedule => new(
+        "schedule under Error", "schedule after a delay under Ignore", "enqueue under ReplaceSchedule");
+
+    [Theory]
+    [Trait("Req", "TECH-31")]
+    [Trait("Req", "REQ-151")]
+    [Trait("Req", "REQ-152")]
+    [MemberData(nameof(CallsThatCannotReschedule))]
+    public async Task StoreReportingARescheduleForACallThatCannotReschedule_BreaksTheContract_AndIsAFailure(string call)
+    {
+        var store = new ObservedStore(new InMemoryJobStore(new ManualClock(KeyTest.StoreStart)))
+        {
+            ChangeCreation = creation => new JobCreation(creation.JobId, JobCreationOutcome.Rescheduled),
+        };
+        await using var node = await JobNode.StartAsync(store);
+        var client = node.Client;
+        var job = new PlainJob("a", 1);
+
+        Func<Task<EnqueueResult>> create = call switch
+        {
+            "schedule under Error" => () => client.ScheduleAsync(
+                job, KeyTest.StoreStart.AddHours(1), new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = DuplicatePolicy.Error }, Ct),
+            "schedule after a delay under Ignore" => () => client.ScheduleAsync(
+                job, TimeSpan.FromHours(1), new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = DuplicatePolicy.Ignore }, Ct),
+            _ => () => client.EnqueueAsync(job, new EnqueueOptions { UniqueKey = Key, DuplicatePolicy = DuplicatePolicy.ReplaceSchedule }, Ct),
+        };
+
+        await FluentActions.Awaiting(create).Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage($"The store {typeof(ObservedStore).FullName} reported job * as rescheduled for a call that cannot move a job's time*");
+        node.Logged("DuplicateJobRescheduled").Should().BeEmpty();
+    }
+
     [Fact]
     [Trait("Req", "REQ-150")]
     [Trait("Req", "REQ-151")]
