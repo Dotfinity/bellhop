@@ -36,6 +36,9 @@ public sealed class CancelledLeaseTests
         await using var operatorNode = await JobNode.StartAsync(shared);
         try
         {
+            // B's first claim runs in the background; once it has found nothing, B waits on its own clock, which only the
+            // test moves, so it cannot take the job from A.
+            await Eventually.Async(() => b.Store.ClaimsAnsweredBy(b.Id) >= 1, "node B's first claim found nothing");
             var id = (await a.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { MaxAttempts = maxAttempts }, Ct)).JobId;
             await a.RunUntilAsync(() => gateA.Running == 1 && shared.Job(id).LeaseOwner == a.Id, "node A started the job");
             a.Store.CutOff(new IOException("node A is cut off"));
@@ -93,6 +96,9 @@ public sealed class CancelledLeaseTests
         try
         {
             // A timeout far beyond the test's fake time, so only the lost lease can give the slot back.
+            // n2's first claim runs in the background; once it has found nothing, n2 waits on its own clock, which only the
+            // test moves, so it cannot take the job from n1.
+            await Eventually.Async(() => n2.Store.ClaimsAnsweredBy(n2.Id) >= 1, "n2's first claim found nothing");
             var id = (await n1.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { Timeout = TimeSpan.FromDays(30) }, Ct)).JobId;
             await n1.RunUntilAsync(() => gate1.Running == 1 && shared.Job(id).LeaseOwner == n1.Id, "n1 started the job");
             n1.Store.CutOff(new IOException("n1 is partitioned"));
