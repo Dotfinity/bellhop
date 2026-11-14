@@ -257,6 +257,8 @@ public sealed class ReplaceScheduleTests
             }
         }
 
+        moved.Should().BePositive("some rounds must reach the store before promotion for the race to say anything");
+        untouched.Should().BePositive("some rounds must reach the store after promotion for the race to say anything");
         (await KeyHolders.AllJobsAsync(store)).Should().HaveCount(200, "no call created a job");
         node.Logged("DuplicateJobRescheduled").Should().HaveCount(moved);
         node.Logged("DuplicateJobIgnored").Should().HaveCount(untouched);
