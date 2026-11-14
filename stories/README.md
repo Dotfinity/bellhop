@@ -50,7 +50,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 16 | [ST-016 Survive store outages, migration races and clock skew](completed/m1-core-preview/016-startup-resilience.md) | m1-core-preview | M1 | ST-006, ST-015 | 11 | done (2026-11-13) |
 | 17 | [ST-017 Shut down gracefully and hand unfinished jobs to other nodes](completed/m1-core-preview/017-graceful-shutdown.md) | m1-core-preview | M1 | ST-014, ST-016 | 12 | done (2026-11-13) |
 | 18 | [ST-018 Cancel jobs, including running ones](completed/m1-core-preview/018-cancellation.md) | m1-core-preview | M1 | ST-017 | 13 | done (2026-11-14) |
-| 19 | [ST-019 Enforce unique keys](m1-core-preview/019-uniqueness.md) | m1-core-preview | M1 | ST-008, ST-018 | 14 | in progress |
+| 19 | [ST-019 Enforce unique keys](completed/m1-core-preview/019-uniqueness.md) | m1-core-preview | M1 | ST-008, ST-018 | 14 | done (2026-11-14) |
 | 20 | [ST-020 Requeue and delete jobs](m1-core-preview/020-requeue-and-delete.md) | m1-core-preview | M1 | ST-018, ST-019 | 15 | not started |
 | 21 | [ST-021 Clean up finished jobs after their retention](m1-core-preview/021-retention-cleanup.md) | m1-core-preview | M1 | ST-020 | 16 | not started |
 | 22 | [ST-022 Declare recurring jobs in code and reconcile them across nodes](completed/m1-core-preview/022-recurring-definitions.md) | m1-core-preview | M1 | ST-003, ST-006, ST-012 | 9 | done (2026-11-11) |
