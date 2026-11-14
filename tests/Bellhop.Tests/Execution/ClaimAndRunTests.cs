@@ -674,7 +674,13 @@ public sealed class ClaimAndRunTests
                 (abandoned.EventId.Id, abandoned.Level).Should().Be((2033, LogLevel.Error));
                 abandoned.Message.Should().Contain(id.Value);
                 unexpiredAtClaims.Should().OnlyContain(held => held <= 1, "the slot comes back only once the store's lease on the abandoned job has ended");
-                store.Job(id).State.Should().Be(JobState.Processing, "the job is left to its lease");
+                // Lease recovery takes the job back one PollInterval after its lease ends, and the test's clock can get there
+                // before the next handler has started, so the history, not the state at the time of reading, shows what the
+                // node did with it.
+                var history = store.History(id);
+                history.Take(2).Select(t => t.Reason).Should().Equal([JobTransitionReason.Created, JobTransitionReason.Claimed]);
+                history.Skip(2).Should().OnlyContain(
+                    t => t.Reason == JobTransitionReason.Interrupted, "the job is left to its lease: the node writes no outcome for it");
                 store.CompletionCalls.Should().BeGreaterThan(1, "the write is tried again, at the latest when the lease ends");
                 if (pollInterval is null && leaseDuration is null)
                 {
