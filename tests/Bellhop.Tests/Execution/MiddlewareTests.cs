@@ -24,7 +24,7 @@ public sealed class MiddlewareTests
         var ids = new List<JobId>();
         for (var number = 1; number <= 3; number++)
         {
-            ids.Add(await node.Client.EnqueueAsync(new PipeJob(number), ct: Ct));
+            ids.Add((await node.Client.EnqueueAsync(new PipeJob(number), ct: Ct)).JobId);
         }
 
         await node.RunUntilAsync(() => ids.All(id => store.Job(id).State == JobState.Succeeded), "every job succeeded");
@@ -59,8 +59,8 @@ public sealed class MiddlewareTests
         var ids = new List<JobId>();
         for (var number = 1; number <= 4; number++)
         {
-            ids.Add(await node.Client.EnqueueAsync(new PipeJob(number), ct: Ct));
-            ids.Add(await node.Client.EnqueueAsync(new OtherPipeJob(100 + number), ct: Ct));
+            ids.Add((await node.Client.EnqueueAsync(new PipeJob(number), ct: Ct)).JobId);
+            ids.Add((await node.Client.EnqueueAsync(new OtherPipeJob(100 + number), ct: Ct)).JobId);
         }
 
         await node.RunUntilAsync(() => ids.All(id => store.Job(id).State == JobState.Succeeded), "every job succeeded");
@@ -87,9 +87,9 @@ public sealed class MiddlewareTests
             configure: b => b.AddPipeJobs(log).UseMiddleware<OnlyPipeJobsMiddleware>(type =>
                 Interlocked.Increment(ref calls) == 1 ? throw new InvalidOperationException("configuration not loaded yet") : type == typeof(PipeJob)));
 
-        var first = await node.Client.EnqueueAsync(new PipeJob(1), ct: Ct);
+        var first = (await node.Client.EnqueueAsync(new PipeJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => node.Logged("JobExecutionFailed").Count == 1, "the first execution failed");
-        var second = await node.Client.EnqueueAsync(new PipeJob(2), ct: Ct);
+        var second = (await node.Client.EnqueueAsync(new PipeJob(2), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(second).State == JobState.Succeeded, "the next job of the type succeeded");
 
         node.Logged("JobExecutionFailed").Single().Message.Should().Contain(first.Value);
@@ -110,7 +110,7 @@ public sealed class MiddlewareTests
         var ids = new List<JobId>();
         for (var number = 1; number <= 3; number++)
         {
-            ids.Add(await node.Client.EnqueueAsync(new PipeJob(number), ct: Ct));
+            ids.Add((await node.Client.EnqueueAsync(new PipeJob(number), ct: Ct)).JobId);
         }
 
         await node.RunUntilAsync(() => ids.All(id => store.Job(id).State == JobState.Succeeded), "every job succeeded");
@@ -133,7 +133,7 @@ public sealed class MiddlewareTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log).UseMiddleware<ThrowingMiddleware>());
 
-        var id = await node.Client.EnqueueAsync(new PipeJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PipeJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Failed, "the execution failed");
 
         var failed = node.Logged("JobExecutionFailed").Single();
@@ -153,7 +153,7 @@ public sealed class MiddlewareTests
         await using var node = await JobNode.StartAsync(
             store, worker: true, configure: b => b.AddPipeJobs(log).UseMiddleware<MiddlewareA>().UseMiddleware<ShortCircuitMiddleware>());
 
-        var id = await node.Client.EnqueueAsync(new PipeJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PipeJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         log.StepsOf(1).Should().Equal("MiddlewareA before", "short-circuit", "MiddlewareA after");

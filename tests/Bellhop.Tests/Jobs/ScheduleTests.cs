@@ -16,7 +16,7 @@ public sealed class ScheduleTests
     {
         await using var node = await ClientNode(storeTime: T, nodeTime: T);
 
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddHours(1), ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddHours(1), ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
         (job!.State, job.ScheduledAt).Should().Be((JobState.Scheduled, T.AddHours(1)));
@@ -31,7 +31,7 @@ public sealed class ScheduleTests
     {
         await using var node = await ClientNode(storeTime: T, nodeTime: T.AddHours(-5));
 
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), TimeSpan.FromMinutes(10), ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), TimeSpan.FromMinutes(10), ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
         (job!.State, job.ScheduledAt).Should().Be((JobState.Scheduled, T.AddMinutes(10)));
@@ -46,7 +46,7 @@ public sealed class ScheduleTests
         // The node's clock is behind the store's: 11:30 is ahead of the node, and behind the store.
         await using var node = await ClientNode(storeTime: T, nodeTime: T.AddHours(-1));
 
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(-30), ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(-30), ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
         (job!.State, job.ScheduledAt).Should().Be((JobState.Enqueued, T.AddMinutes(-30)));
@@ -62,7 +62,7 @@ public sealed class ScheduleTests
         var store = new ObservedStore(new InMemoryJobStore(new ManualClock(T)));
         await using var node = await ClientNode(store, T);
 
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(minutes), ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(minutes), ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
         (job!.State, job.ScheduledAt).Should().Be((JobState.Enqueued, T.AddMinutes(minutes)));
@@ -75,7 +75,7 @@ public sealed class ScheduleTests
     {
         await using var node = await ClientNode(storeTime: T, nodeTime: T.AddDays(3));
 
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), TimeSpan.Zero, ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), TimeSpan.Zero, ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
         (job!.State, job.ScheduledAt).Should().Be((JobState.Enqueued, T));
@@ -87,7 +87,7 @@ public sealed class ScheduleTests
     {
         await using var node = await ClientNode(storeTime: T, nodeTime: T);
 
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), TimeSpan.FromMinutes(-5), ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), TimeSpan.FromMinutes(-5), ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
         (job!.State, job.ScheduledAt).Should().Be((JobState.Enqueued, T.AddMinutes(-5)), "scheduledAt records the requested time");
@@ -102,7 +102,7 @@ public sealed class ScheduleTests
         // The node's clock is ahead of the store's: 12:30 is behind the node, and ahead of the store.
         await using var node = await ClientNode(storeTime: T, nodeTime: T.AddHours(1));
 
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(30), ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(30), ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
         (job!.State, job.ScheduledAt).Should().Be((JobState.Scheduled, T.AddMinutes(30)));
@@ -115,7 +115,7 @@ public sealed class ScheduleTests
         await using var node = await ClientNode(storeTime: T, nodeTime: T);
         var at = new DateTimeOffset(2026, 11, 10, 15, 0, 0, TimeSpan.FromHours(2));
 
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), at, ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), at, ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
         job!.ScheduledAt.Should().Be(at);
@@ -164,14 +164,14 @@ public sealed class ScheduleTests
             {
                 requested = random.Chance() ? storeNow + offset : nodeNow + offset;
                 nodeWouldDiffer = (requested <= nodeNow) != (requested <= storeNow);
-                id = await node.Client.ScheduleAsync(new PlainJob("a", 1), requested, ct: Ct);
+                id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), requested, ct: Ct)).JobId;
             }
             else
             {
                 // A delay is due or not either way; by the node's clock its scheduledAt would differ.
                 requested = storeNow + offset;
                 nodeWouldDiffer = nodeNow + offset != requested;
-                id = await node.Client.ScheduleAsync(new PlainJob("a", 1), offset, ct: Ct);
+                id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), offset, ct: Ct)).JobId;
             }
 
             var dueByStore = requested <= storeNow;

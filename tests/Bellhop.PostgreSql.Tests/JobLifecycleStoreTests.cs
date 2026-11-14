@@ -34,13 +34,13 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var parent = await store.CreateJobAsync(new NewJob("Parent", "{}", "other"), "client", Ct);
-        var id = await store.CreateJobAsync(
+        var parent = (await store.CreateJobAsync(new NewJob("Parent", "{}", "other"), "client", Ct)).JobId;
+        var id = (await store.CreateJobAsync(
             new NewJob(
                 "PlainJob", "{\"To\":\"ada\"}", "default", priority: 4, parentId: parent, traceParent: TraceParent, traceState: "congo=t61rcWkgMzE",
                 maxAttempts: 3, retryDelays: [TimeSpan.FromSeconds(2), TimeSpan.FromTicks(123_456_789)], timeout: TimeSpan.FromMinutes(7)),
             "client",
-            Ct);
+            Ct)).JobId;
 
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
 
@@ -79,7 +79,7 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await store.CreateJobAsync(Plain(), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
         var failure = Failure();
 
@@ -121,7 +121,7 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await store.CreateJobAsync(Plain(), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
 
         (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "runner", Failure(), null, reason, null, Ct)).Should().BeTrue();
@@ -143,7 +143,7 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await store.CreateJobAsync(Plain(), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
         var unknown = new JobId("0000000000000009999");
         var malformed = new JobId("nobody");
@@ -174,7 +174,7 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await store.CreateJobAsync(Plain(), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
 
         var longer = await store.RenewLeaseAsync(id, claimed.LeaseToken, TimeSpan.FromHours(1), Ct);
@@ -200,7 +200,7 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await store.CreateJobAsync(Plain(), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var stale = (await store.ClaimJobAsync(Claim("lost-node"), Ct))!;
         (await store.RecoverExpiredLeasesAsync(10, "sweeper", Ct)).Should().BeEmpty("the lease lasts");
         await db.MoveBackAsync(id, "lease_expires_at", 120);
@@ -236,7 +236,7 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
         var ids = new List<JobId>();
         for (var i = 0; i < 4; i++)
         {
-            ids.Add(await store.CreateJobAsync(Plain(maxAttempts: i == 1 ? 1 : 5), "client", Ct));
+            ids.Add((await store.CreateJobAsync(Plain(maxAttempts: i == 1 ? 1 : 5), "client", Ct)).JobId);
             await store.ClaimJobAsync(Claim(), Ct);
         }
 
@@ -268,9 +268,9 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await store.CreateJobAsync(Plain(), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var held = (await store.ClaimJobAsync(Claim("node-a"), Ct))!;
-        var waiting = await store.CreateJobAsync(Plain(), "client", Ct);
+        var waiting = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
 
         (await store.ReleaseJobAsync(id, "another-token", "node-a", Ct)).Should().BeFalse();
         (await store.ReleaseJobAsync(new JobId("0000000000000009999"), held.LeaseToken, "node-a", Ct)).Should().BeFalse();
@@ -297,8 +297,8 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var later = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromHours(2)), "client", Ct);
-        var sooner = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromHours(1)), "client", Ct);
+        var later = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromHours(2)), "client", Ct)).JobId;
+        var sooner = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromHours(1)), "client", Ct)).JobId;
 
         (await store.GetJobAsync(later, Ct))!.State.Should().Be(JobState.Scheduled);
         (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().BeEmpty();

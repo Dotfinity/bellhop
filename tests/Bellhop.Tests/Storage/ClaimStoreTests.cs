@@ -18,10 +18,10 @@ public sealed class ClaimStoreTests
     public async Task Claim_SearchesTheQueuesInOrder_TakesTheOldestJobItCanRun_AndNeverAScheduledOne()
     {
         IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var scheduled = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "first", delay: TimeSpan.FromMinutes(1)), "client", Ct);
-        var other = await store.CreateJobAsync(new NewJob("other", "{}", "first"), "client", Ct);
-        var oldSecond = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "second"), "client", Ct);
-        var newFirst = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "first"), "client", Ct);
+        var scheduled = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "first", delay: TimeSpan.FromMinutes(1)), "client", Ct)).JobId;
+        var other = (await store.CreateJobAsync(new NewJob("other", "{}", "first"), "client", Ct)).JobId;
+        var oldSecond = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "second"), "client", Ct)).JobId;
+        var newFirst = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "first"), "client", Ct)).JobId;
         var claim = new JobClaim("node", ["first", "second"], ["PlainJob"], Lease);
 
         (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(newFirst, "the first queue in the claim's order comes first");
@@ -43,7 +43,7 @@ public sealed class ClaimStoreTests
             maxAttempts: 3,
             retryDelays: [TimeSpan.FromSeconds(7)],
             timeout: TimeSpan.FromHours(1));
-        var id = await store.CreateJobAsync(created, "client", Ct);
+        var id = (await store.CreateJobAsync(created, "client", Ct)).JobId;
 
         var claimed = (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["PlainJob"], Lease), Ct))!.Job;
 
@@ -82,7 +82,7 @@ public sealed class ClaimStoreTests
     public async Task SuccessOfAJobThatIsNotProcessing_IsRefused_AndRepeatingASuccessChangesNothing()
     {
         IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         (await store.MarkJobSucceededAsync(id, "0000000000000000001", "node", null, Ct)).Should().BeFalse("the job is enqueued, not processing");
         var claimed = (await store.ClaimJobAsync(new JobClaim("node", ["default"], ["PlainJob"], Lease), Ct))!;
 

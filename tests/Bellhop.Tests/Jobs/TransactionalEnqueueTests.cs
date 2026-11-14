@@ -66,7 +66,7 @@ public sealed class TransactionalEnqueueTests
 
         foreach (var call in EnqueueTests.CreatingCalls(node.Client, new EnqueueOptions { Transaction = null }))
         {
-            (await node.Client.GetAsync(await call(), Ct)).Should().NotBeNull();
+            (await node.Client.GetAsync((await call()).JobId, Ct)).Should().NotBeNull();
         }
     }
 

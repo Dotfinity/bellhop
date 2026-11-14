@@ -189,8 +189,8 @@ public sealed class DegradedCheckTests
         await worker.FirstHeartbeatAsync();
         await worker.BecomeHealthyAsync();
 
-        var id = await worker.Client.EnqueueAsync(
-            new TimeoutJob(1, TimeoutBehaviour.ThrowsWhenSignalled), new EnqueueOptions { Timeout = TimeSpan.FromSeconds(1) }, Ct);
+        var id = (await worker.Client.EnqueueAsync(
+            new TimeoutJob(1, TimeoutBehaviour.ThrowsWhenSignalled), new EnqueueOptions { Timeout = TimeSpan.FromSeconds(1) }, Ct)).JobId;
         await worker.RunUntilAsync(() => counter.Failed == 1, "the attempt timed out");
         var after = await worker.CheckHealthAsync();
 
@@ -212,7 +212,7 @@ public sealed class DegradedCheckTests
         await worker.FirstHeartbeatAsync();
         await worker.BecomeHealthyAsync();
 
-        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: 1), "client", Ct);
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: 1), "client", Ct)).JobId;
         var claimed = await store.ClaimJobAsync(new JobClaim("crashed-node", ["default"], ["PlainJob"], TimeSpan.FromSeconds(60)), Ct);
         storeClock.Now = claimed!.Job.LeaseExpiresAt!.Value + TimeSpan.FromSeconds(1);
         await worker.RunUntilAsync(() => store.Job(id).State == JobState.DeadLettered, "lease recovery dead-lettered the job");

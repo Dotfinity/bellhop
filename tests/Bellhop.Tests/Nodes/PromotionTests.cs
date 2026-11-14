@@ -20,7 +20,7 @@ public sealed class PromotionTests
     {
         var storeClock = new ManualClock(T);
         await using var node = await JobNode.StartAsync(new InMemoryJobStore(storeClock), worker: true, clock: T, claims: false);
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(5), ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(5), ct: Ct)).JobId;
 
         storeClock.Now = T.AddMinutes(5).AddTicks(1);
         await node.RunPromotionAsync();
@@ -37,7 +37,7 @@ public sealed class PromotionTests
     {
         var storeClock = new ManualClock(T);
         await using var node = await JobNode.StartAsync(new InMemoryJobStore(storeClock), worker: true, clock: T, claims: false);
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(5), ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(5), ct: Ct)).JobId;
 
         storeClock.Now = T.AddMinutes(5);
         await node.RunPromotionAsync();
@@ -52,7 +52,7 @@ public sealed class PromotionTests
     {
         var storeClock = new ManualClock(T);
         await using var node = await JobNode.StartAsync(new InMemoryJobStore(storeClock), worker: true, clock: T, claims: false);
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(5), ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(5), ct: Ct)).JobId;
 
         node.Clock.Advance(TimeSpan.FromHours(2));
         storeClock.Now = T.AddMinutes(4);
@@ -109,7 +109,7 @@ public sealed class PromotionTests
         var storeClock = new ManualClock(T);
         var store = new ObservedStore(new InMemoryJobStore(storeClock));
         await using var node = await JobNode.StartAsync(store, worker: false, clock: T);
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(5), ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(5), ct: Ct)).JobId;
 
         for (var i = 0; i < 50; i++)
         {
@@ -143,7 +143,7 @@ public sealed class PromotionTests
                 }
 
                 var scheduler = nodes.FirstOrDefault(n => n.Worker || n.Node.Host.Services.GetService(typeof(IJobClient)) is not null).Node;
-                var scheduled = scheduler is null ? null : await scheduler.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(1), ct: Ct);
+                var scheduled = scheduler is null ? null : (await scheduler.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(1), ct: Ct)).JobId;
                 storeClock.Now = T.AddHours(1);
 
                 var workers = nodes.Where(n => n.Worker).Select(n => n.Node).ToList();
@@ -217,7 +217,7 @@ public sealed class PromotionTests
         var storeClock = new ManualClock(T);
         var store = new ObservedStore(new InMemoryJobStore(storeClock)) { PromoteFailure = failure };
         await using var node = await JobNode.StartAsync(store, worker: true, clock: T, claims: false);
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(1), ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(1), ct: Ct)).JobId;
         storeClock.Now = T.AddMinutes(2);
 
         await node.RunPromotionAsync();

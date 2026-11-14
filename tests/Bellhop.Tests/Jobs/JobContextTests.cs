@@ -25,7 +25,7 @@ public sealed class JobContextTests
         var store = new InMemoryJobStore(new ManualClock(storeTime));
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddWaitJobs(gate));
 
-        var id = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var context = gate.Contexts[1];
@@ -52,7 +52,7 @@ public sealed class JobContextTests
             store, worker: true, configure: b => b.AddWaitJobs(gate).ConfigureJob<WaitJob>(j => j.Retry(3)));
 
         var at = JobNode.Start.AddMinutes(10);
-        var id = await node.Client.ScheduleAsync(new WaitJob(1), at, ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new WaitJob(1), at, ct: Ct)).JobId;
         storeClock.Now = at;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the scheduled job ran");
 
@@ -75,7 +75,7 @@ public sealed class JobContextTests
                 b.AddJob<LoggingJob, LoggingJobHandler>();
             });
 
-        var id = await node.Client.EnqueueAsync(new LoggingJob("hello from the handler"), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new LoggingJob("hello from the handler"), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var entry = scoped.Entries.Should().ContainSingle(e => e.Message == "hello from the handler").Subject;
@@ -93,7 +93,7 @@ public sealed class JobContextTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddAccessorJobs(log));
 
-        var id = await node.Client.EnqueueAsync(new AccessorJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new AccessorJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var seen = log.Seen[1];
@@ -112,8 +112,8 @@ public sealed class JobContextTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddAccessorJobs(log));
 
-        var first = await node.Client.EnqueueAsync(new AccessorJob(1, Hold: true), ct: Ct);
-        var second = await node.Client.EnqueueAsync(new AccessorJob(2, Hold: true), ct: Ct);
+        var first = (await node.Client.EnqueueAsync(new AccessorJob(1, Hold: true), ct: Ct)).JobId;
+        var second = (await node.Client.EnqueueAsync(new AccessorJob(2, Hold: true), ct: Ct)).JobId;
         await node.RunUntilAsync(() => log.Holding == 2, "both handlers run at once");
         log.Release();
         await node.RunUntilAsync(
@@ -140,8 +140,8 @@ public sealed class JobContextTests
         logA.Other = b.Host.Services.GetRequiredService<IJobContextAccessor>();
         logB.Other = a.Host.Services.GetRequiredService<IJobContextAccessor>();
 
-        var onA = await a.Client.EnqueueAsync(new AccessorJob(1), new EnqueueOptions { Queue = "a" }, Ct);
-        var onB = await a.Client.EnqueueAsync(new AccessorJob(2), new EnqueueOptions { Queue = "b" }, Ct);
+        var onA = (await a.Client.EnqueueAsync(new AccessorJob(1), new EnqueueOptions { Queue = "a" }, Ct)).JobId;
+        var onB = (await a.Client.EnqueueAsync(new AccessorJob(2), new EnqueueOptions { Queue = "b" }, Ct)).JobId;
         await Eventually.Async(
             () => store.Job(onA).State == JobState.Succeeded && store.Job(onB).State == JobState.Succeeded,
             "each node ran its job",

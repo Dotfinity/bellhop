@@ -8,9 +8,9 @@ namespace Bellhop;
 /// configuration; a value left null falls back to them.
 /// </summary>
 /// <remarks>
-/// This preview stores the queue, the priority, the max attempts, the retry delays and the timeout. The other settings are not
-/// supported yet, and a call that sets one fails with <see cref="NotSupportedException"/> and stores nothing, rather
-/// than ignoring it.
+/// This preview honours the queue, the priority, the unique key and its duplicate policy, the max attempts, the retry
+/// delays and the timeout. The other settings are not supported yet, and a call that sets one fails with
+/// <see cref="NotSupportedException"/> and stores nothing, rather than ignoring it.
 /// </remarks>
 public sealed class EnqueueOptions
 {
@@ -20,10 +20,19 @@ public sealed class EnqueueOptions
     /// <summary>Gets the job's priority within its queue; null for the job type's priority, or 0.</summary>
     public int? Priority { get; init; }
 
-    /// <summary>Gets the unique key: while an active job holds it, no second job with it is created. Not supported yet.</summary>
+    /// <summary>
+    /// Gets the unique key: while a job holding it is active (scheduled, enqueued, processing, awaiting, failed or
+    /// unroutable), no second job with it is created, whatever its name or queue; null for none. Keys are compared
+    /// ordinally, character for character, and are 1 to <see cref="NewJob.MaxUniqueKeyLength"/> characters with no
+    /// control character and no white space at either end. Derive it from what makes the work the same, such as
+    /// <c>order-42</c>.
+    /// </summary>
     public string? UniqueKey { get; init; }
 
-    /// <summary>Gets what happens when the unique key is already held; null for the job type's policy. Not supported yet.</summary>
+    /// <summary>
+    /// Gets what happens when an active job holds <see cref="UniqueKey"/>; null for the job type's policy, or
+    /// <see cref="Bellhop.DuplicatePolicy.Ignore"/>. It decides nothing for a call without a unique key.
+    /// </summary>
     public DuplicatePolicy? DuplicatePolicy { get; init; }
 
     /// <summary>Gets the key/value tags the job can be found by. Not supported yet.</summary>

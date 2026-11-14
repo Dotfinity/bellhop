@@ -80,7 +80,7 @@ public sealed class StartupScenarioTests
         var store = new ObservedStore(inner) { SharedSchema = schema };
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.Configure(o => o.AutoMigrate = false));
 
-        var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: TestContext.Current.CancellationToken);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: TestContext.Current.CancellationToken)).JobId;
         await node.RunUntilAsync(() => inner.Job(id).State == JobState.Succeeded, "the job ran");
 
         node.Host.Node().State.Should().Be(NodeState.Running);

@@ -26,8 +26,8 @@ public sealed class ProcessingControlStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var first = await store.CreateJobAsync(Plain("first"), "client", Ct);
-        var second = await store.CreateJobAsync(Plain("second"), "client", Ct);
+        var first = (await store.CreateJobAsync(Plain("first"), "client", Ct)).JobId;
+        var second = (await store.CreateJobAsync(Plain("second"), "client", Ct)).JobId;
 
         (await store.SetQueuePausedAsync("first", true, Ct)).Should().BeTrue();
         (await store.SetQueuePausedAsync("first", true, Ct)).Should().BeFalse("it already was paused");
@@ -56,7 +56,7 @@ public sealed class ProcessingControlStoreTests(PostgresServer server)
             await store.CreateJobAsync(Plain("limited"), "client", Ct);
         }
 
-        var other = await store.CreateJobAsync(Plain("other"), "client", Ct);
+        var other = (await store.CreateJobAsync(Plain("other"), "client", Ct)).JobId;
 
         (await store.SetQueueConcurrencyLimitAsync("limited", 1, Ct)).Should().BeTrue();
         (await store.SetQueueConcurrencyLimitAsync("limited", 1, Ct)).Should().BeFalse();
@@ -85,7 +85,7 @@ public sealed class ProcessingControlStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await store.CreateJobAsync(Plain("default"), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain("default"), "client", Ct)).JobId;
         await db.MoveBackAsync(id, "enqueued_at", 60);
 
         (await store.SetMaintenanceAsync(true, Ct)).Should().BeTrue();
@@ -109,8 +109,8 @@ public sealed class ProcessingControlStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         (await store.GetSchedulingLagAsync(Ct)).Should().Be(TimeSpan.Zero, "no job waits");
-        var longest = await store.CreateJobAsync(Plain("paused"), "client", Ct);
-        var waiting = await store.CreateJobAsync(Plain("default"), "client", Ct);
+        var longest = (await store.CreateJobAsync(Plain("paused"), "client", Ct)).JobId;
+        var waiting = (await store.CreateJobAsync(Plain("default"), "client", Ct)).JobId;
         await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromHours(1)), "client", Ct);
         await db.MoveBackAsync(longest, "enqueued_at", 600);
         await db.MoveBackAsync(waiting, "enqueued_at", 60);
@@ -132,7 +132,7 @@ public sealed class ProcessingControlStoreTests(PostgresServer server)
         var ids = new List<JobId>();
         for (var i = 0; i < 20; i++)
         {
-            ids.Add(await store.CreateJobAsync(Plain("default"), "client", Ct));
+            ids.Add((await store.CreateJobAsync(Plain("default"), "client", Ct)).JobId);
         }
 
         var claims = await Task.WhenAll(Enumerable.Range(0, 30).Select(_ => Task.Run(() => store.ClaimJobAsync(Claim("default"), Ct), Ct)));

@@ -282,7 +282,7 @@ public sealed class ClockSkewTests
     {
         var storeClock = new ManualClock(T);
         await using var node = await JobNode.StartAsync(new InMemoryJobStore(storeClock), worker: true, clock: T.AddHours(2), claims: false);
-        var id = await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(5), ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new PlainJob("a", 1), T.AddMinutes(5), ct: Ct)).JobId;
 
         await node.RunPromotionAsync();
         await Eventually.Async(() => node.Logged("ClockSkewDetected").Count > 0, "the node warned about its clock");

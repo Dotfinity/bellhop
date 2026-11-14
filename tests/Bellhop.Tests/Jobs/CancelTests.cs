@@ -231,7 +231,7 @@ public sealed class CancelTests
 
             store.CancellationReads.Should().Be(0, "an idle worker costs the store nothing more");
 
-            var id = await worker.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.IgnoresToken), new EnqueueOptions { Timeout = ShutdownTesting.NoTimeout }, Ct);
+            var id = (await worker.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.IgnoresToken), new EnqueueOptions { Timeout = ShutdownTesting.NoTimeout }, Ct)).JobId;
             await worker.RunUntilAsync(() => log.HasStarted(1), "the worker started the handler");
             await worker.RunUntilAsync(() => store.CancellationReads > 0, "the worker read the requests while it ran the job");
             await worker.Client.CancelAsync(id, Ct);
@@ -300,7 +300,7 @@ public sealed class CancelTests
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddTimeoutJobs(log));
-        var id = await node.Client.ScheduleAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), TimeSpan.FromDays(1), ct: Ct);
+        var id = (await node.Client.ScheduleAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), TimeSpan.FromDays(1), ct: Ct)).JobId;
 
         (await node.Client.CancelAsync(id, Ct)).Should().Be(JobState.Cancelled);
         storeClock.Now = JobNode.Start.AddDays(1).AddSeconds(1);

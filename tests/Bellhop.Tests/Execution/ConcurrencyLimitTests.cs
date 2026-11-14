@@ -35,7 +35,7 @@ public sealed class ConcurrencyLimitTests
             var ids = new List<JobId>();
             for (var i = 0; i < limit + 3; i++)
             {
-                ids.Add(await node.Client.EnqueueAsync(new WaitJob(i), ct: Ct));
+                ids.Add((await node.Client.EnqueueAsync(new WaitJob(i), ct: Ct)).JobId);
             }
 
             await node.RunUntilAsync(() => gate.Running == limit, $"{limit} handlers run");
@@ -106,7 +106,7 @@ public sealed class ConcurrencyLimitTests
             {
                 for (var i = 0; i < 9; i++)
                 {
-                    ids.Enqueue(await node.Client.EnqueueAsync(new WaitJob(i), ct: Ct));
+                    ids.Enqueue((await node.Client.EnqueueAsync(new WaitJob(i), ct: Ct)).JobId);
                 }
 
                 for (var i = 0; i < 9; i++)
@@ -155,7 +155,7 @@ public sealed class ConcurrencyLimitTests
                 {
                     for (var i = 0; i < count; i++)
                     {
-                        ids.Enqueue(await node.Client.EnqueueAsync(new WaitJob(i), ct: Ct));
+                        ids.Enqueue((await node.Client.EnqueueAsync(new WaitJob(i), ct: Ct)).JobId);
                     }
 
                     // Handlers end in a random order after random numbers of polls.
@@ -201,7 +201,7 @@ public sealed class ConcurrencyLimitTests
             var ids = new List<JobId>();
             for (var i = 0; i < Limit + 20; i++)
             {
-                ids.Add(await node.Client.EnqueueAsync(new WaitJob(i), ct: Ct));
+                ids.Add((await node.Client.EnqueueAsync(new WaitJob(i), ct: Ct)).JobId);
             }
 
             await node.RunUntilAsync(() => gate.Running == Limit, $"{Limit} handlers run at once");

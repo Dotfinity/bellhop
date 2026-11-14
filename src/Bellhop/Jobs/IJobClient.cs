@@ -27,9 +27,19 @@ namespace Bellhop.Jobs;
 /// registered <see cref="IJobEvents"/> hears of it through OnEnqueued before the call returns.
 /// </para>
 /// <para>
+/// A call with a unique key (<see cref="EnqueueOptions.UniqueKey"/>) creates no job while another job holding that key
+/// is active: scheduled, enqueued, processing, awaiting, failed or unroutable, whatever its name or queue. The duplicate
+/// policy decides what the call does instead: the call's <see cref="EnqueueOptions.DuplicatePolicy"/>, else the job
+/// type's fluent configuration, else its [Unique] attribute, else <see cref="DuplicatePolicy.Ignore"/>. Under Ignore it
+/// returns the active job's id with <see cref="EnqueueResult.WasDuplicate"/> set; under Error it throws
+/// <see cref="DuplicateJobException"/>; under ReplaceSchedule a schedule call moves a scheduled holder's scheduledAt to
+/// the requested time and changes nothing else, and otherwise behaves like Ignore. A call that creates no job raises no
+/// OnEnqueued. The key is free again once its job has succeeded, been dead-lettered or been cancelled.
+/// </para>
+/// <para>
 /// A call returns the job's id only once the store has stored the job. The client does not retry: a call that fails
 /// because the store failed or did not answer in time may still have stored the job, and calling again can create a
-/// second one. Such a failure is logged and thrown to the caller.
+/// second one unless the call has a unique key. Such a failure is logged and thrown to the caller.
 /// </para>
 /// </remarks>
 public interface IJobClient
@@ -39,21 +49,29 @@ public interface IJobClient
     /// <param name="job">The job.</param>
     /// <param name="options">Settings for this job, or null for the job type's.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>The job's id.</returns>
+    /// <returns>
+    /// The new job's id; or, when an active job holds the call's unique key and nothing was created, that job's id with
+    /// <see cref="EnqueueResult.WasDuplicate"/> set.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// The queue is blank, padded, longer than <see cref="NewJob.MaxQueueLength"/>, or holds a control character or an
-    /// unpaired surrogate; nothing was stored.
+    /// The queue or the unique key is blank, padded, longer than <see cref="NewJob.MaxQueueLength"/> or
+    /// <see cref="NewJob.MaxUniqueKeyLength"/>, or holds a control character or an unpaired surrogate, or the duplicate
+    /// policy is not a defined value; nothing was stored.
     /// </exception>
     /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
+    /// <exception cref="DuplicateJobException">
+    /// An active job holds the call's unique key and the duplicate policy is <see cref="DuplicatePolicy.Error"/>; nothing
+    /// was created or changed.
+    /// </exception>
     /// <exception cref="NotSupportedException">
     /// <paramref name="options"/> sets a setting this version does not support, or a transaction on a store without
-    /// transactional enqueue.
+    /// transactional enqueue, or a unique key on a store that cannot keep one; nothing was stored.
     /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
     /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobId> EnqueueAsync<TJob>(TJob job, EnqueueOptions? options = null, CancellationToken ct = default)
+    Task<EnqueueResult> EnqueueAsync<TJob>(TJob job, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull;
 
     /// <summary>
@@ -65,21 +83,29 @@ public interface IJobClient
     /// <param name="at">When it should run.</param>
     /// <param name="options">Settings for this job, or null for the job type's.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>The job's id.</returns>
+    /// <returns>
+    /// The new job's id; or, when an active job holds the call's unique key and nothing was created, that job's id with
+    /// <see cref="EnqueueResult.WasDuplicate"/> set.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// The queue is blank, padded, longer than <see cref="NewJob.MaxQueueLength"/>, or holds a control character or an
-    /// unpaired surrogate; nothing was stored.
+    /// The queue or the unique key is blank, padded, longer than <see cref="NewJob.MaxQueueLength"/> or
+    /// <see cref="NewJob.MaxUniqueKeyLength"/>, or holds a control character or an unpaired surrogate, or the duplicate
+    /// policy is not a defined value; nothing was stored.
     /// </exception>
     /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
+    /// <exception cref="DuplicateJobException">
+    /// An active job holds the call's unique key and the duplicate policy is <see cref="DuplicatePolicy.Error"/>; nothing
+    /// was created or changed.
+    /// </exception>
     /// <exception cref="NotSupportedException">
     /// <paramref name="options"/> sets a setting this version does not support, or a transaction on a store without
-    /// transactional enqueue.
+    /// transactional enqueue, or a unique key on a store that cannot keep one; nothing was stored.
     /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
     /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobId> ScheduleAsync<TJob>(TJob job, DateTimeOffset at, EnqueueOptions? options = null, CancellationToken ct = default)
+    Task<EnqueueResult> ScheduleAsync<TJob>(TJob job, DateTimeOffset at, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull;
 
     /// <summary>
@@ -91,16 +117,24 @@ public interface IJobClient
     /// <param name="delay">How long from the store's current time it should run.</param>
     /// <param name="options">Settings for this job, or null for the job type's.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>The job's id.</returns>
+    /// <returns>
+    /// The new job's id; or, when an active job holds the call's unique key and nothing was created, that job's id with
+    /// <see cref="EnqueueResult.WasDuplicate"/> set.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// The queue is blank, padded, longer than <see cref="NewJob.MaxQueueLength"/>, or holds a control character or an
-    /// unpaired surrogate; nothing was stored.
+    /// The queue or the unique key is blank, padded, longer than <see cref="NewJob.MaxQueueLength"/> or
+    /// <see cref="NewJob.MaxUniqueKeyLength"/>, or holds a control character or an unpaired surrogate, or the duplicate
+    /// policy is not a defined value; nothing was stored.
     /// </exception>
     /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
+    /// <exception cref="DuplicateJobException">
+    /// An active job holds the call's unique key and the duplicate policy is <see cref="DuplicatePolicy.Error"/>; nothing
+    /// was created or changed.
+    /// </exception>
     /// <exception cref="NotSupportedException">
     /// <paramref name="options"/> sets a setting this version does not support, or a transaction on a store without
-    /// transactional enqueue.
+    /// transactional enqueue, or a unique key on a store that cannot keep one; nothing was stored.
     /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
     /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
@@ -108,7 +142,7 @@ public interface IJobClient
     /// The store's current time plus <paramref name="delay"/> is not a representable time; nothing was stored.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobId> ScheduleAsync<TJob>(TJob job, TimeSpan delay, EnqueueOptions? options = null, CancellationToken ct = default)
+    Task<EnqueueResult> ScheduleAsync<TJob>(TJob job, TimeSpan delay, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull;
 
     /// <summary>Reads a job.</summary>

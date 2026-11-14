@@ -36,7 +36,7 @@ public sealed class CancelledLeaseTests
         await using var operatorNode = await JobNode.StartAsync(shared);
         try
         {
-            var id = await a.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { MaxAttempts = maxAttempts }, Ct);
+            var id = (await a.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { MaxAttempts = maxAttempts }, Ct)).JobId;
             await a.RunUntilAsync(() => gateA.Running == 1 && shared.Job(id).LeaseOwner == a.Id, "node A started the job");
             a.Store.CutOff(new IOException("node A is cut off"));
 
@@ -93,7 +93,7 @@ public sealed class CancelledLeaseTests
         try
         {
             // A timeout far beyond the test's fake time, so only the lost lease can give the slot back.
-            var id = await n1.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { Timeout = TimeSpan.FromDays(30) }, Ct);
+            var id = (await n1.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { Timeout = TimeSpan.FromDays(30) }, Ct)).JobId;
             await n1.RunUntilAsync(() => gate1.Running == 1 && shared.Job(id).LeaseOwner == n1.Id, "n1 started the job");
             n1.Store.CutOff(new IOException("n1 is partitioned"));
 
@@ -115,7 +115,7 @@ public sealed class CancelledLeaseTests
                 .Should().Be((2089, LogLevel.Warning, (object?)id, (object?)1, (object?)n1.Id));
 
             var lostAt = n1.Clock.GetUtcNow();
-            var next = await n1.Client.EnqueueAsync(new WaitJob(2), ct: Ct);
+            var next = (await n1.Client.EnqueueAsync(new WaitJob(2), ct: Ct)).JobId;
             await n1.RunUntilAsync(() => gate1.Started.Contains(2), "n1's one slot ran another job");
             n1.Clock.GetUtcNow().Should().BeOnOrBefore(lostAt + (2 * n1.PollInterval), "the slot came back when the heartbeat was refused");
             gate1.Running.Should().Be(2, "the lease-lost handler runs on outside n1's concurrency limit of 1");

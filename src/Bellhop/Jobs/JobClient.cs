@@ -22,15 +22,15 @@ internal sealed class JobClient(
     IOptions<BellhopOptions> bellhopOptions,
     ILogger<JobClient> logger) : IJobClient
 {
-    public Task<JobId> EnqueueAsync<TJob>(TJob job, EnqueueOptions? options = null, CancellationToken ct = default)
+    public Task<EnqueueResult> EnqueueAsync<TJob>(TJob job, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull =>
         CreateAsync(job, typeof(TJob), options, at: null, delay: null, ct);
 
-    public Task<JobId> ScheduleAsync<TJob>(TJob job, DateTimeOffset at, EnqueueOptions? options = null, CancellationToken ct = default)
+    public Task<EnqueueResult> ScheduleAsync<TJob>(TJob job, DateTimeOffset at, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull =>
         CreateAsync(job, typeof(TJob), options, at, delay: null, ct);
 
-    public Task<JobId> ScheduleAsync<TJob>(TJob job, TimeSpan delay, EnqueueOptions? options = null, CancellationToken ct = default)
+    public Task<EnqueueResult> ScheduleAsync<TJob>(TJob job, TimeSpan delay, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull =>
         CreateAsync(job, typeof(TJob), options, at: null, delay, ct);
 
@@ -83,7 +83,7 @@ internal sealed class JobClient(
         return job.State;
     }
 
-    private async Task<JobId> CreateAsync(object job, Type declaredType, EnqueueOptions? options, DateTimeOffset? at, TimeSpan? delay, CancellationToken ct)
+    private async Task<EnqueueResult> CreateAsync(object job, Type declaredType, EnqueueOptions? options, DateTimeOffset? at, TimeSpan? delay, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         ct.ThrowIfCancellationRequested();
@@ -110,6 +110,7 @@ internal sealed class JobClient(
         var limits = bellhopOptions.Value;
         var (maxAttempts, retryDelays) = ResolveRetries(options, metadata, limits);
         var timeout = ResolveTimeout(options, metadata, limits);
+        var (uniqueKey, duplicatePolicy) = ResolveUniqueness(options, metadata);
         var store = node.Get();
         string payload;
         try
@@ -146,14 +147,36 @@ internal sealed class JobClient(
             traceState,
             maxAttempts,
             retryDelays,
-            timeout);
-        var id = await CallStoreAsync(
+            timeout,
+            uniqueKey,
+            duplicatePolicy);
+        var creation = await CallStoreAsync(
             async () => await store.CreateJobAsync(request, identity.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
-                $"The store {store.GetType().FullName} returned no id from CreateJobAsync; it must return the new job's id."),
+                $"The store {store.GetType().FullName} returned no id from CreateJobAsync; it must return the new job's id, " +
+                "or the id of the active job that holds its unique key."),
             registration.Name,
             queue,
             ct,
-            isRejection: exception => delay is not null && exception is ArgumentOutOfRangeException).ConfigureAwait(false);
+            isRejection: exception => exception is NotSupportedException || (delay is not null && exception is ArgumentOutOfRangeException))
+            .ConfigureAwait(false);
+
+        var id = creation.JobId;
+        switch (creation.Outcome)
+        {
+            case not JobCreationOutcome.Created when uniqueKey is null:
+                throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} reported job {id} as holding the unique key of a job that has none; " +
+                    "it must store a job without a unique key.");
+            case JobCreationOutcome.Duplicate when duplicatePolicy == DuplicatePolicy.Error:
+                BellhopLog.DuplicateJobRejected(logger, registration.Name, id);
+                throw new DuplicateJobException(registration.Name, uniqueKey, id);
+            case JobCreationOutcome.Duplicate:
+                BellhopLog.DuplicateJobIgnored(logger, registration.Name, id, duplicatePolicy);
+                return new EnqueueResult(id, WasDuplicate: true);
+            case JobCreationOutcome.Rescheduled:
+                BellhopLog.DuplicateJobRescheduled(logger, registration.Name, id);
+                return new EnqueueResult(id, WasDuplicate: true);
+        }
 
         if (size > limits.PayloadSoftLimit)
         {
@@ -162,7 +185,7 @@ internal sealed class JobClient(
 
         await events.EnqueuedAsync(
             new JobEvent { JobId = id, JobName = registration.Name, Queue = queue, Attempt = 0, Node = identity.Id }, ct).ConfigureAwait(false);
-        return id;
+        return new EnqueueResult(id, WasDuplicate: false);
     }
 
     /// <summary>
@@ -287,6 +310,32 @@ internal sealed class JobClient(
         return options?.Timeout ?? metadata.Timeout ?? global.DefaultJobTimeout;
     }
 
+    /// <summary>
+    /// The call's unique key, and the policy for it: per enqueue, then the job type's, then Ignore. The key comes only
+    /// from the call, since it depends on the job's data; the policy applies only when there is one.
+    /// </summary>
+    private static (string? UniqueKey, DuplicatePolicy Policy) ResolveUniqueness(EnqueueOptions? options, JobMetadata metadata)
+    {
+        if (options?.UniqueKey is { } key && NewJob.FindIdentifierProblem(key, NewJob.MaxUniqueKeyLength) is { } problem)
+        {
+            throw new ArgumentException(
+                $"{nameof(EnqueueOptions)}.{nameof(EnqueueOptions.UniqueKey)} is not a valid unique key, so nothing was stored. " +
+                $"{problem} A unique key is 1 to {NewJob.MaxUniqueKeyLength} characters, with no control character and no " +
+                "white space at either end.",
+                nameof(options));
+        }
+
+        if (options?.DuplicatePolicy is { } given && !Enum.IsDefined(given))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                given,
+                $"{nameof(EnqueueOptions)}.{nameof(EnqueueOptions.DuplicatePolicy)} is not a defined value, so nothing was stored.");
+        }
+
+        return (options?.UniqueKey, options?.DuplicatePolicy ?? metadata.DuplicatePolicy ?? DuplicatePolicy.Ignore);
+    }
+
     private static void RejectUnsupported(EnqueueOptions? enqueue)
     {
         if (enqueue is null)
@@ -295,16 +344,6 @@ internal sealed class JobClient(
         }
 
         var unsupported = new List<string>();
-        if (enqueue.UniqueKey is not null)
-        {
-            unsupported.Add(nameof(EnqueueOptions.UniqueKey));
-        }
-
-        if (enqueue.DuplicatePolicy is not null)
-        {
-            unsupported.Add(nameof(EnqueueOptions.DuplicatePolicy));
-        }
-
         if (enqueue.Tags is not null)
         {
             unsupported.Add(nameof(EnqueueOptions.Tags));

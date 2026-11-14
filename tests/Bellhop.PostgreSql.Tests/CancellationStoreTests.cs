@@ -68,11 +68,11 @@ public sealed class CancellationStoreTests(PostgresServer server)
         var ids = new List<JobId>();
         for (var i = 0; i < 3; i++)
         {
-            ids.Add(await store.CreateJobAsync(Plain(), "client", Ct));
+            ids.Add((await store.CreateJobAsync(Plain(), "client", Ct)).JobId);
             await store.ClaimJobAsync(Claim(), Ct);
         }
 
-        var other = await store.CreateJobAsync(Plain(), "client", Ct);
+        var other = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var held = (await store.ClaimJobAsync(Claim("node-b"), Ct))!;
         var transitions = (await store.GetJobHistoryAsync(ids[2], Ct))!.Count;
         (await store.GetCancellationRequestsAsync("node-a", Ct)).Should().BeEmpty();
@@ -107,7 +107,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await store.CreateJobAsync(Plain(), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
         var cursor = new Dictionary<string, string>(StringComparer.Ordinal) { ["cursor"] = "\"42\"" };
 
@@ -144,7 +144,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await store.CreateJobAsync(Plain(), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
         await store.CancelJobAsync(id, "operator", Ct);
         TimeSpan? delay = retrySeconds is { } s ? TimeSpan.FromSeconds(s) : null;
@@ -170,7 +170,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await store.CreateJobAsync(Plain(maxAttempts), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain(maxAttempts), "client", Ct)).JobId;
         await store.ClaimJobAsync(Claim(), Ct);
         if (requested)
         {
@@ -195,7 +195,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await store.CreateJobAsync(Plain(), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
         await store.CancelJobAsync(id, "operator", Ct);
 
@@ -212,12 +212,12 @@ public sealed class CancellationStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await store.CreateJobAsync(Plain(), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var first = (await store.ClaimJobAsync(Claim(), Ct))!;
         await store.CancelJobAsync(id, "operator", Ct);
         await db.MoveBackAsync(id, "lease_expires_at", 120);
         await store.RecoverExpiredLeasesAsync(10, "node-b", Ct);
-        var other = await store.CreateJobAsync(Plain(), "client", Ct);
+        var other = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var second = (await store.ClaimJobAsync(Claim(), Ct))!;
         var before = (await store.GetJobAsync(id, Ct))!;
 
@@ -246,7 +246,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         for (var round = 0; round < 30; round++)
         {
-            var id = await store.CreateJobAsync(Plain(), "client", Ct);
+            var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
             using var start = new ManualResetEventSlim();
 
             var claim = Task.Run(() => { start.Wait(Ct); return store.ClaimJobAsync(Claim(), Ct); }, Ct);
@@ -281,7 +281,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         for (var round = 0; round < 30; round++)
         {
-            var id = await store.CreateJobAsync(Plain(), "client", Ct);
+            var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
             await store.ClaimJobAsync(Claim(), Ct);
             await db.MoveBackAsync(id, "lease_expires_at", 120);
             using var start = new ManualResetEventSlim();
@@ -313,7 +313,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var id = await store.CreateJobAsync(Plain(), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
@@ -336,25 +336,25 @@ public sealed class CancellationStoreTests(PostgresServer server)
         switch (state)
         {
             case JobState.Scheduled:
-                return await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromDays(1)), "client", Ct);
+                return (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromDays(1)), "client", Ct)).JobId;
             case JobState.Failed:
-                var failing = await store.CreateJobAsync(Plain(), "client", Ct);
+                var failing = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
                 var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
                 await store.MarkJobFailedAsync(failing, claimed.LeaseToken, "node-a", Failure(), TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct);
                 return failing;
             case JobState.Unroutable:
-                var unroutable = await store.CreateJobAsync(new NewJob("NobodyHandlesThis", "{}", "default"), "client", Ct);
+                var unroutable = (await store.CreateJobAsync(new NewJob("NobodyHandlesThis", "{}", "default"), "client", Ct)).JobId;
                 await db.ExecuteAsync("UPDATE bellhop.jobs SET enqueued_at = enqueued_at - interval '1 hour'");
                 (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "sweeper", Ct)).Should().ContainSingle();
                 return unroutable;
             case JobState.Awaiting:
-                var awaiting = await store.CreateJobAsync(Plain(), "client", Ct);
+                var awaiting = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
                 await db.ExecuteAsync(string.Create(
                     CultureInfo.InvariantCulture,
                     $"UPDATE bellhop.jobs SET state = {(int)JobState.Awaiting} WHERE id = {long.Parse(awaiting.Value, CultureInfo.InvariantCulture)}"));
                 return awaiting;
             default:
-                return await store.CreateJobAsync(Plain(), "client", Ct);
+                return (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         }
     }
 }

@@ -110,7 +110,7 @@ public sealed class StoreOutageStartupTests
             .Which.Should().Match<LogEntry>(e => e.Level == LogLevel.Information && e.EventId.Id == 1017);
         node.Logged("NodeRunning").Should().ContainSingle();
         node.Logged("NodeStartFailed").Should().BeEmpty();
-        (await node.Client.EnqueueAsync(new PlainJob("b", 2), ct: Ct)).Should().NotBe(default(JobId), "the client reaches the store once the node runs");
+        (await node.Client.EnqueueAsync(new PlainJob("b", 2), ct: Ct)).JobId.Should().NotBe(default(JobId), "the client reaches the store once the node runs");
     }
 
     [Theory]

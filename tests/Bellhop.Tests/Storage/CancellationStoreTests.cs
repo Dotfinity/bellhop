@@ -63,7 +63,7 @@ public sealed class CancellationStoreTests
     public async Task CancelledScheduledJob_IsNeverPromoted_WhenItsScheduledAtPasses()
     {
         var (store, clock) = NewStore();
-        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", scheduledAt: JobNode.Start.AddDays(1)), "client", Ct);
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", scheduledAt: JobNode.Start.AddDays(1)), "client", Ct)).JobId;
         await store.CancelJobAsync(id, "operator", Ct);
 
         clock.Now = JobNode.Start.AddDays(2);
@@ -112,8 +112,8 @@ public sealed class CancellationStoreTests
     public async Task CancelledEnqueuedJob_IsNeverClaimed_AndTheJobsBehindItAre()
     {
         var (store, _) = NewStore();
-        var cancelled = await store.CreateJobAsync(Plain(), "client", Ct);
-        var next = await store.CreateJobAsync(Plain(), "client", Ct);
+        var cancelled = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
+        var next = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         await store.CancelJobAsync(cancelled, "operator", Ct);
 
         var claimed = await store.ClaimJobAsync(Claim(), Ct);
@@ -198,11 +198,11 @@ public sealed class CancellationStoreTests
         var ids = new List<JobId>();
         for (var i = 0; i < 4; i++)
         {
-            ids.Add(await store.CreateJobAsync(Plain(), "client", Ct));
+            ids.Add((await store.CreateJobAsync(Plain(), "client", Ct)).JobId);
         }
 
-        var other = await store.CreateJobAsync(Plain(), "client", Ct);
-        var enqueued = await store.CreateJobAsync(Plain(), "client", Ct);
+        var other = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
+        var enqueued = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         foreach (var _ in ids)
         {
             await store.ClaimJobAsync(Claim("node-a"), Ct);
@@ -481,7 +481,7 @@ public sealed class CancellationStoreTests
         for (var round = 0; round < 200; round++)
         {
             var (store, _) = NewStore();
-            var id = await store.CreateJobAsync(Plain(), "client", Ct);
+            var id = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
             using var start = new ManualResetEventSlim();
 
             var claim = Task.Run(() => { start.Wait(Ct); return store.ClaimJobAsync(Claim(), Ct); }, Ct);
@@ -640,7 +640,7 @@ public sealed class CancellationStoreTests
     private static async Task<(InMemoryJobStore Store, ManualClock Clock, JobId Id, ClaimedJob Claim)> ClaimedAsync(int maxAttempts = 5)
     {
         var (store, clock) = NewStore();
-        var id = await store.CreateJobAsync(Plain(maxAttempts), "client", Ct);
+        var id = (await store.CreateJobAsync(Plain(maxAttempts), "client", Ct)).JobId;
         var claimed = await store.ClaimJobAsync(Claim(), Ct);
         return (store, clock, id, claimed!);
     }

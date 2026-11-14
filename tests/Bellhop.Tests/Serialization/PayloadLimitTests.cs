@@ -79,9 +79,9 @@ public sealed class PayloadLimitTests
         await using var node = await JobNode.StartAsync(store, clock: JobNode.Start);
         var blob = Payloads.Blob(100 * Kb);
 
-        var enqueued = await node.Client.EnqueueAsync(blob, ct: Ct);
-        var scheduled = await node.Client.ScheduleAsync(blob, JobNode.Start.AddHours(1), ct: Ct);
-        var delayed = await node.Client.ScheduleAsync(blob, TimeSpan.FromHours(1), ct: Ct);
+        var enqueued = (await node.Client.EnqueueAsync(blob, ct: Ct)).JobId;
+        var scheduled = (await node.Client.ScheduleAsync(blob, JobNode.Start.AddHours(1), ct: Ct)).JobId;
+        var delayed = (await node.Client.ScheduleAsync(blob, TimeSpan.FromHours(1), ct: Ct)).JobId;
 
         (await store.GetJobAsync(enqueued, Ct))!.State.Should().Be(JobState.Enqueued);
         (await store.GetJobAsync(scheduled, Ct))!.State.Should().Be(JobState.Scheduled);
@@ -147,7 +147,7 @@ public sealed class PayloadLimitTests
         var fits = new BlobJob(new string('é', 494));
         var tooLarge = new BlobJob(new string('é', 495));
 
-        (await node.Client.EnqueueAsync(fits, ct: Ct)).Should().NotBeNull("11 + 2 x 494 = 999 bytes");
+        (await node.Client.EnqueueAsync(fits, ct: Ct)).JobId.Should().NotBeNull("11 + 2 x 494 = 999 bytes");
         await FluentActions.Awaiting(() => node.Client.EnqueueAsync(tooLarge, ct: Ct))
             .Should().ThrowAsync<JobPayloadTooLargeException>().WithMessage("*is 1001 bytes*", "506 characters but 1001 bytes");
     }
@@ -180,7 +180,7 @@ public sealed class PayloadLimitTests
             JobId? id = null;
             try
             {
-                id = await random.Pick(EnqueueTests.CreatingCalls(node.Client, null, Payloads.Blob(size)).ToList())();
+                id = (await random.Pick(EnqueueTests.CreatingCalls(node.Client, null, Payloads.Blob(size)).ToList())()).JobId;
             }
             catch (JobPayloadTooLargeException exception)
             {

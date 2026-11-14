@@ -131,8 +131,8 @@ internal sealed class Cluster : IAsyncDisposable
 
     public async Task<JobId> EnqueueAsync(int number, string queue, int priority = 0)
     {
-        var id = await Operator.Client.EnqueueAsync(
-            new WaitJob(number), new EnqueueOptions { Queue = queue, Priority = priority }, TestContext.Current.CancellationToken);
+        var id = (await Operator.Client.EnqueueAsync(
+            new WaitJob(number), new EnqueueOptions { Queue = queue, Priority = priority }, TestContext.Current.CancellationToken)).JobId;
         lock (_linearize)
         {
             _jobs.Add(id);

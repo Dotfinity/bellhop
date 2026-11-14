@@ -19,9 +19,9 @@ public sealed class PriorityDefaultTests
         var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
         await using var node = await JobNode.StartAsync(store);
 
-        var a = await node.Client.EnqueueAsync(new BareJob(), ct: Ct);
-        var b = await node.Client.EnqueueAsync(new BareJob(), new EnqueueOptions { Priority = 0 }, Ct);
-        var c = await node.Client.EnqueueAsync(new BareJob(), new EnqueueOptions(), Ct);
+        var a = (await node.Client.EnqueueAsync(new BareJob(), ct: Ct)).JobId;
+        var b = (await node.Client.EnqueueAsync(new BareJob(), new EnqueueOptions { Priority = 0 }, Ct)).JobId;
+        var c = (await node.Client.EnqueueAsync(new BareJob(), new EnqueueOptions(), Ct)).JobId;
 
         new[] { a, b, c }.Select(id => store.Job(id).Priority).Should().Equal(0, 0, 0);
         var claim = new JobClaim("node", [BellhopWorkerOptions.DefaultQueue], ["BareJob"], Lease);
@@ -43,9 +43,9 @@ public sealed class PriorityDefaultTests
         var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, configure: b => b.ConfigureJob<AttributedJob>(job => job.Priority(3)));
 
-        var bare = await node.Client.EnqueueAsync(new BareJob(), new EnqueueOptions { Queue = "q" }, Ct);
-        var fluent = await node.Client.EnqueueAsync(new AttributedJob(), new EnqueueOptions { Queue = "q" }, Ct);
-        var perEnqueue = await node.Client.EnqueueAsync(new AttributedJob(), new EnqueueOptions { Queue = "q", Priority = 9 }, Ct);
+        var bare = (await node.Client.EnqueueAsync(new BareJob(), new EnqueueOptions { Queue = "q" }, Ct)).JobId;
+        var fluent = (await node.Client.EnqueueAsync(new AttributedJob(), new EnqueueOptions { Queue = "q" }, Ct)).JobId;
+        var perEnqueue = (await node.Client.EnqueueAsync(new AttributedJob(), new EnqueueOptions { Queue = "q", Priority = 9 }, Ct)).JobId;
 
         (store.Job(bare).Priority, store.Job(fluent).Priority, store.Job(perEnqueue).Priority).Should().Be((0, 3, 9), "[Priority(7)] is overridden");
         var claim = new JobClaim("node", ["q"], ["BareJob", "AttributedJob"], Lease);

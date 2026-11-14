@@ -25,13 +25,13 @@ public sealed class ExecutionScopeTests
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddScopeJobs(log));
 
         // Two at once, then one after them, one of which throws.
-        var first = await node.Client.EnqueueAsync(new ScopeJob(1, Hold: true), ct: Ct);
-        var second = await node.Client.EnqueueAsync(new ScopeJob(2, Hold: true, Throw: true), ct: Ct);
+        var first = (await node.Client.EnqueueAsync(new ScopeJob(1, Hold: true), ct: Ct)).JobId;
+        var second = (await node.Client.EnqueueAsync(new ScopeJob(2, Hold: true, Throw: true), ct: Ct)).JobId;
         await node.RunUntilAsync(() => log.Holding == 2, "two executions run at once");
         log.Release();
         await node.RunUntilAsync(() => store.Job(first).State == JobState.Succeeded, "the first succeeded");
         await node.RunUntilAsync(() => node.Logged("JobExecutionFailed").Count == 1, "the second failed");
-        var third = await node.Client.EnqueueAsync(new ScopeJob(3), ct: Ct);
+        var third = (await node.Client.EnqueueAsync(new ScopeJob(3), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(third).State == JobState.Succeeded, "the third succeeded");
         await Eventually.Async(() => log.Disposed.Count == 6, "every scope was disposed");
 
@@ -59,7 +59,7 @@ public sealed class ExecutionScopeTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddScopeJobs(log));
 
-        var id = await node.Client.EnqueueAsync(new ScopeJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new ScopeJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var entry = node.Logged("ExecutionScopeDisposalFailed").Should().ContainSingle().Subject;
@@ -92,8 +92,8 @@ public sealed class ExecutionScopeTests
         try
         {
             var client = host.Services.GetRequiredService<IJobClient>();
-            var email = await client.EnqueueAsync(new SendWelcomeEmail("ada@example.com"), ct: Ct);
-            var scoped = await client.EnqueueAsync(new ScopeJob(1), ct: Ct);
+            var email = (await client.EnqueueAsync(new SendWelcomeEmail("ada@example.com"), ct: Ct)).JobId;
+            var scoped = (await client.EnqueueAsync(new ScopeJob(1), ct: Ct)).JobId;
             await Eventually.Async(
                 () => store.Job(email).State == JobState.Succeeded && store.Job(scoped).State == JobState.Succeeded,
                 "both jobs succeeded on Autofac",

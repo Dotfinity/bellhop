@@ -26,7 +26,7 @@ public sealed class JobEventsTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddObserver<RecordingObserver>(events));
 
-        var id = await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => events.Of(id).Count == 3, "three events were raised");
         await SettleAsync(node);
 
@@ -53,8 +53,8 @@ public sealed class JobEventsTests
 
         var ids = new[]
         {
-            await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct),
-            await node.Client.ScheduleAsync(new PlainJob("bob", 2), TimeSpan.Zero, ct: Ct),
+            (await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId,
+            (await node.Client.ScheduleAsync(new PlainJob("bob", 2), TimeSpan.Zero, ct: Ct)).JobId,
         };
         await node.RunUntilAsync(() => ids.All(id => events.Of(id).Count == 6), "both observers heard every transition");
         await SettleAsync(node);
@@ -79,7 +79,7 @@ public sealed class JobEventsTests
         await using var client = await JobNode.StartAsync(store, configure: b => b.AddObserver<RecordingObserver>(clientEvents));
         await using var worker = await JobNode.StartAsync(store, worker: true, configure: b => b.AddObserver<RecordingObserver>(workerEvents));
 
-        var id = await client.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct);
+        var id = (await client.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
         await worker.RunUntilAsync(() => workerEvents.Of(id).Count == 2, "the worker raised its events");
         await SettleAsync(worker);
 
@@ -101,7 +101,7 @@ public sealed class JobEventsTests
 
         // Otherwise the worker's first claim can take the job before OnEnqueued reads it.
         await Eventually.Async(() => Volatile.Read(ref claimsAnswered) > 0, "the worker's first claim found nothing");
-        var id = await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => events.Of(id).Count == 3, "three events were raised");
 
         events.States.Should().BeEquivalentTo(new Dictionary<string, (JobState, int)>
@@ -125,7 +125,7 @@ public sealed class JobEventsTests
         store.CreateFailure = null;
 
         store.CompletionFailure = new InvalidOperationException("the store is down");
-        var id = await node.Client.EnqueueAsync(new PlainJob("bob", 2), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("bob", 2), ct: Ct)).JobId;
         await node.RunUntilAsync(() => node.Logged("JobCompletionAbandoned").Count == 1, "the success write was given up");
 
         events.All.Select(e => (e.Event, e.Job.JobId)).Should().Equal(("OnEnqueued", id), ("OnStarted", id));
@@ -150,7 +150,7 @@ public sealed class JobEventsTests
             store, worker: true, configure: b => b.AddWaitJobs(gate).AddObserver<RecordingObserver>(events));
         try
         {
-            var id = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
+            var id = (await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
             await node.RunUntilAsync(() => gate.Running == 1, "the handler started");
             (await store.Inner.MarkJobSucceededAsync(id, claims.Single().LeaseToken, "another-node", null, Ct)).Should().BeTrue();
             gate.Release(1);
@@ -177,8 +177,8 @@ public sealed class JobEventsTests
         await using var observed = await JobNode.StartAsync(withObserver, worker: true, configure: b => b.AddObserver<ThrowingObserver>(events));
         await using var plain = await JobNode.StartAsync(without, worker: true);
 
-        var id = await observed.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct);
-        var plainId = await plain.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct);
+        var id = (await observed.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
+        var plainId = (await plain.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
         await observed.RunUntilAsync(() => observed.Logged("JobEventObserverFailed").Count == 3, "every event's failure was logged");
         await plain.RunUntilAsync(() => without.Job(plainId).State == JobState.Succeeded, "the plain job succeeded");
 
@@ -207,7 +207,7 @@ public sealed class JobEventsTests
         await using var node = await JobNode.StartAsync(
             store, worker: true, configure: b => b.AddObserver<ThrowingObserver>(events).AddObserver<RecordingObserver>(events));
 
-        var id = await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => events.Of(id).Count(e => e.Observer == nameof(RecordingObserver)) == 3, "the second observer heard everything");
 
         events.Of(id).Where(e => e.Observer == nameof(RecordingObserver)).Select(e => e.Event)
@@ -222,7 +222,7 @@ public sealed class JobEventsTests
         await using var node = await JobNode.StartAsync(
             store, worker: true, configure: b => b.Services.AddScoped<IJobEvents>(_ => throw new InvalidOperationException("cannot build")));
 
-        var id = await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => node.Logged("JobEventObserversUnresolved").Count == 3, "every event's failure was logged");
 
         store.Job(id).State.Should().Be(JobState.Succeeded);
@@ -251,8 +251,8 @@ public sealed class JobEventsTests
             var plainIds = new List<JobId>();
             foreach (var job in jobs)
             {
-                observedIds.Add(await observed.Client.EnqueueAsync(job, ct: Ct));
-                plainIds.Add(await plain.Client.EnqueueAsync(job, ct: Ct));
+                observedIds.Add((await observed.Client.EnqueueAsync(job, ct: Ct)).JobId);
+                plainIds.Add((await plain.Client.EnqueueAsync(job, ct: Ct)).JobId);
             }
 
             var failing = jobs.Count(j => j.Throw);
@@ -285,7 +285,7 @@ public sealed class JobEventsTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, worker: true);
 
-        var id = await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         Shape(store.History(id)).Should().Equal(

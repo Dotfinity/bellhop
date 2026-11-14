@@ -83,7 +83,7 @@ public sealed class QueuePauseTests
         await cluster.Queues.PauseAsync("reports", Ct);
         var enqueued = await cluster.EnqueueAsync(1, "default");
         var report = await cluster.EnqueueAsync(2, "reports");
-        var scheduled = await cluster.Operator.Client.ScheduleAsync(new WaitJob(3), TimeSpan.FromSeconds(10), ct: Ct);
+        var scheduled = (await cluster.Operator.Client.ScheduleAsync(new WaitJob(3), TimeSpan.FromSeconds(10), ct: Ct)).JobId;
         cluster.StoreClock.Now = JobNode.Start.AddSeconds(11);
 
         await cluster.RunUntilAsync(() => cluster.Job(scheduled).State == JobState.Enqueued, "the due job was promoted during maintenance");

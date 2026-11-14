@@ -45,7 +45,7 @@ public sealed class TimeRangeStoreTests(PostgresServer server)
 
         await FluentActions.Awaiting(() => store.ClaimJobAsync(Claim(TimeSpan.MaxValue), Ct))
             .Should().ThrowAsync<ArgumentOutOfRangeException>().WithParameterName("claim", "it throws even with no job waiting");
-        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         await FluentActions.Awaiting(() => store.ClaimJobAsync(Claim(TimeSpan.MaxValue), Ct))
             .Should().ThrowAsync<ArgumentOutOfRangeException>().WithParameterName("claim");
         (await store.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Enqueued, "the claim was not made");

@@ -171,7 +171,7 @@ public sealed class JobParametersTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log).UseMiddleware<ParameterMiddleware>());
 
-        var id = await node.Client.EnqueueAsync(new PipeJob(1, ReadKey: "tenant", WriteKey: "handled", WriteValue: 7), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PipeJob(1, ReadKey: "tenant", WriteKey: "handled", WriteValue: 7), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         log.Reads["middleware before 1"].Should().BeNull("the job was enqueued without parameters");
@@ -194,7 +194,7 @@ public sealed class JobParametersTests
 
         // Otherwise the worker's first claim can run the job before it is read unrun.
         await Eventually.Async(() => Volatile.Read(ref claimsAnswered) > 0, "the worker's first claim found nothing");
-        var id = await node.Client.EnqueueAsync(new PipeJob(1, WriteKey: "handled", WriteValue: 7), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PipeJob(1, WriteKey: "handled", WriteValue: 7), ct: Ct)).JobId;
         (await node.Client.GetAsync(id, Ct))!.Parameters.Should().BeEmpty();
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
@@ -284,7 +284,7 @@ public sealed class JobParametersTests
         var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start))) { CorruptParameters = _ => null };
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log).AddWorker(o => o.Concurrency = 1));
 
-        var id = await node.Client.EnqueueAsync(new PipeJob(1, ReadKey: "tenant", WriteKey: "handled", WriteValue: 7), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PipeJob(1, ReadKey: "tenant", WriteKey: "handled", WriteValue: 7), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         log.Reads["handler 1"].Should().BeNull();
@@ -301,7 +301,7 @@ public sealed class JobParametersTests
         var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start))) { CorruptParameters = _ => new UnreadableParameters() };
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log));
 
-        var id = await node.Client.EnqueueAsync(new PipeJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PipeJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => node.Logged("JobExecutionFailed").Count == 1, "the execution failed");
 
         node.Logged("JobExecutionFailed").Single().Message.Should().Contain(id.Value);
@@ -320,7 +320,7 @@ public sealed class JobParametersTests
         var observed = new ObservedStore(store) { OnFailureParameters = parameters.Enqueue };
         await using var node = await JobNode.StartAsync(observed, worker: true, configure: b => b.AddPipeJobs(log));
 
-        var id = await node.Client.EnqueueAsync(new PipeJob(1, WriteKey: "handled", WriteValue: 7, Throw: true), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PipeJob(1, WriteKey: "handled", WriteValue: 7, Throw: true), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Failed, "the failure was written");
 
         store.Job(id).Parameters.Should().Equal(new Dictionary<string, string> { ["handled"] = "7" });
@@ -332,7 +332,7 @@ public sealed class JobParametersTests
     public async Task Store_KeepsTheParametersOfASuccessWrite_RefusesInvalidOnes_AndIgnoresThemOnARefusedWrite()
     {
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "node", Ct);
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "node", Ct)).JobId;
         var claim = new JobClaim("node", ["default"], ["PlainJob"], TimeSpan.FromMinutes(1));
         var claimed = (await store.ClaimJobAsync(claim, Ct))!;
         claimed.Job.Parameters.Should().BeEmpty();

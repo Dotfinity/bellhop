@@ -157,8 +157,8 @@ public sealed class ReleaseStoreTests
     public async Task ReleasedJob_WaitsBehindTheJobsOfItsPriorityAlreadyEnqueued()
     {
         var (store, _, releasedId, claimed) = await ClaimedAsync();
-        var waiting = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
-        var urgent = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 5), "client", Ct);
+        var waiting = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        var urgent = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 5), "client", Ct)).JobId;
         await store.ReleaseJobAsync(releasedId, claimed.LeaseToken, "node-a", Ct);
         var claim = new JobClaim("node-b", ["default"], ["PlainJob"], Lease);
 
@@ -194,7 +194,7 @@ public sealed class ReleaseStoreTests
     {
         var clock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(clock);
-        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: maxAttempts), "client", Ct);
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: maxAttempts), "client", Ct)).JobId;
         var claimed = await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], Lease), Ct);
         return (store, clock, id, claimed!);
     }

@@ -31,7 +31,7 @@ public sealed class TimeoutTests
         JobId id;
         await using (var client = await JobNode.StartAsync(store.Inner, configure: b => b.AddTimeoutJobs(new TimeoutLog())))
         {
-            id = await client.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.IgnoresToken), ct: Ct);
+            id = (await client.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.IgnoresToken), ct: Ct)).JobId;
         }
 
         try

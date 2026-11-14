@@ -19,6 +19,9 @@ public sealed class NewJob
     /// <summary>The longest queue name, in UTF-16 characters, that every store must keep.</summary>
     public const int MaxQueueLength = 200;
 
+    /// <summary>The longest unique key, in UTF-16 characters, that every store must keep.</summary>
+    public const int MaxUniqueKeyLength = 200;
+
     /// <summary>The longest tracestate, in characters, that W3C Trace Context allows and every store must keep.</summary>
     public const int MaxTraceStateLength = TraceContextText.MaxTraceStateLength;
 
@@ -52,18 +55,24 @@ public sealed class NewJob
     /// How long one attempt may run before its handler's token is signalled, greater than zero and at most
     /// <see cref="MaxTimeout"/>; null for 5 minutes.
     /// </param>
+    /// <param name="uniqueKey">
+    /// The key no other active job may hold (see <see cref="UniqueKey"/>), or null for none. Keys are compared
+    /// ordinally, character for character.
+    /// </param>
+    /// <param name="duplicatePolicy">What happens when an active job holds <paramref name="uniqueKey"/>.</param>
     /// <exception cref="ArgumentNullException"><paramref name="name"/>, <paramref name="payload"/> or <paramref name="queue"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// The name or queue is blank, padded, longer than <see cref="MaxNameLength"/> or <see cref="MaxQueueLength"/>, or
-    /// holds a control character or an unpaired surrogate; the payload is empty; both <paramref name="scheduledAt"/>
+    /// The name, queue or unique key is blank, padded, longer than <see cref="MaxNameLength"/>,
+    /// <see cref="MaxQueueLength"/> or <see cref="MaxUniqueKeyLength"/>, or holds a control character or an unpaired
+    /// surrogate; the payload is empty; both <paramref name="scheduledAt"/>
     /// and <paramref name="delay"/> are given; <paramref name="traceParent"/> is not a W3C traceparent; or
     /// <paramref name="traceState"/> is given without it, is longer than <see cref="MaxTraceStateLength"/> or holds a
     /// character outside printable ASCII; or <paramref name="retryDelays"/> is empty, has more than
     /// <see cref="MaxRetryDelayCount"/> delays, or one that is negative or longer than <see cref="MaxRetryDelay"/>.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// <paramref name="maxAttempts"/> is less than 1, or <paramref name="timeout"/> is not greater than zero or is longer
-    /// than <see cref="MaxTimeout"/>.
+    /// <paramref name="maxAttempts"/> is less than 1, <paramref name="timeout"/> is not greater than zero or is longer
+    /// than <see cref="MaxTimeout"/>, or <paramref name="duplicatePolicy"/> is not a defined value.
     /// </exception>
     public NewJob(
         string name,
@@ -77,7 +86,9 @@ public sealed class NewJob
         string? traceState = null,
         int maxAttempts = RetryBackoff.DefaultMaxAttempts,
         IReadOnlyList<TimeSpan>? retryDelays = null,
-        TimeSpan? timeout = null)
+        TimeSpan? timeout = null,
+        string? uniqueKey = null,
+        DuplicatePolicy duplicatePolicy = DuplicatePolicy.Ignore)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(payload);
@@ -103,6 +114,16 @@ public sealed class NewJob
             throw new ArgumentOutOfRangeException(nameof(timeout), given, timeoutProblem);
         }
 
+        if (uniqueKey is not null)
+        {
+            RequireIdentifier(uniqueKey, MaxUniqueKeyLength, nameof(uniqueKey));
+        }
+
+        if (!Enum.IsDefined(duplicatePolicy))
+        {
+            throw new ArgumentOutOfRangeException(nameof(duplicatePolicy), duplicatePolicy, "The duplicate policy is not a defined value.");
+        }
+
         Name = name;
         Payload = payload;
         Queue = queue;
@@ -115,6 +136,8 @@ public sealed class NewJob
         MaxAttempts = maxAttempts;
         RetryDelays = delays;
         Timeout = timeout ?? JobTimeout.Default;
+        UniqueKey = uniqueKey;
+        DuplicatePolicy = duplicatePolicy;
     }
 
     /// <summary>Gets the job's stable name.</summary>
@@ -157,6 +180,19 @@ public sealed class NewJob
     /// Gets how long one attempt of the job may run, counted from its claim, before its handler's token is signalled.
     /// </summary>
     public TimeSpan Timeout { get; }
+
+    /// <summary>
+    /// Gets the job's unique key: while a job holding it is <see cref="JobState.Scheduled"/>,
+    /// <see cref="JobState.Enqueued"/>, <see cref="JobState.Processing"/>, <see cref="JobState.Awaiting"/>,
+    /// <see cref="JobState.Failed"/> or <see cref="JobState.Unroutable"/>, no other job with it is stored. Null when the
+    /// job has none.
+    /// </summary>
+    public string? UniqueKey { get; }
+
+    /// <summary>
+    /// Gets what happens when an active job holds <see cref="UniqueKey"/>; it decides nothing for a job without one.
+    /// </summary>
+    public DuplicatePolicy DuplicatePolicy { get; }
 
     /// <summary>
     /// Why a name or queue cannot be stored, or null when it can. It never quotes the value, so control characters in

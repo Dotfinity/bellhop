@@ -173,6 +173,21 @@ internal static partial class BellhopLog
         Message = "Bellhop could not read job {JobId} from the store. The failure is thrown to the caller.")]
     public static partial void JobReadFailed(ILogger logger, JobId jobId, Exception exception);
 
+    [LoggerMessage(EventId = 2004, EventName = "DuplicateJobIgnored", Level = LogLevel.Debug,
+        Message = "No job \"{JobName}\" was created: the active job {ExistingJobId} holds its unique key, so the call " +
+            "returned that job's id, as the duplicate policy {Policy} asks.")]
+    public static partial void DuplicateJobIgnored(ILogger logger, string jobName, JobId existingJobId, DuplicatePolicy policy);
+
+    [LoggerMessage(EventId = 2005, EventName = "DuplicateJobRescheduled", Level = LogLevel.Debug,
+        Message = "No job \"{JobName}\" was created: the scheduled job {ExistingJobId} holds its unique key, so its " +
+            "scheduledAt moved to the requested time, as the duplicate policy ReplaceSchedule asks.")]
+    public static partial void DuplicateJobRescheduled(ILogger logger, string jobName, JobId existingJobId);
+
+    [LoggerMessage(EventId = 2006, EventName = "DuplicateJobRejected", Level = LogLevel.Debug,
+        Message = "No job \"{JobName}\" was created: the active job {ExistingJobId} holds its unique key, so the call " +
+            "fails, as the duplicate policy Error asks.")]
+    public static partial void DuplicateJobRejected(ILogger logger, string jobName, JobId existingJobId);
+
     [LoggerMessage(EventId = 2010, EventName = "JobsPromoted", Level = LogLevel.Debug,
         Message = "Bellhop moved {Count} due jobs to enqueued.")]
     public static partial void JobsPromoted(ILogger logger, int count);

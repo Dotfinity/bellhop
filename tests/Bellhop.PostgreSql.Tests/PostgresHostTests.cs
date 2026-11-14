@@ -32,7 +32,7 @@ public sealed class PostgresHostTests(PostgresServer server)
         using var host = builder.Build();
 
         await host.StartAsync(Ct);
-        var id = await host.Services.GetRequiredService<IJobClient>().EnqueueAsync(new PlainJob("ada@example.com", 1), ct: Ct);
+        var id = (await host.Services.GetRequiredService<IJobClient>().EnqueueAsync(new PlainJob("ada@example.com", 1), ct: Ct)).JobId;
         await using var reader = db.CreateStore();
         await Polling.UntilAsync(
             async () =>

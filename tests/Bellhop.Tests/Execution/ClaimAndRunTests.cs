@@ -24,7 +24,7 @@ public sealed class ClaimAndRunTests
         var store = new InMemoryJobStore(storeClock);
         await using var node = await JobNode.StartAsync(store, worker: true);
 
-        var id = await node.Client.EnqueueAsync(new SendWelcomeEmail("ada@example.com"), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new SendWelcomeEmail("ada@example.com"), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
         var job = store.Job(id);
@@ -56,7 +56,7 @@ public sealed class ClaimAndRunTests
         await using var node = await JobNode.StartAsync(observed, worker: true, configure: b => b.AddWaitJobs(gate));
         try
         {
-            var id = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
+            var id = (await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
             await node.RunUntilAsync(() => gate.Running == 1, "the handler started");
 
             var claimed = claims.Should().ContainSingle().Subject;
@@ -111,8 +111,8 @@ public sealed class ClaimAndRunTests
         var unknown = store.InsertForTest(new NewJob("nobody-handles-this", "{}", "default"), JobState.Enqueued);
         await using var node = await JobNode.StartAsync(
             store, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Queues = ["default", "reports"]));
-        var elsewhere = await node.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { Queue = "billing" }, Ct);
-        var drained = await node.Client.EnqueueAsync(new WaitJob(2), new EnqueueOptions { Queue = "reports" }, Ct);
+        var elsewhere = (await node.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { Queue = "billing" }, Ct)).JobId;
+        var drained = (await node.Client.EnqueueAsync(new WaitJob(2), new EnqueueOptions { Queue = "reports" }, Ct)).JobId;
         gate.ReleaseAll();
 
         await node.RunUntilAsync(() => store.Job(drained).State == JobState.Succeeded, "the job in a drained queue succeeded");
@@ -137,8 +137,8 @@ public sealed class ClaimAndRunTests
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Concurrency = 1));
         try
         {
-            var first = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
-            var second = await node.Client.EnqueueAsync(new WaitJob(2), ct: Ct);
+            var first = (await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
+            var second = (await node.Client.EnqueueAsync(new WaitJob(2), ct: Ct)).JobId;
             await node.RunUntilAsync(() => gate.Running == 1, "the first handler started");
             for (var i = 0; i < 10; i++)
             {
@@ -165,7 +165,7 @@ public sealed class ClaimAndRunTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddJob<SumJob, SumJobHandler>());
 
-        var id = await node.Client.EnqueueAsync(new SumJob(2, 3), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new SumJob(2, 3), ct: Ct)).JobId;
 
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the result job succeeded");
     }
@@ -181,10 +181,10 @@ public sealed class ClaimAndRunTests
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Concurrency = 1));
         try
         {
-            var failing = await node.Client.EnqueueAsync(new FailingJob(), ct: Ct);
+            var failing = (await node.Client.EnqueueAsync(new FailingJob(), ct: Ct)).JobId;
             await node.RunUntilAsync(() => store.Job(failing).State == JobState.Failed, "the failure was written");
             var failedAt = node.Clock.GetUtcNow();
-            var next = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
+            var next = (await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
 
             var entry = node.Logged("JobExecutionFailed").Single();
             (entry.EventId.Id, entry.Level).Should().Be((2022, LogLevel.Warning));
@@ -254,10 +254,10 @@ public sealed class ClaimAndRunTests
             await node.Host.StartAsync(Ct);
             try
             {
-                var failing = await node.Client.EnqueueAsync(new WaitJob(1, Throw: true), ct: Ct);
+                var failing = (await node.Client.EnqueueAsync(new WaitJob(1, Throw: true), ct: Ct)).JobId;
                 ids.Enqueue(failing);
                 await node.RunUntilAsync(() => gate.Running == 1, "the handler started", TimeSpan.FromMilliseconds(100));
-                var next = await node.Client.EnqueueAsync(new WaitJob(2), ct: Ct);
+                var next = (await node.Client.EnqueueAsync(new WaitJob(2), ct: Ct)).JobId;
                 ids.Enqueue(next);
 
                 await node.RunUntilAsync(() => Volatile.Read(ref applied) >= 1, "a renewal reached the store", TimeSpan.FromSeconds(1));
@@ -317,7 +317,7 @@ public sealed class ClaimAndRunTests
             try
             {
                 // A job that runs for ten leases needs a timeout longer than the 5-minute default.
-                var id = await node.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { Timeout = TimeSpan.FromDays(1) }, Ct);
+                var id = (await node.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { Timeout = TimeSpan.FromDays(1) }, Ct)).JobId;
                 await node.RunUntilAsync(() => gate.Running == 1, "the handler started", TimeSpan.FromMilliseconds(100));
                 var claimedAtNode = await atClaim.Task;
                 var claimed = observed.Job(id);
@@ -374,7 +374,7 @@ public sealed class ClaimAndRunTests
             await node.Host.StartAsync(Ct);
             try
             {
-                var id = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
+                var id = (await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
                 await node.RunUntilAsync(() => gate.Running == 1, "the handler started");
                 var failure = new IOException("connection reset");
                 observed.RenewFailure = failure;
@@ -418,7 +418,7 @@ public sealed class ClaimAndRunTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         IJobStore store = new InMemoryJobStore(storeClock);
-        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "node-a", Ct);
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "node-a", Ct)).JobId;
         var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], DefaultLease), Ct))!;
 
         storeClock.Now = JobNode.Start.AddMinutes(5);
@@ -449,7 +449,7 @@ public sealed class ClaimAndRunTests
 
             var enqueuedAt = worker.Clock.GetUtcNow();
             var pollsBefore = polls.Count;
-            var id = await client.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct);
+            var id = (await client.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
             await Task.Delay(50, Ct);
             polls.Count.Should().Be(pollsBefore, "an idle node does not poll while its clock stands still");
             shared.Job(id).State.Should().Be(JobState.Enqueued);
@@ -528,7 +528,7 @@ public sealed class ClaimAndRunTests
         };
         await using var node = await JobNode.StartAsync(store, worker: true);
 
-        var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded after the retries");
 
         store.CompletionCalls.Should().Be(3);
@@ -553,7 +553,7 @@ public sealed class ClaimAndRunTests
         };
         await using var node = await JobNode.StartAsync(store, worker: true);
 
-        var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.CompletionCalls >= 2, "the write was repeated");
         await node.RunUntilAsync(() => node.Logged("JobSucceeded").Count == 1, "the outcome was logged");
 
@@ -591,7 +591,7 @@ public sealed class ClaimAndRunTests
         };
         await using var node = await JobNode.StartAsync(store, worker: true);
 
-        var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => node.Logged("JobCompletionRefused").Count == 1, "the repeated write was refused");
 
         node.Logged("JobSucceeded").Should().BeEmpty("another node's write is not this run's");
@@ -614,7 +614,7 @@ public sealed class ClaimAndRunTests
         };
         await using var node = await JobNode.StartAsync(store, worker: true);
 
-        var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => node.Logged("JobRunFailed").Count == 1, "the failed check was logged");
 
         var entry = node.Logged("JobRunFailed").Single();
@@ -663,9 +663,9 @@ public sealed class ClaimAndRunTests
             await node.Host.StartAsync(Ct);
             try
             {
-                var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct);
+                var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
                 ids.Enqueue(id);
-                var next = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
+                var next = (await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
                 ids.Enqueue(next);
 
                 await node.RunUntilAsync(() => gate.Running == 1, "the next job was claimed", TimeSpan.FromSeconds(1));
@@ -708,7 +708,7 @@ public sealed class ClaimAndRunTests
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddWaitJobs(gate));
         try
         {
-            var id = await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
+            var id = (await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
             await node.RunUntilAsync(() => gate.Running == 1, "the handler started");
             (await store.Inner.MarkJobSucceededAsync(id, claims.Single().LeaseToken, "another-node", null, Ct)).Should().BeTrue();
 
@@ -741,7 +741,7 @@ public sealed class ClaimAndRunTests
         var failure = new IOException("connection reset");
         var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start))) { ClaimFailure = failure };
         await using var node = await JobNode.StartAsync(store, worker: true);
-        var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
 
         await node.RunUntilAsync(() => node.Clock.GetUtcNow() >= JobNode.Start.AddMinutes(3), "three minutes of failed claims");
 

@@ -31,7 +31,7 @@ public sealed class UnroutableStoreTests
         nodeLostAfter.Should().Be(TimeSpan.FromMinutes(minutes));
         var clock = new FakeTimeProvider(JobNode.Start);
         IJobStore store = new InMemoryJobStore(clock);
-        var j = await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct);
+        var j = (await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct)).JobId;
         await store.RecordHeartbeatAsync(new NodeHeartbeat("sweeper", []), Ct);
         clock.Advance(TimeSpan.FromHours(1));
         await store.RecordHeartbeatAsync(new NodeHeartbeat("sweeper", []), Ct);
@@ -58,7 +58,7 @@ public sealed class UnroutableStoreTests
     {
         var clock = new FakeTimeProvider(JobNode.Start);
         IJobStore store = new InMemoryJobStore(clock);
-        var j = await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct);
+        var j = (await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct)).JobId;
 
         for (var i = 0; i < 20_000; i++)
         {
@@ -85,7 +85,7 @@ public sealed class UnroutableStoreTests
         unroutableAfter.Should().Be(TimeSpan.FromMinutes(minutes));
         var clock = new FakeTimeProvider(JobNode.Start);
         IJobStore store = new InMemoryJobStore(clock);
-        var j = await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct);
+        var j = (await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct)).JobId;
 
         clock.Advance(unroutableAfter);
         (await store.MarkUnroutableJobsAsync(unroutableAfter, FiveMinutes, 10, "sweeper", Ct)).Should().BeEmpty("exactly UnroutableAfter is not longer");
@@ -104,7 +104,7 @@ public sealed class UnroutableStoreTests
         var clock = new FakeTimeProvider(JobNode.Start);
         var memory = new InMemoryJobStore(clock);
         IJobStore store = memory;
-        var j = await store.CreateJobAsync(new NewJob("old-report", "{\"Month\":11}", "reports", priority: 3), "client", Ct);
+        var j = (await store.CreateJobAsync(new NewJob("old-report", "{\"Month\":11}", "reports", priority: 3), "client", Ct)).JobId;
         var retried = memory.InsertForTest(new NewJob("old-report", "{}", "default"), JobState.Enqueued, attempt: 2, leaseToken: "earlier");
         var before = store.Job(j);
         clock.Advance(FiveMinutes + Tick);
@@ -129,9 +129,9 @@ public sealed class UnroutableStoreTests
     {
         var clock = new FakeTimeProvider(JobNode.Start);
         IJobStore store = new InMemoryJobStore(clock);
-        var byAlias = await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct);
-        var byName = await store.CreateJobAsync(new NewJob("report.monthly", "{}", "default"), "client", Ct);
-        var other = await store.CreateJobAsync(new NewJob("sned-email", "{}", "default"), "client", Ct);
+        var byAlias = (await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct)).JobId;
+        var byName = (await store.CreateJobAsync(new NewJob("report.monthly", "{}", "default"), "client", Ct)).JobId;
+        var other = (await store.CreateJobAsync(new NewJob("sned-email", "{}", "default"), "client", Ct)).JobId;
 
         for (var hour = 0; hour < 48; hour++)
         {
@@ -155,7 +155,7 @@ public sealed class UnroutableStoreTests
         var ids = new List<JobId>();
         foreach (var queue in new[] { "b", "a", "b" })
         {
-            ids.Add(await store.CreateJobAsync(new NewJob("x", "{}", queue), "client", Ct));
+            ids.Add((await store.CreateJobAsync(new NewJob("x", "{}", queue), "client", Ct)).JobId);
             clock.Advance(TimeSpan.FromSeconds(1));
         }
 
@@ -174,7 +174,7 @@ public sealed class UnroutableStoreTests
     {
         var clock = new FakeTimeProvider(JobNode.Start);
         IJobStore store = new InMemoryJobStore(clock);
-        var scheduled = await store.CreateJobAsync(new NewJob("old-report", "{}", "default", delay: TimeSpan.FromDays(1)), "client", Ct);
+        var scheduled = (await store.CreateJobAsync(new NewJob("old-report", "{}", "default", delay: TimeSpan.FromDays(1)), "client", Ct)).JobId;
         clock.Advance(TimeSpan.FromDays(1));
         await store.PromoteDueJobsAsync(10, "promoter", Ct);
 
@@ -192,8 +192,8 @@ public sealed class UnroutableStoreTests
     {
         var clock = new FakeTimeProvider(JobNode.Start);
         IJobStore store = new InMemoryJobStore(clock);
-        var j = await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct);
-        var other = await store.CreateJobAsync(new NewJob("other", "{}", "default"), "client", Ct);
+        var j = (await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct)).JobId;
+        var other = (await store.CreateJobAsync(new NewJob("other", "{}", "default"), "client", Ct)).JobId;
         clock.Advance(FiveMinutes + Tick);
         await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "a", Ct);
 
@@ -251,7 +251,7 @@ public sealed class UnroutableStoreTests
         var ids = new List<JobId>();
         foreach (var name in new[] { "old-report", "report.monthly", "other", "old-report" })
         {
-            ids.Add(await store.CreateJobAsync(new NewJob(name, "{}", "default"), "client", Ct));
+            ids.Add((await store.CreateJobAsync(new NewJob(name, "{}", "default"), "client", Ct)).JobId);
         }
 
         clock.Advance(FiveMinutes + Tick);
@@ -366,7 +366,7 @@ public sealed class UnroutableStoreTests
                     case 0:
                     {
                         var name = random.Pick(names);
-                        var id = await store.CreateJobAsync(new NewJob(name, "{}", "default"), "client", Ct);
+                        var id = (await store.CreateJobAsync(new NewJob(name, "{}", "default"), "client", Ct)).JobId;
                         jobs.Add(new ModelJob(id, name) { EnqueuedAt = now, EnqueueOrder = ++lastEnqueueOrder, History = { (null, JobState.Enqueued, JobTransitionReason.Created, "client", now) } });
                         break;
                     }

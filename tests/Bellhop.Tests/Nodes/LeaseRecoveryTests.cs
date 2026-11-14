@@ -42,7 +42,7 @@ public sealed class LeaseRecoveryTests
         await using var a = await JobNode.StartAsync(shared, worker: true, configure: b => b.AddWaitJobs(gateA), configuration: configuration);
         try
         {
-            var id = await a.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
+            var id = (await a.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
             await a.RunUntilAsync(() => gateA.Running == 1, "node A started the job");
             var leaseEnd = shared.Job(id).LeaseExpiresAt!.Value;
             leaseEnd.Should().Be(JobNode.Start + lease);
@@ -107,7 +107,7 @@ public sealed class LeaseRecoveryTests
         await using var a = await JobNode.StartAsync(shared, worker: true, configure: b => b.AddWaitJobs(gateA).AddObserver<FailureObserver>(eventsA));
         try
         {
-            var id = await a.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { MaxAttempts = 1 }, Ct);
+            var id = (await a.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { MaxAttempts = 1 }, Ct)).JobId;
             await a.RunUntilAsync(() => gateA.Running == 1, "node A started the job");
             a.Store.CutOff(new IOException("node A is cut off"));
             await using var b = await JobNode.StartAsync(
@@ -160,7 +160,7 @@ public sealed class LeaseRecoveryTests
         await using var a = await JobNode.StartAsync(shared, worker: true, configure: b => b.AddWaitJobs(gate));
         try
         {
-            var id = await a.Client.EnqueueAsync(new WaitJob(1, handlerThrows), ct: Ct);
+            var id = (await a.Client.EnqueueAsync(new WaitJob(1, handlerThrows), ct: Ct)).JobId;
             await a.RunUntilAsync(() => gate.Running == 1, "node A started the job");
             await gate.Contexts[1].ReportProgressAsync(0.25, "before the lease was lost");
             a.Store.CutOff(new IOException("node A is cut off"));
@@ -235,7 +235,7 @@ public sealed class LeaseRecoveryTests
             try
             {
                 // A job that runs for ten leases needs a timeout longer than the 5-minute default.
-                var id = await a.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { Timeout = TimeSpan.FromDays(1) }, Ct);
+                var id = (await a.Client.EnqueueAsync(new WaitJob(1), new EnqueueOptions { Timeout = TimeSpan.FromDays(1) }, Ct)).JobId;
                 await a.RunUntilAsync(() => gate.Running == 1, "node A started the job", TimeSpan.FromMilliseconds(100));
                 var firstLeaseEnd = shared.Job(id).LeaseExpiresAt!.Value;
                 int? passesAfterTheFirstLease = null;
@@ -470,7 +470,7 @@ public sealed class LeaseRecoveryTests
     /// <summary>Stores a plain job and claims it for a node that is not running, as one that crashed would leave it.</summary>
     private static async Task<(JobId Id, DateTimeOffset LeaseEnd)> ClaimedByAnotherNodeAsync(IJobStore store, int maxAttempts = 5)
     {
-        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: maxAttempts), "client", Ct);
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: maxAttempts), "client", Ct)).JobId;
         var claimed = await store.ClaimJobAsync(new JobClaim("crashed-node", ["default"], ["PlainJob"], DefaultLease), Ct);
         claimed!.Job.Id.Should().Be(id);
         return (id, claimed.Job.LeaseExpiresAt!.Value);

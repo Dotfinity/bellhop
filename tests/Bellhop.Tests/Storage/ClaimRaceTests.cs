@@ -17,7 +17,7 @@ public sealed class ClaimRaceTests
     public async Task SecondWorker_CannotClaimAJobAnotherWorkerClaimed()
     {
         IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var j = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
+        var j = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
 
         var a = await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], Lease), Ct);
         var b = await store.ClaimJobAsync(new JobClaim("node-b", ["default"], ["PlainJob"], Lease), Ct);
@@ -36,7 +36,7 @@ public sealed class ClaimRaceTests
         var jobs = new HashSet<JobId>();
         for (var i = 0; i < 2_000; i++)
         {
-            jobs.Add(await store.CreateJobAsync(new NewJob(i % 3 == 0 ? "other" : "PlainJob", "{}", i % 2 == 0 ? "a" : "b"), "client", Ct));
+            jobs.Add((await store.CreateJobAsync(new NewJob(i % 3 == 0 ? "other" : "PlainJob", "{}", i % 2 == 0 ? "a" : "b"), "client", Ct)).JobId);
         }
 
         var claimed = new ConcurrentQueue<(string Node, ClaimedJob Job)>();
@@ -86,7 +86,7 @@ public sealed class ClaimRaceTests
                 var noTimeout = new EnqueueOptions { Timeout = TimeSpan.FromDays(30) };
                 for (var i = 0; i < 60; i++)
                 {
-                    ids.Add(await client.Client.EnqueueAsync(new WaitJob(i), noTimeout, Ct));
+                    ids.Add((await client.Client.EnqueueAsync(new WaitJob(i), noTimeout, Ct)).JobId);
                 }
 
                 // The workers start one after another in a random order of limits, so the early ones race the late ones.

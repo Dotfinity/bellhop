@@ -31,7 +31,7 @@ public sealed class RetryTests
         storeClock.Offset = TimeSpan.FromHours(-3);
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(new RetryLog()).AddObserver<FailureObserver>(events));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => events.Of(id).Count == 1, "OnFailed was raised", TimeSpan.FromMilliseconds(50));
 
         var job = store.Inner.Job(id);
@@ -72,7 +72,7 @@ public sealed class RetryTests
         var waits = RecordWaits(store);
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(log).AddObserver<FailureObserver>(events));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => events.Of(id).Any(e => e.Event == "OnDeadLettered"), "the job was dead-lettered", TimeSpan.FromSeconds(5));
 
         log.Attempts.Should().Equal((1, 1, 5), (1, 2, 5), (1, 3, 5), (1, 4, 5), (1, 5, 5));
@@ -131,7 +131,7 @@ public sealed class RetryTests
         var ids = new List<JobId>();
         for (var i = 0; i < 24; i++)
         {
-            ids.Add(await node.Client.EnqueueAsync(new RetryJob(i), ct: Ct));
+            ids.Add((await node.Client.EnqueueAsync(new RetryJob(i), ct: Ct)).JobId);
         }
 
         await node.RunUntilAsync(() => ids.All(id => store.Job(id).State == JobState.Failed), "every job failed once");
@@ -151,7 +151,7 @@ public sealed class RetryTests
         await using var node = await StartAsync(
             store, storeClock, b => b.AddRetryJobs(log), configuration: new Dictionary<string, string?> { ["Bellhop:MaxAttempts"] = "3" });
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Inner.Job(id).State == JobState.DeadLettered, "the job was dead-lettered", TimeSpan.FromSeconds(5));
 
         log.Attempts.Should().Equal((1, 1, 3), (1, 2, 3), (1, 3, 3));
@@ -173,10 +173,10 @@ public sealed class RetryTests
             o.RetryDelays = [TimeSpan.FromSeconds(40)];
         }));
 
-        var perEnqueue = await node.Client.EnqueueAsync(
-            new AttributedRetryJob(1), new EnqueueOptions { MaxAttempts = 2, RetryDelays = [TimeSpan.FromSeconds(2)] }, Ct);
-        var jobType = await node.Client.EnqueueAsync(new AttributedRetryJob(2), ct: Ct);
-        var global = await node.Client.EnqueueAsync(new RetryJob(3), ct: Ct);
+        var perEnqueue = (await node.Client.EnqueueAsync(
+            new AttributedRetryJob(1), new EnqueueOptions { MaxAttempts = 2, RetryDelays = [TimeSpan.FromSeconds(2)] }, Ct)).JobId;
+        var jobType = (await node.Client.EnqueueAsync(new AttributedRetryJob(2), ct: Ct)).JobId;
+        var global = (await node.Client.EnqueueAsync(new RetryJob(3), ct: Ct)).JobId;
         await node.RunUntilAsync(
             () => new[] { perEnqueue, jobType, global }.All(id => store.Inner.Job(id).State == JobState.DeadLettered),
             "every job was dead-lettered",
@@ -202,7 +202,7 @@ public sealed class RetryTests
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(new RetryLog()).Services.AddSingleton<IRetryPolicy>(policy));
         try
         {
-            var id = await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct);
+            var id = (await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct)).JobId;
             await node.RunUntilAsync(() => !policy.Asked.IsEmpty, "the policy was asked", TimeSpan.FromMilliseconds(50));
 
             var renewed = store.RenewCalls;
@@ -232,7 +232,7 @@ public sealed class RetryTests
         await using var node = await StartAsync(
             store, storeClock, b => b.AddRetryJobs(new RetryLog()).AddObserver<FailureObserver>(events).Services.AddSingleton<IRetryPolicy>(policy));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { Queue = "default" }, Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { Queue = "default" }, Ct)).JobId;
         await node.RunUntilAsync(() => events.Of(id).Count == 1, "the job was dead-lettered", TimeSpan.FromMilliseconds(50));
 
         var job = store.Inner.Job(id);
@@ -258,7 +258,7 @@ public sealed class RetryTests
             b.Services.AddSingleton(policies).AddScoped<IRetryPolicy, ScopedAllowingPolicy>();
         });
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { MaxAttempts = 3, RetryDelays = [TimeSpan.FromSeconds(1)] }, Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { MaxAttempts = 3, RetryDelays = [TimeSpan.FromSeconds(1)] }, Ct)).JobId;
         await node.RunUntilAsync(() => store.Inner.Job(id).State == JobState.DeadLettered, "the job was dead-lettered");
 
         policies.Asked.Should().Equal(1, 2);
@@ -276,7 +276,7 @@ public sealed class RetryTests
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(log).Services.AddSingleton<IRetryPolicy>(policy));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { MaxAttempts = 2, RetryDelays = [TimeSpan.FromSeconds(1)] }, Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { MaxAttempts = 2, RetryDelays = [TimeSpan.FromSeconds(1)] }, Ct)).JobId;
         await node.RunUntilAsync(() => store.Inner.Job(id).State == JobState.DeadLettered, "the job ran out of attempts");
 
         store.Failures(id).Select(t => t.Reason).Should().Equal(JobTransitionReason.Failed, JobTransitionReason.AttemptsExhausted);
@@ -298,7 +298,7 @@ public sealed class RetryTests
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(log).Services.AddSingleton<IRetryPolicy>(policy));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1, kind), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1, kind), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Inner.Job(id).State == JobState.DeadLettered, "the job was dead-lettered");
         for (var i = 0; i < 20; i++)
         {
@@ -324,7 +324,7 @@ public sealed class RetryTests
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(new RetryLog()));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1, kind), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1, kind), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Inner.Job(id).State == JobState.Failed, "the attempt failed", TimeSpan.FromMilliseconds(50));
 
         store.Failures(id).Should().ContainSingle().Which.Reason.Should().Be(JobTransitionReason.Failed);
@@ -385,7 +385,7 @@ public sealed class RetryTests
         JobId id;
         await using (first)
         {
-            id = await first.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { MaxAttempts = 3, RetryDelays = [TimeSpan.FromSeconds(1)] }, Ct);
+            id = (await first.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { MaxAttempts = 3, RetryDelays = [TimeSpan.FromSeconds(1)] }, Ct)).JobId;
             await first.RunUntilAsync(() => store.Inner.Job(id).State == JobState.Failed, "attempt 1 failed", TimeSpan.FromMilliseconds(50));
         }
 
@@ -420,7 +420,7 @@ public sealed class RetryTests
             {
                 var maxAttempts = random.Next(2, 5);
                 var client = random.Chance() ? a : b;
-                ids.Add((await client.Client.EnqueueAsync(new RetryJob(n), new EnqueueOptions { MaxAttempts = maxAttempts, RetryDelays = [TimeSpan.FromSeconds(1)] }, Ct), maxAttempts));
+                ids.Add(((await client.Client.EnqueueAsync(new RetryJob(n), new EnqueueOptions { MaxAttempts = maxAttempts, RetryDelays = [TimeSpan.FromSeconds(1)] }, Ct)).JobId, maxAttempts));
             }
 
             await Eventually.Async(
@@ -459,7 +459,7 @@ public sealed class RetryTests
         var (store, storeClock) = RetryTesting.FollowingStore();
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(new RetryLog()));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { MaxAttempts = 2 }, Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { MaxAttempts = 2 }, Ct)).JobId;
         await node.RunUntilAsync(() => store.Inner.Job(id).State == JobState.DeadLettered, "the job was dead-lettered", TimeSpan.FromSeconds(1));
 
         (store.Inner.Job(id).State, store.Inner.Job(id).Attempt).Should().Be((JobState.DeadLettered, 2));
@@ -617,7 +617,7 @@ public sealed class RetryTests
         };
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(new RetryLog()).AddObserver<FailureObserver>(events));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => events.Of(id).Count == 1, "OnFailed was raised", TimeSpan.FromMilliseconds(200));
 
         store.Inner.Job(id).State.Should().Be(JobState.Failed);
@@ -638,7 +638,7 @@ public sealed class RetryTests
         store.FailureWriteFailure = new IOException("connection reset");
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(new RetryLog()).AddObserver<FailureObserver>(events));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => node.Logged("JobCompletionAbandoned").Count == 1, "the write was given up");
 
         var abandoned = node.Logged("JobCompletionAbandoned").Single();
@@ -665,7 +665,7 @@ public sealed class RetryTests
         };
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(new RetryLog()).AddObserver<FailureObserver>(events));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => events.Of(id).Count == 1, "OnFailed was raised", TimeSpan.FromMilliseconds(200));
 
         store.Failures(id).Should().ContainSingle("the repeat changed nothing");
@@ -703,7 +703,7 @@ public sealed class RetryTests
         await using var node = await StartAsync(
             store, storeClock, b => b.AddRetryJobs(new RetryLog()).AddObserver<FailureObserver>(events).AddWorker(o => o.Concurrency = 1));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { MaxAttempts = 3, RetryDelays = [TimeSpan.Zero] }, Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { MaxAttempts = 3, RetryDelays = [TimeSpan.Zero] }, Ct)).JobId;
         await node.RunUntilAsync(
             () => events.Of(id).Count == 1 || node.Logged("JobCompletionRefused").Count == 1, "the failure write ended", TimeSpan.FromMilliseconds(200));
 
@@ -728,7 +728,7 @@ public sealed class RetryTests
         store.OnFailure = (id, _, _) => store.Inner.MarkJobSucceededAsync(id, token!, "another-node", null, CancellationToken.None).GetAwaiter().GetResult();
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(new RetryLog()).AddObserver<FailureObserver>(events));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => node.Logged("JobCompletionRefused").Count == 1, "the write was refused", TimeSpan.FromMilliseconds(50));
 
         node.Logged("JobCompletionRefused").Single().Message.Should().Contain(id.Value).And.Contain("refused to mark it failed");
@@ -744,7 +744,7 @@ public sealed class RetryTests
         var store = new ObservedStore(new InMemoryJobStore(storeClock)) { CorruptRetryDelays = [] };
         await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddRetryJobs(new RetryLog()));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { RetryDelays = [TimeSpan.FromDays(1)] }, Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), new EnqueueOptions { RetryDelays = [TimeSpan.FromDays(1)] }, Ct)).JobId;
         await node.RunUntilAsync(() => store.Inner.Job(id).State == JobState.Failed, "the attempt failed");
 
         var entry = node.Logged("StoredRetryDelaysInvalid").Should().ContainSingle().Subject;
@@ -786,7 +786,7 @@ public sealed class RetryTests
     /// <summary>A job whose first attempt failed through the store's own operations, due again after the delay.</summary>
     private static async Task<JobId> FailedJobAsync(IJobStore store, TimeSpan retryDelay)
     {
-        var id = await store.CreateJobAsync(new NewJob("RetryJob", JsonSerializer.Serialize(new RetryJob(0)), "default"), "client", Ct);
+        var id = (await store.CreateJobAsync(new NewJob("RetryJob", JsonSerializer.Serialize(new RetryJob(0)), "default"), "client", Ct)).JobId;
         var claimed = (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["RetryJob"], TimeSpan.FromMinutes(1)), Ct))!;
         claimed.Job.Id.Should().Be(id);
         (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "runner", JobFailure.From(new IOException("down")), retryDelay, JobTransitionReason.Failed, null, Ct))

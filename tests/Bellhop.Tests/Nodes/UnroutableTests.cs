@@ -37,7 +37,7 @@ public sealed class UnroutableTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        var j = await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct);
+        var j = (await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct)).JobId;
         await using var a = await JobNode.StartAsync(store, worker: true);
         await using var web = await JobNode.StartAsync(store, configure: b => b.AddJob<MonthlyReport, NoopHandler<MonthlyReport>>());
         var b = await JobNode.StartAsync(store, worker: true, claims: false, configure: b => b.AddJob<MonthlyReport, NoopHandler<MonthlyReport>>());
@@ -95,7 +95,7 @@ public sealed class UnroutableTests
         var store = new InMemoryJobStore(storeClock);
         await using var a = await JobNode.StartAsync(store, worker: true);
         await using var web = await JobNode.StartAsync(store);
-        var j = await ((IJobStore)store).CreateJobAsync(new NewJob("sned-welcome-email", "{\"Email\":\"a@example.com\"}", "default"), web.Id, Ct);
+        var j = (await ((IJobStore)store).CreateJobAsync(new NewJob("sned-welcome-email", "{\"Email\":\"a@example.com\"}", "default"), web.Id, Ct)).JobId;
         var before = (await web.Client.GetAsync(j, Ct))!;
 
         storeClock.Now += FiveMinutes;
@@ -129,10 +129,10 @@ public sealed class UnroutableTests
         var misspelt = new List<JobId>();
         for (var i = 0; i < 30; i++)
         {
-            misspelt.Add(await ((IJobStore)store).CreateJobAsync(new NewJob("sned-welcome-email", "{}", "default"), "web", Ct));
+            misspelt.Add((await ((IJobStore)store).CreateJobAsync(new NewJob("sned-welcome-email", "{}", "default"), "web", Ct)).JobId);
         }
 
-        var other = await ((IJobStore)store).CreateJobAsync(new NewJob("old-reprot", "{}", "reports"), "web", Ct);
+        var other = (await ((IJobStore)store).CreateJobAsync(new NewJob("old-reprot", "{}", "reports"), "web", Ct)).JobId;
         await using var a = await JobNode.StartAsync(store, worker: true);
         storeClock.Now += FiveMinutes + Tick;
         await a.RunHeartbeatsAsync();
@@ -159,7 +159,7 @@ public sealed class UnroutableTests
         var store = new InMemoryJobStore(storeClock);
         await using var web = await JobNode.StartAsync(store);
         await using var dashboard = await JobNode.StartAsync(store, configure: b => b.AddJob<MonthlyReport, NoopHandler<MonthlyReport>>());
-        var j = await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), web.Id, Ct);
+        var j = (await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), web.Id, Ct)).JobId;
 
         for (var i = 0; i < 100; i++)
         {
@@ -185,7 +185,7 @@ public sealed class UnroutableTests
         var ids = new List<JobId>();
         for (var i = 1; i <= 4; i++)
         {
-            ids.Add(await a.Client.EnqueueAsync(new WaitJob(i), ct: Ct));
+            ids.Add((await a.Client.EnqueueAsync(new WaitJob(i), ct: Ct)).JobId);
         }
 
         await a.RunUntilAsync(() => gate.Running == 1, "the first job is running");
@@ -208,7 +208,7 @@ public sealed class UnroutableTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        var j = await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct);
+        var j = (await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct)).JobId;
         await using var a = await JobNode.StartAsync(store, worker: true);
         var oldB = await JobNode.StartAsync(store, worker: true, claims: false, configure: b => b.AddJob<MonthlyReport, NoopHandler<MonthlyReport>>());
         await PassAsync(storeClock, TimeSpan.FromMinutes(10), a, oldB);
@@ -274,7 +274,7 @@ public sealed class UnroutableTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        var j = await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct);
+        var j = (await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct)).JobId;
         await using var a = await JobNode.StartAsync(store, worker: true);
         storeClock.Now += FiveMinutes + Tick;
         await a.RunHeartbeatsAsync();
@@ -308,7 +308,7 @@ public sealed class UnroutableTests
         var ids = new List<JobId>();
         for (var i = 0; i < (HeartbeatDuty.BatchSize * 2) + 500; i++)
         {
-            ids.Add(await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct));
+            ids.Add((await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct)).JobId);
         }
 
         await using var a = await JobNode.StartAsync(store, worker: true);
@@ -331,7 +331,7 @@ public sealed class UnroutableTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        var j = await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct);
+        var j = (await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct)).JobId;
         await using var a = await JobNode.StartAsync(store, worker: true);
         storeClock.Now += FiveMinutes + Tick;
         await a.RunHeartbeatsAsync();
@@ -370,7 +370,7 @@ public sealed class UnroutableTests
         // Given job j named old-report is enqueued; no running node has a handler for it.
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        var j = await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct);
+        var j = (await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct)).JobId;
         await using var a = await JobNode.StartAsync(store, worker: true);
 
         // UnroutableAfter passes and no live node lists old-report: j becomes Unroutable.
@@ -399,7 +399,7 @@ public sealed class UnroutableTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        var j = await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct);
+        var j = (await ((IJobStore)store).CreateJobAsync(new NewJob("old-report", "{}", "default"), "old-release", Ct)).JobId;
         await using var a = await JobNode.StartAsync(store, worker: true);
         await a.RunHeartbeatsAsync();
 
@@ -434,7 +434,7 @@ public sealed class UnroutableTests
     {
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
-        var j = await ((IJobStore)store).CreateJobAsync(new NewJob("sned-welcome-email", "{}", "default"), "web", Ct);
+        var j = (await ((IJobStore)store).CreateJobAsync(new NewJob("sned-welcome-email", "{}", "default"), "web", Ct)).JobId;
         await using var a = await JobNode.StartAsync(store, worker: true);
         await a.RunHeartbeatsAsync();
         a.Store.SweepAnswerLost = new IOException("connection reset");
@@ -543,7 +543,7 @@ public sealed class UnroutableTests
                         }
 
                         case < 13:
-                            ids.Add(await ((IJobStore)store).CreateJobAsync(new NewJob(random.Pick(names), "{}", "default"), "client", Ct));
+                            ids.Add((await ((IJobStore)store).CreateJobAsync(new NewJob(random.Pick(names), "{}", "default"), "client", Ct)).JobId);
                             break;
 
                         default:

@@ -275,7 +275,7 @@ public sealed class UnhealthyCheckTests
 
         store.Schema = new StoreSchema(2, 1);
         var newer = await node.CheckHealthAsync();
-        var id = await node.Client.EnqueueAsync(new PlainJob("a@example.com", 1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("a@example.com", 1), ct: Ct)).JobId;
         await node.RunUntilAsync(() => store.Inner.Job(id).State == JobState.Succeeded, "the worker ran the job on the newer schema");
         var stillNewer = await node.CheckHealthAsync();
         store.Schema = null;

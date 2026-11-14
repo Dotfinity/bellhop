@@ -15,9 +15,9 @@ public sealed class ClaimOrderTests
     public async Task WithinAQueue_TheHighestPriorityIsClaimedFirst_ThenTheJobEnqueuedFirst()
     {
         IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var a = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 0), "client", Ct);
-        var b = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 5), "client", Ct);
-        var c = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 5), "client", Ct);
+        var a = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 0), "client", Ct)).JobId;
+        var b = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 5), "client", Ct)).JobId;
+        var c = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 5), "client", Ct)).JobId;
         var claim = new JobClaim("node", ["default"], ["PlainJob"], Lease);
 
         var order = new List<JobId>();
@@ -34,8 +34,8 @@ public sealed class ClaimOrderTests
     public async Task NegativePriorities_AreClaimedAfterTheDefault()
     {
         IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var low = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: -3), "client", Ct);
-        var normal = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
+        var low = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: -3), "client", Ct)).JobId;
+        var normal = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var claim = new JobClaim("node", ["default"], ["PlainJob"], Lease);
 
         (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(normal);
@@ -52,12 +52,12 @@ public sealed class ClaimOrderTests
 
         // Created first, as a retry waiting for its retryAt, and as a scheduled job.
         var retried = memory.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Failed, retryAt: JobNode.Start.AddSeconds(1), attempt: 1);
-        var scheduled = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromSeconds(1)), "client", Ct);
-        var b = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
-        var c = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
+        var scheduled = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromSeconds(1)), "client", Ct)).JobId;
+        var b = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        var c = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         clock.Now = JobNode.Start.AddSeconds(1);
         (await store.PromoteDueJobsAsync(10, "node", Ct)).Should().HaveCount(2);
-        var d = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
+        var d = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
 
         var claim = new JobClaim("node", ["default"], ["PlainJob"], Lease);
         var order = new List<JobId>();
@@ -75,10 +75,10 @@ public sealed class ClaimOrderTests
     public async Task AWorker_ClaimsFromItsFirstQueueUntilItHasNoClaimableJob_AndOnlyThenFromTheNext()
     {
         IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var d1 = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 9), "client", Ct);
-        var c1 = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "critical"), "client", Ct);
-        var d2 = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
-        var c2 = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "critical", priority: -1), "client", Ct);
+        var d1 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 9), "client", Ct)).JobId;
+        var c1 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "critical"), "client", Ct)).JobId;
+        var d2 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        var c2 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "critical", priority: -1), "client", Ct)).JobId;
         var claim = new JobClaim("node", ["critical", "default"], ["PlainJob"], Lease);
 
         var order = new List<JobId>();
@@ -100,11 +100,11 @@ public sealed class ClaimOrderTests
         var critical = new List<JobId>();
         for (var i = 0; i < 3; i++)
         {
-            critical.Add(await store.CreateJobAsync(new NewJob("PlainJob", "{}", "critical"), "client", Ct));
+            critical.Add((await store.CreateJobAsync(new NewJob("PlainJob", "{}", "critical"), "client", Ct)).JobId);
         }
 
-        var d1 = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
-        var d2 = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
+        var d1 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        var d2 = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var claim = new JobClaim("node", ["critical", "default"], ["PlainJob"], Lease);
 
         (await store.SetQueuePausedAsync("critical", true, Ct)).Should().BeTrue();
@@ -128,9 +128,9 @@ public sealed class ClaimOrderTests
     public async Task JobsThisNodeCannotRun_HoldBackNeitherTheJobsBehindThemNorTheNextQueue()
     {
         IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        var foreignCritical = await store.CreateJobAsync(new NewJob("other", "{}", "critical", priority: 5), "client", Ct);
-        var foreignDefault = await store.CreateJobAsync(new NewJob("other", "{}", "default", priority: 5), "client", Ct);
-        var low = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: -5), "client", Ct);
+        var foreignCritical = (await store.CreateJobAsync(new NewJob("other", "{}", "critical", priority: 5), "client", Ct)).JobId;
+        var foreignDefault = (await store.CreateJobAsync(new NewJob("other", "{}", "default", priority: 5), "client", Ct)).JobId;
+        var low = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: -5), "client", Ct)).JobId;
         var claim = new JobClaim("node", ["critical", "default"], ["PlainJob"], Lease);
 
         (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(low);
@@ -165,7 +165,7 @@ public sealed class ClaimOrderTests
                     case 0 or 1 or 2:
                     {
                         var job = new NewJob(random.Chance() ? "PlainJob" : "other", "{}", random.Pick(queues), priority: random.Next(-2, 3));
-                        var id = Sync(store.CreateJobAsync(job, "client", Ct));
+                        var id = Sync(store.CreateJobAsync(job, "client", Ct)).JobId;
                         waiting.Add((id, job.Name, job.Queue, job.Priority, ++order));
                         break;
                     }

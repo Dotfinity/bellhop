@@ -30,7 +30,7 @@ public sealed class NoWorkerDashboardTests
         await app.StartAsync();
         (await app.GetAsync("/jobs/api/access", new Principal("vic", "view"))).StatusCode.Should().Be(HttpStatusCode.OK, "the dashboard is mapped and served");
 
-        var j = await app.App.Services.GetRequiredService<IJobClient>().EnqueueAsync(new WebJob(), ct: Ct);
+        var j = (await app.App.Services.GetRequiredService<IJobClient>().EnqueueAsync(new WebJob(), ct: Ct)).JobId;
         for (var i = 0; i < 100; i++)
         {
             clock.Now = clock.Now.AddDays(30);
@@ -94,7 +94,7 @@ public sealed class NoWorkerDashboardTests
 
         public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => inner.GetCapabilitiesAsync(ct);
 
-        public Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct) => inner.CreateJobAsync(job, node, ct);
+        public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct) => inner.CreateJobAsync(job, node, ct);
 
         public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => inner.GetJobAsync(jobId, ct);
 

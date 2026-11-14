@@ -28,7 +28,7 @@ public sealed class EnqueueTests
         var storeClock = new FakeTimeProvider(JobNode.Start.AddHours(3));
         await using var node = await JobNode.StartAsync(new InMemoryJobStore(storeClock), worker, claims: false);
 
-        var id = await node.Client.EnqueueAsync(new PlainJob("ada@example.com", 2), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("ada@example.com", 2), ct: Ct)).JobId;
 
         var job = await node.Client.GetAsync(id, Ct);
         job.Should().NotBeNull();
@@ -49,7 +49,7 @@ public sealed class EnqueueTests
     {
         await using var node = await JobNode.StartAsync(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)));
 
-        var id = await node.Client.EnqueueAsync(new SendWelcomeEmail("ada@example.com"), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new SendWelcomeEmail("ada@example.com"), ct: Ct)).JobId;
 
         (await node.Client.GetAsync(id, Ct))!.Name.Should().Be("send-welcome-email");
     }
@@ -68,7 +68,7 @@ public sealed class EnqueueTests
         (await store.Inner.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull();
 
         release.SetResult();
-        var id = await enqueue;
+        var id = (await enqueue).JobId;
         (await store.Inner.GetJobAsync(id, Ct)).Should().NotBeNull();
     }
 
@@ -92,7 +92,7 @@ public sealed class EnqueueTests
                     var client = nodes[task % nodes.Count].Client;
                     for (var n = 0; n < 50; n++)
                     {
-                        ids.Add(await client.EnqueueAsync(new PlainJob($"task {task}", n), ct: Ct));
+                        ids.Add((await client.EnqueueAsync(new PlainJob($"task {task}", n), ct: Ct)).JobId);
                     }
                 },
                 Ct)));
@@ -124,9 +124,9 @@ public sealed class EnqueueTests
             new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)),
             configure: bellhop => bellhop.ConfigureJob<AttributedJob>(job => job.Queue("fluent-queue").Priority(3)));
 
-        var perCall = await node.Client.EnqueueAsync(new AttributedJob(), new EnqueueOptions { Queue = "call-queue", Priority = 9 }, Ct);
-        var fluent = await node.Client.EnqueueAsync(new AttributedJob(), ct: Ct);
-        var empty = await node.Client.EnqueueAsync(new AttributedJob(), new EnqueueOptions(), Ct);
+        var perCall = (await node.Client.EnqueueAsync(new AttributedJob(), new EnqueueOptions { Queue = "call-queue", Priority = 9 }, Ct)).JobId;
+        var fluent = (await node.Client.EnqueueAsync(new AttributedJob(), ct: Ct)).JobId;
+        var empty = (await node.Client.EnqueueAsync(new AttributedJob(), new EnqueueOptions(), Ct)).JobId;
 
         await ShouldBeIn(node, perCall, "call-queue", 9);
         await ShouldBeIn(node, fluent, "fluent-queue", 3);
@@ -180,8 +180,8 @@ public sealed class EnqueueTests
                 ? null
                 : new EnqueueOptions { Queue = callQueue, Priority = callPriority };
             var id = attributed
-                ? await node.Client.EnqueueAsync(new AttributedJob(), options, Ct)
-                : await node.Client.EnqueueAsync(new BareJob(), options, Ct);
+                ? (await node.Client.EnqueueAsync(new AttributedJob(), options, Ct)).JobId
+                : (await node.Client.EnqueueAsync(new BareJob(), options, Ct)).JobId;
 
             await ShouldBeIn(
                 node,
@@ -198,7 +198,7 @@ public sealed class EnqueueTests
         await using var node = await JobNode.StartAsync(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)));
         IJob job = new PlainJob("a", 1);
 
-        var id = await node.Client.EnqueueAsync(job, ct: Ct);
+        var id = (await node.Client.EnqueueAsync(job, ct: Ct)).JobId;
 
         (await node.Client.GetAsync(id, Ct))!.Name.Should().Be("PlainJob");
     }
@@ -216,9 +216,9 @@ public sealed class EnqueueTests
 
         List<JobId> ids =
         [
-            await node.Client.EnqueueAsync<PaymentJob>(new CardPayment("4242"), ct: Ct),
-            await node.Client.EnqueueAsync(new CardPayment("4242"), ct: Ct),
-            await node.Client.ScheduleAsync<PaymentJob>(new CardPayment("4242"), TimeSpan.FromMinutes(5), ct: Ct),
+            (await node.Client.EnqueueAsync<PaymentJob>(new CardPayment("4242"), ct: Ct)).JobId,
+            (await node.Client.EnqueueAsync(new CardPayment("4242"), ct: Ct)).JobId,
+            (await node.Client.ScheduleAsync<PaymentJob>(new CardPayment("4242"), TimeSpan.FromMinutes(5), ct: Ct)).JobId,
         ];
 
         foreach (var id in ids)
@@ -336,7 +336,7 @@ public sealed class EnqueueTests
         await using var node = await JobNode.StartAsync(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)));
         var queue = new string('q', NewJob.MaxQueueLength);
 
-        var id = await node.Client.EnqueueAsync(new PlainJob("a", 1), new EnqueueOptions { Queue = queue }, Ct);
+        var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), new EnqueueOptions { Queue = queue }, Ct)).JobId;
 
         (await node.Client.GetAsync(id, Ct))!.Queue.Should().Be(queue);
     }
@@ -373,8 +373,6 @@ public sealed class EnqueueTests
 
     public static TheoryData<string, EnqueueOptions> UnsupportedOptions() => new()
     {
-        { nameof(EnqueueOptions.UniqueKey), new EnqueueOptions { UniqueKey = "order-1" } },
-        { nameof(EnqueueOptions.DuplicatePolicy), new EnqueueOptions { DuplicatePolicy = DuplicatePolicy.Error } },
         { nameof(EnqueueOptions.Tags), new EnqueueOptions { Tags = new Dictionary<string, string> { ["tenant"] = "a" } } },
         { nameof(EnqueueOptions.ConcurrencyKey), new EnqueueOptions { ConcurrencyKey = "smtp" } },
     };
@@ -442,7 +440,7 @@ public sealed class EnqueueTests
         created.Should().Be(0, "the client never creates the store ahead of the node");
 
         await host.StartAsync(Ct);
-        (await client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).Should().Be(Payloads.NthId(1));
+        (await client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId.Should().Be(Payloads.NthId(1));
         await host.StopAsync(Ct);
     }
 
@@ -617,7 +615,7 @@ public sealed class EnqueueTests
         typeof(IJobClient).IsInterface.Should().BeTrue();
     }
 
-    internal static IEnumerable<Func<Task<JobId>>> CreatingCalls(IJobClient client, EnqueueOptions? options, object? job = null)
+    internal static IEnumerable<Func<Task<EnqueueResult>>> CreatingCalls(IJobClient client, EnqueueOptions? options, object? job = null)
     {
         job ??= new PlainJob("a", 1);
         yield return () => client.EnqueueAsync(job, options, Ct);
@@ -652,17 +650,17 @@ public sealed class EnqueueTests
     {
         public List<object> Enqueued { get; } = [];
 
-        public Task<JobId> EnqueueAsync<TJob>(TJob job, EnqueueOptions? options = null, CancellationToken ct = default)
+        public Task<EnqueueResult> EnqueueAsync<TJob>(TJob job, EnqueueOptions? options = null, CancellationToken ct = default)
             where TJob : notnull
         {
             Enqueued.Add(job);
-            return Task.FromResult(new JobId($"fake-{Enqueued.Count}"));
+            return Task.FromResult(new EnqueueResult(new JobId($"fake-{Enqueued.Count}"), WasDuplicate: false));
         }
 
-        public Task<JobId> ScheduleAsync<TJob>(TJob job, DateTimeOffset at, EnqueueOptions? options = null, CancellationToken ct = default)
+        public Task<EnqueueResult> ScheduleAsync<TJob>(TJob job, DateTimeOffset at, EnqueueOptions? options = null, CancellationToken ct = default)
             where TJob : notnull => EnqueueAsync(job, options, ct);
 
-        public Task<JobId> ScheduleAsync<TJob>(TJob job, TimeSpan delay, EnqueueOptions? options = null, CancellationToken ct = default)
+        public Task<EnqueueResult> ScheduleAsync<TJob>(TJob job, TimeSpan delay, EnqueueOptions? options = null, CancellationToken ct = default)
             where TJob : notnull => EnqueueAsync(job, options, ct);
 
         public Task<JobInfo?> GetAsync(JobId jobId, CancellationToken ct = default) => Task.FromResult<JobInfo?>(null);
@@ -689,7 +687,7 @@ public sealed class EnqueueTests
 
         public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => _inner.GetCapabilitiesAsync(ct);
 
-        public Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct) => Task.FromResult<JobId>(null!);
+        public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct) => Task.FromResult<JobCreation>(null!);
 
         public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => _inner.GetJobAsync(jobId, ct);
 

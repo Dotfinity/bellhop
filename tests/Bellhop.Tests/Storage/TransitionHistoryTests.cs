@@ -22,8 +22,8 @@ public sealed class TransitionHistoryTests
         await using var client = await JobNode.StartAsync(store);
         await using var promoter = await JobNode.StartAsync(store, worker: true, claims: false);
 
-        var later = await client.Client.ScheduleAsync(new PlainJob("a", 1), JobNode.Start.AddMinutes(5), ct: Ct);
-        var past = await client.Client.ScheduleAsync(new PlainJob("b", 2), JobNode.Start.AddMinutes(-5), ct: Ct);
+        var later = (await client.Client.ScheduleAsync(new PlainJob("a", 1), JobNode.Start.AddMinutes(5), ct: Ct)).JobId;
+        var past = (await client.Client.ScheduleAsync(new PlainJob("b", 2), JobNode.Start.AddMinutes(-5), ct: Ct)).JobId;
         storeClock.Now = JobNode.Start.AddMinutes(6);
         await promoter.RunPromotionAsync();
 
@@ -67,7 +67,7 @@ public sealed class TransitionHistoryTests
                 {
                     case 0 or 1:
                         TimeSpan? delay = random.Chance() ? TimeSpan.FromSeconds(random.Next(-60, 120)) : null;
-                        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: delay), node, Ct);
+                        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: delay), node, Ct)).JobId;
                         var state = delay > TimeSpan.Zero ? JobState.Scheduled : JobState.Enqueued;
                         expected[id] = [(null, state, JobTransitionReason.Created, node, now)];
                         if (state == JobState.Scheduled)
@@ -140,7 +140,7 @@ public sealed class TransitionHistoryTests
             storeClock.Source = node.Clock;
             var renewals = new ConcurrentQueue<DateTimeOffset?>();
             observed.OnRenew = (_, expiry) => renewals.Enqueue(expiry);
-            var id = await observed.CreateJobAsync(new NewJob("WaitJob", """{"Number":1}""", "default"), "client", Ct);
+            var id = (await observed.CreateJobAsync(new NewJob("WaitJob", """{"Number":1}""", "default"), "client", Ct)).JobId;
             await using (node)
             {
                 await node.Host.StartAsync(Ct);

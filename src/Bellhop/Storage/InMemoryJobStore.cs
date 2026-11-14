@@ -81,6 +81,11 @@ public sealed class InMemoryJobStore : IJobStore
 
     // Active recurring jobs by NextRunAt: exactly the ones a trigger can find due.
     private readonly SortedSet<(DateTimeOffset NextRunAt, string Name)> _recurringDue = new(ByNextRunAt);
+
+    // The job that last took each unique key. It holds the key while its state is active, which is read at each lookup,
+    // so no change of state has to update this.
+    private readonly Dictionary<string, StoredJob> _keyTakers = new(StringComparer.Ordinal);
+
     private long _lastId;
     private long _lastLeaseToken;
     private long _lastEnqueueOrder;
@@ -130,7 +135,7 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct)
+    public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         JobTransition.RequireNode(node, nameof(node));
@@ -152,10 +157,28 @@ public sealed class InMemoryJobStore : IJobStore
                 scheduledAt = now + delay;
             }
 
+            if (job.UniqueKey is { } key && FindKeyHolder(key) is { } holder)
+            {
+                if (job.DuplicatePolicy != DuplicatePolicy.ReplaceSchedule || scheduledAt is not { } replacement ||
+                    holder.State != JobState.Scheduled)
+                {
+                    return Task.FromResult(new JobCreation(holder.Id, JobCreationOutcome.Duplicate));
+                }
+
+                if (holder.ScheduledAt is { } previous)
+                {
+                    _due.Remove((previous, holder.Id));
+                }
+
+                holder.ScheduledAt = replacement;
+                _due.Add((replacement, holder.Id));
+                return Task.FromResult(new JobCreation(holder.Id, JobCreationOutcome.Rescheduled));
+            }
+
             var state = scheduledAt > now ? JobState.Scheduled : JobState.Enqueued;
             var stored = Insert(job, state, now, scheduledAt, retryAt: null);
             stored.Record(null, state, now, node, JobTransitionReason.Created);
-            return Task.FromResult(stored.Id);
+            return Task.FromResult(new JobCreation(stored.Id, JobCreationOutcome.Created));
         }
     }
 
@@ -846,9 +869,13 @@ public sealed class InMemoryJobStore : IJobStore
 
     /// <summary>
     /// Writes a job in any state directly, for tests that need a state no operation produces yet, such as a failed job
-    /// waiting for its retry, or a job left with the attempt and lease token of an earlier run. Scheduled and failed
-    /// jobs become due at <paramref name="scheduledAt"/> and <paramref name="retryAt"/>. No transition is recorded.
+    /// waiting for its retry, an awaiting job, or a job left with the attempt and lease token of an earlier run.
+    /// Scheduled and failed jobs become due at <paramref name="scheduledAt"/> and <paramref name="retryAt"/>. A job in
+    /// an active state holds its unique key, as a created one does. No transition is recorded.
     /// </summary>
+    /// <exception cref="InvalidOperationException">
+    /// The job would be active with a unique key that an active job already holds, a state no store may reach.
+    /// </exception>
     internal JobId InsertForTest(
         NewJob job,
         JobState state,
@@ -861,6 +888,12 @@ public sealed class InMemoryJobStore : IJobStore
         var copied = parameters is null ? null : CopyParameters(parameters, nameof(parameters));
         lock (_gate)
         {
+            if (HoldsKey(state) && job.UniqueKey is { } key && FindKeyHolder(key) is { } holder)
+            {
+                throw new InvalidOperationException(
+                    $"The active job {holder.Id} already holds the job's unique key, so a second active job cannot hold it.");
+            }
+
             var stored = Insert(job, state, Now(), scheduledAt?.ToUniversalTime(), retryAt?.ToUniversalTime());
             stored.Attempt = attempt;
             stored.LeaseToken = leaseToken;
@@ -881,6 +914,11 @@ public sealed class InMemoryJobStore : IJobStore
             if (!_jobs.Remove(jobId, out var job))
             {
                 return false;
+            }
+
+            if (job.UniqueKey is { } key && _keyTakers.GetValueOrDefault(key) == job)
+            {
+                _keyTakers.Remove(key);
             }
 
             RemoveFromQueues(job);
@@ -996,6 +1034,15 @@ public sealed class InMemoryJobStore : IJobStore
                 nameof(duration), duration, $"The store's time {now:O} plus {what} is not a representable time.")
             : now + duration;
 
+    /// <summary>Whether a job in the state holds its unique key: every state but Succeeded, DeadLettered and Cancelled.</summary>
+    private static bool HoldsKey(JobState state) =>
+        state is JobState.Scheduled or JobState.Enqueued or JobState.Processing or JobState.Awaiting or JobState.Failed
+            or JobState.Unroutable;
+
+    /// <summary>The active job holding the key, or null when the key is free.</summary>
+    private StoredJob? FindKeyHolder(string key) =>
+        _keyTakers.TryGetValue(key, out var taker) && HoldsKey(taker.State) ? taker : null;
+
     private StoredJob? FindHeld(JobId jobId, string leaseToken) =>
         _jobs.GetValueOrDefault(jobId) is { State: JobState.Processing } job && string.Equals(job.LeaseToken, leaseToken, StringComparison.Ordinal)
             ? job
@@ -1011,6 +1058,10 @@ public sealed class InMemoryJobStore : IJobStore
             RetryAt = retryAt,
         };
         _jobs.Add(id, stored);
+        if (job.UniqueKey is { } key && HoldsKey(state))
+        {
+            _keyTakers[key] = stored;
+        }
 
         var due = state switch
         {
@@ -1177,9 +1228,11 @@ public sealed class InMemoryJobStore : IJobStore
 
         public int MaxAttempts { get; } = job.MaxAttempts;
 
+        public string? UniqueKey { get; } = job.UniqueKey;
+
         public JobState State { get; set; }
 
-        public DateTimeOffset? ScheduledAt { get; init; }
+        public DateTimeOffset? ScheduledAt { get; set; }
 
         public DateTimeOffset? RetryAt { get; set; }
 
@@ -1224,6 +1277,7 @@ public sealed class InMemoryJobStore : IJobStore
             MaxAttempts = MaxAttempts,
             RetryDelays = job.RetryDelays,
             Timeout = job.Timeout,
+            UniqueKey = UniqueKey,
             LeaseOwner = LeaseOwner,
             LeaseExpiresAt = LeaseExpiresAt,
             CancellationRequested = CancellationRequested,

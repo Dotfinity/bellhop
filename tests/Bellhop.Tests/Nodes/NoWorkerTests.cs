@@ -19,7 +19,7 @@ public sealed class NoWorkerTests
         var apiGate = new WaitGate();
         var api = new ObservedStore(store);
         await using var web = await JobNode.StartAsync(api, worker: false, configure: b => b.AddWaitJobs(apiGate));
-        var j = await web.Client.EnqueueAsync(new WaitJob(1), ct: Ct);
+        var j = (await web.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
 
         for (var i = 0; i < 200; i++)
         {
@@ -66,7 +66,7 @@ public sealed class NoWorkerTests
                 var ids = new List<JobId>();
                 for (var i = 0; creator is not null && i < 6; i++)
                 {
-                    ids.Add(await creator.Client.EnqueueAsync(new WaitJob(i), ct: Ct));
+                    ids.Add((await creator.Client.EnqueueAsync(new WaitJob(i), ct: Ct)).JobId);
                 }
 
                 var workers = nodes.Where(n => n.Worker).ToList();

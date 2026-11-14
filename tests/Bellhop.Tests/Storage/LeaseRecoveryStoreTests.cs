@@ -169,8 +169,8 @@ public sealed class LeaseRecoveryStoreTests
     public async Task RecoveredJob_WaitsBehindTheJobsOfItsPriorityAlreadyEnqueued()
     {
         var (store, clock, recoveredId, claimed) = await ClaimedAsync();
-        var waiting = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
-        var urgent = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 5), "client", Ct);
+        var waiting = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        var urgent = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 5), "client", Ct)).JobId;
         clock.Now = claimed.Job.LeaseExpiresAt!.Value.AddSeconds(1);
         await store.RecoverExpiredLeasesAsync(10, "node-b", Ct);
         var claim = new JobClaim("node-b", ["default"], ["PlainJob"], Lease);
@@ -236,7 +236,7 @@ public sealed class LeaseRecoveryStoreTests
         var ids = new List<JobId>();
         for (var i = 0; i < 300; i++)
         {
-            ids.Add(await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: i % 3 == 0 ? 1 : 5), "client", Ct));
+            ids.Add((await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: i % 3 == 0 ? 1 : 5), "client", Ct)).JobId);
             await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], Lease), Ct);
         }
 
@@ -319,7 +319,7 @@ public sealed class LeaseRecoveryStoreTests
             var ids = new List<JobId>();
             for (var i = 0; i < 4; i++)
             {
-                ids.Add(await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: random.Next(1, 4)), "client", Ct));
+                ids.Add((await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: random.Next(1, 4)), "client", Ct)).JobId);
             }
 
             var current = new Dictionary<JobId, string>();
@@ -426,7 +426,7 @@ public sealed class LeaseRecoveryStoreTests
     {
         var clock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(clock);
-        var id = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: maxAttempts), "client", Ct);
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: maxAttempts), "client", Ct)).JobId;
         var claimed = await store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], Lease), Ct);
         return (store, clock, id, claimed!);
     }

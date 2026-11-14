@@ -99,19 +99,41 @@ public interface IJobStore : IJobIndex
     /// are one atomic step against the store's clock, never the caller's.
     /// </para>
     /// <para>
-    /// Calls from several threads or nodes at once each store their own job under an id no other job has. A call whose
-    /// outcome is unknown, such as one that timed out, may have stored the job; repeating it can store a second one.
+    /// A job with a <see cref="NewJob.UniqueKey"/> is stored only when no active job holds that key: none that is
+    /// <see cref="JobState.Scheduled"/>, <see cref="JobState.Enqueued"/>, <see cref="JobState.Processing"/>,
+    /// <see cref="JobState.Awaiting"/>, <see cref="JobState.Failed"/> or <see cref="JobState.Unroutable"/>, whatever its
+    /// name or queue. Keys are compared ordinally. When one does, the call stores nothing and returns that job's id as
+    /// <see cref="JobCreationOutcome.Duplicate"/>, leaving the job as it was, whatever the policy; the caller fails the
+    /// call under <see cref="DuplicatePolicy.Error"/>. The one exception: under <see cref="DuplicatePolicy.ReplaceSchedule"/>,
+    /// a job with a time or a delay whose key a <see cref="JobState.Scheduled"/> job holds moves that job's scheduledAt to
+    /// the requested time, past or future, and changes nothing else, so it stays scheduled until it is promoted; the call
+    /// returns its id as <see cref="JobCreationOutcome.Rescheduled"/> and records no transition, as the state does not
+    /// change. A job created under a key once its holder is <see cref="JobState.Succeeded"/>,
+    /// <see cref="JobState.DeadLettered"/> or <see cref="JobState.Cancelled"/> is stored as usual.
+    /// </para>
+    /// <para>
+    /// Calls from several threads or nodes at once each store their own job under an id no other job has, and the check
+    /// of the key and the write are one atomic step against every other call, so the store never holds two active jobs
+    /// with one key. A call whose outcome is unknown, such as one that timed out, may have stored the job; repeating it
+    /// can store a second one unless the job has a unique key.
+    /// </para>
+    /// <para>
+    /// A store that cannot keep something the job asks for throws <see cref="NotSupportedException"/> and stores nothing.
     /// </para>
     /// </remarks>
     /// <param name="job">The job to store.</param>
     /// <param name="node">The id of the node that creates it.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>The new job's id, once the job is stored.</returns>
+    /// <returns>
+    /// Once the job is stored, its id as <see cref="JobCreationOutcome.Created"/>; otherwise the id of the active job that
+    /// holds its unique key, and what the call did to it.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="job"/> or <paramref name="node"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The store's current time plus the delay is not a representable time.</exception>
+    /// <exception cref="NotSupportedException">The store cannot keep something the job asks for; nothing was stored.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct);
+    Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct);
 
     /// <summary>Reads one job. Changes nothing.</summary>
     /// <param name="jobId">The job's id.</param>

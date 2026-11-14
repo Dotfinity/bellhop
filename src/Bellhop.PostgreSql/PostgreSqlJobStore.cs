@@ -149,10 +149,21 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    public async Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct)
+    /// <remarks>
+    /// The schema has no unique keys yet, so a job with one is refused with <see cref="NotSupportedException"/> and
+    /// nothing is stored, rather than stored without the guarantee that no second active job holds its key.
+    /// </remarks>
+    public async Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         JobTransition.RequireNode(node, nameof(node));
+        if (job.UniqueKey is not null)
+        {
+            throw new NotSupportedException(
+                "This version of the PostgreSQL store does not enforce unique keys yet, so the job was not stored. Leave " +
+                "EnqueueOptions.UniqueKey unset, or use the in-memory store.");
+        }
+
         ct.ThrowIfCancellationRequested();
 
         await using var command = _dataSource.CreateCommand(_sql.CreateJob);
@@ -176,7 +187,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
             if (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
-                return ToJobId(reader.GetInt64(0));
+                return new JobCreation(ToJobId(reader.GetInt64(0)), JobCreationOutcome.Created);
             }
         }
         catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.DatetimeFieldOverflow)

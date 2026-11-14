@@ -43,7 +43,7 @@ public sealed class RetrySettingsTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, configure: b => b.AddRetryJobs(new RetryLog()));
 
-        var id = await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct)).JobId;
 
         var job = store.Job(id);
         job.MaxAttempts.Should().Be(5);
@@ -95,8 +95,8 @@ public sealed class RetrySettingsTests
 
             var options = new EnqueueOptions { MaxAttempts = perEnqueue, RetryDelays = perEnqueueDelays };
             var id = attributed
-                ? await node.Client.EnqueueAsync(new AttributedRetryJob(1), options, Ct)
-                : await node.Client.EnqueueAsync(new RetryJob(1), options, Ct);
+                ? (await node.Client.EnqueueAsync(new AttributedRetryJob(1), options, Ct)).JobId
+                : (await node.Client.EnqueueAsync(new RetryJob(1), options, Ct)).JobId;
 
             var job = store.Job(id);
             int? attribute = attributed ? 3 : null;
@@ -121,7 +121,7 @@ public sealed class RetrySettingsTests
                 ["Bellhop:RetryDelays:1"] = "00:02:00",
             });
 
-        var job = store.Job(await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct));
+        var job = store.Job((await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct)).JobId);
 
         job.MaxAttempts.Should().Be(3);
         job.RetryDelays.Should().Equal(TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(2));

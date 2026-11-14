@@ -55,6 +55,12 @@ public sealed class JobInfo
     /// </summary>
     public TimeSpan Timeout { get; init; } = JobTimeout.Default;
 
+    /// <summary>
+    /// Gets the job's unique key, as it was stored when the job was created (see <see cref="NewJob.UniqueKey"/>); null
+    /// when it has none.
+    /// </summary>
+    public string? UniqueKey { get; init; }
+
     /// <summary>Gets the id of the node whose worker holds the job's lease; null when the job is not processing.</summary>
     public string? LeaseOwner { get; init; }
 

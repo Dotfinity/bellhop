@@ -26,7 +26,7 @@ public sealed class TimeoutSettingsTests
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, configure: b => b.AddTimeoutJobs(new TimeoutLog()));
 
-        var id = await node.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), ct: Ct)).JobId;
 
         store.Job(id).Timeout.Should().Be(FiveMinutes);
     }
@@ -57,8 +57,8 @@ public sealed class TimeoutSettingsTests
 
             var options = new EnqueueOptions { Timeout = perEnqueue };
             var id = attributed
-                ? await node.Client.EnqueueAsync(new AttributedTimeoutJob(1), options, Ct)
-                : await node.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), options, Ct);
+                ? (await node.Client.EnqueueAsync(new AttributedTimeoutJob(1), options, Ct)).JobId
+                : (await node.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), options, Ct)).JobId;
 
             TimeSpan? attribute = attributed ? TimeSpan.FromSeconds(90) : null;
             store.Job(id).Timeout.Should().Be(perEnqueue ?? fluent ?? attribute ?? global ?? FiveMinutes);
@@ -80,7 +80,7 @@ public sealed class TimeoutSettingsTests
                 ["Bellhop:TimeoutGracePeriod"] = "00:00:05",
             });
 
-        var id = await node.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), ct: Ct)).JobId;
 
         var options = node.Host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value;
         (options.DefaultJobTimeout, options.TimeoutGracePeriod).Should().Be((TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(5)));
@@ -117,7 +117,7 @@ public sealed class TimeoutSettingsTests
                 o.TimeoutGracePeriod = TimeSpan.FromDays(1);
             }));
 
-        var id = await node.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), ct: Ct);
+        var id = (await node.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), ct: Ct)).JobId;
 
         store.Job(id).Timeout.Should().Be(TimeSpan.FromDays(30));
     }
@@ -156,8 +156,8 @@ public sealed class TimeoutSettingsTests
 
         var options = new EnqueueOptions { Timeout = TimeSpan.FromTicks(ticks) };
 
-        var enqueued = await node.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), options, Ct);
-        var scheduled = await node.Client.ScheduleAsync(new TimeoutJob(2, TimeoutBehaviour.Returns), TimeSpan.FromMinutes(1), options, Ct);
+        var enqueued = (await node.Client.EnqueueAsync(new TimeoutJob(1, TimeoutBehaviour.Returns), options, Ct)).JobId;
+        var scheduled = (await node.Client.ScheduleAsync(new TimeoutJob(2, TimeoutBehaviour.Returns), TimeSpan.FromMinutes(1), options, Ct)).JobId;
 
         store.Job(enqueued).Timeout.Should().Be(TimeSpan.FromTicks(ticks));
         store.Job(scheduled).Timeout.Should().Be(TimeSpan.FromTicks(ticks), "a scheduled job carries its per-enqueue timeout too");

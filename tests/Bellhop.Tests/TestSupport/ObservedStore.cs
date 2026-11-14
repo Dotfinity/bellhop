@@ -205,6 +205,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Awaited by CreateJobAsync before it stores the job.</summary>
     public Task? HoldCreation { get; set; }
 
+    /// <summary>Replaces the inner store's answer to CreateJobAsync, as a store that breaks the contract would.</summary>
+    public Func<JobCreation, JobCreation>? ChangeCreation { get; set; }
+
     /// <summary>Called on each promotion, before the inner store promotes.</summary>
     public Action? OnPromote { get; set; }
 
@@ -292,7 +295,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return Capabilities ?? await inner.GetCapabilitiesAsync(ct);
     }
 
-    public async Task<JobId> CreateJobAsync(NewJob job, string node, CancellationToken ct)
+    public async Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
     {
         if (HoldCreation is { } hold)
         {
@@ -304,7 +307,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             throw failure;
         }
 
-        return await inner.CreateJobAsync(job, node, ct);
+        var creation = await inner.CreateJobAsync(job, node, ct);
+        return ChangeCreation is { } change ? change(creation) : creation;
     }
 
     public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) =>

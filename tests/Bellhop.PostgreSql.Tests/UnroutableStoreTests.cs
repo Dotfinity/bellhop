@@ -50,7 +50,7 @@ public sealed class UnroutableStoreTests(PostgresServer server)
         var ids = new List<JobId>();
         foreach (var name in new[] { "old-report", "report.monthly", "other", "old-report" })
         {
-            ids.Add(await store.CreateJobAsync(new NewJob(name, "{}", "default"), "client", Ct));
+            ids.Add((await store.CreateJobAsync(new NewJob(name, "{}", "default"), "client", Ct)).JobId);
         }
 
         await db.ExecuteAsync("UPDATE bellhop.jobs SET enqueued_at = enqueued_at - interval '1 hour'");
@@ -78,10 +78,10 @@ public sealed class UnroutableStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var oldest = await store.CreateJobAsync(new NewJob("old-report", "{\"Month\":11}", "reports", priority: 3), "client", Ct);
-        var listed = await store.CreateJobAsync(new NewJob("report.monthly", "{}", "default"), "client", Ct);
-        var newer = await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct);
-        var fresh = await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct);
+        var oldest = (await store.CreateJobAsync(new NewJob("old-report", "{\"Month\":11}", "reports", priority: 3), "client", Ct)).JobId;
+        var listed = (await store.CreateJobAsync(new NewJob("report.monthly", "{}", "default"), "client", Ct)).JobId;
+        var newer = (await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct)).JobId;
+        var fresh = (await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct)).JobId;
         await db.ExecuteAsync($"UPDATE bellhop.jobs SET enqueued_at = enqueued_at - interval '1 hour' WHERE id < {long.Parse(fresh.Value, CultureInfo.InvariantCulture)}");
         await db.ExecuteAsync($"UPDATE bellhop.jobs SET enqueued_at = enqueued_at - interval '1 minute' WHERE id = {long.Parse(oldest.Value, CultureInfo.InvariantCulture)}");
         await store.RecordHeartbeatAsync(new NodeHeartbeat("b", ["report.monthly"]), Ct);
@@ -111,7 +111,7 @@ public sealed class UnroutableStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        var job = await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct);
+        var job = (await store.CreateJobAsync(new NewJob("old-report", "{}", "default"), "client", Ct)).JobId;
         await db.ExecuteAsync("UPDATE bellhop.jobs SET enqueued_at = enqueued_at - interval '1 hour'");
 
         // Node b's first heartbeat, written by the store's own statement and held uncommitted.
