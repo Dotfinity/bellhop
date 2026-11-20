@@ -70,6 +70,7 @@ public static class BellhopServiceCollectionExtensions
         services.TryAddSingleton<RecurringMissReports>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringDefinitionCheck>());
         services.TryAddSingleton<ClockSkewMonitor>();
+        services.TryAddSingleton<ListenerFailures>();
         services.TryAddSingleton<BellhopTracing>();
         services.TryAddSingleton<QueueDepths>();
         services.TryAddSingleton<BellhopMetrics>();

@@ -34,14 +34,6 @@ internal sealed class JobExecutor(
     // once the filters returned one.
     private readonly ConcurrentDictionary<JobRegistration, Lazy<Type[]>> _middleware = new();
 
-    /// <summary>Runs the job's middleware and handler once, exposing the trace context stored on the job.</summary>
-    /// <param name="job">The claimed job.</param>
-    /// <param name="reportProgress">Takes each progress report the handler makes through its context.</param>
-    /// <param name="ct">The token the handler is given.</param>
-    /// <returns>Why the execution failed, which is not thrown, and the parameters it set.</returns>
-    public Task<ExecutionOutcome> ExecuteAsync(JobInfo job, Func<double, string?, Task> reportProgress, CancellationToken ct) =>
-        ExecuteAsync(job, ReadTraceContext(job), reportProgress, ct);
-
     /// <summary>Runs the job's middleware and handler once.</summary>
     /// <param name="job">The claimed job.</param>
     /// <param name="traceContext">The trace context the job's context exposes: its execution's span, when there is one.</param>

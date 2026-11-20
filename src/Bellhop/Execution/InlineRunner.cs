@@ -72,7 +72,7 @@ internal sealed class InlineRunner(
         var job = claimed.Job;
         BellhopLog.JobClaimed(logger, job.Id, job.Name, job.Attempt, job.LeaseExpiresAt);
         await events.StartedAsync(EventOf(job), ct).ConfigureAwait(false);
-        var outcome = await executor.ExecuteAsync(job, NoProgress, ct).ConfigureAwait(false);
+        var outcome = await executor.ExecuteAsync(job, executor.ReadTraceContext(job), NoProgress, ct).ConfigureAwait(false);
         try
         {
             await EndAsync(store, claimed, outcome, retry, ct).ConfigureAwait(false);

@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Tests.Execution;
 using Bellhop.Tests.Jobs;
+using Microsoft.Extensions.Logging;
 
 namespace Bellhop.Tests.Telemetry;
 
@@ -197,7 +199,7 @@ public sealed class TracingTests
     [Fact]
     [Trait("Req", "TECH-97")]
     [Trait("Req", "REQ-154")]
-    public async Task WithNothingListeningToBellhop_NoSpanIsMade_AndAJobStoresTheCallersTraceContext()
+    public async Task WithNothingListeningToBellhop_AJobStoresTheCallersOwnSpan_SoNoProducerSpanWasMade()
     {
         using var applicationOnly = new ActivityListener
         {
@@ -281,6 +283,87 @@ public sealed class TracingTests
     }
 
     [Fact]
+    [Trait("Req", "NFR-54")]
+    [Trait("Req", "REQ-154")]
+    public async Task WithNothingListeningToBellhop_AHandlersChildOfAJobWithNoTrace_StoresNoneEither_NotTheSpanThatStartedTheHost()
+    {
+        using var applicationOnly = ApplicationOnlyListener();
+        var spawned = new SpawnLog();
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await store.CreateJobAsync(
+            new NewJob("SpawnJob", JsonSerializer.Serialize(new SpawnJob(1, [SpawnHow.Enqueue])), "default"), "test", Ct);
+        await using var node = JobNode.Create(store, worker: true, configure: b => b.AddSpawnJobs(spawned));
+        using (RecordingActivityListener.Application.StartActivity("application startup"))
+        {
+            await node.Host.StartAsync(Ct);
+        }
+
+        await node.RunUntilAsync(() => spawned.Children.Count == 1, "the handler enqueued its child");
+
+        store.Job(spawned.Children.Single().Id).TraceParent.Should().BeNull("the running job had no trace to carry");
+        spawned.Contexts[1].TraceContext.Should().Be(default(ActivityContext));
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-97")]
+    [Trait("Req", "NFR-54")]
+    public async Task SpansASamplerDrops_AreNotMade_AndTheJobAndItsHandlersChildrenCarryTheCallersTraceInstead()
+    {
+        using var dropping = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name is "Bellhop" or RecordingActivityListener.ApplicationSource,
+            Sample = (ref ActivityCreationOptions<ActivityContext> options) =>
+                options.Source.Name == "Bellhop" ? ActivitySamplingResult.None : ActivitySamplingResult.AllDataAndRecorded,
+        };
+        ActivitySource.AddActivityListener(dropping);
+        var spawned = new SpawnLog();
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddSpawnJobs(spawned));
+
+        JobId parent;
+        Activity application;
+        using (application = RecordingActivityListener.Application.StartActivity("POST /imports")!)
+        {
+            parent = (await node.Client.EnqueueAsync(new SpawnJob(1, [SpawnHow.Enqueue]), ct: Ct)).JobId;
+        }
+
+        await node.RunUntilAsync(() => spawned.Children.Count == 1, "the handler enqueued its child");
+
+        var callers = $"00-{application.TraceId}-{application.SpanId}-01";
+        store.Job(parent).TraceParent.Should().Be(callers);
+        store.Job(spawned.Children.Single().Id).TraceParent.Should().Be(callers, "the running job's stored context is carried over");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-97")]
+    public async Task ListenerThatThrowsAtEverySpan_IsLoggedOnce_AndJobsAreEnqueuedAndRunAsWithoutIt()
+    {
+        using var throwing = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Bellhop",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStarted = _ => throw new InvalidOperationException("the listener is broken"),
+            ActivityStopped = _ => throw new InvalidOperationException("the listener is broken"),
+        };
+        ActivitySource.AddActivityListener(throwing);
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await using var node = await JobNode.StartAsync(store, worker: true);
+
+        var ids = new List<JobId>();
+        for (var number = 0; number < 3; number++)
+        {
+            ids.Add((await node.Client.EnqueueAsync(new PlainJob("ada", number), ct: Ct)).JobId);
+        }
+
+        await node.RunUntilAsync(() => ids.All(id => store.Job(id).State == JobState.Succeeded), "every job ran");
+
+        var warning = node.Logged("TelemetryListenerFailed").Should().ContainSingle().Subject;
+        (warning.EventId.Id, warning.Level).Should().Be((2160, LogLevel.Warning));
+        node.Logged("TelemetryListenerStillFailing").Should().NotBeEmpty().And.OnlyContain(e => e.EventId.Id == 2161 && e.Level == LogLevel.Debug);
+        node.Logged("JobRunFailed").Should().BeEmpty();
+    }
+
+    [Fact]
     [Trait("Req", "TECH-97")]
     public async Task TwoBellhopInstancesInOneProcess_EmitFromSourcesOfTheirOwn()
     {
@@ -299,6 +382,17 @@ public sealed class TracingTests
         fromFirst.Should().NotBeSameAs(fromSecond, "each instance owns its source, so a listener can tell them apart");
     }
 
+    private static ActivityListener ApplicationOnlyListener()
+    {
+        var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == RecordingActivityListener.ApplicationSource,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+        };
+        ActivitySource.AddActivityListener(listener);
+        return listener;
+    }
+
     private static Dictionary<string, object?> Tags(Activity activity) => activity.TagObjects.ToDictionary(t => t.Key, t => t.Value);
 
     /// <summary>The execution is the producer span's child, in its trace, and links to it.</summary>
@@ -307,12 +401,4 @@ public sealed class TracingTests
         (execution.TraceId, execution.ParentSpanId).Should().Be((producer.TraceId, producer.SpanId));
         execution.Links.Select(l => (l.Context.TraceId, l.Context.SpanId)).Should().Equal([(producer.TraceId, producer.SpanId)]);
     }
-}
-
-/// <summary>A job whose handler waits until its token is signalled, then throws OperationCanceledException.</summary>
-public sealed record TokenJob : IJob;
-
-public sealed class TokenJobHandler : IJobHandler<TokenJob>
-{
-    public async Task HandleAsync(TokenJob job, JobContext ctx, CancellationToken ct) => await Task.Delay(Timeout.Infinite, ct);
 }

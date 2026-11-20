@@ -263,7 +263,7 @@ internal sealed class JobClient(
         }
 
         JobId created;
-        using var producer = tracing.StartSend(
+        var producer = tracing.StartSend(
             at is null && delay is null ? TelemetryNames.Enqueue : TelemetryNames.Schedule, registration.Name, queue, parent);
         try
         {
@@ -336,6 +336,10 @@ internal sealed class JobClient(
         {
             BellhopTracing.Failed(producer, exception);
             throw;
+        }
+        finally
+        {
+            tracing.End(producer);
         }
 
         // Only an enqueue: a schedule call stores the job without running it, whatever its time. Resolved here, as only

@@ -8,7 +8,7 @@ using OpenTelemetry.Trace;
 namespace Bellhop.Tests.Telemetry;
 
 /// <summary>
-/// NFR-54's measure, with the OpenTelemetry SDK listening to "Bellhop" and its in-memory exporter: every execution span
+/// Tracing coverage, measured with the OpenTelemetry SDK listening to "Bellhop" and its in-memory exporter: every execution span
 /// references its job's enqueue span, by the trace context stored on the job, whether the job runs on the node that
 /// enqueued it or on another, and however many times it runs. Hosts over one in-memory store, with fake clocks.
 /// </summary>

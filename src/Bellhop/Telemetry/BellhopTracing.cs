@@ -12,9 +12,10 @@ namespace Bellhop.Telemetry;
 /// <remarks>
 /// Spans carry the queue, the job's name, id and attempt, and on failure the exception's type, never a payload, a
 /// parameter, a unique key or an exception's message. They leave the process only through the exporters the
-/// application configures. With no listener on the source, nothing is created.
+/// application configures. With no listener on the source, nothing is created. A listener that throws loses its span
+/// and is logged; the call or the execution goes on.
 /// </remarks>
-internal sealed class BellhopTracing : IDisposable
+internal sealed class BellhopTracing(ListenerFailures failures) : IDisposable
 {
     private readonly ActivitySource _source = new(new ActivitySourceOptions(TelemetryNames.Source)
     {
@@ -39,22 +40,31 @@ internal sealed class BellhopTracing : IDisposable
         }
 
         var parent = running is null || InRunningTrace(running) ? default : running.TraceContext;
-        return _source.StartActivity(
-            $"{operation} {queue}",
-            ActivityKind.Producer,
-            parent,
-            [
-                new(TelemetryNames.MessagingSystem, TelemetryNames.System),
-                new(TelemetryNames.OperationName, operation),
-                new(TelemetryNames.OperationType, TelemetryNames.Send),
-                new(TelemetryNames.Destination, queue),
-                new(TelemetryNames.JobName, jobName),
-            ]);
+        try
+        {
+            return _source.StartActivity(
+                $"{operation} {queue}",
+                ActivityKind.Producer,
+                parent,
+                [
+                    new(TelemetryNames.MessagingSystem, TelemetryNames.System),
+                    new(TelemetryNames.OperationName, operation),
+                    new(TelemetryNames.OperationType, TelemetryNames.Send),
+                    new(TelemetryNames.Destination, queue),
+                    new(TelemetryNames.JobName, jobName),
+                ]);
+        }
+        catch (Exception exception)
+        {
+            failures.Report($"the {operation} span", exception);
+            return null;
+        }
     }
 
     /// <summary>
     /// Starts the consumer span of one execution, as the current activity: a child of <paramref name="stored"/>, the
-    /// trace context stored on the job, linked to it too, and a new trace when the job stored none.
+    /// trace context stored on the job, linked to it too, and otherwise of the current activity, which the caller clears
+    /// so that a job that stored none runs in a new trace.
     /// </summary>
     /// <returns>The span; null when nothing listens to the source or a sampler dropped it.</returns>
     public Activity? StartProcess(JobInfo job, ActivityContext stored)
@@ -64,22 +74,46 @@ internal sealed class BellhopTracing : IDisposable
             return null;
         }
 
-        // Never the ambient activity of whatever started the worker: with no stored context the execution is a trace of its own.
-        Activity.Current = null;
-        return _source.StartActivity(
-            $"{TelemetryNames.Process} {job.Queue}",
-            ActivityKind.Consumer,
-            stored,
-            [
-                new(TelemetryNames.MessagingSystem, TelemetryNames.System),
-                new(TelemetryNames.OperationName, TelemetryNames.Process),
-                new(TelemetryNames.OperationType, TelemetryNames.Process),
-                new(TelemetryNames.Destination, job.Queue),
-                new(TelemetryNames.MessageId, job.Id.Value),
-                new(TelemetryNames.JobName, job.Name),
-                new(TelemetryNames.Attempt, job.Attempt),
-            ],
-            stored == default ? null : [new ActivityLink(stored)]);
+        try
+        {
+            return _source.StartActivity(
+                $"{TelemetryNames.Process} {job.Queue}",
+                ActivityKind.Consumer,
+                stored,
+                [
+                    new(TelemetryNames.MessagingSystem, TelemetryNames.System),
+                    new(TelemetryNames.OperationName, TelemetryNames.Process),
+                    new(TelemetryNames.OperationType, TelemetryNames.Process),
+                    new(TelemetryNames.Destination, job.Queue),
+                    new(TelemetryNames.MessageId, job.Id.Value),
+                    new(TelemetryNames.JobName, job.Name),
+                    new(TelemetryNames.Attempt, job.Attempt),
+                ],
+                stored == default ? null : [new ActivityLink(stored)]);
+        }
+        catch (Exception exception)
+        {
+            failures.Report("the process span", exception);
+            return null;
+        }
+    }
+
+    /// <summary>Ends a span this class started, if any.</summary>
+    public void End(Activity? activity)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+
+        try
+        {
+            activity.Dispose();
+        }
+        catch (Exception exception)
+        {
+            failures.Report($"the end of the {activity.DisplayName} span", exception);
+        }
     }
 
     /// <summary>
@@ -88,7 +122,7 @@ internal sealed class BellhopTracing : IDisposable
     /// </summary>
     public static (string? TraceParent, string? TraceState) ContextToStore(Activity? producer, JobContext? running)
     {
-        var context = producer is not null ? producer.Context
+        var context = producer is { IdFormat: ActivityIdFormat.W3C } ? producer.Context
             : running is null || running.TraceContext == default || InRunningTrace(running) ? Ambient()
             : running.TraceContext;
 

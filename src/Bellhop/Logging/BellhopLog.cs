@@ -956,4 +956,13 @@ internal static partial class BellhopLog
         Message = "Job {JobId} (\"{JobName}\") ran in the caller's call, but Bellhop could not write how its attempt ended, " +
             "so the call throws. The job stays processing under this node's lease until the lease ends.")]
     public static partial void InlineOutcomeNotWritten(ILogger logger, JobId jobId, string jobName, Exception exception);
+
+    [LoggerMessage(EventId = 2160, EventName = "TelemetryListenerFailed", Level = LogLevel.Warning,
+        Message = "A listener of Bellhop's activity source or meter threw while Bellhop recorded {Instrument}; the span or " +
+            "measurement was dropped and the job went on. Later failures are logged at Debug as TelemetryListenerStillFailing.")]
+    public static partial void TelemetryListenerFailed(ILogger logger, string instrument, Exception exception);
+
+    [LoggerMessage(EventId = 2161, EventName = "TelemetryListenerStillFailing", Level = LogLevel.Debug,
+        Message = "A listener of Bellhop's activity source or meter threw again while Bellhop recorded {Instrument}; the span or measurement was dropped.")]
+    public static partial void TelemetryListenerStillFailing(ILogger logger, string instrument, Exception exception);
 }

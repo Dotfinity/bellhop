@@ -20,7 +20,8 @@ namespace Bellhop.Telemetry;
 /// <para>
 /// Measurements are tagged with the queue (<c>messaging.destination.name</c>) and the job's name, and a failure with
 /// its exception's type; never a payload, a parameter, a unique key, a tag or a job id. With no listener on an
-/// instrument, recording it costs only that check.
+/// instrument, recording it costs only that check. A listener that throws loses its measurement and is logged; the
+/// job goes on.
 /// </para>
 /// </remarks>
 internal sealed class BellhopMetrics : IDisposable
@@ -44,11 +45,13 @@ internal sealed class BellhopMetrics : IDisposable
     private readonly Histogram<double> _duration;
     private readonly Histogram<double> _schedulingLag;
     private readonly QueueDepths _depths;
+    private readonly ListenerFailures _failures;
     private Func<int>? _running;
 
-    public BellhopMetrics(QueueDepths depths, IMeterFactory? meterFactory = null)
+    public BellhopMetrics(QueueDepths depths, ListenerFailures failures, IMeterFactory? meterFactory = null)
     {
         _depths = depths;
+        _failures = failures;
         var options = new MeterOptions(TelemetryNames.Source)
         {
             Version = typeof(BellhopMetrics).Assembly.GetName().Version?.ToString(),
@@ -72,7 +75,7 @@ internal sealed class BellhopMetrics : IDisposable
         _meter.CreateObservableGauge(
             "bellhop.queue.depth", depths.Read, "{job}", "Jobs enqueued and waiting to be claimed in each queue, as this node last read the store.");
         _meter.CreateObservableGauge(
-            "bellhop.workers.active", ReadActiveWorkers, "{worker}", "Jobs this node's worker is running now, each taking one of its concurrency slots.");
+            "bellhop.workers.active", ReadActiveWorkers, "{worker}", "Jobs this node's worker is running now, from the claim until the outcome is written.");
     }
 
     /// <summary>
@@ -92,7 +95,7 @@ internal sealed class BellhopMetrics : IDisposable
         Add(_started, job.Name, job.Queue);
         if (_schedulingLag.Enabled)
         {
-            _schedulingLag.Record(waited.TotalSeconds, Tags(job.Name, job.Queue));
+            Record(_schedulingLag, waited, Tags(job.Name, job.Queue));
         }
     }
 
@@ -105,7 +108,7 @@ internal sealed class BellhopMetrics : IDisposable
         {
             var tags = Tags(job.Name, job.Queue);
             tags.Add(TelemetryNames.ErrorType, BellhopTracing.ErrorType(exception));
-            _failed.Add(1, tags);
+            Add(_failed, tags);
         }
     }
 
@@ -121,7 +124,7 @@ internal sealed class BellhopMetrics : IDisposable
         {
             var tags = Tags(job.Name, job.Queue);
             tags.Add(TelemetryNames.State, StateName(job.State));
-            _removed.Add(1, tags);
+            Add(_removed, tags);
         }
     }
 
@@ -136,7 +139,7 @@ internal sealed class BellhopMetrics : IDisposable
                 tags.Add(TelemetryNames.ErrorType, BellhopTracing.ErrorType(failure));
             }
 
-            _duration.Record(duration.TotalSeconds, tags);
+            Record(_duration, duration, tags);
         }
     }
 
@@ -150,11 +153,35 @@ internal sealed class BellhopMetrics : IDisposable
 
     private Counter<long> Counter(string name, string description) => _meter.CreateCounter<long>(name, "{job}", description);
 
-    private static void Add(Counter<long> counter, string jobName, string queue)
+    private void Add(Counter<long> counter, string jobName, string queue)
     {
         if (counter.Enabled)
         {
-            counter.Add(1, Tags(jobName, queue));
+            Add(counter, Tags(jobName, queue));
+        }
+    }
+
+    private void Add(Counter<long> counter, in TagList tags)
+    {
+        try
+        {
+            counter.Add(1, tags);
+        }
+        catch (Exception exception)
+        {
+            _failures.Report(counter.Name, exception);
+        }
+    }
+
+    private void Record(Histogram<double> histogram, TimeSpan value, in TagList tags)
+    {
+        try
+        {
+            histogram.Record(value.TotalSeconds, tags);
+        }
+        catch (Exception exception)
+        {
+            _failures.Report(histogram.Name, exception);
         }
     }
 
@@ -166,7 +193,7 @@ internal sealed class BellhopMetrics : IDisposable
         JobState.Succeeded => "succeeded",
         JobState.Cancelled => "cancelled",
         JobState.DeadLettered => "dead_lettered",
-        _ => state.ToString().ToLowerInvariant(),
+        _ => throw new UnreachableException($"Retention removes only finished jobs, not a {state} one."),
     };
 
     private IEnumerable<Measurement<int>> ReadActiveWorkers() =>

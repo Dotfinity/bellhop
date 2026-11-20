@@ -163,6 +163,14 @@ public sealed record CashPayment(int Amount) : PaymentJob;
 
 public sealed record ContextJob(string RecipientAddress, int RetryCount) : IJob;
 
+/// <summary>A job whose handler waits until its token is signalled, then throws OperationCanceledException.</summary>
+public sealed record TokenJob : IJob;
+
+public sealed class TokenJobHandler : IJobHandler<TokenJob>
+{
+    public async Task HandleAsync(TokenJob job, JobContext ctx, CancellationToken ct) => await Task.Delay(Timeout.Infinite, ct);
+}
+
 /// <summary>A job whose payload size a test sets through its data.</summary>
 public sealed record BlobJob(string Data) : IJob;
 

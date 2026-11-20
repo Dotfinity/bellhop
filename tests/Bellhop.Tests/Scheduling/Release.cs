@@ -59,7 +59,9 @@ internal sealed class Release(params (string Name, ISchedule Schedule, PlainJob?
         var misses = Misses(factory, identity);
         var node = new NodeStore();
         node.Running(store);
-        var metrics = new BellhopMetrics(new QueueDepths(node, new FakeTimeProvider(), options, factory.CreateLogger<QueueDepths>()));
+        var metrics = new BellhopMetrics(
+            new QueueDepths(node, new FakeTimeProvider(), options, factory.CreateLogger<QueueDepths>()),
+            new ListenerFailures(factory.CreateLogger<ListenerFailures>()));
         var occurrences = new RecurringOccurrences(
             registry, payloads, identity, misses.Events, metrics, options, factory.CreateLogger<RecurringOccurrences>());
         var manager = new RecurringJobManager(

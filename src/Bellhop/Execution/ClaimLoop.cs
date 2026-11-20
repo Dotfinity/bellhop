@@ -579,11 +579,15 @@ internal sealed class ClaimLoop(
         Activity? activity = null;
         try
         {
+            using var timeout = run.Timeout;
+
+            // Never the activity of whatever started the worker, which the run's flow inherited: a job that stored no
+            // trace context runs in a trace of its own, and so do the jobs its handler creates.
+            Activity.Current = null;
             var stored = executor.ReadTraceContext(job);
 
             // Current for the run's flow, so the handler's own spans and the jobs it creates belong to the execution.
             activity = tracing.StartProcess(job, stored);
-            using var timeout = run.Timeout;
             ExecutionOutcome outcome;
             RunEnd end;
 
@@ -662,8 +666,7 @@ internal sealed class ClaimLoop(
                 slots.Release();
             }
 
-            // After the slot: an application's listener that throws as the span ends cannot keep it.
-            activity?.Dispose();
+            tracing.End(activity);
         }
     }
 
