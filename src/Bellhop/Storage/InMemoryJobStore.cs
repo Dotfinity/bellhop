@@ -1478,14 +1478,23 @@ public sealed class InMemoryJobStore : IJobStore
             RemoveFromQueues(job);
         }
 
-        // Scanned once per call, not kept: a map from jobs to entries would have to follow every add and remove.
+        // Scanned once per call, not kept: a map from jobs to entries would have to follow every add and remove. Each
+        // entry is cleared from its smaller side: the removed ids looked up in it, or its ids looked up in them.
+        var ids = removed.Select(job => job.Id).ToHashSet();
         List<(string Index, string Value)>? emptied = null;
         foreach (var (entry, jobs) in _index)
         {
             var any = false;
-            foreach (var job in removed)
+            if (ids.Count <= jobs.Count)
             {
-                any |= jobs.Remove(job.Id);
+                foreach (var id in ids)
+                {
+                    any |= jobs.Remove(id);
+                }
+            }
+            else
+            {
+                any = jobs.RemoveWhere(ids.Contains) > 0;
             }
 
             if (any && jobs.Count == 0)
