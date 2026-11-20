@@ -176,7 +176,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in progress
+Status: done (2026-11-20)
 
 ### Decisions and trade-offs
 
@@ -206,3 +206,30 @@ Status: in progress
 - An empty `DeadLetterFilter` is refused rather than matching every dead letter: REQ-142 says "by name, queue, tag or time range", and the conservative reading needs at least one.
 - The time range applies to when the job was dead-lettered, not when it was created or enqueued.
 - A requeue keeps the job's parameters as the last run left them; REQ-143 asks only for the attempt and the cancellation request to be reset.
+
+### Review changes (2026-11-20)
+
+- **Fixed (low): an unused test-double member.** `ObservedStore.RequeueCalls` counted RequeueJobAsync calls that no test read; removed.
+- **Fixed (low): the PostgreSQL dead-letter query was never run with the widest time range**, which the client's documented requeue-all filter (`DeadLetteredFrom = DateTimeOffset.MinValue`) sends, and which Npgsql may write as -infinity. `QueryDeadLettered_ReadsOnlyTheDeadLettersThatMatchEveryCriterion_InAscendingIdPages` now queries `MinValue` to `MaxValue` and finds every dead letter; it passed without a code change.
+- Checked, not changed: every value in `StoreSql`'s new statements is a parameter (the schema name is the validated `SchemaName`; state and reason numbers are constants). No log line or exception message carries a unique key, a tag or the filter: `DeadLetterFilter.FindProblem` and `StoreText.FindProblem` never quote the value, and a key refusal names the holder's id. The state check and the change are one step on both stores, under the in-memory store's lock and on PostgreSQL behind `FOR UPDATE`, so a requeue or delete that waits for another session decides on the row as that session left it (tested for commit and rollback).
+- Not changed, for ST-030 and NFR-15's inspection (ST-075): on PostgreSQL a delete removes index entries with `WHERE job_id = @job_id`, which `job_index`'s primary key (index_name, value, job_id) cannot serve, so each delete scans the index table; and the dead-letter query has no index on the state. That is fine for operator deletes and bulk requeues, but ST-021's retention deletes in volume and should add an index on `job_index (job_id)` and a partial one for dead letters.
+- Not changed, for ST-038: a job cancelled while Awaiting is requeued to Enqueued, not back to Awaiting, so a requeued continuation would run without waiting for its parent. Nothing creates Awaiting jobs before ST-038, which keeps REQ-143 holding and must decide this.
+- Acceptance criteria: every one (REQ-141, REQ-142, REQ-143, REQ-144, INV-129, INV-130 and SCN-112) is met. The PostgreSQL store never answers `KeyHeld`, because it refuses keyed jobs until ST-030.
+
+### What was verified
+
+- `bash eng/gate.sh` passes on the final committed state (audit, build with warnings as errors and trim analysis, pack, 2238 of 2238 tests, package checks). Every item this story owns is tagged on at least one test, checked by searching the tests' `Req` traits.
+- REQ-141, REQ-143 and SCN-112: each finished state is requeued under the same id at attempt 0 with the request cleared, the earlier history kept and the Requeued transition after it with the store's time and the node, log 2007, and no OnEnqueued; a dead letter after five attempts runs as attempt 1 on a worker; a requeued dead letter or cancelled job whose last run recorded a request is failed, not cancelled, by a retryable failure; a requeued job waits behind its priority's enqueued jobs (`RequeueTests`, `RequeueStoreTests`).
+- REQ-142: name, a registered alias, an unregistered name, queue, tag, each bound of the range, a range and combinations; a held key, two dead letters with one free key, a match requeued or deleted meanwhile, a store failure part-way and on the read (a second call then requeues the rest, each once), 230 dead letters over three pages, a store whose page does not move on, every unusable filter refused before a store call, two overlapping bulk requeues with a reader that never sees an old attempt or request (20 rounds), and a bulk requeue racing single requeues and deletes (20 rounds) (`RequeueDeadLetteredTests`).
+- REQ-144: every deletable state (Awaiting written directly) loses its history, parameters, captured lines, both index entries and its key, with log 2016 read from the test logger provider; a deleted scheduled or failed job is never promoted, a deleted unroutable job never returns, and an unknown or repeated id returns false (`DeleteTests`, `DeleteStoreTests`).
+- INV-129: every unfinished state and every key holder state refuses the requeue with every attribute unchanged; concurrent requeues of one job, of two jobs with one key (50 rounds), and a requeue racing a new enqueue with the key. `UniqueKeyPropertyTests` now mixes single and bulk requeues into its 60 seeds by 150 steps, checked against the Requeue rules of `Jobs.tla` and `Jobs_Unique.tla` and INV-100 after every step, with every requeue rule hit more than 20 times.
+- INV-130: a processing job, also with its cancellation requested, is refused with "Cancel it first" and left unchanged, and its run's outcome is written as usual; it is deleted once it has left processing; a delete racing a claim (200 rounds) ends either removed and never claimed or processing and refused; a property test over 60 seeds of creates, claims, outcomes, cancellations and lease recoveries never deletes a processing job.
+- PostgreSQL (Docker): the same requeue, query and delete behaviour, and a requeue or delete waiting behind another session's lock until it commits or rolls back (`RequeueAndDeleteStoreTests`).
+- The tests were checked against deliberate bugs, each undone afterwards: skipping the key check on requeue, not recording the requeued job as the key's taker, keeping the cancellation request, deleting a processing job, and dropping the lost-answer check's reset at a requeue. Each made tests fail; the last one fails `RequeuedJob_WhoseSuccessWriteLostItsAnswer_IsSeenAsSucceeded_NotJudgedByItsEarlierLife`.
+
+### Where to look hardest
+
+- The public break: `IJobStore` gains three members (30 to 33) and `IJobClient` three, so every implementation outside this repo has to change; `JobTransitionReason.Requeued = 14` is a persisted value.
+- `ClaimLoop.EarlierTryMarkedAsync`, which now restarts its attempt count at each Requeued transition.
+- `InMemoryJobStore.RequeueJobAsync`, which records the requeued keyed job as the key's taker, and `Remove`, which `DeleteJobAsync` and `RemoveForTest` share.
+- The PostgreSQL `RequeueJob` and `DeleteJob` statements: the lock in the first CTE, and the data-modifying CTEs that act only when the row qualifies.
