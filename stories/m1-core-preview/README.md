@@ -30,7 +30,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 17 | [ST-017 Shut down gracefully and hand unfinished jobs to other nodes](../completed/m1-core-preview/017-graceful-shutdown.md) | ST-014, ST-016 | 12 | done (2026-11-13) |
 | 18 | [ST-018 Cancel jobs, including running ones](../completed/m1-core-preview/018-cancellation.md) | ST-017 | 13 | done (2026-11-14) |
 | 19 | [ST-019 Enforce unique keys](../completed/m1-core-preview/019-uniqueness.md) | ST-008, ST-018 | 14 | done (2026-11-14) |
-| 20 | [ST-020 Requeue and delete jobs](020-requeue-and-delete.md) | ST-018, ST-019 | 15 | not started |
+| 20 | [ST-020 Requeue and delete jobs](020-requeue-and-delete.md) | ST-018, ST-019 | 15 | in progress |
 | 21 | [ST-021 Clean up finished jobs after their retention](021-retention-cleanup.md) | ST-020 | 16 | not started |
 | 22 | [ST-022 Declare recurring jobs in code and reconcile them across nodes](../completed/m1-core-preview/022-recurring-definitions.md) | ST-003, ST-006, ST-012 | 9 | done (2026-11-11) |
 | 23 | [ST-023 Manage recurring jobs at runtime](../completed/m1-core-preview/023-recurring-management.md) | ST-022 | 10 | done (2026-11-13) |
