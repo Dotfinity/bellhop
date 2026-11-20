@@ -23,20 +23,21 @@ internal sealed class RecurringMissReports(JobEventDispatcher events, NodeIdenti
     /// <param name="scheduleOf">The job's schedule and zone, read only when an instant is overdue.</param>
     /// <remarks>
     /// A node that cannot evaluate the stored schedule, such as an application's own schedule its code no longer
-    /// declares, knows only that NextRunAt is overdue: it counts that one instant, and sets no time limit.
+    /// declares, knows only that NextRunAt is overdue: it counts that one instant, sets no time limit, and keeps why, for
+    /// the log entry.
     /// </remarks>
-    public static (MissedInstants? Missed, DateTimeOffset? LandsBefore) PassedOver(
+    public static PassOver PassedOver(
         RecurringJobRecord stored, DateTimeOffset now, RecurringMissDropReason droppedBy, Func<(ISchedule Schedule, TimeZoneInfo Zone)> scheduleOf)
     {
         if (stored is not { State: RecurringJobState.Active, NextRunAt: { } nextRunAt })
         {
-            return (null, null);
+            return default;
         }
 
         // Nothing is overdue until NextRunAt, and from then on an instant is.
         if (nextRunAt > now)
         {
-            return (null, nextRunAt);
+            return new PassOver(null, nextRunAt, null);
         }
 
         DueInstants due;
@@ -47,23 +48,28 @@ internal sealed class RecurringMissReports(JobEventDispatcher events, NodeIdenti
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            return (new MissedInstants(nextRunAt, nextRunAt, 1, 1, droppedBy), null);
+            return new PassOver(new MissedInstants(nextRunAt, nextRunAt, 1, 1, droppedBy), null, exception);
         }
 
-        return (new MissedInstants(due.First!.Value, due.Newest!.Value, due.Count, due.Count, droppedBy), due.NextAfterNow);
+        return new PassOver(new MissedInstants(due.First!.Value, due.Newest!.Value, due.Count, due.Count, droppedBy), due.NextAfterNow, null);
     }
 
     /// <summary>The id of this node, which writes and reports.</summary>
     public string Node => identity.Id;
 
     /// <summary>
-    /// Logs that a write that is not a trigger passed over <paramref name="missed"/>, and raises the event with the
-    /// record the store wrote, if it kept one.
+    /// Logs that a write that is not a trigger and landed passed over overdue instants, and raises the event with the
+    /// record the store wrote, if it kept one; nothing when it passed over none.
     /// </summary>
-    public Task PassedOverAsync(string recurringJobName, MissedInstants missed, string write, RecurringMiss? recorded, CancellationToken ct)
+    public Task PassedOverAsync(string recurringJobName, PassOver passOver, string write, RecurringMiss? recorded, CancellationToken ct)
     {
+        if (passOver is not { Missed: { DroppedBy: { } droppedBy } missed })
+        {
+            return Task.CompletedTask;
+        }
+
         BellhopLog.RecurringMissPassedOver(
-            logger, missed.Count, recurringJobName, missed.First, missed.Last, write, missed.DroppedBy ?? RecurringMissDropReason.MisfirePolicy);
+            logger, missed.Count, recurringJobName, missed.First, missed.Last, write, droppedBy, passOver.Unevaluable);
         return RaiseAsync(recorded, ct);
     }
 
@@ -73,4 +79,10 @@ internal sealed class RecurringMissReports(JobEventDispatcher events, NodeIdenti
             ? Task.CompletedTask
             : events.RecurringMissedAsync(
                 new RecurringMissedEvent { RecurringJobName = recorded.RecurringJobName, Miss = recorded, Node = identity.Id }, ct);
+
+    /// <summary>
+    /// What a write passes over: the overdue instants, the store time from which that no longer holds, and why the
+    /// schedule could not be evaluated when only the first overdue instant is counted.
+    /// </summary>
+    public readonly record struct PassOver(MissedInstants? Missed, DateTimeOffset? LandsBefore, Exception? Unevaluable);
 }

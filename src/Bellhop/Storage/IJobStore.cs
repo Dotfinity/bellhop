@@ -889,7 +889,8 @@ public interface IJobStore : IJobIndex
     /// Replaces or removes a recurring job, in one atomic compare-and-set: only when the stored job with the read job's
     /// name still has the read job's version, so its state, NextRunAt and definition are all still what the writer read;
     /// only while the store's clock is earlier than <see cref="RecurringJobWrite.LandsBefore"/>, when it is given; and,
-    /// for a trigger, only while the maintenance pause is off. Reads the store's clock once. The replacement gets a new
+    /// for a trigger, only while the maintenance pause is off and the job's NextRunAt has come by the store's clock, so a
+    /// clock gone back since the read triggers nothing early. Reads the store's clock once. The replacement gets a new
     /// version; the store ignores the one it is given.
     /// </summary>
     /// <remarks>

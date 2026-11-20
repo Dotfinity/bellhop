@@ -146,6 +146,22 @@ public sealed class RecurringWriteStoreTests
     }
 
     [Fact]
+    [Trait("Req", "INV-203")]
+    [Trait("Req", "REQ-216")]
+    public async Task ATrigger_WhoseInstantHasNotComeByTheStoresClockAtTheWrite_ChangesNothing()
+    {
+        var clock = new ManualClock(Three.AddSeconds(1));
+        IJobStore store = new InMemoryJobStore(clock);
+        var read = await store.AddDirectlyAsync(Hourly("nightly-cleanup", Three));
+        clock.Now = Three.AddSeconds(-5);
+
+        (await store.WriteRecurringJobAsync(
+            RecurringJobWrite.Trigger(read, Three.AddHours(1), Three.AddHours(1), [Occurrence(read, Three)], missed: null), Node, Ct)).Should().BeNull();
+
+        (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty("the store's clock went back, so 03:00 is not due yet");
+    }
+
+    [Fact]
     [Trait("Req", "INV-212")]
     [Trait("Req", "REQ-242")]
     [Trait("Req", "SCN-216")]

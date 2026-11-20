@@ -845,7 +845,8 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2131, EventName = "RecurringMissPassedOver", Level = LogLevel.Warning,
         Message = "{MissedCount} due instants of the recurring job \"{RecurringJobName}\", from {FirstMissed:O} to {LastMissed:O}, " +
             "had fallen due with no trigger run for them yet when its {Write} passed over them, so they are missed and got no " +
-            "occurrence ({DroppedBy}).")]
+            "occurrence ({DroppedBy}). When the entry has an exception, this node could not evaluate the job's schedule, so " +
+            "only the first overdue instant is counted.")]
     public static partial void RecurringMissPassedOver(
         ILogger logger,
         long missedCount,
@@ -853,7 +854,8 @@ internal static partial class BellhopLog
         DateTimeOffset firstMissed,
         DateTimeOffset lastMissed,
         string write,
-        RecurringMissDropReason droppedBy);
+        RecurringMissDropReason droppedBy,
+        Exception? exception);
 
     [LoggerMessage(EventId = 2132, EventName = "RecurringTriggerFailed", Level = LogLevel.Warning,
         Message = "Bellhop could not trigger the recurring jobs that are due (failed passes in a row: {FailedPasses}); it " +

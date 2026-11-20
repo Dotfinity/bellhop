@@ -1070,11 +1070,12 @@ public sealed class InMemoryJobStore : IJobStore
             var now = Now();
             var read = write.Read;
             if (!_recurring.TryGetValue(read.Name, out var stored) || stored.Version != read.Version ||
-                now >= write.LandsBefore || (write.IsTrigger && _maintenance))
+                now >= write.LandsBefore || (write.IsTrigger && (_maintenance || read.NextRunAt > now)))
             {
                 return Task.FromResult<RecurringJobWriteResult?>(null);
             }
 
+            // Nothing below throws, as every argument was checked before the lock: the write is all or nothing.
             RemoveRecurring(stored);
             var written = write.Replacement is null ? null : StoreRecurring(write.Replacement);
             if (StopReason(stored, write.Replacement) is { } reason)

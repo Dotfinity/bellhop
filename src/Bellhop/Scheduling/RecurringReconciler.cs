@@ -281,21 +281,22 @@ internal sealed class RecurringReconciler(
         string write,
         CancellationToken ct)
     {
-        var (missed, landsBefore) = droppedBy is { } reason
-            ? RecurringMissReports.PassedOver(read, now, reason, () => code.ScheduleOf(read))
-            : (null, null);
-        if (await store.WriteRecurringJobAsync(new RecurringJobWrite(read, replacement, landsBefore, missed), misses.Node, ct).ConfigureAwait(false)
-            is not { } result)
+        RecurringMissReports.PassOver passOver = default;
+        if (droppedBy is { } reason)
+        {
+            // The pass's time can be well before this write on a slow store; the instants are judged from now.
+            var at = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
+            passOver = RecurringMissReports.PassedOver(read, at > now ? at : now, reason, () => code.ScheduleOf(read));
+        }
+
+        var request = new RecurringJobWrite(read, replacement, passOver.LandsBefore, passOver.Missed);
+        if (await store.WriteRecurringJobAsync(request, misses.Node, ct).ConfigureAwait(false) is not { } result)
         {
             BellhopLog.RecurringWriteLost(logger, read.Name, write);
             return false;
         }
 
-        if (missed is not null)
-        {
-            await misses.PassedOverAsync(read.Name, missed, write, result.Miss, ct).ConfigureAwait(false);
-        }
-
+        await misses.PassedOverAsync(read.Name, passOver, write, result.Miss, ct).ConfigureAwait(false);
         return true;
     }
 

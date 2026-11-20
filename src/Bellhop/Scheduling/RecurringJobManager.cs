@@ -120,23 +120,22 @@ internal sealed class RecurringJobManager(
 
         // A new schedule runs from now: nothing of the old one is caught up, and what of it is overdue is missed.
         var scheduleChanged = !updated.HasSameScheduleAs(stored);
-        MissedInstants? missed = null;
-        DateTimeOffset? landsBefore = null;
+        RecurringMissReports.PassOver passOver = default;
         if (scheduleChanged)
         {
             var now = await CallStoreAsync(() => store.GetUtcNowAsync(ct), action, ct).ConfigureAwait(false);
             updated = updated with { NextRunAt = Schedule.NextOccurrence(parsed, now, zone) };
-            (missed, landsBefore) = PassedOver(stored, now, RecurringMissDropReason.ScheduleChange);
+            passOver = PassedOver(stored, now, RecurringMissDropReason.ScheduleChange);
         }
 
-        var edit = new RecurringJobWrite(stored, updated, landsBefore, missed);
+        var edit = new RecurringJobWrite(stored, updated, passOver.LandsBefore, passOver.Missed);
         if (await WriteAsync(store, edit, "edit", action, attempt, ct).ConfigureAwait(false) is not { } result)
         {
             return null;
         }
 
         BellhopLog.RecurringJobEdited(logger, name, stored.Origin, updated.Schedule, updated.State, scheduleChanged, updated.NextRunAt);
-        await ReportPassedOverAsync(name, missed, "schedule change", result, ct).ConfigureAwait(false);
+        await misses.PassedOverAsync(name, passOver, "schedule change", result.Miss, ct).ConfigureAwait(false);
         return false;
     }
 
@@ -167,12 +166,12 @@ internal sealed class RecurringJobManager(
             }
 
             var now = await CallStoreAsync(() => store.GetUtcNowAsync(ct), action, ct).ConfigureAwait(false);
-            var (missed, landsBefore) = PassedOver(stored, now, RecurringMissDropReason.Removed);
-            var removal = new RecurringJobWrite(stored, null, landsBefore, missed);
+            var passOver = PassedOver(stored, now, RecurringMissDropReason.Removed);
+            var removal = new RecurringJobWrite(stored, null, passOver.LandsBefore, passOver.Missed);
             if (await WriteAsync(store, removal, "removal", action, attempt, ct).ConfigureAwait(false) is { } result)
             {
                 BellhopLog.RecurringJobRemovedByOperator(logger, name, stored.Origin, stored.State);
-                await ReportPassedOverAsync(name, missed, "removal", result, ct).ConfigureAwait(false);
+                await misses.PassedOverAsync(name, passOver, "removal", result.Miss, ct).ConfigureAwait(false);
                 return true;
             }
         }
@@ -214,12 +213,12 @@ internal sealed class RecurringJobManager(
             }
 
             var now = await CallStoreAsync(() => store.GetUtcNowAsync(ct), action, ct).ConfigureAwait(false);
-            var (missed, landsBefore) = PassedOver(stored, now, RecurringMissDropReason.Paused);
-            var pause = new RecurringJobWrite(stored, stored with { State = RecurringJobState.Paused }, landsBefore, missed);
+            var passOver = PassedOver(stored, now, RecurringMissDropReason.Paused);
+            var pause = new RecurringJobWrite(stored, stored with { State = RecurringJobState.Paused }, passOver.LandsBefore, passOver.Missed);
             if (await WriteAsync(store, pause, "pause", action, attempt, ct).ConfigureAwait(false) is { } result)
             {
                 BellhopLog.RecurringJobPaused(logger, name);
-                await ReportPassedOverAsync(name, missed, "pause", result, ct).ConfigureAwait(false);
+                await misses.PassedOverAsync(name, passOver, "pause", result.Miss, ct).ConfigureAwait(false);
                 return true;
             }
         }
@@ -399,12 +398,8 @@ internal sealed class RecurringJobManager(
     /// The instants <paramref name="stored"/> is overdue for, which a write that moves its next run or stops it drops,
     /// and the store time from which that no longer holds.
     /// </summary>
-    private (MissedInstants? Missed, DateTimeOffset? LandsBefore) PassedOver(
-        RecurringJobRecord stored, DateTimeOffset now, RecurringMissDropReason droppedBy) =>
+    private RecurringMissReports.PassOver PassedOver(RecurringJobRecord stored, DateTimeOffset now, RecurringMissDropReason droppedBy) =>
         RecurringMissReports.PassedOver(stored, now, droppedBy, () => code.ScheduleOf(stored));
-
-    private Task ReportPassedOverAsync(string name, MissedInstants? missed, string write, RecurringJobWriteResult result, CancellationToken ct) =>
-        missed is null ? Task.CompletedTask : misses.PassedOverAsync(name, missed, write, result.Miss, ct);
 
     /// <summary>
     /// What <paramref name="evaluate"/> computes from the job's stored schedule and zone, with any failure of the

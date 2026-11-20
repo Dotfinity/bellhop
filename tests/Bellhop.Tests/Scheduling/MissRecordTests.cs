@@ -109,6 +109,24 @@ public sealed class MissRecordTests
     }
 
     [Fact]
+    [Trait("Req", "REQ-242")]
+    [Trait("Req", "NFR-51")]
+    public async Task APauseOnANodeThatCannotEvaluateTheSchedule_RecordsTheOverdueNextRun_AndLogsWhy()
+    {
+        await using var op = await RecurringOperator.StartAsync(At(2026, 11, 10, 1));
+        await op.Memory.AddDirectlyAsync(new RecurringJobRecord
+        {
+            Name = Job, Origin = RecurringJobOrigin.Runtime, State = RecurringJobState.Active, JobName = "PlainJob", Schedule = "business days at 02:00", NextRunAt = Two,
+        });
+        op.StoreClock.Now = Two.AddHours(3);
+
+        await op.Manager.PauseAsync(Job, Ct);
+
+        (await op.Store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Which.MissedCount.Should().Be(1, "only the overdue NextRunAt is known");
+        op.Node.Logged("RecurringMissPassedOver").Should().ContainSingle().Which.Exception.Should().BeOfType<FormatException>();
+    }
+
+    [Fact]
     [Trait("Req", "REQ-234")]
     [Trait("Req", "REQ-215")]
     [Trait("Req", "INV-201")]
