@@ -166,6 +166,43 @@ public sealed class RetentionStoreTests(PostgresServer server)
         (await store.GetJobAsync(held, Ct))!.State.Should().Be(JobState.Enqueued);
     }
 
+    // A job requeued and finished again between the locking statement's snapshot and its lock is locked in its new
+    // version, by its old history. No session can be held in that window, so the removing statement is given such ids
+    // directly: it must decide on what is committed, not on what the locking statement saw.
+    [Fact]
+    [Trait("Req", "REQ-145")]
+    [Trait("Req", "TECH-37")]
+    public async Task RemovingStatement_DecidesAgain_SoALockedJobThatIsNoLongerExpiredStays()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var expired = await FinishedAsync(db, store, JobState.Succeeded, Week + TimeSpan.FromDays(1));
+        var finishedAgain = await FinishedAsync(db, store, JobState.Succeeded, TimeSpan.FromMinutes(1));
+        var requeued = await FinishedAsync(db, store, JobState.DeadLettered, Month + TimeSpan.FromDays(1));
+        (await store.RequeueJobAsync(requeued, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
+        await db.ExecuteAsync("UPDATE bellhop.jobs SET created_at = created_at - interval '60 days'");
+        var sql = new StoreSql("bellhop");
+
+        await using var connection = await db.OpenAsync();
+        await using var command = new NpgsqlCommand(sql.RemoveExpiredJobs, connection);
+        command.Parameters.AddWithValue("succeeded_retention", Week);
+        command.Parameters.AddWithValue("cancelled_retention", Week);
+        command.Parameters.AddWithValue("dead_lettered_retention", Month);
+        command.Parameters.AddWithValue("ids", new[] { expired, finishedAgain, requeued }.Select(id => long.Parse(id.Value, CultureInfo.InvariantCulture)).ToArray());
+        var removed = new List<long>();
+        await using (var reader = await command.ExecuteReaderAsync(Ct))
+        {
+            while (await reader.ReadAsync(Ct))
+            {
+                removed.Add(reader.GetInt64(0));
+            }
+        }
+
+        removed.Should().Equal(long.Parse(expired.Value, CultureInfo.InvariantCulture));
+        (await store.GetJobAsync(finishedAgain, Ct))!.State.Should().Be(JobState.Succeeded, "it finished again a minute ago");
+        (await store.GetJobAsync(requeued, Ct))!.State.Should().Be(JobState.Enqueued, "a requeued job is never removed");
+    }
+
     [Fact]
     [Trait("Req", "REQ-145")]
     [Trait("Req", "INV-118")]

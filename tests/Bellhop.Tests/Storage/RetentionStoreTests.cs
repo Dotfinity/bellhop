@@ -208,7 +208,18 @@ public sealed class RetentionStoreTests
     [MemberData(nameof(FinishedStates))]
     public async Task CleanupRacingARequeue_EndsRemoved_OrEnqueuedAndStored_AndNeverRemovesTheEnqueuedJob(JobState state)
     {
-        var outcomes = new HashSet<bool>();
+        // Each order once for certain; the rounds below race them, and may reach only one order on a small machine.
+        var (first, firstClock) = NewStore();
+        var requeuedFirst = await DeadLetters.FinishedAsync(first, state);
+        firstClock.Now += RetentionOf(state) + TimeSpan.FromSeconds(1);
+        (await first.RequeueJobAsync(requeuedFirst, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
+        (await RemoveAsync(first)).Should().BeEmpty("a requeued job is never removed");
+        var (second, secondClock) = NewStore();
+        var removedFirst = await DeadLetters.FinishedAsync(second, state);
+        secondClock.Now += RetentionOf(state) + TimeSpan.FromSeconds(1);
+        (await RemoveAsync(second)).Select(j => j.Id).Should().Equal(removedFirst);
+        (await second.RequeueJobAsync(removedFirst, "operator", null, Ct)).Should().BeNull("a removed job is not requeued");
+
         for (var round = 0; round < 100; round++)
         {
             var (store, clock) = NewStore();
@@ -248,11 +259,8 @@ public sealed class RetentionStoreTests
                 store.Job(id).State.Should().Be(JobState.Enqueued, $"round {round}: a requeued job is never removed");
                 (await RemoveAsync(store)).Should().BeEmpty($"round {round}");
             }
-
-            outcomes.Add(removed.Count == 1);
         }
 
-        outcomes.Should().HaveCount(2, "the rounds must reach both orders");
     }
 
     [Fact]

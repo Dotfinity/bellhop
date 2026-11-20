@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Storage;
@@ -112,6 +113,27 @@ public sealed class RetentionCleanupTests
         using var host = HostingTesting.Build(bellhop => bellhop.AddWorker(), new Dictionary<string, string?> { [$"Bellhop:{option}"] = value });
 
         await FluentActions.Awaiting(() => host.StartAsync(Ct)).Should().ThrowAsync<OptionsValidationException>().WithMessage(message);
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-104")]
+    [Trait("Req", "TECH-10")]
+    [InlineData("00:01:00")]
+    [InlineData("3650")]
+    public void RetentionAtEitherBound_IsAccepted(string value)
+    {
+        var configuration = new Dictionary<string, string?>
+        {
+            ["Bellhop:RetentionSucceeded"] = value,
+            ["Bellhop:RetentionCancelled"] = value,
+            ["Bellhop:RetentionDeadLettered"] = value,
+        };
+
+        using var host = HostingTesting.Build(bellhop => bellhop.AddWorker(), configuration);
+
+        var options = host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value;
+        var expected = TimeSpan.Parse(value, CultureInfo.InvariantCulture);
+        (options.RetentionSucceeded, options.RetentionCancelled, options.RetentionDeadLettered).Should().Be((expected, expected, expected));
     }
 
     [Fact]
@@ -235,7 +257,7 @@ public sealed class RetentionCleanupTests
         var (store, storeClock) = NewStore();
         var expired = await DeadLetters.CreateAsync(store);
         await store.SetMaintenanceAsync(true, Ct);
-        await using var node = await JobNode.StartAsync(store, worker: true, clock: T);
+        await using var node = await JobNode.StartAsync(store, worker: true, clock: T, recordTimers: true);
         var waiting = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
 
         storeClock.Now = T.AddDays(31);
@@ -501,7 +523,7 @@ public sealed class RetentionCleanupTests
         IJobStore store,
         Action<BellhopBuilder>? configure = null,
         IDictionary<string, string?>? configuration = null,
-        bool recordTimers = false) =>
+        bool recordTimers = true) =>
         JobNode.StartAsync(
             store,
             worker: true,
@@ -534,13 +556,17 @@ public sealed class RetentionCleanupTests
 
     /// <summary>
     /// Moves each node's clock on until two more cleanup runs of each have ended, so at least one whole run began after
-    /// this call did.
+    /// this call did. A run has ended, its log entries written, once the duty starts its wait for the next. The clock
+    /// moves once per wait the duty starts, for the next run or between batches, the one in progress included, and only
+    /// while the node still has a run to go, so no run starts after this returns.
     /// </summary>
     private static Task RunCleanupAsync(params JobNode[] nodes)
     {
-        static int RunsEnded(JobNode node) => node.Store.CleanupBatches.Count(batch => batch.Count < RetentionCleanupDuty.BatchSize);
+        static int RunsEnded(JobNode node) => node.Timers!.StartsOf(RetentionCleanupDuty.Interval).Count;
+        static int Waits(JobNode node) => RunsEnded(node) + node.Timers!.StartsOf(RetentionCleanupDuty.BatchPause).Count;
 
         var before = nodes.Select(RunsEnded).ToList();
+        var advancedAt = nodes.Select(node => Waits(node) - 1).ToArray();
         bool Done(int i) => RunsEnded(nodes[i]) >= before[i] + 2;
         return Eventually.Async(
             () => Enumerable.Range(0, nodes.Length).All(Done),
@@ -549,8 +575,11 @@ public sealed class RetentionCleanupTests
             {
                 for (var i = 0; i < nodes.Length; i++)
                 {
-                    if (!Done(i))
+                    // The waits are read before the check, so a run that has just ended is never followed by one more.
+                    var waits = Waits(nodes[i]);
+                    if (waits > advancedAt[i] && !Done(i))
                     {
+                        advancedAt[i] = waits;
                         nodes[i].Clock.Advance(RetentionCleanupDuty.Interval);
                     }
                 }
