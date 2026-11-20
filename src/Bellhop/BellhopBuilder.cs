@@ -134,9 +134,7 @@ public sealed class BellhopBuilder
             Services.TryAddSingleton<RecurringTriggerDuty>();
             Services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringNameCheck>());
             Services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringStartupReconciliation>());
-            Services.TryAddSingleton<JobExecutor>();
-            Services.TryAddSingleton<RetryDecider>();
-            Services.TryAddSingleton<IRetryPolicy, DefaultRetryPolicy>();
+            AddExecution();
             Services.TryAddSingleton<ClaimLoop>();
             Services.TryAddSingleton<BellhopWorker>();
         }
@@ -336,8 +334,38 @@ public sealed class BellhopBuilder
         return AddRecurring(name, parsed, job, options);
     }
 
+    /// <summary>
+    /// Makes every enqueue run its job in the enqueue call (Inline execution), for Bellhop.Testing, which offers it, and
+    /// registers the client. A node that also runs the worker's loops fails to start, as they could claim the job first.
+    /// </summary>
+    internal BellhopBuilder EnableInlineExecution()
+    {
+        _registration.RunsJobsInline = true;
+        AddExecution();
+        return AddClient();
+    }
+
+    /// <summary>
+    /// Registers the worker, as <see cref="AddWorker"/> does, for a test harness that drives it: the node runs the worker's
+    /// startup steps but none of its loops, and the harness promotes, triggers and runs jobs in its own calls.
+    /// </summary>
+    internal BellhopBuilder AddWorkerDrivenByCaller()
+    {
+        _registration.IsDrivenByCaller = true;
+        return AddWorker();
+    }
+
     private const DynamicallyAccessedMemberTypes HandlerMembers =
         DynamicallyAccessedMemberTypes.Interfaces | DynamicallyAccessedMemberTypes.PublicConstructors;
+
+    private void AddExecution()
+    {
+        Services.TryAddSingleton<JobExecutor>();
+        Services.TryAddSingleton(RetryJitter.Random);
+        Services.TryAddSingleton<RetryDecider>();
+        Services.TryAddSingleton<IRetryPolicy, DefaultRetryPolicy>();
+        Services.TryAddSingleton<InlineRunner>();
+    }
 
     private void AddJob(
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.Interfaces)] Type jobType,

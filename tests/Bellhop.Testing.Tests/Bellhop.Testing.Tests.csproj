@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Bellhop.Testing.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <!-- Written as an application's tests are: Bellhop.Testing, and through it Bellhop, with no access to their internals. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Bellhop.Testing\Bellhop.Testing.csproj" />
+  </ItemGroup>
+
+</Project>

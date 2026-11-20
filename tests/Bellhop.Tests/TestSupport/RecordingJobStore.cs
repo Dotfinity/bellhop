@@ -228,6 +228,8 @@ public sealed class RecordingJobStore : IJobStore
     // A background call, so it is not recorded, as RemoveExpiredJobsAsync is not.
     public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct) => Task.FromResult(0);
 
+    public Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) => Task.FromResult<ClaimedJob?>(null);
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(RemoveAsync));

@@ -332,6 +332,8 @@ internal sealed class DisposableJobStore : IJobStore, IDisposable
 
     public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct) => Task.FromResult(0);
 
+    public Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) => Task.FromResult<ClaimedJob?>(null);
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);

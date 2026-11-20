@@ -266,6 +266,15 @@ internal sealed class BellhopHostedService(
             throw new InvalidOperationException($"Bellhop's jobs are not registered correctly: {string.Join(" ", problems)}");
         }
 
+        if (registration.RunsJobsInline && registration.HasWorker && !registration.IsDrivenByCaller)
+        {
+            throw new InvalidOperationException(
+                "Bellhop is configured with both Inline execution and the worker. Inline execution runs a job in the call " +
+                "that enqueues it, and the worker's claim loop could claim the job first and run it in the background " +
+                "instead. Remove AddWorker from this node, or test with BellhopTestHarness, which runs the worker's work in " +
+                "its own calls.");
+        }
+
         // Described before the store is touched: describing can fail (a custom schedule's ToString), and a node that
         // fails must not have migrated or reconciled first.
         var worker = registration.HasWorker ? services.GetRequiredService<BellhopWorker>() : null;
@@ -414,7 +423,7 @@ internal sealed class BellhopHostedService(
 
         Volatile.Write(ref _state, (int)NodeState.Running);
         nodeStore.Running(store);
-        if (worker is not null)
+        if (worker is not null && !registration.IsDrivenByCaller)
         {
             _worker = worker;
             await worker.StartAsync(store, ct).ConfigureAwait(false);
@@ -536,7 +545,9 @@ internal sealed class BellhopHostedService(
         var workerText = "not registered";
         if (worker is not null)
         {
-            workerText = $"queues {string.Join(", ", worker.Queues)}; concurrency {worker.DescribeConcurrency()}";
+            workerText = registration.IsDrivenByCaller
+                ? "driven by a test harness, which runs every job in its own calls; no loop runs"
+                : $"queues {string.Join(", ", worker.Queues)}; concurrency {worker.DescribeConcurrency()}";
         }
 
         var recurring = DeclaredRecurringJobs();

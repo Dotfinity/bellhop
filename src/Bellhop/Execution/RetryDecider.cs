@@ -11,7 +11,7 @@ namespace Bellhop.Execution;
 /// attempt, or when the <see cref="IRetryPolicy"/> declines; otherwise failed, to be retried after its backoff. Never
 /// throws: a policy that fails is logged and counts as allowing the retry.
 /// </summary>
-internal sealed class RetryDecider(IServiceScopeFactory scopes, ILogger<RetryDecider> logger)
+internal sealed class RetryDecider(IServiceScopeFactory scopes, RetryJitter jitter, ILogger<RetryDecider> logger)
 {
     public async Task<RetryVerdict> DecideAsync(JobInfo job, Exception exception)
     {
@@ -30,7 +30,7 @@ internal sealed class RetryDecider(IServiceScopeFactory scopes, ILogger<RetryDec
             return new RetryVerdict(null, JobTransitionReason.RetryDeclined);
         }
 
-        return new RetryVerdict(RetryBackoff.Delay(DelaysOf(job), job.Attempt, Random.Shared.NextDouble()), JobTransitionReason.Failed);
+        return new RetryVerdict(RetryBackoff.Delay(DelaysOf(job), job.Attempt, jitter.Sample()), JobTransitionReason.Failed);
     }
 
     // A failed policy must not cost the job its remaining attempts; the attempts still bound the retries.

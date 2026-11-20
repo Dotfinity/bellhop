@@ -97,10 +97,27 @@ internal sealed class StoreSql
             )
             """;
 
+        // Claims the candidate, if any. One row always comes back: whether the lease fits, then the claimed job or nulls.
+        string ClaimCandidate(string candidate) => $"""
+            WITH {candidate}, claimed AS (
+                UPDATE {s}.jobs AS j
+                SET state = {processing}, attempt = j.attempt + 1, lease_owner = @node,
+                    lease_token = lpad(nextval('{s}.lease_tokens')::text, 19, '0'), lease_expires_at = now() + @lease
+                FROM candidate
+                WHERE j.id = candidate.id AND now() + @lease <= {MaxTime}
+                RETURNING {JobColumns("j")}
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason, lease_token)
+                SELECT id, {enqueued}, {processing}, now(), @node, {Number(JobTransitionReason.Claimed)}, lease_token FROM claimed
+            )
+            SELECT now() + @lease <= {MaxTime} AS fits, claimed.*
+            FROM (SELECT 1) AS one LEFT JOIN claimed ON true
+            """;
+
         // The queues are judged once each, before any job: a paused queue, or one with as many jobs processing as its
-        // limit, admits no claim. One row always comes back: whether the lease fits, then the claimed job or nulls.
-        ClaimJob = $"""
-            WITH admitted AS (
+        // limit, admits no claim.
+        ClaimJob = ClaimCandidate($"""
+            admitted AS (
                 SELECT q.name, q.position
                 FROM unnest(@queues) WITH ORDINALITY AS q(name, position)
                 LEFT JOIN {s}.queues AS c ON c.name = q.name
@@ -115,20 +132,30 @@ internal sealed class StoreSql
                 ORDER BY a.position, j.priority DESC, j.enqueue_order
                 LIMIT 1
                 FOR UPDATE OF j SKIP LOCKED
-            ), claimed AS (
-                UPDATE {s}.jobs AS j
-                SET state = {processing}, attempt = j.attempt + 1, lease_owner = @node,
-                    lease_token = lpad(nextval('{s}.lease_tokens')::text, 19, '0'), lease_expires_at = now() + @lease
-                FROM candidate
-                WHERE j.id = candidate.id AND now() + @lease <= {MaxTime}
-                RETURNING {JobColumns("j")}
-            ), recorded AS (
-                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason, lease_token)
-                SELECT id, {enqueued}, {processing}, now(), @node, {Number(JobTransitionReason.Claimed)}, lease_token FROM claimed
             )
-            SELECT now() + @lease <= {MaxTime} AS fits, claimed.*
-            FROM (SELECT 1) AS one LEFT JOIN claimed ON true
+            """);
+
+        TakeConcurrencyLimitsIfLimitedForJob = $"""
+            SELECT pg_advisory_xact_lock(@limits_key)
+            WHERE EXISTS (
+                SELECT 1 FROM {s}.queues AS q JOIN {s}.jobs AS j ON j.queue = q.name
+                WHERE j.id = @id AND q.concurrency_limit IS NOT NULL AND NOT q.is_paused
+            )
             """;
+
+        // The job's queue is judged as a claim judges each of its queues.
+        ClaimJobById = ClaimCandidate($"""
+            candidate AS (
+                SELECT j.id
+                FROM {s}.jobs AS j
+                LEFT JOIN {s}.queues AS c ON c.name = j.queue
+                WHERE j.id = @id AND j.state = {enqueued}
+                    AND NOT (SELECT maintenance_on FROM {s}.store_state)
+                    AND (c.name IS NULL OR (NOT c.is_paused AND (c.concurrency_limit IS NULL
+                        OR (SELECT count(*) FROM {s}.jobs AS p WHERE p.state = {processing} AND p.queue = j.queue) < c.concurrency_limit)))
+                FOR UPDATE OF j SKIP LOCKED
+            )
+            """);
 
         RenewLease = $"""
             WITH renewed AS (
@@ -533,6 +560,10 @@ internal sealed class StoreSql
     public string TakeConcurrencyLimitsIfLimited { get; }
 
     public string ClaimJob { get; }
+
+    public string TakeConcurrencyLimitsIfLimitedForJob { get; }
+
+    public string ClaimJobById { get; }
 
     public string RenewLease { get; }
 

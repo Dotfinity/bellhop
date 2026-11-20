@@ -3,6 +3,7 @@
     <Project Path="src/Bellhop/Bellhop.csproj" />
     <Project Path="src/Bellhop.Dashboard/Bellhop.Dashboard.csproj" />
     <Project Path="src/Bellhop.PostgreSql/Bellhop.PostgreSql.csproj" />
+    <Project Path="src/Bellhop.Testing/Bellhop.Testing.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Bellhop.BuildTooling.Sample/Bellhop.BuildTooling.Sample.csproj" />
@@ -13,5 +14,6 @@
     <Project Path="tests/Bellhop.ScanFixtures.Alpha/Bellhop.ScanFixtures.Alpha.csproj" />
     <Project Path="tests/Bellhop.ScanFixtures.Beta/Bellhop.ScanFixtures.Beta.csproj" />
     <Project Path="tests/Bellhop.Tests/Bellhop.Tests.csproj" />
+    <Project Path="tests/Bellhop.Testing.Tests/Bellhop.Testing.Tests.csproj" />
   </Folder>
 </Solution>

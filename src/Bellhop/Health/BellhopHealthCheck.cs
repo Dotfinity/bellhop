@@ -192,7 +192,8 @@ internal sealed class BellhopHealthCheck(
             unhealthy.Add($"the store's schema is version {schema.StoredVersion}, and this node runs on version {accepted}");
         }
 
-        if (registration.HasWorker)
+        // A test harness's worker sends no heartbeat.
+        if (registration.HasWorker && !registration.IsDrivenByCaller)
         {
             var nodes = await store.GetNodesAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no list from GetNodesAsync; it must return its node records.");
@@ -216,7 +217,8 @@ internal sealed class BellhopHealthCheck(
 
     private void CheckWorker(List<string> unhealthy)
     {
-        if (!registration.HasWorker)
+        // A test harness's worker runs no loop.
+        if (!registration.HasWorker || registration.IsDrivenByCaller)
         {
             return;
         }

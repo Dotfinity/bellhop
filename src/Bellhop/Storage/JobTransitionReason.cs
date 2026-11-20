@@ -88,4 +88,10 @@ public enum JobTransitionReason
     /// the recurring job again to run it once more.
     /// </summary>
     Superseded = 15,
+
+    /// <summary>
+    /// An attempt that Inline execution ran in the call that enqueued the job, or in a test harness's drain, failed with
+    /// attempts left. Inline execution runs a job once and never retries it, so the job was dead-lettered.
+    /// </summary>
+    InlineFailure = 16,
 }

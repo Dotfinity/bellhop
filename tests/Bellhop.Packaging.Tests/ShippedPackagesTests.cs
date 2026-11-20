@@ -106,6 +106,23 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
         package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.PostgreSql.dll", StringComparison.Ordinal));
     }
 
+    [Fact]
+    [Trait("Req", "TECH-102")]
+    [Trait("Req", "TECH-103")]
+    [Trait("Req", "TECH-124")]
+    [Trait("Req", "TECH-50")]
+    public void TestingPackage_ShipsAsBellhopTesting_OnTheCoreAtItsOwnVersion_AndThePackageThatShipsFakeTimeProvider()
+    {
+        var package = Packages.Should().ContainSingle(p => p.Id == "Bellhop.Testing").Subject;
+
+        package.Dependencies.Should().ContainSingle(d => d.Id == "Bellhop").Which.VersionRange.Should().Be($"[{package.Version}]");
+        package.Dependencies.Select(d => d.Id).Should().Contain("Microsoft.Extensions.TimeProvider.Testing");
+        package.Dependencies.Select(d => d.Id).Should().NotContain(
+            id => id.Contains("Assertions", StringComparison.Ordinal) || id.StartsWith("xunit", StringComparison.Ordinal),
+            "a test project brings its own assertion library and test framework");
+        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.Testing.dll", StringComparison.Ordinal));
+    }
+
     private static RuntimeDependencies RuntimeDependenciesOf(string project)
     {
         var path = Repository.AssetsFile(project);

@@ -33,6 +33,15 @@ internal sealed class BellhopRegistration
 
     public bool HasWorker { get; set; }
 
+    /// <summary>
+    /// Whether the worker's services and startup steps are registered for a caller that drives them itself, a test
+    /// harness: the node then starts none of the worker's loops.
+    /// </summary>
+    public bool IsDrivenByCaller { get; set; }
+
+    /// <summary>Whether an enqueue runs its job in the enqueue call (Inline execution).</summary>
+    public bool RunsJobsInline { get; set; }
+
     /// <summary>Whether a store was given with UseStore or UseInMemoryStore, rather than left to the in-memory default.</summary>
     public bool HasConfiguredStore => _storeFactory is not null;
 

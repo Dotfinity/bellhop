@@ -3,10 +3,12 @@ using System.Text;
 using System.Text.Json.Serialization;
 using Bellhop.Events;
 using Bellhop.Execution;
+using Bellhop.Hosting;
 using Bellhop.Logging;
 using Bellhop.Nodes;
 using Bellhop.Serialization;
 using Bellhop.Storage;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -20,6 +22,8 @@ internal sealed class JobClient(
     JobContextAccessor running,
     JobEventDispatcher events,
     IOptions<BellhopOptions> bellhopOptions,
+    BellhopRegistration bellhop,
+    IServiceProvider services,
     ILogger<JobClient> logger) : IJobClient
 {
     // Each page is read, then requeued job by job, so a page holds no lock and a large set is never one transaction.
@@ -316,6 +320,14 @@ internal sealed class JobClient(
 
         await events.EnqueuedAsync(
             new JobEvent { JobId = id, JobName = registration.Name, Queue = queue, Attempt = 0, Node = identity.Id }, ct).ConfigureAwait(false);
+
+        // Only an enqueue: a schedule call stores the job without running it, whatever its time. Resolved here, as only
+        // Inline execution registers the runner.
+        if (bellhop.RunsJobsInline && at is null && delay is null)
+        {
+            await services.GetRequiredService<InlineRunner>().RunEnqueuedAsync(store, id, registration.Name, queue, ct).ConfigureAwait(false);
+        }
+
         return new EnqueueResult(id, WasDuplicate: false);
     }
 

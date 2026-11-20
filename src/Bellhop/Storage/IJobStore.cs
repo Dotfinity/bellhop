@@ -272,9 +272,9 @@ public interface IJobStore : IJobIndex
     /// <param name="retryDelay">How long after the store's time the job is due again; null to dead-letter it.</param>
     /// <param name="reason">
     /// Why the job moved: <see cref="JobTransitionReason.Failed"/> for a retry, or the reason it was dead-lettered:
-    /// <see cref="JobTransitionReason.AttemptsExhausted"/>, <see cref="JobTransitionReason.RetryDeclined"/> or
-    /// <see cref="JobTransitionReason.PermanentFailure"/>; or <see cref="JobTransitionReason.Timeout"/> for an attempt
-    /// that timed out, whether it is retried or dead-lettered.
+    /// <see cref="JobTransitionReason.AttemptsExhausted"/>, <see cref="JobTransitionReason.RetryDeclined"/>,
+    /// <see cref="JobTransitionReason.PermanentFailure"/> or <see cref="JobTransitionReason.InlineFailure"/>; or
+    /// <see cref="JobTransitionReason.Timeout"/> for an attempt that timed out, whether it is retried or dead-lettered.
     /// </param>
     /// <param name="parameters">
     /// The job's parameters as the run left them, which replace the stored ones in the same atomic step; null leaves the
@@ -972,4 +972,34 @@ public interface IJobStore : IJobIndex
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Claims one given job, as <see cref="ClaimJobAsync"/> claims the next one, for the node that runs a job in the call
+    /// that created it (Inline execution). Reads the store's clock once. When the job is <see cref="JobState.Enqueued"/>,
+    /// it becomes <see cref="JobState.Processing"/> with <paramref name="node"/> as its lease owner, a new lease token,
+    /// its attempt number increased by one and its lease ending at the store's time plus
+    /// <paramref name="leaseDuration"/>; the move is recorded with reason <see cref="JobTransitionReason.Claimed"/>.
+    /// Nothing else changes.
+    /// </summary>
+    /// <remarks>
+    /// The job is claimed only under the conditions <see cref="ClaimJobAsync"/> reads: not while the maintenance pause is
+    /// on, nor while its queue is paused or already has as many jobs processing, across all nodes, as its concurrency
+    /// limit. Its name and queue are not checked against anything else. The check and the claim are one atomic step
+    /// against every other claim, so a job is never claimed twice.
+    /// </remarks>
+    /// <param name="jobId">The job to claim.</param>
+    /// <param name="node">The id of the claiming node, recorded as the job's lease owner.</param>
+    /// <param name="leaseDuration">How long the claim lasts without a renewal.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The claimed job with its lease token; null, with nothing changed, when the store has no such job, it is not
+    /// enqueued, or the processing controls admit no claim of it.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="leaseDuration"/> is not positive, or the store's time plus it is not a representable time.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct);
 }

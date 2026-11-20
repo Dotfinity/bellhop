@@ -241,12 +241,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ct.ThrowIfCancellationRequested();
 
         var queues = claim.Queues.ToArray();
-        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
-        await using var batch = new NpgsqlBatch(connection, transaction);
-
-        var controls = new NpgsqlBatchCommand(_sql.TakeControlsShared);
-        Add(controls.Parameters, "controls_key", NpgsqlDbType.Bigint, _controlsKey);
         var limits = new NpgsqlBatchCommand(_sql.TakeConcurrencyLimitsIfLimited);
         Add(limits.Parameters, "limits_key", NpgsqlDbType.Bigint, _limitsKey);
         Add(limits.Parameters, "queues", NpgsqlDbType.Array | NpgsqlDbType.Text, queues);
@@ -255,30 +249,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(take.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, claim.Names.ToArray());
         Add(take.Parameters, "node", NpgsqlDbType.Text, claim.Node);
         Add(take.Parameters, "lease", NpgsqlDbType.Interval, claim.LeaseDuration);
-        batch.BatchCommands.Add(controls);
-        batch.BatchCommands.Add(limits);
-        batch.BatchCommands.Add(take);
-
-        ClaimedJob? claimed = null;
-        await using (var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false))
-        {
-            // The two lock statements' results come first.
-            await reader.NextResultAsync(ct).ConfigureAwait(false);
-            await reader.NextResultAsync(ct).ConfigureAwait(false);
-            await reader.ReadAsync(ct).ConfigureAwait(false);
-            if (!reader.GetBoolean(0))
-            {
-                throw LeasePastLatestTime(nameof(claim), claim.LeaseDuration);
-            }
-
-            if (!reader.IsDBNull(1))
-            {
-                claimed = new ClaimedJob(ReadJob(reader, 1), reader.GetString(21));
-            }
-        }
-
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return claimed;
+        return await ClaimAsync(limits, take, nameof(claim), claim.LeaseDuration, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -348,7 +319,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         if (reason is not (JobTransitionReason.Failed or JobTransitionReason.AttemptsExhausted or JobTransitionReason.RetryDeclined
-            or JobTransitionReason.PermanentFailure or JobTransitionReason.Timeout))
+            or JobTransitionReason.PermanentFailure or JobTransitionReason.Timeout or JobTransitionReason.InlineFailure))
         {
             throw new ArgumentOutOfRangeException(nameof(reason), reason, "The reason is not one that ends a failed attempt.");
         }
@@ -936,6 +907,33 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// As <see cref="ClaimJobAsync"/>, the claim holds the controls lock shared, and the limits lock when the job's
+    /// queue has a concurrency limit. A job another session has locked, to claim, cancel, requeue or delete it, is not
+    /// waited for: the call claims nothing.
+    /// </remarks>
+    public async Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        JobTransition.RequireNode(node, nameof(node));
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return null;
+        }
+
+        var limits = new NpgsqlBatchCommand(_sql.TakeConcurrencyLimitsIfLimitedForJob);
+        Add(limits.Parameters, "limits_key", NpgsqlDbType.Bigint, _limitsKey);
+        Add(limits.Parameters, "id", NpgsqlDbType.Bigint, id);
+        var take = new NpgsqlBatchCommand(_sql.ClaimJobById);
+        Add(take.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(take.Parameters, "node", NpgsqlDbType.Text, node);
+        Add(take.Parameters, "lease", NpgsqlDbType.Interval, leaseDuration);
+        return await ClaimAsync(limits, take, nameof(leaseDuration), leaseDuration, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -1279,6 +1277,45 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         return (keys, values);
+    }
+
+    /// <summary>
+    /// Runs a claim in one transaction: the controls lock shared, then <paramref name="limits"/>, then
+    /// <paramref name="take"/>, whose one row says whether the lease fits and holds the claimed job or nulls.
+    /// </summary>
+    private async Task<ClaimedJob?> ClaimAsync(
+        NpgsqlBatchCommand limits, NpgsqlBatchCommand take, string leaseParamName, TimeSpan leaseDuration, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await using var batch = new NpgsqlBatch(connection, transaction);
+
+        var controls = new NpgsqlBatchCommand(_sql.TakeControlsShared);
+        Add(controls.Parameters, "controls_key", NpgsqlDbType.Bigint, _controlsKey);
+        batch.BatchCommands.Add(controls);
+        batch.BatchCommands.Add(limits);
+        batch.BatchCommands.Add(take);
+
+        ClaimedJob? claimed = null;
+        await using (var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false))
+        {
+            // The two lock statements' results come first.
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+            await reader.ReadAsync(ct).ConfigureAwait(false);
+            if (!reader.GetBoolean(0))
+            {
+                throw LeasePastLatestTime(leaseParamName, leaseDuration);
+            }
+
+            if (!reader.IsDBNull(1))
+            {
+                claimed = new ClaimedJob(ReadJob(reader, 1), reader.GetString(21));
+            }
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return claimed;
     }
 
     private static bool TryParseId(JobId jobId, out long id)

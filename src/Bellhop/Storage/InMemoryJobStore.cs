@@ -266,18 +266,7 @@ public sealed class InMemoryJobStore : IJobStore
                     continue;
                 }
 
-                var now = Now();
-                var expiresAt = Later(now, claim.LeaseDuration);
-                RemoveEnqueued(queue, waiting, entry);
-                var job = _jobs[entry.Id];
-                job.State = JobState.Processing;
-                job.Attempt++;
-                job.LeaseOwner = claim.Node;
-                job.LeaseToken = (++_lastLeaseToken).ToString("D19", CultureInfo.InvariantCulture);
-                job.LeaseExpiresAt = expiresAt;
-                job.ClaimsByToken.Add(job.LeaseToken, job.History.Count);
-                job.Record(JobState.Enqueued, JobState.Processing, now, claim.Node, JobTransitionReason.Claimed);
-                return Task.FromResult<ClaimedJob?>(new ClaimedJob(job.ToInfo(), job.LeaseToken));
+                return Task.FromResult<ClaimedJob?>(Claim(waiting, entry, claim.Node, claim.LeaseDuration));
             }
 
             return Task.FromResult<ClaimedJob?>(null);
@@ -358,7 +347,7 @@ public sealed class InMemoryJobStore : IJobStore
         }
 
         if (reason is not (JobTransitionReason.Failed or JobTransitionReason.AttemptsExhausted or JobTransitionReason.RetryDeclined
-            or JobTransitionReason.PermanentFailure or JobTransitionReason.Timeout))
+            or JobTransitionReason.PermanentFailure or JobTransitionReason.Timeout or JobTransitionReason.InlineFailure))
         {
             throw new ArgumentOutOfRangeException(nameof(reason), reason, "The reason is not one that ends a failed attempt.");
         }
@@ -1143,6 +1132,68 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <inheritdoc/>
+    public Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        JobTransition.RequireNode(node, nameof(node));
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (_maintenance || _jobs.GetValueOrDefault(jobId) is not { State: JobState.Enqueued } job || !AdmitsClaim(job.Queue))
+            {
+                return Task.FromResult<ClaimedJob?>(null);
+            }
+
+            return Task.FromResult<ClaimedJob?>(Claim(_enqueued[job.Queue], (job.Priority, job.EnqueueOrder, job.Id), node, leaseDuration));
+        }
+    }
+
+    /// <summary>Every stored job, in the order the jobs were created, for the test harness's assertions.</summary>
+    internal IReadOnlyList<JobInfo> ListJobs()
+    {
+        lock (_gate)
+        {
+            return _jobs.Values.OrderBy(job => job.Id.Value, StringComparer.Ordinal).Select(job => job.ToInfo()).ToList();
+        }
+    }
+
+    /// <summary>How many jobs are enqueued, for the test harness's run limit.</summary>
+    internal int CountEnqueuedJobs()
+    {
+        lock (_gate)
+        {
+            return _enqueued.Values.Sum(waiting => waiting.Count);
+        }
+    }
+
+    /// <summary>The queues that hold an enqueued job, in ordinal order, which is the order the test harness drains them in.</summary>
+    internal IReadOnlyList<string> ListQueuesWithEnqueuedJobs()
+    {
+        lock (_gate)
+        {
+            return _enqueued.Keys.Order(StringComparer.Ordinal).ToList();
+        }
+    }
+
+    /// <summary>
+    /// The earliest time after <paramref name="after"/> at which something becomes due: a scheduled job's scheduledAt, a
+    /// failed job's retryAt or an active recurring job's NextRunAt; null when nothing waits for a later time. The test
+    /// harness moves its clock from one to the next.
+    /// </summary>
+    internal DateTimeOffset? FindNextDueTime(DateTimeOffset after)
+    {
+        lock (_gate)
+        {
+            // In due order, so the scans stop at the first later entry; earlier ones are due already.
+            var job = _due.Select(entry => (DateTimeOffset?)entry.Due).FirstOrDefault(due => due > after);
+            var recurring = _recurringDue.Select(entry => (DateTimeOffset?)entry.NextRunAt).FirstOrDefault(due => due > after);
+            return job is null || (recurring is not null && recurring < job) ? recurring : job;
+        }
+    }
+
     /// <summary>
     /// The names of the active recurring jobs whose NextRunAt has come by <paramref name="asOf"/>, earliest first,
     /// read from the NextRunAt index rather than from every definition.
@@ -1682,6 +1733,23 @@ public sealed class InMemoryJobStore : IJobStore
                 RemoveUnroutable(job);
                 break;
         }
+    }
+
+    /// <summary>Claims a waiting job for the node: under the caller's lock, once the processing controls admitted it.</summary>
+    private ClaimedJob Claim(SortedSet<WaitingJob> waiting, WaitingJob entry, string node, TimeSpan leaseDuration)
+    {
+        var now = Now();
+        var expiresAt = Later(now, leaseDuration);
+        var job = _jobs[entry.Id];
+        RemoveEnqueued(job.Queue, waiting, entry);
+        job.State = JobState.Processing;
+        job.Attempt++;
+        job.LeaseOwner = node;
+        job.LeaseToken = (++_lastLeaseToken).ToString("D19", CultureInfo.InvariantCulture);
+        job.LeaseExpiresAt = expiresAt;
+        job.ClaimsByToken.Add(job.LeaseToken, job.History.Count);
+        job.Record(JobState.Enqueued, JobState.Processing, now, node, JobTransitionReason.Claimed);
+        return new ClaimedJob(job.ToInfo(), job.LeaseToken);
     }
 
     private void RemoveEnqueued(string queue, SortedSet<WaitingJob> waiting, WaitingJob entry)

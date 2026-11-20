@@ -931,4 +931,15 @@ internal static partial class BellhopLog
             "and was skipped instead of starting: its recurring job is no longer stored, as the trigger that created it " +
             "landed just after the job was removed.")]
     public static partial void WaitingOccurrenceDropped(ILogger logger, long occurrenceId, string recurringJobName, DateTimeOffset scheduledFor);
+
+    [LoggerMessage(EventId = 2150, EventName = "InlineJobNotClaimed", Level = LogLevel.Warning,
+        Message = "Job {JobId} (\"{JobName}\") was stored enqueued, but Inline execution could not claim it to run it in the " +
+            "enqueue call: the maintenance pause is on, its queue \"{Queue}\" is paused or at its concurrency limit, or another " +
+            "node claimed it first. The call throws; the job stays as the store has it.")]
+    public static partial void InlineJobNotClaimed(ILogger logger, JobId jobId, string jobName, string queue);
+
+    [LoggerMessage(EventId = 2151, EventName = "InlineOutcomeNotWritten", Level = LogLevel.Error,
+        Message = "Job {JobId} (\"{JobName}\") ran in the caller's call, but Bellhop could not write how its attempt ended, " +
+            "so the call throws. The job stays processing under this node's lease until the lease ends.")]
+    public static partial void InlineOutcomeNotWritten(ILogger logger, JobId jobId, string jobName, Exception exception);
 }
