@@ -275,7 +275,8 @@ public sealed class RetentionCleanupTests
         (warning.EventId.Id, warning.Level, warning.Exception, warning.Value("Removed")).Should().Be((2143, LogLevel.Warning, failure, 500));
         warning.Message.Should().Contain("failed runs in a row: 1");
         node.Logged("RetentionDeadLetterRemoved").Should().HaveCount(500, "the batch removed before the failure is logged");
-        node.Logged("RetentionCleanupRan").Should().BeEmpty("the run did not end");
+        var partial = node.Logged("RetentionCleanupRan").Should().ContainSingle("the failed run's removals are counted too").Which;
+        (partial.Value("DeadLettered"), partial.Value("Batches")).Should().Be((500, 1));
         ids.Count(id => Stored(store, id)).Should().Be(120);
 
         await RunCleanupAsync(node);
@@ -312,6 +313,37 @@ public sealed class RetentionCleanupTests
     }
 
     [Fact]
+    [Trait("Req", "INV-118")]
+    [Trait("Req", "REQ-145")]
+    public async Task StoreThatRemovesAnUnfinishedJob_FailsTheRun_NamingTheJob_AndTheFinishedOnesAreLoggedAsUsual()
+    {
+        var (store, storeClock) = NewStore();
+        var expired = await DeadLetters.CreateAsync(store);
+        storeClock.Now = T.AddDays(31);
+        var stray = new JobInfo
+        {
+            Id = new JobId("0000000000000000099"),
+            Name = "PlainJob",
+            Queue = "default",
+            State = JobState.Enqueued,
+            Payload = "{}",
+            CreatedAt = T,
+            MaxAttempts = 1,
+            RetryDelays = [],
+            Timeout = TimeSpan.FromMinutes(5),
+            Parameters = JobParameters.None,
+        };
+        var observed = new ObservedStore(store) { CorruptCleanupBatch = removed => [.. removed, stray] };
+        await using var node = await StartAsync(observed);
+
+        await Eventually.Async(() => node.Logged("RetentionCleanupFailed").Count > 0, "the run failed");
+
+        node.Logged("RetentionCleanupFailed")[0].Exception!.Message.Should().Contain("0000000000000000099 (Enqueued)").And.Contain(nameof(ObservedStore));
+        node.Logged("RetentionDeadLetterRemoved").Should().ContainSingle().Which.Value("JobId").Should().Be(expired);
+        node.Logged("RetentionJobRemoved").Should().BeEmpty("a job in another state is not logged as removed by retention");
+    }
+
+    [Fact]
     [Trait("Req", "REQ-109")]
     [Trait("Req", "INV-118")]
     public async Task StoppingTheWorkerDuringThePauseBetweenBatches_EndsTheRun_AndEveryJobRemovedSoFarIsLogged()
@@ -331,6 +363,8 @@ public sealed class RetentionCleanupTests
         node.Store.CleanupCalls.Should().Be(1, "no batch starts once the worker stopped");
         var removed = node.Store.CleanupBatches.Should().ContainSingle().Which.Select(j => j.Id).ToList();
         node.Logged("RetentionDeadLetterRemoved").Select(e => (JobId)e.Value("JobId")!).Should().BeEquivalentTo(removed);
+        var ran = node.Logged("RetentionCleanupRan").Should().ContainSingle("the stopped run's removals are counted at Information").Which;
+        (ran.Value("DeadLettered"), ran.Value("Batches")).Should().Be((500, 1));
         ids.Count(id => Stored(store, id)).Should().Be(ids.Count - 500);
     }
 

@@ -737,6 +737,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// </summary>
     public Action? BeforeCleanup { get; set; }
 
+    /// <summary>The list RemoveExpiredJobsAsync answers instead of the inner store's, as from a broken store.</summary>
+    public Func<IReadOnlyList<JobInfo>, IReadOnlyList<JobInfo>>? CorruptCleanupBatch { get; set; }
+
     /// <summary>What each RemoveExpiredJobsAsync call that answered removed, in order.</summary>
     public ConcurrentQueue<IReadOnlyList<JobInfo>> CleanupBatches { get; } = new();
 
@@ -748,7 +751,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             BeforeCleanup?.Invoke();
             var removed = await inner.RemoveExpiredJobsAsync(succeededRetention, cancelledRetention, deadLetteredRetention, maxCount, ct);
             CleanupBatches.Enqueue(removed);
-            return removed;
+            return CorruptCleanupBatch is { } corrupt ? corrupt(removed) : removed;
         }
         finally
         {

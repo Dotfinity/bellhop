@@ -25,7 +25,7 @@ namespace Bellhop.Nodes;
 /// </para>
 /// <para>
 /// Each dead letter removed is logged at Information with its id and name, each other job at Debug, and each run that
-/// removed jobs once at Information with the counts. A failed run is a warning with the failed runs in a row; runs are a
+/// removed jobs, also one that failed or was stopped part-way, once at Information with the counts. A failed run is a warning with the failed runs in a row; runs are a
 /// minute apart, so an outage does not flood the log.
 /// </para>
 /// </remarks>
@@ -131,6 +131,22 @@ internal sealed class RetentionCleanupDuty(
     private async Task CleanUpAsync(IJobStore store, CancellationToken stopping)
     {
         var settings = options.Value;
+        try
+        {
+            await RemoveBatchesAsync(store, settings, stopping).ConfigureAwait(false);
+        }
+        finally
+        {
+            // Also for a run that failed or was stopped part-way, so its removals are counted at Information too.
+            if (Removed > 0)
+            {
+                BellhopLog.RetentionCleanupRan(logger, _succeeded, _cancelled, _deadLettered, _batches);
+            }
+        }
+    }
+
+    private async Task RemoveBatchesAsync(IJobStore store, BellhopOptions settings, CancellationToken stopping)
+    {
         while (true)
         {
             // Not cancelled by stopping: once the store has removed jobs, the node must learn which, to log them, and no
@@ -141,9 +157,13 @@ internal sealed class RetentionCleanupDuty(
                 ?? throw new InvalidOperationException(
                     $"The store {store.GetType().FullName} returned no list from RemoveExpiredJobsAsync; it must return the jobs it removed.");
             _batches++;
-            foreach (var job in removed)
+            var unfinished = removed.Where(job => !Log(job, settings)).ToList();
+            if (unfinished.Count > 0)
             {
-                Log(job, settings);
+                throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} removed jobs that were not finished from RemoveExpiredJobsAsync: " +
+                    string.Join(", ", unfinished.Select(job => $"{job.Id} ({job.State})")) +
+                    ". It must remove only succeeded, cancelled and dead-lettered jobs.");
             }
 
             if (removed.Count < BatchSize)
@@ -153,14 +173,10 @@ internal sealed class RetentionCleanupDuty(
 
             await Task.Delay(BatchPause, time, stopping).ConfigureAwait(false);
         }
-
-        if (Removed > 0)
-        {
-            BellhopLog.RetentionCleanupRan(logger, _succeeded, _cancelled, _deadLettered, _batches);
-        }
     }
 
-    private void Log(JobInfo job, BellhopOptions settings)
+    /// <returns>False, logging nothing, for a job in a state retention never removes.</returns>
+    private bool Log(JobInfo job, BellhopOptions settings)
     {
         switch (job.State)
         {
@@ -172,10 +188,14 @@ internal sealed class RetentionCleanupDuty(
                 _cancelled++;
                 BellhopLog.RetentionJobRemoved(logger, job.Id, job.Name, job.State, node.Id, settings.RetentionCancelled);
                 break;
-            default:
+            case JobState.Succeeded:
                 _succeeded++;
                 BellhopLog.RetentionJobRemoved(logger, job.Id, job.Name, job.State, node.Id, settings.RetentionSucceeded);
                 break;
+            default:
+                return false;
         }
+
+        return true;
     }
 }
