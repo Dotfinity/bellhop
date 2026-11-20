@@ -468,6 +468,44 @@ internal sealed class StoreSql
             """;
 
         CountIndex = $"SELECT count(*) FROM {s}.job_index WHERE index_name = @index_name AND value = @value";
+
+        // A job has been in its state since its latest transition, or since its creation when it has none.
+        var expired = $"""
+            j.state IN ({finished})
+                AND coalesce(
+                    (SELECT t.at FROM {s}.job_transitions AS t WHERE t.job_id = j.id ORDER BY t.id DESC LIMIT 1),
+                    j.created_at)
+                < now() - CASE j.state
+                    WHEN {succeeded} THEN @succeeded_retention
+                    WHEN {cancelled} THEN @cancelled_retention
+                    ELSE @dead_lettered_retention END
+            """;
+
+        // Locks the expired jobs, skipping those another session holds, so nodes cleaning up at once never take the same
+        // job. A job changed and committed after this statement's snapshot may still look expired by its old history,
+        // so RemoveExpiredJobs, a later statement of the same transaction, decides again on what is committed by then.
+        LockExpiredJobs = $"""
+            SELECT j.id
+            FROM {s}.jobs AS j
+            WHERE {expired}
+            ORDER BY j.id
+            LIMIT @max_count
+            FOR UPDATE SKIP LOCKED
+            """;
+
+        // History goes with each job by its foreign key; index entries are removed by the jobs' ids.
+        RemoveExpiredJobs = $"""
+            WITH removed AS (
+                DELETE FROM {s}.jobs AS j
+                WHERE j.id = ANY(@ids) AND {expired}
+                RETURNING {JobColumns("j")}
+            ), unindexed AS (
+                DELETE FROM {s}.job_index AS x
+                USING removed
+                WHERE x.job_id = lpad(removed.id::text, 19, '0')
+            )
+            SELECT * FROM removed ORDER BY id
+            """;
     }
 
     /// <summary>The table that holds the schema version, for a check that it exists.</summary>
@@ -555,6 +593,11 @@ internal sealed class StoreSql
     public string QueryIndex { get; }
 
     public string CountIndex { get; }
+
+    /// <summary>Locks the expired jobs for <see cref="RemoveExpiredJobs"/>, in the same transaction.</summary>
+    public string LockExpiredJobs { get; }
+
+    public string RemoveExpiredJobs { get; }
 
     /// <summary>
     /// The job columns in the order <see cref="PostgreSqlJobStore"/> reads them, the lease token last; parameters as

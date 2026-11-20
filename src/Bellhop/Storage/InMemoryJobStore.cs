@@ -93,6 +93,9 @@ public sealed class InMemoryJobStore : IJobStore
     // The recurring jobs with a waiting occurrence: exactly the ones a waiting start can move.
     private readonly SortedSet<string> _waitingNames = new(StringComparer.Ordinal);
 
+    // Batches written by tests until batches exist: whether each has succeeded. Members name their batch.
+    private readonly Dictionary<string, bool> _batchSucceeded = new(StringComparer.Ordinal);
+
     private long _lastId;
     private long _lastOccurrenceId;
     private long _lastLeaseToken;
@@ -651,7 +654,7 @@ public sealed class InMemoryJobStore : IJobStore
             var found = job.ToInfo();
             if (job.State != JobState.Processing)
             {
-                Remove(job);
+                Remove([job]);
             }
 
             return Task.FromResult<JobInfo?>(found);
@@ -1044,6 +1047,38 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <inheritdoc/>
+    /// <remarks>This store scans its jobs for each call, and removes the expired ones in ascending id order.</remarks>
+    public Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(succeededRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(cancelledRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(deadLetteredRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            var expired = _jobs.Values
+                .Where(job => job.State switch
+                    {
+                        JobState.Succeeded => now - job.EnteredStateAt > succeededRetention,
+                        JobState.Cancelled => now - job.EnteredStateAt > cancelledRetention,
+                        JobState.DeadLettered => now - job.EnteredStateAt > deadLetteredRetention,
+                        _ => false,
+                    }
+                    && !(job.BatchId is { } batch && !_batchSucceeded[batch]))
+                .OrderBy(job => job.Id, ByValue)
+                .Take(maxCount)
+                .ToList();
+            var removed = expired.ConvertAll(job => job.ToInfo());
+            Remove(expired);
+            return Task.FromResult<IReadOnlyList<JobInfo>>(removed);
+        }
+    }
+
     /// <summary>
     /// The names of the active recurring jobs whose NextRunAt has come by <paramref name="asOf"/>, earliest first,
     /// read from the NextRunAt index rather than from every definition.
@@ -1108,7 +1143,7 @@ public sealed class InMemoryJobStore : IJobStore
                 return false;
             }
 
-            Remove(job);
+            Remove([job]);
             return true;
         }
     }
@@ -1129,6 +1164,30 @@ public sealed class InMemoryJobStore : IJobStore
 
             job.LogLines.Add(line);
             return true;
+        }
+    }
+
+    /// <summary>
+    /// Writes a batch record with its member jobs directly, for tests of retention until batches exist: retention never
+    /// removes a member of a batch that has not succeeded (one that is open or completed), and removes a member of a
+    /// succeeded batch as any other job. Calling it again for a batch sets its state anew and adds the members given.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A member is not stored, or is already a member of another batch.</exception>
+    internal void SetBatchForTest(string batchId, bool succeeded, IReadOnlyList<JobId> members)
+    {
+        ArgumentNullException.ThrowIfNull(batchId);
+        ArgumentNullException.ThrowIfNull(members);
+        lock (_gate)
+        {
+            var jobs = members.Select(id => _jobs.GetValueOrDefault(id)
+                ?? throw new InvalidOperationException($"The store has no job {id} to make a member of batch {batchId}.")).ToList();
+            if (jobs.Find(job => job.BatchId is { } other && other != batchId) is { } elsewhere)
+            {
+                throw new InvalidOperationException($"Job {elsewhere.Id} is already a member of batch {elsewhere.BatchId}.");
+            }
+
+            _batchSucceeded[batchId] = succeeded;
+            jobs.ForEach(job => job.BatchId = batchId);
         }
     }
 
@@ -1398,24 +1457,38 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <summary>
-    /// Removes the job with everything it holds: its history, parameters and log lines go with its record, and its
-    /// index entries, its place in its state's set and its unique key are taken here.
+    /// Removes the jobs with everything they hold: their history, parameters, log lines and batch membership go with
+    /// their records, and their index entries, their places in their states' sets and their unique keys are taken here.
     /// </summary>
-    private void Remove(StoredJob job)
+    private void Remove(IReadOnlyCollection<StoredJob> removed)
     {
-        _jobs.Remove(job.Id);
-        if (job.UniqueKey is { } key && _keyTakers.GetValueOrDefault(key) == job)
+        if (removed.Count == 0)
         {
-            _keyTakers.Remove(key);
+            return;
         }
 
-        RemoveFromQueues(job);
+        foreach (var job in removed)
+        {
+            _jobs.Remove(job.Id);
+            if (job.UniqueKey is { } key && _keyTakers.GetValueOrDefault(key) == job)
+            {
+                _keyTakers.Remove(key);
+            }
 
-        // Scanned, not kept: deletes are rare, and a map from jobs to entries would have to follow every add and remove.
+            RemoveFromQueues(job);
+        }
+
+        // Scanned once per call, not kept: a map from jobs to entries would have to follow every add and remove.
         List<(string Index, string Value)>? emptied = null;
         foreach (var (entry, jobs) in _index)
         {
-            if (jobs.Remove(job.Id) && jobs.Count == 0)
+            var any = false;
+            foreach (var job in removed)
+            {
+                any |= jobs.Remove(job.Id);
+            }
+
+            if (any && jobs.Count == 0)
             {
                 (emptied ??= []).Add(entry);
             }
@@ -1572,6 +1645,9 @@ public sealed class InMemoryJobStore : IJobStore
         public DateTimeOffset EnteredStateAt => History.Count > 0 ? History[^1].At : CreatedAt;
 
         public List<string> LogLines { get; } = [];
+
+        /// <summary>The batch the job is a member of, written by a test; null for none.</summary>
+        public string? BatchId { get; set; }
 
         /// <summary>The index in <see cref="History"/> of the Claimed transition each lease token started.</summary>
         public Dictionary<string, int> ClaimsByToken { get; } = new(StringComparer.Ordinal);

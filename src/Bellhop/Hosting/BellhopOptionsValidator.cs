@@ -23,6 +23,10 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
     private static readonly TimeSpan MinWait = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan MaxWait = TimeSpan.FromDays(1);
 
+    // Shorter would remove a job before its caller could read how it ended; ten years is past any history worth keeping.
+    private static readonly TimeSpan MinRetention = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan MaxRetention = TimeSpan.FromDays(3650);
+
     public ValidateOptionsResult Validate(string? name, BellhopOptions options)
     {
         if (options.PollInterval <= TimeSpan.Zero)
@@ -147,7 +151,38 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
             return ValidateOptionsResult.Fail(shutdown);
         }
 
+        if (FindRetentionProblem(nameof(BellhopOptions.RetentionSucceeded), options.RetentionSucceeded, "7") is { } succeeded)
+        {
+            return ValidateOptionsResult.Fail(succeeded);
+        }
+
+        if (FindRetentionProblem(nameof(BellhopOptions.RetentionCancelled), options.RetentionCancelled, "7") is { } cancelled)
+        {
+            return ValidateOptionsResult.Fail(cancelled);
+        }
+
+        if (FindRetentionProblem(nameof(BellhopOptions.RetentionDeadLettered), options.RetentionDeadLettered, "30") is { } deadLettered)
+        {
+            return ValidateOptionsResult.Fail(deadLettered);
+        }
+
         return FindHealthProblem(options) is { } health ? ValidateOptionsResult.Fail(health) : ValidateOptionsResult.Success;
+    }
+
+    /// <summary>Why a retention of at least 1 minute and at most 3,650 days is not valid; null when it is.</summary>
+    private static string? FindRetentionProblem(string option, TimeSpan value, string defaultDays)
+    {
+        var name = $"{BellhopOptions.SectionName}:{option}";
+        var text = value.ToString("c", CultureInfo.InvariantCulture);
+        if (value < MinRetention)
+        {
+            return $"{name} is {text}; it must be at least 1 minute, so a finished job can still be read. " +
+                $"Give a number of days such as {defaultDays}, or remove it for the {defaultDays}-day default.";
+        }
+
+        return value > MaxRetention
+            ? $"{name} is {text}; it must be at most 3650 days. Give a number of days such as {defaultDays}, or remove it for the {defaultDays}-day default."
+            : null;
     }
 
     /// <summary>Why one of the health check's thresholds is not valid; null when all are.</summary>

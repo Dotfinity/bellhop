@@ -470,6 +470,10 @@ public sealed class SchemaStartupTests
         public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<RecurringOccurrence>>([]);
 
+        public Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
+            TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<JobInfo>>([]);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);

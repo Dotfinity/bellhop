@@ -128,6 +128,7 @@ public sealed class BellhopBuilder
             Services.TryAddSingleton<PromotionDuty>();
             Services.TryAddSingleton<LeaseRecoveryDuty>();
             Services.TryAddSingleton<HeartbeatDuty>();
+            Services.TryAddSingleton<RetentionCleanupDuty>();
             Services.TryAddSingleton<RecurringReconciler>();
             Services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringNameCheck>());
             Services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringStartupReconciliation>());

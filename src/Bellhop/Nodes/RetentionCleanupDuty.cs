@@ -1,0 +1,181 @@
+using Bellhop.Jobs;
+using Bellhop.Logging;
+using Bellhop.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Bellhop.Nodes;
+
+/// <summary>
+/// The background duty that removes succeeded, cancelled and dead-lettered jobs once their state's retention has
+/// passed, with their history, parameters, captured logs and tags, so the store stays bounded. Only the worker runs
+/// it, so a node without AddWorker removes nothing.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every worker node runs it at once, with no leader and no cleanup lease: the store checks and removes each job in
+/// one atomic step against its own clock, so each expired job is removed, and logged, exactly once, by the node that
+/// removed it. The maintenance pause does not stop it, since removing a job claims nothing.
+/// </para>
+/// <para>
+/// It runs right away and then every <see cref="Interval"/>. A run removes at most <see cref="BatchSize"/> jobs per store
+/// call and, after a full batch, waits <see cref="BatchPause"/> before the next, so a backlog is worked off without a
+/// burst of I/O. A removal call is not cancelled when the worker stops, so the node logs every job the store removed;
+/// stopping takes effect between batches.
+/// </para>
+/// <para>
+/// Each dead letter removed is logged at Information with its id and name, each other job at Debug, and each run that
+/// removed jobs once at Information with the counts. A failed run is a warning with the failed runs in a row; runs are a
+/// minute apart, so an outage does not flood the log.
+/// </para>
+/// </remarks>
+internal sealed class RetentionCleanupDuty(
+    IOptions<BellhopOptions> options,
+    NodeIdentity node,
+    TimeProvider time,
+    ILogger<RetentionCleanupDuty> logger) : IDisposable
+{
+    /// <summary>The most jobs one store call removes: CleanupBatchSize.</summary>
+    public const int BatchSize = 500;
+
+    /// <summary>How long a run waits after it ends before the next one starts.</summary>
+    public static readonly TimeSpan Interval = TimeSpan.FromMinutes(1);
+
+    /// <summary>How long a run waits after a full batch before it asks for the next.</summary>
+    public static readonly TimeSpan BatchPause = TimeSpan.FromSeconds(1);
+
+    private CancellationTokenSource? _stopping;
+    private Task? _loop;
+
+    // What the run in progress has removed, for its log entries. Only the loop touches them.
+    private int _succeeded;
+    private int _cancelled;
+    private int _deadLettered;
+    private int _batches;
+
+    /// <summary>Whether the duty is running, or not started yet: false once its loop has ended or faulted.</summary>
+    public bool IsAlive => Volatile.Read(ref _loop) is not { IsCompleted: true };
+
+    private int Removed => _succeeded + _cancelled + _deadLettered;
+
+    public void Start(IJobStore store)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        if (_loop is not null)
+        {
+            return;
+        }
+
+        _stopping = new CancellationTokenSource();
+        var stopping = _stopping.Token;
+        _loop = Task.Run(() => RunAsync(store, stopping), CancellationToken.None);
+    }
+
+    /// <summary>Stops the duty and waits for the store call in progress, if any, to end.</summary>
+    public async Task StopAsync(CancellationToken ct)
+    {
+        if (_loop is null || _stopping is null)
+        {
+            return;
+        }
+
+        await _stopping.CancelAsync().ConfigureAwait(false);
+        await _loop.WaitAsync(ct).ConfigureAwait(false);
+        _stopping.Dispose();
+        _loop = null;
+        _stopping = null;
+    }
+
+    /// <summary>Ends a duty the host disposes without stopping it first.</summary>
+    public void Dispose()
+    {
+        _stopping?.Cancel();
+        _stopping?.Dispose();
+    }
+
+    private async Task RunAsync(IJobStore store, CancellationToken stopping)
+    {
+        var failedRuns = 0;
+        while (!stopping.IsCancellationRequested)
+        {
+            (_succeeded, _cancelled, _deadLettered, _batches) = (0, 0, 0, 0);
+            try
+            {
+                await CleanUpAsync(store, stopping).ConfigureAwait(false);
+                if (failedRuns > 0)
+                {
+                    BellhopLog.RetentionCleanupRecovered(logger, failedRuns);
+                    failedRuns = 0;
+                }
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception)
+            {
+                BellhopLog.RetentionCleanupFailed(logger, ++failedRuns, Interval, Removed, exception);
+            }
+
+            try
+            {
+                await Task.Delay(Interval, time, stopping).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task CleanUpAsync(IJobStore store, CancellationToken stopping)
+    {
+        var settings = options.Value;
+        while (true)
+        {
+            // Not cancelled by stopping: once the store has removed jobs, the node must learn which, to log them, and no
+            // later run sees them again.
+            var removed = await store.RemoveExpiredJobsAsync(
+                    settings.RetentionSucceeded, settings.RetentionCancelled, settings.RetentionDeadLettered, BatchSize, CancellationToken.None)
+                .ConfigureAwait(false)
+                ?? throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} returned no list from RemoveExpiredJobsAsync; it must return the jobs it removed.");
+            _batches++;
+            foreach (var job in removed)
+            {
+                Log(job, settings);
+            }
+
+            if (removed.Count < BatchSize)
+            {
+                break;
+            }
+
+            await Task.Delay(BatchPause, time, stopping).ConfigureAwait(false);
+        }
+
+        if (Removed > 0)
+        {
+            BellhopLog.RetentionCleanupRan(logger, _succeeded, _cancelled, _deadLettered, _batches);
+        }
+    }
+
+    private void Log(JobInfo job, BellhopOptions settings)
+    {
+        switch (job.State)
+        {
+            case JobState.DeadLettered:
+                _deadLettered++;
+                BellhopLog.RetentionDeadLetterRemoved(logger, job.Id, job.Name, node.Id, settings.RetentionDeadLettered);
+                break;
+            case JobState.Cancelled:
+                _cancelled++;
+                BellhopLog.RetentionJobRemoved(logger, job.Id, job.Name, job.State, node.Id, settings.RetentionCancelled);
+                break;
+            default:
+                _succeeded++;
+                BellhopLog.RetentionJobRemoved(logger, job.Id, job.Name, job.State, node.Id, settings.RetentionSucceeded);
+                break;
+        }
+    }
+}

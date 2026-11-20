@@ -17,6 +17,7 @@ internal sealed class BellhopWorker(
     PromotionDuty promotion,
     LeaseRecoveryDuty recovery,
     HeartbeatDuty heartbeat,
+    RetentionCleanupDuty cleanup,
     ILogger<BellhopWorker> logger)
 {
     private int _running;
@@ -38,7 +39,7 @@ internal sealed class BellhopWorker(
     public bool IsRunning => Volatile.Read(ref _running) == 1;
 
     /// <summary>Whether the worker has started and none of its loops has ended or faulted since.</summary>
-    public bool IsAlive => IsRunning && claims.IsAlive && promotion.IsAlive && recovery.IsAlive && heartbeat.IsAlive;
+    public bool IsAlive => IsRunning && claims.IsAlive && promotion.IsAlive && recovery.IsAlive && heartbeat.IsAlive && cleanup.IsAlive;
 
     private static int DefaultConcurrency => 2 * Environment.ProcessorCount;
 
@@ -52,6 +53,7 @@ internal sealed class BellhopWorker(
             promotion.Start(store);
             recovery.Start(store);
             heartbeat.Start(store);
+            cleanup.Start(store);
             claims.Start(store, Queues, ConcurrencyLimit);
             var queues = string.Join(", ", Queues);
             var concurrency = DescribeConcurrency();
@@ -93,7 +95,14 @@ internal sealed class BellhopWorker(
                 }
                 finally
                 {
-                    await heartbeat.StopAsync(ct).ConfigureAwait(false);
+                    try
+                    {
+                        await heartbeat.StopAsync(ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        await cleanup.StopAsync(ct).ConfigureAwait(false);
+                    }
                 }
             }
             finally

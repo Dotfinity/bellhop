@@ -36,6 +36,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _migrateCalls;
     private int _cancellationReads;
     private int _waitingStartCalls;
+    private int _cleanupCalls;
     private Exception? _schemaFailure;
 
     public IJobStore Inner => inner;
@@ -726,6 +727,34 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
         inner.GetOccurrencesAsync(recurringJobName, ct);
+
+    /// <summary>The RemoveExpiredJobsAsync calls that have answered or thrown.</summary>
+    public int CleanupCalls => Volatile.Read(ref _cleanupCalls);
+
+    /// <summary>
+    /// Called before each RemoveExpiredJobsAsync reaches the inner store, so a test can note the time, change jobs
+    /// meanwhile, or fail the call by throwing.
+    /// </summary>
+    public Action? BeforeCleanup { get; set; }
+
+    /// <summary>What each RemoveExpiredJobsAsync call that answered removed, in order.</summary>
+    public ConcurrentQueue<IReadOnlyList<JobInfo>> CleanupBatches { get; } = new();
+
+    public async Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct)
+    {
+        try
+        {
+            BeforeCleanup?.Invoke();
+            var removed = await inner.RemoveExpiredJobsAsync(succeededRetention, cancelledRetention, deadLetteredRetention, maxCount, ct);
+            CleanupBatches.Enqueue(removed);
+            return removed;
+        }
+        finally
+        {
+            Interlocked.Increment(ref _cleanupCalls);
+        }
+    }
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

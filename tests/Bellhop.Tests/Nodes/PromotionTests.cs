@@ -158,10 +158,12 @@ public sealed class PromotionTests
                     if (worker)
                     {
                         node.Store.PromoteCalls.Should().BeGreaterThan(0);
+                        await Eventually.Async(() => node.Store.CleanupCalls > 0, "the worker node ran retention cleanup");
                     }
                     else
                     {
                         node.Store.PromoteCalls.Should().Be(0, "a node without the worker runs no background duty");
+                        node.Store.CleanupCalls.Should().Be(0, "nor retention cleanup");
                     }
                 }
 

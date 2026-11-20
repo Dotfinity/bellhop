@@ -283,6 +283,7 @@ public sealed class OptionsBindingTests
         // The soft limit must not exceed the hard one, so each keeps to its own side of the other's default.
         _ when property.Name == nameof(BellhopOptions.PayloadSoftLimit) => (long)random.Next(1, (64 * 1024) + 1),
         _ when property.Name == nameof(BellhopOptions.PayloadHardLimit) => (long)random.Next(64 * 1024, (4 * 1024 * 1024) + 1),
+        _ when property.Name.StartsWith("Retention", StringComparison.Ordinal) => TimeSpan.FromMinutes(random.Next(1, 100_000)),
         var type when type == typeof(long) => (long)random.Next(1, int.MaxValue),
         var type when type == typeof(LogLevel) => random.Pick(Enum.GetValues<LogLevel>()),
         var type when type == typeof(TimeSpan) => TimeSpan.FromSeconds(random.Next(1, 3600)),

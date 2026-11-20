@@ -820,4 +820,41 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentNullException"><paramref name="recurringJobName"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct);
+
+    /// <summary>
+    /// Removes up to <paramref name="maxCount"/> finished jobs whose state's retention has passed: a
+    /// <see cref="JobState.Succeeded"/>, <see cref="JobState.Cancelled"/> or <see cref="JobState.DeadLettered"/> job that
+    /// has been in that state for longer than the retention given for it. Each is removed as <see cref="DeleteJobAsync"/>
+    /// removes a job, with its history, its parameters, its captured logs and its entries in the secondary index, and no
+    /// transition is recorded. Reads the store's clock once and changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A job has been in its state since its latest transition, as its history records it, so a job requeued and
+    /// finished again counts from when it finished last; both times are the store's. A member of a batch that has not
+    /// succeeded is never removed, so the batch can still complete or succeed. A job in any other state is never removed,
+    /// however old it is.
+    /// </para>
+    /// <para>
+    /// Each job's check and removal are one atomic step against every other call, so a job that a requeue or a claim has
+    /// moved first is left, and callers on any number of nodes at once remove each expired job exactly once; no caller
+    /// has to be chosen to clean up. A call that fails or is cancelled after it started may have removed some jobs, and
+    /// calling again removes the rest. Which expired jobs a call removes first is the store's choice.
+    /// </para>
+    /// </remarks>
+    /// <param name="succeededRetention">How long a succeeded job is kept; positive.</param>
+    /// <param name="cancelledRetention">How long a cancelled job is kept; positive.</param>
+    /// <param name="deadLetteredRetention">How long a dead-lettered job is kept; positive.</param>
+    /// <param name="maxCount">The most jobs to remove, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The jobs this call removed, as it found them; fewer than <paramref name="maxCount"/>, possibly none, when no more
+    /// had expired.
+    /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A retention is not positive, or <paramref name="maxCount"/> is less than 1.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct);
 }

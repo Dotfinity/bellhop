@@ -179,4 +179,24 @@ public sealed class BellhopOptions
     /// waiting first makes the node hand its jobs back at once.
     /// </summary>
     public TimeSpan ShutdownTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// How long a succeeded job is kept, counted from when it last succeeded by the store's clock, before retention
+    /// cleanup removes it with its history, parameters and captured logs; 7 days by default, at least 1 minute and at
+    /// most 3,650 days. Worker nodes clean up about once a minute, so a job can stay that much longer.
+    /// </summary>
+    public TimeSpan RetentionSucceeded { get; set; } = TimeSpan.FromDays(7);
+
+    /// <summary>
+    /// How long a cancelled job is kept, counted from when it was last cancelled, before retention cleanup removes it;
+    /// 7 days by default, with the bounds of <see cref="RetentionSucceeded"/>.
+    /// </summary>
+    public TimeSpan RetentionCancelled { get; set; } = TimeSpan.FromDays(7);
+
+    /// <summary>
+    /// How long a dead-lettered job is kept, counted from when it was last dead-lettered, before retention cleanup removes
+    /// it; 30 days by default, with the bounds of <see cref="RetentionSucceeded"/>. Until then it can be requeued, and
+    /// each removal is logged with the job's id and name.
+    /// </summary>
+    public TimeSpan RetentionDeadLettered { get; set; } = TimeSpan.FromDays(30);
 }

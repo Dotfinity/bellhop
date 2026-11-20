@@ -832,6 +832,52 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// One transaction of two statements: the first locks the expired jobs with <c>FOR UPDATE SKIP LOCKED</c>, so a job
+    /// another session holds, such as one being requeued, claimed or removed by another node, is left for a later call;
+    /// the second removes those still expired by what is committed once they are locked. The jobs go in ascending id
+    /// order. The schema has no batches and captured logs yet, so no job is held by a batch and none has logs to remove.
+    /// </remarks>
+    public async Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(succeededRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(cancelledRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(deadLetteredRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        IReadOnlyList<long> locked;
+        await using (var command = new NpgsqlCommand(_sql.LockExpiredJobs, connection, transaction))
+        {
+            AddRetentions(command.Parameters, succeededRetention, cancelledRetention, deadLetteredRetention);
+            Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+            locked = await ReadAllAsync(command, static reader => reader.GetInt64(0), ct).ConfigureAwait(false);
+        }
+
+        IReadOnlyList<JobInfo> removed = [];
+        if (locked.Count > 0)
+        {
+            await using var command = new NpgsqlCommand(_sql.RemoveExpiredJobs, connection, transaction);
+            AddRetentions(command.Parameters, succeededRetention, cancelledRetention, deadLetteredRetention);
+            Add(command.Parameters, "ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, locked.ToArray());
+            removed = await ReadAllAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return removed;
+
+        static void AddRetentions(NpgsqlParameterCollection parameters, TimeSpan succeeded, TimeSpan cancelled, TimeSpan deadLettered)
+        {
+            Add(parameters, "succeeded_retention", NpgsqlDbType.Interval, succeeded);
+            Add(parameters, "cancelled_retention", NpgsqlDbType.Interval, cancelled);
+            Add(parameters, "dead_lettered_retention", NpgsqlDbType.Interval, deadLettered);
+        }
+    }
+
+    /// <inheritdoc/>
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);

@@ -156,6 +156,13 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
         Record<IReadOnlyList<RecurringOccurrence>>(nameof(GetOccurrencesAsync));
 
+    public Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct)
+    {
+        _recorder.Write($"store {nameof(RemoveExpiredJobsAsync)}");
+        return Task.FromResult<IReadOnlyList<JobInfo>>([]);
+    }
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(RemoveAsync));

@@ -1,0 +1,305 @@
+using System.Globalization;
+using Bellhop.Jobs;
+using Bellhop.Storage;
+using Npgsql;
+
+namespace Bellhop.PostgreSql.Tests;
+
+/// <summary>
+/// Retention cleanup on the PostgreSQL store: a finished job past its state's retention goes with its history and index
+/// entries, judged by the database's clock; a job in any other state, or one another session holds, stays; and callers
+/// cleaning up at once remove each job once.
+/// </summary>
+public sealed class RetentionStoreTests(PostgresServer server)
+{
+    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan Week = TimeSpan.FromDays(7);
+    private static readonly TimeSpan Month = TimeSpan.FromDays(30);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public static TheoryData<JobState> FinishedStates => new(JobState.Succeeded, JobState.Cancelled, JobState.DeadLettered);
+
+    public static TheoryData<JobState> UnfinishedStates => new(
+        JobState.Scheduled, JobState.Enqueued, JobState.Processing, JobState.Failed, JobState.Unroutable, JobState.Awaiting);
+
+    [Theory]
+    [Trait("Req", "REQ-145")]
+    [Trait("Req", "INV-119")]
+    [Trait("Req", "TECH-37")]
+    [MemberData(nameof(FinishedStates))]
+    public async Task ExpiredJob_IsRemovedWithItsHistoryAndIndexEntries_WhileOneShortOfItsRetentionStays(JobState state)
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var expired = await FinishedAsync(db, store, state, RetentionOf(state) + TimeSpan.FromMinutes(1));
+        var kept = await FinishedAsync(db, store, state, RetentionOf(state) - TimeSpan.FromMinutes(1));
+        await store.AddAsync(expired, IJobIndex.TagIndex, "team:billing", Ct);
+        await store.AddAsync(expired, "correlation", "order-7", Ct);
+        await store.AddAsync(kept, IJobIndex.TagIndex, "team:billing", Ct);
+        var before = (await store.GetJobAsync(expired, Ct))!;
+
+        var removed = await RemoveAsync(store);
+
+        removed.Should().ContainSingle().Which.Should().BeEquivalentTo(before, "the call answers the job as it found it");
+        (await store.GetJobAsync(expired, Ct)).Should().BeNull();
+        (await store.GetJobHistoryAsync(expired, Ct)).Should().BeNull();
+        (await db.ScalarAsync<long>(FormattableString.Invariant($"SELECT count(*) FROM bellhop.job_transitions WHERE job_id = {Number(expired)}"))).Should().Be(0);
+        (await store.CountAsync("correlation", "order-7", Ct)).Should().Be(0);
+        (await store.QueryAsync(IJobIndex.TagIndex, "team:billing", new JobIndexPage(10), Ct)).Should().Equal(kept);
+        (await store.GetJobAsync(kept, Ct))!.State.Should().Be(state);
+        (await RemoveAsync(store)).Should().BeEmpty("a job is removed once");
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-145")]
+    [Trait("Req", "INV-118")]
+    [Trait("Req", "TECH-37")]
+    [MemberData(nameof(UnfinishedStates))]
+    public async Task JobInAnyOtherState_IsNeverRemoved_HoweverOld(JobState state)
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var id = await InStateAsync(db, store, state);
+        await db.ExecuteAsync("UPDATE bellhop.job_transitions SET at = at - interval '3000 days'");
+        await db.ExecuteAsync("UPDATE bellhop.jobs SET created_at = created_at - interval '3000 days'");
+        var before = (await store.GetJobAsync(id, Ct))!;
+
+        (await store.RemoveExpiredJobsAsync(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 100, Ct)).Should().BeEmpty();
+
+        (await store.GetJobAsync(id, Ct)).Should().BeEquivalentTo(before);
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-145")]
+    [Trait("Req", "REQ-104")]
+    [Trait("Req", "TECH-37")]
+    [MemberData(nameof(FinishedStates))]
+    public async Task EachState_IsJudgedByItsOwnRetention(JobState state)
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var jobs = new Dictionary<JobState, JobId>();
+        foreach (var finished in new[] { JobState.Succeeded, JobState.Cancelled, JobState.DeadLettered })
+        {
+            jobs[finished] = await FinishedAsync(db, store, finished, TimeSpan.FromDays(2));
+        }
+
+        var oneDay = TimeSpan.FromDays(1);
+        var removed = await store.RemoveExpiredJobsAsync(
+            state == JobState.Succeeded ? oneDay : Week,
+            state == JobState.Cancelled ? oneDay : Week,
+            state == JobState.DeadLettered ? oneDay : Month,
+            100,
+            Ct);
+
+        removed.Select(j => j.Id).Should().Equal(jobs[state]);
+        foreach (var (other, id) in jobs.Where(pair => pair.Key != state))
+        {
+            (await store.GetJobAsync(id, Ct))!.State.Should().Be(other);
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-145")]
+    [Trait("Req", "REQ-141")]
+    [Trait("Req", "TECH-37")]
+    public async Task RequeuedDeadLetterThatFailedAgain_CountsItsRetentionFromWhenItWasDeadLetteredLast()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var id = await FinishedAsync(db, store, JobState.DeadLettered, Month + TimeSpan.FromDays(5));
+        (await store.RequeueJobAsync(id, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
+        var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
+        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().BeTrue();
+
+        (await RemoveAsync(store)).Should().BeEmpty("it was dead-lettered again just now");
+
+        await db.ExecuteAsync(FormattableString.Invariant(
+            $"UPDATE bellhop.job_transitions SET at = at - interval '31 days' WHERE job_id = {Number(id)}"));
+        (await RemoveAsync(store)).Select(j => j.Id).Should().Equal(id);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-145")]
+    [Trait("Req", "REQ-109")]
+    [Trait("Req", "TECH-37")]
+    public async Task Call_RemovesAtMostMaxCount_InAscendingIdOrder_AndTheRestOnTheNextCalls()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var ids = new List<JobId>();
+        for (var i = 0; i < 5; i++)
+        {
+            ids.Add(await FinishedAsync(db, store, JobState.Succeeded, Week + TimeSpan.FromDays(1)));
+        }
+
+        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, Ct)).Select(j => j.Id).Should().Equal(ids.Take(2));
+        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, Ct)).Select(j => j.Id).Should().Equal(ids.Skip(2).Take(2));
+        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, Ct)).Select(j => j.Id).Should().Equal(ids.Skip(4));
+        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 2, Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-145")]
+    [Trait("Req", "TECH-37")]
+    public async Task ExpiredJobAnotherSessionHolds_IsSkippedWithoutWaiting_AndStaysOnceThatSessionRequeuesIt()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var held = await FinishedAsync(db, store, JobState.DeadLettered, Month + TimeSpan.FromDays(1));
+        var free = await FinishedAsync(db, store, JobState.DeadLettered, Month + TimeSpan.FromDays(1));
+        await using var other = await db.OpenAsync();
+        await using var change = await other.BeginTransactionAsync(Ct);
+        await ExecuteAsync(other, FormattableString.Invariant($"SELECT id FROM bellhop.jobs WHERE id = {Number(held)} FOR UPDATE"));
+
+        var removed = await RemoveAsync(store).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        removed.Select(j => j.Id).Should().Equal([free], "the held row is skipped, not waited for");
+        await ExecuteAsync(other, FormattableString.Invariant(
+            $"UPDATE bellhop.jobs SET state = {(int)JobState.Enqueued}, attempt = 0, enqueued_at = now() WHERE id = {Number(held)}"));
+        await ExecuteAsync(other, FormattableString.Invariant(
+            $"INSERT INTO bellhop.job_transitions (job_id, from_state, to_state, at, node, reason) VALUES ({Number(held)}, {(int)JobState.DeadLettered}, {(int)JobState.Enqueued}, now(), 'operator', {(int)JobTransitionReason.Requeued})"));
+        await change.CommitAsync(Ct);
+
+        (await RemoveAsync(store)).Should().BeEmpty("a requeued job is never removed");
+        (await store.GetJobAsync(held, Ct))!.State.Should().Be(JobState.Enqueued);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-145")]
+    [Trait("Req", "INV-118")]
+    [Trait("Req", "REQ-164")]
+    [Trait("Req", "TECH-37")]
+    public async Task CallersOnSeveralNodesAtOnce_RemoveEachExpiredJobExactlyOnce()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var ids = new HashSet<JobId>();
+        for (var i = 0; i < 60; i++)
+        {
+            ids.Add((await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId);
+        }
+
+        await db.ExecuteAsync(FormattableString.Invariant($"UPDATE bellhop.jobs SET state = {(int)JobState.Succeeded}"));
+        await db.ExecuteAsync("UPDATE bellhop.job_transitions SET at = at - interval '8 days'");
+        await using var second = db.CreateStore();
+        await using var third = db.CreateStore();
+        IJobStore[] stores = [store, second, third];
+        using var start = new ManualResetEventSlim();
+
+        var callers = stores.Select(caller => Task.Run(
+            async () =>
+            {
+                start.Wait(Ct);
+                var mine = new List<JobId>();
+                while (await caller.RemoveExpiredJobsAsync(Week, Week, Month, 4, Ct) is { Count: > 0 } batch)
+                {
+                    mine.AddRange(batch.Select(j => j.Id));
+                }
+
+                return mine;
+            },
+            Ct)).ToList();
+        start.Set();
+        var removed = (await Task.WhenAll(callers)).SelectMany(mine => mine).ToList();
+
+        removed.Should().OnlyHaveUniqueItems("no job is removed twice").And.BeEquivalentTo(ids);
+        (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(0);
+        (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.job_transitions")).Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-145")]
+    [Trait("Req", "TECH-31")]
+    [Trait("Req", "TECH-37")]
+    public async Task Call_RejectsARetentionThatIsNotPositiveAndACountBelowOne_AndHonoursCancellation()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var id = await FinishedAsync(db, store, JobState.Succeeded, Month);
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(TimeSpan.Zero, Week, Month, 1, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, -Week, Month, 1, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, Week, TimeSpan.Zero, 1, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, Week, Month, 0, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, Week, Month, 1, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+
+        (await store.GetJobAsync(id, Ct)).Should().NotBeNull("a refused or cancelled call removes nothing");
+    }
+
+    private static Task<IReadOnlyList<JobInfo>> RemoveAsync(PostgreSqlJobStore store) => store.RemoveExpiredJobsAsync(Week, Week, Month, 100, Ct);
+
+    private static TimeSpan RetentionOf(JobState state) => state == JobState.DeadLettered ? Month : Week;
+
+    private static JobClaim Claim(string queue = "default", string name = "PlainJob") => new("node-a", [queue], [name], Lease);
+
+    private static JobFailure Failure() =>
+        new("System.InvalidOperationException", "it failed", "System.InvalidOperationException: it failed\n   at Somewhere()");
+
+    private static string Number(JobId id) => long.Parse(id.Value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
+
+    private static async Task ExecuteAsync(NpgsqlConnection connection, string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    /// <summary>A job run once into <paramref name="state"/>, with its whole history moved <paramref name="ago"/> back.</summary>
+    private static async Task<JobId> FinishedAsync(TestDatabase db, PostgreSqlJobStore store, JobState state, TimeSpan ago)
+    {
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: 1), "client", Ct)).JobId;
+        var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
+        claimed.Job.Id.Should().Be(id);
+        if (state == JobState.Cancelled)
+        {
+            await store.CancelJobAsync(id, "operator", Ct);
+        }
+
+        var ended = state switch
+        {
+            JobState.Succeeded => await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct),
+            JobState.Cancelled => await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct),
+            JobState.DeadLettered => await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Not a finished state."),
+        };
+        ended.Should().BeTrue();
+        await db.ExecuteAsync(string.Create(
+            CultureInfo.InvariantCulture,
+            $"UPDATE bellhop.job_transitions SET at = at - interval '{(long)ago.TotalSeconds} seconds' WHERE job_id = {Number(id)}"));
+        return id;
+    }
+
+    /// <summary>A job brought into <paramref name="state"/> through the store, or by SQL for Awaiting, which no operation makes yet.</summary>
+    private static async Task<JobId> InStateAsync(TestDatabase db, PostgreSqlJobStore store, JobState state)
+    {
+        switch (state)
+        {
+            case JobState.Scheduled:
+                return (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromDays(1)), "client", Ct)).JobId;
+            case JobState.Unroutable:
+                var unroutable = (await store.CreateJobAsync(new NewJob("NobodyHandlesThis", "{}", "default"), "client", Ct)).JobId;
+                await db.ExecuteAsync("UPDATE bellhop.jobs SET enqueued_at = enqueued_at - interval '1 hour'");
+                (await store.MarkUnroutableJobsAsync(TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5), 10, "sweeper", Ct)).Should().ContainSingle();
+                return unroutable;
+            case JobState.Awaiting:
+                var awaiting = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+                await db.ExecuteAsync(FormattableString.Invariant($"UPDATE bellhop.jobs SET state = {(int)JobState.Awaiting} WHERE id = {Number(awaiting)}"));
+                return awaiting;
+            case JobState.Enqueued:
+                return (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        }
+
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
+        if (state == JobState.Failed)
+        {
+            (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().BeTrue();
+        }
+
+        (await store.GetJobAsync(id, Ct))!.State.Should().Be(state);
+        return id;
+    }
+}

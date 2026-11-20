@@ -767,4 +767,29 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2125, EventName = "WaitingOccurrencesRecovered", Level = LogLevel.Information,
         Message = "Bellhop starts the recurring jobs' waiting occurrences again, after {FailedPasses} failed passes in a row.")]
     public static partial void WaitingOccurrencesRecovered(ILogger logger, int failedPasses);
+
+    [LoggerMessage(EventId = 2140, EventName = "RetentionDeadLetterRemoved", Level = LogLevel.Information,
+        Message = "Dead-lettered job {JobId} (\"{JobName}\") was removed by retention cleanup on node {Node}, with its history, " +
+            "parameters, captured logs and tags: it had been dead-lettered for longer than RetentionDeadLettered ({Retention}).")]
+    public static partial void RetentionDeadLetterRemoved(ILogger logger, JobId jobId, string jobName, string node, TimeSpan retention);
+
+    [LoggerMessage(EventId = 2141, EventName = "RetentionJobRemoved", Level = LogLevel.Debug,
+        Message = "Job {JobId} (\"{JobName}\") was removed by retention cleanup on node {Node}, with its history, parameters, " +
+            "captured logs and tags: it had been {State} for longer than its retention ({Retention}).")]
+    public static partial void RetentionJobRemoved(ILogger logger, JobId jobId, string jobName, JobState state, string node, TimeSpan retention);
+
+    [LoggerMessage(EventId = 2142, EventName = "RetentionCleanupRan", Level = LogLevel.Information,
+        Message = "Retention cleanup on this node removed {Succeeded} succeeded, {Cancelled} cancelled and {DeadLettered} " +
+            "dead-lettered jobs past their retention, in {Batches} batches.")]
+    public static partial void RetentionCleanupRan(ILogger logger, int succeeded, int cancelled, int deadLettered, int batches);
+
+    [LoggerMessage(EventId = 2143, EventName = "RetentionCleanupFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not remove the finished jobs past their retention (failed runs in a row: {FailedRuns}); it " +
+            "tries again in {Interval}. This run removed {Removed} jobs before the failure, each logged; the others stay " +
+            "stored until a run succeeds. A batch whose answer was lost may still have removed jobs, which are then not logged.")]
+    public static partial void RetentionCleanupFailed(ILogger logger, int failedRuns, TimeSpan interval, int removed, Exception exception);
+
+    [LoggerMessage(EventId = 2144, EventName = "RetentionCleanupRecovered", Level = LogLevel.Information,
+        Message = "Bellhop removes the finished jobs past their retention again, after {FailedRuns} failed runs in a row.")]
+    public static partial void RetentionCleanupRecovered(ILogger logger, int failedRuns);
 }
