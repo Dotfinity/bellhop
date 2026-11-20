@@ -162,4 +162,39 @@ public sealed class ProcessingControlStoreTests(PostgresServer server)
         claims.OfType<ClaimedJob>().Should().HaveCount(2);
         (await db.ScalarAsync<long>($"SELECT count(*) FROM bellhop.jobs WHERE state = {(int)JobState.Processing}")).Should().Be(2);
     }
+
+    [Fact]
+    [Trait("Req", "TECH-37")]
+    [Trait("Req", "NFR-55")]
+    public async Task QueueDepths_CountTheEnqueuedJobsOfEachQueue_PausedQueuesIncluded_ButNoJobThatIsNotEnqueued()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        (await store.GetQueueDepthsAsync(Ct)).Should().BeEmpty();
+        foreach (var queue in new[] { "mail", "mail", "reports", "paused" })
+        {
+            await store.CreateJobAsync(Plain(queue), "client", Ct);
+        }
+
+        await store.CreateJobAsync(new NewJob("PlainJob", "{}", "later", delay: TimeSpan.FromHours(1)), "client", Ct);
+        await store.SetQueuePausedAsync("paused", true, Ct);
+        await store.ClaimJobAsync(Claim("reports"), Ct);
+
+        (await store.GetQueueDepthsAsync(Ct)).Should().BeEquivalentTo(new Dictionary<string, long> { ["mail"] = 2, ["paused"] = 1 });
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-37")]
+    [Trait("Req", "NFR-55")]
+    public async Task Claim_SaysHowLongTheJobHadWaitedSinceItWasEnqueued_ByTheDatabaseClock()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var id = (await store.CreateJobAsync(Plain("default"), "client", Ct)).JobId;
+        await db.MoveBackAsync(id, "enqueued_at", 90);
+
+        var claimed = (await store.ClaimJobAsync(Claim("default"), Ct))!;
+
+        claimed.Waited.Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(90)).And.BeLessThan(TimeSpan.FromSeconds(150));
+    }
 }

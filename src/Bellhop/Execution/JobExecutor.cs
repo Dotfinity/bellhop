@@ -34,12 +34,22 @@ internal sealed class JobExecutor(
     // once the filters returned one.
     private readonly ConcurrentDictionary<JobRegistration, Lazy<Type[]>> _middleware = new();
 
-    /// <summary>Runs the job's middleware and handler once.</summary>
+    /// <summary>Runs the job's middleware and handler once, exposing the trace context stored on the job.</summary>
     /// <param name="job">The claimed job.</param>
     /// <param name="reportProgress">Takes each progress report the handler makes through its context.</param>
     /// <param name="ct">The token the handler is given.</param>
     /// <returns>Why the execution failed, which is not thrown, and the parameters it set.</returns>
-    public async Task<ExecutionOutcome> ExecuteAsync(JobInfo job, Func<double, string?, Task> reportProgress, CancellationToken ct)
+    public Task<ExecutionOutcome> ExecuteAsync(JobInfo job, Func<double, string?, Task> reportProgress, CancellationToken ct) =>
+        ExecuteAsync(job, ReadTraceContext(job), reportProgress, ct);
+
+    /// <summary>Runs the job's middleware and handler once.</summary>
+    /// <param name="job">The claimed job.</param>
+    /// <param name="traceContext">The trace context the job's context exposes: its execution's span, when there is one.</param>
+    /// <param name="reportProgress">Takes each progress report the handler makes through its context.</param>
+    /// <param name="ct">The token the handler is given.</param>
+    /// <returns>Why the execution failed, which is not thrown, and the parameters it set.</returns>
+    public async Task<ExecutionOutcome> ExecuteAsync(
+        JobInfo job, ActivityContext traceContext, Func<double, string?, Task> reportProgress, CancellationToken ct)
     {
         if (!jobs.TryResolve(job.Name, out var registration))
         {
@@ -52,7 +62,7 @@ internal sealed class JobExecutor(
         JobContext context;
         try
         {
-            context = CreateContext(job, registration, reportProgress);
+            context = CreateContext(job, registration, traceContext, reportProgress);
         }
         catch (Exception exception)
         {
@@ -105,7 +115,8 @@ internal sealed class JobExecutor(
         return new ExecutionOutcome(failure, context.Parameters.TakeChanges());
     }
 
-    private JobContext CreateContext(JobInfo job, JobRegistration registration, Func<double, string?, Task> reportProgress)
+    private JobContext CreateContext(
+        JobInfo job, JobRegistration registration, ActivityContext traceContext, Func<double, string?, Task> reportProgress)
     {
         return new JobContext(
             job.Id,
@@ -120,7 +131,7 @@ internal sealed class JobExecutor(
             batchId: null,
             correlationId: null,
             new JobParameters(serializer, ReadStoredParameters(job)),
-            ReadTraceContext(job),
+            traceContext,
             new JobLogger(loggers.CreateLogger(registration.HandlerType.FullName ?? registration.HandlerType.Name), new JobLogScope(job.Id, job.Name, job.Attempt)),
             reportProgress);
     }
@@ -188,7 +199,8 @@ internal sealed class JobExecutor(
         }
     }
 
-    private ActivityContext ReadTraceContext(JobInfo job)
+    /// <summary>The trace context stored on the job; the default, logged, when another writer stored an invalid one.</summary>
+    public ActivityContext ReadTraceContext(JobInfo job)
     {
         if (job.TraceParent is null)
         {

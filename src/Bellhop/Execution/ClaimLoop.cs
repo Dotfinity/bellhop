@@ -1,9 +1,11 @@
+using System.Diagnostics;
 using Bellhop.Events;
 using Bellhop.Health;
 using Bellhop.Jobs;
 using Bellhop.Logging;
 using Bellhop.Nodes;
 using Bellhop.Storage;
+using Bellhop.Telemetry;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -60,6 +62,8 @@ internal sealed class ClaimLoop(
     RetryDecider retries,
     JobEventDispatcher events,
     HealthSignals health,
+    BellhopTracing tracing,
+    BellhopMetrics metrics,
     NodeIdentity node,
     TimeProvider time,
     ILogger<ClaimLoop> logger) : IDisposable
@@ -110,6 +114,7 @@ internal sealed class ClaimLoop(
         var stopping = _stopping.Token;
         var handingBack = _handingBack.Token;
         var watch = _watch = new CancellationWatch(store, node, options.Value.PollInterval, time, logger);
+        metrics.ObserveWorker(queues, RunningCount);
 
         // Until the jobs are handed back: a draining node still signals the handlers of the jobs it runs.
         _watching = Task.Run(() => watch.RunAsync(RunningJobs, handingBack), CancellationToken.None);
@@ -240,6 +245,14 @@ internal sealed class ClaimLoop(
     private static List<KeyValuePair<Task, JobRun>> StillRunning(KeyValuePair<Task, JobRun>[] running) =>
         [.. running.Where(r => !r.Key.IsCompleted)];
 
+    private int RunningCount()
+    {
+        lock (_gate)
+        {
+            return _executions.Count;
+        }
+    }
+
     private JobRun[] RunningJobs()
     {
         lock (_gate)
@@ -328,6 +341,7 @@ internal sealed class ClaimLoop(
             if (await store.ReleaseJobAsync(job.Id, run.Claimed.LeaseToken, node.Id, CancellationToken.None).ConfigureAwait(false))
             {
                 BellhopLog.JobReleasedAtShutdown(logger, job.Id, job.Name, job.Attempt, node.Id);
+                metrics.Interrupted(job);
                 return;
             }
         }
@@ -506,6 +520,7 @@ internal sealed class ClaimLoop(
 
             var job = claimed.Job;
             BellhopLog.JobClaimed(logger, job.Id, job.Name, job.Attempt, job.LeaseExpiresAt);
+            metrics.Started(job, claimed.Waited);
             var lease = new LeaseReckoning(time, claim.LeaseDuration, job.Id, logger);
 
             // Counted from the claim, so the attempt's time includes its OnStarted observers. Made before the run starts, so
@@ -561,8 +576,13 @@ internal sealed class ClaimLoop(
     {
         var claimed = run.Claimed;
         var job = claimed.Job;
+        Activity? activity = null;
         try
         {
+            var stored = executor.ReadTraceContext(job);
+
+            // Current for the run's flow, so the handler's own spans and the jobs it creates belong to the execution.
+            activity = tracing.StartProcess(job, stored);
             using var timeout = run.Timeout;
             ExecutionOutcome outcome;
             RunEnd end;
@@ -583,11 +603,12 @@ internal sealed class ClaimLoop(
                     }
 
                     // The timeout signals the handler's token, and so do a cancellation request and the shutdown.
-                    (outcome, var abandoned) = await ExecuteAsync(run, lease).ConfigureAwait(false);
+                    (outcome, var abandoned, var duration) = await ExecuteAsync(run, lease, activity?.Context ?? stored).ConfigureAwait(false);
                     if (!abandoned && !run.CancellationRequested && !timeout.TimedOut && timeout.ShutdownSignalled &&
                         outcome.Failure is OperationCanceledException)
                     {
                         // The handler honoured the shutdown: not a failure, and the check settles the job as if still running.
+                        metrics.ExecutionEnded(job, duration, failure: null);
                         run.EndCancelledForShutdown();
                         return;
                     }
@@ -595,11 +616,20 @@ internal sealed class ClaimLoop(
                     if (!run.TryEnd())
                     {
                         // The shutdown check found the handler still running and settled the job first.
+                        metrics.ExecutionEnded(job, duration, failure: null);
                         return;
                     }
 
                     // Still under the heartbeat, so a slow retry policy cannot let the lease run out.
                     end = await DecideAsync(store, run, outcome, abandoned).ConfigureAwait(false);
+
+                    // An attempt whose handler threw or timed out carries its exception, whatever came of it.
+                    metrics.ExecutionEnded(job, duration, end.Exception);
+                    if (end.Exception is { } failed)
+                    {
+                        metrics.AttemptFailed(job, failed);
+                        BellhopTracing.Failed(activity, failed);
+                    }
                 }
                 finally
                 {
@@ -631,6 +661,9 @@ internal sealed class ClaimLoop(
             {
                 slots.Release();
             }
+
+            // After the slot: an application's listener that throws as the span ends cannot keep it.
+            activity?.Dispose();
         }
     }
 
@@ -638,19 +671,25 @@ internal sealed class ClaimLoop(
     /// Runs the job's middleware and handler with the run's token. A run still going when the timeout signals it gets the
     /// grace period to end, and one still going after that is abandoned to run on in the process.
     /// </summary>
-    /// <returns>How the handler ended, and whether it was abandoned instead, still running.</returns>
-    private async Task<(ExecutionOutcome Outcome, bool Abandoned)> ExecuteAsync(JobRun run, LeaseReckoning lease)
+    /// <returns>
+    /// How the handler ended, whether it was abandoned instead, still running, and how long it ran until it ended or was
+    /// abandoned.
+    /// </returns>
+    private async Task<(ExecutionOutcome Outcome, bool Abandoned, TimeSpan Duration)> ExecuteAsync(
+        JobRun run, LeaseReckoning lease, ActivityContext traceContext)
     {
         var job = run.Job;
         var timeout = run.Timeout;
+        var started = time.GetTimestamp();
 
         // On a thread of its own, so a handler that blocks without awaiting can still be abandoned.
-        var execution = Task.Run(() => executor.ExecuteAsync(job, lease.ReportProgressAsync, timeout.Token), CancellationToken.None);
+        var execution = Task.Run(() => executor.ExecuteAsync(job, traceContext, lease.ReportProgressAsync, timeout.Token), CancellationToken.None);
         run.Started(execution);
         var ended = await timeout.WaitAsync(
             execution,
             () => BellhopLog.JobTimeoutSignalled(logger, job.Id, job.Name, job.Attempt, timeout.Timeout, timeout.GracePeriod)).ConfigureAwait(false);
-        return ended ? (await execution.ConfigureAwait(false), false) : (new ExecutionOutcome(null, null), true);
+        var outcome = ended ? await execution.ConfigureAwait(false) : new ExecutionOutcome(null, null);
+        return (outcome, !ended, time.GetElapsedTime(started));
     }
 
     /// <summary>
@@ -835,6 +874,7 @@ internal sealed class ClaimLoop(
         if (recorded is not null)
         {
             BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
+            metrics.Succeeded(job);
             await events.SucceededAsync(EventOf(job), stopping).ConfigureAwait(false);
         }
     }
@@ -885,11 +925,13 @@ internal sealed class ClaimLoop(
         {
             case JobState.Failed:
                 BellhopLog.JobRetryScheduled(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, verdict.Delay!.Value);
+                metrics.Retried(job);
                 await events.FailedAsync(jobEvent, stopping).ConfigureAwait(false);
                 break;
             case JobState.DeadLettered:
                 BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, verdict.Reason);
                 health.JobDeadLettered();
+                metrics.DeadLettered(job);
                 await events.DeadLetteredAsync(jobEvent, stopping).ConfigureAwait(false);
                 break;
             case JobState.Cancelled:

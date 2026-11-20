@@ -934,6 +934,15 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    public async Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var command = _dataSource.CreateCommand(_sql.GetQueueDepths);
+        var depths = await ReadAllAsync(command, static reader => (Queue: reader.GetString(0), Count: reader.GetInt64(1)), ct).ConfigureAwait(false);
+        return depths.ToDictionary(depth => depth.Queue, depth => depth.Count, StringComparer.Ordinal);
+    }
+
+    /// <inheritdoc/>
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -1310,7 +1319,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
             if (!reader.IsDBNull(1))
             {
-                claimed = new ClaimedJob(ReadJob(reader, 1), reader.GetString(21));
+                claimed = new ClaimedJob(ReadJob(reader, 1), reader.GetString(21), reader.GetFieldValue<TimeSpan>(22));
             }
         }
 

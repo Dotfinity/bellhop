@@ -799,6 +799,8 @@ public sealed class EnqueueTests
         public Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
             _inner.ClaimJobByIdAsync(jobId, node, leaseDuration, ct);
 
+        public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) => _inner.GetQueueDepthsAsync(ct);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.AddAsync(jobId, index, value, ct);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.RemoveAsync(jobId, index, value, ct);

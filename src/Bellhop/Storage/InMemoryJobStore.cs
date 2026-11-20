@@ -1151,6 +1151,19 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <inheritdoc/>
+    public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyDictionary<string, long>>(_enqueued
+                .Where(queue => queue.Value.Count > 0)
+                .ToDictionary(queue => queue.Key, queue => (long)queue.Value.Count, StringComparer.Ordinal));
+        }
+    }
+
     /// <summary>Every stored job, in the order the jobs were created, for the test harness's assertions.</summary>
     internal IReadOnlyList<JobInfo> ListJobs()
     {
@@ -1749,7 +1762,8 @@ public sealed class InMemoryJobStore : IJobStore
         job.LeaseExpiresAt = expiresAt;
         job.ClaimsByToken.Add(job.LeaseToken, job.History.Count);
         job.Record(JobState.Enqueued, JobState.Processing, now, node, JobTransitionReason.Claimed);
-        return new ClaimedJob(job.ToInfo(), job.LeaseToken);
+        var waited = now > job.EnqueuedAt ? now - job.EnqueuedAt : TimeSpan.Zero;
+        return new ClaimedJob(job.ToInfo(), job.LeaseToken, waited);
     }
 
     private void RemoveEnqueued(string queue, SortedSet<WaitingJob> waiting, WaitingJob entry)

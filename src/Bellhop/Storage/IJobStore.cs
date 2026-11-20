@@ -1002,4 +1002,18 @@ public interface IJobStore : IJobIndex
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct);
+
+    /// <summary>
+    /// Counts the <see cref="JobState.Enqueued"/> jobs of each queue that has any, waiting to be claimed: those in a
+    /// paused queue and those a queue's concurrency limit holds back included; scheduled, failed and unroutable jobs not.
+    /// Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// The queue-depth gauge reads it while metrics are collected, at most once per PollInterval on each node, so it must
+    /// be one cheap query. The counts need not be one consistent snapshot across queues.
+    /// </remarks>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>Each queue with at least one enqueued job, and how many it has; empty when no job is enqueued.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct);
 }

@@ -17,6 +17,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 {
     private readonly ConcurrentDictionary<string, int> _claimsAnswered = new(StringComparer.Ordinal);
     private int _promoteCalls;
+    private int _queueDepthCalls;
     private int _capabilityReads;
     private int _claimCalls;
     private int _renewCalls;
@@ -43,6 +44,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public IJobStore Inner => inner;
 
     public int PromoteCalls => Volatile.Read(ref _promoteCalls);
+
+    /// <summary>The queue-depth reads that reached this store.</summary>
+    public int QueueDepthCalls => Volatile.Read(ref _queueDepthCalls);
+
+    /// <summary>When set, every queue-depth read throws it.</summary>
+    public Exception? QueueDepthFailure { get; set; }
 
     public int CapabilityReads => Volatile.Read(ref _capabilityReads);
 
@@ -822,6 +829,17 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
         inner.ClaimJobByIdAsync(jobId, node, leaseDuration, ct);
 
+    public async Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct)
+    {
+        Interlocked.Increment(ref _queueDepthCalls);
+        if (QueueDepthFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        return await inner.GetQueueDepthsAsync(ct);
+    }
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.RemoveAsync(jobId, index, value, ct);
@@ -862,7 +880,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
                 TraceState = job.TraceState,
                 Parameters = CorruptParameters is { } corrupt ? corrupt(job.Parameters)! : job.Parameters,
             },
-            claimed.LeaseToken);
+            claimed.LeaseToken,
+            claimed.Waited);
     }
 
     private async Task<T> CallAsync<T>(Func<Task<T>> call, Action<T>? answered)

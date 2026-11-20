@@ -114,9 +114,10 @@ public sealed class ClaimStoreTests
         FluentActions.Invoking(() => new JobClaim("node", queues, names, TimeSpan.Zero)).Should().Throw<ArgumentOutOfRangeException>();
 
         var job = new JobInfo { Id = new JobId("j1"), Name = "PlainJob", State = JobState.Processing, Queue = "default", Payload = "{}", CreatedAt = JobNode.Start };
-        new ClaimedJob(job, "token").ToString().Should().Be("ClaimedJob j1", "printing a claim shows neither its payload nor its token");
-        FluentActions.Invoking(() => new ClaimedJob(job, "")).Should().Throw<ArgumentException>();
-        FluentActions.Invoking(() => new ClaimedJob(job, new string('t', ClaimedJob.MaxLeaseTokenLength + 1))).Should().Throw<ArgumentException>();
+        new ClaimedJob(job, "token", TimeSpan.Zero).ToString().Should().Be("ClaimedJob j1", "printing a claim shows neither its payload nor its token");
+        FluentActions.Invoking(() => new ClaimedJob(job, "", TimeSpan.Zero)).Should().Throw<ArgumentException>();
+        FluentActions.Invoking(() => new ClaimedJob(job, new string('t', ClaimedJob.MaxLeaseTokenLength + 1), TimeSpan.Zero)).Should().Throw<ArgumentException>();
+        FluentActions.Invoking(() => new ClaimedJob(job, "token", TimeSpan.FromTicks(-1))).Should().Throw<ArgumentOutOfRangeException>();
     }
 
     [Fact]

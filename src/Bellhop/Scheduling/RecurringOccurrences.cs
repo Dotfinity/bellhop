@@ -5,6 +5,7 @@ using Bellhop.Logging;
 using Bellhop.Nodes;
 using Bellhop.Serialization;
 using Bellhop.Storage;
+using Bellhop.Telemetry;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -20,6 +21,7 @@ internal sealed class RecurringOccurrences(
     JobPayloads payloads,
     NodeIdentity identity,
     JobEventDispatcher events,
+    BellhopMetrics metrics,
     IOptions<BellhopOptions> bellhopOptions,
     ILogger<RecurringOccurrences> logger)
 {
@@ -116,6 +118,7 @@ internal sealed class RecurringOccurrences(
         {
             case RecurringOccurrenceState.Started when decision.Job is { } job:
                 BellhopLog.RecurringOccurrenceStarted(logger, occurrence.Id, occurrence.RecurringJobName, occurrence.ScheduledFor, job.Id, job.Name);
+                metrics.Enqueued(job.Name, job.Queue);
                 await events.EnqueuedAsync(
                     new JobEvent { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = identity.Id }, ct).ConfigureAwait(false);
                 break;

@@ -230,6 +230,9 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) => Task.FromResult<ClaimedJob?>(null);
 
+    public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) =>
+        Record<IReadOnlyDictionary<string, long>>(nameof(GetQueueDepthsAsync));
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(RemoveAsync));

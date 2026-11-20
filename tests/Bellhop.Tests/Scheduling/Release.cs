@@ -5,6 +5,7 @@ using Bellhop.Nodes;
 using Bellhop.Scheduling;
 using Bellhop.Serialization;
 using Bellhop.Storage;
+using Bellhop.Telemetry;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -56,9 +57,11 @@ internal sealed class Release(params (string Name, ISchedule Schedule, PlainJob?
         var options = Options.Create(new BellhopOptions());
         var identity = new NodeIdentity();
         var misses = Misses(factory, identity);
-        var occurrences = new RecurringOccurrences(registry, payloads, identity, misses.Events, options, factory.CreateLogger<RecurringOccurrences>());
         var node = new NodeStore();
         node.Running(store);
+        var metrics = new BellhopMetrics(new QueueDepths(node, new FakeTimeProvider(), options, factory.CreateLogger<QueueDepths>()));
+        var occurrences = new RecurringOccurrences(
+            registry, payloads, identity, misses.Events, metrics, options, factory.CreateLogger<RecurringOccurrences>());
         var manager = new RecurringJobManager(
             registry, payloads, code, occurrences, misses.Reports, node, identity, options, factory.CreateLogger<RecurringJobManager>());
         var trigger = new RecurringTrigger(code, occurrences, misses.Reports, options, new FakeTimeProvider(), factory.CreateLogger<RecurringTrigger>());

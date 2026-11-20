@@ -3,6 +3,7 @@ using Bellhop.Health;
 using Bellhop.Jobs;
 using Bellhop.Logging;
 using Bellhop.Storage;
+using Bellhop.Telemetry;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -31,6 +32,7 @@ internal sealed class LeaseRecoveryDuty(
     IOptions<BellhopOptions> options,
     JobEventDispatcher events,
     HealthSignals health,
+    BellhopMetrics metrics,
     NodeIdentity node,
     TimeProvider time,
     ILogger<LeaseRecoveryDuty> logger) : IDisposable
@@ -147,11 +149,13 @@ internal sealed class LeaseRecoveryDuty(
         foreach (var job in recovered)
         {
             var jobEvent = EventOf(job);
+            metrics.Interrupted(job);
             switch (job.State)
             {
                 case JobState.DeadLettered:
                     BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, JobTransitionReason.Interrupted);
                     health.JobDeadLettered();
+                    metrics.DeadLettered(job);
                     Track(Task.Run(() => events.DeadLetteredAsync(jobEvent, stopping), CancellationToken.None));
                     break;
                 case JobState.Cancelled:

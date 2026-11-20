@@ -7,6 +7,7 @@ using Bellhop.Nodes;
 using Bellhop.Scheduling;
 using Bellhop.Serialization;
 using Bellhop.Storage;
+using Bellhop.Telemetry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -69,6 +70,9 @@ public static class BellhopServiceCollectionExtensions
         services.TryAddSingleton<RecurringMissReports>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringDefinitionCheck>());
         services.TryAddSingleton<ClockSkewMonitor>();
+        services.TryAddSingleton<BellhopTracing>();
+        services.TryAddSingleton<QueueDepths>();
+        services.TryAddSingleton<BellhopMetrics>();
         registration.AddStoreServices(services);
         services.TryAddSingleton(_ => BuildTooling.FromEntryAssembly());
 

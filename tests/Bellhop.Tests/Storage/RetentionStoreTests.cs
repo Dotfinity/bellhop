@@ -472,7 +472,7 @@ public sealed class RetentionStoreTests
     private static async Task<JobId> FinishedWithEverythingAsync(InMemoryJobStore store, JobState state, string correlation = "order-7")
     {
         var (id, token) = await DeadLetters.ClaimedAsync(store, DeadLetters.Plain(), parameters: Cursor);
-        await EndAsync(store, new ClaimedJob(store.Job(id), token), state);
+        await EndAsync(store, new ClaimedJob(store.Job(id), token, TimeSpan.Zero), state);
         store.AddLogLineForTest(id, "attempt 1 started").Should().BeTrue();
         await store.AddAsync(id, IJobIndex.TagIndex, Tag, Ct);
         await store.AddAsync(id, "correlation", correlation, Ct);

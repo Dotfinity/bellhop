@@ -105,7 +105,7 @@ internal sealed class StoreSql
                     lease_token = lpad(nextval('{s}.lease_tokens')::text, 19, '0'), lease_expires_at = now() + @lease
                 FROM candidate
                 WHERE j.id = candidate.id AND now() + @lease <= {MaxTime}
-                RETURNING {JobColumns("j")}
+                RETURNING {JobColumns("j")}, greatest(now() - coalesce(j.enqueued_at, now()), interval '0') AS waited
             ), recorded AS (
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason, lease_token)
                 SELECT id, {enqueued}, {processing}, now(), @node, {Number(JobTransitionReason.Claimed)}, lease_token FROM claimed
@@ -456,6 +456,8 @@ internal sealed class StoreSql
                 AND NOT EXISTS (SELECT 1 FROM {s}.queues AS c WHERE c.name = j.queue AND c.is_paused)
             """;
 
+        GetQueueDepths = $"SELECT j.queue, count(*) FROM {s}.jobs AS j WHERE j.state = {enqueued} GROUP BY j.queue";
+
         const string RecurringColumns =
             "name, origin, state, state_before_orphan, job_name, schedule, time_mode, time_zone, misfire_policy, " +
             "overlap_policy, orphan_policy, allow_runtime_override, payload, definition_hash, next_run_at, version";
@@ -612,6 +614,8 @@ internal sealed class StoreSql
     public string GetNodes { get; }
 
     public string GetSchedulingLag { get; }
+
+    public string GetQueueDepths { get; }
 
     public string GetRecurringJobs { get; }
 

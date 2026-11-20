@@ -159,6 +159,20 @@ internal static partial class BellhopLog
             "makes no further attempt to reach the store, and started no worker and no background duty.")]
     public static partial void NodeStoppedWhileStarting(ILogger logger);
 
+    [LoggerMessage(EventId = 1032, EventName = "QueueDepthReadFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not read the queue depths from the store for the bellhop.queue.depth gauge (failed reads in " +
+            "a row: {FailedReads}); the gauge reports the depths it read last, and the next collection tries again. While " +
+            "the failures last, they are logged at Debug as QueueDepthReadStillFailing, and here again once a minute.")]
+    public static partial void QueueDepthReadFailed(ILogger logger, int failedReads, Exception exception);
+
+    [LoggerMessage(EventId = 1033, EventName = "QueueDepthReadStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not read the queue depths from the store (failed reads in a row: {FailedReads}).")]
+    public static partial void QueueDepthReadStillFailing(ILogger logger, int failedReads, Exception exception);
+
+    [LoggerMessage(EventId = 1034, EventName = "QueueDepthReadRecovered", Level = LogLevel.Information,
+        Message = "Bellhop reads the queue depths again, after {FailedReads} failed reads in a row.")]
+    public static partial void QueueDepthReadRecovered(ILogger logger, int failedReads);
+
     [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
         Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +
             "The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job.")]

@@ -81,6 +81,21 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
     }
 
     [Fact]
+    [Trait("Req", "TECH-97")]
+    [Trait("Req", "TECH-98")]
+    [Trait("Req", "TECH-99")]
+    public void NoPackage_ReferencesOpenTelemetry_AndNoneExportsToPrometheus()
+    {
+        static bool IsTelemetryPackage(string id) =>
+            id.StartsWith("OpenTelemetry", StringComparison.OrdinalIgnoreCase) || id.Contains("Prometheus", StringComparison.OrdinalIgnoreCase);
+
+        Packages.Select(p => p.Id).Where(IsTelemetryPackage).Should().BeEmpty("traces and metrics come from the core, through the standard exporters");
+        Repository.PackableProjects
+            .SelectMany(p => RuntimeDependenciesOf(p).Packages.Where(d => IsTelemetryPackage(d.Id)).Select(d => $"{Path.GetFileNameWithoutExtension(p)} -> {d.Id}"))
+            .Should().BeEmpty("the core emits through the BCL's ActivitySource and Meter, and the application adds the OpenTelemetry SDK");
+    }
+
+    [Fact]
     [Trait("Req", "TECH-51")]
     public void NoPackage_DependsOnADistributedLockLibrary() =>
         Repository.PackableProjects

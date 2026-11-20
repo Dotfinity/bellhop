@@ -1,6 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Logging;
 using Bellhop.Storage;
+using Bellhop.Telemetry;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -32,6 +33,7 @@ namespace Bellhop.Nodes;
 /// </remarks>
 internal sealed class RetentionCleanupDuty(
     IOptions<BellhopOptions> options,
+    BellhopMetrics metrics,
     NodeIdentity node,
     TimeProvider time,
     ILogger<RetentionCleanupDuty> logger) : IDisposable
@@ -228,6 +230,7 @@ internal sealed class RetentionCleanupDuty(
                 return false;
         }
 
+        metrics.Removed(job);
         return true;
     }
 }

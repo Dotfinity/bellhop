@@ -13,6 +13,9 @@ internal sealed class NodeStore
     /// <summary>Withdraws the store from a start that failed after the node was marked running.</summary>
     public void StartFailed() => Volatile.Write(ref _store, null);
 
+    /// <summary>The store, or null while the node is not running.</summary>
+    public IJobStore? Current => Volatile.Read(ref _store);
+
     /// <exception cref="InvalidOperationException">The node is not running.</exception>
     public IJobStore Get() =>
         Volatile.Read(ref _store) ?? throw new InvalidOperationException(
