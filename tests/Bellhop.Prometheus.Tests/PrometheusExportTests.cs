@@ -52,6 +52,7 @@ public sealed class PrometheusExportTests
         var client = app.Services.GetRequiredService<IJobClient>();
 
         var succeeds = (await client.EnqueueAsync(new Succeeds(), ct: Ct)).JobId;
+        await client.EnqueueAsync(new Succeeds(), new EnqueueOptions { Queue = "unclaimed" }, Ct);
         var fails = (await client.EnqueueAsync(new Fails(), new EnqueueOptions { MaxAttempts = 2, RetryDelays = [TimeSpan.FromSeconds(1)] }, Ct)).JobId;
         await RunUntilAsync(
             clock,
@@ -74,6 +75,7 @@ public sealed class PrometheusExportTests
             "bellhop_queue_depth{",
             "bellhop_workers_active");
         scrape.Should().Contain("messaging_destination_name=\"default\"").And.Contain("bellhop_job_name=\"Fails\"");
+        scrape.Should().MatchRegex("bellhop_queue_depth\\{[^}]*messaging_destination_name=\"unclaimed\"[^}]*\\} 1( |\\n|$)", "the depth is read from the store");
         await app.StopAsync(Ct);
     }
 

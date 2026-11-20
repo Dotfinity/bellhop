@@ -9,7 +9,7 @@ namespace Bellhop.Telemetry;
 
 /// <summary>
 /// The depths the queue-depth gauge reports: the store's count of enqueued jobs per queue, as last read, and 0 for each
-/// queue this node's worker claims from that has none.
+/// queue this node's worker claims from that has none; nothing until a read has come back.
 /// </summary>
 /// <remarks>
 /// A collection never waits for the store: it reports the depths read last and, when they are older than PollInterval,
@@ -23,7 +23,7 @@ internal sealed class QueueDepths(NodeStore node, TimeProvider time, IOptions<Be
     private readonly object _gate = new();
     private readonly CancellationTokenSource _disposed = new();
     private readonly FailureStreak _failures = new(time);
-    private IReadOnlyDictionary<string, long> _depths = new Dictionary<string, long>();
+    private IReadOnlyDictionary<string, long>? _depths;
     private IReadOnlySet<string> _included = new HashSet<string>();
     private long? _readAt;
     private bool _reading;
@@ -41,12 +41,18 @@ internal sealed class QueueDepths(NodeStore node, TimeProvider time, IOptions<Be
     public IEnumerable<Measurement<long>> Read()
     {
         ReadIfStale();
-        IReadOnlyDictionary<string, long> depths;
+        IReadOnlyDictionary<string, long>? depths;
         IReadOnlySet<string> included;
         lock (_gate)
         {
             depths = _depths;
             included = _included;
+        }
+
+        // Until a read has come back, an empty queue and an unknown one would look alike.
+        if (depths is null)
+        {
+            return [];
         }
 
         return depths.Keys.Union(included, StringComparer.Ordinal)
@@ -71,7 +77,11 @@ internal sealed class QueueDepths(NodeStore node, TimeProvider time, IOptions<Be
             _readAt = time.GetTimestamp();
         }
 
-        _ = Task.Run(ReadAsync, CancellationToken.None);
+        // Not under the collector's activity, such as a scrape request's, which ends before the read does.
+        using (ExecutionContext.SuppressFlow())
+        {
+            _ = Task.Run(ReadAsync, CancellationToken.None);
+        }
     }
 
     private async Task ReadAsync()

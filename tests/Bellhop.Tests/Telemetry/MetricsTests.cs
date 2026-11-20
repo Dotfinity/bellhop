@@ -304,6 +304,58 @@ public sealed class MetricsTests
 
     [Fact]
     [Trait("Req", "NFR-55")]
+    public async Task QueueDepth_ReportsNothing_UntilAReadHasComeBack_RatherThanAnEmptyQueue()
+    {
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await using var node = JobNode.Create(store, worker: true, claims: false);
+        node.Store.QueueDepthFailure = new IOException("the store is down");
+        using var metrics = new RecordingMeterListener(Scope(node));
+        await node.Host.StartAsync(Ct);
+
+        metrics.Collect();
+        await Eventually.Async(() => node.Logged("QueueDepthReadFailed").Count == 1, "the read failed");
+
+        Depths(metrics.Collect()).Should().BeEmpty("the worker's queue might hold a backlog: no depth is known yet");
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-55")]
+    [Trait("Req", "TECH-98")]
+    public async Task MeterListenerThatThrowsAtEveryMeasurement_IsLoggedOnce_AndJobsRunAsWithoutIt()
+    {
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await using var node = JobNode.Create(store, worker: true);
+        var scope = Scope(node);
+        using var throwing = new MeterListener
+        {
+            InstrumentPublished = (instrument, listener) =>
+            {
+                if (ReferenceEquals(instrument.Meter.Scope, scope))
+                {
+                    listener.EnableMeasurementEvents(instrument);
+                }
+            },
+        };
+        throwing.SetMeasurementEventCallback<long>((_, _, _, _) => throw new InvalidOperationException("the listener is broken"));
+        throwing.SetMeasurementEventCallback<double>((_, _, _, _) => throw new InvalidOperationException("the listener is broken"));
+        throwing.Start();
+        await node.Host.StartAsync(Ct);
+
+        var ids = new List<JobId>();
+        for (var number = 0; number < 3; number++)
+        {
+            ids.Add((await node.Client.EnqueueAsync(new PlainJob("ada", number), ct: Ct)).JobId);
+        }
+
+        await node.RunUntilAsync(() => ids.All(id => store.Job(id).State == JobState.Succeeded), "every job ran");
+
+        node.Logged("TelemetryListenerFailed").Should().ContainSingle().Which.Message.Should().Contain("bellhop.jobs.enqueued");
+        node.Logged("TelemetryListenerStillFailing").Should().NotBeEmpty();
+        node.Logged("JobRunFailed").Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-55")]
     [Trait("Req", "TECH-98")]
     public async Task WithNothingCollectingTheGauges_ANodeNeverReadsTheQueueDepths()
     {
