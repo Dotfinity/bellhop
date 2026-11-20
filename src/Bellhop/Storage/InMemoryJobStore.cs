@@ -58,6 +58,9 @@ public sealed class InMemoryJobStore : IJobStore
             return byTime != 0 ? byTime : string.CompareOrdinal(x.Name, y.Name);
         });
 
+    /// <summary>Never completes: what a wait for work on this store waits for.</summary>
+    private static readonly Task NoNotification = new TaskCompletionSource().Task;
+
     private const int SchemaVersion = 1;
 
     private readonly object _gate = new();
@@ -1163,6 +1166,10 @@ public sealed class InMemoryJobStore : IJobStore
                 .ToDictionary(queue => queue.Key, queue => (long)queue.Value.Count, StringComparer.Ordinal));
         }
     }
+
+    /// <inheritdoc/>
+    /// <remarks>This store pushes no notifications, so the wait ends only when <paramref name="ct"/> is cancelled.</remarks>
+    public Task WaitForWorkAsync(CancellationToken ct) => NoNotification.WaitAsync(ct);
 
     /// <summary>Every stored job, in the order the jobs were created, for the test harness's assertions.</summary>
     internal IReadOnlyList<JobInfo> ListJobs()

@@ -28,6 +28,12 @@ internal static class AdvisoryLockKey
     /// <summary>Held by a claim from a queue with a concurrency limit, so two claims never both count the same slot free.</summary>
     public static long ConcurrencyLimits(string schema) => Hash($"bellhop:concurrency-limits:{schema}");
 
+    /// <summary>
+    /// Held by every write that creates, starts or skips occurrences of one recurring job name, so the decisions for a
+    /// name are made one after another. Two names whose keys collide only wait for each other.
+    /// </summary>
+    public static long Occurrences(string schema, string recurringJobName) => Hash($"bellhop:occurrences:{schema}:{recurringJobName}");
+
     private static long Hash(string text)
     {
         var hash = OffsetBasis;

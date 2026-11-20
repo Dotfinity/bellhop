@@ -187,6 +187,9 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) =>
         Record<IReadOnlyDictionary<string, long>>(nameof(GetQueueDepthsAsync));
 
+    // Never completes, and is not recorded: an idle node waits on it between polls.
+    public Task WaitForWorkAsync(CancellationToken ct) => new TaskCompletionSource().Task.WaitAsync(ct);
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(RemoveAsync));

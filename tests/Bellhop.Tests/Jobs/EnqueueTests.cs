@@ -801,6 +801,8 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) => _inner.GetQueueDepthsAsync(ct);
 
+        public Task WaitForWorkAsync(CancellationToken ct) => _inner.WaitForWorkAsync(ct);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.AddAsync(jobId, index, value, ct);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.RemoveAsync(jobId, index, value, ct);

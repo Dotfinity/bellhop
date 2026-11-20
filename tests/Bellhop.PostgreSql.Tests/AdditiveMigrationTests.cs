@@ -27,6 +27,7 @@ public sealed class AdditiveMigrationTests(PostgresServer server)
     {
         [1] = "d8c61b9bb5fb8a442e6c143232d7f44f9611afc2fab8510295de34e8ca962ef6",
         [2] = "3c08cea7d448339cee35c190fde38dfbc1a6935f2ee0de098d2724f942e656af",
+        [3] = "a413b4de4ca58389b8c7813880abbcda08ed2bfa0a26d04ac4ecb1637b6667a4",
     };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -140,6 +141,10 @@ public sealed class AdditiveMigrationTests(PostgresServer server)
     [InlineData("UPDATE {schema}.jobs SET state = 9 WHERE state = 1;")]
     [InlineData("ALTER TABLE {schema}.jobs ADD COLUMN tenant text PRIMARY KEY;")]
     [InlineData("GRANT ALL ON {schema}.jobs TO PUBLIC;")]
+    [InlineData("ALTER TABLE {schema}.jobs ADD COLUMN IF NOT EXISTS tenant_key text NULL;\nCREATE UNIQUE INDEX IF NOT EXISTS jobs_tenant_key ON {schema}.jobs (tenant_key, name);")]
+    [InlineData("ALTER TABLE {schema}.jobs ADD COLUMN IF NOT EXISTS tenant_key text NULL;\nCREATE UNIQUE INDEX IF NOT EXISTS jobs_tenant_key ON {schema}.jobs (lower(tenant_key));")]
+    [InlineData("ALTER TABLE {schema}.queues ADD COLUMN IF NOT EXISTS tenant_key text NULL;\nCREATE UNIQUE INDEX IF NOT EXISTS jobs_tenant_key ON {schema}.jobs (tenant_key);")]
+    [InlineData("CREATE UNIQUE INDEX IF NOT EXISTS jobs_tenant_key ON {schema}.jobs (tenant_key) WHERE state IN (0, 1);")]
     public void Check_RefusesAMigrationThatRemovesRenamesOrNarrows(string sql) =>
         AdditiveMigrationRules.Violations(sql, VersionOneColumns).Should().NotBeEmpty();
 
@@ -159,6 +164,8 @@ public sealed class AdditiveMigrationTests(PostgresServer server)
     [InlineData("INSERT INTO {schema}.queues (name, is_paused) VALUES ('default', false) ON CONFLICT DO NOTHING;")]
     [InlineData("UPDATE {schema}.store_state SET schema_version = 2 WHERE schema_version < 2;")]
     [InlineData("-- Nothing here is dropped or renamed.\nCREATE INDEX IF NOT EXISTS jobs_x ON {schema}.jobs (id);")]
+    [InlineData("ALTER TABLE {schema}.jobs ADD COLUMN IF NOT EXISTS tenant_key text COLLATE \"C\" NULL;\nCREATE UNIQUE INDEX IF NOT EXISTS jobs_tenant_key ON {schema}.jobs (tenant_key)\n    WHERE tenant_key IS NOT NULL AND state IN (0, 1, 2);")]
+    [InlineData("ALTER TABLE {schema}.jobs ADD COLUMN a_key text NULL;\nALTER TABLE {schema}.jobs ADD COLUMN b_key text NULL;\nCREATE UNIQUE INDEX jobs_ab ON {schema}.jobs (a_key, b_key);")]
     public void Check_AcceptsAMigrationThatOnlyAddsOrWidens(string sql) =>
         AdditiveMigrationRules.Violations(sql, VersionOneColumns).Should().BeEmpty();
 

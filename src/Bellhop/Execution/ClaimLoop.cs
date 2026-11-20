@@ -508,7 +508,7 @@ internal sealed class ClaimLoop(
                 slots.Release();
                 try
                 {
-                    await Task.Delay(interval, time, stopping).ConfigureAwait(false);
+                    await WaitForWorkOrPollAsync(store, interval, stopping).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (stopping.IsCancellationRequested)
                 {
@@ -535,6 +535,41 @@ internal sealed class ClaimLoop(
                 return;
             }
         }
+    }
+
+    /// <summary>
+    /// Waits PollInterval, or less when the store says work may have arrived. A wait for work that fails is logged and
+    /// the poll is waited for, so a store that keeps failing it never makes the loop claim without pause.
+    /// </summary>
+    private async Task WaitForWorkOrPollAsync(IJobStore store, TimeSpan interval, CancellationToken stopping)
+    {
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        var poll = Task.Delay(interval, time, waiting.Token);
+        Task work;
+        try
+        {
+            work = store.WaitForWorkAsync(waiting.Token);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            work = Task.FromException(exception);
+        }
+
+        if (await Task.WhenAny(poll, work).ConfigureAwait(false) == work && work.IsFaulted)
+        {
+            BellhopLog.WorkWaitFailed(logger, interval, work.Exception.GetBaseException());
+            await poll.ConfigureAwait(false);
+        }
+
+        await waiting.CancelAsync().ConfigureAwait(false);
+
+        // The wait that lost ends cancelled; a failure it ends with instead is no news.
+        _ = work.ContinueWith(
+            static ended => _ = ended.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        stopping.ThrowIfCancellationRequested();
     }
 
     /// <summary>Starts the run and tracks it for the drain, unless the drain has begun.</summary>

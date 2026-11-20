@@ -39,6 +39,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _cancellationReads;
     private int _waitingStartCalls;
     private int _cleanupCalls;
+    private int _workWaits;
     private Exception? _schemaFailure;
 
     public IJobStore Inner => inner;
@@ -838,6 +839,18 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
 
         return await inner.GetQueueDepthsAsync(ct);
+    }
+
+    /// <summary>The WaitForWorkAsync calls that reached this store.</summary>
+    public int WorkWaits => Volatile.Read(ref _workWaits);
+
+    /// <summary>Answers WaitForWorkAsync instead of the inner store, as a store that pushes notifications would.</summary>
+    public Func<CancellationToken, Task>? WaitForWork { get; set; }
+
+    public Task WaitForWorkAsync(CancellationToken ct)
+    {
+        Interlocked.Increment(ref _workWaits);
+        return WaitForWork is { } wait ? wait(ct) : inner.WaitForWorkAsync(ct);
     }
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);

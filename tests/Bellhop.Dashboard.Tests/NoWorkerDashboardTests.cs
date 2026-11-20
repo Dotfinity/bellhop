@@ -200,6 +200,8 @@ public sealed class NoWorkerDashboardTests
 
         public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) => inner.GetQueueDepthsAsync(ct);
 
+        public Task WaitForWorkAsync(CancellationToken ct) => inner.WaitForWorkAsync(ct);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.RemoveAsync(jobId, index, value, ct);

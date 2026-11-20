@@ -27,7 +27,7 @@ public static partial class AdditiveMigrationRules
         (RemoveRows(), "removes rows"),
         (SetNotNull(), "narrows a column to NOT NULL"),
         (AddConstraint(), "adds a constraint, which narrows what the table accepts"),
-        (UniqueIndex(), "adds a unique index, which narrows what the table accepts"),
+        (UniqueIndex(), "adds a unique index over a column the release before has, which narrows what the table accepts"),
         (RequiredColumn(), "adds a NOT NULL column without a default, which the release before cannot insert into"),
         (Replace(), "replaces an existing object"),
     ];
@@ -50,12 +50,21 @@ public static partial class AdditiveMigrationRules
     /// type of every column before the migration, keyed by <c>table.column</c>, as PostgreSQL's <c>format_type</c>
     /// writes it.
     /// </summary>
-    public static IReadOnlyList<string> Violations(string sql, IReadOnlyDictionary<string, string> columnTypes) =>
-        [.. Statements(sql).SelectMany(statement => Problems(statement, columnTypes).Select(why => $"\"{statement}\" {why}"))];
-
-    private static IEnumerable<string> Problems(string statement, IReadOnlyDictionary<string, string> columnTypes)
+    public static IReadOnlyList<string> Violations(string sql, IReadOnlyDictionary<string, string> columnTypes)
     {
-        var refused = Refusals.Where(rule => rule.Pattern.IsMatch(statement)).Select(rule => rule.Why).ToList();
+        var statements = Statements(sql).ToList();
+        var added = statements.Select(static s => AddColumn().Match(s)).Where(static m => m.Success)
+            .Select(static m => $"{TableName(m.Groups["table"].Value)}.{m.Groups["column"].Value}")
+            .ToHashSet(StringComparer.Ordinal);
+        return [.. statements.SelectMany(statement => Problems(statement, columnTypes, added).Select(why => $"\"{statement}\" {why}"))];
+    }
+
+    private static IEnumerable<string> Problems(string statement, IReadOnlyDictionary<string, string> columnTypes, HashSet<string> added)
+    {
+        var refused = Refusals
+            .Where(rule => rule.Pattern.IsMatch(statement) && !(rule.Pattern == UniqueIndex() && IndexesOnlyAddedColumns(statement, added)))
+            .Select(rule => rule.Why)
+            .ToList();
         if (refused.Count > 0)
         {
             return refused;
@@ -69,10 +78,25 @@ public static partial class AdditiveMigrationRules
         return AdditiveForms.Any(form => form.IsMatch(statement)) ? [] : [NotKnownToAdd];
     }
 
+    // A unique index over columns the same migration adds holds no entry of the release before, which never writes
+    // them, so it narrows nothing that release does. Its WHERE clause may name any column: it only leaves rows out.
+    private static bool IndexesOnlyAddedColumns(string statement, HashSet<string> added)
+    {
+        if (UniqueIndexOn().Match(statement) is not { Success: true } index)
+        {
+            return false;
+        }
+
+        var table = TableName(index.Groups["table"].Value);
+        return index.Groups["columns"].Value.Split(',').Select(static c => c.Trim()).All(c => added.Contains($"{table}.{c}"));
+    }
+
+    private static string TableName(string qualified) => qualified[(qualified.LastIndexOf('.') + 1)..].Trim('"');
+
     private static string? TypeChangeProblem(Match change, IReadOnlyDictionary<string, string> columnTypes)
     {
         var table = change.Groups["table"].Value;
-        var column = $"{table[(table.LastIndexOf('.') + 1)..].Trim('"')}.{change.Groups["column"].Value}";
+        var column = $"{TableName(table)}.{change.Groups["column"].Value}";
         if (!columnTypes.TryGetValue(column, out var from))
         {
             return $"changes the type of {column}, a column the check does not know";
@@ -117,17 +141,21 @@ public static partial class AdditiveMigrationRules
     [GeneratedRegex(@"\bCREATE\s+UNIQUE\s+INDEX\b", RegexOptions.IgnoreCase)]
     private static partial Regex UniqueIndex();
 
+    // Plain column names only: an expression in the list makes it no match, so the index is refused.
+    [GeneratedRegex(@"^CREATE\s+UNIQUE\s+INDEX\s+(IF\s+NOT\s+EXISTS\s+)?\w+\s+ON\s+(ONLY\s+)?(?<table>\S+)\s*\((?<columns>\s*\w+(\s*,\s*\w+)*\s*)\)(\s+WHERE\s+.+)?$", RegexOptions.IgnoreCase)]
+    private static partial Regex UniqueIndexOn();
+
     [GeneratedRegex(@"\bADD\s+(COLUMN\s+)?(IF\s+NOT\s+EXISTS\s+)?\w+\s+[^,]*\bNOT\s+NULL\b(?![^,]*\bDEFAULT\b)", RegexOptions.IgnoreCase)]
     private static partial Regex RequiredColumn();
 
     [GeneratedRegex(@"\bCREATE\s+OR\s+REPLACE\b", RegexOptions.IgnoreCase)]
     private static partial Regex Replace();
 
-    [GeneratedRegex(@"^CREATE\s+(SCHEMA|TABLE|SEQUENCE|TYPE|VIEW|INDEX)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^CREATE\s+(SCHEMA|TABLE|SEQUENCE|TYPE|VIEW|INDEX|UNIQUE\s+INDEX)\b", RegexOptions.IgnoreCase)]
     private static partial Regex CreateObject();
 
     // One action per statement: a comma could start a second one the form does not cover.
-    [GeneratedRegex(@"^ALTER\s+TABLE\s+(IF\s+EXISTS\s+)?(ONLY\s+)?\S+\s+ADD\s+COLUMN\s+(IF\s+NOT\s+EXISTS\s+)?\w+\s+[^,]+$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^ALTER\s+TABLE\s+(IF\s+EXISTS\s+)?(ONLY\s+)?(?<table>\S+)\s+ADD\s+COLUMN\s+(IF\s+NOT\s+EXISTS\s+)?(?<column>\w+)\s+[^,]+$", RegexOptions.IgnoreCase)]
     private static partial Regex AddColumn();
 
     [GeneratedRegex(@"^ALTER\s+TABLE\s+(IF\s+EXISTS\s+)?(ONLY\s+)?\S+\s+ALTER\s+(COLUMN\s+)?\w+\s+(DROP\s+NOT\s+NULL|SET\s+DEFAULT\s+[^,]+)$", RegexOptions.IgnoreCase)]

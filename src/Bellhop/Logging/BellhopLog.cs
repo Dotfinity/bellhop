@@ -965,4 +965,9 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2161, EventName = "TelemetryListenerStillFailing", Level = LogLevel.Debug,
         Message = "A listener of Bellhop's activity source or meter threw again while Bellhop recorded {Instrument}; the span or measurement was dropped.")]
     public static partial void TelemetryListenerStillFailing(ILogger logger, string instrument, Exception exception);
+
+    [LoggerMessage(EventId = 2170, EventName = "WorkWaitFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not wait for the store's news of new work; it claims again after {Interval}, as it would " +
+            "without notifications. Enqueued jobs are still claimed, at most one PollInterval later than with them.")]
+    public static partial void WorkWaitFailed(ILogger logger, TimeSpan interval, Exception exception);
 }

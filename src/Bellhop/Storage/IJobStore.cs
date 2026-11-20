@@ -1016,4 +1016,28 @@ public interface IJobStore : IJobIndex
     /// <returns>Each queue with at least one enqueued job, and how many it has; empty when no job is enqueued.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Waits until the store learns that work may have arrived for a claim: a job entered <see cref="JobState.Enqueued"/>,
+    /// or a change of the processing controls may admit claims it refused. A store that reports
+    /// <see cref="StoreCapabilities.PushNotifications"/> completes the wait when another call, on any node, made such a
+    /// change; any other store never completes it, and the node finds work by polling. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The worker's claim loop waits on this and on its PollInterval at once while it finds no job, and claims again when
+    /// either ends, so a notification only makes a claim come sooner: missing one, or receiving one for work another node
+    /// took, costs at most one poll or one claim that finds nothing.
+    /// </para>
+    /// <para>
+    /// News that arrives while no call waits is kept for the next call, which then completes at once, so work that arrives
+    /// between a claim that found nothing and the wait after it is not missed. A store whose notifications are lost, for
+    /// example when its connection for them drops, keeps the call waiting rather than failing it, reports the loss in its
+    /// own log, and restores them itself.
+    /// </para>
+    /// </remarks>
+    /// <param name="ct">Ends the wait.</param>
+    /// <returns>A task that completes when work may have arrived.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task WaitForWorkAsync(CancellationToken ct);
 }

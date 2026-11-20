@@ -94,7 +94,10 @@ public sealed class PostgresServer : IAsyncLifetime
                 "--tmpfs", "/var/lib/postgresql",
                 image,
                 "-c", "max_connections=500",
-                "-c", "fsync=off");
+                "-c", "fsync=off",
+                // The idle-load measurement counts each node's statements at the server.
+                "-c", "shared_preload_libraries=pg_stat_statements",
+                "-c", "pg_stat_statements.track=all");
         }
         catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
         {

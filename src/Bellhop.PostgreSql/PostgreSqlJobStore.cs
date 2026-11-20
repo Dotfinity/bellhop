@@ -33,10 +33,20 @@ namespace Bellhop.PostgreSql;
 /// connection would keep its session, and the lock with it, after being returned. Closing that connection, whether the
 /// call succeeded, failed or was cancelled, ends the session, and PostgreSQL releases the lock. So does a node that dies.
 /// </para>
+/// <para>
+/// Every write that makes work available, a job entering Enqueued or a control change that may admit claims, sends a
+/// NOTIFY on the channel named after the schema in its own statement or transaction, delivered when it commits; each
+/// store listens on that channel (<see cref="WaitForWorkAsync"/>). A unique key is enforced by a unique index over the
+/// key of the active jobs: no write decides it from what it read.
+/// </para>
 /// </remarks>
 internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposable
 {
     private const int IdLength = 19;
+
+    // A statement that loses a race on the unique index to a write it could not see is run again; after this many, the
+    // key is changing faster than the store can decide, and the call fails.
+    private const int MaxKeyAttempts = 10;
 
     private readonly NpgsqlDataSource _dataSource;
     private readonly NpgsqlDataSource _migrationDataSource;
@@ -45,7 +55,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private readonly long _controlsKey;
     private readonly long _limitsKey;
     private readonly ILogger _logger;
+    private readonly WorkListener _listener;
+    private readonly NpgsqlDataSource _listenDataSource;
     private int _disposed;
+
+    // Set while this store's last claim found no job, so the next one first asks with one cheap read whether any waits.
+    private volatile bool _idle;
 
     /// <summary>Creates the store. Does no I/O: the first call connects.</summary>
     /// <param name="connectionString">The Npgsql connection string.</param>
@@ -72,13 +87,20 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         // Parsed before either data source exists, so a connection string that cannot be read leaves nothing to dispose.
         var unpooled = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false };
+
+        // Held open for good, so not pooled; keepalives tell a connection dropped on the way, such as by a NAT, from silence.
+        var listening = new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false, KeepAlive = 30 };
         _schema = options.Schema;
         _sql = new StoreSql(_schema);
         _controlsKey = AdvisoryLockKey.Controls(_schema);
         _limitsKey = AdvisoryLockKey.ConcurrencyLimits(_schema);
         _logger = loggerFactory.CreateLogger<PostgreSqlJobStore>();
-        _dataSource = NpgsqlDataSource.Create(connectionString);
+        // The store leaves no session state behind (its advisory locks end with their transactions), so a connection
+        // returned to the pool needs no DISCARD ALL, which would be one more statement for every call.
+        _dataSource = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(connectionString) { NoResetOnClose = true });
         _migrationDataSource = NpgsqlDataSource.Create(unpooled);
+        _listenDataSource = NpgsqlDataSource.Create(listening);
+        _listener = new WorkListener(_listenDataSource, _schema, _logger);
     }
 
     /// <inheritdoc/>
@@ -141,63 +163,81 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    /// <remarks>None yet: notifications come with the store's LISTEN/NOTIFY support.</remarks>
+    /// <remarks>Notifications, through LISTEN/NOTIFY.</remarks>
     public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult(StoreCapabilities.None);
+        return Task.FromResult(StoreCapabilities.PushNotifications);
     }
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The schema has no unique keys yet, so a job with one is refused with <see cref="NotSupportedException"/> and
-    /// nothing is stored, rather than stored without the guarantee that no second active job holds its key.
+    /// One statement decides and writes. The unique index refuses a second active job with the key; when the statement
+    /// loses to a create it could not see yet, it runs again and then finds that job as the holder.
     /// </remarks>
     public async Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         JobTransition.RequireNode(node, nameof(node));
-        if (job.UniqueKey is not null)
-        {
-            throw new NotSupportedException(
-                "This version of the PostgreSQL store does not enforce unique keys yet, so the job was not stored. Leave " +
-                "EnqueueOptions.UniqueKey unset, or use the in-memory store.");
-        }
-
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.CreateJob);
-        var parameters = command.Parameters;
-        Add(parameters, "scheduled_at", NpgsqlDbType.TimestampTz, job.ScheduledAt);
-        Add(parameters, "delay", NpgsqlDbType.Interval, job.Delay);
-        Add(parameters, "name", NpgsqlDbType.Text, job.Name);
-        Add(parameters, "queue", NpgsqlDbType.Text, job.Queue);
-        Add(parameters, "priority", NpgsqlDbType.Integer, job.Priority);
-        Add(parameters, "payload", NpgsqlDbType.Text, job.Payload);
-        Add(parameters, "max_attempts", NpgsqlDbType.Integer, job.MaxAttempts);
-        Add(parameters, "retry_delay_ticks", NpgsqlDbType.Array | NpgsqlDbType.Bigint, job.RetryDelays.Select(static d => d.Ticks).ToArray());
-        Add(parameters, "timeout_ticks", NpgsqlDbType.Bigint, job.Timeout.Ticks);
-        Add(parameters, "parent_id", NpgsqlDbType.Text, job.ParentId?.Value);
-        Add(parameters, "trace_parent", NpgsqlDbType.Text, job.TraceParent);
-        Add(parameters, "trace_state", NpgsqlDbType.Text, job.TraceState);
-        Add(parameters, "node", NpgsqlDbType.Text, node);
-
-        try
+        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
         {
-            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-            if (await reader.ReadAsync(ct).ConfigureAwait(false))
+            await using var command = _dataSource.CreateCommand(_sql.CreateJob);
+            var parameters = command.Parameters;
+            Add(parameters, "scheduled_at", NpgsqlDbType.TimestampTz, job.ScheduledAt);
+            Add(parameters, "delay", NpgsqlDbType.Interval, job.Delay);
+            Add(parameters, "name", NpgsqlDbType.Text, job.Name);
+            Add(parameters, "queue", NpgsqlDbType.Text, job.Queue);
+            Add(parameters, "priority", NpgsqlDbType.Integer, job.Priority);
+            Add(parameters, "payload", NpgsqlDbType.Text, job.Payload);
+            Add(parameters, "max_attempts", NpgsqlDbType.Integer, job.MaxAttempts);
+            Add(parameters, "retry_delay_ticks", NpgsqlDbType.Array | NpgsqlDbType.Bigint, job.RetryDelays.Select(static d => d.Ticks).ToArray());
+            Add(parameters, "timeout_ticks", NpgsqlDbType.Bigint, job.Timeout.Ticks);
+            Add(parameters, "parent_id", NpgsqlDbType.Text, job.ParentId?.Value);
+            Add(parameters, "trace_parent", NpgsqlDbType.Text, job.TraceParent);
+            Add(parameters, "trace_state", NpgsqlDbType.Text, job.TraceState);
+            Add(parameters, "unique_key", NpgsqlDbType.Text, job.UniqueKey);
+            Add(parameters, "replace_schedule", NpgsqlDbType.Boolean, job.DuplicatePolicy == DuplicatePolicy.ReplaceSchedule);
+            Add(parameters, "node", NpgsqlDbType.Text, node);
+            AddChannel(parameters);
+
+            (bool Fits, long? Created, long? Holder, bool Rescheduled) row;
+            try
             {
-                return new JobCreation(ToJobId(reader.GetInt64(0)), JobCreationOutcome.Created);
+                row = await ReadSingleAsync(
+                    command,
+                    static reader => (
+                        reader.GetBoolean(0),
+                        reader.IsDBNull(1) ? (long?)null : reader.GetInt64(1),
+                        reader.IsDBNull(2) ? (long?)null : reader.GetInt64(2),
+                        reader.GetBoolean(3)),
+                    ct).ConfigureAwait(false);
+            }
+            catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.DatetimeFieldOverflow)
+            {
+                // Below PostgreSQL's earliest time; the statement stored nothing.
+                row = (false, null, null, false);
+            }
+
+            if (!row.Fits)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(job), job.Delay, "The store's time plus the delay is not a representable time.");
+            }
+
+            if (row.Created is { } created)
+            {
+                return new JobCreation(ToJobId(created), JobCreationOutcome.Created);
+            }
+
+            if (row.Holder is { } holder)
+            {
+                return new JobCreation(ToJobId(holder), row.Rescheduled ? JobCreationOutcome.Rescheduled : JobCreationOutcome.Duplicate);
             }
         }
-        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.DatetimeFieldOverflow)
-        {
-            // Below PostgreSQL's earliest time; the statement stored nothing.
-        }
 
-        // The statement stores the job unless the delay puts it outside the times .NET represents.
-        throw new ArgumentOutOfRangeException(
-            nameof(job), job.Delay, "The store's time plus the delay is not a representable time.");
+        throw KeyKeptChanging();
     }
 
     /// <inheritdoc/>
@@ -226,6 +266,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = _dataSource.CreateCommand(_sql.PromoteDueJobs);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        AddChannel(command.Parameters);
         return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
     }
 
@@ -234,6 +275,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// The claim holds the controls lock shared, so a change of the maintenance pause or a queue's controls waits for
     /// it, and, when one of its queues has a concurrency limit, the limits lock, so two claims never both count the same
     /// slot free. The job itself is taken with <c>FOR UPDATE SKIP LOCKED</c>: a job another claim has locked is skipped.
+    /// After a claim that found no job, the next one first reads, in one indexed statement, whether any job of the
+    /// claim's names waits in its queues, and claims only when one does, so an idle node's poll is one light query.
     /// </remarks>
     public async Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct)
     {
@@ -241,15 +284,29 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ct.ThrowIfCancellationRequested();
 
         var queues = claim.Queues.ToArray();
+        var names = claim.Names.ToArray();
+        if (_idle)
+        {
+            await using var probe = _dataSource.CreateCommand(_sql.HasClaimableJob);
+            Add(probe.Parameters, "queues", NpgsqlDbType.Array | NpgsqlDbType.Text, queues);
+            Add(probe.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, names);
+            if (!await ReadSingleAsync(probe, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false))
+            {
+                return null;
+            }
+        }
+
         var limits = new NpgsqlBatchCommand(_sql.TakeConcurrencyLimitsIfLimited);
         Add(limits.Parameters, "limits_key", NpgsqlDbType.Bigint, _limitsKey);
         Add(limits.Parameters, "queues", NpgsqlDbType.Array | NpgsqlDbType.Text, queues);
         var take = new NpgsqlBatchCommand(_sql.ClaimJob);
         Add(take.Parameters, "queues", NpgsqlDbType.Array | NpgsqlDbType.Text, queues);
-        Add(take.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, claim.Names.ToArray());
+        Add(take.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, names);
         Add(take.Parameters, "node", NpgsqlDbType.Text, claim.Node);
         Add(take.Parameters, "lease", NpgsqlDbType.Interval, claim.LeaseDuration);
-        return await ClaimAsync(limits, take, nameof(claim), claim.LeaseDuration, ct).ConfigureAwait(false);
+        var claimed = await ClaimAsync(limits, take, nameof(claim), claim.LeaseDuration, ct).ConfigureAwait(false);
+        _idle = claimed is null;
+        return claimed;
     }
 
     /// <inheritdoc/>
@@ -377,6 +434,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = _dataSource.CreateCommand(_sql.RecoverExpiredLeases);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        AddChannel(command.Parameters);
         return await ReadAllAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
     }
 
@@ -396,6 +454,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
         Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
         Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        AddChannel(command.Parameters);
         return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
     }
 
@@ -410,13 +469,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return null;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.CancelJob);
-        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
-        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false)
-            ? new JobCancellation(ReadJob(reader, 1), (JobState)reader.GetInt32(22), reader.GetBoolean(0))
-            : null;
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        return await CancelAsync(connection, transaction: null, id, node, JobTransitionReason.Cancelled, onlyState: null, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -481,7 +535,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    /// <remarks>The schema has no unique keys yet, so no job is refused as <see cref="JobRequeueOutcome.KeyHeld"/>.</remarks>
+    /// <remarks>
+    /// One statement checks the state and the key and requeues. When the unique index refuses the requeue for a holder
+    /// the statement could not see yet, it runs again and then refuses the job as <see cref="JobRequeueOutcome.KeyHeld"/>.
+    /// </remarks>
     public async Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -493,18 +550,41 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return null;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.RequeueJob);
-        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
-        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
-        Add(command.Parameters, "required_state", NpgsqlDbType.Integer, (int?)requiredState);
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
         {
-            return null;
+            await using var command = _dataSource.CreateCommand(_sql.RequeueJob);
+            Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+            Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+            Add(command.Parameters, "required_state", NpgsqlDbType.Integer, (int?)requiredState);
+            AddChannel(command.Parameters);
+            try
+            {
+                await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    return null;
+                }
+
+                var job = ReadJob(reader, 1);
+                var previous = (JobState)reader.GetInt32(1 + StoreSql.JobColumnCount);
+                if (reader.GetBoolean(0))
+                {
+                    return new JobRequeue(job, previous, JobRequeueOutcome.Requeued);
+                }
+
+                var holder = reader.IsDBNull(2 + StoreSql.JobColumnCount) ? (long?)null : reader.GetInt64(2 + StoreSql.JobColumnCount);
+                var stateAllows = requiredState is { } required ? previous == required : JobRequeue.IsFinished(previous);
+                return stateAllows && holder is { } holderId
+                    ? new JobRequeue(job, previous, JobRequeueOutcome.KeyHeld, ToJobId(holderId))
+                    : new JobRequeue(job, previous, JobRequeueOutcome.StateRefused);
+            }
+            catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
+            {
+                // The key's holder committed after this statement's snapshot; the next run sees it.
+            }
         }
 
-        var outcome = reader.GetBoolean(0) ? JobRequeueOutcome.Requeued : JobRequeueOutcome.StateRefused;
-        return new JobRequeue(ReadJob(reader, 1), (JobState)reader.GetInt32(22), outcome);
+        throw KeyKeptChanging();
     }
 
     /// <inheritdoc/>
@@ -581,6 +661,11 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             changed = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
 
+        if (changed == 1 && !maintenanceOn)
+        {
+            await NotifyWorkAsync(connection, transaction, ct).ConfigureAwait(false);
+        }
+
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         return changed == 1;
     }
@@ -639,6 +724,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(command.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.Names.ToArray());
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         Add(command.Parameters, "node", NpgsqlDbType.Text, heartbeat.Node);
+        AddChannel(command.Parameters);
         return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
     }
 
@@ -728,47 +814,118 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// One transaction under the name's occurrence lock, so an occurrence left waiting by a trigger that landed after the
+    /// name's removal is skipped in the same step as the add.
+    /// </remarks>
     public async Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
     {
         RecurringJobRecord.Validate(job, nameof(job));
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.AddRecurringJob);
-        AddRecurringJob(command.Parameters, job);
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await LockOccurrencesAsync(connection, transaction, job.Name, ct).ConfigureAwait(false);
+        int added;
+        await using (var command = new NpgsqlCommand(_sql.AddRecurringJob, connection, transaction))
+        {
+            AddRecurringJob(command.Parameters, job);
+            added = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        if (added == 1)
+        {
+            await SkipWaitingAsync(connection, transaction, job.Name, RecurringOccurrenceSkipReason.Removed, int.MaxValue, ct).ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return added == 1;
     }
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The schema has no occurrences yet, so every call is refused with <see cref="NotSupportedException"/> and changes
-    /// nothing, rather than enqueue a job no overlap policy decided.
+    /// One transaction under an advisory lock of the recurring job's name, so the decisions for one name are made one
+    /// after another on every node. Only the occurrences that can be in the way are read: the waiting ones, and the
+    /// started ones whose job is still active, through an index of the active jobs of occurrences.
     /// </remarks>
-    public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct)
+    public async Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(occurrence);
         JobTransition.RequireNode(node, nameof(node));
-        throw new NotSupportedException(
-            $"This version of the PostgreSQL store does not keep recurring occurrences yet, so the recurring job " +
-            $"\"{occurrence.RecurringJobName}\" was not triggered and nothing was changed. Use the in-memory store to trigger recurring jobs.");
+        ct.ThrowIfCancellationRequested();
+
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var decision = await DecideAsync(connection, transaction, occurrence, node, ct).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return decision;
     }
 
     /// <inheritdoc/>
-    /// <remarks>The schema has no occurrences yet, so none is waiting and none starts.</remarks>
-    public Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct)
+    /// <remarks>
+    /// This store goes through the names with a waiting occurrence in name order, starting or skipping each name's in a
+    /// transaction of its own under the name's lock; a node that finds the turn taken by another moves on.
+    /// </remarks>
+    public async Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult<IReadOnlyList<OccurrenceDecision>>([]);
+
+        IReadOnlyList<string> names;
+        await using (var command = _dataSource.CreateCommand(_sql.GetNamesWithWaitingOccurrences))
+        {
+            names = await ReadAllAsync(command, static reader => reader.GetString(0), ct).ConfigureAwait(false);
+        }
+
+        var decisions = new List<OccurrenceDecision>();
+        foreach (var name in names)
+        {
+            if (decisions.Count == maxCount)
+            {
+                break;
+            }
+
+            await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+            await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+            await LockOccurrencesAsync(connection, transaction, name, ct).ConfigureAwait(false);
+            if (!await RecurringJobExistsAsync(connection, transaction, name, ct).ConfigureAwait(false))
+            {
+                var skipped = await SkipWaitingAsync(
+                    connection, transaction, name, RecurringOccurrenceSkipReason.Removed, maxCount - decisions.Count, ct).ConfigureAwait(false);
+                decisions.AddRange(skipped.Select(static o => new OccurrenceDecision(o, job: null, cancellations: [])));
+            }
+            else if (await StartTurnAsync(connection, transaction, name, node, ct).ConfigureAwait(false) is { } started)
+            {
+                decisions.Add(started);
+            }
+
+            await transaction.CommitAsync(ct).ConfigureAwait(false);
+        }
+
+        return decisions;
     }
 
     /// <inheritdoc/>
-    /// <remarks>The schema has no occurrences yet, so the list is always empty.</remarks>
-    public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct)
+    public async Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult<IReadOnlyList<RecurringOccurrence>>([]);
+
+        await using var command = _dataSource.CreateCommand(_sql.GetOccurrences);
+        Add(command.Parameters, "name", NpgsqlDbType.Text, recurringJobName);
+        return await ReadAllAsync(
+            command,
+            reader => new RecurringOccurrence
+            {
+                Id = reader.GetInt64(0),
+                RecurringJobName = recurringJobName,
+                State = (RecurringOccurrenceState)reader.GetInt32(1),
+                ScheduledFor = reader.GetFieldValue<DateTimeOffset>(2),
+                JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+                SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -818,32 +975,47 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    /// <remarks>The schema has no occurrences yet, so no outcome is ever recorded.</remarks>
-    public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct)
+    public async Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult<RecurringJobOutcome?>(null);
+
+        await using var command = _dataSource.CreateCommand(_sql.GetLastOutcome);
+        Add(command.Parameters, "name", NpgsqlDbType.Text, recurringJobName);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false)
+            ? new RecurringJobOutcome
+            {
+                Kind = (RecurringJobOutcomeKind)reader.GetInt32(0),
+                OccurrenceId = reader.GetInt64(1),
+                ScheduledFor = reader.GetFieldValue<DateTimeOffset>(2),
+                JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+                SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
+                At = reader.GetFieldValue<DateTimeOffset>(5),
+            }
+            : null;
     }
 
     /// <inheritdoc/>
-    /// <remarks>
-    /// The schema has no occurrences yet, so no job is ever found due and no node triggers on this store, rather than
-    /// fail every trigger's write.
-    /// </remarks>
-    public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct)
+    /// <remarks>One statement on the index of the active jobs' NextRunAt, decided by the database's clock.</remarks>
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
+
+        await using var command = _dataSource.CreateCommand(_sql.GetDueRecurringJobs);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One statement, conditional on the version read and on the database's <c>now()</c> being earlier than
-    /// <see cref="RecurringJobWrite.LandsBefore"/>. The schema has no occurrences and no miss records yet, so a trigger is
-    /// refused with <see cref="NotSupportedException"/> and changes nothing, and any other write lands without a record
-    /// of the instants it missed.
+    /// One transaction. It takes the name's occurrence lock, and for a trigger the controls lock shared first, as a
+    /// claim does, so a change of the maintenance pause waits for it. Its first statement is the compare-and-set on the
+    /// version read and on the database's <c>now()</c> being earlier than <see cref="RecurringJobWrite.LandsBefore"/>,
+    /// and for a trigger on maintenance being off and the NextRunAt read having come; a write that loses ends the
+    /// transaction with nothing changed. The skips of a write that stops the job, the trigger's occurrences and the
+    /// miss record follow in the same transaction.
     /// </remarks>
     public async Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct)
     {
@@ -855,55 +1027,95 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             RecurringJobRecord.Validate(replacement, nameof(write));
         }
 
-        if (write.IsTrigger)
-        {
-            throw new NotSupportedException(
-                $"This version of the PostgreSQL store does not keep recurring occurrences yet, so the recurring job " +
-                $"\"{write.Read.Name}\" was not triggered and nothing was changed. Use the in-memory store to trigger recurring jobs.");
-        }
-
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(replacement is null ? _sql.RemoveRecurringJob : _sql.ReplaceRecurringJob);
-        if (replacement is null)
+        var read = write.Read;
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        if (write.IsTrigger)
         {
-            Add(command.Parameters, "name", NpgsqlDbType.Text, write.Read.Name);
-        }
-        else
-        {
-            AddRecurringJob(command.Parameters, replacement);
-        }
-
-        Add(command.Parameters, "read_version", NpgsqlDbType.Bigint, write.Read.Version);
-        Add(command.Parameters, "lands_before", NpgsqlDbType.TimestampTz, write.LandsBefore);
-        if (replacement is null)
-        {
-            return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1 ? new RecurringJobWriteResult(null, [], null) : null;
+            await using var controls = new NpgsqlCommand(_sql.TakeControlsShared, connection, transaction);
+            Add(controls.Parameters, "controls_key", NpgsqlDbType.Bigint, _controlsKey);
+            await controls.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
 
-        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is long version
-            ? new RecurringJobWriteResult(replacement with { NextRunAt = replacement.NextRunAt?.ToUniversalTime(), Version = version }, [], null)
+        await LockOccurrencesAsync(connection, transaction, read.Name, ct).ConfigureAwait(false);
+        RecurringJobRecord? written = null;
+        await using (var command = new NpgsqlCommand(replacement is null ? _sql.RemoveRecurringJob : _sql.ReplaceRecurringJob, connection, transaction))
+        {
+            if (replacement is null)
+            {
+                Add(command.Parameters, "name", NpgsqlDbType.Text, read.Name);
+            }
+            else
+            {
+                AddRecurringJob(command.Parameters, replacement);
+                Add(command.Parameters, "is_trigger", NpgsqlDbType.Boolean, write.IsTrigger);
+                Add(command.Parameters, "read_next_run_at", NpgsqlDbType.TimestampTz, read.NextRunAt?.ToUniversalTime());
+            }
+
+            Add(command.Parameters, "read_version", NpgsqlDbType.Bigint, read.Version);
+            Add(command.Parameters, "lands_before", NpgsqlDbType.TimestampTz, write.LandsBefore);
+            if (replacement is null)
+            {
+                if (await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) != 1)
+                {
+                    return null;
+                }
+            }
+            else if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is long version)
+            {
+                written = replacement with { NextRunAt = replacement.NextRunAt?.ToUniversalTime(), Version = version };
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        if (StopReason(read, replacement) is { } reason)
+        {
+            await SkipWaitingAsync(connection, transaction, read.Name, reason, int.MaxValue, ct).ConfigureAwait(false);
+        }
+
+        var decisions = new List<OccurrenceDecision>(write.Occurrences.Count);
+        foreach (var occurrence in write.Occurrences)
+        {
+            decisions.Add(await DecideAsync(connection, transaction, occurrence, node, ct).ConfigureAwait(false));
+        }
+
+        var miss = write.Missed is { } missed
+            ? await RecordMissAsync(connection, transaction, read.Name, missed, decisions, ct).ConfigureAwait(false)
             : null;
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return new RecurringJobWriteResult(written, decisions, miss);
     }
 
     /// <inheritdoc/>
-    /// <remarks>The schema has no miss records yet, so the list is always empty.</remarks>
-    public Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct)
+    public async Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(after);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult<IReadOnlyList<RecurringMiss>>([]);
+
+        await using var command = _dataSource.CreateCommand(_sql.GetMisses);
+        Add(command.Parameters, "after", NpgsqlDbType.Bigint, after);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        return await ReadAllAsync(command, ReadMiss, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
-    /// <remarks>The schema has no miss records yet, so none is ever removed.</remarks>
-    public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct)
+    /// <remarks>This store removes the oldest records first; a record another caller is removing is skipped, not waited for.</remarks>
+    public async Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(retention, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult(0);
+
+        await using var command = _dataSource.CreateCommand(_sql.RemoveExpiredMisses);
+        Add(command.Parameters, "retention", NpgsqlDbType.Interval, retention);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -941,6 +1153,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var depths = await ReadAllAsync(command, static reader => (Queue: reader.GetString(0), Count: reader.GetInt64(1)), ct).ConfigureAwait(false);
         return depths.ToDictionary(depth => depth.Queue, depth => depth.Count, StringComparer.Ordinal);
     }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The first call opens the store's listening connection, which runs LISTEN on the channel named after the schema;
+    /// a write that makes work available sends NOTIFY on it. While that connection is lost, the call waits for nothing
+    /// but <paramref name="ct"/>, and each later call tries to connect again.
+    /// </remarks>
+    public Task WaitForWorkAsync(CancellationToken ct) => _listener.WaitAsync(ct);
 
     /// <inheritdoc/>
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
@@ -996,8 +1216,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return;
         }
 
+        await _listener.DisposeAsync().ConfigureAwait(false);
         await _dataSource.DisposeAsync().ConfigureAwait(false);
         await _migrationDataSource.DisposeAsync().ConfigureAwait(false);
+        await _listenDataSource.DisposeAsync().ConfigureAwait(false);
     }
 
     /// <summary>Closes the store's connections. Every call after the first does nothing.</summary>
@@ -1008,8 +1230,11 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return;
         }
 
+        // The listener holds a connection of its own, which it closes as it stops.
+        _listener.DisposeAsync().AsTask().GetAwaiter().GetResult();
         _dataSource.Dispose();
         _migrationDataSource.Dispose();
+        _listenDataSource.Dispose();
     }
 
     /// <summary>Waits for the migration lock, logging once when another session holds it.</summary>
@@ -1101,6 +1326,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             await write.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
 
+        // A resume, or a limit raised or removed, may admit claims the controls refused.
+        if (((current?.IsPaused ?? false) && !isPaused) || (current?.ConcurrencyLimit is { } before && (limit is null || limit > before)))
+        {
+            await NotifyWorkAsync(connection, transaction, ct).ConfigureAwait(false);
+        }
+
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         return true;
     }
@@ -1162,6 +1393,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         TraceState = ReadText(reader, first + 17),
         Parameters = ReadParameters(reader.GetString(first + 18)),
         CancellationRequested = reader.GetBoolean(first + 19),
+        UniqueKey = ReadText(reader, first + 21),
     };
 
     private static JobTransition ReadTransition(NpgsqlDataReader reader) => new()
@@ -1194,28 +1426,13 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Payload = ReadText(reader, 12),
         DefinitionHash = ReadText(reader, 13),
         NextRunAt = ReadTime(reader, 14),
-        Version = reader.GetInt64(15),
+        MaxQueuedOccurrences = reader.GetInt32(15),
+        MaxRunAllOccurrences = reader.GetInt32(16),
+        Version = reader.GetInt64(17),
     };
 
-    /// <exception cref="NotSupportedException">
-    /// The job lets more than one occurrence wait, or RunAll create more than one, which the schema cannot keep yet.
-    /// </exception>
     private static void AddRecurringJob(NpgsqlParameterCollection parameters, RecurringJobRecord job)
     {
-        if (job.MaxQueuedOccurrences != 1)
-        {
-            throw new NotSupportedException(
-                $"This version of the PostgreSQL store cannot keep a MaxQueuedOccurrences other than 1 yet, so the recurring job " +
-                $"\"{job.Name}\" was not stored or changed. Leave MaxQueuedOccurrences at 1, or use the in-memory store.");
-        }
-
-        if (job.MaxRunAllOccurrences != 1)
-        {
-            throw new NotSupportedException(
-                $"This version of the PostgreSQL store cannot keep a MaxRunAllOccurrences other than 1 yet, so the recurring job " +
-                $"\"{job.Name}\" was not stored or changed. Leave MaxRunAllOccurrences at 1, or use the in-memory store.");
-        }
-
         Add(parameters, "name", NpgsqlDbType.Text, job.Name);
         Add(parameters, "origin", NpgsqlDbType.Integer, (int)job.Origin);
         Add(parameters, "state", NpgsqlDbType.Integer, (int)job.State);
@@ -1231,10 +1448,27 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(parameters, "payload", NpgsqlDbType.Text, job.Payload);
         Add(parameters, "definition_hash", NpgsqlDbType.Text, job.DefinitionHash);
         Add(parameters, "next_run_at", NpgsqlDbType.TimestampTz, job.NextRunAt?.ToUniversalTime());
+        Add(parameters, "max_queued_occurrences", NpgsqlDbType.Integer, job.MaxQueuedOccurrences);
+        Add(parameters, "max_run_all_occurrences", NpgsqlDbType.Integer, job.MaxRunAllOccurrences);
     }
 
     private static void Add(NpgsqlParameterCollection parameters, string name, NpgsqlDbType type, object? value) =>
         parameters.Add(new NpgsqlParameter(name, type) { Value = value ?? DBNull.Value });
+
+    /// <summary>The channel a statement that makes work available notifies: the schema's name.</summary>
+    private void AddChannel(NpgsqlParameterCollection parameters) => Add(parameters, "channel", NpgsqlDbType.Text, _schema);
+
+    /// <summary>Notifies the schema's channel when the caller's transaction commits.</summary>
+    private async Task NotifyWorkAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(_sql.NotifyWork, connection, transaction);
+        AddChannel(command.Parameters);
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private static InvalidOperationException KeyKeptChanging() =>
+        new("The PostgreSQL store could not decide on a unique key: the job holding it changed on every attempt. Nothing " +
+            "was stored or changed by this call; try it again.");
 
     private static string? ReadText(NpgsqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
 
@@ -1319,13 +1553,336 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
             if (!reader.IsDBNull(1))
             {
-                claimed = new ClaimedJob(ReadJob(reader, 1), reader.GetString(21), reader.GetFieldValue<TimeSpan>(22));
+                claimed = new ClaimedJob(ReadJob(reader, 1), reader.GetString(21), reader.GetFieldValue<TimeSpan>(1 + StoreSql.JobColumnCount));
             }
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         return claimed;
     }
+
+    /// <summary>Cancels a job as <see cref="CancelJobAsync"/> does, on the caller's connection and transaction.</summary>
+    private async Task<JobCancellation?> CancelAsync(
+        NpgsqlConnection connection, NpgsqlTransaction? transaction, long id, string node, JobTransitionReason reason, JobState? onlyState, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(_sql.CancelJob, connection, transaction);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        Add(command.Parameters, "reason", NpgsqlDbType.Integer, (int)reason);
+        Add(command.Parameters, "only_state", NpgsqlDbType.Integer, (int?)onlyState);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false)
+            ? new JobCancellation(ReadJob(reader, 1), (JobState)reader.GetInt32(1 + StoreSql.JobColumnCount), reader.GetBoolean(0))
+            : null;
+    }
+
+    private async Task LockOccurrencesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string name, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(_sql.TakeOccurrencesLock, connection, transaction);
+        Add(command.Parameters, "occurrences_key", NpgsqlDbType.Bigint, AdvisoryLockKey.Occurrences(_schema, name));
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task<bool> RecurringJobExistsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string name, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(_sql.RecurringJobExists, connection, transaction);
+        Add(command.Parameters, "name", NpgsqlDbType.Text, name);
+        return await ReadSingleAsync(command, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The name's waiting occurrences, and its started ones whose job is still active, oldest first.</summary>
+    private async Task<IReadOnlyList<OpenOccurrence>> ReadOpenOccurrencesAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, string name, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(_sql.GetOpenOccurrences, connection, transaction);
+        Add(command.Parameters, "name", NpgsqlDbType.Text, name);
+        return await ReadAllAsync(
+            command,
+            static reader => new OpenOccurrence(
+                reader.GetInt64(0),
+                (RecurringOccurrenceState)reader.GetInt32(1),
+                reader.IsDBNull(2) ? null : reader.GetInt64(2),
+                reader.IsDBNull(3) ? null : (JobState)reader.GetInt32(3)),
+            ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Creates the occurrence and decides it by its overlap policy against the earlier occurrences of its name, as the
+    /// in-memory store does, in the caller's transaction.
+    /// </summary>
+    private async Task<OccurrenceDecision> DecideAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, NewOccurrence occurrence, string node, CancellationToken ct)
+    {
+        var name = occurrence.RecurringJobName;
+        await LockOccurrencesAsync(connection, transaction, name, ct).ConfigureAwait(false);
+        var open = await ReadOpenOccurrencesAsync(connection, transaction, name, ct).ConfigureAwait(false);
+        var inTheWay = open.Where(static o => o.IsInTheWay).ToList();
+        if (inTheWay.Count == 0 || occurrence.OverlapPolicy is OverlapPolicy.Allow or OverlapPolicy.CancelPrevious)
+        {
+            var cancellations = new List<JobCancellation>();
+            if (occurrence.OverlapPolicy == OverlapPolicy.CancelPrevious)
+            {
+                // A waiting occurrence in the way has no job to cancel.
+                foreach (var previous in inTheWay.Where(static o => o.JobId is not null))
+                {
+                    if (await CancelAsync(connection, transaction, previous.JobId!.Value, node, JobTransitionReason.Cancelled, onlyState: null, ct)
+                        .ConfigureAwait(false) is { } cancellation)
+                    {
+                        cancellations.Add(cancellation);
+                    }
+                }
+            }
+
+            var (id, scheduledFor) = await InsertOccurrenceAsync(
+                connection, transaction, name, RecurringOccurrenceState.Started, skipReason: null, occurrence.ScheduledFor, job: null, ct).ConfigureAwait(false);
+            var started = await StartAsync(connection, transaction, id, occurrence.Job, open, node, cancellations, ct).ConfigureAwait(false);
+            return new OccurrenceDecision(Occurrence(id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
+        }
+
+        if (occurrence.OverlapPolicy == OverlapPolicy.Queue &&
+            open.Count(static o => o.State == RecurringOccurrenceState.Waiting) < occurrence.MaxQueuedOccurrences)
+        {
+            var (waiting, at) = await InsertOccurrenceAsync(
+                connection, transaction, name, RecurringOccurrenceState.Waiting, skipReason: null, occurrence.ScheduledFor, occurrence.Job, ct).ConfigureAwait(false);
+            return new OccurrenceDecision(Occurrence(waiting, name, RecurringOccurrenceState.Waiting, at, null, null), job: null, cancellations: []);
+        }
+
+        var reason = occurrence.OverlapPolicy == OverlapPolicy.Queue ? RecurringOccurrenceSkipReason.QueueFull : RecurringOccurrenceSkipReason.Overlap;
+        var (skipped, skippedFor) = await InsertOccurrenceAsync(
+            connection, transaction, name, RecurringOccurrenceState.Skipped, reason, occurrence.ScheduledFor, job: null, ct).ConfigureAwait(false);
+        return new OccurrenceDecision(Occurrence(skipped, name, RecurringOccurrenceState.Skipped, skippedFor, null, reason), job: null, cancellations: []);
+    }
+
+    /// <summary>
+    /// Starts the name's earliest waiting occurrence when none created before it is in the way; null when it must wait
+    /// on, or another node started it first.
+    /// </summary>
+    private async Task<OccurrenceDecision?> StartTurnAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, string name, string node, CancellationToken ct)
+    {
+        var open = await ReadOpenOccurrencesAsync(connection, transaction, name, ct).ConfigureAwait(false);
+        if (open.FirstOrDefault(static o => o.State == RecurringOccurrenceState.Waiting) is not { } first)
+        {
+            return null;
+        }
+
+        var earlier = open.Where(o => o.Id < first.Id).ToList();
+        if (earlier.Exists(static o => o.IsInTheWay))
+        {
+            return null;
+        }
+
+        DateTimeOffset scheduledFor;
+        NewJob job;
+        await using (var command = new NpgsqlCommand(_sql.GetWaitingOccurrenceJob, connection, transaction))
+        {
+            Add(command.Parameters, "occurrence_id", NpgsqlDbType.Bigint, first.Id);
+            (scheduledFor, job) = await ReadSingleAsync(
+                command,
+                static reader => (reader.GetFieldValue<DateTimeOffset>(0), new NewJob(
+                    reader.GetString(1),
+                    reader.GetString(2),
+                    reader.GetString(3),
+                    reader.GetInt32(4),
+                    parentId: ReadText(reader, 8) is { } parent ? new JobId(parent) : null,
+                    traceParent: ReadText(reader, 9),
+                    traceState: ReadText(reader, 10),
+                    maxAttempts: reader.GetInt32(5),
+                    retryDelays: Array.ConvertAll(reader.GetFieldValue<long[]>(6), TimeSpan.FromTicks),
+                    timeout: TimeSpan.FromTicks(reader.GetInt64(7)))),
+                ct).ConfigureAwait(false);
+        }
+
+        var cancellations = new List<JobCancellation>();
+        var started = await StartAsync(connection, transaction, first.Id, job, earlier, node, cancellations, ct).ConfigureAwait(false);
+        return new OccurrenceDecision(
+            Occurrence(first.Id, name, RecurringOccurrenceState.Started, scheduledFor, started.Id, null), started, cancellations);
+    }
+
+    /// <summary>
+    /// Enqueues the occurrence's job and records the occurrence started with it, then supersedes the Unroutable jobs of
+    /// the occurrences created before it, in the caller's transaction.
+    /// </summary>
+    private async Task<JobInfo> StartAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        long occurrenceId,
+        NewJob job,
+        IReadOnlyList<OpenOccurrence> earlier,
+        string node,
+        List<JobCancellation> cancellations,
+        CancellationToken ct)
+    {
+        JobInfo started;
+        await using (var command = new NpgsqlCommand(_sql.StartOccurrence, connection, transaction))
+        {
+            AddOccurrenceJob(command.Parameters, job);
+            Add(command.Parameters, "occurrence_id", NpgsqlDbType.Bigint, occurrenceId);
+            Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+            AddChannel(command.Parameters);
+            started = await ReadSingleAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+        }
+
+        // Only a job still Unroutable is superseded: one returned to Enqueued since the read is left as it is.
+        foreach (var previous in earlier.Where(static o => o.JobState == JobState.Unroutable))
+        {
+            if (await CancelAsync(connection, transaction, previous.JobId!.Value, node, JobTransitionReason.Superseded, JobState.Unroutable, ct)
+                .ConfigureAwait(false) is { Changed: true } superseded)
+            {
+                cancellations.Add(superseded);
+            }
+        }
+
+        return started;
+    }
+
+    /// <summary>Stores an occurrence; a waiting one with the job it enqueues when it starts, a skipped one as the name's outcome.</summary>
+    private async Task<(long Id, DateTimeOffset ScheduledFor)> InsertOccurrenceAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string name,
+        RecurringOccurrenceState state,
+        RecurringOccurrenceSkipReason? skipReason,
+        DateTimeOffset? scheduledFor,
+        NewJob? job,
+        CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(_sql.InsertOccurrence, connection, transaction);
+        var p = command.Parameters;
+        Add(p, "name", NpgsqlDbType.Text, name);
+        Add(p, "state", NpgsqlDbType.Integer, (int)state);
+        Add(p, "skip_reason", NpgsqlDbType.Integer, (int?)skipReason);
+        Add(p, "scheduled_for", NpgsqlDbType.TimestampTz, scheduledFor);
+        Add(p, "job_name", NpgsqlDbType.Text, job?.Name);
+        Add(p, "payload", NpgsqlDbType.Text, job?.Payload);
+        Add(p, "queue", NpgsqlDbType.Text, job?.Queue);
+        Add(p, "priority", NpgsqlDbType.Integer, job?.Priority);
+        Add(p, "max_attempts", NpgsqlDbType.Integer, job?.MaxAttempts);
+        Add(p, "retry_delay_ticks", NpgsqlDbType.Array | NpgsqlDbType.Bigint, job?.RetryDelays.Select(static d => d.Ticks).ToArray());
+        Add(p, "timeout_ticks", NpgsqlDbType.Bigint, job?.Timeout.Ticks);
+        Add(p, "parent_id", NpgsqlDbType.Text, job?.ParentId?.Value);
+        Add(p, "trace_parent", NpgsqlDbType.Text, job?.TraceParent);
+        Add(p, "trace_state", NpgsqlDbType.Text, job?.TraceState);
+        return await ReadSingleAsync(command, static reader => (reader.GetInt64(0), reader.GetFieldValue<DateTimeOffset>(1)), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Skips up to <paramref name="maxCount"/> of the name's waiting occurrences, oldest first, recording the last as its outcome.</summary>
+    private async Task<IReadOnlyList<RecurringOccurrence>> SkipWaitingAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, string name, RecurringOccurrenceSkipReason reason, int maxCount, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(_sql.SkipWaitingOccurrences, connection, transaction);
+        Add(command.Parameters, "name", NpgsqlDbType.Text, name);
+        Add(command.Parameters, "skip_reason", NpgsqlDbType.Integer, (int)reason);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        return await ReadAllAsync(
+            command,
+            reader => Occurrence(reader.GetInt64(0), name, RecurringOccurrenceState.Skipped, reader.GetFieldValue<DateTimeOffset>(1), null, reason),
+            ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Records the instants a write missed, with the occurrences it created for them as it decided them.</summary>
+    private async Task<RecurringMiss> RecordMissAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        string name,
+        MissedInstants missed,
+        IReadOnlyList<OccurrenceDecision> decisions,
+        CancellationToken ct)
+    {
+        var occurrences = decisions.Take(missed.CatchUpOccurrences).Select(static d => d.Occurrence).ToArray();
+        await using var command = new NpgsqlCommand(_sql.InsertMiss, connection, transaction);
+        var p = command.Parameters;
+        Add(p, "name", NpgsqlDbType.Text, name);
+        Add(p, "first_missed", NpgsqlDbType.TimestampTz, missed.First);
+        Add(p, "last_missed", NpgsqlDbType.TimestampTz, missed.Last);
+        Add(p, "missed_count", NpgsqlDbType.Bigint, missed.Count);
+        Add(p, "dropped_count", NpgsqlDbType.Bigint, missed.Dropped);
+        Add(p, "dropped_by", NpgsqlDbType.Integer, (int?)missed.DroppedBy);
+        Add(p, "occurrence_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, occurrences.Select(static o => o.Id).ToArray());
+        Add(p, "occurrence_states", NpgsqlDbType.Array | NpgsqlDbType.Integer, occurrences.Select(static o => (int)o.State).ToArray());
+        Add(p, "occurrence_skip_reasons", NpgsqlDbType.Array | NpgsqlDbType.Integer, occurrences.Select(static o => (int?)o.SkipReason).ToArray());
+        Add(p, "occurrence_scheduled_for", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz, occurrences.Select(static o => o.ScheduledFor).ToArray());
+        Add(p, "occurrence_job_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, occurrences.Select(static o => o.JobId is { } job && TryParseId(job, out var id) ? id : (long?)null).ToArray());
+        var (missId, recordedAt) = await ReadSingleAsync(
+            command, static reader => (reader.GetInt64(0), reader.GetFieldValue<DateTimeOffset>(1)), ct).ConfigureAwait(false);
+        return new RecurringMiss
+        {
+            Id = missId,
+            RecurringJobName = name,
+            FirstMissed = missed.First,
+            LastMissed = missed.Last,
+            MissedCount = missed.Count,
+            Occurrences = occurrences,
+            DroppedCount = missed.Dropped,
+            DroppedBy = missed.DroppedBy,
+            RecordedAt = recordedAt,
+        };
+    }
+
+    private static RecurringMiss ReadMiss(NpgsqlDataReader reader)
+    {
+        var name = reader.GetString(1);
+        var ids = reader.GetFieldValue<long[]>(8);
+        var states = reader.GetFieldValue<int[]>(9);
+        var reasons = reader.GetFieldValue<int?[]>(10);
+        var times = reader.GetFieldValue<DateTimeOffset[]>(11);
+        var jobs = reader.GetFieldValue<long?[]>(12);
+        var occurrences = new RecurringOccurrence[ids.Length];
+        for (var i = 0; i < ids.Length; i++)
+        {
+            occurrences[i] = Occurrence(
+                ids[i], name, (RecurringOccurrenceState)states[i], times[i], jobs[i] is { } job ? ToJobId(job) : null,
+                reasons[i] is { } reason ? (RecurringOccurrenceSkipReason)reason : null);
+        }
+
+        return new RecurringMiss
+        {
+            Id = reader.GetInt64(0),
+            RecurringJobName = name,
+            FirstMissed = reader.GetFieldValue<DateTimeOffset>(2),
+            LastMissed = reader.GetFieldValue<DateTimeOffset>(3),
+            MissedCount = reader.GetInt64(4),
+            DroppedCount = reader.GetInt64(5),
+            DroppedBy = reader.IsDBNull(6) ? null : (RecurringMissDropReason)reader.GetInt32(6),
+            RecordedAt = reader.GetFieldValue<DateTimeOffset>(7),
+            Occurrences = occurrences,
+        };
+    }
+
+    private static RecurringOccurrence Occurrence(
+        long id, string name, RecurringOccurrenceState state, DateTimeOffset scheduledFor, JobId? jobId, RecurringOccurrenceSkipReason? skipReason) => new()
+    {
+        Id = id,
+        RecurringJobName = name,
+        State = state,
+        ScheduledFor = scheduledFor,
+        JobId = jobId,
+        SkipReason = skipReason,
+    };
+
+    private static void AddOccurrenceJob(NpgsqlParameterCollection parameters, NewJob job)
+    {
+        Add(parameters, "name", NpgsqlDbType.Text, job.Name);
+        Add(parameters, "queue", NpgsqlDbType.Text, job.Queue);
+        Add(parameters, "priority", NpgsqlDbType.Integer, job.Priority);
+        Add(parameters, "payload", NpgsqlDbType.Text, job.Payload);
+        Add(parameters, "max_attempts", NpgsqlDbType.Integer, job.MaxAttempts);
+        Add(parameters, "retry_delay_ticks", NpgsqlDbType.Array | NpgsqlDbType.Bigint, job.RetryDelays.Select(static d => d.Ticks).ToArray());
+        Add(parameters, "timeout_ticks", NpgsqlDbType.Bigint, job.Timeout.Ticks);
+        Add(parameters, "parent_id", NpgsqlDbType.Text, job.ParentId?.Value);
+        Add(parameters, "trace_parent", NpgsqlDbType.Text, job.TraceParent);
+        Add(parameters, "trace_state", NpgsqlDbType.Text, job.TraceState);
+    }
+
+    /// <summary>Why a write from <paramref name="read"/> to <paramref name="replacement"/> stops the job; null when it does not.</summary>
+    private static RecurringOccurrenceSkipReason? StopReason(RecurringJobRecord read, RecurringJobRecord? replacement) =>
+        replacement switch
+        {
+            null => RecurringOccurrenceSkipReason.Removed,
+            { State: RecurringJobState.Orphaned } when read.State != RecurringJobState.Orphaned => RecurringOccurrenceSkipReason.Orphaned,
+            { State: RecurringJobState.Paused } when read.State == RecurringJobState.Active => RecurringOccurrenceSkipReason.Paused,
+            _ => null,
+        };
 
     private static bool TryParseId(JobId jobId, out long id)
     {
@@ -1352,5 +1909,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     {
         StoreText.Validate(index, IJobIndex.MaxIndexLength, allowBlank: false, nameof(index));
         StoreText.Validate(value, IJobIndex.MaxValueLength, allowBlank: true, nameof(value));
+    }
+
+    /// <summary>An occurrence that a new one of its name may find in the way or supersede, with its job's state.</summary>
+    private sealed record OpenOccurrence(long Id, RecurringOccurrenceState State, long? JobId, JobState? JobState)
+    {
+        /// <summary>Waiting, or started with an unfinished job: an Unroutable one holds nothing back.</summary>
+        public bool IsInTheWay => State == RecurringOccurrenceState.Waiting || (JobState is { } state && state != Jobs.JobState.Unroutable);
     }
 }

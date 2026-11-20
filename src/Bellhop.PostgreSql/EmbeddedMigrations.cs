@@ -15,6 +15,7 @@ internal static class EmbeddedMigrations
     [
         new(1, "creates the schema with its tables for jobs, transitions, the index, queues, nodes and recurring jobs", Load("0001-create-schema.sql")),
         new(2, "adds jobs' cancellation requests, and the claims' lease tokens and detached handlers to the transitions", Load("0002-cancellation.sql")),
+        new(3, "adds jobs' unique keys with their unique index, and recurring occurrences, outcomes and missed-instant records", Load("0003-unique-keys-and-occurrences.sql")),
     ];
 
     public static int ExpectedVersion => All[^1].Version;
