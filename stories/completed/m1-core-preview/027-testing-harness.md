@@ -126,7 +126,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in progress
+Status: done (2026-11-20)
 
 ### Decisions and trade-offs
 
@@ -152,3 +152,31 @@ Status: in progress
 - Inline execution enforces no job timeout and renews no lease. A handler that hangs hangs the test, which is the test's to bound; another worker node sharing the store could take back a long inline run once its lease ends, which no test setup does.
 - A cancellation requested while an inline or drained run is in progress does not signal the handler's token (no node watches the requests); it is read when the handler ends and decides the outcome as on a worker.
 - Inline unique and concurrency keys (INV-134, INV-137) and continuations (INV-132) are ST-043's. Unique keys already work under Inline as in the normal mode (a duplicate runs nothing), since the client applies them before Inline runs anything.
+
+### Review changes (2026-11-20)
+
+The review ran before the first commit, so its fixes are part of the feature commit; each has a test.
+
+- **Fixed (medium): a test's own `TimeProvider` or job store split the node from the harness.** Registered in the `services` callback, it won over the harness's, so the node read one clock or store while `AdvanceTimeAsync` and the drain used another, with no error. `StartAsync` now throws `InvalidOperationException` naming the fix (pass the clock as `time`; the store is always the harness's), and refuses a `FakeTimeProvider` with a non-zero `AutoAdvanceAmount`, whose every read moves the clock, so the walk could go back and runs would not repeat (`StartAsync_RefusesAClockOrStoreTheTestsServicesRegister_AndAClockThatAdvancesByItself`).
+- **Fixed (medium): `InlineRunner`'s cancellation rules had no test.** `CancelledRunTests` now pins them, in a drain and under Inline: an OperationCanceledException after the request cancels the job; in a drain a failure that would be retried cancels it; a failure that is not retried (a last attempt, or any Inline failure) still dead-letters it; a return still succeeds; the events follow each. The class remarks now say a would-be-retried failure applies only to a run with retries.
+- **Fixed (low):** the harness's fallback `ILogger<T>` is `Logger<T>`, so a test that registers only an `ILoggerFactory` sees Bellhop's log (silent with none); the run limit counts the enqueued jobs (`InMemoryJobStore.CountEnqueuedJobs`) instead of copying every job each drain; PostgreSQL's claim-by-id remark says a row locked by any session (cancel, requeue, delete) is skipped, not only by a claim; the health check's two harness skips each have their comment, and `TheHealthCheck_OfAHarness_IsHealthy_ThoughItsWorkerRunsNoLoop` checks them (it fails with the skip removed); race tests for claim-by-id (`ClaimsRacingForOneJob_ClaimItOnce`, in-memory; `ClaimsRacingForOneJob_OrForOneSlotOfALimitedQueue_ClaimOnce`, PostgreSQL, 8 claims of one job and a by-id claim racing a claim for a limit-1 queue, 5 rounds); docs now say that a requeued job does not run inline, that a handler honouring RunPendingAsync's token has failed that attempt, that the run limit is per stop of AdvanceTimeAsync's walk, and that a test's own hosted services are created but not started; the same-thread assertion says when it holds.
+- Looked at and left as they are: `JobClient` resolves `InlineRunner` from its services only under Inline execution (a comment says why: only Inline registers it); the run limit can trip with only unclaimable jobs left at exactly the limit, which is rare and commented; `Microsoft.Extensions.DependencyInjection` sits at the end of `Directory.Packages.props`' group, as agreed to keep the merge with ST-028 simple, though the group is otherwise sorted; the short real-time waits in "nothing runs in the background" tests prove little alone, and the store snapshots before and after a day on the clock carry the check.
+- Security: no new log entry or exception message carries a payload, parameter or key, only ids, names and queues; Inline execution cannot be turned on by configuration, and fails a node's start beside the worker; the new SQL takes the id as a parameter; `InternalsVisibleTo("Bellhop.Testing")` follows the first-party pattern; the harness bounds a drain of self-enqueuing jobs.
+- Acceptance criteria: AC-1 (INV-131), AC-2 (INV-133), AC-3 (REQ-146), AC-4 (TECH-102) and AC-5 (TECH-103) are met, with open questions 1 to 7 decided above; TECH-43 and TECH-104 keep holding. Inspection for TECH-103: neither the harness nor the in-memory store reads a clock but the `TimeProvider` they are given (the harness's is the test's `FakeTimeProvider`): Bellhop.Testing builds under the same banned-API analyzer as the core (`src/BannedSymbols.txt`, every clock, timer and delay that bypasses the provider), and the reviewer found no clock read in either. Not automated, reviewer's verdict: `tests/Bellhop.Testing.Tests` reads as an application's tests would, with jobs and handlers registered as in AddBellhop, a hand-written fake for the application's service and only public API.
+
+### What was verified
+
+- `bash eng/gate.sh` passes on the final code: audit, build with warnings as errors and trim analysis, pack (Bellhop.Testing among the packages), and 2741 of 2741 tests with the package checks, the PostgreSQL tests on a real server. It also passed before the review fixes.
+- Every item this story owns is tagged on tests: REQ-146 (`InlineExecutionTests`, `InlineProperties`, `CancelledRunTests`, `InlineHostTests`, `ClaimByIdStoreTests` on both stores), INV-131 (`InlineExecutionTests`' theory over five exceptions and attempts, the always-retry policy, `InlineProperties`), INV-133 (`InlineExecutionTests`, `InlineProperties`), TECH-102 (`HarnessTests`, `CancelledRunTests`, the package check) and TECH-103 (`FakeTimeTests`, the package check). The properties are seeded (40 seeds each) and deterministic.
+- Mutation checks, each failing tests: the harness's drain retrying under Inline (`InlineProperties`, seed 3), the health check without its harness skip (`TheHealthCheck_OfAHarness_IsHealthy_ThoughItsWorkerRunsNoLoop`).
+- `AJobThatKeepsEnqueuingItself_StopsTheDrain_PastTheRunLimit_AndAnotherCallGoesOn` runs about 20,000 jobs; the whole Bellhop.Testing.Tests project takes about 3 seconds.
+- No test failed once and passed on a rerun.
+- Not verified: Inline execution on PostgreSQL end to end (its claim-by-id is tested at the store), and NFR-53's two-instance measurement, which is ST-036's.
+
+### Where to look hardest
+
+- `InlineRunner`: a second runner beside the claim loop. Its end-of-run rules must keep matching `ClaimLoop.DecideAsync` (less the timeout and shutdown); `CancelledRunTests` pins them.
+- `BellhopTestHarness.DrainAsync` and `AdvanceTimeAsync`: the order jobs run in, the run limit, and the walk from due time to due time (`InMemoryJobStore.FindNextDueTime`), which must end and must never move the clock back.
+- PostgreSQL's `ClaimJobById` statement and the shared `ClaimAsync` transaction in `StoreSql`/`PostgreSqlJobStore`.
+- The public changes, for NFR-20 and the merge with ST-028: `IJobStore.ClaimJobByIdAsync` (41 to 42 members), so every store outside this repo must add it; `JobTransitionReason.InlineFailure = 16`; log events 2150 and 2151; the new package Bellhop.Testing with `BellhopTestHarness` and `BellhopTestingBuilderExtensions.UseInlineExecution`; `Microsoft.Extensions.DependencyInjection` in `Directory.Packages.props`; `InternalsVisibleTo("Bellhop.Testing")` on the core.
+- `RetryDecider` now takes its jitter from `RetryJitter` (random by default, as before), so a worker's retries are unchanged.
