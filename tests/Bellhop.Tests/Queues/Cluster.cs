@@ -20,7 +20,7 @@ internal sealed class Cluster : IAsyncDisposable
     private readonly List<JobId> _claims = [];
     private readonly HashSet<int> _released = [];
 
-    // The jobs processing as the claims and completions seen so far left them, apart from the store's own reckoning.
+    // The jobs processing as the claims seen so far left them, each forgotten once the store's job has left Processing.
     private readonly Dictionary<JobId, (string Queue, string Owner, int Attempt)> _processing = [];
 
     private Cluster()
@@ -263,6 +263,15 @@ internal sealed class Cluster : IAsyncDisposable
         }
     }
 
+    // Between the claim before this one and this one, some transition must have taken the job out of Processing.
+    private bool LeftProcessingSinceItsLastClaim(JobId id)
+    {
+        var history = Memory.History(id);
+        var claims = Enumerable.Range(0, history.Count).Where(i => history[i].Reason == JobTransitionReason.Claimed).ToList();
+        return claims.Count >= 2 &&
+            history.Skip(claims[^2] + 1).Take(claims[^1] - claims[^2] - 1).Any(t => t.From == JobState.Processing);
+    }
+
     // Runs under the lock, so the store is as this claim left it.
     private void Check(ClaimedJob? claimed)
     {
@@ -286,12 +295,12 @@ internal sealed class Cluster : IAsyncDisposable
         }
 
         var owner = job.LeaseOwner!;
-        ForgetFinished();
-        if (_processing.ContainsKey(job.Id))
+        if (_processing.ContainsKey(job.Id) && !LeftProcessingSinceItsLastClaim(job.Id))
         {
-            Violations.Enqueue($"Job {job.Id} was claimed at attempt {job.Attempt} while an earlier claim of that attempt still held it.");
+            Violations.Enqueue($"Job {job.Id} was claimed at attempt {job.Attempt} while an earlier claim still held it.");
         }
 
+        ForgetFinished();
         _processing[job.Id] = (job.Queue, owner, job.Attempt);
         var inQueue = _processing.Values.Count(p => p.Queue == job.Queue);
         if (queue?.ConcurrencyLimit is { } limit && inQueue > limit)

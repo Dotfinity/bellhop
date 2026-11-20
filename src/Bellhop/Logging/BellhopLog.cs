@@ -799,7 +799,7 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 2126, EventName = "WaitingOccurrenceDropped", Level = LogLevel.Information,
         Message = "Occurrence {OccurrenceId} of the recurring job \"{RecurringJobName}\", for {ScheduledFor:O}, was waiting " +
-            "and was skipped ({SkipReason}) instead of starting: its recurring job is no longer stored.")]
-    public static partial void WaitingOccurrenceDropped(
-        ILogger logger, long occurrenceId, string recurringJobName, DateTimeOffset scheduledFor, RecurringOccurrenceSkipReason? skipReason);
+            "and was skipped instead of starting: its recurring job is no longer stored, as the trigger that created it " +
+            "landed just after the job was removed.")]
+    public static partial void WaitingOccurrenceDropped(ILogger logger, long occurrenceId, string recurringJobName, DateTimeOffset scheduledFor);
 }

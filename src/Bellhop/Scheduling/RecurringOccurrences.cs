@@ -126,7 +126,7 @@ internal sealed class RecurringOccurrences(
                 BellhopLog.RecurringOccurrenceWaiting(logger, occurrence.Id, occurrence.RecurringJobName, occurrence.ScheduledFor);
                 break;
             case RecurringOccurrenceState.Skipped when occurrence.SkipReason == RecurringOccurrenceSkipReason.Removed:
-                BellhopLog.WaitingOccurrenceDropped(logger, occurrence.Id, occurrence.RecurringJobName, occurrence.ScheduledFor, occurrence.SkipReason);
+                BellhopLog.WaitingOccurrenceDropped(logger, occurrence.Id, occurrence.RecurringJobName, occurrence.ScheduledFor);
                 break;
             default:
                 BellhopLog.RecurringOccurrenceSkipped(logger, occurrence.Id, occurrence.RecurringJobName, occurrence.ScheduledFor, occurrence.SkipReason);

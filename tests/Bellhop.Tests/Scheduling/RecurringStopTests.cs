@@ -133,6 +133,33 @@ public sealed class RecurringStopTests
     }
 
     [Fact]
+    [Trait("Req", "REQ-237")]
+    [Trait("Req", "REQ-224")]
+    public async Task AWorkersWaitingStart_SkipsAndLogsAnOccurrenceALateTriggerLeftForARemovedJob_AndStartsNoJob()
+    {
+        var memory = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await using var node = await JobNode.StartAsync(memory, worker: true, claims: false);
+        var manager = Manager(node);
+        await manager.AddAsync(Name, "0 * * * *", new PlainJob("ops", 1), Queue2, Ct);
+        var first = await manager.TriggerAsync(Name, ct: Ct);
+        await manager.RemoveAsync(Name, Ct);
+
+        // A trigger now that read the job just before the removal, and whose write landed just after it.
+        var late = await node.Store.CreateOccurrenceAsync(
+            new NewOccurrence(Name, new NewJob(PlainJobName, "{}", "default"), OverlapPolicy.Queue, 2), "trigger", Ct);
+        late.Occurrence.State.Should().Be(RecurringOccurrenceState.Waiting);
+        memory.Job(first.JobId!).State.Should().Be(JobState.Enqueued);
+
+        await node.RunPromotionAsync();
+
+        (await node.Store.GetOccurrencesAsync(Name, Ct))[1].SkipReason.Should().Be(RecurringOccurrenceSkipReason.Removed);
+        (await KeyHolders.AllJobsAsync(memory)).Should().ContainSingle("nothing starts for a removed job");
+        var dropped = node.Logged("WaitingOccurrenceDropped").Should().ContainSingle().Subject;
+        (dropped.Level, dropped.EventId.Id, dropped.Value("OccurrenceId")).Should().Be((LogLevel.Information, 2126, (object?)late.Occurrence.Id));
+        node.Logged("RecurringOccurrenceStarted").Should().ContainSingle("only the first occurrence started");
+    }
+
+    [Fact]
     [Trait("Req", "REQ-231")]
     [Trait("Req", "REQ-222")]
     public async Task TheLastOutcome_FollowsEachOccurrenceAsItEnds_ASkipThenACancel()
