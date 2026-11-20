@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using Bellhop.Events;
 using Bellhop.Health;
@@ -5,6 +6,7 @@ using Bellhop.Jobs;
 using Bellhop.Logging;
 using Bellhop.Nodes;
 using Bellhop.Storage;
+using Bellhop.Telemetry;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -27,6 +29,11 @@ namespace Bellhop.Execution;
 /// A write of the outcome that fails is not tried again: the caller gets the store's exception, and the job is left
 /// processing under its lease.
 /// </para>
+/// <para>
+/// A run is traced and measured as a worker's run is: a consumer span whose parent is the trace context stored on the job,
+/// never the caller's activity, and the started, succeeded, failed, retried and dead-lettered counters, the scheduling
+/// lag and the execution's duration. It holds no worker slot, so the active-workers gauge does not count it.
+/// </para>
 /// </remarks>
 internal sealed class InlineRunner(
     IOptions<BellhopOptions> options,
@@ -34,7 +41,10 @@ internal sealed class InlineRunner(
     RetryDecider retries,
     JobEventDispatcher events,
     HealthSignals health,
+    BellhopTracing tracing,
+    BellhopMetrics metrics,
     NodeIdentity node,
+    TimeProvider time,
     ILogger<InlineRunner> logger)
 {
     private static readonly Func<double, string?, Task> NoProgress = static (_, _) => Task.CompletedTask;
@@ -71,19 +81,35 @@ internal sealed class InlineRunner(
     {
         var job = claimed.Job;
         BellhopLog.JobClaimed(logger, job.Id, job.Name, job.Attempt, job.LeaseExpiresAt);
-        await events.StartedAsync(EventOf(job), ct).ConfigureAwait(false);
-        var outcome = await executor.ExecuteAsync(job, executor.ReadTraceContext(job), NoProgress, ct).ConfigureAwait(false);
+        metrics.Started(job, claimed.Waited);
+
+        // Not the caller's activity, such as the enqueue's: the execution belongs to the trace stored on the job, as on a
+        // worker. Set in this call's flow only, so the caller's activity is current again once it returns.
+        Activity.Current = null;
+        var stored = executor.ReadTraceContext(job);
+        var activity = tracing.StartProcess(job, stored);
         try
         {
-            await EndAsync(store, claimed, outcome, retry, ct).ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            BellhopLog.InlineOutcomeNotWritten(logger, job.Id, job.Name, exception);
-            throw;
-        }
+            await events.StartedAsync(EventOf(job), ct).ConfigureAwait(false);
+            var started = time.GetTimestamp();
+            var outcome = await executor.ExecuteAsync(job, activity?.Context ?? stored, NoProgress, ct).ConfigureAwait(false);
+            var duration = time.GetElapsedTime(started);
+            try
+            {
+                await EndAsync(store, claimed, outcome, retry, activity, duration, ct).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                BellhopLog.InlineOutcomeNotWritten(logger, job.Id, job.Name, exception);
+                throw;
+            }
 
-        return outcome.Failure;
+            return outcome.Failure;
+        }
+        finally
+        {
+            tracing.End(activity);
+        }
     }
 
     /// <summary>Inline execution's verdict: no retry, with the reason the job was dead-lettered.</summary>
@@ -94,11 +120,13 @@ internal sealed class InlineRunner(
             : job.Attempt >= job.MaxAttempts ? JobTransitionReason.AttemptsExhausted
             : JobTransitionReason.InlineFailure);
 
-    private async Task EndAsync(IJobStore store, ClaimedJob claimed, ExecutionOutcome outcome, bool retry, CancellationToken ct)
+    private async Task EndAsync(
+        IJobStore store, ClaimedJob claimed, ExecutionOutcome outcome, bool retry, Activity? activity, TimeSpan duration, CancellationToken ct)
     {
         var job = claimed.Job;
         if (outcome.Failure is not { } thrown)
         {
+            metrics.ExecutionEnded(job, duration, failure: null);
             await SucceedAsync(store, claimed, outcome.Parameters, ct).ConfigureAwait(false);
             return;
         }
@@ -107,12 +135,16 @@ internal sealed class InlineRunner(
         var cancellationRequested = (await store.GetJobAsync(job.Id, CancellationToken.None).ConfigureAwait(false))?.CancellationRequested == true;
         if (thrown is OperationCanceledException && cancellationRequested)
         {
+            metrics.ExecutionEnded(job, duration, failure: null);
             await CancelAsync(store, claimed, null, outcome.Parameters, "threw OperationCanceledException", ct).ConfigureAwait(false);
             return;
         }
 
         BellhopLog.JobExecutionFailed(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, thrown);
         health.AttemptFailed();
+        metrics.ExecutionEnded(job, duration, thrown);
+        metrics.AttemptFailed(job, thrown);
+        BellhopTracing.Failed(activity, thrown);
         var verdict = retry ? await retries.DecideAsync(job, thrown).ConfigureAwait(false) : NoRetry(job, thrown);
         if (verdict.Delay is not null && cancellationRequested)
         {
@@ -133,6 +165,7 @@ internal sealed class InlineRunner(
         }
 
         BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
+        metrics.Succeeded(job);
         await events.SucceededAsync(EventOf(job), ct).ConfigureAwait(false);
     }
 
@@ -153,12 +186,14 @@ internal sealed class InlineRunner(
             if (verdict.Delay is { } delay)
             {
                 BellhopLog.JobRetryScheduled(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, delay);
+                metrics.Retried(job);
                 await events.FailedAsync(jobEvent, ct).ConfigureAwait(false);
             }
             else
             {
                 BellhopLog.JobDeadLettered(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, verdict.Reason);
                 health.JobDeadLettered();
+                metrics.DeadLettered(job);
                 await events.DeadLetteredAsync(jobEvent, ct).ConfigureAwait(false);
             }
 
