@@ -206,6 +206,40 @@ public sealed class StoppedOccurrenceStoreTests
 
     [Fact]
     [Trait("Req", "REQ-237")]
+    [Trait("Req", "REQ-231")]
+    public async Task AddingTheNameAgain_SkipsAsRemovedWhatALateTriggerLeftWaiting_SoItNeverStartsForTheNewJob()
+    {
+        var store = new OccurrenceStore();
+        var first = await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
+        await WriteAsync(store, "removal");
+        var late = await store.Store.CreateOccurrenceAsync(Occurrence(Name, OverlapPolicy.Queue), Trigger, Ct);
+        store.Clock.Now += TimeSpan.FromMinutes(1);
+
+        (await store.Store.AddRecurringJobAsync(store.Recurring(Name, OverlapPolicy.Queue), Ct)).Should().BeTrue();
+
+        (await store.OccurrencesAsync(Name))[1].Should().Be(
+            late.Occurrence with { State = RecurringOccurrenceState.Skipped, SkipReason = RecurringOccurrenceSkipReason.Removed });
+        (await store.Store.GetLastOutcomeAsync(Name, Ct))!.Should().Match<RecurringJobOutcome>(
+            o => o.OccurrenceId == late.Occurrence.Id && o.SkipReason == RecurringOccurrenceSkipReason.Removed && o.At == store.Clock.Now);
+        await store.MoveAsync(first, JobState.Succeeded);
+        (await store.StartWaitingAsync()).Should().BeEmpty("the new job's occurrences are its own");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-237")]
+    public async Task AnAddThatFindsTheNameTaken_SkipsNothing()
+    {
+        var store = new OccurrenceStore();
+        await store.StartedAsync(Name, OverlapPolicy.Queue, JobState.Processing);
+        var waiting = await store.CreateAsync(Name, OverlapPolicy.Queue);
+
+        (await store.Store.AddRecurringJobAsync(store.Recurring(Name, OverlapPolicy.Queue), Ct)).Should().BeFalse();
+
+        (await store.OccurrencesAsync(Name))[1].Should().Be(waiting.Occurrence);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-237")]
     public async Task AWaitingStartThatSkipsAsRemoved_StopsAtItsMaximum_AndTheNextCallSkipsTheRest()
     {
         var store = new OccurrenceStore();

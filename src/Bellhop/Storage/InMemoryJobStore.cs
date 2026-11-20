@@ -903,6 +903,10 @@ public sealed class InMemoryJobStore : IJobStore
             }
 
             StoreRecurring(job);
+
+            // A trigger now that landed after the name's removal may have left an occurrence waiting; it belongs to the
+            // removed job, not to this one.
+            SkipWaiting(job.Name, RecurringOccurrenceSkipReason.Removed, Now(), skipped: null);
             return Task.FromResult(true);
         }
     }
@@ -926,6 +930,7 @@ public sealed class InMemoryJobStore : IJobStore
 
         lock (_gate)
         {
+            var now = Now();
             if (!_recurring.TryGetValue(read.Name, out var stored) || stored.Version != read.Version)
             {
                 return Task.FromResult(false);
@@ -939,7 +944,7 @@ public sealed class InMemoryJobStore : IJobStore
 
             if (StopReason(stored, replacement) is { } reason)
             {
-                SkipWaiting(stored.Name, reason, Now(), skipped: null);
+                SkipWaiting(stored.Name, reason, now, skipped: null);
             }
 
             return Task.FromResult(true);

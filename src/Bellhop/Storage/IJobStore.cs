@@ -707,7 +707,10 @@ public interface IJobStore : IJobIndex
     /// <summary>
     /// Stores a new recurring job, only if no recurring job of any origin has its name: the store keeps at most one per
     /// name however many callers on any number of nodes add it at once. The store gives the record a new version and
-    /// ignores the one it is given. Changes nothing else.
+    /// ignores the one it is given. Changes nothing else, but for an add that lands: any occurrence of the name still
+    /// waiting, which a trigger now that landed after the name's removal can leave, belongs to the removed job and is
+    /// skipped with <see cref="RecurringOccurrenceSkipReason.Removed"/> in the same step, as
+    /// <see cref="StartWaitingOccurrencesAsync"/> would skip it.
     /// </summary>
     /// <param name="job">The recurring job.</param>
     /// <param name="ct">Cancels the call.</param>
@@ -781,7 +784,8 @@ public interface IJobStore : IJobIndex
     /// </para>
     /// <para>
     /// The decision never fails because of what is in the way. The recurring job's definition is not read or changed,
-    /// so the call works whatever its state, and whether it is stored. A store that cannot keep occurrences throws
+    /// so the call works whatever its state, and whether it is stored; an occurrence of a name that is not stored which
+    /// waits is later skipped instead of started (<see cref="StartWaitingOccurrencesAsync"/>). A store that cannot keep occurrences throws
     /// <see cref="NotSupportedException"/> and changes nothing.
     /// </para>
     /// </remarks>
@@ -824,7 +828,8 @@ public interface IJobStore : IJobIndex
     /// <param name="node">The id of the node that starts them.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>
-    /// What each start or skip did; fewer than <paramref name="maxCount"/>, possibly none, when no more could start.
+    /// What each start or skip did; fewer than <paramref name="maxCount"/>, possibly none, when no more could start or be
+    /// skipped.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>

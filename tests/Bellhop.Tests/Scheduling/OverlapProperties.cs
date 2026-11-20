@@ -185,6 +185,8 @@ public sealed class OverlapProperties
         /// <summary>Makes one random step and checks the decisions it made; returns what happened.</summary>
         public async Task<IReadOnlyList<Outcome>> StepAsync(Random random, string what)
         {
+            // A tick per step, so the time an outcome is recorded at tells the step that recorded it.
+            _store.Clock.Now += TimeSpan.FromMilliseconds(1);
             var jobs = await _store.JobsAsync();
             JobInfo? Pick(Func<JobInfo, bool> which)
             {
@@ -350,8 +352,14 @@ public sealed class OverlapProperties
             var read = await _store.RecurringAsync(Name);
             if (read is null)
             {
+                var left = await _store.OccurrencesAsync(Name);
                 await _store.StoreRecurringAsync(Name, policy, max);
-                return [];
+                (await _store.OccurrencesAsync(Name)).Should().Equal(
+                    left.Select(o => o.State == RecurringOccurrenceState.Waiting
+                        ? o with { State = RecurringOccurrenceState.Skipped, SkipReason = RecurringOccurrenceSkipReason.Removed }
+                        : o),
+                    $"{what}: adding the name again skips what the removed job left waiting");
+                return left.Any(o => o.State == RecurringOccurrenceState.Waiting) ? [Outcome.SkippedAsRemoved] : [];
             }
 
             var (replacement, reason) = (read.State, random.Next(3)) switch

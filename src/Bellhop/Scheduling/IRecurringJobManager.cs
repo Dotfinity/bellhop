@@ -224,7 +224,10 @@ public interface IRecurringJobManager
     /// <remarks>
     /// An outcome is recorded when an occurrence's job succeeds, is dead-lettered or is cancelled, for any reason, and when
     /// an occurrence is skipped, for any reason; each replaces the one before. A job that fails and waits for its retry,
-    /// becomes Unroutable or still runs changes nothing. Where occurrences' jobs run at once, under
+    /// becomes Unroutable or still runs changes nothing, and so does an operator's requeue or delete of the job; a requeued
+    /// job that ends again records its new outcome. The outcome belongs to the name, so a job removed and added again
+    /// with its name reads the earlier job's last outcome until one of its own occurrences records one. Where
+    /// occurrences' jobs run at once, under
     /// <see cref="OverlapPolicy.Allow"/> or <see cref="OverlapPolicy.CancelPrevious"/>, the last outcome is the one
     /// recorded last, which can be an earlier occurrence's; <see cref="RecurringJobOutcome.OccurrenceId"/> says which.
     /// </remarks>
