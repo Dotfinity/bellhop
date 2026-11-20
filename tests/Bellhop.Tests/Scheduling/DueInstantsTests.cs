@@ -45,6 +45,18 @@ public sealed class DueInstantsTests
     }
 
     [Fact]
+    [Trait("Req", "REQ-234")]
+    [Trait("Req", "INV-207")]
+    public void OnAScheduleMoreFrequentThanTheThreshold_EveryDueInstantButTheNewestIsLate()
+    {
+        var due = DueInstants.Scan(Schedule.Parse("@every 00:00:10"), TimeZoneInfo.Utc, Two, Two.AddSeconds(35), Minute, mostRecent: 1);
+
+        (due.Count, due.Late, due.NewestLate).Should().Be((4L, 3L, (DateTimeOffset?)Two.AddSeconds(20)));
+        due.OnTime.Should().Equal(Two.AddSeconds(30));
+        due.TriggerLandsBefore(Minute).Should().Be(Two.AddSeconds(40), "the next instant falls due before 02:00:30 turns late");
+    }
+
+    [Fact]
     [Trait("Req", "REQ-216")]
     public void BeforeTheNextRun_NothingIsDue_AndTheNextRunIsTheNextInstant()
     {

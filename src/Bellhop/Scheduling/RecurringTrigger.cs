@@ -17,11 +17,16 @@ namespace Bellhop.Scheduling;
 /// the job again and decides anew. Only the node whose write landed logs the miss and raises its event.
 /// </para>
 /// <para>
-/// An instant the trigger reaches more than MisfireThreshold after it, by the store's clock, is missed; every other
-/// due instant is on time and gets its occurrence whatever the misfire policy. RunOnce creates one occurrence, for the
-/// most recent due instant, which covers every missed one; Skip creates one for each on-time instant and drops the
-/// missed ones; RunAll creates one for each of the most recent instants, up to its maximum or all the on-time ones,
-/// and drops the older ones. Occurrences are created oldest first.
+/// The most recent due instant is on time when the trigger reaches it no more than MisfireThreshold after it, by the
+/// store's clock, and then gets its occurrence whatever the misfire policy; every other due instant is missed
+/// (<see cref="DueInstants"/>). RunOnce creates one occurrence, for the most recent due instant, which covers every
+/// missed one; Skip creates one for the on-time instant only; RunAll creates one for each of the most recent instants,
+/// up to its maximum, and drops the older ones. Occurrences are created oldest first.
+/// </para>
+/// <para>
+/// One job's failure does not hold back the others in the batch: each is written and reported apart, and the pass
+/// then fails with what failed, for the duty's failure streak. A write that landed is reported in full, its miss
+/// included, before any failure of its report is thrown.
 /// </para>
 /// <para>Not thread-safe: the trigger duty's one loop owns it.</para>
 /// </remarks>
@@ -62,12 +67,25 @@ internal sealed class RecurringTrigger(
 
         var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
         var lost = false;
+        var failures = new List<Exception>();
         foreach (var job in due)
         {
-            lost |= !await TriggerAsync(store, job, now, ct).ConfigureAwait(false);
+            try
+            {
+                lost |= !await TriggerAsync(store, job, now, ct).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                failures.Add(exception);
+            }
         }
 
-        return lost || due.Count >= BatchSize;
+        return failures.Count switch
+        {
+            0 => lost || due.Count >= BatchSize,
+            1 => throw failures[0],
+            _ => throw new AggregateException($"Bellhop could not trigger {failures.Count} of the recurring jobs that are due.", failures),
+        };
     }
 
     /// <returns>False when the write lost; true when it landed or there was nothing this node could write.</returns>
@@ -79,33 +97,54 @@ internal sealed class RecurringTrigger(
             return true;
         }
 
-        var result = await store.WriteRecurringJobAsync(plan.Write, misses.Node, ct).ConfigureAwait(false);
-        if (result is null)
+        try
         {
-            BellhopLog.RecurringWriteLost(logger, stored.Name, "trigger");
-            return false;
-        }
+            var result = await store.WriteRecurringJobAsync(plan.Write, misses.Node, ct).ConfigureAwait(false);
+            if (result is null)
+            {
+                BellhopLog.RecurringWriteLost(logger, stored.Name, "trigger");
+                return false;
+            }
 
-        _skipWarnedAt.Remove(stored.Name);
-        if (result.Occurrences.Count != plan.Write.Occurrences.Count)
+            _skipWarnedAt.Remove(stored.Name);
+            await ReportAsync(store, stored, plan, result, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            throw new InvalidOperationException(
-                $"The store {store.GetType().FullName} reported {result.Occurrences.Count} occurrences from the trigger of the recurring job " +
-                $"\"{stored.Name}\", which created {plan.Write.Occurrences.Count}; it must return what it decided for each.");
+            throw new InvalidOperationException($"Bellhop could not trigger the recurring job \"{stored.Name}\": {exception.Message}", exception);
         }
+    }
 
-        foreach (var decision in result.Occurrences)
+    /// <summary>
+    /// Logs and raises what a landed write did: each occurrence it decided, and then its miss, also when reporting an
+    /// occurrence failed, since the store has recorded the miss either way.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The store's answer breaks the contract.</exception>
+    private async Task ReportAsync(IJobStore store, RecurringJobRecord stored, TriggerPlan plan, RecurringJobWriteResult result, CancellationToken ct)
+    {
+        try
         {
-            await occurrences.ReportAsync(store, decision, ct).ConfigureAwait(false);
-        }
+            if (result.Occurrences.Count != plan.Write.Occurrences.Count)
+            {
+                throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} reported {result.Occurrences.Count} occurrences from the trigger of the recurring job " +
+                    $"\"{stored.Name}\", which created {plan.Write.Occurrences.Count}; it must return what it decided for each. Its write landed.");
+            }
 
-        if (plan.Write.Missed is { } missed)
+            foreach (var decision in result.Occurrences)
+            {
+                await occurrences.ReportAsync(store, decision, ct).ConfigureAwait(false);
+            }
+        }
+        finally
         {
-            LogMiss(stored, plan, missed, result);
-            await misses.RaiseAsync(result.Miss, ct).ConfigureAwait(false);
+            if (plan.Write.Missed is { } missed)
+            {
+                LogMiss(stored, plan, missed, result);
+                await misses.RaiseAsync(result.Miss, ct).ConfigureAwait(false);
+            }
         }
-
-        return true;
     }
 
     /// <summary>The trigger's write for the job's due instants; null, with a warning, when this node cannot build it.</summary>
@@ -118,11 +157,10 @@ internal sealed class RecurringTrigger(
             var maxRunAll = stored.MisfirePolicy == MisfirePolicy.RunAll ? stored.MaxRunAllOccurrences : 1;
             var due = DueInstants.Scan(schedule, zone, nextRunAt, now, threshold, maxRunAll);
 
-            // An on-time instant gets its occurrence whatever the policy, so RunAll keeps every one of them.
             IReadOnlyList<DateTimeOffset> instants = stored.MisfirePolicy switch
             {
                 MisfirePolicy.Skip => due.OnTime,
-                MisfirePolicy.RunAll => due.OnTime.Count > due.MostRecent.Count ? due.OnTime : due.MostRecent,
+                MisfirePolicy.RunAll => due.MostRecent,
                 _ => [due.Newest!.Value],
             };
 
@@ -202,13 +240,14 @@ internal sealed class RecurringTrigger(
                     instants[^1],
                     due.Count - instants.Count,
                     due.First!.Value,
-                    instants == due.OnTime ? due.NewestLate!.Value : due.BeforeMostRecent!.Value,
+                    due.BeforeMostRecent!.Value,
                     next);
                 break;
             default:
-                var occurrence = result.Occurrences[0].Occurrence;
+                // A store whose answer broke the contract may have returned no occurrence; the miss is still logged.
+                var occurrence = result.Occurrences.Count > 0 ? result.Occurrences[0].Occurrence : null;
                 BellhopLog.RecurringMissCaughtUp(
-                    logger, missed.Count, stored.Name, missed.First, missed.Last, threshold, occurrence.Id, occurrence.ScheduledFor, occurrence.State, next);
+                    logger, missed.Count, stored.Name, missed.First, missed.Last, threshold, occurrence?.Id, instants[0], occurrence?.State, next);
                 break;
         }
     }

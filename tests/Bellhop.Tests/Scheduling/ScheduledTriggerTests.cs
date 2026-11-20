@@ -1,5 +1,7 @@
 using Bellhop.Scheduling;
 using Bellhop.Storage;
+using Bellhop.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using static Bellhop.Tests.Scheduling.ScheduleTesting;
 
@@ -142,7 +144,8 @@ public sealed class ScheduledTriggerTests
         (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Three);
         (await scheduler.OccurrencesAsync(Job)).Should().BeEmpty();
         var failed = scheduler.Node.Logged("RecurringTriggerFailed").Should().ContainSingle("then one a minute while it lasts").Subject;
-        (failed.Level, failed.EventId.Id, failed.Exception).Should().Be((LogLevel.Warning, 2132, store.RecurringWriteFailure));
+        (failed.Level, failed.EventId.Id).Should().Be((LogLevel.Warning, 2132));
+        failed.Exception!.ToString().Should().Contain($"could not trigger the recurring job \"{Job}\": the store did not answer");
         scheduler.Node.Logged("RecurringTriggerStillFailing").Should().NotBeEmpty().And.AllSatisfy(e => e.EventId.Id.Should().Be(2133));
 
         store.RecurringWriteFailure = null;
@@ -261,6 +264,7 @@ public sealed class ScheduledTriggerTests
         }
 
         client.Store.DueReads.Should().Be(0);
+        client.Host.Services.GetService<RecurringTriggerDuty>().Should().BeNull("only the worker registers the trigger");
         (await ((IJobStore)memory).GetOccurrencesAsync(Job, Ct)).Should().BeEmpty();
     }
 

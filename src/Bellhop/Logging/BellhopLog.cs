@@ -784,9 +784,9 @@ internal static partial class BellhopLog
         DateTimeOffset firstMissed,
         DateTimeOffset lastMissed,
         TimeSpan misfireThreshold,
-        long occurrenceId,
+        long? occurrenceId,
         DateTimeOffset scheduledFor,
-        RecurringOccurrenceState occurrenceState,
+        RecurringOccurrenceState? occurrenceState,
         DateTimeOffset? nextRunAt);
 
     [LoggerMessage(EventId = 2128, EventName = "RecurringMissDropped", Level = LogLevel.Warning,
@@ -857,7 +857,9 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 2132, EventName = "RecurringTriggerFailed", Level = LogLevel.Warning,
         Message = "Bellhop could not trigger the recurring jobs that are due (failed passes in a row: {FailedPasses}); it " +
-            "tries again in {Interval}. A trigger whose write failed changed neither the job's next run nor any occurrence. " +
+            "tries again in {Interval}. Each due job is tried apart, so one that fails holds back no other. A trigger whose " +
+            "write the store failed changed neither the job's next run nor any occurrence; one whose answer was lost, or broke " +
+            "the store's contract, may have landed, and the next pass then finds the job's next run moved. " +
             "Until a pass succeeds, no occurrence is created on schedule, and the instants that pass meanwhile are judged by " +
             "MisfireThreshold when one does. While the failures last, they are logged at Debug as RecurringTriggerStillFailing, " +
             "and here again once a minute.")]

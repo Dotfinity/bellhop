@@ -2,11 +2,19 @@ namespace Bellhop.Scheduling;
 
 /// <summary>
 /// The due instants of an active recurring job at a time: every instant of its schedule from its NextRunAt up to that
-/// time, which no trigger has run yet, and how late each is.
+/// time, which no trigger has run yet, and which of them are late.
 /// </summary>
 /// <remarks>
+/// <para>
+/// Only the most recent due instant can be on time: no more than the threshold late. Every older one is late, however
+/// recently it fell due, since a later instant fell due before any trigger ran it; with a schedule more frequent than
+/// the threshold this keeps a trigger to the one occurrence a policy makes for the newest instant, rather than one per
+/// instant of a stalled poll.
+/// </para>
+/// <para>
 /// Every due instant is visited once, so a long outage on a frequent schedule costs one evaluation per instant it
-/// passed; only the counts, the ends and the instants a trigger can still use are kept.
+/// passed; only the counts, the ends and the most recent instants are kept.
+/// </para>
 /// </remarks>
 internal sealed class DueInstants
 {
@@ -41,13 +49,13 @@ internal sealed class DueInstants
     /// <summary>The most recent due instant; null when none is.</summary>
     public DateTimeOffset? Newest { get; }
 
-    /// <summary>How many due instants are later than the threshold: the oldest ones, which a trigger now misses.</summary>
+    /// <summary>How many due instants are late: every one but the most recent, and that one too when it is more than the threshold late.</summary>
     public long Late { get; }
 
     /// <summary>The most recent of the late instants; null when none is late.</summary>
     public DateTimeOffset? NewestLate { get; }
 
-    /// <summary>The due instants no more than the threshold late, oldest first: a suffix of the due instants.</summary>
+    /// <summary>The most recent due instant when it is no more than the threshold late; otherwise empty.</summary>
     public IReadOnlyList<DateTimeOffset> OnTime { get; }
 
     /// <summary>The most recent due instants, oldest first, as many as were asked for when that many are due.</summary>
@@ -61,7 +69,7 @@ internal sealed class DueInstants
 
     /// <summary>
     /// The store time from which a trigger's judgement of these instants no longer holds: when the next instant falls
-    /// due, or when the oldest on-time instant becomes late, whichever comes first; null when neither ever happens.
+    /// due, or when the on-time instant becomes late, whichever comes first; null when neither ever happens.
     /// </summary>
     public DateTimeOffset? TriggerLandsBefore(TimeSpan threshold)
     {
@@ -90,23 +98,16 @@ internal sealed class DueInstants
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(mostRecent, 1);
         long count = 0;
-        long late = 0;
-        DateTimeOffset? newestLate = null;
-        var onTime = new List<DateTimeOffset>();
+        DateTimeOffset? previous = null;
         var recent = new Queue<DateTimeOffset>(mostRecent);
         DateTimeOffset? beforeRecent = null;
         DateTimeOffset? instant = nextRunAt.ToUniversalTime();
         while (instant is { } due && due <= now)
         {
             count++;
-            if (now - due > threshold)
+            if (recent.Count > 0)
             {
-                late++;
-                newestLate = due;
-            }
-            else
-            {
-                onTime.Add(due);
+                previous = recent.Last();
             }
 
             if (recent.Count == mostRecent)
@@ -118,13 +119,15 @@ internal sealed class DueInstants
             instant = Schedule.NextOccurrence(schedule, due, zone);
         }
 
+        DateTimeOffset? newest = count > 0 ? recent.Last() : null;
+        var onTime = newest is { } last && now - last <= threshold;
         return new DueInstants(
             count,
             count > 0 ? nextRunAt.ToUniversalTime() : null,
-            count > 0 ? recent.Last() : null,
-            late,
-            newestLate,
-            onTime,
+            newest,
+            onTime ? count - 1 : count,
+            onTime ? previous : newest,
+            onTime ? [newest!.Value] : [],
             [.. recent],
             beforeRecent,
             instant);

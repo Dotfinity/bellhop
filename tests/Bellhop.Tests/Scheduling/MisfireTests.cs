@@ -301,13 +301,13 @@ public sealed class MisfireTests
             await scheduler.PollAtAsync(polledAt);
 
             var instants = Enumerable.Range(0, due).Select(i => Two.AddHours(i)).ToList();
-            var onTime = instants.Where(at => polledAt - at <= TimeSpan.FromSeconds(60)).ToList();
+            List<DateTimeOffset> onTime = polledAt - newest <= TimeSpan.FromSeconds(60) ? [newest] : [];
             var missed = instants.Except(onTime).ToList();
             IEnumerable<DateTimeOffset> expected = policy switch
             {
                 MisfirePolicy.RunOnce => [newest],
                 MisfirePolicy.Skip => onTime,
-                _ => instants.TakeLast(Math.Max(max, onTime.Count)),
+                _ => instants.TakeLast(max),
             };
             (await scheduler.OccurrencesAsync(Job)).Select(o => o.ScheduledFor).Should().Equal(expected, what);
             (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(newest.AddHours(1), $"{what}: the next run is in the future");
@@ -318,6 +318,77 @@ public sealed class MisfireTests
                 (misses[0].FirstMissed, misses[0].LastMissed, misses[0].MissedCount).Should().Be((missed[0], missed[^1], (long)missed.Count), what);
             }
         });
+    }
+
+    public static TheoryData<MisfirePolicy> Policies() => [MisfirePolicy.RunOnce, MisfirePolicy.Skip, MisfirePolicy.RunAll];
+
+    [Theory]
+    [Trait("Req", "REQ-234")]
+    [Trait("Req", "INV-207")]
+    [Trait("Req", "REQ-217")]
+    [Trait("Req", "REQ-218")]
+    [Trait("Req", "REQ-219")]
+    [Trait("Req", "REQ-242")]
+    [MemberData(nameof(Policies))]
+    public async Task OnAScheduleMoreFrequentThanTheThreshold_OnlyTheNewestDueInstantIsOnTime_AndTheOlderOnesAreMissed(MisfirePolicy policy)
+    {
+        // Every 10 s, reached 35 s after 02:00: 02:00:30 is 5 s late, and 02:00, 02:00:10 and 02:00:20, though under a
+        // minute late, each had a later instant fall due before any trigger ran it.
+        await using var scheduler = await Schedulers.StartAsync(Two.AddMinutes(-1));
+        await scheduler.AddAsync(Job, "@every 00:00:10", Two, policy, OverlapPolicy.Allow, maxRunAll: policy == MisfirePolicy.RunAll ? 2 : 1);
+
+        await scheduler.PollAtAsync(Two.AddSeconds(35));
+
+        (await scheduler.OccurrencesAsync(Job)).Select(o => o.ScheduledFor).Should().Equal(
+            policy == MisfirePolicy.RunAll ? [Two.AddSeconds(20), Two.AddSeconds(30)] : [Two.AddSeconds(30)]);
+        var miss = (await scheduler.MissesAsync(Job)).Should().ContainSingle().Subject;
+        (miss.FirstMissed, miss.LastMissed, miss.MissedCount).Should().Be((Two, Two.AddSeconds(20), 3L));
+        (miss.DroppedCount, miss.Occurrences.Count).Should().Be(policy switch
+        {
+            MisfirePolicy.RunOnce => (0L, 1),
+            MisfirePolicy.Skip => (3L, 0),
+            _ => (2L, 1),
+        });
+        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Two.AddSeconds(40));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-220")]
+    [Trait("Req", "REQ-169")]
+    [Trait("Req", "NFR-51")]
+    public async Task AStoreAnswerThatBreaksTheContract_AfterTheWriteLanded_IsLogged_AndTheMissIsStillLoggedAndRaised()
+    {
+        await using var scheduler = await Schedulers.StartAsync(At(2026, 11, 10, 1, 30));
+        await scheduler.AddAsync(Job, Hourly, Two, MisfirePolicy.RunOnce);
+        scheduler.Node.Store.CorruptRecurringWrite = result =>
+            result is { Miss.RecurringJobName: Job } ? new RecurringJobWriteResult(result.Written, [], result.Miss) : result;
+
+        await scheduler.PollAtAsync(At(2026, 11, 10, 5, 10));
+
+        scheduler.Node.Logged("RecurringTriggerFailed").Should().ContainSingle()
+            .Which.Exception!.ToString().Should().Contain("Its write landed");
+        scheduler.Logged("RecurringMissCaughtUp", Job).Should().ContainSingle();
+        scheduler.MissedOf(Job).Should().ContainSingle();
+        scheduler.Node.Store.CorruptRecurringWrite = null;
+        await scheduler.PollAtAsync(At(2026, 11, 10, 5, 20));
+        (await scheduler.OccurrencesAsync(Job)).Should().ContainSingle("the write landed once, and the next run had moved on");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-216")]
+    [Trait("Req", "NFR-51")]
+    public async Task AJobWhoseWriteFails_HoldsBackNoOtherDueJob_AndThePassFailsNamingIt()
+    {
+        await using var scheduler = await Schedulers.StartAsync(Two.AddMinutes(-1));
+        await scheduler.AddAsync("a-first", Hourly, Two);
+        await scheduler.AddAsync("b-second", Hourly, Two.AddSeconds(1));
+        scheduler.Node.Store.BeforeRecurringWrite = name => name == "a-first" ? throw new TimeoutException("the store did not answer") : Task.CompletedTask;
+
+        await scheduler.PollAtAsync(Two.AddSeconds(5));
+
+        (await scheduler.OccurrencesAsync("b-second")).Should().ContainSingle("the job behind the failing one is triggered");
+        (await scheduler.OccurrencesAsync("a-first")).Should().BeEmpty();
+        scheduler.Node.Logged("RecurringTriggerFailed").Should().NotBeEmpty().And.AllSatisfy(e => e.Exception!.ToString().Should().Contain("\"a-first\""));
     }
 
     private sealed class ThrowingMissObserver : IJobEvents

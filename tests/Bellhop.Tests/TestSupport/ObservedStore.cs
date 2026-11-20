@@ -109,6 +109,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by WriteRecurringJobAsync after the inner store wrote, as by a store whose answer was lost.</summary>
     public Exception? RecurringWriteAnswerLost { get; set; }
 
+    /// <summary>What WriteRecurringJobAsync answers instead of the inner store's, as from a broken store.</summary>
+    public Func<RecurringJobWriteResult?, RecurringJobWriteResult?>? CorruptRecurringWrite { get; set; }
+
     /// <summary>Thrown by GetDueRecurringJobsAsync instead of reading the due jobs.</summary>
     public Exception? DueReadFailure { get; set; }
 
@@ -802,7 +805,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
         var result = await inner.WriteRecurringJobAsync(write, node, ct);
         RecurringWrites.Enqueue((write, result is not null));
-        return RecurringWriteAnswerLost is { } lost ? throw lost : result;
+        if (RecurringWriteAnswerLost is { } lost)
+        {
+            throw lost;
+        }
+
+        return CorruptRecurringWrite is { } corrupt ? corrupt(result) : result;
     }
 
     public Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct) =>
