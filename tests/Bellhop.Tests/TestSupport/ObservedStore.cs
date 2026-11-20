@@ -759,6 +759,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
+    /// <summary>Thrown by GetLastOutcomeAsync instead of reading the last outcome.</summary>
+    public Exception? LastOutcomeFailure { get; set; }
+
+    public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
+        LastOutcomeFailure is { } failure ? Task.FromException<RecurringJobOutcome?>(failure) : inner.GetLastOutcomeAsync(recurringJobName, ct);
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.RemoveAsync(jobId, index, value, ct);

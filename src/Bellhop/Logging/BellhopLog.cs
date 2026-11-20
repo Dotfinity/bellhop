@@ -648,13 +648,15 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 2103, EventName = "RecurringJobOrphaned", Level = LogLevel.Warning,
         Message = "No running worker node declares the recurring job \"{RecurringJobName}\" any more, so it is orphaned: it " +
-            "is kept but creates no occurrence. It was {StateBeforeOrphan}, and returns to that state when a worker node " +
-            "whose code declares it runs again. Set its orphan policy to Delete to remove such a job instead.")]
+            "is kept but creates no occurrence, and any occurrence of it still waiting was skipped. It was " +
+            "{StateBeforeOrphan}, and returns to that state when a worker node whose code declares it runs again. Set its " +
+            "orphan policy to Delete to remove such a job instead.")]
     public static partial void RecurringJobOrphaned(ILogger logger, string recurringJobName, RecurringJobState stateBeforeOrphan);
 
     [LoggerMessage(EventId = 2104, EventName = "RecurringJobRemoved", Level = LogLevel.Warning,
         Message = "No running worker node declares the recurring job \"{RecurringJobName}\" any more, and its orphan policy " +
-            "is Delete, so its definition was removed. A worker node whose code declares it creates it again.")]
+            "is Delete, so its definition was removed and any occurrence of it still waiting was skipped. A worker node " +
+            "whose code declares it creates it again.")]
     public static partial void RecurringJobRemoved(ILogger logger, string recurringJobName);
 
     [LoggerMessage(EventId = 2105, EventName = "RecurringJobRestored", Level = LogLevel.Information,
@@ -696,11 +698,13 @@ internal static partial class BellhopLog
         ILogger logger, string recurringJobName, RecurringJobOrigin origin, string schedule, RecurringJobState state, bool scheduleChanged, DateTimeOffset? nextRunAt);
 
     [LoggerMessage(EventId = 2112, EventName = "RecurringJobRemovedByOperator", Level = LogLevel.Information,
-        Message = "An operator removed the {Origin} recurring job \"{RecurringJobName}\", which was {State}.")]
+        Message = "An operator removed the {Origin} recurring job \"{RecurringJobName}\", which was {State}; any occurrence of it still " +
+            "waiting was skipped.")]
     public static partial void RecurringJobRemovedByOperator(ILogger logger, string recurringJobName, RecurringJobOrigin origin, RecurringJobState state);
 
     [LoggerMessage(EventId = 2113, EventName = "RecurringJobPaused", Level = LogLevel.Information,
-        Message = "An operator paused the recurring job \"{RecurringJobName}\"; it creates no occurrence until it is resumed.")]
+        Message = "An operator paused the recurring job \"{RecurringJobName}\"; it creates no occurrence until it is " +
+            "resumed, and any occurrence of it still waiting was skipped.")]
     public static partial void RecurringJobPaused(ILogger logger, string recurringJobName);
 
     [LoggerMessage(EventId = 2114, EventName = "RecurringJobResumed", Level = LogLevel.Information,
@@ -792,4 +796,10 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2144, EventName = "RetentionCleanupRecovered", Level = LogLevel.Information,
         Message = "Bellhop removes the finished jobs past their retention again, after {FailedRuns} failed runs in a row.")]
     public static partial void RetentionCleanupRecovered(ILogger logger, int failedRuns);
+
+    [LoggerMessage(EventId = 2126, EventName = "WaitingOccurrenceDropped", Level = LogLevel.Information,
+        Message = "Occurrence {OccurrenceId} of the recurring job \"{RecurringJobName}\", for {ScheduledFor:O}, was waiting " +
+            "and was skipped ({SkipReason}) instead of starting: its recurring job is no longer stored.")]
+    public static partial void WaitingOccurrenceDropped(
+        ILogger logger, long occurrenceId, string recurringJobName, DateTimeOffset scheduledFor, RecurringOccurrenceSkipReason? skipReason);
 }

@@ -724,9 +724,21 @@ public interface IJobStore : IJobIndex
     /// are all still what the caller read. The replacement gets a new version; the store ignores the one it is given.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Every write that changes a recurring job's state, NextRunAt or definition, or removes it, goes through this call.
     /// A write that loses changes nothing, and never brings back a job removed after it was read; the caller reads again
     /// and decides anew. Of two writes prepared from the same read, exactly one lands.
+    /// </para>
+    /// <para>
+    /// A write that lands and stops the job also skips every occurrence of its name still waiting, in the same atomic
+    /// step: with <see cref="RecurringOccurrenceSkipReason.Paused"/> when it moves an
+    /// <see cref="RecurringJobState.Active"/> job to <see cref="RecurringJobState.Paused"/>,
+    /// <see cref="RecurringOccurrenceSkipReason.Orphaned"/> when it moves a job that is not orphaned to
+    /// <see cref="RecurringJobState.Orphaned"/>, and <see cref="RecurringOccurrenceSkipReason.Removed"/> when it removes
+    /// the job. Each skip is recorded as the job's last outcome (<see cref="GetLastOutcomeAsync"/>), by the store's clock.
+    /// Any other write, such as an edit, a resume or a restore, skips nothing, and no write changes an occurrence that
+    /// started or its job.
+    /// </para>
     /// </remarks>
     /// <param name="read">The job as the caller read it.</param>
     /// <param name="replacement">The job as it is to be stored, with the same name; null to remove the job.</param>
@@ -798,15 +810,22 @@ public interface IJobStore : IJobIndex
     /// occurrences start one at a time in the order they were created.
     /// </para>
     /// <para>
+    /// A waiting occurrence whose name has no stored recurring job, which a trigger now that lands just after the
+    /// removal leaves, is skipped with <see cref="RecurringOccurrenceSkipReason.Removed"/> instead, whatever is in its way,
+    /// and recorded as the last outcome (<see cref="GetLastOutcomeAsync"/>): nothing starts for a removed job.
+    /// </para>
+    /// <para>
     /// Callers on any number of nodes at once start each waiting occurrence once, with one job. A call that fails or is
     /// cancelled after it started may have started some occurrences; calling again starts the rest. A store that keeps
     /// no occurrences starts none.
     /// </para>
     /// </remarks>
-    /// <param name="maxCount">The most occurrences to start, at least 1.</param>
+    /// <param name="maxCount">The most occurrences to start or skip, at least 1.</param>
     /// <param name="node">The id of the node that starts them.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>What each start did; fewer than <paramref name="maxCount"/>, possibly none, when no more could start.</returns>
+    /// <returns>
+    /// What each start or skip did; fewer than <paramref name="maxCount"/>, possibly none, when no more could start.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
@@ -857,4 +876,25 @@ public interface IJobStore : IJobIndex
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
         TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct);
+
+    /// <summary>Reads the outcome last recorded for the recurring job with the given name. Changes nothing.</summary>
+    /// <remarks>
+    /// <para>
+    /// The store records an outcome in the same atomic step as what caused it, by the store's clock, replacing the one
+    /// before: when an occurrence's job reaches <see cref="JobState.Succeeded"/>, <see cref="JobState.DeadLettered"/> or
+    /// <see cref="JobState.Cancelled"/>, by whichever call moves it there, and when an occurrence is skipped, for any
+    /// reason. Nothing else changes it: a job that fails and waits for its retry, becomes Unroutable, is requeued or is
+    /// deleted leaves it as it was, and a requeued job that ends again records its new outcome.
+    /// </para>
+    /// <para>
+    /// The outcome belongs to the name, as occurrences do, so a removed job's last outcome is still read for one created
+    /// again with its name until the new one records its own.
+    /// </para>
+    /// </remarks>
+    /// <param name="recurringJobName">The recurring job's name; it need not be stored any more.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The last outcome; null while none is recorded, always from a store that keeps no occurrences.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="recurringJobName"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct);
 }

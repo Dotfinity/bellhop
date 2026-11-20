@@ -10,9 +10,11 @@ namespace Bellhop.Tests.Scheduling;
 /// Random runs of occurrences mixed with every step of a job's life that worker nodes make through the store, each run
 /// with one overlap policy held for the whole run, checked after every step against <c>specs/model/recurring/Recurring.tla</c>:
 /// each decision is the one its policy makes for the store as it was, it changes no job but the ones it may, no two
-/// occurrence jobs of a Skip or Queue job ever process at once, and no more occurrences wait than the maximum. Then the
-/// races the store's single writes settle: several nodes starting one waiting occurrence, and a start racing a worker
-/// that brings the earlier Unroutable job back.
+/// occurrence jobs of a Skip or Queue job ever process at once, and no more occurrences wait than the maximum. The runs
+/// also pause, resume, orphan, restore, remove and add the recurring job: a write that stops it skips exactly the
+/// occurrences still waiting and changes no job, and the last outcome is always one recorded by the latest step that
+/// recorded any. Then the races the store's single writes settle: several nodes starting one waiting occurrence, and a
+/// start racing a worker that brings the earlier Unroutable job back.
 /// </summary>
 public sealed class OverlapProperties
 {
@@ -40,6 +42,11 @@ public sealed class OverlapProperties
         Superseded,
         CancelledPrevious,
         CameBack,
+        SkippedWhenStopped,
+        SkippedAsRemoved,
+        EndedSucceeded,
+        EndedDeadLettered,
+        EndedCancelled,
     }
 
     [Fact]
@@ -54,6 +61,8 @@ public sealed class OverlapProperties
     [Trait("Req", "REQ-235")]
     [Trait("Req", "REQ-239")]
     [Trait("Req", "REQ-240")]
+    [Trait("Req", "REQ-237")]
+    [Trait("Req", "REQ-231")]
     public async Task EveryDecision_IsThePolicys_ChangesOnlyWhatItMay_AndNoTwoJobsOfASkipOrQueueJobProcess_ForRandomRuns()
     {
         var outcomes = new Dictionary<Outcome, int>();
@@ -61,15 +70,15 @@ public sealed class OverlapProperties
         {
             var (policy, max) = Policies[random.Next(Policies.Length)];
             var run = new Run(policy, max);
+            await run.StartAsync();
             for (var step = 0; step < 150; step++)
             {
                 var what = $"{policy}({max}), step {step}";
-                foreach (var outcome in await run.StepAsync(random, what))
+                var happened = await run.StepAsync(random, what);
+                foreach (var outcome in happened.Concat(await run.CheckAsync(what)))
                 {
                     outcomes[outcome] = outcomes.GetValueOrDefault(outcome) + 1;
                 }
-
-                await run.CheckAsync(what);
             }
         });
 
@@ -148,6 +157,9 @@ public sealed class OverlapProperties
     /// <summary>What a test can see of a stored job, compared by value.</summary>
     private readonly record struct Shape(JobState State, bool CancellationRequested, int Transitions);
 
+    /// <summary>What the last outcome says, but when, which a step's outcomes share.</summary>
+    private readonly record struct Ended(RecurringJobOutcomeKind Kind, long OccurrenceId, DateTimeOffset ScheduledFor, JobId? JobId, RecurringOccurrenceSkipReason? SkipReason);
+
     /// <summary>
     /// One run over its own store: occurrences of one recurring job with one policy, and the life of their jobs as three
     /// worker nodes would make it, through the store's own calls.
@@ -161,7 +173,14 @@ public sealed class OverlapProperties
         private readonly OccurrenceStore _store = new();
         private readonly Dictionary<JobId, string> _tokens = [];
 
+        // What the previous check saw, to tell the outcomes the step since recorded.
+        private IReadOnlyList<RecurringOccurrence> _seenOccurrences = [];
+        private Dictionary<JobId, Shape> _seenJobs = [];
+        private RecurringJobOutcome? _seenLast;
+
         private IJobStore Store => _store.Store;
+
+        public Task StartAsync() => _store.StoreRecurringAsync(Name, policy, max);
 
         /// <summary>Makes one random step and checks the decisions it made; returns what happened.</summary>
         public async Task<IReadOnlyList<Outcome>> StepAsync(Random random, string what)
@@ -174,7 +193,7 @@ public sealed class OverlapProperties
             }
 
             var node = random.Pick(Nodes);
-            switch (random.Next(18))
+            switch (random.Next(20))
             {
                 case 0 or 1 or 2:
                     return await CreateAsync(node, what);
@@ -233,13 +252,15 @@ public sealed class OverlapProperties
                 case 17 when Pick(j => j.State == JobState.Processing) is { } running:
                     await Store.ReleaseJobAsync(running.Id, _tokens[running.Id], running.LeaseOwner!, Ct);
                     break;
+                case 18 or 19:
+                    return await ChangeStateAsync(random, what);
             }
 
             return [];
         }
 
-        /// <summary>The invariants that hold between any two steps.</summary>
-        public async Task CheckAsync(string what)
+        /// <summary>The invariants that hold between any two steps; returns the job outcomes the step recorded.</summary>
+        public async Task<IReadOnlyList<Outcome>> CheckAsync(string what)
         {
             var occurrences = await _store.OccurrencesAsync(Name);
             var processing = occurrences.Count(o => o.JobId is { } id && _store.Memory.Job(id).State == JobState.Processing);
@@ -250,6 +271,109 @@ public sealed class OverlapProperties
 
             occurrences.Count(o => o.State == RecurringOccurrenceState.Waiting)
                 .Should().BeLessThanOrEqualTo(policy == OverlapPolicy.Queue ? max : 0, $"{what}: no more occurrences wait than the maximum");
+
+            var jobs = await SnapshotAsync();
+            var ended = Recorded(occurrences);
+            var last = await Store.GetLastOutcomeAsync(Name, Ct);
+            if (ended.Count == 0)
+            {
+                last.Should().Be(_seenLast, $"{what}: a step that ends no occurrence leaves the last outcome as it was");
+            }
+            else
+            {
+                last.Should().NotBeNull(what);
+                ended.Should().Contain(Of(last!), $"{what}: the last outcome is one the step recorded");
+                last!.At.Should().Be(_store.Clock.Now, $"{what}: it is recorded by the store's clock, in the step's write");
+            }
+
+            _seenOccurrences = occurrences;
+            _seenJobs = jobs;
+            _seenLast = last;
+            return Ends(ended);
+        }
+
+        private static List<Outcome> Ends(List<Ended> ended) =>
+            ended.Select(e => e.Kind switch
+            {
+                RecurringJobOutcomeKind.Succeeded => Outcome.EndedSucceeded,
+                RecurringJobOutcomeKind.DeadLettered => Outcome.EndedDeadLettered,
+                RecurringJobOutcomeKind.Cancelled => Outcome.EndedCancelled,
+                _ => (Outcome?)null,
+            }).OfType<Outcome>().ToList();
+
+        /// <summary>The outcomes recorded since the previous check: occurrences newly skipped, and jobs that newly ended.</summary>
+        private List<Ended> Recorded(IReadOnlyList<RecurringOccurrence> occurrences)
+        {
+            var ended = new List<Ended>();
+            foreach (var occurrence in occurrences)
+            {
+                var seen = _seenOccurrences.FirstOrDefault(o => o.Id == occurrence.Id);
+                if (occurrence.State == RecurringOccurrenceState.Skipped && seen?.State != RecurringOccurrenceState.Skipped)
+                {
+                    ended.Add(new Ended(RecurringJobOutcomeKind.Skipped, occurrence.Id, occurrence.ScheduledFor, null, occurrence.SkipReason));
+                }
+
+                if (occurrence.JobId is not { } id)
+                {
+                    continue;
+                }
+
+                var since = _seenJobs.TryGetValue(id, out var shape) ? shape.Transitions : 0;
+                foreach (var transition in _store.Memory.History(id).Skip(since))
+                {
+                    RecurringJobOutcomeKind? kind = transition.To switch
+                    {
+                        JobState.Succeeded => RecurringJobOutcomeKind.Succeeded,
+                        JobState.DeadLettered => RecurringJobOutcomeKind.DeadLettered,
+                        JobState.Cancelled => RecurringJobOutcomeKind.Cancelled,
+                        _ => null,
+                    };
+                    if (kind is { } k)
+                    {
+                        ended.Add(new Ended(k, occurrence.Id, occurrence.ScheduledFor, id, null));
+                    }
+                }
+            }
+
+            return ended;
+        }
+
+        private static Ended Of(RecurringJobOutcome outcome) =>
+            new(outcome.Kind, outcome.OccurrenceId, outcome.ScheduledFor, outcome.JobId, outcome.SkipReason);
+
+        /// <summary>
+        /// Pauses, resumes, orphans, restores or removes the recurring job, or adds it back once removed, as operators and
+        /// the scheduler do, and checks that a write that stops it skips exactly the occurrences still waiting.
+        /// </summary>
+        private async Task<IReadOnlyList<Outcome>> ChangeStateAsync(Random random, string what)
+        {
+            var read = await _store.RecurringAsync(Name);
+            if (read is null)
+            {
+                await _store.StoreRecurringAsync(Name, policy, max);
+                return [];
+            }
+
+            var (replacement, reason) = (read.State, random.Next(3)) switch
+            {
+                (_, 0) => ((RecurringJobRecord?)null, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Removed),
+                (RecurringJobState.Orphaned, _) => (read with { State = read.StateBeforeOrphan!.Value, StateBeforeOrphan = null }, null),
+                (RecurringJobState.Active, 1) => (read with { State = RecurringJobState.Paused }, RecurringOccurrenceSkipReason.Paused),
+                (RecurringJobState.Paused, 1) => (read with { State = RecurringJobState.Active }, null),
+                _ => (read with { State = RecurringJobState.Orphaned, StateBeforeOrphan = read.State }, RecurringOccurrenceSkipReason.Orphaned),
+            };
+            var before = await SnapshotAsync();
+            var earlier = await _store.OccurrencesAsync(Name);
+
+            (await Store.ReplaceRecurringJobAsync(read, replacement, Ct)).Should().BeTrue($"{what}: nothing else writes {Name}");
+
+            var after = await _store.OccurrencesAsync(Name);
+            var expected = earlier.Select(o => reason is { } why && o.State == RecurringOccurrenceState.Waiting
+                ? o with { State = RecurringOccurrenceState.Skipped, SkipReason = why }
+                : o);
+            after.Should().Equal(expected, $"{what}: {(reason is null ? "a write that does not stop the job skips nothing" : $"a write that stops it skips exactly the waiting occurrences, as {reason}")}");
+            (await SnapshotAsync()).Should().BeEquivalentTo(before, $"{what}: stopping a recurring job changes none of its jobs");
+            return earlier.Any(o => reason is not null && o.State == RecurringOccurrenceState.Waiting) ? [Outcome.SkippedWhenStopped] : [];
         }
 
         private async Task<IReadOnlyList<Outcome>> CreateAsync(string node, string what)
@@ -282,6 +406,11 @@ public sealed class OverlapProperties
         {
             var before = await SnapshotAsync();
             var earlier = await _store.OccurrencesAsync(Name);
+            if (await _store.RecurringAsync(Name) is null)
+            {
+                return await SkipRemovedAsync(before, earlier, node, what);
+            }
+
             var first = earlier.FirstOrDefault(o => o.State == RecurringOccurrenceState.Waiting);
             var due = first is not null && !earlier.TakeWhile(o => o != first).Any(o => o.JobId is { } id && IsUnfinished(before[id].State));
 
@@ -298,6 +427,21 @@ public sealed class OverlapProperties
             var outcomes = await CheckChangesAsync(before, decisions[0], what);
             outcomes.Add(Outcome.StartedFromWaiting);
             return outcomes;
+        }
+
+        /// <summary>A waiting start for a recurring job no longer stored: it skips every occurrence still waiting, and starts none.</summary>
+        private async Task<IReadOnlyList<Outcome>> SkipRemovedAsync(
+            Dictionary<JobId, Shape> before, IReadOnlyList<RecurringOccurrence> earlier, string node, string what)
+        {
+            var waiting = earlier.Where(o => o.State == RecurringOccurrenceState.Waiting).ToList();
+
+            var decisions = await Store.StartWaitingOccurrencesAsync(100, node, Ct);
+
+            decisions.Select(d => (d.Occurrence.Id, d.Occurrence.State, d.Occurrence.SkipReason, d.Job, d.Cancellations.Count)).Should().Equal(
+                waiting.Select(o => (o.Id, RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Removed, (JobInfo?)null, 0)),
+                $"{what}: nothing starts for a recurring job that is no longer stored");
+            (await SnapshotAsync()).Should().BeEquivalentTo(before, $"{what}: skipping them changes no job");
+            return waiting.Count > 0 ? [Outcome.SkippedAsRemoved] : [];
         }
 
         /// <summary>

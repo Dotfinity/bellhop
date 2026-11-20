@@ -878,6 +878,15 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>The schema has no occurrences yet, so no outcome is ever recorded.</remarks>
+    public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(recurringJobName);
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult<RecurringJobOutcome?>(null);
+    }
+
+    /// <inheritdoc/>
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);

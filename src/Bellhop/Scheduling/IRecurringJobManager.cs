@@ -101,6 +101,10 @@ public interface IRecurringJobManager
     /// Removes a recurring job defined at runtime, in any state, or an orphaned one of any origin. A job defined in code
     /// and declared again by a node is created again by that node.
     /// </summary>
+    /// <remarks>
+    /// Its waiting occurrences are skipped with <see cref="RecurringOccurrenceSkipReason.Removed"/> in the same write, so
+    /// none of them starts; an occurrence that started, and its job, are left as they are.
+    /// </remarks>
     /// <param name="name">The recurring job's name.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>True when the job was removed; false when no job with the name is stored.</returns>
@@ -158,6 +162,10 @@ public interface IRecurringJobManager
     Task<RecurringOccurrence> TriggerAsync(string name, object? job = null, CancellationToken ct = default);
 
     /// <summary>Pauses an Active recurring job of any origin: it creates no occurrence until it is resumed. Its next run is kept.</summary>
+    /// <remarks>
+    /// Its waiting occurrences are skipped with <see cref="RecurringOccurrenceSkipReason.Paused"/> in the same write, so
+    /// none of them starts, not even after a resume; an occurrence that started, and its job, are left as they are.
+    /// </remarks>
     /// <param name="name">The recurring job's name.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>True when the job was Active and is now Paused; false when it already was Paused.</returns>
@@ -213,9 +221,19 @@ public interface IRecurringJobManager
     Task<IReadOnlyList<DateTimeOffset>> GetNextOccurrencesAsync(string name, int count, CancellationToken ct = default);
 
     /// <summary>Reads the outcome last recorded for a recurring job: how one of its occurrences ended.</summary>
+    /// <remarks>
+    /// An outcome is recorded when an occurrence's job succeeds, is dead-lettered or is cancelled, for any reason, and when
+    /// an occurrence is skipped, for any reason; each replaces the one before. A job that fails and waits for its retry,
+    /// becomes Unroutable or still runs changes nothing. Where occurrences' jobs run at once, under
+    /// <see cref="OverlapPolicy.Allow"/> or <see cref="OverlapPolicy.CancelPrevious"/>, the last outcome is the one
+    /// recorded last, which can be an earlier occurrence's; <see cref="RecurringJobOutcome.OccurrenceId"/> says which.
+    /// </remarks>
     /// <param name="name">The recurring job's name.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>The last outcome; null while none is recorded, which in this version is always.</returns>
+    /// <returns>
+    /// The last outcome; null while none is recorded, as before the first occurrence ends, and always on a store that
+    /// keeps no occurrences.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     /// <exception cref="ArgumentException">The name is not a valid recurring job name.</exception>
     /// <exception cref="RecurringJobRejectedException">No job with the name is stored (<see cref="RecurringJobRejection.NotFound"/>).</exception>

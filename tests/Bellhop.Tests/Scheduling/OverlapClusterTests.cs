@@ -4,13 +4,16 @@ using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Bellhop.Tests.Queues;
 using Microsoft.Extensions.DependencyInjection;
+using static Bellhop.Tests.Scheduling.RecurringTesting;
 
 namespace Bellhop.Tests.Scheduling;
 
 /// <summary>
-/// Worker nodes running a Skip or Queue recurring job's occurrences while operators trigger it from several threads.
-/// Every claim is checked under the cluster's lock against the store as that claim left it (<see cref="Cluster"/>), so
-/// a claim that put a second occurrence job into Processing is caught.
+/// Worker nodes running a Skip or Queue recurring job's occurrences while operators trigger it from several threads, and
+/// pause, resume, remove and add it back while triggers race them. Every claim is checked under the cluster's lock
+/// against the store as that claim left it (<see cref="Cluster"/>), so a claim that put a second occurrence job into
+/// Processing is caught. After every step the last outcome must be one the occurrence it names really reached, and once
+/// a removal and a waiting start have both run nothing of the removed job waits.
 /// </summary>
 public sealed class OverlapClusterTests
 {
@@ -29,6 +32,8 @@ public sealed class OverlapClusterTests
     [Trait("Req", "INV-204")]
     [Trait("Req", "INV-205")]
     [Trait("Req", "REQ-224")]
+    [Trait("Req", "REQ-237")]
+    [Trait("Req", "REQ-231")]
     [MemberData(nameof(Policies))]
     public async Task NoTwoOccurrenceJobsProcessAtOnce_ForRandomTriggersReleasesFailuresAndCancels_OnThreeWorkerNodes(OverlapPolicy policy, int max)
     {
@@ -47,16 +52,43 @@ public sealed class OverlapClusterTests
                 }
             };
             var manager = cluster.Operator.Host.Services.GetRequiredService<IRecurringJobManager>();
-            await manager.AddAsync(Name, "0 * * * *", new WaitJob(0), new RecurringJobOptions { OverlapPolicy = policy, MaxQueuedOccurrences = max }, Ct);
+            var options = new RecurringJobOptions { OverlapPolicy = policy, MaxQueuedOccurrences = max };
+            await manager.AddAsync(Name, "0 * * * *", new WaitJob(0), options, Ct);
             var number = 1;
+            Task<RecurringOccurrence?>[] Burst() =>
+            [
+                .. Enumerable.Range(0, random.Next(1, 4))
+                    .Select(_ => new WaitJob(number++, Throw: random.Next(4) == 0))
+                    .Select(job => Task.Run(() => UnlessRemovedAsync(() => manager.TriggerAsync(Name, job, Ct)), Ct)),
+            ];
             for (var step = 0; step < 120; step++)
             {
-                switch (random.Next(8))
+                switch (random.Next(10))
                 {
                     case 0 or 1:
-                        var burst = Enumerable.Range(0, random.Next(1, 4)).Select(_ => new WaitJob(number++, Throw: random.Next(4) == 0)).ToList();
-                        var decided = await Task.WhenAll(burst.Select(job => Task.Run(() => manager.TriggerAsync(Name, job, Ct), Ct)));
-                        decided.Should().OnlyContain(o => Enum.IsDefined(o.State));
+                        var decided = await Task.WhenAll(Burst());
+                        decided.Should().OnlyContain(o => o == null || Enum.IsDefined(o.State));
+                        break;
+                    case 6:
+                        // A pause or resume racing triggers: whichever lands first, the other is decided against it.
+                        var pausing = random.Chance();
+                        var change = Task.Run(() => UnlessRemovedAsync(() => pausing ? manager.PauseAsync(Name, Ct) : manager.ResumeAsync(Name, Ct)), Ct);
+                        await Task.WhenAll(Burst().Append<Task>(change));
+                        break;
+                    case 7:
+                        if (await cluster.Memory.RecurringAsync(Name) is null)
+                        {
+                            await manager.AddAsync(Name, "0 * * * *", new WaitJob(0), options, Ct);
+                            break;
+                        }
+
+                        // A removal racing triggers: a trigger that lands after it may still leave an occurrence waiting,
+                        // which the next waiting start skips.
+                        var removal = Task.Run(() => manager.RemoveAsync(Name, Ct), Ct);
+                        await Task.WhenAll(Burst().Append<Task>(removal));
+                        await cluster.Memory.StartWaitingOccurrencesAsync(RecurringOccurrences.BatchSize, "checker", Ct);
+                        (await cluster.Memory.GetOccurrencesAsync(Name, Ct)).Should().NotContain(
+                            o => o.State == RecurringOccurrenceState.Waiting, "nothing of a removed job waits once a waiting start has run");
                         break;
                     case 2 or 3:
                         if (cluster.Waiting is { Count: > 0 } waiting)
@@ -80,6 +112,8 @@ public sealed class OverlapClusterTests
                         await cluster.PollAsync(1);
                         break;
                 }
+
+                await CheckLastOutcomeAsync(cluster.Memory, $"{policy}({max}), step {step}");
             }
 
             violations.Should().BeEmpty();
@@ -88,6 +122,47 @@ public sealed class OverlapClusterTests
         });
 
         claimed.Should().BeGreaterThan(50, "the runs must claim occurrence jobs often for the property to say anything");
+    }
+
+    private static async Task<T?> UnlessRemovedAsync<T>(Func<Task<T>> call)
+    {
+        try
+        {
+            return await call();
+        }
+        catch (RecurringJobRejectedException rejected) when (rejected.Reason == RecurringJobRejection.NotFound)
+        {
+            return default;
+        }
+    }
+
+    /// <summary>
+    /// The last outcome names an occurrence that reached it: a skip with that reason, or a job in that final state. Each
+    /// is final here, as nothing requeues, so the check holds while the workers go on.
+    /// </summary>
+    private static async Task CheckLastOutcomeAsync(InMemoryJobStore memory, string what)
+    {
+        if (await memory.GetLastOutcomeAsync(Name, Ct) is not { } last)
+        {
+            return;
+        }
+
+        var occurrence = (await memory.GetOccurrencesAsync(Name, Ct)).Single(o => o.Id == last.OccurrenceId);
+        if (last.Kind == RecurringJobOutcomeKind.Skipped)
+        {
+            (occurrence.State, occurrence.SkipReason, last.JobId).Should().Be((RecurringOccurrenceState.Skipped, last.SkipReason, (JobId?)null), what);
+            return;
+        }
+
+        last.JobId.Should().Be(occurrence.JobId, what);
+        memory.Job(occurrence.JobId!).State.Should().Be(
+            last.Kind switch
+            {
+                RecurringJobOutcomeKind.Succeeded => JobState.Succeeded,
+                RecurringJobOutcomeKind.DeadLettered => JobState.DeadLettered,
+                _ => JobState.Cancelled,
+            },
+            what);
     }
 
     // Runs under the cluster's lock, inside a claim, so no other claim can put a job into Processing meanwhile.

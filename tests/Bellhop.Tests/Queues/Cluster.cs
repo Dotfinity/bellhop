@@ -21,7 +21,7 @@ internal sealed class Cluster : IAsyncDisposable
     private readonly HashSet<int> _released = [];
 
     // The jobs processing as the claims and completions seen so far left them, apart from the store's own reckoning.
-    private readonly Dictionary<JobId, (string Queue, string Owner)> _processing = [];
+    private readonly Dictionary<JobId, (string Queue, string Owner, int Attempt)> _processing = [];
 
     private Cluster()
     {
@@ -245,7 +245,21 @@ internal sealed class Cluster : IAsyncDisposable
     {
         lock (_linearize)
         {
+            ForgetFinished();
             return _processing.Values.Count(p => p.Owner == node) >= _nodeLimits[node];
+        }
+    }
+
+    // A claim also ends without a success the hook sees: its job fails, is cancelled, released or recovered, and may be
+    // claimed again for its next attempt.
+    private void ForgetFinished()
+    {
+        foreach (var (id, claim) in _processing.ToList())
+        {
+            if (Memory.Job(id) is not { State: JobState.Processing } job || job.Attempt != claim.Attempt)
+            {
+                _processing.Remove(id);
+            }
         }
     }
 
@@ -272,7 +286,13 @@ internal sealed class Cluster : IAsyncDisposable
         }
 
         var owner = job.LeaseOwner!;
-        _processing.Add(job.Id, (job.Queue, owner));
+        ForgetFinished();
+        if (_processing.ContainsKey(job.Id))
+        {
+            Violations.Enqueue($"Job {job.Id} was claimed at attempt {job.Attempt} while an earlier claim of that attempt still held it.");
+        }
+
+        _processing[job.Id] = (job.Queue, owner, job.Attempt);
         var inQueue = _processing.Values.Count(p => p.Queue == job.Queue);
         if (queue?.ConcurrencyLimit is { } limit && inQueue > limit)
         {
@@ -285,7 +305,7 @@ internal sealed class Cluster : IAsyncDisposable
             Violations.Enqueue($"Job {job.Id}'s claim gave node {owner} {held} claims, over its limit of {nodeLimit}.");
         }
 
-        if (job.Attempt != 1 || job.State != JobState.Processing)
+        if (job.State != JobState.Processing)
         {
             Violations.Enqueue($"Job {job.Id} was claimed as {job.State} at attempt {job.Attempt}.");
         }

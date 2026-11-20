@@ -87,9 +87,10 @@ internal sealed class RecurringOccurrences(
     }
 
     /// <summary>
-    /// Starts, in the store, the waiting occurrences whose turn has come, and reports each start.
+    /// Starts, in the store, the waiting occurrences whose turn has come, skips those whose recurring job is no longer
+    /// stored, and reports each.
     /// </summary>
-    /// <returns>How many occurrences started.</returns>
+    /// <returns>How many occurrences started or were skipped.</returns>
     public async Task<int> StartWaitingAsync(IJobStore store, CancellationToken ct)
     {
         var started = await store.StartWaitingOccurrencesAsync(BatchSize, identity.Id, ct).ConfigureAwait(false)
@@ -123,6 +124,9 @@ internal sealed class RecurringOccurrences(
                     $"\"{occurrence.RecurringJobName}\" as started without the job it enqueued; it must return that job.");
             case RecurringOccurrenceState.Waiting:
                 BellhopLog.RecurringOccurrenceWaiting(logger, occurrence.Id, occurrence.RecurringJobName, occurrence.ScheduledFor);
+                break;
+            case RecurringOccurrenceState.Skipped when occurrence.SkipReason == RecurringOccurrenceSkipReason.Removed:
+                BellhopLog.WaitingOccurrenceDropped(logger, occurrence.Id, occurrence.RecurringJobName, occurrence.ScheduledFor, occurrence.SkipReason);
                 break;
             default:
                 BellhopLog.RecurringOccurrenceSkipped(logger, occurrence.Id, occurrence.RecurringJobName, occurrence.ScheduledFor, occurrence.SkipReason);

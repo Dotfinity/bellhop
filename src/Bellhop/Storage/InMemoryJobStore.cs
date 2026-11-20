@@ -96,6 +96,9 @@ public sealed class InMemoryJobStore : IJobStore
     // Batches written by tests until batches exist: whether each has succeeded. Members name their batch.
     private readonly Dictionary<string, bool> _batchSucceeded = new(StringComparer.Ordinal);
 
+    // The outcome last recorded for each recurring job name, written by the occurrences themselves.
+    private readonly Dictionary<string, RecurringJobOutcome> _lastOutcomes = new(StringComparer.Ordinal);
+
     private long _lastId;
     private long _lastOccurrenceId;
     private long _lastLeaseToken;
@@ -934,6 +937,11 @@ public sealed class InMemoryJobStore : IJobStore
                 StoreRecurring(replacement);
             }
 
+            if (StopReason(stored, replacement) is { } reason)
+            {
+                SkipWaiting(stored.Name, reason, Now(), skipped: null);
+            }
+
             return Task.FromResult(true);
         }
     }
@@ -955,7 +963,7 @@ public sealed class InMemoryJobStore : IJobStore
                 _occurrences.Add(name, earlier);
             }
 
-            var created = new StoredOccurrence(++_lastOccurrenceId, name, occurrence.ScheduledFor ?? now, occurrence.Job);
+            var created = new StoredOccurrence(++_lastOccurrenceId, name, occurrence.ScheduledFor ?? now, occurrence.Job, _lastOutcomes);
             var inTheWay = earlier.Where(IsInTheWay).ToList();
             var cancellations = new List<JobCancellation>();
             JobInfo? started = null;
@@ -980,9 +988,9 @@ public sealed class InMemoryJobStore : IJobStore
             }
             else
             {
-                created.Skip(occurrence.OverlapPolicy == OverlapPolicy.Queue
-                    ? RecurringOccurrenceSkipReason.QueueFull
-                    : RecurringOccurrenceSkipReason.Overlap);
+                created.Skip(
+                    occurrence.OverlapPolicy == OverlapPolicy.Queue ? RecurringOccurrenceSkipReason.QueueFull : RecurringOccurrenceSkipReason.Overlap,
+                    now);
             }
 
             earlier.Add(created);
@@ -1007,6 +1015,12 @@ public sealed class InMemoryJobStore : IJobStore
                 if (decisions.Count == maxCount)
                 {
                     break;
+                }
+
+                if (!_recurring.ContainsKey(name))
+                {
+                    SkipWaiting(name, RecurringOccurrenceSkipReason.Removed, now, decisions, maxCount);
+                    continue;
                 }
 
                 var all = _occurrences[name];
@@ -1076,6 +1090,18 @@ public sealed class InMemoryJobStore : IJobStore
             var removed = expired.ConvertAll(job => job.ToInfo());
             Remove(expired);
             return Task.FromResult<IReadOnlyList<JobInfo>>(removed);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(recurringJobName);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult(_lastOutcomes.GetValueOrDefault(recurringJobName));
         }
     }
 
@@ -1302,6 +1328,42 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <summary>Why a write from <paramref name="stored"/> to <paramref name="replacement"/> stops the job; null when it does not.</summary>
+    private static RecurringOccurrenceSkipReason? StopReason(RecurringJobRecord stored, RecurringJobRecord? replacement) =>
+        replacement switch
+        {
+            null => RecurringOccurrenceSkipReason.Removed,
+            { State: RecurringJobState.Orphaned } when stored.State != RecurringJobState.Orphaned => RecurringOccurrenceSkipReason.Orphaned,
+            { State: RecurringJobState.Paused } when stored.State == RecurringJobState.Active => RecurringOccurrenceSkipReason.Paused,
+            _ => null,
+        };
+
+    /// <summary>
+    /// Skips the waiting occurrences of <paramref name="name"/>, oldest first, adding each to <paramref name="skipped"/>
+    /// when given, until it holds <paramref name="maxCount"/>.
+    /// </summary>
+    private void SkipWaiting(
+        string name, RecurringOccurrenceSkipReason reason, DateTimeOffset now, List<OccurrenceDecision>? skipped, int maxCount = int.MaxValue)
+    {
+        if (!_waitingNames.Contains(name))
+        {
+            return;
+        }
+
+        foreach (var waiting in _occurrences[name].Where(o => o.State == RecurringOccurrenceState.Waiting))
+        {
+            if (skipped?.Count == maxCount)
+            {
+                return;
+            }
+
+            waiting.Skip(reason, now);
+            skipped?.Add(new OccurrenceDecision(waiting.ToRecord(), job: null, cancellations: []));
+        }
+
+        _waitingNames.Remove(name);
+    }
+
     /// <summary>
     /// Cancels a job as <see cref="CancelJobAsync"/> does: at once unless it is processing, when its cancellation is
     /// requested instead; a finished job is left as it is.
@@ -1350,6 +1412,7 @@ public sealed class InMemoryJobStore : IJobStore
         StoredOccurrence occurrence, List<StoredOccurrence> earlier, DateTimeOffset now, string node, List<JobCancellation> cancellations)
     {
         var job = Insert(occurrence.TakeJob(), JobState.Enqueued, now, scheduledAt: null, retryAt: null);
+        job.Occurrence = occurrence;
         job.Record(null, JobState.Enqueued, now, node, JobTransitionReason.Created);
         occurrence.State = RecurringOccurrenceState.Started;
         occurrence.JobId = job.Id;
@@ -1661,8 +1724,15 @@ public sealed class InMemoryJobStore : IJobStore
         /// <summary>The index in <see cref="History"/> of the Claimed transition each lease token started.</summary>
         public Dictionary<string, int> ClaimsByToken { get; } = new(StringComparer.Ordinal);
 
-        public void Record(JobState? from, JobState to, DateTimeOffset at, string node, JobTransitionReason reason, JobFailure? failure = null) =>
+        /// <summary>The occurrence that enqueued the job; null for a job created any other way.</summary>
+        public StoredOccurrence? Occurrence { get; set; }
+
+        // Every change of state comes through here, so an occurrence's job records its outcome in the same write.
+        public void Record(JobState? from, JobState to, DateTimeOffset at, string node, JobTransitionReason reason, JobFailure? failure = null)
+        {
             History.Add(new JobTransition { From = from, To = to, At = at, Node = node, Reason = reason, Failure = failure });
+            Occurrence?.JobEntered(to, Id, at);
+        }
 
         public JobInfo ToInfo() => new()
         {
@@ -1690,8 +1760,12 @@ public sealed class InMemoryJobStore : IJobStore
         };
     }
 
-    /// <summary>An occurrence as the store holds it; only code under the store's lock touches it.</summary>
-    private sealed class StoredOccurrence(long id, string recurringJobName, DateTimeOffset scheduledFor, NewJob job)
+    /// <summary>
+    /// An occurrence as the store holds it; only code under the store's lock touches it. It records its own outcomes in
+    /// <paramref name="lastOutcomes"/>, the store's.
+    /// </summary>
+    private sealed class StoredOccurrence(
+        long id, string recurringJobName, DateTimeOffset scheduledFor, NewJob job, Dictionary<string, RecurringJobOutcome> lastOutcomes)
     {
         // Kept only until the occurrence starts: a waiting occurrence enqueues the job it was created with.
         private NewJob? _job = job;
@@ -1711,11 +1785,34 @@ public sealed class InMemoryJobStore : IJobStore
             return taken;
         }
 
-        public void Skip(RecurringOccurrenceSkipReason reason)
+        public void Skip(RecurringOccurrenceSkipReason reason, DateTimeOffset at)
         {
             State = RecurringOccurrenceState.Skipped;
             SkipReason = reason;
             _job = null;
+            lastOutcomes[recurringJobName] = new RecurringJobOutcome
+            {
+                Kind = RecurringJobOutcomeKind.Skipped, OccurrenceId = Id, ScheduledFor = scheduledFor, SkipReason = reason, At = at,
+            };
+        }
+
+        /// <summary>Records the outcome when the occurrence's job enters a state that is one.</summary>
+        public void JobEntered(JobState state, JobId jobId, DateTimeOffset at)
+        {
+            RecurringJobOutcomeKind? kind = state switch
+            {
+                JobState.Succeeded => RecurringJobOutcomeKind.Succeeded,
+                JobState.DeadLettered => RecurringJobOutcomeKind.DeadLettered,
+                JobState.Cancelled => RecurringJobOutcomeKind.Cancelled,
+                _ => null,
+            };
+            if (kind is { } outcome)
+            {
+                lastOutcomes[recurringJobName] = new RecurringJobOutcome
+                {
+                    Kind = outcome, OccurrenceId = Id, ScheduledFor = scheduledFor, JobId = jobId, At = at,
+                };
+            }
         }
 
         public RecurringOccurrence ToRecord() => new()

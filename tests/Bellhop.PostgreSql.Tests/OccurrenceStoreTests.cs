@@ -7,7 +7,8 @@ namespace Bellhop.PostgreSql.Tests;
 
 /// <summary>
 /// The PostgreSQL schema has no occurrences yet, so the store refuses to create one and to keep a recurring job that
-/// lets more than one wait, rather than enqueue a job no overlap policy decided or store a job without its maximum.
+/// lets more than one wait, rather than enqueue a job no overlap policy decided or store a job without its maximum, and
+/// it never records a last outcome.
 /// </summary>
 public sealed class OccurrenceStoreTests(PostgresServer server)
 {
@@ -78,5 +79,26 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         node.Logged("RecurringManagementFailed").Should().BeEmpty("the store said it changed nothing");
         (await manager.ListAsync(Ct)).Select(j => j.Name).Should().Equal("nightly-sync");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-231")]
+    [Trait("Req", "REQ-237")]
+    public async Task WithNoOccurrence_NoOutcomeIsEverRecorded_AndAPauseOrRemovalSkipsNothing()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        await using var node = await JobNode.StartAsync(store);
+        var manager = node.Host.Services.GetRequiredService<IRecurringJobManager>();
+        await manager.AddAsync<PlainJob>("nightly-sync", "0 * * * *", ct: Ct);
+
+        (await manager.PauseAsync("nightly-sync", Ct)).Should().BeTrue();
+        (await manager.GetLastOutcomeAsync("nightly-sync", Ct)).Should().BeNull();
+        (await manager.RemoveAsync("nightly-sync", Ct)).Should().BeTrue();
+
+        (await store.GetLastOutcomeAsync("nightly-sync", Ct)).Should().BeNull();
+        (await store.GetOccurrencesAsync("nightly-sync", Ct)).Should().BeEmpty();
+        await FluentActions.Awaiting(() => store.GetLastOutcomeAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        node.Logged("RecurringManagementFailed").Should().BeEmpty();
     }
 }

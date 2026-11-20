@@ -44,8 +44,36 @@ internal sealed class OccurrenceStore
     public static NewOccurrence Occurrence(string name, OverlapPolicy policy, int max = 1, string payload = "{}") =>
         new(name, new NewJob("PlainJob", payload, name), policy, max);
 
-    public Task<OccurrenceDecision> CreateAsync(string name, OverlapPolicy policy, int max = 1, string payload = "{}") =>
-        Store.CreateOccurrenceAsync(Occurrence(name, policy, max, payload), Trigger, Ct);
+    /// <summary>
+    /// Creates an occurrence as a trigger now does, first storing <paramref name="name"/> as an Active recurring job when
+    /// it is not stored, since a waiting occurrence of a name that is not stored never starts.
+    /// </summary>
+    public async Task<OccurrenceDecision> CreateAsync(string name, OverlapPolicy policy, int max = 1, string payload = "{}")
+    {
+        await StoreRecurringAsync(name, policy, max);
+        return await Store.CreateOccurrenceAsync(Occurrence(name, policy, max, payload), Trigger, Ct);
+    }
+
+    /// <summary>Stores <paramref name="name"/> as an Active runtime recurring job of PlainJob, unless it is stored.</summary>
+    public async Task StoreRecurringAsync(string name, OverlapPolicy policy = OverlapPolicy.Skip, int max = 1) =>
+        await Store.AddRecurringJobAsync(Recurring(name, policy, max), Ct);
+
+    /// <summary>The stored recurring job with the name; null when there is none.</summary>
+    public async Task<RecurringJobRecord?> RecurringAsync(string name) =>
+        (await Store.GetRecurringJobsAsync(Ct)).SingleOrDefault(j => j.Name == name);
+
+    /// <summary>An Active runtime recurring job of PlainJob, next due an hour after the store's now.</summary>
+    public RecurringJobRecord Recurring(string name, OverlapPolicy policy = OverlapPolicy.Skip, int max = 1) => new()
+    {
+        Name = name,
+        Origin = RecurringJobOrigin.Runtime,
+        State = RecurringJobState.Active,
+        JobName = "PlainJob",
+        Schedule = "0 * * * *",
+        OverlapPolicy = policy,
+        MaxQueuedOccurrences = policy == OverlapPolicy.Queue ? max : 1,
+        NextRunAt = Clock.Now.AddHours(1),
+    };
 
     /// <summary>Creates an occurrence that must start, and moves its job into <paramref name="state"/>.</summary>
     public async Task<JobId> StartedAsync(string name, OverlapPolicy policy, JobState state = JobState.Enqueued, int max = 1, string payload = "{}")
