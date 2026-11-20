@@ -58,6 +58,7 @@ public interface IRecurringJobManager
     /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
     /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
     /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
+    /// <exception cref="NotSupportedException">The store cannot keep one of the options, such as a MaxQueuedOccurrences other than 1; nothing was stored or changed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task AddAsync<TJob>(
         string name, string schedule, TJob? job = default, RecurringJobOptions? options = null, CancellationToken ct = default)
@@ -90,6 +91,7 @@ public interface IRecurringJobManager
     /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
     /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
     /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
+    /// <exception cref="NotSupportedException">The store cannot keep one of the options, such as a MaxQueuedOccurrences other than 1; nothing was stored or changed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<bool> AddOrUpdateAsync<TJob>(
         string name, string schedule, TJob? job = default, RecurringJobOptions? options = null, CancellationToken ct = default)

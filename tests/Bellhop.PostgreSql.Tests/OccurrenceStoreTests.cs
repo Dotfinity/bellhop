@@ -1,6 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Bellhop.PostgreSql.Tests;
 
@@ -55,5 +56,27 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
             .Should().ThrowAsync<NotSupportedException>();
 
         (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Which.Should().Be(read);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-31")]
+    [Trait("Req", "REQ-226")]
+    [Trait("Req", "REQ-233")]
+    public async Task ManagerCallsThatTheStoreRefuses_AreThrown_WithoutTheMayHaveBeenChangedEntry()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        await using var node = await JobNode.StartAsync(store);
+        var manager = node.Host.Services.GetRequiredService<IRecurringJobManager>();
+        await manager.AddAsync<PlainJob>("nightly-sync", "0 * * * *", ct: Ct);
+
+        await FluentActions.Awaiting(() => manager.TriggerAsync("nightly-sync", ct: Ct)).Should().ThrowAsync<NotSupportedException>();
+        await FluentActions.Awaiting(() => manager.AddAsync<PlainJob>(
+                "queued", "0 * * * *", options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 3 }, ct: Ct))
+            .Should().ThrowAsync<NotSupportedException>();
+
+        node.Logged("RecurringManagementFailed").Should().BeEmpty("the store said it changed nothing");
+        (await manager.ListAsync(Ct)).Select(j => j.Name).Should().Equal("nightly-sync");
+        (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(0);
     }
 }

@@ -141,8 +141,7 @@ internal sealed class RecurringJobManager(
             async () => await store.CreateOccurrenceAsync(request, identity.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned nothing from CreateOccurrenceAsync; it must return what it decided."),
             action,
-            ct,
-            isRejection: static exception => exception is NotSupportedException).ConfigureAwait(false);
+            ct).ConfigureAwait(false);
         await occurrences.ReportAsync(store, decision, ct).ConfigureAwait(false);
         return decision.Occurrence;
     }
@@ -365,16 +364,16 @@ internal sealed class RecurringJobManager(
             action,
             ct);
 
-    // isRejection picks out what the store's contract documents as refusing the call before it changed anything, which
-    // is thrown without the entry that says the change may have been made.
-    private async Task<T> CallStoreAsync<T>(Func<Task<T>> call, string action, CancellationToken ct, Func<Exception, bool>? isRejection = null)
+    // The store contract documents NotSupportedException as a refusal before anything changed, so it is thrown without
+    // the entry that says the change may have been made.
+    private async Task<T> CallStoreAsync<T>(Func<Task<T>> call, string action, CancellationToken ct)
     {
         try
         {
             return await call().ConfigureAwait(false);
         }
-        catch (Exception exception) when ((exception is not OperationCanceledException || !ct.IsCancellationRequested) &&
-            isRejection?.Invoke(exception) != true)
+        catch (Exception exception) when (exception is not NotSupportedException &&
+            (exception is not OperationCanceledException || !ct.IsCancellationRequested))
         {
             BellhopLog.RecurringManagementFailed(logger, action, exception);
             throw;
