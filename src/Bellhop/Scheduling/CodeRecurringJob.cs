@@ -26,6 +26,7 @@ internal sealed class CodeRecurringJob
             TimeMode = options.TimeMode,
             TimeZone = options.TimeZone,
             MisfirePolicy = options.MisfirePolicy,
+            MaxRunAllOccurrences = options.MaxRunAllOccurrences,
             OverlapPolicy = options.OverlapPolicy,
             MaxQueuedOccurrences = options.MaxQueuedOccurrences,
             OrphanPolicy = options.OrphanPolicy,
@@ -71,12 +72,13 @@ internal sealed class CodeRecurringJob
     // The leading version lets a later release change what is hashed on purpose.
     private static string Hash(RecurringJobRecord definition)
     {
-        var text = new StringBuilder("bellhop-recurring-2;");
+        var text = new StringBuilder("bellhop-recurring-3;");
         Append(text, definition.JobName);
         Append(text, definition.Schedule);
         Append(text, ((int)definition.TimeMode).ToString(CultureInfo.InvariantCulture));
         Append(text, definition.TimeZone);
         Append(text, ((int)definition.MisfirePolicy).ToString(CultureInfo.InvariantCulture));
+        Append(text, definition.MaxRunAllOccurrences.ToString(CultureInfo.InvariantCulture));
         Append(text, ((int)definition.OverlapPolicy).ToString(CultureInfo.InvariantCulture));
         Append(text, definition.MaxQueuedOccurrences.ToString(CultureInfo.InvariantCulture));
         Append(text, ((int)definition.OrphanPolicy).ToString(CultureInfo.InvariantCulture));

@@ -196,7 +196,7 @@ public sealed class LastOutcomeStoreTests
         await store.StartedAsync(Name, OverlapPolicy.Skip, JobState.Succeeded);
         var before = await store.Store.GetLastOutcomeAsync(Name, Ct);
         var read = (await store.RecurringAsync(Name))!;
-        (await store.Store.ReplaceRecurringJobAsync(read, null, Ct)).Should().BeTrue();
+        (await store.Store.ReplaceRecurringAsync(read, null, Ct)).Should().BeTrue();
         await store.StoreRecurringAsync(Name);
 
         (await store.Store.GetLastOutcomeAsync(Name, Ct)).Should().Be(before);

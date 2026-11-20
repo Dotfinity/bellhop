@@ -447,10 +447,14 @@ internal sealed class StoreSql
         ReplaceRecurringJob = $"""
             UPDATE {s}.recurring_jobs
             SET ({RecurringColumns}) = ({RecurringValues}, nextval('{s}.recurring_versions'))
-            WHERE name = @name AND version = @read_version
+            WHERE name = @name AND version = @read_version AND (@lands_before IS NULL OR now() < @lands_before)
+            RETURNING version
             """;
 
-        RemoveRecurringJob = $"DELETE FROM {s}.recurring_jobs WHERE name = @name AND version = @read_version";
+        RemoveRecurringJob = $"""
+            DELETE FROM {s}.recurring_jobs
+            WHERE name = @name AND version = @read_version AND (@lands_before IS NULL OR now() < @lands_before)
+            """;
 
         AddIndexEntry = $"""
             INSERT INTO {s}.job_index (index_name, value, job_id) VALUES (@index_name, @value, @job_id)

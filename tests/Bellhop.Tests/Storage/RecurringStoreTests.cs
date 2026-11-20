@@ -57,7 +57,7 @@ public sealed class RecurringStoreTests
         var read = await store.AddDirectlyAsync(Job(state: from));
         var other = await store.EditDirectlyAsync(read.Name, Changes[change]);
 
-        var landed = await ((IJobStore)store).ReplaceRecurringJobAsync(read, prepare(read), Ct);
+        var landed = await ((IJobStore)store).ReplaceRecurringAsync(read, prepare(read), Ct);
 
         landed.Should().BeFalse($"the {change} changed after the {write} read the job");
         (await store.RecurringAsync(read.Name)).Should().Be(other, "the losing write changes nothing");
@@ -76,7 +76,7 @@ public sealed class RecurringStoreTests
         var read = await store.AddDirectlyAsync(Job(state: from));
         var replacement = prepare(read);
 
-        var landed = await ((IJobStore)store).ReplaceRecurringJobAsync(read, replacement, Ct);
+        var landed = await ((IJobStore)store).ReplaceRecurringAsync(read, replacement, Ct);
 
         landed.Should().BeTrue();
         var stored = await store.RecurringAsync(read.Name);
@@ -104,7 +104,7 @@ public sealed class RecurringStoreTests
         var read = await store.AddDirectlyAsync(Job(state: from));
         await store.EditDirectlyAsync(read.Name, _ => null);
 
-        var landed = await ((IJobStore)store).ReplaceRecurringJobAsync(read, prepare(read), Ct);
+        var landed = await ((IJobStore)store).ReplaceRecurringAsync(read, prepare(read), Ct);
 
         landed.Should().BeFalse();
         (await store.RecurringAsync(read.Name)).Should().BeNull("a removed job is never brought back by a stale write");
@@ -119,7 +119,7 @@ public sealed class RecurringStoreTests
         await store.EditDirectlyAsync(read.Name, _ => null);
         var again = await store.AddDirectlyAsync(Job());
 
-        var landed = await ((IJobStore)store).ReplaceRecurringJobAsync(read, read with { State = RecurringJobState.Paused }, Ct);
+        var landed = await ((IJobStore)store).ReplaceRecurringAsync(read, read with { State = RecurringJobState.Paused }, Ct);
 
         landed.Should().BeFalse("the version is never reused for the name, so the read is of a job that no longer exists");
         (await store.RecurringAsync(read.Name)).Should().Be(again);
@@ -139,8 +139,8 @@ public sealed class RecurringStoreTests
         var read = await store.AddDirectlyAsync(Job(state: from));
         IJobStore contract = store;
 
-        var first = await contract.ReplaceRecurringJobAsync(read, prepare(read), Ct);
-        var second = await contract.ReplaceRecurringJobAsync(read, read with { NextRunAt = Now.AddDays(1) }, Ct);
+        var first = await contract.ReplaceRecurringAsync(read, prepare(read), Ct);
+        var second = await contract.ReplaceRecurringAsync(read, read with { NextRunAt = Now.AddDays(1) }, Ct);
 
         (first, second).Should().Be((true, false));
         var stored = await store.RecurringAsync(read.Name);
@@ -157,7 +157,7 @@ public sealed class RecurringStoreTests
         IJobStore contract = store;
 
         var results = await Task.WhenAll(Enumerable.Range(1, 16).Select(i =>
-            Task.Run(() => contract.ReplaceRecurringJobAsync(read, read with { NextRunAt = Now.AddMinutes(i) }, Ct), Ct)));
+            Task.Run(() => contract.ReplaceRecurringAsync(read, read with { NextRunAt = Now.AddMinutes(i) }, Ct), Ct)));
 
         results.Count(landed => landed).Should().Be(1);
         var stored = (await store.RecurringAsync(read.Name))!;
@@ -273,7 +273,7 @@ public sealed class RecurringStoreTests
         var read = await store.AddDirectlyAsync(Job());
 
         await FluentActions.Awaiting(() => contract.AddRecurringJobAsync(invalid, Ct)).Should().ThrowAsync<ArgumentException>(problem);
-        await FluentActions.Awaiting(() => contract.ReplaceRecurringJobAsync(read, invalid, Ct)).Should().ThrowAsync<ArgumentException>(problem);
+        await FluentActions.Awaiting(() => contract.ReplaceRecurringAsync(read, invalid, Ct)).Should().ThrowAsync<ArgumentException>(problem);
 
         (await contract.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Which.Should().Be(read);
     }
@@ -300,9 +300,9 @@ public sealed class RecurringStoreTests
         IJobStore contract = store;
         var read = await store.AddDirectlyAsync(Job());
 
-        await FluentActions.Awaiting(() => contract.ReplaceRecurringJobAsync(read, Job("monthly-report"), Ct))
+        await FluentActions.Awaiting(() => contract.ReplaceRecurringAsync(read, Job("monthly-report"), Ct))
             .Should().ThrowAsync<ArgumentException>().WithParameterName("replacement");
-        await FluentActions.Awaiting(() => contract.ReplaceRecurringJobAsync(null!, read, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => contract.ReplaceRecurringAsync(null!, read, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => contract.AddRecurringJobAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
 
         (await store.RecurringAsync(read.Name)).Should().Be(read);
@@ -321,7 +321,7 @@ public sealed class RecurringStoreTests
 
         await FluentActions.Awaiting(() => contract.GetRecurringJobsAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => contract.AddRecurringJobAsync(Job("monthly-report"), cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => contract.ReplaceRecurringJobAsync(read, null, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => contract.ReplaceRecurringAsync(read, null, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
         (await contract.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Which.Should().Be(read);
     }

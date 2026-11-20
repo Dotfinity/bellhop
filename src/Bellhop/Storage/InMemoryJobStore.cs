@@ -99,8 +99,12 @@ public sealed class InMemoryJobStore : IJobStore
     // The outcome last recorded for each recurring job name, written by the occurrences themselves.
     private readonly Dictionary<string, RecurringJobOutcome> _lastOutcomes = new(StringComparer.Ordinal);
 
+    // Every recorded miss of every recurring job name, by id.
+    private readonly SortedList<long, RecurringMiss> _misses = [];
+
     private long _lastId;
     private long _lastOccurrenceId;
+    private long _lastMissId;
     private long _lastLeaseToken;
     private long _lastEnqueueOrder;
     private long _lastRecurringVersion;
@@ -912,46 +916,6 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(read);
-        if (replacement is not null)
-        {
-            RecurringJobRecord.Validate(replacement, nameof(replacement));
-            if (!string.Equals(replacement.Name, read.Name, StringComparison.Ordinal))
-            {
-                throw new ArgumentException(
-                    $"The replacement is named \"{replacement.Name}\", but the job read is \"{read.Name}\"; a write replaces the job it read.",
-                    nameof(replacement));
-            }
-        }
-
-        ct.ThrowIfCancellationRequested();
-
-        lock (_gate)
-        {
-            var now = Now();
-            if (!_recurring.TryGetValue(read.Name, out var stored) || stored.Version != read.Version)
-            {
-                return Task.FromResult(false);
-            }
-
-            RemoveRecurring(stored);
-            if (replacement is not null)
-            {
-                StoreRecurring(replacement);
-            }
-
-            if (StopReason(stored, replacement) is { } reason)
-            {
-                SkipWaiting(stored.Name, reason, now, skipped: null);
-            }
-
-            return Task.FromResult(true);
-        }
-    }
-
-    /// <inheritdoc/>
     public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(occurrence);
@@ -960,46 +924,7 @@ public sealed class InMemoryJobStore : IJobStore
 
         lock (_gate)
         {
-            var now = Now();
-            var name = occurrence.RecurringJobName;
-            if (!_occurrences.TryGetValue(name, out var earlier))
-            {
-                earlier = [];
-                _occurrences.Add(name, earlier);
-            }
-
-            var created = new StoredOccurrence(++_lastOccurrenceId, name, occurrence.ScheduledFor ?? now, occurrence.Job, _lastOutcomes);
-            var inTheWay = earlier.Where(IsInTheWay).ToList();
-            var cancellations = new List<JobCancellation>();
-            JobInfo? started = null;
-            if (inTheWay.Count == 0 || occurrence.OverlapPolicy is OverlapPolicy.Allow or OverlapPolicy.CancelPrevious)
-            {
-                if (occurrence.OverlapPolicy == OverlapPolicy.CancelPrevious)
-                {
-                    // A waiting occurrence in the way has no job to cancel.
-                    foreach (var previous in inTheWay.Where(o => o.JobId is not null))
-                    {
-                        cancellations.Add(Cancel(_jobs[previous.JobId!], now, node, JobTransitionReason.Cancelled));
-                    }
-                }
-
-                started = Start(created, earlier, now, node, cancellations);
-            }
-            else if (occurrence.OverlapPolicy == OverlapPolicy.Queue &&
-                earlier.Count(o => o.State == RecurringOccurrenceState.Waiting) < occurrence.MaxQueuedOccurrences)
-            {
-                created.State = RecurringOccurrenceState.Waiting;
-                _waitingNames.Add(name);
-            }
-            else
-            {
-                created.Skip(
-                    occurrence.OverlapPolicy == OverlapPolicy.Queue ? RecurringOccurrenceSkipReason.QueueFull : RecurringOccurrenceSkipReason.Overlap,
-                    now);
-            }
-
-            earlier.Add(created);
-            return Task.FromResult(new OccurrenceDecision(created.ToRecord(), started, cancellations));
+            return Task.FromResult(Decide(occurrence, Now(), node));
         }
     }
 
@@ -1107,6 +1032,113 @@ public sealed class InMemoryJobStore : IJobStore
         lock (_gate)
         {
             return Task.FromResult(_lastOutcomes.GetValueOrDefault(recurringJobName));
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            return Task.FromResult<IReadOnlyList<RecurringJobRecord>>(
+                _recurringDue
+                    .TakeWhile(entry => entry.NextRunAt <= now)
+                    .Take(maxCount)
+                    .Select(entry => _recurring[entry.Name])
+                    .ToList());
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        JobTransition.RequireNode(node, nameof(node));
+        if (write.Replacement is { } replacement)
+        {
+            RecurringJobRecord.Validate(replacement, nameof(write));
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            var read = write.Read;
+            if (!_recurring.TryGetValue(read.Name, out var stored) || stored.Version != read.Version ||
+                now >= write.LandsBefore || (write.IsTrigger && _maintenance))
+            {
+                return Task.FromResult<RecurringJobWriteResult?>(null);
+            }
+
+            RemoveRecurring(stored);
+            var written = write.Replacement is null ? null : StoreRecurring(write.Replacement);
+            if (StopReason(stored, write.Replacement) is { } reason)
+            {
+                SkipWaiting(stored.Name, reason, now, skipped: null);
+            }
+
+            var decisions = write.Occurrences.Select(occurrence => Decide(occurrence, now, node)).ToList();
+            RecurringMiss? miss = null;
+            if (write.Missed is { } missed)
+            {
+                miss = new RecurringMiss
+                {
+                    Id = ++_lastMissId,
+                    RecurringJobName = read.Name,
+                    FirstMissed = missed.First,
+                    LastMissed = missed.Last,
+                    MissedCount = missed.Count,
+                    Occurrences = decisions.Take(missed.CatchUpOccurrences).Select(d => d.Occurrence).ToArray(),
+                    DroppedCount = missed.Dropped,
+                    DroppedBy = missed.DroppedBy,
+                    RecordedAt = now,
+                };
+                _misses.Add(miss.Id, miss);
+            }
+
+            return Task.FromResult<RecurringJobWriteResult?>(new RecurringJobWriteResult(written, decisions, miss));
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(after);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<RecurringMiss>>(
+                _misses.Values.SkipWhile(miss => miss.Id <= after).Take(maxCount).ToList());
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>This store removes the oldest records first.</remarks>
+    public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(retention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+
+            // Ids follow the store's clock only while it does not go back, so every record is checked.
+            var expired = _misses.Values.Where(miss => now - miss.RecordedAt > retention).Take(maxCount).Select(miss => miss.Id).ToList();
+            foreach (var id in expired)
+            {
+                _misses.Remove(id);
+            }
+
+            return Task.FromResult(expired.Count);
         }
     }
 
@@ -1314,7 +1346,7 @@ public sealed class InMemoryJobStore : IJobStore
 
     private DateTimeOffset Now() => _timeProvider.GetUtcNow().ToUniversalTime();
 
-    private void StoreRecurring(RecurringJobRecord job)
+    private RecurringJobRecord StoreRecurring(RecurringJobRecord job)
     {
         var stored = job with { NextRunAt = job.NextRunAt?.ToUniversalTime(), Version = ++_lastRecurringVersion };
         _recurring[stored.Name] = stored;
@@ -1322,6 +1354,8 @@ public sealed class InMemoryJobStore : IJobStore
         {
             _recurringDue.Add((nextRunAt, stored.Name));
         }
+
+        return stored;
     }
 
     private void RemoveRecurring(RecurringJobRecord stored)
@@ -1408,6 +1442,53 @@ public sealed class InMemoryJobStore : IJobStore
     /// <summary>Whether a job in the state is unfinished for overlap: every state but Succeeded, DeadLettered, Cancelled and Unroutable.</summary>
     private static bool IsUnfinished(JobState state) =>
         state is not (JobState.Succeeded or JobState.DeadLettered or JobState.Cancelled or JobState.Unroutable);
+
+    /// <summary>
+    /// Creates the occurrence and decides it by its overlap policy against the earlier occurrences of its name, in the
+    /// caller's write.
+    /// </summary>
+    private OccurrenceDecision Decide(NewOccurrence occurrence, DateTimeOffset now, string node)
+    {
+        var name = occurrence.RecurringJobName;
+        if (!_occurrences.TryGetValue(name, out var earlier))
+        {
+            earlier = [];
+            _occurrences.Add(name, earlier);
+        }
+
+        var created = new StoredOccurrence(++_lastOccurrenceId, name, occurrence.ScheduledFor ?? now, occurrence.Job, _lastOutcomes);
+        var inTheWay = earlier.Where(IsInTheWay).ToList();
+        var cancellations = new List<JobCancellation>();
+        JobInfo? started = null;
+        if (inTheWay.Count == 0 || occurrence.OverlapPolicy is OverlapPolicy.Allow or OverlapPolicy.CancelPrevious)
+        {
+            if (occurrence.OverlapPolicy == OverlapPolicy.CancelPrevious)
+            {
+                // A waiting occurrence in the way has no job to cancel.
+                foreach (var previous in inTheWay.Where(o => o.JobId is not null))
+                {
+                    cancellations.Add(Cancel(_jobs[previous.JobId!], now, node, JobTransitionReason.Cancelled));
+                }
+            }
+
+            started = Start(created, earlier, now, node, cancellations);
+        }
+        else if (occurrence.OverlapPolicy == OverlapPolicy.Queue &&
+            earlier.Count(o => o.State == RecurringOccurrenceState.Waiting) < occurrence.MaxQueuedOccurrences)
+        {
+            created.State = RecurringOccurrenceState.Waiting;
+            _waitingNames.Add(name);
+        }
+        else
+        {
+            created.Skip(
+                occurrence.OverlapPolicy == OverlapPolicy.Queue ? RecurringOccurrenceSkipReason.QueueFull : RecurringOccurrenceSkipReason.Overlap,
+                now);
+        }
+
+        earlier.Add(created);
+        return new OccurrenceDecision(created.ToRecord(), started, cancellations);
+    }
 
     /// <summary>
     /// Enqueues the occurrence's job, records the occurrence as started, and supersedes the Unroutable jobs of the

@@ -772,6 +772,130 @@ internal static partial class BellhopLog
         Message = "Bellhop starts the recurring jobs' waiting occurrences again, after {FailedPasses} failed passes in a row.")]
     public static partial void WaitingOccurrencesRecovered(ILogger logger, int failedPasses);
 
+    [LoggerMessage(EventId = 2127, EventName = "RecurringMissCaughtUp", Level = LogLevel.Warning,
+        Message = "{MissedCount} due instants of the recurring job \"{RecurringJobName}\", from {FirstMissed:O} to {LastMissed:O}, " +
+            "were missed: its trigger ran more than MisfireThreshold ({MisfireThreshold}) after them. Its misfire policy RunOnce " +
+            "caught them up with one occurrence, {OccurrenceId} for {ScheduledFor:O}, which the overlap policy left {OccurrenceState}. " +
+            "It next runs at {NextRunAt:O}, by the store's clock.")]
+    public static partial void RecurringMissCaughtUp(
+        ILogger logger,
+        long missedCount,
+        string recurringJobName,
+        DateTimeOffset firstMissed,
+        DateTimeOffset lastMissed,
+        TimeSpan misfireThreshold,
+        long occurrenceId,
+        DateTimeOffset scheduledFor,
+        RecurringOccurrenceState occurrenceState,
+        DateTimeOffset? nextRunAt);
+
+    [LoggerMessage(EventId = 2128, EventName = "RecurringMissDropped", Level = LogLevel.Warning,
+        Message = "{MissedCount} due instants of the recurring job \"{RecurringJobName}\", from {FirstMissed:O} to {LastMissed:O}, " +
+            "were missed: its trigger ran more than MisfireThreshold ({MisfireThreshold}) after them. Its misfire policy Skip " +
+            "dropped them with no occurrence; {OnTimeCount} on-time instants got theirs. It next runs at {NextRunAt:O}, by the store's clock.")]
+    public static partial void RecurringMissDropped(
+        ILogger logger,
+        long missedCount,
+        string recurringJobName,
+        DateTimeOffset firstMissed,
+        DateTimeOffset lastMissed,
+        TimeSpan misfireThreshold,
+        int onTimeCount,
+        DateTimeOffset? nextRunAt);
+
+    [LoggerMessage(EventId = 2129, EventName = "RecurringMissRunAll", Level = LogLevel.Warning,
+        Message = "{MissedCount} due instants of the recurring job \"{RecurringJobName}\", from {FirstMissed:O} to {LastMissed:O}, " +
+            "were missed: its trigger ran more than MisfireThreshold ({MisfireThreshold}) after them. Its misfire policy RunAll " +
+            "created one occurrence for each, {CreatedCount} in all with the on-time ones, for the instants from {FirstCreated:O} " +
+            "to {LastCreated:O}, and dropped none. It next runs at {NextRunAt:O}, by the store's clock.")]
+    public static partial void RecurringMissRunAll(
+        ILogger logger,
+        long missedCount,
+        string recurringJobName,
+        DateTimeOffset firstMissed,
+        DateTimeOffset lastMissed,
+        TimeSpan misfireThreshold,
+        int createdCount,
+        DateTimeOffset firstCreated,
+        DateTimeOffset lastCreated,
+        DateTimeOffset? nextRunAt);
+
+    [LoggerMessage(EventId = 2130, EventName = "RecurringMissRunAllDropped", Level = LogLevel.Warning,
+        Message = "{MissedCount} due instants of the recurring job \"{RecurringJobName}\", from {FirstMissed:O} to {LastMissed:O}, " +
+            "were missed: its trigger ran more than MisfireThreshold ({MisfireThreshold}) after them. Its misfire policy RunAll " +
+            "keeps at most {MaxRunAllOccurrences}, so it created {CreatedCount} occurrences, for the most recent instants from " +
+            "{FirstCreated:O} to {LastCreated:O}, and dropped the {DroppedCount} older ones, from {FirstDropped:O} to " +
+            "{LastDropped:O}. It next runs at {NextRunAt:O}, by the store's clock.")]
+    public static partial void RecurringMissRunAllDropped(
+        ILogger logger,
+        long missedCount,
+        string recurringJobName,
+        DateTimeOffset firstMissed,
+        DateTimeOffset lastMissed,
+        TimeSpan misfireThreshold,
+        int maxRunAllOccurrences,
+        int createdCount,
+        DateTimeOffset firstCreated,
+        DateTimeOffset lastCreated,
+        long droppedCount,
+        DateTimeOffset firstDropped,
+        DateTimeOffset lastDropped,
+        DateTimeOffset? nextRunAt);
+
+    [LoggerMessage(EventId = 2131, EventName = "RecurringMissPassedOver", Level = LogLevel.Warning,
+        Message = "{MissedCount} due instants of the recurring job \"{RecurringJobName}\", from {FirstMissed:O} to {LastMissed:O}, " +
+            "had fallen due with no trigger run for them yet when its {Write} passed over them, so they are missed and got no " +
+            "occurrence ({DroppedBy}).")]
+    public static partial void RecurringMissPassedOver(
+        ILogger logger,
+        long missedCount,
+        string recurringJobName,
+        DateTimeOffset firstMissed,
+        DateTimeOffset lastMissed,
+        string write,
+        RecurringMissDropReason droppedBy);
+
+    [LoggerMessage(EventId = 2132, EventName = "RecurringTriggerFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not trigger the recurring jobs that are due (failed passes in a row: {FailedPasses}); it " +
+            "tries again in {Interval}. A trigger whose write failed changed neither the job's next run nor any occurrence. " +
+            "Until a pass succeeds, no occurrence is created on schedule, and the instants that pass meanwhile are judged by " +
+            "MisfireThreshold when one does. While the failures last, they are logged at Debug as RecurringTriggerStillFailing, " +
+            "and here again once a minute.")]
+    public static partial void RecurringTriggerFailed(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2133, EventName = "RecurringTriggerStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not trigger the recurring jobs that are due (failed passes in a row: {FailedPasses}); it tries again in {Interval}.")]
+    public static partial void RecurringTriggerStillFailing(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2134, EventName = "RecurringTriggerRecovered", Level = LogLevel.Information,
+        Message = "Bellhop triggers the recurring jobs that are due again, after {FailedPasses} failed passes in a row.")]
+    public static partial void RecurringTriggerRecovered(ILogger logger, int failedPasses);
+
+    [LoggerMessage(EventId = 2135, EventName = "RecurringEventObserverFailed", Level = LogLevel.Error,
+        Message = "The job events observer {Observer} threw from {Event} for the recurring job \"{RecurringJobName}\". The " +
+            "recurring job and its record of the miss are unchanged, and the other observers are still called.")]
+    public static partial void RecurringEventObserverFailed(ILogger logger, string recurringJobName, string @event, string observer, Exception exception);
+
+    [LoggerMessage(EventId = 2136, EventName = "RecurringEventObserversUnresolved", Level = LogLevel.Error,
+        Message = "Bellhop could not resolve the job events observers for {Event} of the recurring job \"{RecurringJobName}\", " +
+            "so none was called for it. The recurring job and its record of the miss are unchanged.")]
+    public static partial void RecurringEventObserversUnresolved(ILogger logger, string recurringJobName, string @event, Exception exception);
+
+    [LoggerMessage(EventId = 2137, EventName = "RecurringEventScopeDisposalFailed", Level = LogLevel.Error,
+        Message = "A service of the job events observers threw while the scope of {Event} for the recurring job " +
+            "\"{RecurringJobName}\" was disposed. The recurring job and its record of the miss are unchanged.")]
+    public static partial void RecurringEventScopeDisposalFailed(ILogger logger, string recurringJobName, string @event, Exception exception);
+
+    [LoggerMessage(EventId = 2138, EventName = "RecurringTriggerSkipped", Level = LogLevel.Warning,
+        Message = "The recurring job \"{RecurringJobName}\" is due, but this node cannot trigger it, so it left the job as it " +
+            "is for a node that can; logged again once a minute while it lasts. {Reason}")]
+    public static partial void RecurringTriggerSkipped(ILogger logger, string recurringJobName, string reason, Exception exception);
+
+    [LoggerMessage(EventId = 2139, EventName = "RecurringMissesRemoved", Level = LogLevel.Information,
+        Message = "Retention cleanup on this node removed {Removed} records of missed recurring instants, recorded longer " +
+            "than RetentionDeadLettered ({Retention}) ago.")]
+    public static partial void RecurringMissesRemoved(ILogger logger, int removed, TimeSpan retention);
+
     [LoggerMessage(EventId = 2140, EventName = "RetentionDeadLetterRemoved", Level = LogLevel.Information,
         Message = "Dead-lettered job {JobId} (\"{JobName}\") was removed by retention cleanup on node {Node}, with its history, " +
             "parameters, captured logs and tags: it had been dead-lettered for longer than RetentionDeadLettered ({Retention}).")]
@@ -788,9 +912,10 @@ internal static partial class BellhopLog
     public static partial void RetentionCleanupRan(ILogger logger, int succeeded, int cancelled, int deadLettered, int batches);
 
     [LoggerMessage(EventId = 2143, EventName = "RetentionCleanupFailed", Level = LogLevel.Warning,
-        Message = "Bellhop could not remove the finished jobs past their retention (failed runs in a row: {FailedRuns}); it " +
-            "tries again in {Interval}. This run removed {Removed} jobs before the failure, each logged; the others stay " +
-            "stored until a run succeeds. A batch whose answer was lost may still have removed jobs, which are then not logged.")]
+        Message = "Bellhop could not remove the finished jobs, or the records of missed recurring instants, past their " +
+            "retention (failed runs in a row: {FailedRuns}); it tries again in {Interval}. This run removed {Removed} jobs " +
+            "before the failure, each logged; the others stay stored until a run succeeds. A batch whose answer was lost may " +
+            "still have removed jobs, which are then not logged.")]
     public static partial void RetentionCleanupFailed(ILogger logger, int failedRuns, TimeSpan interval, int removed, Exception exception);
 
     [LoggerMessage(EventId = 2144, EventName = "RetentionCleanupRecovered", Level = LogLevel.Information,

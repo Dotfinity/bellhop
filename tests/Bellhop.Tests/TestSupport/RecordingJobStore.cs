@@ -197,9 +197,6 @@ public sealed class RecordingJobStore : IJobStore
         return Task.FromResult(true);
     }
 
-    public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) =>
-        Record<bool>(nameof(ReplaceRecurringJobAsync));
-
     public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
         Record<OccurrenceDecision>(nameof(CreateOccurrenceAsync));
 
@@ -217,6 +214,19 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
         Record<RecurringJobOutcome?>(nameof(GetLastOutcomeAsync));
+
+    // A background call, so it is not recorded: the startup order ends while the trigger duty runs.
+    public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
+
+    public Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct) =>
+        Record<RecurringJobWriteResult?>(nameof(WriteRecurringJobAsync));
+
+    public Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct) =>
+        Record<IReadOnlyList<RecurringMiss>>(nameof(GetRecurringMissesAsync));
+
+    // A background call, so it is not recorded, as RemoveExpiredJobsAsync is not.
+    public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct) => Task.FromResult(0);
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 

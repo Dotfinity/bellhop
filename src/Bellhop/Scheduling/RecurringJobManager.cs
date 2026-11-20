@@ -11,7 +11,7 @@ namespace Bellhop.Scheduling;
 
 /// <summary>
 /// Operators' and application code's changes to the stored recurring jobs. Each write is one compare-and-set on the job
-/// as it was read; a write that loses is refused, not retried.
+/// as it was read; a write that loses reads the job again and decides anew, up to <see cref="MaxWriteAttempts"/> times.
 /// </summary>
 /// <remarks>Names are checked before any message quotes them, so a message never carries a control character.</remarks>
 internal sealed class RecurringJobManager(
@@ -19,11 +19,18 @@ internal sealed class RecurringJobManager(
     JobPayloads payloads,
     CodeRecurringJobs code,
     RecurringOccurrences occurrences,
+    RecurringMissReports misses,
     NodeStore node,
     NodeIdentity identity,
     IOptions<BellhopOptions> bellhopOptions,
     ILogger<RecurringJobManager> logger) : IRecurringJobManager
 {
+    /// <summary>
+    /// How many writes in a row one call may lose before it gives up. Each loss means another write to the job landed,
+    /// so only a job that keeps changing under the call gets near it.
+    /// </summary>
+    public const int MaxWriteAttempts = 10;
+
     private const int MaxOccurrences = 1000;
 
     public async Task AddAsync<TJob>(
@@ -49,33 +56,58 @@ internal sealed class RecurringJobManager(
         var (definition, parsed, zone) = Prepare(name, schedule, job, options);
         var store = node.Get();
         var action = $"add or update the recurring job \"{name}\"";
-        var stored = await FindAsync(store, name, action, ct).ConfigureAwait(false);
-        if (stored is null)
+        for (var attempt = 1; ; attempt++)
         {
-            // Another call added the name after this one read: what it stored is not this call's to overwrite unseen.
-            if (!await InsertAsync(store, definition, parsed, zone, action, ct).ConfigureAwait(false))
+            var stored = await FindAsync(store, name, action, ct).ConfigureAwait(false);
+            if (stored is null)
             {
-                throw Changed(name, "creation");
+                // Another call added the name after this one read: what it stored is not this call's to overwrite unseen.
+                if (!await InsertAsync(store, definition, parsed, zone, action, ct).ConfigureAwait(false))
+                {
+                    throw Changed(name, "creation");
+                }
+
+                return true;
             }
 
-            return true;
-        }
+            RequireEditable(stored);
+            if (!string.Equals(stored.JobName, definition.JobName, StringComparison.Ordinal))
+            {
+                throw new ArgumentException(
+                    $"The recurring job \"{name}\" creates the job \"{stored.JobName}\", not \"{definition.JobName}\", so nothing was " +
+                    "changed. An edit keeps the job type; remove the recurring job and add it again to change it.",
+                    nameof(job));
+            }
 
-        RequireEditable(stored);
-        if (!string.Equals(stored.JobName, definition.JobName, StringComparison.Ordinal))
-        {
-            throw new ArgumentException(
-                $"The recurring job \"{name}\" creates the job \"{stored.JobName}\", not \"{definition.JobName}\", so nothing was " +
-                "changed. An edit keeps the job type; remove the recurring job and add it again to change it.",
-                nameof(job));
+            if (await EditAsync(store, stored, definition, parsed, zone, action, attempt, ct).ConfigureAwait(false) is { } edited)
+            {
+                return edited;
+            }
         }
+    }
 
+    /// <summary>
+    /// Stores <paramref name="definition"/> over <paramref name="stored"/>: false when the write landed or nothing needed
+    /// to change, null when it lost and the job is to be read again.
+    /// </summary>
+    private async Task<bool?> EditAsync(
+        IJobStore store,
+        RecurringJobRecord stored,
+        RecurringJobRecord definition,
+        ISchedule parsed,
+        TimeZoneInfo zone,
+        string action,
+        int attempt,
+        CancellationToken ct)
+    {
+        var name = stored.Name;
         var updated = stored with
         {
             Schedule = definition.Schedule,
             TimeMode = definition.TimeMode,
             TimeZone = definition.TimeZone,
             MisfirePolicy = definition.MisfirePolicy,
+            MaxRunAllOccurrences = definition.MaxRunAllOccurrences,
             OverlapPolicy = definition.OverlapPolicy,
             MaxQueuedOccurrences = definition.MaxQueuedOccurrences,
             Payload = definition.Payload,
@@ -86,16 +118,25 @@ internal sealed class RecurringJobManager(
             return false;
         }
 
-        // A new schedule runs from now: nothing of the old one is caught up.
+        // A new schedule runs from now: nothing of the old one is caught up, and what of it is overdue is missed.
         var scheduleChanged = !updated.HasSameScheduleAs(stored);
+        MissedInstants? missed = null;
+        DateTimeOffset? landsBefore = null;
         if (scheduleChanged)
         {
             var now = await CallStoreAsync(() => store.GetUtcNowAsync(ct), action, ct).ConfigureAwait(false);
             updated = updated with { NextRunAt = Schedule.NextOccurrence(parsed, now, zone) };
+            (missed, landsBefore) = PassedOver(stored, now, RecurringMissDropReason.ScheduleChange);
         }
 
-        await ReplaceAsync(store, stored, updated, "edit", action, ct).ConfigureAwait(false);
+        var edit = new RecurringJobWrite(stored, updated, landsBefore, missed);
+        if (await WriteAsync(store, edit, "edit", action, attempt, ct).ConfigureAwait(false) is not { } result)
+        {
+            return null;
+        }
+
         BellhopLog.RecurringJobEdited(logger, name, stored.Origin, updated.Schedule, updated.State, scheduleChanged, updated.NextRunAt);
+        await ReportPassedOverAsync(name, missed, "schedule change", result, ct).ConfigureAwait(false);
         return false;
     }
 
@@ -104,28 +145,37 @@ internal sealed class RecurringJobManager(
         RequireName(name);
         var store = node.Get();
         var action = $"remove the recurring job \"{name}\"";
-        var stored = await FindAsync(store, name, action, ct).ConfigureAwait(false);
-        if (stored is null)
+        for (var attempt = 1; ; attempt++)
         {
-            BellhopLog.RecurringJobUnchanged(logger, name, "absent");
-            return false;
-        }
+            var stored = await FindAsync(store, name, action, ct).ConfigureAwait(false);
+            if (stored is null)
+            {
+                BellhopLog.RecurringJobUnchanged(logger, name, "absent");
+                return false;
+            }
 
-        if (stored is { Origin: not RecurringJobOrigin.Runtime, State: not RecurringJobState.Orphaned })
-        {
-            var defined = DefinedIn(stored.Origin);
-            throw new RecurringJobRejectedException(
-                name,
-                RecurringJobRejection.WouldBeRecreated,
-                stored.Origin,
-                $"The recurring job \"{name}\" is defined {defined} and is not orphaned, so it was not removed: it would be " +
-                $"re-created at the next start. Remove its declaration {defined} instead; once no running worker node " +
-                "declares it, it is orphaned and can be removed. To stop its occurrences now, pause it.");
-        }
+            if (stored is { Origin: not RecurringJobOrigin.Runtime, State: not RecurringJobState.Orphaned })
+            {
+                var defined = DefinedIn(stored.Origin);
+                throw new RecurringJobRejectedException(
+                    name,
+                    RecurringJobRejection.WouldBeRecreated,
+                    stored.Origin,
+                    $"The recurring job \"{name}\" is defined {defined} and is not orphaned, so it was not removed: it would be " +
+                    $"re-created at the next start. Remove its declaration {defined} instead; once no running worker node " +
+                    "declares it, it is orphaned and can be removed. To stop its occurrences now, pause it.");
+            }
 
-        await ReplaceAsync(store, stored, null, "removal", action, ct).ConfigureAwait(false);
-        BellhopLog.RecurringJobRemovedByOperator(logger, name, stored.Origin, stored.State);
-        return true;
+            var now = await CallStoreAsync(() => store.GetUtcNowAsync(ct), action, ct).ConfigureAwait(false);
+            var (missed, landsBefore) = PassedOver(stored, now, RecurringMissDropReason.Removed);
+            var removal = new RecurringJobWrite(stored, null, landsBefore, missed);
+            if (await WriteAsync(store, removal, "removal", action, attempt, ct).ConfigureAwait(false) is { } result)
+            {
+                BellhopLog.RecurringJobRemovedByOperator(logger, name, stored.Origin, stored.State);
+                await ReportPassedOverAsync(name, missed, "removal", result, ct).ConfigureAwait(false);
+                return true;
+            }
+        }
     }
 
     public async Task<RecurringOccurrence> TriggerAsync(string name, object? job = null, CancellationToken ct = default)
@@ -151,19 +201,28 @@ internal sealed class RecurringJobManager(
         RequireName(name);
         var store = node.Get();
         var action = $"pause the recurring job \"{name}\"";
-        var stored = await RequireStoredAsync(store, name, action, ct).ConfigureAwait(false);
-        switch (stored.State)
+        for (var attempt = 1; ; attempt++)
         {
-            case RecurringJobState.Paused:
-                BellhopLog.RecurringJobUnchanged(logger, name, "paused");
-                return false;
-            case RecurringJobState.Orphaned:
-                throw Orphaned(stored, "paused");
-        }
+            var stored = await RequireStoredAsync(store, name, action, ct).ConfigureAwait(false);
+            switch (stored.State)
+            {
+                case RecurringJobState.Paused:
+                    BellhopLog.RecurringJobUnchanged(logger, name, "paused");
+                    return false;
+                case RecurringJobState.Orphaned:
+                    throw Orphaned(stored, "paused");
+            }
 
-        await ReplaceAsync(store, stored, stored with { State = RecurringJobState.Paused }, "pause", action, ct).ConfigureAwait(false);
-        BellhopLog.RecurringJobPaused(logger, name);
-        return true;
+            var now = await CallStoreAsync(() => store.GetUtcNowAsync(ct), action, ct).ConfigureAwait(false);
+            var (missed, landsBefore) = PassedOver(stored, now, RecurringMissDropReason.Paused);
+            var pause = new RecurringJobWrite(stored, stored with { State = RecurringJobState.Paused }, landsBefore, missed);
+            if (await WriteAsync(store, pause, "pause", action, attempt, ct).ConfigureAwait(false) is { } result)
+            {
+                BellhopLog.RecurringJobPaused(logger, name);
+                await ReportPassedOverAsync(name, missed, "pause", result, ct).ConfigureAwait(false);
+                return true;
+            }
+        }
     }
 
     public async Task<bool> ResumeAsync(string name, CancellationToken ct = default)
@@ -171,22 +230,27 @@ internal sealed class RecurringJobManager(
         RequireName(name);
         var store = node.Get();
         var action = $"resume the recurring job \"{name}\"";
-        var stored = await RequireStoredAsync(store, name, action, ct).ConfigureAwait(false);
-        switch (stored.State)
+        for (var attempt = 1; ; attempt++)
         {
-            case RecurringJobState.Active:
-                BellhopLog.RecurringJobUnchanged(logger, name, "active");
-                return false;
-            case RecurringJobState.Orphaned:
-                throw Orphaned(stored, "resumed");
-        }
+            var stored = await RequireStoredAsync(store, name, action, ct).ConfigureAwait(false);
+            switch (stored.State)
+            {
+                case RecurringJobState.Active:
+                    BellhopLog.RecurringJobUnchanged(logger, name, "active");
+                    return false;
+                case RecurringJobState.Orphaned:
+                    throw Orphaned(stored, "resumed");
+            }
 
-        var now = await CallStoreAsync(() => store.GetUtcNowAsync(ct), action, ct).ConfigureAwait(false);
-        var nextRunAt = Evaluate(stored, (schedule, zone) => Schedule.NextOccurrence(schedule, now, zone));
-        var resumed = stored with { State = RecurringJobState.Active, NextRunAt = nextRunAt };
-        await ReplaceAsync(store, stored, resumed, "resume", action, ct).ConfigureAwait(false);
-        BellhopLog.RecurringJobResumed(logger, name, nextRunAt);
-        return true;
+            var now = await CallStoreAsync(() => store.GetUtcNowAsync(ct), action, ct).ConfigureAwait(false);
+            var nextRunAt = Evaluate(stored, (schedule, zone) => Schedule.NextOccurrence(schedule, now, zone));
+            var resume = new RecurringJobWrite(stored, stored with { State = RecurringJobState.Active, NextRunAt = nextRunAt });
+            if (await WriteAsync(store, resume, "resume", action, attempt, ct).ConfigureAwait(false) is not null)
+            {
+                BellhopLog.RecurringJobResumed(logger, name, nextRunAt);
+                return true;
+            }
+        }
     }
 
     public Task<IReadOnlyList<RecurringJobRecord>> ListAsync(CancellationToken ct = default) =>
@@ -285,6 +349,7 @@ internal sealed class RecurringJobManager(
             TimeMode = options.TimeMode,
             TimeZone = options.TimeZone,
             MisfirePolicy = options.MisfirePolicy,
+            MaxRunAllOccurrences = options.MaxRunAllOccurrences,
             OverlapPolicy = options.OverlapPolicy,
             MaxQueuedOccurrences = options.MaxQueuedOccurrences,
             Payload = job is null ? null : WritePayload(registration, job),
@@ -316,16 +381,30 @@ internal sealed class RecurringJobManager(
         return true;
     }
 
-    /// <exception cref="RecurringJobRejectedException">The write lost to another; nothing changed.</exception>
-    private async Task ReplaceAsync(
-        IJobStore store, RecurringJobRecord read, RecurringJobRecord? replacement, string write, string action, CancellationToken ct)
+    /// <summary>Makes the write; null when it lost, so the caller reads the job again and decides anew.</summary>
+    /// <exception cref="RecurringJobRejectedException">The write lost for the last time allowed; nothing changed.</exception>
+    private async Task<RecurringJobWriteResult?> WriteAsync(
+        IJobStore store, RecurringJobWrite request, string write, string action, int attempt, CancellationToken ct)
     {
-        if (!await CallStoreAsync(() => store.ReplaceRecurringJobAsync(read, replacement, ct), action, ct).ConfigureAwait(false))
+        if (await CallStoreAsync(() => store.WriteRecurringJobAsync(request, misses.Node, ct), action, ct).ConfigureAwait(false) is { } result)
         {
-            BellhopLog.RecurringWriteLost(logger, read.Name, write);
-            throw Changed(read.Name, write);
+            return result;
         }
+
+        BellhopLog.RecurringWriteLost(logger, request.Read.Name, write);
+        return attempt < MaxWriteAttempts ? null : throw Changed(request.Read.Name, write);
     }
+
+    /// <summary>
+    /// The instants <paramref name="stored"/> is overdue for, which a write that moves its next run or stops it drops,
+    /// and the store time from which that no longer holds.
+    /// </summary>
+    private (MissedInstants? Missed, DateTimeOffset? LandsBefore) PassedOver(
+        RecurringJobRecord stored, DateTimeOffset now, RecurringMissDropReason droppedBy) =>
+        RecurringMissReports.PassedOver(stored, now, droppedBy, () => code.ScheduleOf(stored));
+
+    private Task ReportPassedOverAsync(string name, MissedInstants? missed, string write, RecurringJobWriteResult result, CancellationToken ct) =>
+        missed is null ? Task.CompletedTask : misses.PassedOverAsync(name, missed, write, result.Miss, ct);
 
     /// <summary>
     /// What <paramref name="evaluate"/> computes from the job's stored schedule and zone, with any failure of the

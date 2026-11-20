@@ -1,0 +1,16 @@
+using Bellhop.Scheduling;
+using Bellhop.Storage;
+
+namespace Bellhop.Tests.TestSupport;
+
+/// <summary>Recurring writes as most store tests make them: a plain compare-and-set, with no time limit and no record.</summary>
+internal static class RecurringWrites
+{
+    /// <summary>The node id the tests' writes name.</summary>
+    public const string Node = "test-node";
+
+    /// <summary>Replaces or removes the job as it was read; whether the write landed.</summary>
+    public static async Task<bool> ReplaceRecurringAsync(
+        this IJobStore store, RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) =>
+        await store.WriteRecurringJobAsync(new RecurringJobWrite(read, replacement), Node, ct) is not null;
+}

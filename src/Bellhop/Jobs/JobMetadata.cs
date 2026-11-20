@@ -155,6 +155,7 @@ internal sealed record JobMetadata
             TimeMode = definition.TimeMode,
             TimeZone = definition.TimeZone,
             MisfirePolicy = definition.MisfirePolicy,
+            MaxRunAllOccurrences = definition.MaxRunAllOccurrences,
             OverlapPolicy = definition.OverlapPolicy,
             MaxQueuedOccurrences = definition.MaxQueuedOccurrences,
             OrphanPolicy = definition.OrphanPolicy,

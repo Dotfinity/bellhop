@@ -46,7 +46,7 @@ internal static class RecurringTesting
     public static async Task<RecurringJobRecord?> EditDirectlyAsync(this IJobStore store, string name, Func<RecurringJobRecord, RecurringJobRecord?> edit)
     {
         var read = await store.RecurringAsync(name) ?? throw new InvalidOperationException($"The store has no recurring job {name}.");
-        (await store.ReplaceRecurringJobAsync(read, edit(read), Ct)).Should().BeTrue($"nothing else writes {name} meanwhile");
+        (await store.ReplaceRecurringAsync(read, edit(read), Ct)).Should().BeTrue($"nothing else writes {name} meanwhile");
         return await store.RecurringAsync(name);
     }
 

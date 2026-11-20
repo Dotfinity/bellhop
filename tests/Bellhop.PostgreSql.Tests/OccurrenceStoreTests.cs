@@ -53,7 +53,7 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
 
         await FluentActions.Awaiting(() => store.AddRecurringJobAsync(queued, Ct))
             .Should().ThrowAsync<NotSupportedException>().WithMessage("*\"queued\" was not stored or changed*");
-        await FluentActions.Awaiting(() => store.ReplaceRecurringJobAsync(read, read with { OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 2 }, Ct))
+        await FluentActions.Awaiting(() => store.ReplaceRecurringAsync(read, read with { OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 2 }, Ct))
             .Should().ThrowAsync<NotSupportedException>();
 
         (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Which.Should().Be(read);

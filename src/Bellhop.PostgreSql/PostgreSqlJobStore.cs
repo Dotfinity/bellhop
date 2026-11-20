@@ -768,37 +768,6 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    public async Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(read);
-        if (replacement is not null)
-        {
-            RecurringJobRecord.Validate(replacement, nameof(replacement));
-            if (!string.Equals(replacement.Name, read.Name, StringComparison.Ordinal))
-            {
-                throw new ArgumentException(
-                    $"The replacement is named \"{replacement.Name}\", but the job read is \"{read.Name}\"; a write replaces the job it read.",
-                    nameof(replacement));
-            }
-        }
-
-        ct.ThrowIfCancellationRequested();
-
-        await using var command = _dataSource.CreateCommand(replacement is null ? _sql.RemoveRecurringJob : _sql.ReplaceRecurringJob);
-        if (replacement is null)
-        {
-            Add(command.Parameters, "name", NpgsqlDbType.Text, read.Name);
-        }
-        else
-        {
-            AddRecurringJob(command.Parameters, replacement);
-        }
-
-        Add(command.Parameters, "read_version", NpgsqlDbType.Bigint, read.Version);
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
-    }
-
-    /// <inheritdoc/>
     /// <remarks>
     /// The schema has no occurrences yet, so every call is refused with <see cref="NotSupportedException"/> and changes
     /// nothing, rather than enqueue a job no overlap policy decided.
@@ -884,6 +853,86 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ct.ThrowIfCancellationRequested();
         return Task.FromResult<RecurringJobOutcome?>(null);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The schema has no occurrences yet, so no job is ever found due and no node triggers on this store, rather than
+    /// fail every trigger's write.
+    /// </remarks>
+    public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One statement, conditional on the version read and on the database's <c>now()</c> being earlier than
+    /// <see cref="RecurringJobWrite.LandsBefore"/>. The schema has no occurrences and no miss records yet, so a trigger is
+    /// refused with <see cref="NotSupportedException"/> and changes nothing, and any other write lands without a record
+    /// of the instants it missed.
+    /// </remarks>
+    public async Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        JobTransition.RequireNode(node, nameof(node));
+        var replacement = write.Replacement;
+        if (replacement is not null)
+        {
+            RecurringJobRecord.Validate(replacement, nameof(write));
+        }
+
+        if (write.IsTrigger)
+        {
+            throw new NotSupportedException(
+                $"This version of the PostgreSQL store does not keep recurring occurrences yet, so the recurring job " +
+                $"\"{write.Read.Name}\" was not triggered and nothing was changed. Use the in-memory store to trigger recurring jobs.");
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = _dataSource.CreateCommand(replacement is null ? _sql.RemoveRecurringJob : _sql.ReplaceRecurringJob);
+        if (replacement is null)
+        {
+            Add(command.Parameters, "name", NpgsqlDbType.Text, write.Read.Name);
+        }
+        else
+        {
+            AddRecurringJob(command.Parameters, replacement);
+        }
+
+        Add(command.Parameters, "read_version", NpgsqlDbType.Bigint, write.Read.Version);
+        Add(command.Parameters, "lands_before", NpgsqlDbType.TimestampTz, write.LandsBefore);
+        if (replacement is null)
+        {
+            return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1 ? new RecurringJobWriteResult(null, [], null) : null;
+        }
+
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is long version
+            ? new RecurringJobWriteResult(replacement with { NextRunAt = replacement.NextRunAt?.ToUniversalTime(), Version = version }, [], null)
+            : null;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The schema has no miss records yet, so the list is always empty.</remarks>
+    public Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(after);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult<IReadOnlyList<RecurringMiss>>([]);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The schema has no miss records yet, so none is ever removed.</remarks>
+    public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(retention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(0);
     }
 
     /// <inheritdoc/>
@@ -1141,7 +1190,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Version = reader.GetInt64(15),
     };
 
-    /// <exception cref="NotSupportedException">The job lets more than one occurrence wait, which the schema cannot keep yet.</exception>
+    /// <exception cref="NotSupportedException">
+    /// The job lets more than one occurrence wait, or RunAll create more than one, which the schema cannot keep yet.
+    /// </exception>
     private static void AddRecurringJob(NpgsqlParameterCollection parameters, RecurringJobRecord job)
     {
         if (job.MaxQueuedOccurrences != 1)
@@ -1149,6 +1200,13 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             throw new NotSupportedException(
                 $"This version of the PostgreSQL store cannot keep a MaxQueuedOccurrences other than 1 yet, so the recurring job " +
                 $"\"{job.Name}\" was not stored or changed. Leave MaxQueuedOccurrences at 1, or use the in-memory store.");
+        }
+
+        if (job.MaxRunAllOccurrences != 1)
+        {
+            throw new NotSupportedException(
+                $"This version of the PostgreSQL store cannot keep a MaxRunAllOccurrences other than 1 yet, so the recurring job " +
+                $"\"{job.Name}\" was not stored or changed. Leave MaxRunAllOccurrences at 1, or use the in-memory store.");
         }
 
         Add(parameters, "name", NpgsqlDbType.Text, job.Name);

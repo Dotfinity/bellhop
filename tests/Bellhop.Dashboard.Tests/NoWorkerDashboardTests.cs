@@ -167,9 +167,6 @@ public sealed class NoWorkerDashboardTests
 
         public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) => inner.AddRecurringJobAsync(job, ct);
 
-        public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) =>
-            inner.ReplaceRecurringJobAsync(read, replacement, ct);
-
         public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
             inner.CreateOccurrenceAsync(occurrence, node, ct);
 
@@ -185,6 +182,18 @@ public sealed class NoWorkerDashboardTests
 
         public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
             inner.GetLastOutcomeAsync(recurringJobName, ct);
+
+        public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct) =>
+            inner.GetDueRecurringJobsAsync(maxCount, ct);
+
+        public Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct) =>
+            inner.WriteRecurringJobAsync(write, node, ct);
+
+        public Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct) =>
+            inner.GetRecurringMissesAsync(after, maxCount, ct);
+
+        public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct) =>
+            inner.RemoveExpiredRecurringMissesAsync(retention, maxCount, ct);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

@@ -7,7 +7,7 @@ namespace Bellhop.Events;
 
 /// <summary>
 /// Calls every registered <see cref="IJobEvents"/> with an event, after the transition's store write committed. It never
-/// throws: an observer that fails is logged with the job's id and changes nothing.
+/// throws: an observer that fails is logged with the job's id, or the recurring job's name, and changes nothing.
 /// </summary>
 internal sealed class JobEventDispatcher(
     IServiceProvider services, IServiceScopeFactory scopes, JobContextAccessor accessor, ILogger<JobEventDispatcher> logger)
@@ -34,14 +34,33 @@ internal sealed class JobEventDispatcher(
     public Task CancelledAsync(JobEvent jobEvent, CancellationToken ct) =>
         RaiseAsync(jobEvent, nameof(IJobEvents.OnCancelled), static (observer, e, ct) => observer.OnCancelled(e, ct), ct);
 
-    private async Task RaiseAsync(
-        JobEvent jobEvent, string eventName, Func<IJobEvents, JobEvent, CancellationToken, Task> call, CancellationToken ct)
-    {
-        if (!_observed)
-        {
-            return;
-        }
+    /// <summary>Raises <see cref="IJobEvents.OnRecurringMissed"/>; an observer that fails is logged with the recurring job's name.</summary>
+    public Task RecurringMissedAsync(RecurringMissedEvent missed, CancellationToken ct) =>
+        !_observed ? Task.CompletedTask : RaiseAsync(
+            missed,
+            nameof(IJobEvents.OnRecurringMissed),
+            static (observer, e, ct) => observer.OnRecurringMissed(e, ct),
+            new Failures(
+                (eventName, observer, exception) => BellhopLog.RecurringEventObserverFailed(logger, missed.RecurringJobName, eventName, observer, exception),
+                (eventName, exception) => BellhopLog.RecurringEventObserversUnresolved(logger, missed.RecurringJobName, eventName, exception),
+                (eventName, exception) => BellhopLog.RecurringEventScopeDisposalFailed(logger, missed.RecurringJobName, eventName, exception)),
+            ct);
 
+    private Task RaiseAsync(
+        JobEvent jobEvent, string eventName, Func<IJobEvents, JobEvent, CancellationToken, Task> call, CancellationToken ct) =>
+        !_observed ? Task.CompletedTask : RaiseAsync(
+            jobEvent,
+            eventName,
+            call,
+            new Failures(
+                (name, observer, exception) => BellhopLog.JobEventObserverFailed(logger, jobEvent.JobId, name, observer, exception),
+                (name, exception) => BellhopLog.JobEventObserversUnresolved(logger, jobEvent.JobId, name, exception),
+                (name, exception) => BellhopLog.JobEventScopeDisposalFailed(logger, jobEvent.JobId, name, exception)),
+            ct);
+
+    private async Task RaiseAsync<TEvent>(
+        TEvent raised, string eventName, Func<IJobEvents, TEvent, CancellationToken, Task> call, Failures failures, CancellationToken ct)
+    {
         // An enqueue made by a handler raises its event in the handler's flow; an observer runs outside the execution,
         // so a job it creates gets no parent.
         accessor.Suppress();
@@ -54,7 +73,7 @@ internal sealed class JobEventDispatcher(
         }
         catch (Exception exception)
         {
-            BellhopLog.JobEventObserversUnresolved(logger, jobEvent.JobId, eventName, exception);
+            failures.Unresolved(eventName, exception);
             return;
         }
 
@@ -66,7 +85,7 @@ internal sealed class JobEventDispatcher(
             }
             catch (Exception exception)
             {
-                BellhopLog.JobEventObserversUnresolved(logger, jobEvent.JobId, eventName, exception);
+                failures.Unresolved(eventName, exception);
                 return;
             }
 
@@ -74,13 +93,13 @@ internal sealed class JobEventDispatcher(
             {
                 try
                 {
-                    var running = call(observer, jobEvent, ct)
+                    var running = call(observer, raised, ct)
                         ?? throw new InvalidOperationException($"{observer.GetType().FullName}.{eventName} returned no task.");
                     await running.ConfigureAwait(false);
                 }
                 catch (Exception exception)
                 {
-                    BellhopLog.JobEventObserverFailed(logger, jobEvent.JobId, eventName, observer.GetType().FullName ?? observer.GetType().Name, exception);
+                    failures.ObserverFailed(eventName, observer.GetType().FullName ?? observer.GetType().Name, exception);
                 }
             }
         }
@@ -92,8 +111,12 @@ internal sealed class JobEventDispatcher(
             }
             catch (Exception exception)
             {
-                BellhopLog.JobEventScopeDisposalFailed(logger, jobEvent.JobId, eventName, exception);
+                failures.ScopeDisposalFailed(eventName, exception);
             }
         }
     }
+
+    /// <summary>How each way an event can fail is logged, naming what the event is about.</summary>
+    private sealed record Failures(
+        Action<string, string, Exception> ObserverFailed, Action<string, Exception> Unresolved, Action<string, Exception> ScopeDisposalFailed);
 }

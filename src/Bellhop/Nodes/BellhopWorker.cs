@@ -18,6 +18,7 @@ internal sealed class BellhopWorker(
     LeaseRecoveryDuty recovery,
     HeartbeatDuty heartbeat,
     RetentionCleanupDuty cleanup,
+    RecurringTriggerDuty triggers,
     ILogger<BellhopWorker> logger)
 {
     private int _running;
@@ -39,7 +40,7 @@ internal sealed class BellhopWorker(
     public bool IsRunning => Volatile.Read(ref _running) == 1;
 
     /// <summary>Whether the worker has started and none of its loops has ended or faulted since.</summary>
-    public bool IsAlive => IsRunning && claims.IsAlive && promotion.IsAlive && recovery.IsAlive && heartbeat.IsAlive && cleanup.IsAlive;
+    public bool IsAlive => IsRunning && claims.IsAlive && promotion.IsAlive && recovery.IsAlive && heartbeat.IsAlive && cleanup.IsAlive && triggers.IsAlive;
 
     private static int DefaultConcurrency => 2 * Environment.ProcessorCount;
 
@@ -54,6 +55,7 @@ internal sealed class BellhopWorker(
             recovery.Start(store);
             heartbeat.Start(store);
             cleanup.Start(store);
+            triggers.Start(store);
             claims.Start(store, Queues, ConcurrencyLimit);
             var queues = string.Join(", ", Queues);
             var concurrency = DescribeConcurrency();
@@ -72,8 +74,8 @@ internal sealed class BellhopWorker(
     /// <summary>
     /// Stops claiming, then the duties, then drains: the running jobs get until ShutdownTimeout has passed, or
     /// <paramref name="ct"/> is cancelled, to finish, and those still running are then handed back to other nodes. The
-    /// duties stop first, so a draining node recovers no lease and promotes no job, and the drain cannot use up the
-    /// time they need to stop.
+    /// duties stop first, so a draining node recovers no lease, promotes no job and triggers no recurring job, and the
+    /// drain cannot use up the time they need to stop.
     /// </summary>
     public async Task StopAsync(CancellationToken ct)
     {
@@ -101,7 +103,14 @@ internal sealed class BellhopWorker(
                     }
                     finally
                     {
-                        await cleanup.StopAsync(ct).ConfigureAwait(false);
+                        try
+                        {
+                            await cleanup.StopAsync(ct).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            await triggers.StopAsync(ct).ConfigureAwait(false);
+                        }
                     }
                 }
             }

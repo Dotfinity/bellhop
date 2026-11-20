@@ -722,40 +722,6 @@ public interface IJobStore : IJobIndex
     Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct);
 
     /// <summary>
-    /// Replaces or removes a recurring job, in one atomic compare-and-set: only when the stored job with
-    /// <paramref name="read"/>'s name still has <paramref name="read"/>'s version, so its state, NextRunAt and definition
-    /// are all still what the caller read. The replacement gets a new version; the store ignores the one it is given.
-    /// </summary>
-    /// <remarks>
-    /// <para>
-    /// Every write that changes a recurring job's state, NextRunAt or definition, or removes it, goes through this call.
-    /// A write that loses changes nothing, and never brings back a job removed after it was read; the caller reads again
-    /// and decides anew. Of two writes prepared from the same read, exactly one lands.
-    /// </para>
-    /// <para>
-    /// A write that lands and stops the job also skips every occurrence of its name still waiting, in the same atomic
-    /// step: with <see cref="RecurringOccurrenceSkipReason.Paused"/> when it moves an
-    /// <see cref="RecurringJobState.Active"/> job to <see cref="RecurringJobState.Paused"/>,
-    /// <see cref="RecurringOccurrenceSkipReason.Orphaned"/> when it moves a job that is not orphaned to
-    /// <see cref="RecurringJobState.Orphaned"/>, and <see cref="RecurringOccurrenceSkipReason.Removed"/> when it removes
-    /// the job. Each skip is recorded as the job's last outcome (<see cref="GetLastOutcomeAsync"/>), by the store's clock.
-    /// Any other write, such as an edit, a resume or a restore, skips nothing, and no write changes an occurrence that
-    /// started or its job.
-    /// </para>
-    /// </remarks>
-    /// <param name="read">The job as the caller read it.</param>
-    /// <param name="replacement">The job as it is to be stored, with the same name; null to remove the job.</param>
-    /// <param name="ct">Cancels the call.</param>
-    /// <returns>True when the write landed; false when the job changed or was removed since it was read.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="read"/> is null.</exception>
-    /// <exception cref="ArgumentException">
-    /// <paramref name="replacement"/> has another name than <paramref name="read"/>, or is not one every store can keep.
-    /// </exception>
-    /// <exception cref="NotSupportedException">The store cannot keep something the replacement asks for; nothing was changed.</exception>
-    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct);
-
-    /// <summary>
     /// Creates an occurrence of a recurring job and decides it by the request's overlap policy, against the earlier
     /// occurrences of the recurring job with that name, in one atomic step. Reads the store's clock once.
     /// </summary>
@@ -902,4 +868,107 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentNullException"><paramref name="recurringJobName"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the <see cref="RecurringJobState.Active"/> recurring jobs whose NextRunAt is not later than the store's
+    /// current time: the ones a scheduled trigger finds due. Reads the store's clock once and changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// The jobs come from the NextRunAt index, earliest NextRunAt first, so a poll costs the same however many recurring
+    /// jobs are stored. The maintenance pause is not read: the trigger's write checks it. A store that keeps no
+    /// occurrences finds nothing due, so no node triggers on it.
+    /// </remarks>
+    /// <param name="maxCount">The most jobs to read, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The due jobs as they are now, each with its current version; fewer than <paramref name="maxCount"/>, possibly none, when no more are due.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Replaces or removes a recurring job, in one atomic compare-and-set: only when the stored job with the read job's
+    /// name still has the read job's version, so its state, NextRunAt and definition are all still what the writer read;
+    /// only while the store's clock is earlier than <see cref="RecurringJobWrite.LandsBefore"/>, when it is given; and,
+    /// for a trigger, only while the maintenance pause is off. Reads the store's clock once. The replacement gets a new
+    /// version; the store ignores the one it is given.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Every write that changes a recurring job's state, NextRunAt or definition, or removes it, goes through this call.
+    /// A write that loses changes nothing, and never brings back a job removed after it was read; the writer reads again
+    /// and decides anew. Of two writes prepared from the same read, at most one lands. Since the condition includes the
+    /// time from which the writer's decision would change, what the write decided from its read still holds by the
+    /// store's clock at the write.
+    /// </para>
+    /// <para>
+    /// A write that lands and stops the job also skips every occurrence of its name still waiting, in the same atomic
+    /// step: with <see cref="RecurringOccurrenceSkipReason.Paused"/> when it moves an
+    /// <see cref="RecurringJobState.Active"/> job to <see cref="RecurringJobState.Paused"/>,
+    /// <see cref="RecurringOccurrenceSkipReason.Orphaned"/> when it moves a job that is not orphaned to
+    /// <see cref="RecurringJobState.Orphaned"/>, and <see cref="RecurringOccurrenceSkipReason.Removed"/> when it removes
+    /// the job. Each skip is recorded as the job's last outcome (<see cref="GetLastOutcomeAsync"/>), by the store's clock.
+    /// Any other write, such as an edit, a resume or a restore, skips nothing, and no write changes an occurrence that
+    /// started or its job.
+    /// </para>
+    /// <para>
+    /// A trigger's write then creates its occurrences in order, each created and decided as
+    /// <see cref="CreateOccurrenceAsync"/> creates and decides one, against the earlier occurrences, those of the same
+    /// write included, with every job transition recorded with <paramref name="node"/>. So the next run's move and the
+    /// occurrences are one write: however many nodes trigger the job, each due instant gets at most one occurrence.
+    /// </para>
+    /// <para>
+    /// A write with <see cref="RecurringJobWrite.Missed"/> stores a <see cref="RecurringMiss"/> of them in the same atomic
+    /// step, with a new id, the store's time, and the occurrences the write created for them as it decided them. A write
+    /// that loses records nothing. A store that cannot keep occurrences throws <see cref="NotSupportedException"/> for a
+    /// write that creates any, and changes nothing; one that cannot keep miss records writes the job without one.
+    /// </para>
+    /// </remarks>
+    /// <param name="write">The job as read, what to store instead, and the write's conditions.</param>
+    /// <param name="node">The id of the node that writes, recorded with every job transition a trigger makes.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>What the write did; null, with nothing changed, when it lost.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="write"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="node"/> is not a valid node id, or the replacement is not one every store can keep.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// The store cannot keep something the replacement asks for, or the occurrences of a trigger; nothing was changed.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the recorded misses of every recurring job with an id greater than <paramref name="after"/>, in ascending id
+    /// order, which is the order they were recorded in. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Paging with the last id read as <paramref name="after"/> returns each record once. A record is kept after its job
+    /// is removed, until <see cref="RemoveExpiredRecurringMissesAsync"/> removes it.
+    /// </remarks>
+    /// <param name="after">The id after which to read; 0 for the first.</param>
+    /// <param name="maxCount">The most records to read, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The records; fewer than <paramref name="maxCount"/>, possibly none, when no more follow, and none from a store that keeps none.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="after"/> is negative, or <paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Removes up to <paramref name="maxCount"/> recorded misses written longer than <paramref name="retention"/> ago, by
+    /// the store's clock, whether or not their recurring job is still stored. Reads the store's clock once and changes
+    /// nothing else.
+    /// </summary>
+    /// <remarks>
+    /// Each record's check and removal are one atomic step, so callers on any number of nodes at once remove each one
+    /// once. A call that fails or is cancelled after it started may have removed some; calling again removes the rest.
+    /// </remarks>
+    /// <param name="retention">How long a record is kept; positive.</param>
+    /// <param name="maxCount">The most records to remove, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>How many records the call removed; fewer than <paramref name="maxCount"/> when no more had expired.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="retention"/> is not positive, or <paramref name="maxCount"/> is less than 1.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct);
 }

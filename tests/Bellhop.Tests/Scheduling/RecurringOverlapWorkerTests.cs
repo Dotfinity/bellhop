@@ -95,7 +95,8 @@ public sealed class RecurringOverlapWorkerTests
         await using var web = await JobNode.StartAsync(memory, configure: b => b.AddJob<SyncCrm, SyncCrmHandler>());
         await using var other = await JobNode.StartAsync(memory, worker: true, claims: false);
         var manager = Manager(web);
-        await manager.AddAsync("sync-crm", "* * * * *", new SyncCrm("scheduled"), Policy(OverlapPolicy.Skip), Ct);
+        // Not due during the test, so only the trigger nows create occurrences.
+        await manager.AddAsync("sync-crm", "0 0 1 1 *", new SyncCrm("scheduled"), Policy(OverlapPolicy.Skip), Ct);
         var at1000 = await manager.TriggerAsync("sync-crm", new SyncCrm("10:00"), Ct);
         storeClock.Now = At(2026, 11, 10, 10, 6);
         await other.RunHeartbeatsAsync();

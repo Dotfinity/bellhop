@@ -22,7 +22,8 @@ namespace Bellhop.Scheduling;
 /// runs on it. Only worker nodes publish heartbeats, so a node without the worker declares nothing.
 /// </para>
 /// </remarks>
-internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<BellhopOptions> options, ILogger<RecurringReconciler> logger)
+internal sealed class RecurringReconciler(
+    CodeRecurringJobs code, RecurringMissReports misses, IOptions<BellhopOptions> options, ILogger<RecurringReconciler> logger)
 {
     /// <summary>
     /// How many writes one declared job may lose at this node's start before the start fails. Each loss means another
@@ -122,7 +123,8 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
                 var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
                 var updated = job.ApplyTo(current, now);
                 var scheduleChanged = !updated.HasSameScheduleAs(current);
-                if (await ReplaceAsync(store, current, updated, "update from this node's code", ct).ConfigureAwait(false))
+                if (await WriteAsync(store, current, updated, now, scheduleChanged ? RecurringMissDropReason.ScheduleChange : null, "update from this node's code", ct)
+                    .ConfigureAwait(false))
                 {
                     BellhopLog.RecurringJobUpdated(logger, job.Name, updated.Schedule, updated.State, scheduleChanged, updated.NextRunAt);
                     return;
@@ -151,7 +153,7 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
     {
         if (!declared.TryGetValue(stored.Name, out var hashes))
         {
-            await LeaveAsync(store, stored, ct).ConfigureAwait(false);
+            await LeaveAsync(store, stored, now, ct).ConfigureAwait(false);
             return;
         }
 
@@ -171,7 +173,7 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
         }
     }
 
-    private async Task LeaveAsync(IJobStore store, RecurringJobRecord stored, CancellationToken ct)
+    private async Task LeaveAsync(IJobStore store, RecurringJobRecord stored, DateTimeOffset now, CancellationToken ct)
     {
         if (stored.State == RecurringJobState.Orphaned)
         {
@@ -180,7 +182,7 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
 
         if (stored.OrphanPolicy == OrphanPolicy.Delete)
         {
-            if (await ReplaceAsync(store, stored, null, "removal", ct).ConfigureAwait(false))
+            if (await WriteAsync(store, stored, null, now, RecurringMissDropReason.Removed, "removal", ct).ConfigureAwait(false))
             {
                 BellhopLog.RecurringJobRemoved(logger, stored.Name);
             }
@@ -189,7 +191,7 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
         }
 
         var orphaned = stored with { State = RecurringJobState.Orphaned, StateBeforeOrphan = stored.State };
-        if (await ReplaceAsync(store, stored, orphaned, "orphaning", ct).ConfigureAwait(false))
+        if (await WriteAsync(store, stored, orphaned, now, RecurringMissDropReason.Orphaned, "orphaning", ct).ConfigureAwait(false))
         {
             BellhopLog.RecurringJobOrphaned(logger, stored.Name, stored.State);
         }
@@ -209,7 +211,7 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
             return;
         }
 
-        if (await ReplaceAsync(store, stored, restored, "restore", ct).ConfigureAwait(false))
+        if (await WriteAsync(store, stored, restored, now, droppedBy: null, "restore", ct).ConfigureAwait(false))
         {
             BellhopLog.RecurringJobRestored(logger, stored.Name, state, definitionChanged, restored.NextRunAt);
         }
@@ -224,7 +226,8 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
         }
 
         var scheduleChanged = !updated.HasSameScheduleAs(stored);
-        if (await ReplaceAsync(store, stored, updated, "update to a running release's code", ct).ConfigureAwait(false))
+        var droppedBy = scheduleChanged ? RecurringMissDropReason.ScheduleChange : (RecurringMissDropReason?)null;
+        if (await WriteAsync(store, stored, updated, now, droppedBy, "update to a running release's code", ct).ConfigureAwait(false))
         {
             BellhopLog.RecurringJobReapplied(logger, stored.Name, updated.Schedule, updated.State, scheduleChanged, updated.NextRunAt);
         }
@@ -264,15 +267,36 @@ internal sealed class RecurringReconciler(CodeRecurringJobs code, IOptions<Bellh
         }
     }
 
-    private async Task<bool> ReplaceAsync(IJobStore store, RecurringJobRecord read, RecurringJobRecord? replacement, string write, CancellationToken ct)
+    /// <summary>
+    /// Writes <paramref name="replacement"/> over <paramref name="read"/>. A write that moves the job's next run, or stops
+    /// it, names what it is in <paramref name="droppedBy"/>: the instants it passes over are then recorded as missed in
+    /// the same write, which lands only while that judgement holds. False when the write lost.
+    /// </summary>
+    private async Task<bool> WriteAsync(
+        IJobStore store,
+        RecurringJobRecord read,
+        RecurringJobRecord? replacement,
+        DateTimeOffset now,
+        RecurringMissDropReason? droppedBy,
+        string write,
+        CancellationToken ct)
     {
-        if (await store.ReplaceRecurringJobAsync(read, replacement, ct).ConfigureAwait(false))
+        var (missed, landsBefore) = droppedBy is { } reason
+            ? RecurringMissReports.PassedOver(read, now, reason, () => code.ScheduleOf(read))
+            : (null, null);
+        if (await store.WriteRecurringJobAsync(new RecurringJobWrite(read, replacement, landsBefore, missed), misses.Node, ct).ConfigureAwait(false)
+            is not { } result)
         {
-            return true;
+            BellhopLog.RecurringWriteLost(logger, read.Name, write);
+            return false;
         }
 
-        BellhopLog.RecurringWriteLost(logger, read.Name, write);
-        return false;
+        if (missed is not null)
+        {
+            await misses.PassedOverAsync(read.Name, missed, write, result.Miss, ct).ConfigureAwait(false);
+        }
+
+        return true;
     }
 
     /// <summary>The next occurrence of the stored schedule, which an operator may have edited.</summary>

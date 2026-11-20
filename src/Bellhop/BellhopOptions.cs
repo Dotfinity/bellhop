@@ -65,6 +65,15 @@ public sealed class BellhopOptions
     public TimeSpan ClockSkewThreshold { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
+    /// How late, by the store's clock, a recurring job's trigger may run after a due instant for the instant to be on
+    /// time; 60 seconds by default, at least 1 second and at most 1 day. An instant the trigger reaches later than this is
+    /// missed, and the job's misfire policy decides what is done about it. An on-time instant gets its occurrence
+    /// whatever the policy. Worker nodes trigger about every <see cref="PollInterval"/>, so keep it well above that, and
+    /// set the same value on every node: each node's trigger judges by its own value.
+    /// </summary>
+    public TimeSpan MisfireThreshold { get; set; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
     /// The payload size, in bytes, above which creating a job logs a warning that gives its size; 64 KB (65,536 bytes)
     /// by default. The size is the UTF-8 length of the serialized payload. At least 1, and at most
     /// <see cref="PayloadHardLimit"/>.

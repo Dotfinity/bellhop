@@ -32,6 +32,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _heldReleases;
     private int _heldClaims;
     private int _recurringReads;
+    private int _dueReads;
     private int _schemaReads;
     private int _migrateCalls;
     private int _cancellationReads;
@@ -97,10 +98,25 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Exception? RecurringReadFailure { get; set; }
 
     /// <summary>
-    /// Awaited with the job's name before each recurring add or replace reaches the inner store, so a test can land
+    /// Awaited with the job's name before each recurring add or write reaches the inner store, so a test can land
     /// another write between a caller's read and its write.
     /// </summary>
     public Func<string, Task>? BeforeRecurringWrite { get; set; }
+
+    /// <summary>Thrown by WriteRecurringJobAsync instead of writing, as by a store that cannot be reached.</summary>
+    public Exception? RecurringWriteFailure { get; set; }
+
+    /// <summary>Thrown by WriteRecurringJobAsync after the inner store wrote, as by a store whose answer was lost.</summary>
+    public Exception? RecurringWriteAnswerLost { get; set; }
+
+    /// <summary>Thrown by GetDueRecurringJobsAsync instead of reading the due jobs.</summary>
+    public Exception? DueReadFailure { get; set; }
+
+    /// <summary>The GetDueRecurringJobsAsync calls that have answered or thrown.</summary>
+    public int DueReads => Volatile.Read(ref _dueReads);
+
+    /// <summary>The recurring writes that reached the inner store, each with whether it landed, in order.</summary>
+    public ConcurrentQueue<(RecurringJobWrite Write, bool Landed)> RecurringWrites { get; } = new();
 
     /// <summary>Thrown by ReturnUnroutableJobsAsync instead of returning jobs.</summary>
     public Exception? ReturnFailure { get; set; }
@@ -686,16 +702,6 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return await inner.AddRecurringJobAsync(job, ct);
     }
 
-    public async Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct)
-    {
-        if (BeforeRecurringWrite is { } before)
-        {
-            await before(read.Name);
-        }
-
-        return await inner.ReplaceRecurringJobAsync(read, replacement, ct);
-    }
-
     /// <summary>Thrown by CreateOccurrenceAsync instead of creating the occurrence.</summary>
     public Exception? OccurrenceFailure { get; set; }
 
@@ -764,6 +770,46 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
         LastOutcomeFailure is { } failure ? Task.FromException<RecurringJobOutcome?>(failure) : inner.GetLastOutcomeAsync(recurringJobName, ct);
+
+    public async Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct)
+    {
+        try
+        {
+            if (DueReadFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            return await inner.GetDueRecurringJobsAsync(maxCount, ct);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _dueReads);
+        }
+    }
+
+    public async Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct)
+    {
+        if (BeforeRecurringWrite is { } before)
+        {
+            await before(write.Read.Name);
+        }
+
+        if (RecurringWriteFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        var result = await inner.WriteRecurringJobAsync(write, node, ct);
+        RecurringWrites.Enqueue((write, result is not null));
+        return RecurringWriteAnswerLost is { } lost ? throw lost : result;
+    }
+
+    public Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct) =>
+        inner.GetRecurringMissesAsync(after, maxCount, ct);
+
+    public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct) =>
+        inner.RemoveExpiredRecurringMissesAsync(retention, maxCount, ct);
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

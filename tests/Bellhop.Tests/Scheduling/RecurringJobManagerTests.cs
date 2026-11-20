@@ -147,12 +147,13 @@ public sealed class RecurringJobManagerTests
 
     [Theory]
     [Trait("Req", "TECH-45")]
+    [Trait("Req", "INV-212")]
     [Trait("Req", "REQ-212")]
     [Trait("Req", "REQ-213")]
     [Trait("Req", "REQ-214")]
     [Trait("Req", "REQ-215")]
     [MemberData(nameof(Writes))]
-    public async Task AWriteThatLosesToAnotherWrite_IsRejectedAsChanged_AndChangesNothing(string write)
+    public async Task AWriteThatLosesToAnotherWrite_ReadsTheJobAgain_AndDecidesAnewOnWhatLanded(string write)
     {
         await using var op = await RecurringOperator.StartAsync(StoreNow);
         await op.Manager.AddAsync("tenant-7-export", "0 * * * *", new PlainJob("tenant-7", 7), ct: Ct);
@@ -166,7 +167,59 @@ public sealed class RecurringJobManagerTests
         op.Store.BeforeRecurringWrite = async name =>
         {
             op.Store.BeforeRecurringWrite = null;
-            other = await op.Memory.EditDirectlyAsync(name, j => j with { MisfirePolicy = MisfirePolicy.Skip });
+            other = await op.Memory.EditDirectlyAsync(name, j => j with { MaxQueuedOccurrences = 2, OverlapPolicy = OverlapPolicy.Queue });
+        };
+        Func<Task> act = write switch
+        {
+            "edit" => () => op.Manager.AddOrUpdateAsync<PlainJob>("tenant-7-export", "0 8 * * *", ct: Ct),
+            "removal" => () => op.Manager.RemoveAsync("tenant-7-export", Ct),
+            "pause" => () => op.Manager.PauseAsync("tenant-7-export", Ct),
+            _ => () => op.Manager.ResumeAsync("tenant-7-export", Ct),
+        };
+
+        await act.Should().NotThrowAsync();
+
+        var stored = await op.Memory.RecurringAsync("tenant-7-export");
+        switch (write)
+        {
+            case "removal":
+                stored.Should().BeNull("read again, the job is still a runtime job that may be removed");
+                break;
+            case "edit":
+                (stored!.Schedule, stored.OverlapPolicy, stored.MaxQueuedOccurrences).Should().Be(
+                    ("0 8 * * *", OverlapPolicy.Skip, 1), "the edit, decided anew, stores its own definition over the other write");
+                stored.Version.Should().BeGreaterThan(other!.Version);
+                break;
+            default:
+                (stored!.State, stored.OverlapPolicy, stored.MaxQueuedOccurrences).Should().Be(
+                    (write == "pause" ? RecurringJobState.Paused : RecurringJobState.Active, OverlapPolicy.Queue, 2),
+                    $"the {write}, decided anew, lands on what the other write left");
+                break;
+        }
+
+        var lost = op.Node.Logged("RecurringWriteLost").Should().ContainSingle().Subject;
+        (lost.Level, lost.EventId.Id).Should().Be((LogLevel.Debug, 2106));
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-45")]
+    [Trait("Req", "INV-212")]
+    [MemberData(nameof(Writes))]
+    public async Task AWriteThatKeepsLosing_GivesUpAfterItsLastAttempt_AsChanged_AndChangesNothing(string write)
+    {
+        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await op.Manager.AddAsync("tenant-7-export", "0 * * * *", new PlainJob("tenant-7", 7), ct: Ct);
+        if (write == "resume")
+        {
+            await op.Manager.PauseAsync("tenant-7-export", Ct);
+        }
+
+        RecurringJobRecord? other = null;
+        var interleaved = 0;
+        op.Store.BeforeRecurringWrite = async name =>
+        {
+            interleaved++;
+            other = await op.Memory.EditDirectlyAsync(name, j => j with { Payload = $"{{\"Tenant\":\"t{interleaved}\",\"Number\":{interleaved}}}" });
         };
         Func<Task> act = write switch
         {
@@ -180,9 +233,9 @@ public sealed class RecurringJobManagerTests
 
         (rejection.Reason, rejection.RecurringJobName).Should().Be((RecurringJobRejection.Changed, "tenant-7-export"));
         rejection.Message.Should().Contain("changed nothing");
-        (await op.Memory.RecurringAsync("tenant-7-export")).Should().Be(other, $"the {write} lost, so only the other write landed");
-        var lost = op.Node.Logged("RecurringWriteLost").Should().ContainSingle().Subject;
-        (lost.Level, lost.EventId.Id).Should().Be((LogLevel.Debug, 2106));
+        interleaved.Should().Be(RecurringJobManager.MaxWriteAttempts, "every attempt read the job again and lost once more");
+        (await op.Memory.RecurringAsync("tenant-7-export")).Should().Be(other, $"no {write} landed, only the other writes");
+        op.Node.Logged("RecurringWriteLost").Should().HaveCount(RecurringJobManager.MaxWriteAttempts);
     }
 
     [Fact]

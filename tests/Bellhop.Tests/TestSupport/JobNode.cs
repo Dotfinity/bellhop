@@ -149,13 +149,26 @@ internal sealed class JobNode : IAsyncDisposable
         RunTwoMorePassesAsync(nodes, n => n.Store.SweepCalls, n => n.HeartbeatInterval, "every worker node ran a whole heartbeat pass");
 
     /// <summary>
+    /// Moves the node's clock on until three more recurring trigger passes have read the due jobs, so at least one whole
+    /// pass, its writes included, read them after this call began: a pass writes after it reads.
+    /// </summary>
+    public Task RunTriggersAsync() => RunTriggersAsync([this]);
+
+    public static Task RunTriggersAsync(IReadOnlyList<JobNode> nodes) =>
+        RunMorePassesAsync(nodes, n => n.Store.DueReads, n => n.PollInterval, "every worker node ran a whole recurring trigger pass", more: 3);
+
+    /// <summary>
     /// Moves on the clock of each node that has not yet made two more calls, and only of those, so a node that has made
     /// them is left waiting for its next pass while a slower one catches up, and is idle when this returns.
     /// </summary>
-    private static Task RunTwoMorePassesAsync(IReadOnlyList<JobNode> nodes, Func<JobNode, int> calls, Func<JobNode, TimeSpan> interval, string what)
+    private static Task RunTwoMorePassesAsync(IReadOnlyList<JobNode> nodes, Func<JobNode, int> calls, Func<JobNode, TimeSpan> interval, string what) =>
+        RunMorePassesAsync(nodes, calls, interval, what, more: 2);
+
+    private static Task RunMorePassesAsync(
+        IReadOnlyList<JobNode> nodes, Func<JobNode, int> calls, Func<JobNode, TimeSpan> interval, string what, int more)
     {
         var before = nodes.Select(calls).ToList();
-        bool Done(int i) => calls(nodes[i]) >= before[i] + 2;
+        bool Done(int i) => calls(nodes[i]) >= before[i] + more;
         return Eventually.Async(
             () => Enumerable.Range(0, nodes.Count).All(Done),
             what,

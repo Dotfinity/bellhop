@@ -459,8 +459,6 @@ public sealed class SchemaStartupTests
 
         public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) => Task.FromResult(false);
 
-        public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) => Task.FromResult(false);
-
         public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
             throw new NotSupportedException();
 
@@ -476,6 +474,17 @@ public sealed class SchemaStartupTests
 
         public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
             Task.FromResult<RecurringJobOutcome?>(null);
+
+        public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
+
+        public Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct) =>
+            Task.FromResult<RecurringJobWriteResult?>(null);
+
+        public Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<RecurringMiss>>([]);
+
+        public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct) => Task.FromResult(0);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 

@@ -17,9 +17,17 @@ namespace Bellhop.Scheduling;
 /// alike, and its definition cannot be edited here.
 /// </para>
 /// <para>
-/// Every write is one compare-and-set on the job as the call read it. A call that loses to another write changes
-/// nothing and throws <see cref="RecurringJobRejectedException"/> with <see cref="RecurringJobRejection.Changed"/>.
-/// Every refusal of this kind changes nothing. Times come from the store's clock.
+/// Every write is one compare-and-set on the job as the call read it. A write that loses to another changes nothing;
+/// the call then reads the job again and decides anew, as a new call would, so it may find the change no longer needed
+/// or refused. A call whose writes keep losing, ten times in a row, throws <see cref="RecurringJobRejectedException"/>
+/// with <see cref="RecurringJobRejection.Changed"/>. Every refusal of this kind changes nothing. Times come from the
+/// store's clock.
+/// </para>
+/// <para>
+/// A pause, a removal, or an edit that changes the schedule, of an Active job whose next run has already passed with no
+/// trigger run for it, misses the instants it passes over: the same write records them in the store
+/// (<see cref="Storage.IJobStore.GetRecurringMissesAsync"/>), the miss is logged, and
+/// <see cref="Events.IJobEvents.OnRecurringMissed"/> is raised on this node.
 /// </para>
 /// <para>
 /// A schedule given here is text that every node can read: a cron expression of 5 or 6 fields, or <c>@every</c> and an
@@ -86,7 +94,8 @@ public interface IRecurringJobManager
     /// <exception cref="RecurringJobRejectedException">
     /// The stored job is defined in code and not marked AllowRuntimeOverride (<see cref="RecurringJobRejection.DefinedInCode"/>),
     /// is defined in configuration (<see cref="RecurringJobRejection.DefinedInConfiguration"/>), is orphaned
-    /// (<see cref="RecurringJobRejection.Orphaned"/>), or changed while the call ran (<see cref="RecurringJobRejection.Changed"/>).
+    /// (<see cref="RecurringJobRejection.Orphaned"/>), or kept changing while the call ran, or was added while it ran
+    /// (<see cref="RecurringJobRejection.Changed"/>).
     /// </exception>
     /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
     /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
@@ -111,7 +120,7 @@ public interface IRecurringJobManager
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     /// <exception cref="RecurringJobRejectedException">
     /// The job is defined in code or configuration and not orphaned, so it would be created again at the next start
-    /// (<see cref="RecurringJobRejection.WouldBeRecreated"/>), or it changed while the call ran
+    /// (<see cref="RecurringJobRejection.WouldBeRecreated"/>), or it kept changing while the call ran
     /// (<see cref="RecurringJobRejection.Changed"/>).
     /// </exception>
     /// <exception cref="InvalidOperationException">The node is not running.</exception>
@@ -172,7 +181,7 @@ public interface IRecurringJobManager
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     /// <exception cref="RecurringJobRejectedException">
     /// No job with the name is stored (<see cref="RecurringJobRejection.NotFound"/>), the job is orphaned
-    /// (<see cref="RecurringJobRejection.Orphaned"/>), or it changed while the call ran (<see cref="RecurringJobRejection.Changed"/>).
+    /// (<see cref="RecurringJobRejection.Orphaned"/>), or it kept changing while the call ran (<see cref="RecurringJobRejection.Changed"/>).
     /// </exception>
     /// <exception cref="InvalidOperationException">The node is not running.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
@@ -188,7 +197,7 @@ public interface IRecurringJobManager
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
     /// <exception cref="RecurringJobRejectedException">
     /// No job with the name is stored (<see cref="RecurringJobRejection.NotFound"/>), the job is orphaned
-    /// (<see cref="RecurringJobRejection.Orphaned"/>), or it changed while the call ran (<see cref="RecurringJobRejection.Changed"/>).
+    /// (<see cref="RecurringJobRejection.Orphaned"/>), or it kept changing while the call ran (<see cref="RecurringJobRejection.Changed"/>).
     /// </exception>
     /// <exception cref="InvalidOperationException">The node is not running, or this node cannot evaluate the job's schedule.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>

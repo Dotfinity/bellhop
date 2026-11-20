@@ -128,7 +128,8 @@ public sealed class RecurringRemovalTests
     [Trait("Req", "INV-206")]
     [Trait("Req", "TECH-45")]
     [Trait("Req", "REQ-206")]
-    public async Task ARemovalThatReadTheJobOrphaned_AndLosesToARestore_DeletesNothing_AndIsRefusedWhenTriedAgain()
+    [Trait("Req", "INV-212")]
+    public async Task ARemovalThatReadTheJobOrphaned_AndLosesToARestore_DeletesNothing_AndIsRefusedOnceItReadsTheJobAgain()
     {
         var release = new Release(("nightly-cleanup", Cron.Daily(3), new PlainJob("ops", 1), null));
         await using var op = await RecurringOperator.StartAsync(StoreNow);
@@ -148,13 +149,10 @@ public sealed class RecurringRemovalTests
 
         var act = () => op.Manager.RemoveAsync("nightly-cleanup", Ct);
 
-        (await act.Should().ThrowAsync<RecurringJobRejectedException>()).Which.Reason.Should().Be(RecurringJobRejection.Changed);
+        (await act.Should().ThrowAsync<RecurringJobRejectedException>()).Which.Reason.Should().Be(
+            RecurringJobRejection.WouldBeRecreated, "read again, it is a code-defined job that is not orphaned");
         var restored = (await op.Memory.RecurringAsync("nightly-cleanup"))!;
         (restored.Origin, restored.State).Should().Be((RecurringJobOrigin.Code, RecurringJobState.Paused), "the restore stands");
         op.Node.Logged("RecurringWriteLost").Should().ContainSingle().Which.EventId.Id.Should().Be(2106);
-
-        (await FluentActions.Awaiting(() => op.Manager.RemoveAsync("nightly-cleanup", Ct)).Should().ThrowAsync<RecurringJobRejectedException>())
-            .Which.Reason.Should().Be(RecurringJobRejection.WouldBeRecreated, "read again, it is a code-defined job that is not orphaned");
-        (await op.Memory.RecurringAsync("nightly-cleanup")).Should().Be(restored);
     }
 }

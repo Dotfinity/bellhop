@@ -75,6 +75,11 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
             return ValidateOptionsResult.Fail(skew);
         }
 
+        if (FindWaitProblem(nameof(BellhopOptions.MisfireThreshold), options.MisfireThreshold, "00:01:00", "60 seconds", "60-second") is { } misfire)
+        {
+            return ValidateOptionsResult.Fail(misfire);
+        }
+
         const string Soft = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PayloadSoftLimit)}";
         const string Hard = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.PayloadHardLimit)}";
         if (options.PayloadSoftLimit < 1)

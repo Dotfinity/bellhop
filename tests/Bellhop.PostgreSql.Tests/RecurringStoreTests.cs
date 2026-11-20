@@ -68,15 +68,15 @@ public sealed class RecurringStoreTests(PostgresServer server)
         await store.AddRecurringJobAsync(Job(), Ct);
         var read = (await store.GetRecurringJobsAsync(Ct)).Single();
 
-        (await store.ReplaceRecurringJobAsync(read, read with { State = RecurringJobState.Paused }, Ct)).Should().BeTrue();
+        (await store.ReplaceRecurringAsync(read, read with { State = RecurringJobState.Paused }, Ct)).Should().BeTrue();
         var current = (await store.GetRecurringJobsAsync(Ct)).Single();
-        (await store.ReplaceRecurringJobAsync(read, read with { Schedule = "30 * * * *" }, Ct)).Should().BeFalse("the job changed since it was read");
-        (await store.ReplaceRecurringJobAsync(read, null, Ct)).Should().BeFalse();
+        (await store.ReplaceRecurringAsync(read, read with { Schedule = "30 * * * *" }, Ct)).Should().BeFalse("the job changed since it was read");
+        (await store.ReplaceRecurringAsync(read, null, Ct)).Should().BeFalse();
 
         current.State.Should().Be(RecurringJobState.Paused);
         current.Version.Should().NotBe(read.Version, "a write gives the job a new version");
-        (await store.ReplaceRecurringJobAsync(current, null, Ct)).Should().BeTrue();
-        (await store.ReplaceRecurringJobAsync(current, current with { State = RecurringJobState.Active }, Ct)).Should().BeFalse();
+        (await store.ReplaceRecurringAsync(current, null, Ct)).Should().BeTrue();
+        (await store.ReplaceRecurringAsync(current, current with { State = RecurringJobState.Active }, Ct)).Should().BeFalse();
         (await store.GetRecurringJobsAsync(Ct)).Should().BeEmpty("a write from a read of a removed job never brings it back");
     }
 
@@ -91,7 +91,7 @@ public sealed class RecurringStoreTests(PostgresServer server)
 
         var adds = await Task.WhenAll(Enumerable.Range(0, 12).Select(i => Task.Run(() => store.AddRecurringJobAsync(Job() with { DefinitionHash = $"h{i}" }, Ct), Ct)));
         var read = (await store.GetRecurringJobsAsync(Ct)).Single();
-        var writes = await Task.WhenAll(Enumerable.Range(0, 12).Select(i => Task.Run(() => store.ReplaceRecurringJobAsync(read, read with { Schedule = $"{i} * * * *" }, Ct), Ct)));
+        var writes = await Task.WhenAll(Enumerable.Range(0, 12).Select(i => Task.Run(() => store.ReplaceRecurringAsync(read, read with { Schedule = $"{i} * * * *" }, Ct), Ct)));
 
         adds.Count(added => added).Should().Be(1);
         writes.Count(landed => landed).Should().Be(1);

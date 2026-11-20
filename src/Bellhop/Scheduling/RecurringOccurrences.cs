@@ -30,7 +30,8 @@ internal sealed class RecurringOccurrences(
 
     /// <summary>
     /// The occurrence a trigger creates for <paramref name="stored"/>: its job built as an enqueue of the stored job type
-    /// builds it, with no options, and carrying <paramref name="job"/> in place of the stored payload when given.
+    /// builds it, with no options, and carrying <paramref name="job"/> in place of the stored payload when given. It is
+    /// for <paramref name="scheduledFor"/>, or for the store's time when it is created when that is null.
     /// </summary>
     /// <exception cref="InvalidOperationException">The recurring job's job type is not registered on this node.</exception>
     /// <exception cref="ArgumentException"><paramref name="job"/> is not of the recurring job's job type.</exception>
@@ -39,7 +40,7 @@ internal sealed class RecurringOccurrences(
     /// the job type from an empty JSON object.
     /// </exception>
     /// <exception cref="JobPayloadTooLargeException">The serialized <paramref name="job"/> is larger than the hard limit.</exception>
-    public NewOccurrence Prepare(RecurringJobRecord stored, object? job)
+    public NewOccurrence Prepare(RecurringJobRecord stored, object? job, DateTimeOffset? scheduledFor = null)
     {
         if (!jobs.TryResolve(stored.JobName, out var registration))
         {
@@ -83,7 +84,7 @@ internal sealed class RecurringOccurrences(
             maxAttempts: maxAttempts,
             retryDelays: retryDelays,
             timeout: JobClient.ResolveTimeout(options: null, metadata, limits));
-        return new NewOccurrence(stored.Name, request, stored.OverlapPolicy, stored.MaxQueuedOccurrences);
+        return new NewOccurrence(stored.Name, request, stored.OverlapPolicy, stored.MaxQueuedOccurrences, scheduledFor);
     }
 
     /// <summary>

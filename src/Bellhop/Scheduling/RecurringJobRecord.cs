@@ -6,11 +6,14 @@ namespace Bellhop.Scheduling;
 /// <summary>
 /// A recurring job as the store keeps it: its definition, where it was defined, its state and when it next runs. Stores
 /// read and write it through <see cref="IJobStore.GetRecurringJobsAsync"/>,
-/// <see cref="IJobStore.AddRecurringJobAsync"/> and <see cref="IJobStore.ReplaceRecurringJobAsync"/>.
+/// <see cref="IJobStore.AddRecurringJobAsync"/> and <see cref="IJobStore.WriteRecurringJobAsync"/>.
 /// </summary>
 /// <remarks>Printing it never prints the payload.</remarks>
 public sealed record RecurringJobRecord
 {
+    /// <summary>The largest <see cref="MaxRunAllOccurrences"/>: the most occurrences one trigger may create.</summary>
+    public const int MaxRunAllLimit = 1000;
+
     /// <summary>Gets the recurring job's name, its identity in the store.</summary>
     public required string Name { get; init; }
 
@@ -41,6 +44,12 @@ public sealed record RecurringJobRecord
     /// <summary>Gets what the trigger does with due instants it missed.</summary>
     public MisfirePolicy MisfirePolicy { get; init; }
 
+    /// <summary>
+    /// Gets the most occurrences one trigger creates under <see cref="MisfirePolicy.RunAll"/>, from 1 to
+    /// <see cref="MaxRunAllLimit"/>; 1 by default.
+    /// </summary>
+    public int MaxRunAllOccurrences { get; init; } = 1;
+
     /// <summary>Gets what happens when an occurrence falls due before the earlier one finished.</summary>
     public OverlapPolicy OverlapPolicy { get; init; }
 
@@ -67,7 +76,7 @@ public sealed record RecurringJobRecord
 
     /// <summary>
     /// Gets the version the store gave the record when it was last written. Every write gives a new one, never reused
-    /// for the name even after the job is removed and added again, so <see cref="IJobStore.ReplaceRecurringJobAsync"/>
+    /// for the name even after the job is removed and added again, so <see cref="IJobStore.WriteRecurringJobAsync"/>
     /// can tell whether the record changed since it was read. A store ignores the version of a record it is given.
     /// </summary>
     public long Version { get; init; }
@@ -124,6 +133,11 @@ public sealed record RecurringJobRecord
         if (job.MaxQueuedOccurrences < 1)
         {
             return "Its MaxQueuedOccurrences is less than 1.";
+        }
+
+        if (job.MaxRunAllOccurrences < 1 || job.MaxRunAllOccurrences > MaxRunAllLimit)
+        {
+            return $"Its MaxRunAllOccurrences is not from 1 to {MaxRunAllLimit}.";
         }
 
         return (job.State, job.StateBeforeOrphan) switch

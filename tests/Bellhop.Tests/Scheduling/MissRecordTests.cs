@@ -1,0 +1,243 @@
+using Bellhop.Nodes;
+using Bellhop.Scheduling;
+using Bellhop.Storage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using static Bellhop.Tests.Scheduling.ScheduleTesting;
+
+namespace Bellhop.Tests.Scheduling;
+
+/// <summary>
+/// The writes other than a trigger that pass over instants an active job is overdue for: a pause, a removal, a schedule
+/// change by an operator, at a node start or by a running release's code, and an orphaning. Each records the instants
+/// as dropped by it, in its own write, logs it and raises the event; nothing else records a miss. The records are kept
+/// as long as dead letters.
+/// </summary>
+public sealed class MissRecordTests
+{
+    private const string Job = "nightly-export";
+
+    private static readonly DateTimeOffset Two = At(2026, 11, 10, 2);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public static TheoryData<string> OperatorWrites() => ["pause", "removal", "schedule change"];
+
+    [Theory]
+    [Trait("Req", "REQ-242")]
+    [Trait("Req", "REQ-234")]
+    [Trait("Req", "REQ-220")]
+    [Trait("Req", "REQ-169")]
+    [Trait("Req", "REQ-214")]
+    [Trait("Req", "REQ-213")]
+    [Trait("Req", "REQ-212")]
+    [Trait("Req", "REQ-227")]
+    [MemberData(nameof(OperatorWrites))]
+    public async Task AnOperatorsWrite_PassingOverAnInstantThatFellDueASecondAgo_RecordsItAsDroppedByThatWrite_LogsIt_AndRaisesTheEvent(string write)
+    {
+        var missed = new Schedulers.MissedEvents();
+        await using var op = await RecurringOperator.StartAsync(At(2026, 11, 10, 1), b => Schedulers.RecordMisses(b, missed));
+        await op.Manager.AddAsync<PlainJob>(Job, "0 2 * * *", ct: Ct);
+        op.StoreClock.Now = Two.AddSeconds(1);
+
+        await (write switch
+        {
+            "pause" => op.Manager.PauseAsync(Job, Ct),
+            "removal" => op.Manager.RemoveAsync(Job, Ct),
+            _ => (Task)op.Manager.AddOrUpdateAsync<PlainJob>(Job, "30 4 * * *", ct: Ct),
+        });
+
+        var reason = write switch
+        {
+            "pause" => RecurringMissDropReason.Paused,
+            "removal" => RecurringMissDropReason.Removed,
+            _ => RecurringMissDropReason.ScheduleChange,
+        };
+        var miss = (await op.Store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle(m => m.RecurringJobName == Job).Subject;
+        (miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount, miss.DroppedBy, miss.Occurrences.Count, miss.RecordedAt)
+            .Should().Be((Two, Two, 1L, 1L, (RecurringMissDropReason?)reason, 0, Two.AddSeconds(1)));
+        var log = op.Node.Logged("RecurringMissPassedOver").Should().ContainSingle().Subject;
+        (log.Level, log.EventId.Id, log.Value("Write"), log.Value("DroppedBy")).Should().Be((LogLevel.Warning, 2131, write, reason));
+        var raised = missed.All.Should().ContainSingle().Subject;
+        (raised.RecurringJobName, raised.Miss, raised.Node).Should().Be((Job, miss, op.Node.Id));
+        (await op.Store.GetOccurrencesAsync(Job, Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-242")]
+    [Trait("Req", "REQ-214")]
+    public async Task APauseAfterAnOutage_RecordsEveryInstantItPassesOver_AsOneRecord()
+    {
+        await using var op = await RecurringOperator.StartAsync(At(2026, 11, 10, 1));
+        await op.Manager.AddAsync<PlainJob>(Job, "0 * * * *", ct: Ct);
+        op.StoreClock.Now = At(2026, 11, 10, 5, 10);
+
+        await op.Manager.PauseAsync(Job, Ct);
+
+        var miss = (await op.Store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Subject;
+        (miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount).Should().Be((Two, At(2026, 11, 10, 5), 4L, 4L));
+    }
+
+    public static TheoryData<string> WritesThatRecordNothing() =>
+        ["pause before the instant", "edit keeping the schedule", "resume", "removal of a paused job", "pause of a paused job"];
+
+    [Theory]
+    [Trait("Req", "REQ-242")]
+    [Trait("Req", "REQ-234")]
+    [Trait("Req", "REQ-215")]
+    [MemberData(nameof(WritesThatRecordNothing))]
+    public async Task AWriteThatPassesOverNoInstantOfAnActiveJob_RecordsNothing(string write)
+    {
+        await using var op = await RecurringOperator.StartAsync(At(2026, 11, 10, 1));
+        await op.Manager.AddAsync<PlainJob>(Job, "0 2 * * *", ct: Ct);
+        if (write is "resume" or "removal of a paused job" or "pause of a paused job")
+        {
+            await op.Manager.PauseAsync(Job, Ct);
+        }
+
+        op.StoreClock.Now = write == "pause before the instant" ? Two.AddTicks(-1) : At(2026, 11, 12, 5);
+        await (write switch
+        {
+            "edit keeping the schedule" => (Task)op.Manager.AddOrUpdateAsync(Job, "0 2 * * *", new PlainJob("ops", 2), ct: Ct),
+            "resume" => op.Manager.ResumeAsync(Job, Ct),
+            "removal of a paused job" => op.Manager.RemoveAsync(Job, Ct),
+            _ => op.Manager.PauseAsync(Job, Ct),
+        });
+
+        (await op.Store.GetRecurringMissesAsync(0, 10, Ct)).Should().BeEmpty();
+        op.Node.Logged("RecurringMissPassedOver").Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-234")]
+    [Trait("Req", "REQ-215")]
+    [Trait("Req", "INV-201")]
+    public async Task InstantsThatFallDueWhileAJobIsPaused_AreNotMissed_AndAResumeRunsItFromNow()
+    {
+        await using var scheduler = await Schedulers.StartAsync(At(2026, 11, 10, 1));
+        await scheduler.AddAsync(Job, "0 * * * *", Two);
+        await scheduler.Store.EditDirectlyAsync(Job, j => j with { State = RecurringJobState.Paused });
+        await scheduler.PollAtAsync(At(2026, 11, 10, 5, 10));
+        var manager = scheduler.Node.Host.Services.GetRequiredService<IRecurringJobManager>();
+
+        await manager.ResumeAsync(Job, Ct);
+        await scheduler.PollAtAsync(At(2026, 11, 10, 5, 30));
+
+        (await scheduler.OccurrencesAsync(Job)).Should().BeEmpty();
+        (await scheduler.MissesAsync(Job)).Should().BeEmpty();
+        scheduler.MissedOf(Job).Should().BeEmpty();
+        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(At(2026, 11, 10, 6));
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-242")]
+    [Trait("Req", "REQ-205")]
+    [Trait("Req", "REQ-207")]
+    [InlineData(OrphanPolicy.Orphan)]
+    [InlineData(OrphanPolicy.Delete)]
+    public async Task AnOrphaningOrARemovalByTheScheduler_OfAnActiveJobWithAnOverdueInstant_RecordsIt(OrphanPolicy policy)
+    {
+        var release = new Release((Job, Cron.Daily(2), null, new RecurringJobOptions { OrphanPolicy = policy }));
+        var storeClock = new ManualClock(At(2026, 11, 10, 1));
+        var store = new InMemoryJobStore(storeClock);
+        await store.AddDirectlyAsync(release[Job].Create(storeClock.Now));
+        storeClock.Now = Two.AddSeconds(1);
+        var logs = new CapturingLoggerProvider();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+
+        await new Release().Reconciler(factory).ReconcilePassAsync(store, Ct);
+
+        var miss = (await ((IJobStore)store).GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Subject;
+        (miss.FirstMissed, miss.MissedCount, miss.DroppedBy).Should().Be(
+            (Two, 1L, (RecurringMissDropReason?)(policy == OrphanPolicy.Orphan ? RecurringMissDropReason.Orphaned : RecurringMissDropReason.Removed)));
+        logs.Entries.Should().ContainSingle(e => e.EventId.Name == "RecurringMissPassedOver").Which.EventId.Id.Should().Be(2131);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-242")]
+    [Trait("Req", "REQ-204")]
+    [Trait("Req", "REQ-227")]
+    public async Task AScheduleChangeAtANodesStart_OfAnActiveJobWithAnOverdueInstant_RecordsItAsDroppedByTheScheduleChange()
+    {
+        var before = new Release((Job, Cron.Daily(2), null, null));
+        var after = new Release((Job, Cron.Daily(4), null, null));
+        var storeClock = new ManualClock(At(2026, 11, 10, 1));
+        var store = new InMemoryJobStore(storeClock);
+        await store.AddDirectlyAsync(before[Job].Create(storeClock.Now));
+        storeClock.Now = Two.AddMinutes(3);
+
+        await after.Reconciler().ReconcileAtStartAsync(store, Ct);
+
+        (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(At(2026, 11, 10, 4));
+        var miss = (await ((IJobStore)store).GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Subject;
+        (miss.FirstMissed, miss.MissedCount, miss.DroppedBy).Should().Be((Two, 1L, (RecurringMissDropReason?)RecurringMissDropReason.ScheduleChange));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-242")]
+    [Trait("Req", "REQ-241")]
+    public async Task AnUpdateToARunningReleasesCode_ThatChangesTheScheduleOfAnOverdueJob_RecordsIt()
+    {
+        var running = new Release((Job, Cron.Daily(4), null, null));
+        var storeClock = new ManualClock(At(2026, 11, 10, 1));
+        var store = new InMemoryJobStore(storeClock);
+        await store.AddDirectlyAsync(new Release((Job, Cron.Daily(2), null, null))[Job].Create(storeClock.Now) with { DefinitionHash = "a-release-no-node-runs" });
+        storeClock.Now = Two.AddMinutes(3);
+
+        await running.Reconciler().ReconcilePassAsync(store, Ct);
+
+        (await store.RecurringAsync(Job))!.DefinitionHash.Should().Be(running.HashOf(Job));
+        (await ((IJobStore)store).GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Which.DroppedBy.Should().Be(RecurringMissDropReason.ScheduleChange);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-242")]
+    [Trait("Req", "REQ-206")]
+    public async Task ARestore_RecordsNothing_ForTheInstantsThatFellDueWhileTheJobWasOrphaned()
+    {
+        var release = new Release((Job, Cron.Daily(2), null, null));
+        var storeClock = new ManualClock(At(2026, 11, 10, 1));
+        var store = new InMemoryJobStore(storeClock);
+        await store.AddDirectlyAsync(release[Job].Create(storeClock.Now) with { State = RecurringJobState.Orphaned, StateBeforeOrphan = RecurringJobState.Active });
+        storeClock.Now = At(2026, 11, 12, 5);
+
+        await release.Reconciler().ReconcilePassAsync(store, Ct);
+
+        (await store.RecurringAsync(Job))!.State.Should().Be(RecurringJobState.Active);
+        (await ((IJobStore)store).GetRecurringMissesAsync(0, 10, Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-242")]
+    [Trait("Req", "REQ-104")]
+    public async Task RetentionCleanup_KeepsARecordAsLongAsADeadLetter_AlsoAfterItsJobWasRemoved_AndThenRemovesIt()
+    {
+        var storeClock = new ManualClock(At(2026, 11, 10, 1));
+        var memory = new InMemoryJobStore(storeClock);
+        IJobStore store = memory;
+        var read = await store.AddDirectlyAsync(new RecurringJobRecord
+        {
+            Name = Job, Origin = RecurringJobOrigin.Runtime, State = RecurringJobState.Active, JobName = "PlainJob", Schedule = "0 2 * * *", NextRunAt = Two,
+        });
+        storeClock.Now = Two.AddSeconds(1);
+        await store.WriteRecurringJobAsync(new RecurringJobWrite(read, null, missed: new MissedInstants(Two, Two, 1, 1, RecurringMissDropReason.Removed)), "operator", Ct);
+        await using var node = await JobNode.StartAsync(memory, worker: true, claims: false);
+
+        storeClock.Now = Two.AddSeconds(1) + TimeSpan.FromDays(30);
+        await RunCleanupAsync(node);
+        (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle(m => m.RecurringJobName == Job, "it is kept 30 days, as a dead letter is");
+
+        storeClock.Now += TimeSpan.FromSeconds(1);
+        await RunCleanupAsync(node);
+        (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().NotContain(m => m.RecurringJobName == Job);
+        var removed = node.Logged("RecurringMissesRemoved").Should().ContainSingle().Subject;
+        (removed.Level, removed.EventId.Id, removed.Value("Removed")).Should().Be((LogLevel.Information, 2139, 1));
+    }
+
+    /// <summary>Runs retention cleanup until a whole run, misses included, began after this call did.</summary>
+    private static Task RunCleanupAsync(JobNode node)
+    {
+        var before = node.Store.CleanupCalls;
+        return Eventually.Async(() => node.Store.CleanupCalls >= before + 2, "the node ran retention cleanup", () => node.Clock.Advance(RetentionCleanupDuty.Interval));
+    }
+}

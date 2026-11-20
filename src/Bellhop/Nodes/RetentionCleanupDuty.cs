@@ -8,8 +8,9 @@ namespace Bellhop.Nodes;
 
 /// <summary>
 /// The background duty that removes succeeded, cancelled and dead-lettered jobs once their state's retention has
-/// passed, with their history, parameters, captured logs and tags, so the store stays bounded. Only the worker runs
-/// it, so a node without AddWorker removes nothing.
+/// passed, with their history, parameters, captured logs and tags, and the records of missed recurring instants once
+/// RetentionDeadLettered has passed since they were written, so the store stays bounded. Only the worker runs it, so a
+/// node without AddWorker removes nothing.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -141,6 +142,37 @@ internal sealed class RetentionCleanupDuty(
             if (Removed > 0)
             {
                 BellhopLog.RetentionCleanupRan(logger, _succeeded, _cancelled, _deadLettered, _batches);
+            }
+        }
+
+        await RemoveMissesAsync(store, settings, stopping).ConfigureAwait(false);
+    }
+
+    /// <summary>Removes the records of missed recurring instants kept as long as dead letters, in batches.</summary>
+    private async Task RemoveMissesAsync(IJobStore store, BellhopOptions settings, CancellationToken stopping)
+    {
+        var removed = 0;
+        try
+        {
+            while (true)
+            {
+                // Not cancelled by stopping, as for the jobs, so a batch the store removed is always counted.
+                var batch = await store.RemoveExpiredRecurringMissesAsync(settings.RetentionDeadLettered, BatchSize, CancellationToken.None)
+                    .ConfigureAwait(false);
+                removed += batch;
+                if (batch < BatchSize)
+                {
+                    break;
+                }
+
+                await Task.Delay(BatchPause, time, stopping).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (removed > 0)
+            {
+                BellhopLog.RecurringMissesRemoved(logger, removed, settings.RetentionDeadLettered);
             }
         }
     }

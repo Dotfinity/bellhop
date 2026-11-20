@@ -17,6 +17,14 @@ public sealed record RecurringJobOptions
     /// <summary>What the trigger does with due instants it missed; <see cref="MisfirePolicy.RunOnce"/> by default.</summary>
     public MisfirePolicy MisfirePolicy { get; init; }
 
+    /// <summary>
+    /// The most occurrences one trigger creates under <see cref="MisfirePolicy.RunAll"/>, from 1 to
+    /// <see cref="RecurringJobRecord.MaxRunAllLimit"/>; 1 by default. The most recent due instants are kept, an on-time
+    /// one included, and the older ones are dropped. Only <see cref="MisfirePolicy.RunAll"/> creates more than one, so
+    /// with any other policy it must stay 1.
+    /// </summary>
+    public int MaxRunAllOccurrences { get; init; } = 1;
+
     /// <summary>What happens when an occurrence falls due before the earlier one finished; <see cref="OverlapPolicy.Skip"/> by default.</summary>
     public OverlapPolicy OverlapPolicy { get; init; }
 
@@ -37,7 +45,7 @@ public sealed record RecurringJobOptions
     public bool AllowRuntimeOverride { get; init; }
 
     /// <summary>
-    /// Checks that every policy is defined, that the queue's maximum fits the overlap policy, and that the time mode and
+    /// Checks that every policy is defined, that the queue's and RunAll's maximums fit their policies, and that the time mode and
     /// zone resolve to a zone.
     /// </summary>
     /// <returns>The zone the schedule is evaluated in.</returns>
@@ -52,6 +60,22 @@ public sealed record RecurringJobOptions
             throw new ArgumentException(
                 $"The {nameof(MaxQueuedOccurrences)} {MaxQueuedOccurrences} is less than 1; at least one occurrence must be able to wait.",
                 nameof(MaxQueuedOccurrences));
+        }
+
+        if (MaxRunAllOccurrences < 1 || MaxRunAllOccurrences > RecurringJobRecord.MaxRunAllLimit)
+        {
+            throw new ArgumentException(
+                $"The {nameof(MaxRunAllOccurrences)} {MaxRunAllOccurrences} is not from 1 to {RecurringJobRecord.MaxRunAllLimit}.",
+                nameof(MaxRunAllOccurrences));
+        }
+
+        if (MaxRunAllOccurrences != 1 && MisfirePolicy != MisfirePolicy.RunAll)
+        {
+            throw new ArgumentException(
+                $"The {nameof(MaxRunAllOccurrences)} is {MaxRunAllOccurrences}, but the {nameof(MisfirePolicy)} is {MisfirePolicy}, " +
+                $"which creates at most one occurrence per trigger. Set the {nameof(MisfirePolicy)} to {nameof(MisfirePolicy.RunAll)}, or " +
+                $"leave {nameof(MaxRunAllOccurrences)} at 1.",
+                nameof(MaxRunAllOccurrences));
         }
 
         if (MaxQueuedOccurrences != 1 && OverlapPolicy != OverlapPolicy.Queue)

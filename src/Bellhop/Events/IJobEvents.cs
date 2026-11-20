@@ -68,9 +68,13 @@ public interface IJobEvents
     /// <returns>A task that completes when the observer is done.</returns>
     Task OnCancelled(JobEvent jobEvent, CancellationToken ct) => Task.CompletedTask;
 
-    /// <summary>Called when due instants of a recurring job were missed, on the node whose trigger recorded the miss.</summary>
+    /// <summary>
+    /// Called when due instants of a recurring job were missed, on the node whose write recorded the miss: a trigger that
+    /// ran more than <see cref="BellhopOptions.MisfireThreshold"/> after them, or a schedule change, pause, orphaning or
+    /// removal that passed over instants no trigger had run yet.
+    /// </summary>
     /// <param name="missed">The recurring job and the instants it missed.</param>
-    /// <param name="ct">Cancelled when the worker stops.</param>
+    /// <param name="ct">Cancelled when the worker stops, or when the call whose write recorded the miss is cancelled.</param>
     /// <returns>A task that completes when the observer is done.</returns>
     Task OnRecurringMissed(RecurringMissedEvent missed, CancellationToken ct) => Task.CompletedTask;
 }

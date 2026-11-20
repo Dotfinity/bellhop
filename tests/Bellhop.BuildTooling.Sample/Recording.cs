@@ -141,9 +141,6 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) => Record<bool>(nameof(AddRecurringJobAsync));
 
-    public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) =>
-        Record<bool>(nameof(ReplaceRecurringJobAsync));
-
     public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
         Record<OccurrenceDecision>(nameof(CreateOccurrenceAsync));
 
@@ -165,6 +162,24 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
         Record<RecurringJobOutcome?>(nameof(GetLastOutcomeAsync));
+
+    public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct)
+    {
+        _recorder.Write($"store {nameof(GetDueRecurringJobsAsync)}");
+        return Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
+    }
+
+    public Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct) =>
+        Record<RecurringJobWriteResult?>(nameof(WriteRecurringJobAsync));
+
+    public Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct)
+    {
+        _recorder.Write($"store {nameof(GetRecurringMissesAsync)}");
+        return Task.FromResult<IReadOnlyList<RecurringMiss>>([]);
+    }
+
+    public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct) =>
+        Record<int>(nameof(RemoveExpiredRecurringMissesAsync));
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 

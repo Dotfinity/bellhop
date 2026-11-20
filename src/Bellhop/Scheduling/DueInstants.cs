@@ -1,0 +1,132 @@
+namespace Bellhop.Scheduling;
+
+/// <summary>
+/// The due instants of an active recurring job at a time: every instant of its schedule from its NextRunAt up to that
+/// time, which no trigger has run yet, and how late each is.
+/// </summary>
+/// <remarks>
+/// Every due instant is visited once, so a long outage on a frequent schedule costs one evaluation per instant it
+/// passed; only the counts, the ends and the instants a trigger can still use are kept.
+/// </remarks>
+internal sealed class DueInstants
+{
+    private DueInstants(
+        long count,
+        DateTimeOffset? first,
+        DateTimeOffset? newest,
+        long late,
+        DateTimeOffset? newestLate,
+        IReadOnlyList<DateTimeOffset> onTime,
+        IReadOnlyList<DateTimeOffset> mostRecent,
+        DateTimeOffset? beforeMostRecent,
+        DateTimeOffset? nextAfterNow)
+    {
+        Count = count;
+        First = first;
+        Newest = newest;
+        Late = late;
+        NewestLate = newestLate;
+        OnTime = onTime;
+        MostRecent = mostRecent;
+        BeforeMostRecent = beforeMostRecent;
+        NextAfterNow = nextAfterNow;
+    }
+
+    /// <summary>How many instants are due.</summary>
+    public long Count { get; }
+
+    /// <summary>The first due instant; null when none is.</summary>
+    public DateTimeOffset? First { get; }
+
+    /// <summary>The most recent due instant; null when none is.</summary>
+    public DateTimeOffset? Newest { get; }
+
+    /// <summary>How many due instants are later than the threshold: the oldest ones, which a trigger now misses.</summary>
+    public long Late { get; }
+
+    /// <summary>The most recent of the late instants; null when none is late.</summary>
+    public DateTimeOffset? NewestLate { get; }
+
+    /// <summary>The due instants no more than the threshold late, oldest first: a suffix of the due instants.</summary>
+    public IReadOnlyList<DateTimeOffset> OnTime { get; }
+
+    /// <summary>The most recent due instants, oldest first, as many as were asked for when that many are due.</summary>
+    public IReadOnlyList<DateTimeOffset> MostRecent { get; }
+
+    /// <summary>The due instant just before <see cref="MostRecent"/>; null when every due instant is in it.</summary>
+    public DateTimeOffset? BeforeMostRecent { get; }
+
+    /// <summary>The schedule's first instant after the time scanned to; null when it has none.</summary>
+    public DateTimeOffset? NextAfterNow { get; }
+
+    /// <summary>
+    /// The store time from which a trigger's judgement of these instants no longer holds: when the next instant falls
+    /// due, or when the oldest on-time instant becomes late, whichever comes first; null when neither ever happens.
+    /// </summary>
+    public DateTimeOffset? TriggerLandsBefore(TimeSpan threshold)
+    {
+        // An instant exactly the threshold late is still on time, so it turns late one tick after.
+        DateTimeOffset? turnsLate = OnTime.Count > 0 ? OnTime[0] + threshold + TimeSpan.FromTicks(1) : null;
+        return (NextAfterNow, turnsLate) switch
+        {
+            ({ } next, { } late) => next < late ? next : late,
+            ({ } next, null) => next,
+            (null, var late) => late,
+        };
+    }
+
+    /// <summary>
+    /// Scans the schedule's instants from <paramref name="nextRunAt"/> up to and including <paramref name="now"/>.
+    /// </summary>
+    /// <param name="schedule">The job's schedule.</param>
+    /// <param name="zone">The zone it is evaluated in.</param>
+    /// <param name="nextRunAt">The job's stored NextRunAt, its first instant not yet triggered.</param>
+    /// <param name="now">The store's time the instants are judged at.</param>
+    /// <param name="threshold">How late an instant may be and still be on time.</param>
+    /// <param name="mostRecent">How many of the most recent due instants to keep, at least 1.</param>
+    /// <exception cref="InvalidOperationException">The schedule returned an instant that is not later than the one before.</exception>
+    public static DueInstants Scan(
+        ISchedule schedule, TimeZoneInfo zone, DateTimeOffset nextRunAt, DateTimeOffset now, TimeSpan threshold, int mostRecent)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(mostRecent, 1);
+        long count = 0;
+        long late = 0;
+        DateTimeOffset? newestLate = null;
+        var onTime = new List<DateTimeOffset>();
+        var recent = new Queue<DateTimeOffset>(mostRecent);
+        DateTimeOffset? beforeRecent = null;
+        DateTimeOffset? instant = nextRunAt.ToUniversalTime();
+        while (instant is { } due && due <= now)
+        {
+            count++;
+            if (now - due > threshold)
+            {
+                late++;
+                newestLate = due;
+            }
+            else
+            {
+                onTime.Add(due);
+            }
+
+            if (recent.Count == mostRecent)
+            {
+                beforeRecent = recent.Dequeue();
+            }
+
+            recent.Enqueue(due);
+            instant = Schedule.NextOccurrence(schedule, due, zone);
+        }
+
+        return new DueInstants(
+            count,
+            count > 0 ? nextRunAt.ToUniversalTime() : null,
+            count > 0 ? recent.Last() : null,
+            late,
+            newestLate,
+            onTime,
+            [.. recent],
+            beforeRecent,
+            instant);
+    }
+}

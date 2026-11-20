@@ -133,7 +133,7 @@ public sealed class StoppedOccurrenceStoreTests
         var stale = (await store.RecurringAsync(Name))!;
         var edited = await EditAsync(store, j => j with { Schedule = "30 * * * *" });
 
-        var landed = await store.Store.ReplaceRecurringJobAsync(stale, Stop(stale, write), Ct);
+        var landed = await store.Store.ReplaceRecurringAsync(stale, Stop(stale, write), Ct);
 
         landed.Should().BeFalse("the job changed after it was read");
         (await store.RecurringAsync(Name)).Should().Be(edited);
@@ -272,7 +272,7 @@ public sealed class StoppedOccurrenceStoreTests
             using var barrier = new Barrier(2);
             var jitter = new Random(round).Next(2000);
 
-            var pause = Task.Run(() => { barrier.SignalAndWait(Ct); Thread.SpinWait(jitter); return store.Store.ReplaceRecurringJobAsync(read, Stop(read, "pause"), Ct); }, Ct);
+            var pause = Task.Run(() => { barrier.SignalAndWait(Ct); Thread.SpinWait(jitter); return store.Store.ReplaceRecurringAsync(read, Stop(read, "pause"), Ct); }, Ct);
             var start = Task.Run(() => { barrier.SignalAndWait(Ct); return store.StartWaitingAsync(); }, Ct);
             var (paused, started) = (await pause, await start);
 
@@ -313,7 +313,7 @@ public sealed class StoppedOccurrenceStoreTests
             using var barrier = new Barrier(2);
             var jitter = new Random(round).Next(2000);
 
-            var stop = Task.Run(() => { barrier.SignalAndWait(Ct); Thread.SpinWait(jitter); return store.Store.ReplaceRecurringJobAsync(read, Stop(read, write), Ct); }, Ct);
+            var stop = Task.Run(() => { barrier.SignalAndWait(Ct); Thread.SpinWait(jitter); return store.Store.ReplaceRecurringAsync(read, Stop(read, write), Ct); }, Ct);
             var trigger = Task.Run(() => { barrier.SignalAndWait(Ct); return store.Store.CreateOccurrenceAsync(Occurrence(Name, OverlapPolicy.Queue), Trigger, Ct); }, Ct);
             var (stopped, decided) = (await stop, await trigger);
 
@@ -352,7 +352,7 @@ public sealed class StoppedOccurrenceStoreTests
     private static async Task<RecurringJobRecord?> EditAsync(OccurrenceStore store, Func<RecurringJobRecord, RecurringJobRecord?> edit)
     {
         var read = (await store.RecurringAsync(Name))!;
-        (await store.Store.ReplaceRecurringJobAsync(read, edit(read), Ct)).Should().BeTrue("nothing else writes the job");
+        (await store.Store.ReplaceRecurringAsync(read, edit(read), Ct)).Should().BeTrue("nothing else writes the job");
         return await store.RecurringAsync(Name);
     }
 

@@ -29,6 +29,12 @@ public sealed class RecurringAttribute(string name, string schedule) : Attribute
     /// <summary>Gets or sets what the trigger does with due instants it missed; <see cref="MisfirePolicy.RunOnce"/> by default.</summary>
     public MisfirePolicy MisfirePolicy { get; set; }
 
+    /// <summary>
+    /// Gets or sets the most occurrences one trigger creates under <see cref="MisfirePolicy.RunAll"/>, from 1 to 1000; 1
+    /// by default. With any other policy it must stay 1.
+    /// </summary>
+    public int MaxRunAllOccurrences { get; set; } = 1;
+
     /// <summary>Gets or sets what happens when an occurrence falls due before the earlier one finished; <see cref="OverlapPolicy.Skip"/> by default.</summary>
     public OverlapPolicy OverlapPolicy { get; set; }
 

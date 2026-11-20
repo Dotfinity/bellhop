@@ -12,8 +12,10 @@ namespace Bellhop.Tests.Scheduling;
 /// Worker nodes running a Skip or Queue recurring job's occurrences while operators trigger it from several threads, and
 /// pause, resume, remove and add it back while triggers race them. Every claim is checked under the cluster's lock
 /// against the store as that claim left it (<see cref="Cluster"/>), so a claim that put a second occurrence job into
-/// Processing is caught. After every step the last outcome must be one the occurrence it names really reached, and once
-/// a removal and a waiting start have both run nothing of the removed job waits.
+/// Processing is caught. The job runs every minute, so the worker nodes' triggers create scheduled occurrences between
+/// the trigger nows, under a misfire policy held for the run. After every step the last outcome must be one the
+/// occurrence it names really reached, no instant has two scheduled occurrences, and once a removal and a waiting start
+/// have both run nothing of the removed job waits.
 /// </summary>
 public sealed class OverlapClusterTests
 {
@@ -34,10 +36,13 @@ public sealed class OverlapClusterTests
     [Trait("Req", "REQ-224")]
     [Trait("Req", "REQ-237")]
     [Trait("Req", "REQ-231")]
+    [Trait("Req", "REQ-216")]
+    [Trait("Req", "INV-203")]
     [MemberData(nameof(Policies))]
     public async Task NoTwoOccurrenceJobsProcessAtOnce_ForRandomTriggersReleasesFailuresAndCancels_OnThreeWorkerNodes(OverlapPolicy policy, int max)
     {
         var claimed = 0;
+        var scheduled = 0;
         await RandomCases.ForAllAsync(8, async random =>
         {
             await using var cluster = await Cluster.StartAsync([2, 2, 2], ["default"], released: false);
@@ -52,14 +57,30 @@ public sealed class OverlapClusterTests
                 }
             };
             var manager = cluster.Operator.Host.Services.GetRequiredService<IRecurringJobManager>();
-            var options = new RecurringJobOptions { OverlapPolicy = policy, MaxQueuedOccurrences = max };
-            await manager.AddAsync(Name, "0 * * * *", new WaitJob(0), options, Ct);
+            var misfire = random.Pick([MisfirePolicy.RunOnce, MisfirePolicy.Skip, MisfirePolicy.RunAll]);
+            var options = new RecurringJobOptions
+            {
+                OverlapPolicy = policy, MaxQueuedOccurrences = max, MisfirePolicy = misfire, MaxRunAllOccurrences = misfire == MisfirePolicy.RunAll ? 2 : 1,
+            };
+            await manager.AddAsync(Name, "* * * * *", new WaitJob(0), options, Ct);
             var number = 1;
+            var triggeredNow = new ConcurrentDictionary<long, bool>();
             Task<RecurringOccurrence?>[] Burst() =>
             [
                 .. Enumerable.Range(0, random.Next(1, 4))
                     .Select(_ => new WaitJob(number++, Throw: random.Next(4) == 0))
-                    .Select(job => Task.Run(() => UnlessRemovedAsync(() => manager.TriggerAsync(Name, job, Ct)), Ct)),
+                    .Select(job => Task.Run(
+                        async () =>
+                        {
+                            var occurrence = await UnlessRemovedAsync(() => manager.TriggerAsync(Name, job, Ct));
+                            if (occurrence is not null)
+                            {
+                                triggeredNow[occurrence.Id] = true;
+                            }
+
+                            return occurrence;
+                        },
+                        Ct)),
             ];
             for (var step = 0; step < 120; step++)
             {
@@ -78,7 +99,7 @@ public sealed class OverlapClusterTests
                     case 7:
                         if (await cluster.Memory.RecurringAsync(Name) is null)
                         {
-                            await manager.AddAsync(Name, "0 * * * *", new WaitJob(0), options, Ct);
+                            await manager.AddAsync(Name, "* * * * *", new WaitJob(0), options, Ct);
                             break;
                         }
 
@@ -106,22 +127,28 @@ public sealed class OverlapClusterTests
 
                         break;
                     case 5:
-                        cluster.StoreClock.Now += TimeSpan.FromMinutes(random.Next(1, 4));
+                        // Mostly on time, now and then after missing a few instants.
+                        cluster.StoreClock.Now += random.Chance() ? TimeSpan.FromMinutes(1) : TimeSpan.FromMinutes(random.Next(2, 5));
+                        await JobNode.RunTriggersAsync([.. cluster.Workers.Select(w => w.Node)]);
                         break;
                     default:
                         await cluster.PollAsync(1);
                         break;
                 }
 
-                await CheckLastOutcomeAsync(cluster.Memory, $"{policy}({max}), step {step}");
+                await CheckLastOutcomeAsync(cluster.Memory, $"{policy}({max}), {misfire}, step {step}");
+                var onSchedule = (await cluster.Memory.GetOccurrencesAsync(Name, Ct)).Where(o => !triggeredNow.ContainsKey(o.Id)).ToList();
+                onSchedule.Select(o => o.ScheduledFor).Should().OnlyHaveUniqueItems($"{policy}({max}), {misfire}, step {step}: no instant gets two occurrences");
             }
 
             violations.Should().BeEmpty();
             cluster.Violations.Should().BeEmpty();
             claimed += cluster.Claims.Count;
+            scheduled += (await cluster.Memory.GetOccurrencesAsync(Name, Ct)).Count(o => !triggeredNow.ContainsKey(o.Id));
         });
 
         claimed.Should().BeGreaterThan(50, "the runs must claim occurrence jobs often for the property to say anything");
+        scheduled.Should().BeGreaterThan(10, "the workers must trigger the job on schedule for the property to say anything about it");
     }
 
     private static async Task<T?> UnlessRemovedAsync<T>(Func<Task<T>> call)
