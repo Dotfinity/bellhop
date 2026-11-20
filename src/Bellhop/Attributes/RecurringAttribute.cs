@@ -32,6 +32,12 @@ public sealed class RecurringAttribute(string name, string schedule) : Attribute
     /// <summary>Gets or sets what happens when an occurrence falls due before the earlier one finished; <see cref="OverlapPolicy.Skip"/> by default.</summary>
     public OverlapPolicy OverlapPolicy { get; set; }
 
+    /// <summary>
+    /// Gets or sets how many occurrences may wait at once under <see cref="OverlapPolicy.Queue"/>, at least 1; 1 by
+    /// default. With any other policy it must stay 1.
+    /// </summary>
+    public int MaxQueuedOccurrences { get; set; } = 1;
+
     /// <summary>Gets or sets what happens once no running worker node declares the job; <see cref="OrphanPolicy.Orphan"/> by default.</summary>
     public OrphanPolicy OrphanPolicy { get; set; }
 

@@ -200,6 +200,16 @@ public sealed class RecordingJobStore : IJobStore
     public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) =>
         Record<bool>(nameof(ReplaceRecurringJobAsync));
 
+    public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
+        Record<OccurrenceDecision>(nameof(CreateOccurrenceAsync));
+
+    // A background call, so it is not recorded: the startup order ends while the promotion duty runs.
+    public Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<OccurrenceDecision>>([]);
+
+    public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
+        Record<IReadOnlyList<RecurringOccurrence>>(nameof(GetOccurrencesAsync));
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(RemoveAsync));

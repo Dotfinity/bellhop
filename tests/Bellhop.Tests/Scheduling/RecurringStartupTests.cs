@@ -9,11 +9,14 @@ using static Bellhop.Tests.Scheduling.ScheduleTesting;
 
 namespace Bellhop.Tests.Scheduling;
 
-[Recurring("audit-trail", "0 4 * * *", MisfirePolicy = MisfirePolicy.Skip, OverlapPolicy = OverlapPolicy.Queue)]
+[Recurring("audit-trail", "0 4 * * *", MisfirePolicy = MisfirePolicy.Skip, OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 3)]
 public sealed record AuditJob : IJob;
 
 [Recurring("berlin-nightly", "0 3 * * *", TimeMode = TimeMode.Local, TimeZone = "Not/A_Zone")]
 public sealed record BadZoneJob : IJob;
+
+[Recurring("empty-queue", "0 3 * * *", OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 0)]
+public sealed record EmptyQueueJob : IJob;
 
 /// <summary>
 /// A worker node creates the recurring jobs its code declares, or brings the stored ones up to date, before it is
@@ -90,6 +93,7 @@ public sealed class RecurringStartupTests
     [Fact]
     [Trait("Req", "REQ-201")]
     [Trait("Req", "REQ-202")]
+    [Trait("Req", "REQ-233")]
     public async Task JobsDeclaredWithMisfireSkipAndOverlapQueue_InEitherForm_AreStoredWithThosePolicies()
     {
         var store = new InMemoryJobStore(new ManualClock(StoreNow));
@@ -98,10 +102,11 @@ public sealed class RecurringStartupTests
             .AddJob<AuditJob, NoopHandler<AuditJob>>()
             .AddRecurring<PlainJob>("digest", Cron.Daily(6), options: new RecurringJobOptions { MisfirePolicy = MisfirePolicy.Skip, OverlapPolicy = OverlapPolicy.Queue }));
 
-        foreach (var name in new[] { "audit-trail", "digest" })
+        foreach (var (name, max) in new[] { ("audit-trail", 3), ("digest", 1) })
         {
             var job = (await store.RecurringAsync(name))!;
-            (job.Origin, job.MisfirePolicy, job.OverlapPolicy).Should().Be((RecurringJobOrigin.Code, MisfirePolicy.Skip, OverlapPolicy.Queue), name);
+            (job.Origin, job.MisfirePolicy, job.OverlapPolicy, job.MaxQueuedOccurrences)
+                .Should().Be((RecurringJobOrigin.Code, MisfirePolicy.Skip, OverlapPolicy.Queue, max), name);
         }
     }
 
@@ -346,6 +351,8 @@ public sealed class RecurringStartupTests
         { "a cron expression of four fields", "4 fields" },
         { "Local with no zone", "zone" },
         { "Local with a zone that is not an IANA id", "Mars/Olympus_Mons" },
+        { "a queue maximum below 1", "MaxQueuedOccurrences 0 is less than 1" },
+        { "a queue maximum under Skip", "the OverlapPolicy is Skip" },
     };
 
     [Theory]
@@ -357,6 +364,9 @@ public sealed class RecurringStartupTests
         {
             "a cron expression of four fields" => b => b.AddRecurring<PlainJob>("nightly-cleanup", "0 3 * *"),
             "Local with no zone" => b => b.AddRecurring<PlainJob>("nightly-cleanup", "0 3 * * *", options: new RecurringJobOptions { TimeMode = TimeMode.Local }),
+            "a queue maximum below 1" => b => b.AddRecurring<PlainJob>(
+                "nightly-cleanup", "0 3 * * *", options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 0 }),
+            "a queue maximum under Skip" => b => b.AddRecurring<PlainJob>("nightly-cleanup", "0 3 * * *", options: new RecurringJobOptions { MaxQueuedOccurrences = 2 }),
             _ => b => b.AddRecurring<PlainJob>("nightly-cleanup", "0 3 * * *", options: new RecurringJobOptions { TimeMode = TimeMode.Local, TimeZone = "Mars/Olympus_Mons" }),
         };
 
@@ -372,6 +382,16 @@ public sealed class RecurringStartupTests
         var act = () => TestNode.Create(b => b.AddWorker().AddJob<BadZoneJob, NoopHandler<BadZoneJob>>(), storedVersion: 1);
 
         act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("\"berlin-nightly\"").And.Contain("Not/A_Zone");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-210")]
+    [Trait("Req", "REQ-233")]
+    public void AttributeDeclaration_WithAQueueMaximumBelowOne_FailsTheHostNamingTheJob()
+    {
+        var act = () => TestNode.Create(b => b.AddWorker().AddJob<EmptyQueueJob, NoopHandler<EmptyQueueJob>>(), storedVersion: 1);
+
+        act.Should().Throw<InvalidOperationException>().Which.Message.Should().Contain("\"empty-queue\"").And.Contain("MaxQueuedOccurrences 0 is less than 1");
     }
 
     public static TheoryData<string, bool> CaughtAtStart()

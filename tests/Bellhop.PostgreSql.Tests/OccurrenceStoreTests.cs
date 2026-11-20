@@ -1,0 +1,59 @@
+using Bellhop.Jobs;
+using Bellhop.Scheduling;
+using Bellhop.Storage;
+
+namespace Bellhop.PostgreSql.Tests;
+
+/// <summary>
+/// The PostgreSQL schema has no occurrences yet, so the store refuses to create one and to keep a recurring job that
+/// lets more than one wait, rather than enqueue a job no overlap policy decided or store a job without its maximum.
+/// </summary>
+public sealed class OccurrenceStoreTests(PostgresServer server)
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static RecurringJobRecord Job(string name = "nightly-sync") => new()
+    {
+        Name = name,
+        Origin = RecurringJobOrigin.Runtime,
+        JobName = "plain-job",
+        Schedule = "0 * * * *",
+        NextRunAt = new DateTimeOffset(2026, 11, 13, 10, 0, 0, TimeSpan.Zero),
+    };
+
+    [Fact]
+    [Trait("Req", "TECH-31")]
+    [Trait("Req", "REQ-226")]
+    public async Task CreatingAnOccurrence_IsRefused_AndNoJobIsStored_WhileNoneWaitsAndNoneIsListed()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var occurrence = new NewOccurrence("nightly-sync", new NewJob("PlainJob", "{}", "default"), OverlapPolicy.Skip);
+
+        await FluentActions.Awaiting(() => store.CreateOccurrenceAsync(occurrence, "node-a", Ct))
+            .Should().ThrowAsync<NotSupportedException>().WithMessage("*\"nightly-sync\" was not triggered and nothing was changed*");
+
+        (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(0);
+        (await store.StartWaitingOccurrencesAsync(10, "node-a", Ct)).Should().BeEmpty();
+        (await store.GetOccurrencesAsync("nightly-sync", Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-31")]
+    [Trait("Req", "REQ-233")]
+    public async Task ARecurringJobThatLetsMoreThanOneOccurrenceWait_IsRefused_ByAddAndByReplace_ChangingNothing()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        (await store.AddRecurringJobAsync(Job(), Ct)).Should().BeTrue();
+        var read = (await store.GetRecurringJobsAsync(Ct)).Single();
+        var queued = Job("queued") with { OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 3 };
+
+        await FluentActions.Awaiting(() => store.AddRecurringJobAsync(queued, Ct))
+            .Should().ThrowAsync<NotSupportedException>().WithMessage("*\"queued\" was not stored or changed*");
+        await FluentActions.Awaiting(() => store.ReplaceRecurringJobAsync(read, read with { OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 2 }, Ct))
+            .Should().ThrowAsync<NotSupportedException>();
+
+        (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Which.Should().Be(read);
+    }
+}

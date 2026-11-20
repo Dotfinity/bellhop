@@ -307,6 +307,15 @@ internal sealed class DisposableJobStore : IJobStore, IDisposable
 
     public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) => Task.FromResult(false);
 
+    public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<OccurrenceDecision>>([]);
+
+    public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<RecurringOccurrence>>([]);
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);

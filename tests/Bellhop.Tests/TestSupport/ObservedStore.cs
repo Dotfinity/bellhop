@@ -35,6 +35,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _schemaReads;
     private int _migrateCalls;
     private int _cancellationReads;
+    private int _waitingStartCalls;
     private Exception? _schemaFailure;
 
     public IJobStore Inner => inner;
@@ -693,6 +694,38 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
         return await inner.ReplaceRecurringJobAsync(read, replacement, ct);
     }
+
+    /// <summary>Thrown by CreateOccurrenceAsync instead of creating the occurrence.</summary>
+    public Exception? OccurrenceFailure { get; set; }
+
+    /// <summary>Thrown by StartWaitingOccurrencesAsync instead of starting occurrences.</summary>
+    public Exception? WaitingStartFailure { get; set; }
+
+    /// <summary>The StartWaitingOccurrencesAsync calls that have answered or thrown.</summary>
+    public int WaitingStartCalls => Volatile.Read(ref _waitingStartCalls);
+
+    public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
+        OccurrenceFailure is { } failure ? Task.FromException<OccurrenceDecision>(failure) : inner.CreateOccurrenceAsync(occurrence, node, ct);
+
+    public async Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct)
+    {
+        try
+        {
+            if (WaitingStartFailure is { } failure)
+            {
+                throw failure;
+            }
+
+            return await inner.StartWaitingOccurrencesAsync(maxCount, node, ct);
+        }
+        finally
+        {
+            Interlocked.Increment(ref _waitingStartCalls);
+        }
+    }
+
+    public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
+        inner.GetOccurrencesAsync(recurringJobName, ct);
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

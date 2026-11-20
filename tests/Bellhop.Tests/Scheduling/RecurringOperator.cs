@@ -30,11 +30,12 @@ internal sealed class RecurringOperator : IAsyncDisposable
 
     public IRecurringJobManager Manager => Node.Host.Services.GetRequiredService<IRecurringJobManager>();
 
-    public static async Task<RecurringOperator> StartAsync(DateTimeOffset storeNow)
+    /// <param name="configure">More registrations for the node, such as an observer of job events.</param>
+    public static async Task<RecurringOperator> StartAsync(DateTimeOffset storeNow, Action<BellhopBuilder>? configure = null)
     {
         var storeClock = new ManualClock(storeNow);
         var memory = new InMemoryJobStore(storeClock);
-        return new RecurringOperator(storeClock, memory, await JobNode.StartAsync(memory));
+        return new RecurringOperator(storeClock, memory, await JobNode.StartAsync(memory, configure: configure));
     }
 
     /// <summary>Every stored recurring job, as the store has them now.</summary>

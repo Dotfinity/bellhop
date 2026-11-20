@@ -200,6 +200,31 @@ public sealed class RecurringEditTests
 
     [Fact]
     [Trait("Req", "REQ-212")]
+    [Trait("Req", "REQ-233")]
+    public async Task EditingOnlyTheQueuesMaximum_StoresIt_AndARefusedMaximumChangesNothing()
+    {
+        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Queue }, ct: Ct);
+        var before = (await op.Memory.RecurringAsync("tenant-7-export"))!;
+
+        (await op.Manager.AddOrUpdateAsync<PlainJob>(
+            "tenant-7-export", "0 * * * *", options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 3 }, ct: Ct))
+            .Should().BeFalse("the stored job was updated");
+
+        var edited = (await op.Memory.RecurringAsync("tenant-7-export"))!;
+        edited.Should().BeEquivalentTo(before with { MaxQueuedOccurrences = 3 }, o => o.Excluding(j => j.Version));
+        edited.Version.Should().NotBe(before.Version, "a new maximum is a change");
+        op.Node.Logged("RecurringJobEdited").Should().ContainSingle();
+
+        var act = () => op.Manager.AddOrUpdateAsync<PlainJob>(
+            "tenant-7-export", "0 * * * *", options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Skip, MaxQueuedOccurrences = 3 }, ct: Ct);
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.Message.Should().Contain("\"tenant-7-export\"").And.Contain("the OverlapPolicy is Skip");
+        (await op.Memory.RecurringAsync("tenant-7-export")).Should().Be(edited);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-212")]
     public async Task EditingWithAnotherJobType_IsRejected_AndChangesNothing()
     {
         await using var op = await RecurringOperator.StartAsync(StoreNow);

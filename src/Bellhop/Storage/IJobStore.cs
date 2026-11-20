@@ -714,6 +714,7 @@ public interface IJobStore : IJobIndex
     /// <returns>True when the job was stored; false when a recurring job with its name exists, which is left as it was.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="job"/> is not one every store can keep.</exception>
+    /// <exception cref="NotSupportedException">The store cannot keep something the job asks for; nothing was stored.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct);
 
@@ -735,6 +736,88 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentException">
     /// <paramref name="replacement"/> has another name than <paramref name="read"/>, or is not one every store can keep.
     /// </exception>
+    /// <exception cref="NotSupportedException">The store cannot keep something the replacement asks for; nothing was changed.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct);
+
+    /// <summary>
+    /// Creates an occurrence of a recurring job and decides it by the request's overlap policy, against the earlier
+    /// occurrences of the recurring job with that name, in one atomic step. Reads the store's clock once.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An earlier occurrence is in the way while it is <see cref="RecurringOccurrenceState.Waiting"/>, or
+    /// <see cref="RecurringOccurrenceState.Started"/> with a job that is unfinished: stored, and not
+    /// <see cref="JobState.Succeeded"/>, <see cref="JobState.DeadLettered"/>, <see cref="JobState.Cancelled"/> or
+    /// <see cref="JobState.Unroutable"/>. A job that left one of those states again, such as an Unroutable job returned
+    /// to Enqueued, is unfinished again. With nothing in the way the occurrence starts, whatever the policy. Otherwise
+    /// <see cref="OverlapPolicy.Skip"/> skips it with <see cref="RecurringOccurrenceSkipReason.Overlap"/>;
+    /// <see cref="OverlapPolicy.Queue"/> records it waiting while fewer than <see cref="NewOccurrence.MaxQueuedOccurrences"/>
+    /// occurrences of the recurring job wait, and skips it with <see cref="RecurringOccurrenceSkipReason.QueueFull"/>
+    /// when that many do; <see cref="OverlapPolicy.Allow"/> starts it; <see cref="OverlapPolicy.CancelPrevious"/> starts
+    /// it and cancels every earlier occurrence's unfinished job as <see cref="CancelJobAsync"/> does, with reason
+    /// <see cref="JobTransitionReason.Cancelled"/>: at once when it is not processing, and by recording its cancellation
+    /// request when it is.
+    /// </para>
+    /// <para>
+    /// An occurrence that starts gets the request's job, created as <see cref="CreateJobAsync"/> creates a job without a
+    /// time and recorded with reason <see cref="JobTransitionReason.Created"/>, and every earlier occurrence's
+    /// <see cref="JobState.Unroutable"/> job is cancelled with reason <see cref="JobTransitionReason.Superseded"/>. A
+    /// skipped or waiting occurrence changes no job. The decision, the occurrence, its job and every cancellation are one
+    /// write: concurrent calls for one recurring job, from any number of threads or nodes, decide one after another, so
+    /// two of them never both find nothing in the way.
+    /// </para>
+    /// <para>
+    /// The decision never fails because of what is in the way. The recurring job's definition is not read or changed,
+    /// so the call works whatever its state, and whether it is stored. A store that cannot keep occurrences throws
+    /// <see cref="NotSupportedException"/> and changes nothing.
+    /// </para>
+    /// </remarks>
+    /// <param name="occurrence">The occurrence, its policy and its job.</param>
+    /// <param name="node">The id of the node that creates it, recorded with every job transition the call makes.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The occurrence as stored, the job it enqueued, and the earlier jobs the call cancelled or requested to cancel.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="occurrence"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="NotSupportedException">The store cannot keep occurrences; nothing was changed.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Starts waiting occurrences whose turn has come: for each recurring job with a waiting occurrence, the earliest one
+    /// once none of the occurrences created before it is in the way, as <see cref="CreateOccurrenceAsync"/> judges it.
+    /// Reads the store's clock once.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Each start is one atomic step that checks the occurrences again: the occurrence's job, the one it was created
+    /// with, is created as <see cref="CreateOccurrenceAsync"/> creates it, the occurrence is recorded
+    /// <see cref="RecurringOccurrenceState.Started"/> with that job, and every earlier occurrence's
+    /// <see cref="JobState.Unroutable"/> job is cancelled with reason <see cref="JobTransitionReason.Superseded"/>. Since
+    /// the started job is then unfinished, the occurrences behind it keep waiting, so a recurring job's waiting
+    /// occurrences start one at a time in the order they were created.
+    /// </para>
+    /// <para>
+    /// Callers on any number of nodes at once start each waiting occurrence once, with one job. A call that fails or is
+    /// cancelled after it started may have started some occurrences; calling again starts the rest. A store that keeps
+    /// no occurrences starts none.
+    /// </para>
+    /// </remarks>
+    /// <param name="maxCount">The most occurrences to start, at least 1.</param>
+    /// <param name="node">The id of the node that starts them.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>What each start did; fewer than <paramref name="maxCount"/>, possibly none, when no more could start.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct);
+
+    /// <summary>Reads every occurrence of the recurring job with the given name, oldest first. Changes nothing.</summary>
+    /// <param name="recurringJobName">The recurring job's name; it need not be stored any more.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The occurrences as they are now; empty when there are none, also from a store that keeps none.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="recurringJobName"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct);
 }

@@ -65,6 +65,7 @@ public static class BellhopServiceCollectionExtensions
         services.TryAddSingleton<JobEventDispatcher>();
         services.TryAddSingleton<HealthSignals>();
         services.TryAddSingleton<CodeRecurringJobs>();
+        services.TryAddSingleton<RecurringOccurrences>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringDefinitionCheck>());
         services.TryAddSingleton<ClockSkewMonitor>();
         registration.AddStoreServices(services);

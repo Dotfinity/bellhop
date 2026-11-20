@@ -1,6 +1,7 @@
 using System.Text;
 using Bellhop.Jobs;
 using Bellhop.Logging;
+using Bellhop.Nodes;
 using Bellhop.Serialization;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
@@ -17,7 +18,9 @@ internal sealed class RecurringJobManager(
     JobRegistry jobs,
     JobPayloads payloads,
     CodeRecurringJobs code,
+    RecurringOccurrences occurrences,
     NodeStore node,
+    NodeIdentity identity,
     IOptions<BellhopOptions> bellhopOptions,
     ILogger<RecurringJobManager> logger) : IRecurringJobManager
 {
@@ -74,6 +77,7 @@ internal sealed class RecurringJobManager(
             TimeZone = definition.TimeZone,
             MisfirePolicy = definition.MisfirePolicy,
             OverlapPolicy = definition.OverlapPolicy,
+            MaxQueuedOccurrences = definition.MaxQueuedOccurrences,
             Payload = definition.Payload,
         };
         if (updated == stored)
@@ -124,12 +128,23 @@ internal sealed class RecurringJobManager(
         return true;
     }
 
-    public Task TriggerAsync(string name, object? job = null, CancellationToken ct = default)
+    public async Task<RecurringOccurrence> TriggerAsync(string name, object? job = null, CancellationToken ct = default)
     {
         RequireName(name);
-        throw new NotSupportedException(
-            $"The recurring job \"{name}\" was not triggered: this version of Bellhop does not trigger recurring jobs yet, " +
-            "because it cannot yet decide an occurrence by the job's overlap policy. Nothing was changed.");
+        var store = node.Get();
+        var action = $"trigger the recurring job \"{name}\"";
+        var stored = await RequireStoredAsync(store, name, action, ct).ConfigureAwait(false);
+
+        // The definition is only read: a trigger now changes neither the job's state nor its next run.
+        var request = occurrences.Prepare(stored, job);
+        var decision = await CallStoreAsync(
+            async () => await store.CreateOccurrenceAsync(request, identity.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                $"The store {store.GetType().FullName} returned nothing from CreateOccurrenceAsync; it must return what it decided."),
+            action,
+            ct,
+            isRejection: static exception => exception is NotSupportedException).ConfigureAwait(false);
+        await occurrences.ReportAsync(store, decision, ct).ConfigureAwait(false);
+        return decision.Occurrence;
     }
 
     public async Task<bool> PauseAsync(string name, CancellationToken ct = default)
@@ -216,7 +231,7 @@ internal sealed class RecurringJobManager(
         var store = node.Get();
         await RequireStoredAsync(store, name, $"read the last outcome of the recurring job \"{name}\"", ct).ConfigureAwait(false);
 
-        // No occurrence is created yet, so no outcome is ever recorded.
+        // This version records no occurrence's outcome yet.
         return null;
     }
 
@@ -273,6 +288,7 @@ internal sealed class RecurringJobManager(
             TimeZone = options.TimeZone,
             MisfirePolicy = options.MisfirePolicy,
             OverlapPolicy = options.OverlapPolicy,
+            MaxQueuedOccurrences = options.MaxQueuedOccurrences,
             Payload = job is null ? null : WritePayload(registration, job),
         };
         return (definition, parsed, zone);
@@ -349,13 +365,16 @@ internal sealed class RecurringJobManager(
             action,
             ct);
 
-    private async Task<T> CallStoreAsync<T>(Func<Task<T>> call, string action, CancellationToken ct)
+    // isRejection picks out what the store's contract documents as refusing the call before it changed anything, which
+    // is thrown without the entry that says the change may have been made.
+    private async Task<T> CallStoreAsync<T>(Func<Task<T>> call, string action, CancellationToken ct, Func<Exception, bool>? isRejection = null)
     {
         try
         {
             return await call().ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception exception) when ((exception is not OperationCanceledException || !ct.IsCancellationRequested) &&
+            isRejection?.Invoke(exception) != true)
         {
             BellhopLog.RecurringManagementFailed(logger, action, exception);
             throw;

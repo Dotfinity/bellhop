@@ -106,6 +106,18 @@ public sealed class CodeRecurringJobTests
         Code(payload: "").DefinitionHash.Should().NotBe(Code(payload: null).DefinitionHash, "an empty payload is not no payload");
     }
 
+    [Fact]
+    [Trait("Req", "REQ-204")]
+    [Trait("Req", "REQ-233")]
+    public void Create_KeepsTheQueuesMaximum_WhichTheHashCovers()
+    {
+        var plain = Code(options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Queue });
+        var three = Code(options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 3 });
+
+        (plain.Create(NineThirty).MaxQueuedOccurrences, three.Create(NineThirty).MaxQueuedOccurrences).Should().Be((1, 3));
+        three.DefinitionHash.Should().NotBe(plain.DefinitionHash, "the maximum is part of the code definition");
+    }
+
     [Theory]
     [Trait("Req", "REQ-204")]
     [Trait("Req", "REQ-202")]

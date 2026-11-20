@@ -286,6 +286,7 @@ public sealed class RecurringStoreTests
         { "a job name that is not valid", Job() with { JobName = "" } },
         { "an undefined state", Job() with { State = (RecurringJobState)9 } },
         { "an undefined policy", Job() with { OrphanPolicy = (OrphanPolicy)9 } },
+        { "a queue maximum below 1", Job() with { OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 0 } },
         { "an orphan with no earlier state", Job(state: RecurringJobState.Orphaned) with { StateBeforeOrphan = null } },
         { "an orphan whose earlier state is orphaned", Job(state: RecurringJobState.Orphaned) with { StateBeforeOrphan = RecurringJobState.Orphaned } },
         { "an earlier state on a job that is not orphaned", Job() with { StateBeforeOrphan = RecurringJobState.Paused } },

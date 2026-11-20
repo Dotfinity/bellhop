@@ -170,6 +170,15 @@ public sealed class NoWorkerDashboardTests
         public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) =>
             inner.ReplaceRecurringJobAsync(read, replacement, ct);
 
+        public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
+            inner.CreateOccurrenceAsync(occurrence, node, ct);
+
+        public Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct) =>
+            inner.StartWaitingOccurrencesAsync(maxCount, node, ct);
+
+        public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
+            inner.GetOccurrencesAsync(recurringJobName, ct);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.RemoveAsync(jobId, index, value, ct);

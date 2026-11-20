@@ -20,7 +20,7 @@ public sealed class EnumValuesTests
         [typeof(JobCreationOutcome)] = "Created=0 Duplicate=1 Rescheduled=2",
         [typeof(JobState)] = "Scheduled=0 Enqueued=1 Processing=2 Succeeded=3 Failed=4 DeadLettered=5 Cancelled=6 Awaiting=7 Unroutable=8",
         [typeof(JobTransitionReason)] =
-            "Created=0 Promoted=1 Claimed=2 Succeeded=3 Unroutable=4 HandlerRegistered=5 Failed=6 AttemptsExhausted=7 RetryDeclined=8 PermanentFailure=9 Interrupted=10 Timeout=11 Shutdown=12 Cancelled=13 Requeued=14",
+            "Created=0 Promoted=1 Claimed=2 Succeeded=3 Unroutable=4 HandlerRegistered=5 Failed=6 AttemptsExhausted=7 RetryDeclined=8 PermanentFailure=9 Interrupted=10 Timeout=11 Shutdown=12 Cancelled=13 Requeued=14 Superseded=15",
         [typeof(JobRequeueOutcome)] = "Requeued=0 StateRefused=1 KeyHeld=2",
         [typeof(MisfirePolicy)] = "RunOnce=0 Skip=1 RunAll=2",
         [typeof(NodeStartupStage)] = "NeedsNoStore=0 ReadsStoredData=1 Reconcile=2",
@@ -31,6 +31,8 @@ public sealed class EnumValuesTests
         [typeof(RecurringJobOutcomeKind)] = "Succeeded=0 DeadLettered=1 Cancelled=2 Skipped=3",
         [typeof(RecurringJobRejection)] = "NameTaken=0 DefinedInCode=1 DefinedInConfiguration=2 WouldBeRecreated=3 NotFound=4 Orphaned=5 Changed=6",
         [typeof(RecurringJobState)] = "Active=0 Paused=1 Orphaned=2",
+        [typeof(RecurringOccurrenceSkipReason)] = "Overlap=0 QueueFull=1",
+        [typeof(RecurringOccurrenceState)] = "Waiting=0 Started=1 Skipped=2",
         [typeof(StoreCapabilities)] = "None=0 TransactionalEnqueue=1 PushNotifications=2 ResultStorage=4",
         [typeof(TimeMode)] = "Utc=0 Local=1",
     };

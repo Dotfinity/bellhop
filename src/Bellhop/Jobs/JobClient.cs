@@ -233,18 +233,7 @@ internal sealed class JobClient(
         var registration = FindRegistration(job.GetType(), declaredType);
         RejectUnsupported(options);
         var metadata = jobs.GetMetadata(registration);
-        var queue = options?.Queue ?? metadata.Queue ?? BellhopWorkerOptions.DefaultQueue;
-        if (NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is { } problem)
-        {
-            var source = options?.Queue is null
-                ? $"The queue configured for job \"{registration.Name}\""
-                : $"{nameof(EnqueueOptions)}.{nameof(EnqueueOptions.Queue)}";
-            throw new ArgumentException(
-                $"{source} is not a valid queue name, so nothing was stored. {problem} A queue name is 1 to " +
-                $"{NewJob.MaxQueueLength} characters, with no control character and no white space at either end.",
-                nameof(options));
-        }
-
+        var queue = ResolveQueue(options, metadata, registration.Name);
         var limits = bellhopOptions.Value;
         var (maxAttempts, retryDelays) = ResolveRetries(options, metadata, limits);
         var timeout = ResolveTimeout(options, metadata, limits);
@@ -418,8 +407,27 @@ internal sealed class JobClient(
             $"{nameof(EnqueueOptions.Transaction)} unset.");
     }
 
+    /// <summary>Per enqueue, then the job type's, then the default queue; the job is stored in what wins.</summary>
+    /// <exception cref="ArgumentException">The queue that wins is not a valid queue name.</exception>
+    internal static string ResolveQueue(EnqueueOptions? options, JobMetadata metadata, string jobName)
+    {
+        var queue = options?.Queue ?? metadata.Queue ?? BellhopWorkerOptions.DefaultQueue;
+        if (NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is { } problem)
+        {
+            var source = options?.Queue is null
+                ? $"The queue configured for job \"{jobName}\""
+                : $"{nameof(EnqueueOptions)}.{nameof(EnqueueOptions.Queue)}";
+            throw new ArgumentException(
+                $"{source} is not a valid queue name, so nothing was stored. {problem} A queue name is 1 to " +
+                $"{NewJob.MaxQueueLength} characters, with no control character and no white space at either end.",
+                nameof(options));
+        }
+
+        return queue;
+    }
+
     /// <summary>Per enqueue, then the job type's, then the global settings; the job is stored with what wins.</summary>
-    private static (int MaxAttempts, IReadOnlyList<TimeSpan> RetryDelays) ResolveRetries(
+    internal static (int MaxAttempts, IReadOnlyList<TimeSpan> RetryDelays) ResolveRetries(
         EnqueueOptions? options, JobMetadata metadata, BellhopOptions global)
     {
         if (options?.MaxAttempts is < 1)
@@ -443,7 +451,7 @@ internal sealed class JobClient(
     }
 
     /// <summary>Per enqueue, then the job type's, then the global DefaultJobTimeout; the job is stored with what wins.</summary>
-    private static TimeSpan ResolveTimeout(EnqueueOptions? options, JobMetadata metadata, BellhopOptions global)
+    internal static TimeSpan ResolveTimeout(EnqueueOptions? options, JobMetadata metadata, BellhopOptions global)
     {
         if (options?.Timeout is { } given && JobTimeout.FindProblem(given) is { } problem)
         {

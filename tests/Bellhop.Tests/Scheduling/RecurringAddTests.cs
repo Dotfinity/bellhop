@@ -86,6 +86,47 @@ public sealed class RecurringAddTests
 
     [Fact]
     [Trait("Req", "REQ-208")]
+    [Trait("Req", "REQ-233")]
+    public async Task AddingUnderQueue_StoresItsMaximum_AndOneWhenNoneIsGiven()
+    {
+        await using var op = await RecurringOperator.StartAsync(StoreNow);
+
+        await op.Manager.AddAsync<PlainJob>("queue-3", "0 * * * *", options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 3 }, ct: Ct);
+        await op.Manager.AddAsync<PlainJob>("plain-queue", "0 * * * *", options: new RecurringJobOptions { OverlapPolicy = OverlapPolicy.Queue }, ct: Ct);
+
+        (await op.StoredAsync()).Select(j => (j.Name, j.OverlapPolicy, j.MaxQueuedOccurrences)).Should().Equal(
+            ("plain-queue", OverlapPolicy.Queue, 1), ("queue-3", OverlapPolicy.Queue, 3));
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-233")]
+    [Trait("Req", "REQ-209")]
+    [InlineData(OverlapPolicy.Queue, 0, "MaxQueuedOccurrences 0 is less than 1")]
+    [InlineData(OverlapPolicy.Queue, -2, "MaxQueuedOccurrences -2 is less than 1")]
+    [InlineData(OverlapPolicy.Skip, 2, "the OverlapPolicy is Skip")]
+    [InlineData(OverlapPolicy.Allow, 3, "the OverlapPolicy is Allow")]
+    [InlineData(OverlapPolicy.CancelPrevious, 2, "the OverlapPolicy is CancelPrevious")]
+    public async Task AddingWithAQueueMaximumThatDoesNotFitThePolicy_IsRejectedSayingWhy_AndStoresNothing(OverlapPolicy policy, int max, string problem)
+    {
+        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        var options = new RecurringJobOptions { OverlapPolicy = policy, MaxQueuedOccurrences = max };
+
+        foreach (var add in new Func<Task>[]
+        {
+            () => op.Manager.AddAsync<PlainJob>("tenant-7-export", "0 * * * *", options: options, ct: Ct),
+            () => op.Manager.AddOrUpdateAsync<PlainJob>("tenant-7-export", "0 * * * *", options: options, ct: Ct),
+        })
+        {
+            var rejection = (await add.Should().ThrowAsync<ArgumentException>()).Which;
+            rejection.ParamName.Should().Be("options");
+            rejection.Message.Should().Contain("\"tenant-7-export\"").And.Contain(problem).And.Contain("nothing was stored");
+        }
+
+        (await op.StoredAsync()).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-208")]
     public async Task AddingWithOrphanPolicyOrAllowRuntimeOverride_StoresTheDefaults_WhichOnlyCodeDefinedJobsUse()
     {
         await using var op = await RecurringOperator.StartAsync(StoreNow);

@@ -86,7 +86,15 @@ public sealed class InMemoryJobStore : IJobStore
     // so no change of state has to update this.
     private readonly Dictionary<string, StoredJob> _keyTakers = new(StringComparer.Ordinal);
 
+    // Every occurrence by recurring job name, in creation order. Keyed by name, so a removed job's occurrences still
+    // count for one created again with its name.
+    private readonly Dictionary<string, List<StoredOccurrence>> _occurrences = new(StringComparer.Ordinal);
+
+    // The recurring jobs with a waiting occurrence: exactly the ones a waiting start can move.
+    private readonly SortedSet<string> _waitingNames = new(StringComparer.Ordinal);
+
     private long _lastId;
+    private long _lastOccurrenceId;
     private long _lastLeaseToken;
     private long _lastEnqueueOrder;
     private long _lastRecurringVersion;
@@ -465,31 +473,9 @@ public sealed class InMemoryJobStore : IJobStore
 
         lock (_gate)
         {
-            if (_jobs.GetValueOrDefault(jobId) is not { } job)
-            {
-                return Task.FromResult<JobCancellation?>(null);
-            }
-
-            var previous = job.State;
-            var changed = true;
-            switch (job.State)
-            {
-                case JobState.Processing:
-                    changed = !job.CancellationRequested;
-                    job.CancellationRequested = true;
-                    break;
-                case JobState.Scheduled or JobState.Enqueued or JobState.Awaiting or JobState.Failed or JobState.Unroutable:
-                    RemoveFromQueues(job);
-                    job.State = JobState.Cancelled;
-                    job.RetryAt = null;
-                    job.Record(previous, JobState.Cancelled, Now(), node, JobTransitionReason.Cancelled);
-                    break;
-                default:
-                    changed = false;
-                    break;
-            }
-
-            return Task.FromResult<JobCancellation?>(new JobCancellation(job.ToInfo(), previous, changed));
+            return Task.FromResult<JobCancellation?>(_jobs.GetValueOrDefault(jobId) is { } job
+                ? Cancel(job, Now(), node, JobTransitionReason.Cancelled)
+                : null);
         }
     }
 
@@ -949,6 +935,115 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <inheritdoc/>
+    public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(occurrence);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            var name = occurrence.RecurringJobName;
+            if (!_occurrences.TryGetValue(name, out var earlier))
+            {
+                earlier = [];
+                _occurrences.Add(name, earlier);
+            }
+
+            var created = new StoredOccurrence(++_lastOccurrenceId, name, occurrence.ScheduledFor ?? now, occurrence.Job);
+            var inTheWay = earlier.Where(IsInTheWay).ToList();
+            var cancellations = new List<JobCancellation>();
+            JobInfo? started = null;
+            if (inTheWay.Count == 0 || occurrence.OverlapPolicy is OverlapPolicy.Allow or OverlapPolicy.CancelPrevious)
+            {
+                if (occurrence.OverlapPolicy == OverlapPolicy.CancelPrevious)
+                {
+                    // A waiting occurrence in the way has no job to cancel.
+                    foreach (var previous in inTheWay.Where(o => o.JobId is not null))
+                    {
+                        cancellations.Add(Cancel(_jobs[previous.JobId!], now, node, JobTransitionReason.Cancelled));
+                    }
+                }
+
+                started = Start(created, earlier, now, node, cancellations);
+            }
+            else if (occurrence.OverlapPolicy == OverlapPolicy.Queue &&
+                earlier.Count(o => o.State == RecurringOccurrenceState.Waiting) < occurrence.MaxQueuedOccurrences)
+            {
+                created.State = RecurringOccurrenceState.Waiting;
+                _waitingNames.Add(name);
+            }
+            else
+            {
+                created.Skip(occurrence.OverlapPolicy == OverlapPolicy.Queue
+                    ? RecurringOccurrenceSkipReason.QueueFull
+                    : RecurringOccurrenceSkipReason.Overlap);
+            }
+
+            earlier.Add(created);
+            return Task.FromResult(new OccurrenceDecision(created.ToRecord(), started, cancellations));
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>This store goes through the recurring jobs with a waiting occurrence in name order.</remarks>
+    public Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            var decisions = new List<OccurrenceDecision>();
+            foreach (var name in _waitingNames.ToList())
+            {
+                if (decisions.Count == maxCount)
+                {
+                    break;
+                }
+
+                var all = _occurrences[name];
+                var first = all.FindIndex(o => o.State == RecurringOccurrenceState.Waiting);
+                var earlier = all.GetRange(0, first);
+                if (earlier.Exists(IsInTheWay))
+                {
+                    continue;
+                }
+
+                var waiting = all[first];
+                var cancellations = new List<JobCancellation>();
+                var started = Start(waiting, earlier, now, node, cancellations);
+                if (!all.Exists(o => o.State == RecurringOccurrenceState.Waiting))
+                {
+                    _waitingNames.Remove(name);
+                }
+
+                decisions.Add(new OccurrenceDecision(waiting.ToRecord(), started, cancellations));
+            }
+
+            return Task.FromResult<IReadOnlyList<OccurrenceDecision>>(decisions);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(recurringJobName);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<RecurringOccurrence>>(
+                _occurrences.TryGetValue(recurringJobName, out var occurrences)
+                    ? occurrences.Select(o => o.ToRecord()).ToList()
+                    : []);
+        }
+    }
+
     /// <summary>
     /// The names of the active recurring jobs whose NextRunAt has come by <paramref name="asOf"/>, earliest first,
     /// read from the NextRunAt index rather than from every definition.
@@ -1146,6 +1241,68 @@ public sealed class InMemoryJobStore : IJobStore
         {
             _recurringDue.Remove((nextRunAt, stored.Name));
         }
+    }
+
+    /// <summary>
+    /// Cancels a job as <see cref="CancelJobAsync"/> does: at once unless it is processing, when its cancellation is
+    /// requested instead; a finished job is left as it is.
+    /// </summary>
+    private JobCancellation Cancel(StoredJob job, DateTimeOffset now, string node, JobTransitionReason reason)
+    {
+        var previous = job.State;
+        var changed = true;
+        switch (job.State)
+        {
+            case JobState.Processing:
+                changed = !job.CancellationRequested;
+                job.CancellationRequested = true;
+                break;
+            case JobState.Scheduled or JobState.Enqueued or JobState.Awaiting or JobState.Failed or JobState.Unroutable:
+                RemoveFromQueues(job);
+                job.State = JobState.Cancelled;
+                job.RetryAt = null;
+                job.Record(previous, JobState.Cancelled, now, node, reason);
+                break;
+            default:
+                changed = false;
+                break;
+        }
+
+        return new JobCancellation(job.ToInfo(), previous, changed);
+    }
+
+    /// <summary>
+    /// Whether an occurrence holds back a later one: it waits, or its job is unfinished. A job no longer stored, or
+    /// Unroutable, holds nothing back.
+    /// </summary>
+    private bool IsInTheWay(StoredOccurrence occurrence) =>
+        occurrence.State == RecurringOccurrenceState.Waiting ||
+        (occurrence.JobId is { } id && _jobs.GetValueOrDefault(id) is { } job && IsUnfinished(job.State));
+
+    /// <summary>Whether a job in the state is unfinished for overlap: every state but Succeeded, DeadLettered, Cancelled and Unroutable.</summary>
+    private static bool IsUnfinished(JobState state) =>
+        state is not (JobState.Succeeded or JobState.DeadLettered or JobState.Cancelled or JobState.Unroutable);
+
+    /// <summary>
+    /// Enqueues the occurrence's job, records the occurrence as started, and supersedes the Unroutable jobs of the
+    /// occurrences created before it, all in the caller's write.
+    /// </summary>
+    private JobInfo Start(
+        StoredOccurrence occurrence, List<StoredOccurrence> earlier, DateTimeOffset now, string node, List<JobCancellation> cancellations)
+    {
+        var job = Insert(occurrence.TakeJob(), JobState.Enqueued, now, scheduledAt: null, retryAt: null);
+        job.Record(null, JobState.Enqueued, now, node, JobTransitionReason.Created);
+        occurrence.State = RecurringOccurrenceState.Started;
+        occurrence.JobId = job.Id;
+        foreach (var previous in earlier)
+        {
+            if (previous.JobId is { } id && _jobs.GetValueOrDefault(id) is { State: JobState.Unroutable } unroutable)
+            {
+                cancellations.Add(Cancel(unroutable, now, node, JobTransitionReason.Superseded));
+            }
+        }
+
+        return job.ToInfo();
     }
 
     private static DateTimeOffset Later(DateTimeOffset now, TimeSpan duration, string what = "the lease duration") =>
@@ -1445,6 +1602,45 @@ public sealed class InMemoryJobStore : IJobStore
             TraceParent = job.TraceParent,
             TraceState = job.TraceState,
             Parameters = Parameters,
+        };
+    }
+
+    /// <summary>An occurrence as the store holds it; only code under the store's lock touches it.</summary>
+    private sealed class StoredOccurrence(long id, string recurringJobName, DateTimeOffset scheduledFor, NewJob job)
+    {
+        // Kept only until the occurrence starts: a waiting occurrence enqueues the job it was created with.
+        private NewJob? _job = job;
+
+        public long Id { get; } = id;
+
+        public RecurringOccurrenceState State { get; set; }
+
+        public JobId? JobId { get; set; }
+
+        public RecurringOccurrenceSkipReason? SkipReason { get; private set; }
+
+        public NewJob TakeJob()
+        {
+            var taken = _job ?? throw new InvalidOperationException($"Occurrence {Id} has already started or been skipped.");
+            _job = null;
+            return taken;
+        }
+
+        public void Skip(RecurringOccurrenceSkipReason reason)
+        {
+            State = RecurringOccurrenceState.Skipped;
+            SkipReason = reason;
+            _job = null;
+        }
+
+        public RecurringOccurrence ToRecord() => new()
+        {
+            Id = Id,
+            RecurringJobName = recurringJobName,
+            State = State,
+            ScheduledFor = scheduledFor,
+            JobId = JobId,
+            SkipReason = SkipReason,
         };
     }
 }

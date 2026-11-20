@@ -156,6 +156,7 @@ internal sealed record JobMetadata
             TimeZone = definition.TimeZone,
             MisfirePolicy = definition.MisfirePolicy,
             OverlapPolicy = definition.OverlapPolicy,
+            MaxQueuedOccurrences = definition.MaxQueuedOccurrences,
             OrphanPolicy = definition.OrphanPolicy,
             AllowRuntimeOverride = definition.AllowRuntimeOverride,
         };

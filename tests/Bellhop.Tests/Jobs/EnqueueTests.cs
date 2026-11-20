@@ -771,6 +771,15 @@ public sealed class EnqueueTests
         public Task<bool> ReplaceRecurringJobAsync(RecurringJobRecord read, RecurringJobRecord? replacement, CancellationToken ct) =>
             _inner.ReplaceRecurringJobAsync(read, replacement, ct);
 
+        public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
+            _inner.CreateOccurrenceAsync(occurrence, node, ct);
+
+        public Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct) =>
+            _inner.StartWaitingOccurrencesAsync(maxCount, node, ct);
+
+        public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
+            _inner.GetOccurrencesAsync(recurringJobName, ct);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.AddAsync(jobId, index, value, ct);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.RemoveAsync(jobId, index, value, ct);

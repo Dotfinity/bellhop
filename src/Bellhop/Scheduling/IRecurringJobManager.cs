@@ -113,17 +113,47 @@ public interface IRecurringJobManager
     Task<bool> RemoveAsync(string name, CancellationToken ct = default);
 
     /// <summary>
-    /// Triggers a recurring job now, of any origin and in any state, optionally with another payload; its next run is
-    /// kept. This version does not trigger recurring jobs yet, so every call is refused and changes nothing.
+    /// Triggers a recurring job now, of any origin and in any state, optionally with another payload: it creates an
+    /// occurrence at once and decides it by the job's overlap policy, as a scheduled occurrence is decided. The job's
+    /// definition, state and next run are not changed, and the stored payload stays as it is.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An earlier occurrence of the job is in the way while it waits, or while its job is not Succeeded, DeadLettered,
+    /// Cancelled or Unroutable; a job waiting for its retry is in the way. With nothing in the way the occurrence starts:
+    /// its job is enqueued. Otherwise <see cref="OverlapPolicy.Skip"/> skips it,
+    /// <see cref="OverlapPolicy.Queue"/> makes it wait for the earlier ones to finish, or skips it once
+    /// <see cref="RecurringJobOptions.MaxQueuedOccurrences"/> occurrences wait, <see cref="OverlapPolicy.Allow"/> starts
+    /// it beside them, and <see cref="OverlapPolicy.CancelPrevious"/> starts it and cancels the earlier unfinished jobs,
+    /// at once or, for a processing one, by requesting its cancellation. Whenever an occurrence starts, an earlier
+    /// occurrence's Unroutable job is cancelled as superseded. All of this is one write, so concurrent triggers of one
+    /// job are decided one after another.
+    /// </para>
+    /// <para>
+    /// A skip is an answer, not a failure: the call returns the skipped occurrence and fails no job. The occurrence's job
+    /// is built as an enqueue of the job type builds it, with the job type's queue, priority, retries and timeout and no
+    /// unique key. Waiting occurrences start one at a time, in the order they were created, on a worker node within
+    /// about PollInterval of the earlier ones finishing.
+    /// </para>
+    /// </remarks>
     /// <param name="name">The recurring job's name.</param>
     /// <param name="job">The payload this occurrence gets in place of the stored one, an instance of the job's job type; null for the stored one.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>A task that completes once the occurrence is created.</returns>
+    /// <returns>The occurrence as the store decided it: started with its job's id, waiting, or skipped with the reason.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
-    /// <exception cref="ArgumentException">The name is not a valid recurring job name.</exception>
-    /// <exception cref="NotSupportedException">This version does not trigger recurring jobs.</exception>
-    Task TriggerAsync(string name, object? job = null, CancellationToken ct = default);
+    /// <exception cref="ArgumentException">
+    /// The name is not a valid recurring job name, or <paramref name="job"/> is not of the job's job type.
+    /// </exception>
+    /// <exception cref="RecurringJobRejectedException">No job with the name is stored (<see cref="RecurringJobRejection.NotFound"/>).</exception>
+    /// <exception cref="InvalidOperationException">The node is not running, or the job's job type is not registered on this node.</exception>
+    /// <exception cref="JobPayloadException">
+    /// The serializer could not write <paramref name="job"/>, or, for a job with no payload, could not read its job type
+    /// from an empty JSON object.
+    /// </exception>
+    /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
+    /// <exception cref="NotSupportedException">The store cannot keep occurrences; nothing was changed.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<RecurringOccurrence> TriggerAsync(string name, object? job = null, CancellationToken ct = default);
 
     /// <summary>Pauses an Active recurring job of any origin: it creates no occurrence until it is resumed. Its next run is kept.</summary>
     /// <param name="name">The recurring job's name.</param>

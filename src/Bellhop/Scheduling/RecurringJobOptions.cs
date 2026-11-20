@@ -20,6 +20,13 @@ public sealed record RecurringJobOptions
     /// <summary>What happens when an occurrence falls due before the earlier one finished; <see cref="OverlapPolicy.Skip"/> by default.</summary>
     public OverlapPolicy OverlapPolicy { get; init; }
 
+    /// <summary>
+    /// How many occurrences may wait at once under <see cref="OverlapPolicy.Queue"/>, at least 1; 1 by default. Beyond
+    /// it a new occurrence is skipped. Only <see cref="OverlapPolicy.Queue"/> keeps occurrences waiting, so with any
+    /// other policy it must stay 1.
+    /// </summary>
+    public int MaxQueuedOccurrences { get; init; } = 1;
+
     /// <summary>What happens once no running worker node declares the job; <see cref="OrphanPolicy.Orphan"/> by default.</summary>
     public OrphanPolicy OrphanPolicy { get; init; }
 
@@ -29,7 +36,10 @@ public sealed record RecurringJobOptions
     /// </summary>
     public bool AllowRuntimeOverride { get; init; }
 
-    /// <summary>Checks that every policy is defined and that the time mode and zone resolve to a zone.</summary>
+    /// <summary>
+    /// Checks that every policy is defined, that the queue's maximum fits the overlap policy, and that the time mode and
+    /// zone resolve to a zone.
+    /// </summary>
     /// <returns>The zone the schedule is evaluated in.</returns>
     /// <exception cref="ArgumentException">An option is not valid; the message says which and why.</exception>
     internal TimeZoneInfo Validate()
@@ -37,6 +47,22 @@ public sealed record RecurringJobOptions
         RequireDefined(MisfirePolicy, nameof(MisfirePolicy));
         RequireDefined(OverlapPolicy, nameof(OverlapPolicy));
         RequireDefined(OrphanPolicy, nameof(OrphanPolicy));
+        if (MaxQueuedOccurrences < 1)
+        {
+            throw new ArgumentException(
+                $"The {nameof(MaxQueuedOccurrences)} {MaxQueuedOccurrences} is less than 1; at least one occurrence must be able to wait.",
+                nameof(MaxQueuedOccurrences));
+        }
+
+        if (MaxQueuedOccurrences != 1 && OverlapPolicy != OverlapPolicy.Queue)
+        {
+            throw new ArgumentException(
+                $"The {nameof(MaxQueuedOccurrences)} is {MaxQueuedOccurrences}, but the {nameof(OverlapPolicy)} is {OverlapPolicy}, " +
+                $"which keeps no occurrence waiting. Set the {nameof(OverlapPolicy)} to {nameof(OverlapPolicy.Queue)}, or leave " +
+                $"{nameof(MaxQueuedOccurrences)} at 1.",
+                nameof(MaxQueuedOccurrences));
+        }
+
         return ScheduleTimeZone.Resolve(TimeMode, TimeZone);
     }
 

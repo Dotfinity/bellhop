@@ -799,6 +799,39 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// The schema has no occurrences yet, so every call is refused with <see cref="NotSupportedException"/> and changes
+    /// nothing, rather than enqueue a job no overlap policy decided.
+    /// </remarks>
+    public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(occurrence);
+        JobTransition.RequireNode(node, nameof(node));
+        throw new NotSupportedException(
+            $"This version of the PostgreSQL store does not keep recurring occurrences yet, so the recurring job " +
+            $"\"{occurrence.RecurringJobName}\" was not triggered and nothing was changed. Use the in-memory store to trigger recurring jobs.");
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The schema has no occurrences yet, so none is waiting and none starts.</remarks>
+    public Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult<IReadOnlyList<OccurrenceDecision>>([]);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>The schema has no occurrences yet, so the list is always empty.</remarks>
+    public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(recurringJobName);
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult<IReadOnlyList<RecurringOccurrence>>([]);
+    }
+
+    /// <inheritdoc/>
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -1053,8 +1086,16 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Version = reader.GetInt64(15),
     };
 
+    /// <exception cref="NotSupportedException">The job lets more than one occurrence wait, which the schema cannot keep yet.</exception>
     private static void AddRecurringJob(NpgsqlParameterCollection parameters, RecurringJobRecord job)
     {
+        if (job.MaxQueuedOccurrences != 1)
+        {
+            throw new NotSupportedException(
+                $"This version of the PostgreSQL store cannot keep a MaxQueuedOccurrences other than 1 yet, so the recurring job " +
+                $"\"{job.Name}\" was not stored or changed. Leave MaxQueuedOccurrences at 1, or use the in-memory store.");
+        }
+
         Add(parameters, "name", NpgsqlDbType.Text, job.Name);
         Add(parameters, "origin", NpgsqlDbType.Integer, (int)job.Origin);
         Add(parameters, "state", NpgsqlDbType.Integer, (int)job.State);

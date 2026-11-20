@@ -716,4 +716,55 @@ internal static partial class BellhopLog
         Message = "Bellhop could not {Action}. The failure is thrown to the caller. When the store failed or did not " +
             "answer, the change may still have been made; read the recurring jobs before calling again.")]
     public static partial void RecurringManagementFailed(ILogger logger, string action, Exception exception);
+
+    [LoggerMessage(EventId = 2117, EventName = "RecurringOccurrenceStarted", Level = LogLevel.Information,
+        Message = "Occurrence {OccurrenceId} of the recurring job \"{RecurringJobName}\", for {ScheduledFor:O}, started: " +
+            "job {JobId} (\"{JobName}\") is enqueued.")]
+    public static partial void RecurringOccurrenceStarted(
+        ILogger logger, long occurrenceId, string recurringJobName, DateTimeOffset scheduledFor, JobId? jobId, string? jobName);
+
+    [LoggerMessage(EventId = 2118, EventName = "RecurringOccurrenceWaiting", Level = LogLevel.Information,
+        Message = "Occurrence {OccurrenceId} of the recurring job \"{RecurringJobName}\", for {ScheduledFor:O}, waits: an " +
+            "earlier occurrence is waiting or has not finished, and the overlap policy is Queue. It starts once every " +
+            "earlier occurrence has finished.")]
+    public static partial void RecurringOccurrenceWaiting(ILogger logger, long occurrenceId, string recurringJobName, DateTimeOffset scheduledFor);
+
+    [LoggerMessage(EventId = 2119, EventName = "RecurringOccurrenceSkipped", Level = LogLevel.Information,
+        Message = "Occurrence {OccurrenceId} of the recurring job \"{RecurringJobName}\", for {ScheduledFor:O}, was skipped " +
+            "({SkipReason}): an earlier occurrence is waiting or has not finished, so the overlap policy started nothing.")]
+    public static partial void RecurringOccurrenceSkipped(
+        ILogger logger, long occurrenceId, string recurringJobName, DateTimeOffset scheduledFor, RecurringOccurrenceSkipReason? skipReason);
+
+    [LoggerMessage(EventId = 2120, EventName = "RecurringJobSuperseded", Level = LogLevel.Warning,
+        Message = "Job {JobId} (\"{JobName}\"), an earlier occurrence's job of the recurring job \"{RecurringJobName}\", was " +
+            "unroutable and was cancelled as superseded when occurrence {OccurrenceId} started, so only the newer job runs " +
+            "once a worker with its handler is running. The earlier run is lost; trigger the recurring job again to run it.")]
+    public static partial void RecurringJobSuperseded(ILogger logger, JobId jobId, string jobName, string recurringJobName, long occurrenceId);
+
+    [LoggerMessage(EventId = 2121, EventName = "RecurringPreviousCancelled", Level = LogLevel.Information,
+        Message = "Job {JobId} (\"{JobName}\"), an earlier occurrence's job of the recurring job \"{RecurringJobName}\", was " +
+            "cancelled from {FromState} because occurrence {OccurrenceId} started under the overlap policy CancelPrevious.")]
+    public static partial void RecurringPreviousCancelled(
+        ILogger logger, JobId jobId, string jobName, JobState fromState, string recurringJobName, long occurrenceId);
+
+    [LoggerMessage(EventId = 2122, EventName = "RecurringPreviousCancellationRequested", Level = LogLevel.Information,
+        Message = "The cancellation of job {JobId} (\"{JobName}\"), an earlier occurrence's job of the recurring job " +
+            "\"{RecurringJobName}\" that node {LeaseOwner} is running, was requested because occurrence {OccurrenceId} started " +
+            "under the overlap policy CancelPrevious. Both run until its handler honours its cancellation token.")]
+    public static partial void RecurringPreviousCancellationRequested(
+        ILogger logger, JobId jobId, string jobName, string? leaseOwner, string recurringJobName, long occurrenceId);
+
+    [LoggerMessage(EventId = 2123, EventName = "WaitingOccurrencesStartFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not start the recurring jobs' waiting occurrences whose turn has come (failed passes in a " +
+            "row: {FailedPasses}); it tries again in {Interval}. Until a pass succeeds, those occurrences keep waiting. While " +
+            "the failures last, they are logged at Debug as WaitingOccurrencesStillFailing, and here again once a minute.")]
+    public static partial void WaitingOccurrencesStartFailed(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2124, EventName = "WaitingOccurrencesStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not start the recurring jobs' waiting occurrences (failed passes in a row: {FailedPasses}); it tries again in {Interval}.")]
+    public static partial void WaitingOccurrencesStillFailing(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2125, EventName = "WaitingOccurrencesRecovered", Level = LogLevel.Information,
+        Message = "Bellhop starts the recurring jobs' waiting occurrences again, after {FailedPasses} failed passes in a row.")]
+    public static partial void WaitingOccurrencesRecovered(ILogger logger, int failedPasses);
 }

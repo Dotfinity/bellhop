@@ -1,5 +1,6 @@
 using Bellhop.Health;
 using Bellhop.Logging;
+using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -7,19 +8,27 @@ using Microsoft.Extensions.Options;
 namespace Bellhop.Nodes;
 
 /// <summary>
-/// The background duty that moves due scheduled and failed jobs to enqueued. Only the worker runs it, so a node
-/// without AddWorker promotes nothing.
+/// The background duty that moves due scheduled and failed jobs to enqueued, and starts the recurring jobs' waiting
+/// occurrences whose turn has come. Only the worker runs it, so a node without AddWorker promotes nothing.
 /// </summary>
 /// <remarks>
-/// Every worker node runs it at once, with no leader: the store moves each due job in one atomic step, against its own
-/// clock, so each is promoted exactly once. It runs right away and then every PollInterval, and again at once after a
-/// full batch. The node's clock only paces it; whether a job is due is the store's decision. While the store keeps
-/// failing, only the first failure and then one a minute are warnings, so an outage does not flood the log.
+/// <para>
+/// Every worker node runs it at once, with no leader: the store moves each due job, and starts each waiting
+/// occurrence, in one atomic step against its own clock, so each is promoted or started exactly once. It runs right
+/// away and then every PollInterval, and again at once after a full batch. The node's clock only paces it; whether a
+/// job is due is the store's decision.
+/// </para>
+/// <para>
+/// The two steps fail apart: a failing promotion does not hold back waiting occurrences, nor the other way round, and
+/// only promotion is reported to <see cref="HealthSignals"/>. While the store keeps failing, only the first failure of
+/// each and then one a minute are warnings, so an outage does not flood the log.
+/// </para>
 /// </remarks>
 internal sealed class PromotionDuty(
     IOptions<BellhopOptions> options,
     HealthSignals health,
     NodeIdentity node,
+    RecurringOccurrences occurrences,
     TimeProvider time,
     ILogger<PromotionDuty> logger) : IDisposable
 {
@@ -72,6 +81,7 @@ internal sealed class PromotionDuty(
     {
         var interval = options.Value.PollInterval;
         var failures = new FailureStreak(time);
+        var occurrenceFailures = new FailureStreak(time);
         while (!stopping.IsCancellationRequested)
         {
             var fullBatch = false;
@@ -98,6 +108,30 @@ internal sealed class PromotionDuty(
                 else
                 {
                     BellhopLog.PromotionStillFailing(logger, failures.Count, interval, exception);
+                }
+            }
+
+            try
+            {
+                fullBatch |= await occurrences.StartWaitingAsync(store, stopping).ConfigureAwait(false) >= RecurringOccurrences.BatchSize;
+                if (occurrenceFailures.Succeeded() is > 0 and var failedPasses)
+                {
+                    BellhopLog.WaitingOccurrencesRecovered(logger, failedPasses);
+                }
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception)
+            {
+                if (occurrenceFailures.Failed())
+                {
+                    BellhopLog.WaitingOccurrencesStartFailed(logger, occurrenceFailures.Count, interval, exception);
+                }
+                else
+                {
+                    BellhopLog.WaitingOccurrencesStillFailing(logger, occurrenceFailures.Count, interval, exception);
                 }
             }
 

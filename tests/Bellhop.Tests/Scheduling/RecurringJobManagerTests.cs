@@ -43,17 +43,11 @@ public sealed class RecurringJobManagerTests
 
     [Fact]
     [Trait("Req", "TECH-21")]
-    public async Task TriggeringNow_IsDeclared_ButRefusedUntilOccurrencesCanBeDecided_AndChangesNothing()
+    [Trait("Req", "REQ-226")]
+    public void TriggeringNow_AnswersWithTheOccurrenceAsTheStoreDecidedIt()
     {
-        await using var op = await RecurringOperator.StartAsync(StoreNow);
-        await op.Manager.AddAsync("tenant-7-export", "0 * * * *", new PlainJob("tenant-7", 7), ct: Ct);
-        var before = await op.StoredAsync();
-
-        await FluentActions.Awaiting(() => op.Manager.TriggerAsync("tenant-7-export", new PlainJob("now", 1), Ct))
-            .Should().ThrowAsync<NotSupportedException>().WithMessage("*\"tenant-7-export\"*");
-        await FluentActions.Awaiting(() => op.Manager.TriggerAsync(null!, ct: Ct)).Should().ThrowAsync<ArgumentNullException>();
-
-        (await op.StoredAsync()).Should().Equal(before);
+        typeof(IRecurringJobManager).GetMethod(nameof(IRecurringJobManager.TriggerAsync))!.ReturnType
+            .Should().Be<Task<RecurringOccurrence>>("a skip is an answer, not an exception");
     }
 
     [Fact]
@@ -348,6 +342,7 @@ public sealed class RecurringJobManagerTests
             () => manager.RemoveAsync(name, token),
             () => manager.PauseAsync(name, token),
             () => manager.ResumeAsync(name, token),
+            () => manager.TriggerAsync(name, ct: token),
             () => manager.GetNextOccurrencesAsync(name, 3, token),
             () => manager.GetLastOutcomeAsync(name, token),
         ];
@@ -374,7 +369,15 @@ public sealed class RecurringJobManagerTests
 
         public Task<IReadOnlyList<RecurringJobRecord>> ListAsync(CancellationToken ct = default) => Task.FromResult<IReadOnlyList<RecurringJobRecord>>([]);
 
-        public Task TriggerAsync(string name, object? job = null, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<RecurringOccurrence> TriggerAsync(string name, object? job = null, CancellationToken ct = default) =>
+            Task.FromResult(new RecurringOccurrence
+            {
+                Id = 1,
+                RecurringJobName = name,
+                State = RecurringOccurrenceState.Skipped,
+                ScheduledFor = DateTimeOffset.UnixEpoch,
+                SkipReason = RecurringOccurrenceSkipReason.Overlap,
+            });
 
         public Task<IReadOnlyList<DateTimeOffset>> GetNextOccurrencesAsync(string name, int count, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<DateTimeOffset>>([]);

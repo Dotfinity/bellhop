@@ -44,6 +44,9 @@ public sealed record RecurringJobRecord
     /// <summary>Gets what happens when an occurrence falls due before the earlier one finished.</summary>
     public OverlapPolicy OverlapPolicy { get; init; }
 
+    /// <summary>Gets how many occurrences may wait at once under <see cref="OverlapPolicy.Queue"/>, at least 1; 1 by default.</summary>
+    public int MaxQueuedOccurrences { get; init; } = 1;
+
     /// <summary>Gets what happens once no running worker node declares a job defined in code.</summary>
     public OrphanPolicy OrphanPolicy { get; init; }
 
@@ -116,6 +119,11 @@ public sealed record RecurringJobRecord
             !Enum.IsDefined(job.MisfirePolicy) || !Enum.IsDefined(job.OverlapPolicy) || !Enum.IsDefined(job.OrphanPolicy))
         {
             return "One of its origin, state, time mode or policies is not a defined value.";
+        }
+
+        if (job.MaxQueuedOccurrences < 1)
+        {
+            return "Its MaxQueuedOccurrences is less than 1.";
         }
 
         return (job.State, job.StateBeforeOrphan) switch

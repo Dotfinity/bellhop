@@ -81,4 +81,11 @@ public enum JobTransitionReason
     /// attempt number at zero and its cancellation request cleared, keeping its earlier history.
     /// </summary>
     Requeued = 14,
+
+    /// <summary>
+    /// The job was an earlier occurrence's job of a recurring job and was Unroutable when a newer occurrence of that
+    /// recurring job started, so it was cancelled: once a worker with its handler runs, only the newer job runs. Trigger
+    /// the recurring job again to run it once more.
+    /// </summary>
+    Superseded = 15,
 }
