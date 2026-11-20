@@ -1040,4 +1040,29 @@ public interface IJobStore : IJobIndex
     /// <returns>A task that completes when work may have arrived.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task WaitForWorkAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Counts every stored job by its state, and, from the history of the <paramref name="window"/> before the store's
+    /// time, the transitions into <see cref="JobState.Succeeded"/> and those that ended a failed attempt (see
+    /// <see cref="JobCounts.FailedAttempts"/>). Reads the store's clock once and changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The counts are one consistent snapshot: every job is counted once, in the state it was in at one moment, and the
+    /// window's transitions are those recorded by that moment. A transition is in the window when it was recorded later
+    /// than the store's time minus <paramref name="window"/> and not later than the store's time; one exactly at the
+    /// window's start is out.
+    /// </para>
+    /// <para>
+    /// The dashboard reads it while someone views the overview, at most once per PollInterval on each dashboard, so it
+    /// must be one query, one round trip. Jobs removed by retention, with their history, no longer count, so once
+    /// retention removes jobs inside the window the recent counts are a lower bound.
+    /// </para>
+    /// </remarks>
+    /// <param name="window">How far back from the store's time the recent counts reach; positive.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The counts, with the store's time they were read at.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="window"/> is not positive.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct);
 }

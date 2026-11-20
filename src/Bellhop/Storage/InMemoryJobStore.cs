@@ -1171,6 +1171,47 @@ public sealed class InMemoryJobStore : IJobStore
     /// <remarks>This store pushes no notifications, so the wait ends only when <paramref name="ct"/> is cancelled.</remarks>
     public Task WaitForWorkAsync(CancellationToken ct) => NoNotification.WaitAsync(ct);
 
+    /// <inheritdoc/>
+    public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+
+            // A window reaching before the earliest representable time holds the whole history.
+            var since = window < now - DateTimeOffset.MinValue ? now - window : DateTimeOffset.MinValue;
+            var byState = Enum.GetValues<JobState>().ToDictionary(static state => state, static _ => 0L);
+            long succeeded = 0;
+            long failedAttempts = 0;
+            foreach (var job in _jobs.Values)
+            {
+                byState[job.State]++;
+                foreach (var transition in job.History)
+                {
+                    if (transition.At <= since || transition.At > now)
+                    {
+                        continue;
+                    }
+
+                    if (transition.To == JobState.Succeeded)
+                    {
+                        succeeded++;
+                    }
+
+                    if (JobCounts.FailedAttemptReasons.Contains(transition.Reason))
+                    {
+                        failedAttempts++;
+                    }
+                }
+            }
+
+            return Task.FromResult(new JobCounts(now, window, byState, succeeded, failedAttempts));
+        }
+    }
+
     /// <summary>Every stored job, in the order the jobs were created, for the test harness's assertions.</summary>
     internal IReadOnlyList<JobInfo> ListJobs()
     {

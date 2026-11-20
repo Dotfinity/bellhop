@@ -530,6 +530,24 @@ internal sealed class StoreSql
 
         GetQueueDepths = $"SELECT j.queue, count(*) FROM {s}.jobs AS j WHERE j.state = {enqueued} GROUP BY j.queue";
 
+        // One statement, so one snapshot: a row per state that has jobs, each carrying the window's counts and now(); a
+        // single row with no state when no job is stored. The window is capped at the earliest .NET time, which keeps
+        // now() minus it inside PostgreSQL's range.
+        var failedAttemptReasons = string.Join(", ", JobCounts.FailedAttemptReasons.Order().Select(static reason => Number(reason)));
+        GetJobCounts = $"""
+            WITH recent AS (
+                SELECT count(*) FILTER (WHERE t.to_state = {succeeded}) AS succeeded,
+                    count(*) FILTER (WHERE t.reason IN ({failedAttemptReasons})) AS failed_attempts
+                FROM {s}.job_transitions AS t
+                WHERE t.at > now() - least(@window, now() - {MinTime}) AND t.at <= now()
+            ), states AS (
+                SELECT j.state, count(*) AS count FROM {s}.jobs AS j GROUP BY j.state
+            )
+            SELECT now(), recent.succeeded, recent.failed_attempts, states.state, states.count
+            FROM recent
+            LEFT JOIN states ON true
+            """;
+
         const string RecurringColumns =
             "name, origin, state, state_before_orphan, job_name, schedule, time_mode, time_zone, misfire_policy, " +
             "overlap_policy, orphan_policy, allow_runtime_override, payload, definition_hash, next_run_at, " +
@@ -853,6 +871,8 @@ internal sealed class StoreSql
     public string GetSchedulingLag { get; }
 
     public string GetQueueDepths { get; }
+
+    public string GetJobCounts { get; }
 
     public string GetRecurringJobs { get; }
 

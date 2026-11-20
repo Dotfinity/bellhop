@@ -493,6 +493,8 @@ public sealed class SchemaStartupTests
 
         public Task WaitForWorkAsync(CancellationToken ct) => new TaskCompletionSource().Task.WaitAsync(ct);
 
+        public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);

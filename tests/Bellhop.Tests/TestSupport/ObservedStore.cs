@@ -853,6 +853,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return WaitForWork is { } wait ? wait(ct) : inner.WaitForWorkAsync(ct);
     }
 
+    public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct) => inner.GetJobCountsAsync(window, ct);
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.RemoveAsync(jobId, index, value, ct);

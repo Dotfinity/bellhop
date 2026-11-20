@@ -236,6 +236,8 @@ public sealed class RecordingJobStore : IJobStore
     // Never completes, and is not recorded: an idle node waits on it between polls.
     public Task WaitForWorkAsync(CancellationToken ct) => new TaskCompletionSource().Task.WaitAsync(ct);
 
+    public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct) => Record<JobCounts>(nameof(GetJobCountsAsync));
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(RemoveAsync));

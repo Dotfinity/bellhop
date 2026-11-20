@@ -1163,6 +1163,37 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     public Task WaitForWorkAsync(CancellationToken ct) => _listener.WaitAsync(ct);
 
     /// <inheritdoc/>
+    public async Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = _dataSource.CreateCommand(_sql.GetJobCounts);
+        Add(command.Parameters, "window", NpgsqlDbType.Interval, window);
+        var rows = await ReadAllAsync(
+            command,
+            static reader => (
+                At: reader.GetFieldValue<DateTimeOffset>(0),
+                Succeeded: reader.GetInt64(1),
+                FailedAttempts: reader.GetInt64(2),
+                State: reader.IsDBNull(3) ? (JobState?)null : (JobState)reader.GetInt32(3),
+                Count: reader.IsDBNull(4) ? 0 : reader.GetInt64(4)),
+            ct).ConfigureAwait(false);
+
+        var byState = Enum.GetValues<JobState>().ToDictionary(static state => state, static _ => 0L);
+        foreach (var row in rows)
+        {
+            if (row.State is { } state)
+            {
+                byState[state] = row.Count;
+            }
+        }
+
+        var first = rows[0];
+        return new JobCounts(first.At, window, byState, first.Succeeded, first.FailedAttempts);
+    }
+
+    /// <inheritdoc/>
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
