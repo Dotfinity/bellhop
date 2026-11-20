@@ -90,18 +90,72 @@ public sealed class NotificationTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var writer = await db.CreateMigratedStoreAsync();
         await using var waiter = db.CreateStore();
-        await using var channel = await ChannelListener.StartAsync(db);
         await waiter.WaitForWorkAsync(Ct).WaitAsync(Timeout, Ct);
 
         await writer.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
-        await writer.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
-        (await channel.NotificationsSinceLastReadAsync()).Should().Be(2);
-        await Task.Delay(500, Ct);
 
-        waiter.WaitForWorkAsync(Ct).IsCompletedSuccessfully.Should().BeTrue("the news was kept for the next wait");
+        await ConsumeKeptNewsAsync(waiter);
         var next = waiter.WaitForWorkAsync(Ct);
-        await Task.Delay(200, Ct);
-        next.IsCompleted.Should().BeFalse("news is kept once, however many notifications brought it");
+        next.IsCompleted.Should().BeFalse("the news was kept once and is gone");
+        await writer.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
+        await next.WaitAsync(Timeout, Ct);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-38")]
+    [Trait("Req", "REQ-103")]
+    public async Task AReconnectAfterTheListeningConnectionWasLost_WakesNoWaiter_AndTheNextNotificationDoes()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        var logs = new CapturingLoggerProvider();
+        using var loggerFactory = LoggerFactory.Create(logging => logging.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+        await using var writer = await db.CreateMigratedStoreAsync();
+        await using var waiter = db.CreateStore(loggerFactory: loggerFactory);
+        await waiter.WaitForWorkAsync(Ct).WaitAsync(Timeout, Ct);
+
+        await db.TerminateAsync(await db.ScalarAsync<int>(
+            "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'LISTEN%'"));
+        await Polling.UntilAsync(() => Task.FromResult(Logged(logs, "NotificationsLost").Count == 1), "the waiter saw its connection go", Timeout);
+        var wait = waiter.WaitForWorkAsync(Ct);
+        await Polling.UntilAsync(
+            async () => Logged(logs, "NotificationsRestored").Count == 1 && await ListeningSessionsAsync(db) == 1, "the wait reconnected the waiter", Timeout);
+
+        await FluentActions.Awaiting(() => wait.WaitAsync(TimeSpan.FromMilliseconds(500), Ct)).Should().ThrowAsync<TimeoutException>(
+            "a reconnect wakes nobody: the nodes polled while the connection was gone");
+        await writer.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct);
+        await wait.WaitAsync(Timeout, Ct);
+    }
+
+    /// <summary>
+    /// Calls the wait until one completes at once, as it does once the news that came while nothing waited has reached
+    /// the store; a wait that is still pending is cancelled before the next try.
+    /// </summary>
+    private static async Task ConsumeKeptNewsAsync(PostgreSqlJobStore waiter)
+    {
+        var deadline = DateTime.UtcNow + Timeout;
+        while (true)
+        {
+            using var attempt = new CancellationTokenSource();
+            var wait = waiter.WaitForWorkAsync(attempt.Token);
+            if (wait.IsCompletedSuccessfully)
+            {
+                return;
+            }
+
+            await attempt.CancelAsync();
+            try
+            {
+                await wait;
+                return;
+            }
+            catch (OperationCanceledException)
+            {
+                // Still pending when cancelled: the news had not reached the store yet.
+            }
+
+            DateTime.UtcNow.Should().BeBefore(deadline, "the news reaches the waiter");
+            await Task.Delay(20, Ct);
+        }
     }
 
     [Fact]

@@ -119,6 +119,22 @@ internal static class PostgresJobs
         db.ScalarAsync<long>(
             $"SELECT count(*) FROM bellhop.jobs WHERE unique_key = '{key.Replace("'", "''", StringComparison.Ordinal)}' AND state IN (0, 1, 2, 4, 7, 8)");
 
+    /// <summary>Inserts an Enqueued job holding <paramref name="key"/> in the session's transaction, as another node's create would; its id.</summary>
+    public static async Task<long> InsertActiveHolderAsync(Npgsql.NpgsqlConnection session, Npgsql.NpgsqlTransaction transaction, string key)
+    {
+        await using var command = new Npgsql.NpgsqlCommand(
+            FormattableString.Invariant(
+                $$"""
+                INSERT INTO bellhop.jobs (name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order, max_attempts, retry_delay_ticks, timeout_ticks, unique_key)
+                VALUES ('PlainJob', 'default', 0, {{(int)JobState.Enqueued}}, '{}', now(), now(), nextval('bellhop.enqueue_order'), 5, ARRAY[]::bigint[], 0, @key)
+                RETURNING id
+                """),
+            session,
+            transaction);
+        command.Parameters.AddWithValue("key", key);
+        return (long)(await command.ExecuteScalarAsync(Ct))!;
+    }
+
     /// <summary>The job's id as the number the table stores.</summary>
     public static string Number(JobId id) => long.Parse(id.Value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
 }

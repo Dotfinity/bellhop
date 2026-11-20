@@ -556,12 +556,13 @@ internal sealed class StoreSql
             ON CONFLICT (name) DO NOTHING
             """;
 
-        // A trigger lands only while maintenance is off and the NextRunAt it read has come by the database's clock.
+        // A trigger lands only while maintenance is off and the NextRunAt it read has come by the database's clock. Time
+        // is the statement's, not the transaction's: the write runs after the locks it waited for.
         ReplaceRecurringJob = $"""
             UPDATE {s}.recurring_jobs
             SET ({RecurringColumns}) = ({RecurringValues}, nextval('{s}.recurring_versions'))
-            WHERE name = @name AND version = @read_version AND (@lands_before IS NULL OR now() < @lands_before)
-                AND (NOT @is_trigger OR (NOT (SELECT maintenance_on FROM {s}.store_state) AND @read_next_run_at <= now()))
+            WHERE name = @name AND version = @read_version AND (@lands_before IS NULL OR statement_timestamp() < @lands_before)
+                AND (NOT @is_trigger OR (NOT (SELECT maintenance_on FROM {s}.store_state) AND @read_next_run_at <= statement_timestamp()))
             RETURNING version
             """;
 
@@ -575,12 +576,19 @@ internal sealed class StoreSql
         TakeOccurrencesLock = "SELECT pg_advisory_xact_lock(@occurrences_key)";
 
         // The occurrences of a name that a new one can find in the way or supersede: the waiting ones, and the started
-        // ones whose job is stored and active (Unroutable included). Every other occurrence holds nothing back.
+        // ones whose job is stored and active (Unroutable included). Every other occurrence holds nothing back. The
+        // active jobs are locked, in id order and before the transaction writes anything, so no other node moves one
+        // between this read and the decision; a job that finished while its lock was waited for drops out.
         GetOpenOccurrences = $"""
-            SELECT o.id, o.state, o.job_id, j.state
-            FROM {s}.recurring_occurrences AS o
-            JOIN {s}.jobs AS j ON j.occurrence_id = o.id AND j.state IN ({active})
-            WHERE o.name = @name
+            WITH started AS (
+                SELECT o.id, o.state, j.id AS job_id, j.state AS job_state
+                FROM {s}.recurring_occurrences AS o
+                JOIN {s}.jobs AS j ON j.occurrence_id = o.id AND j.state IN ({active})
+                WHERE o.name = @name
+                ORDER BY j.id
+                FOR UPDATE OF j
+            )
+            SELECT id, state, job_id, job_state FROM started
             UNION ALL
             SELECT o.id, o.state, NULL, NULL
             FROM {s}.recurring_occurrences AS o
@@ -707,7 +715,7 @@ internal sealed class StoreSql
 
         RemoveRecurringJob = $"""
             DELETE FROM {s}.recurring_jobs
-            WHERE name = @name AND version = @read_version AND (@lands_before IS NULL OR now() < @lands_before)
+            WHERE name = @name AND version = @read_version AND (@lands_before IS NULL OR statement_timestamp() < @lands_before)
             """;
 
         AddIndexEntry = $"""

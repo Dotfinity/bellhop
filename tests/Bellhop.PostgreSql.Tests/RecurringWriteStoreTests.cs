@@ -494,6 +494,45 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         string.Join("\n", plan).Should().Contain("recurring_jobs_next_run", "the active jobs' NextRunAt is indexed");
     }
 
+    [Theory]
+    [Trait("Req", "INV-212")]
+    [Trait("Req", "TECH-45")]
+    [Trait("Req", "INV-203")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AWriteThatWaitsForTheNamesLockPastItsTime_LosesOnceItGetsTheLock_ChangingNothing(bool trigger)
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var due = (await NowAsync(db)).AddMinutes(-1);
+        var read = await AddAsync(store, Hourly("nightly-cleanup", due));
+        await using var session = await db.OpenAsync();
+        await using var holding = await session.BeginTransactionAsync(Ct);
+        await using (var command = new Npgsql.NpgsqlCommand(
+            FormattableString.Invariant($"SELECT pg_advisory_xact_lock({AdvisoryLockKey.Occurrences("bellhop", "nightly-cleanup")})"), session, holding))
+        {
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        var landsBefore = (await db.NowAsync()).AddSeconds(1.5);
+        var write = trigger
+            ? RecurringJobWrite.Trigger(read, due.AddHours(1), landsBefore, [Occurrence(read, due)], missed: null)
+            : new RecurringJobWrite(read, read with { State = RecurringJobState.Paused }, landsBefore);
+        var writing = Task.Run(() => store.WriteRecurringJobAsync(write, Node, Ct), Ct);
+        await Polling.UntilAsync(
+            async () => await db.ScalarAsync<long>(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") > 0,
+            "the write waits for the name's occurrence lock");
+        await Polling.UntilAsync(async () => await db.NowAsync() > landsBefore.AddSeconds(1), "the write's time has passed by the database's clock");
+        writing.IsCompleted.Should().BeFalse();
+        await holding.CommitAsync(Ct);
+
+        (await writing).Should().BeNull("the decision held only until its time, which passed while the write waited");
+        (await store.GetRecurringJobsAsync(Ct)).Single().Should().Be(read);
+        (await store.GetOccurrencesAsync("nightly-cleanup", Ct)).Should().BeEmpty();
+        (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(0);
+    }
+
     [Fact]
     [Trait("Req", "TECH-45")]
     [Trait("Req", "REQ-242")]

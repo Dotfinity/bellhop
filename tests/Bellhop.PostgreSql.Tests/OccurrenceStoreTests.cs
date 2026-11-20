@@ -580,6 +580,89 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
     }
 
     [Fact]
+    [Trait("Req", "REQ-239")]
+    [Trait("Req", "REQ-222")]
+    [Trait("Req", "REQ-240")]
+    public async Task ADecision_WaitsForAnEarlierJobAnotherSessionIsChanging_AndDecidesOnWhatTheChangeLeft()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var occurrences = new PostgresOccurrences(db, store);
+        var earlier = await occurrences.StartedAsync(Name, OverlapPolicy.Skip, JobState.Unroutable);
+        await using var session = await db.OpenAsync();
+        await using var returning = await session.BeginTransactionAsync(Ct);
+        await using (var command = new Npgsql.NpgsqlCommand($"SELECT id FROM bellhop.jobs WHERE id = {PostgresJobs.Number(earlier)} FOR UPDATE", session, returning))
+        {
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        var decision = Task.Run(() => store.CreateOccurrenceAsync(Occurrence(Name, OverlapPolicy.Skip), Trigger, Ct), Ct);
+        await Polling.UntilAsync(
+            async () => await db.ScalarAsync<long>(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") > 0,
+            "the decision waits for the earlier job's row lock");
+
+        // As a heartbeat's return from Unroutable does it, on the session that holds the lock.
+        await using (var command = new Npgsql.NpgsqlCommand(
+            $"UPDATE bellhop.jobs SET state = {(int)JobState.Enqueued}, enqueued_at = now(), enqueue_order = nextval('bellhop.enqueue_order') WHERE id = {PostgresJobs.Number(earlier)}",
+            session,
+            returning))
+        {
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        decision.IsCompleted.Should().BeFalse();
+        await returning.CommitAsync(Ct);
+        var decided = await decision;
+
+        (decided.Occurrence.State, decided.Occurrence.SkipReason, decided.Job, decided.Cancellations.Count).Should().Be(
+            (RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)RecurringOccurrenceSkipReason.Overlap, (JobInfo?)null, 0),
+            "the earlier job was enqueued again, so it is in the way and nothing supersedes it");
+        (await occurrences.JobAsync(earlier)).State.Should().Be(JobState.Enqueued);
+        (await ActiveJobsAsync(db, Name)).Should().Be(1);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-239")]
+    [Trait("Req", "REQ-240")]
+    [Trait("Req", "REQ-222")]
+    [Trait("Req", "INV-205")]
+    public async Task AReturnFromUnroutableRacingASkipDecisionOnAnotherNode_LeavesOneActiveJobOfTheName()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        await using var other = await db.CreateMigratedStoreAsync();
+        var occurrences = new PostgresOccurrences(db, store);
+        for (var round = 0; round < 25; round++)
+        {
+            var name = $"sync-{round}";
+            var earlier = await occurrences.StartedAsync(name, OverlapPolicy.Skip, JobState.Unroutable);
+            var heartbeat = new NodeHeartbeat($"late-worker-{round}", ["PlainJob"]);
+            await store.RecordHeartbeatAsync(heartbeat, Ct);
+            using var barrier = new Barrier(2);
+
+            var returned = Task.Run(() => { barrier.SignalAndWait(Ct); return store.ReturnUnroutableJobsAsync(heartbeat, 100, Ct); }, Ct);
+            var decided = Task.Run(() => { barrier.SignalAndWait(Ct); return other.CreateOccurrenceAsync(Occurrence(name, OverlapPolicy.Skip), Trigger, Ct); }, Ct);
+            var (back, decision) = (await returned, await decided);
+
+            (await ActiveJobsAsync(db, name)).Should().Be(1, $"round {round}: the earlier job came back and the occurrence was skipped, or it started and superseded the earlier one");
+            if (decision.Occurrence.State == RecurringOccurrenceState.Started)
+            {
+                back.Should().NotContain(earlier, $"round {round}: a superseded job never comes back");
+                (await occurrences.JobAsync(earlier)).State.Should().Be(JobState.Cancelled, $"round {round}");
+            }
+            else
+            {
+                back.Should().Contain(earlier, $"round {round}");
+                decision.Occurrence.SkipReason.Should().Be(RecurringOccurrenceSkipReason.Overlap, $"round {round}");
+            }
+        }
+    }
+
+    private static Task<long> ActiveJobsAsync(TestDatabase db, string queue) =>
+        db.ScalarAsync<long>($"SELECT count(*) FROM bellhop.jobs WHERE queue = '{queue}' AND state IN (0, 1, 2, 4, 7, 8)");
+
+    [Fact]
     [Trait("Req", "TECH-31")]
     [Trait("Req", "REQ-221")]
     public async Task OccurrenceCalls_RejectBadArguments_AndACancelledToken_ChangingNothing()

@@ -53,7 +53,9 @@ public static partial class AdditiveMigrationRules
     public static IReadOnlyList<string> Violations(string sql, IReadOnlyDictionary<string, string> columnTypes)
     {
         var statements = Statements(sql).ToList();
-        var added = statements.Select(static s => AddColumn().Match(s)).Where(static m => m.Success)
+        // Only a column that rows of the release before leave null: a default or a generated value would give each of
+        // them one, which a unique index over it could refuse.
+        var added = statements.Where(static s => !FilledColumn().IsMatch(s)).Select(static s => AddColumn().Match(s)).Where(static m => m.Success)
             .Select(static m => $"{TableName(m.Groups["table"].Value)}.{m.Groups["column"].Value}")
             .ToHashSet(StringComparer.Ordinal);
         return [.. statements.SelectMany(statement => Problems(statement, columnTypes, added).Select(why => $"\"{statement}\" {why}"))];
@@ -144,6 +146,9 @@ public static partial class AdditiveMigrationRules
     // Plain column names only: an expression in the list makes it no match, so the index is refused.
     [GeneratedRegex(@"^CREATE\s+UNIQUE\s+INDEX\s+(IF\s+NOT\s+EXISTS\s+)?\w+\s+ON\s+(ONLY\s+)?(?<table>\S+)\s*\((?<columns>\s*\w+(\s*,\s*\w+)*\s*)\)(\s+WHERE\s+.+)?$", RegexOptions.IgnoreCase)]
     private static partial Regex UniqueIndexOn();
+
+    [GeneratedRegex(@"\b(DEFAULT|GENERATED|IDENTITY)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex FilledColumn();
 
     [GeneratedRegex(@"\bADD\s+(COLUMN\s+)?(IF\s+NOT\s+EXISTS\s+)?\w+\s+[^,]*\bNOT\s+NULL\b(?![^,]*\bDEFAULT\b)", RegexOptions.IgnoreCase)]
     private static partial Regex RequiredColumn();

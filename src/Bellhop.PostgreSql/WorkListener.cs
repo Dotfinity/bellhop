@@ -10,8 +10,8 @@ namespace Bellhop.PostgreSql;
 /// <remarks>
 /// <para>
 /// The connection is opened by the first wait and kept open. When it is lost, the loss is logged once and the next wait
-/// tries to connect again, so attempts follow the pace of the node's polls and need no clock here. Every connect wakes
-/// the waiters once, since work may have arrived while nothing listened.
+/// tries to connect again, so attempts follow the pace of the node's polls and need no clock here. The first connect
+/// wakes the waiters once, since work may have arrived before anything listened.
 /// </para>
 /// <para>
 /// News that arrives while nothing waits is kept for the next wait, which then returns at once.
@@ -127,6 +127,7 @@ internal sealed class WorkListener : IAsyncDisposable
     {
         var stopping = _disposing.Token;
         var lost = false;
+        var connected = false;
         while (!stopping.IsCancellationRequested)
         {
             try
@@ -138,20 +139,28 @@ internal sealed class WorkListener : IAsyncDisposable
                     await command.ExecuteNonQueryAsync(stopping).ConfigureAwait(false);
                 }
 
+                // The first connect wakes the waiters, as work may have arrived before anything listened. One after a loss
+                // does not: the nodes polled meanwhile, and a connection that keeps dropping must not make them claim
+                // without pause.
                 if (lost)
                 {
                     lost = false;
                     PostgreSqlLog.NotificationsRestored(_logger, _schema);
                 }
+                else if (!connected)
+                {
+                    Wake();
+                }
 
-                Wake();
+                connected = true;
                 while (true)
                 {
                     await connection.WaitAsync(stopping).ConfigureAwait(false);
                 }
             }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            catch (Exception) when (stopping.IsCancellationRequested)
             {
+                // Disposal ends the wait, however Npgsql reports it.
                 return;
             }
             catch (Exception exception)

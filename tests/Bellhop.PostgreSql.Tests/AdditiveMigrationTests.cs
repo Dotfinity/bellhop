@@ -145,6 +145,10 @@ public sealed class AdditiveMigrationTests(PostgresServer server)
     [InlineData("ALTER TABLE {schema}.jobs ADD COLUMN IF NOT EXISTS tenant_key text NULL;\nCREATE UNIQUE INDEX IF NOT EXISTS jobs_tenant_key ON {schema}.jobs (lower(tenant_key));")]
     [InlineData("ALTER TABLE {schema}.queues ADD COLUMN IF NOT EXISTS tenant_key text NULL;\nCREATE UNIQUE INDEX IF NOT EXISTS jobs_tenant_key ON {schema}.jobs (tenant_key);")]
     [InlineData("CREATE UNIQUE INDEX IF NOT EXISTS jobs_tenant_key ON {schema}.jobs (tenant_key) WHERE state IN (0, 1);")]
+    [InlineData("ALTER TABLE {schema}.jobs ADD COLUMN IF NOT EXISTS shard integer NOT NULL DEFAULT 0;\nCREATE UNIQUE INDEX IF NOT EXISTS jobs_shard ON {schema}.jobs (shard);")]
+    [InlineData("ALTER TABLE {schema}.jobs ADD COLUMN IF NOT EXISTS shard integer NULL DEFAULT 0;\nCREATE UNIQUE INDEX IF NOT EXISTS jobs_shard ON {schema}.jobs (shard) WHERE shard IS NOT NULL;")]
+    [InlineData("ALTER TABLE {schema}.jobs ADD COLUMN IF NOT EXISTS doubled integer GENERATED ALWAYS AS (priority * 2) STORED;\nCREATE UNIQUE INDEX IF NOT EXISTS jobs_doubled ON {schema}.jobs (doubled);")]
+    [InlineData("ALTER TABLE {schema}.jobs ADD COLUMN IF NOT EXISTS serial bigint GENERATED ALWAYS AS IDENTITY;\nCREATE UNIQUE INDEX IF NOT EXISTS jobs_serial ON {schema}.jobs (serial);")]
     public void Check_RefusesAMigrationThatRemovesRenamesOrNarrows(string sql) =>
         AdditiveMigrationRules.Violations(sql, VersionOneColumns).Should().NotBeEmpty();
 

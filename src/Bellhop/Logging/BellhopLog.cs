@@ -968,6 +968,11 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 2170, EventName = "WorkWaitFailed", Level = LogLevel.Warning,
         Message = "Bellhop could not wait for the store's news of new work; it claims again after {Interval}, as it would " +
-            "without notifications. Enqueued jobs are still claimed, at most one PollInterval later than with them.")]
+            "without notifications. Enqueued jobs are still claimed, at most one PollInterval later than with them. While " +
+            "the failures last, they are logged at Debug as WorkWaitStillFailing.")]
     public static partial void WorkWaitFailed(ILogger logger, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2171, EventName = "WorkWaitStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not wait for the store's news of new work; it claims again after {Interval}.")]
+    public static partial void WorkWaitStillFailing(ILogger logger, TimeSpan interval, Exception exception);
 }

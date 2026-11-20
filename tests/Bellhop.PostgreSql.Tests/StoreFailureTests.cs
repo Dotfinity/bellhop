@@ -49,8 +49,8 @@ public sealed class StoreFailureTests(PostgresServer server)
         await using var session = await db.OpenAsync();
         await using var holding = await session.BeginTransactionAsync(Ct);
 
-        // The trigger moves the next run and stores its occurrence, then waits to enqueue the occurrence's job.
-        await using (var command = new NpgsqlCommand("LOCK TABLE bellhop.jobs IN EXCLUSIVE MODE", session, holding))
+        // SHARE lets the trigger lock the earlier occurrences' jobs and store its occurrence, but not enqueue the occurrence's job.
+        await using (var command = new NpgsqlCommand("LOCK TABLE bellhop.jobs IN SHARE MODE", session, holding))
         {
             await command.ExecuteNonQueryAsync(Ct);
         }

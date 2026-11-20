@@ -80,6 +80,9 @@ internal sealed class ClaimLoop(
     private long? _stopRequestedAt;
     private bool _draining;
 
+    // Only the claim loop reads and writes it: whether its last wait for work failed, so a streak is warned about once.
+    private bool _workWaitFailing;
+
     /// <summary>
     /// Whether the loop is claiming, or was never needed: false once it has ended or faulted. A node with no job it could
     /// run starts no loop, and is not stalled for lacking one.
@@ -538,8 +541,9 @@ internal sealed class ClaimLoop(
     }
 
     /// <summary>
-    /// Waits PollInterval, or less when the store says work may have arrived. A wait for work that fails is logged and
-    /// the poll is waited for, so a store that keeps failing it never makes the loop claim without pause.
+    /// Waits PollInterval, or less when the store says work may have arrived. A wait for work that fails, or ends
+    /// cancelled though the loop did not cancel it, is logged and the poll is waited for, so a store that keeps failing
+    /// it never makes the loop claim without pause.
     /// </summary>
     private async Task WaitForWorkOrPollAsync(IJobStore store, TimeSpan interval, CancellationToken stopping)
     {
@@ -550,15 +554,33 @@ internal sealed class ClaimLoop(
         {
             work = store.WaitForWorkAsync(waiting.Token);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception)
         {
             work = Task.FromException(exception);
         }
 
-        if (await Task.WhenAny(poll, work).ConfigureAwait(false) == work && work.IsFaulted)
+        if (await Task.WhenAny(poll, work).ConfigureAwait(false) == work && !stopping.IsCancellationRequested)
         {
-            BellhopLog.WorkWaitFailed(logger, interval, work.Exception.GetBaseException());
-            await poll.ConfigureAwait(false);
+            if (work.IsCompletedSuccessfully)
+            {
+                _workWaitFailing = false;
+            }
+            else
+            {
+                var failure = work.Exception?.GetBaseException()
+                    ?? new OperationCanceledException("The store ended its wait for work as cancelled, though Bellhop did not cancel it.");
+                if (_workWaitFailing)
+                {
+                    BellhopLog.WorkWaitStillFailing(logger, interval, failure);
+                }
+                else
+                {
+                    _workWaitFailing = true;
+                    BellhopLog.WorkWaitFailed(logger, interval, failure);
+                }
+
+                await poll.ConfigureAwait(false);
+            }
         }
 
         await waiting.CancelAsync().ConfigureAwait(false);

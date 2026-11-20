@@ -360,6 +360,31 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
 
     [Fact]
     [Trait("Req", "TECH-44")]
+    [Trait("Req", "INV-100")]
+    [Trait("Req", "REQ-150")]
+    public async Task ACreateThatLosesTheIndexToAHolderItCouldNotSee_RunsAgain_AndAnswersThatHolder()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        await using var session = await db.OpenAsync();
+        await using var inserting = await session.BeginTransactionAsync(Ct);
+        var holder = await PostgresJobs.InsertActiveHolderAsync(session, inserting, Key);
+
+        var create = Task.Run(() => store.CreateJobAsync(Keyed(), "client", Ct), Ct);
+        await Polling.UntilAsync(
+            async () => await db.ScalarAsync<long>(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") > 0,
+            "the create waits on the unique index for the session's uncommitted holder");
+        await inserting.CommitAsync(Ct);
+        var creation = await create;
+
+        (PostgresJobs.Number(creation.JobId), creation.Outcome).Should().Be((holder.ToString(System.Globalization.CultureInfo.InvariantCulture), JobCreationOutcome.Duplicate));
+        (await PostgresJobs.ActiveHoldersAsync(db, Key)).Should().Be(1);
+        (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(1, "the create stored nothing");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-44")]
     public async Task Inspection_TheSchemaHasAUniquePartialIndexOverTheKeyOfTheActiveJobs()
     {
         await using var db = await server.CreateDatabaseAsync();

@@ -121,6 +121,35 @@ public sealed class RequeueKeyStoreTests(PostgresServer server)
     [Fact]
     [Trait("Req", "INV-129")]
     [Trait("Req", "INV-100")]
+    [Trait("Req", "TECH-44")]
+    public async Task ARequeueThatLosesTheIndexToAHolderItCouldNotSee_RunsAgain_AndIsRefusedNamingThatHolder()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var finished = await PostgresJobs.InStateAsync(db, store, JobState.DeadLettered, Key);
+        var before = await store.GetJobAsync(finished, Ct);
+        await using var session = await db.OpenAsync();
+        await using var inserting = await session.BeginTransactionAsync(Ct);
+        var holder = await PostgresJobs.InsertActiveHolderAsync(session, inserting, Key);
+
+        var requeue = Task.Run(() => store.RequeueJobAsync(finished, "operator", null, Ct), Ct);
+        await Polling.UntilAsync(
+            async () => await db.ScalarAsync<long>(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") > 0,
+            "the requeue waits on the unique index for the session's uncommitted holder");
+        await inserting.CommitAsync(Ct);
+        var refused = (await requeue)!;
+
+        (refused.Outcome, refused.PreviousState, PostgresJobs.Number(refused.KeyHolderId!))
+            .Should().Be((JobRequeueOutcome.KeyHeld, JobState.DeadLettered, holder.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        (await store.GetJobAsync(finished, Ct)).Should().BeEquivalentTo(before, "the refused job is unchanged");
+        (await store.GetJobHistoryAsync(finished, Ct))!.Should().NotContain(t => t.Reason == JobTransitionReason.Requeued);
+        (await PostgresJobs.ActiveHoldersAsync(db, Key)).Should().Be(1);
+    }
+
+    [Fact]
+    [Trait("Req", "INV-129")]
+    [Trait("Req", "INV-100")]
     [Trait("Req", "REQ-141")]
     [Trait("Req", "TECH-44")]
     public async Task RequeuesOfTwoFinishedJobsWithOneKeyFromTwoNodesAtOnce_MakeOneActive_AndRefuseTheOtherUnchanged()
