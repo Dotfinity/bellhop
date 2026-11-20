@@ -36,7 +36,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 23 | [ST-023 Manage recurring jobs at runtime](../completed/m1-core-preview/023-recurring-management.md) | ST-022 | 10 | done (2026-11-13) |
 | 24 | [ST-024 Start recurring occurrences under each overlap policy](../completed/m1-core-preview/024-recurring-overlap.md) | ST-023, ST-018, ST-019 | 15 | done (2026-11-20) |
 | 25 | [ST-025 Skip waiting occurrences when a recurring job stops, and record each outcome](../completed/m1-core-preview/025-recurring-overlap-outcomes.md) | ST-024, ST-018 | 16 | done (2026-11-20) |
-| 26 | [ST-026 Trigger recurring jobs on schedule, once across nodes, with misfire handling](026-recurring-trigger.md) | ST-025, ST-009, ST-010, ST-021 | 17 | not started |
+| 26 | [ST-026 Trigger recurring jobs on schedule, once across nodes, with misfire handling](../completed/m1-core-preview/026-recurring-trigger.md) | ST-025, ST-009, ST-010, ST-021 | 17 | done (2026-11-20) |
 | 27 | [ST-027 Test jobs with Bellhop.Testing and inline execution](027-testing-harness.md) | ST-021, ST-026 | 18 | not started |
 | 28 | [ST-028 Emit OpenTelemetry traces and metrics](028-tracing-and-metrics.md) | ST-010, ST-014, ST-018, ST-026, ST-021 | 18 | not started |
 | 29 | [ST-029 Create and migrate the PostgreSQL schema](../completed/m1-core-preview/029-postgres-schema.md) | ST-016 | 12 | done (2026-11-14) |
