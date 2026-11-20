@@ -61,7 +61,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 27 | [ST-027 Test jobs with Bellhop.Testing and inline execution](completed/m1-core-preview/027-testing-harness.md) | m1-core-preview | M1 | ST-021, ST-026 | 18 | done (2026-11-20) |
 | 28 | [ST-028 Emit OpenTelemetry traces and metrics](completed/m1-core-preview/028-tracing-and-metrics.md) | m1-core-preview | M1 | ST-010, ST-014, ST-018, ST-026, ST-021 | 18 | done (2026-11-20) |
 | 29 | [ST-029 Create and migrate the PostgreSQL schema](completed/m1-core-preview/029-postgres-schema.md) | m1-core-preview | M1 | ST-016 | 12 | done (2026-11-14) |
-| 30 | [ST-030 Run jobs and recurring jobs on PostgreSQL](m1-core-preview/030-postgres-jobs.md) | m1-core-preview | M1 | ST-029, ST-021, ST-026, ST-027 | 19 | not started |
+| 30 | [ST-030 Run jobs and recurring jobs on PostgreSQL](m1-core-preview/030-postgres-jobs.md) | m1-core-preview | M1 | ST-029, ST-021, ST-026, ST-027 | 19 | in progress |
 | 31 | [ST-031 Mount the dashboard and protect it](completed/m1-core-preview/031-dashboard-access.md) | m1-core-preview | M1 | ST-006 | 6 | done (2026-11-10) |
 | 32 | [ST-032 Build the dashboard shell, overview page and live updates](m1-core-preview/032-dashboard-shell.md) | m1-core-preview | M1 | ST-031, ST-015, ST-030 | 20 | not started |
 | 33 | [ST-033 Browse jobs on the jobs list and job detail pages](m1-core-preview/033-dashboard-jobs.md) | m1-core-preview | M1 | ST-032 | 21 | not started |
