@@ -1,0 +1,366 @@
+using Bellhop.Jobs;
+using Bellhop.Nodes;
+using Bellhop.Storage;
+
+namespace Bellhop.Tests.Storage;
+
+/// <summary>
+/// The store deleting a job for an application or operator: in any state but processing, with everything it holds, as
+/// one atomic step against claims; and never a processing job.
+/// </summary>
+public sealed class DeleteStoreTests
+{
+    private const string Key = KeyTest.Key;
+    private const string Tag = "team:billing";
+
+    private static readonly IReadOnlyDictionary<string, string> Cursor = new Dictionary<string, string>(StringComparer.Ordinal) { ["cursor"] = "\"42\"" };
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public static TheoryData<JobState> Deletable => new(
+        JobState.Scheduled, JobState.Enqueued, JobState.Failed, JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled,
+        JobState.Unroutable, JobState.Awaiting);
+
+    [Theory]
+    [Trait("Req", "REQ-144")]
+    [MemberData(nameof(Deletable))]
+    public async Task Delete_OfAJobInAnyStateButProcessing_RemovesItWithItsHistoryParametersLogsAndIndexEntries(JobState state)
+    {
+        var (store, clock) = NewStore();
+        var (id, _) = await InStateAsync(store, clock, state);
+        var bystander = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "elsewhere"), "client", Ct)).JobId;
+        await store.AddAsync(bystander, IJobIndex.TagIndex, Tag, Ct);
+        store.AddLogLineForTest(bystander, "the bystander ran");
+        var before = store.Job(id);
+
+        var found = await store.DeleteJobAsync(id, Ct);
+
+        found.Should().BeEquivalentTo(before, "the call answers the job as it found it");
+        (await store.GetJobAsync(id, Ct)).Should().BeNull();
+        (await store.GetJobHistoryAsync(id, Ct)).Should().BeNull("the history goes with the job");
+        store.GetLogLinesForTest(id).Should().BeNull("the captured logs go with the job");
+        (await store.QueryAsync(IJobIndex.TagIndex, Tag, new JobIndexPage(10), Ct)).Should().Equal(bystander);
+        (await store.CountAsync("correlation", "order-7", Ct)).Should().Be(0, "every index entry of the job goes with it");
+        (await store.GetJobAsync(bystander, Ct)).Should().NotBeNull();
+        store.GetLogLinesForTest(bystander).Should().Equal("the bystander ran");
+        (await store.DeleteJobAsync(id, Ct)).Should().BeNull("repeating the delete finds no job");
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-144")]
+    [Trait("Req", "REQ-107")]
+    [Trait("Req", "INV-100")]
+    [MemberData(nameof(Deletable))]
+    public async Task DeletedJobWithAKey_LeavesTheKeyFree_SoANewJobWithItIsCreated_UnderANewId(JobState state)
+    {
+        var (store, clock) = NewStore();
+        var (id, _) = await InStateAsync(store, clock, state);
+
+        await store.DeleteJobAsync(id, Ct);
+        var created = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", uniqueKey: Key), "client", Ct);
+
+        created.Outcome.Should().Be(JobCreationOutcome.Created);
+        created.JobId.Should().NotBe(id, "a deleted job's id is never given to another job");
+        (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", uniqueKey: Key), "client", Ct)).JobId.Should().Be(created.JobId);
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-144")]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "REQ-130")]
+    [InlineData(JobState.Scheduled)]
+    [InlineData(JobState.Failed)]
+    public async Task DeletedScheduledOrFailedJob_IsNeverPromotedOrClaimed_WhenItsTimePasses(JobState state)
+    {
+        var (store, clock) = NewStore();
+        var (id, _) = await InStateAsync(store, clock, state);
+
+        await store.DeleteJobAsync(id, Ct);
+        clock.Now = JobNode.Start.AddDays(2);
+
+        (await store.PromoteDueJobsAsync(100, "node-a", Ct)).Should().BeEmpty("nothing is left to promote");
+        (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull();
+        (await store.GetJobAsync(id, Ct)).Should().BeNull("the job is not recreated");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-144")]
+    [Trait("Req", "REQ-125")]
+    public async Task DeletedUnroutableJob_DoesNotReturn_WhenAHandlerForItAppears()
+    {
+        var (store, clock) = NewStore();
+        var (id, _) = await InStateAsync(store, clock, JobState.Unroutable);
+
+        await store.DeleteJobAsync(id, Ct);
+
+        (await store.ReturnUnroutableJobsAsync(new NodeHeartbeat("node-b", ["PlainJob"]), 100, Ct)).Should().BeEmpty();
+        (await store.GetJobAsync(id, Ct)).Should().BeNull();
+    }
+
+    [Theory]
+    [Trait("Req", "INV-130")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delete_OfAProcessingJob_LeavesItUnchanged_AndItsRunEndsAsUsual(bool requested)
+    {
+        var (store, clock) = NewStore();
+        var (id, token) = await InStateAsync(store, clock, JobState.Processing);
+        if (requested)
+        {
+            await store.CancelJobAsync(id, "operator", Ct);
+        }
+
+        var before = store.Job(id);
+        var history = store.History(id);
+
+        var found = await store.DeleteJobAsync(id, Ct);
+
+        found!.State.Should().Be(JobState.Processing, "the caller reads the refusal from the state");
+        found.Should().BeEquivalentTo(before);
+        store.Job(id).Should().BeEquivalentTo(before, "still processing, with its lease and attempt");
+        store.History(id).Should().BeEquivalentTo(history, o => o.WithStrictOrdering());
+        store.GetLogLinesForTest(id).Should().Equal("attempt 1 started");
+        (await store.CountAsync(IJobIndex.TagIndex, Tag, Ct)).Should().Be(1);
+        (await store.RenewLeaseAsync(id, token!, DeadLetters.Lease, Ct)).Should().NotBeNull("the run still holds the job");
+        (await store.MarkJobSucceededAsync(id, token!, DeadLetters.Node, null, Ct)).Should().BeTrue("its handler's outcome is written as usual");
+    }
+
+    [Fact]
+    [Trait("Req", "INV-130")]
+    [Trait("Req", "REQ-144")]
+    [Trait("Req", "REQ-136")]
+    public async Task RequestedJob_IsDeleted_OnceItHasLeftProcessingAsCancelled()
+    {
+        var (store, _) = NewStore();
+        var (id, token) = await DeadLetters.ClaimedAsync(store, DeadLetters.Plain());
+        await store.CancelJobAsync(id, "operator", Ct);
+        (await store.DeleteJobAsync(id, Ct))!.State.Should().Be(JobState.Processing);
+
+        await store.MarkJobCancelledAsync(id, token, DeadLetters.Node, null, null, Ct);
+        var found = await store.DeleteJobAsync(id, Ct);
+
+        found!.State.Should().Be(JobState.Cancelled);
+        (await store.GetJobAsync(id, Ct)).Should().BeNull();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-144")]
+    [Trait("Req", "TECH-31")]
+    public async Task Delete_ForAnIdNoJobHas_ReturnsNull_RejectsANullId_AndHonoursCancellation()
+    {
+        var (store, _) = NewStore();
+        var id = (await store.CreateJobAsync(DeadLetters.Plain(), "client", Ct)).JobId;
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        (await store.DeleteJobAsync(new JobId("no-such-job"), Ct)).Should().BeNull();
+        await FluentActions.Awaiting(() => store.DeleteJobAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.DeleteJobAsync(id, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+
+        (await store.GetJobAsync(id, Ct)).Should().NotBeNull();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-144")]
+    [Trait("Req", "INV-130")]
+    public async Task DeleteRacingTheClaim_EndsRemovedAndNeverClaimed_OrProcessingAndRefused()
+    {
+        for (var round = 0; round < 200; round++)
+        {
+            var (store, _) = NewStore();
+            var id = (await store.CreateJobAsync(DeadLetters.Plain(), "client", Ct)).JobId;
+            var random = new Random(round);
+            var (claimSpin, deleteSpin) = (random.Next(2000), random.Next(2000));
+            using var start = new Barrier(2);
+
+            var claim = Task.Run(
+                () =>
+                {
+                    start.SignalAndWait(Ct);
+                    Thread.SpinWait(claimSpin);
+                    return store.ClaimJobAsync(Claim(), Ct);
+                },
+                Ct);
+            var delete = Task.Run(
+                () =>
+                {
+                    start.SignalAndWait(Ct);
+                    Thread.SpinWait(deleteSpin);
+                    return store.DeleteJobAsync(id, Ct);
+                },
+                Ct);
+            var (claimed, found) = (await claim, await delete);
+
+            if (claimed is null)
+            {
+                found!.State.Should().Be(JobState.Enqueued, $"round {round}: the delete came first");
+                (await store.GetJobAsync(id, Ct)).Should().BeNull($"round {round}");
+            }
+            else
+            {
+                (claimed.Job.Id, found!.State).Should().Be((id, JobState.Processing), $"round {round}: a claimed job is never removed");
+                store.Job(id).State.Should().Be(JobState.Processing, $"round {round}");
+                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().BeTrue($"round {round}");
+            }
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "INV-130")]
+    [Trait("Req", "REQ-144")]
+    public async Task Property_NoDeleteEverRemovesAProcessingJob_AndEveryOtherDeleteRemovesItsJob()
+    {
+        var deletes = new Dictionary<JobState, int>();
+        await RandomCases.ForAllAsync(60, async random =>
+        {
+            var (store, clock) = NewStore();
+            var tokens = new Dictionary<JobId, string>();
+            var ids = new List<JobId>();
+            for (var step = 0; step < 60; step++)
+            {
+                var live = new List<JobInfo>();
+                foreach (var known in ids)
+                {
+                    if (await store.GetJobAsync(known, Ct) is { } job)
+                    {
+                        live.Add(job);
+                    }
+                }
+
+                JobInfo? Pick(params JobState[] states)
+                {
+                    var candidates = live.Where(job => states.Length == 0 || states.Contains(job.State)).ToList();
+                    return candidates.Count == 0 ? null : random.Pick(candidates);
+                }
+
+                switch (random.Next(10))
+                {
+                    case 0 or 1:
+                        ids.Add((await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: random.Next(1, 4)), "client", Ct)).JobId);
+                        break;
+                    case 2 or 3:
+                        if (await store.ClaimJobAsync(Claim(), Ct) is { } claimed)
+                        {
+                            tokens[claimed.Job.Id] = claimed.LeaseToken;
+                        }
+
+                        break;
+                    case 4 when Pick(JobState.Processing) is { } running:
+                        if (random.Chance())
+                        {
+                            await store.MarkJobSucceededAsync(running.Id, tokens[running.Id], "node-a", null, Ct);
+                        }
+                        else
+                        {
+                            var last = running.Attempt >= running.MaxAttempts;
+                            await store.MarkJobFailedAsync(
+                                running.Id, tokens[running.Id], "node-a", DeadLetters.Failure, last ? null : TimeSpan.FromMinutes(1),
+                                last ? JobTransitionReason.AttemptsExhausted : JobTransitionReason.Failed, null, Ct);
+                        }
+
+                        break;
+                    case 5 when Pick() is { } cancelled:
+                        await store.CancelJobAsync(cancelled.Id, "operator", Ct);
+                        break;
+                    case 6 when Pick(JobState.Processing) is { CancellationRequested: true } running:
+                        await store.MarkJobCancelledAsync(running.Id, tokens[running.Id], "node-a", null, null, Ct);
+                        break;
+                    case 7:
+                        clock.Now += DeadLetters.Lease + TimeSpan.FromSeconds(1);
+                        await store.RecoverExpiredLeasesAsync(100, "node-b", Ct);
+                        await store.PromoteDueJobsAsync(100, "node-b", Ct);
+                        break;
+                    default:
+                        if (Pick() is { } target)
+                        {
+                            var before = store.Job(target.Id);
+                            var found = await store.DeleteJobAsync(target.Id, Ct);
+                            found!.State.Should().Be(before.State);
+                            deletes[before.State] = deletes.GetValueOrDefault(before.State) + 1;
+                            if (before.State == JobState.Processing)
+                            {
+                                store.Job(target.Id).Should().BeEquivalentTo(before, $"step {step}: a processing job is never deleted");
+                            }
+                            else
+                            {
+                                (await store.GetJobAsync(target.Id, Ct)).Should().BeNull($"step {step}: a {before.State} job is deleted");
+                            }
+                        }
+
+                        break;
+                }
+            }
+        });
+
+        deletes.GetValueOrDefault(JobState.Processing).Should().BeGreaterThan(20, "the runs must often try to delete a processing job");
+        deletes.Keys.Should().Contain([JobState.Enqueued, JobState.Failed, JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled]);
+    }
+
+    private static (InMemoryJobStore Store, ManualClock Clock) NewStore()
+    {
+        var clock = new ManualClock(JobNode.Start);
+        return (new InMemoryJobStore(clock), clock);
+    }
+
+    private static JobClaim Claim(string node = "node-a") => new(node, ["default"], ["PlainJob"], DeadLetters.Lease);
+
+    /// <summary>
+    /// A job holding <see cref="Key"/> brought into <paramref name="state"/> through the store's own operations, with a
+    /// state history, a captured log line and entries in two indexes. A job that ran keeps parameters too; a scheduled or
+    /// unroutable one never ran, and an awaiting one is written directly, with no history, as nothing creates one yet.
+    /// </summary>
+    /// <returns>The job's id, and the lease token of its claim when it ran.</returns>
+    private static async Task<(JobId Id, string? LeaseToken)> InStateAsync(InMemoryJobStore store, ManualClock clock, JobState state)
+    {
+        JobId id;
+        string? token = null;
+        switch (state)
+        {
+            case JobState.Awaiting:
+                id = store.InsertForTest(Keyed(), JobState.Awaiting, parameters: Cursor);
+                break;
+            case JobState.Scheduled:
+                id = (await store.CreateJobAsync(Keyed(scheduledAt: JobNode.Start.AddDays(1)), "client", Ct)).JobId;
+                break;
+            case JobState.Unroutable:
+                id = (await store.CreateJobAsync(Keyed(), "client", Ct)).JobId;
+                clock.Now += TimeSpan.FromMinutes(2);
+                (await store.MarkUnroutableJobsAsync(TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1), 100, "node-a", Ct)).Should().ContainSingle();
+                break;
+            default:
+                (id, token) = await DeadLetters.ClaimedAsync(store, Keyed(), parameters: Cursor);
+                await EndRunAsync(store, id, token, state);
+                store.Job(id).Parameters.Should().BeEquivalentTo(Cursor);
+                break;
+        }
+
+        store.AddLogLineForTest(id, "attempt 1 started").Should().BeTrue();
+        await store.AddAsync(id, IJobIndex.TagIndex, Tag, Ct);
+        await store.AddAsync(id, "correlation", "order-7", Ct);
+        store.Job(id).State.Should().Be(state);
+        if (state != JobState.Awaiting)
+        {
+            store.History(id).Should().NotBeEmpty();
+        }
+
+        return (id, token);
+    }
+
+    private static async Task EndRunAsync(InMemoryJobStore store, JobId id, string token, JobState state)
+    {
+        var ended = state switch
+        {
+            JobState.Processing => true,
+            JobState.Enqueued => await store.ReleaseJobAsync(id, token, "node-a", Ct),
+            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "node-a", Cursor, Ct),
+            JobState.Failed => await store.MarkJobFailedAsync(id, token, "node-a", DeadLetters.Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, Cursor, Ct),
+            JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "node-a", DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, Cursor, Ct),
+            JobState.Cancelled => (await store.CancelJobAsync(id, "operator", Ct)) is not null
+                && await store.MarkJobCancelledAsync(id, token, "node-a", null, Cursor, Ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
+        };
+        ended.Should().BeTrue();
+    }
+
+    private static NewJob Keyed(DateTimeOffset? scheduledAt = null) => new("PlainJob", "{}", "default", scheduledAt: scheduledAt, uniqueKey: Key);
+}

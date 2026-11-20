@@ -22,6 +22,9 @@ internal sealed class JobClient(
     IOptions<BellhopOptions> bellhopOptions,
     ILogger<JobClient> logger) : IJobClient
 {
+    // Each page is read, then requeued job by job, so a page holds no lock and a large set is never one transaction.
+    private const int BulkRequeuePageSize = 100;
+
     public Task<EnqueueResult> EnqueueAsync<TJob>(TJob job, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull =>
         CreateAsync(job, typeof(TJob), options, at: null, delay: null, ct);
@@ -81,6 +84,141 @@ internal sealed class JobClient(
         }
 
         return job.State;
+    }
+
+    public async Task<bool> RequeueAsync(JobId jobId, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        var store = node.Get();
+        JobRequeue? requeue;
+        try
+        {
+            requeue = await store.RequeueJobAsync(jobId, identity.Id, requiredState: null, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!IsCallersCancellation(exception, ct))
+        {
+            BellhopLog.JobRequeueFailed(logger, jobId, exception);
+            throw;
+        }
+
+        if (requeue is not { Job: var job })
+        {
+            return false;
+        }
+
+        switch (requeue.Outcome)
+        {
+            case JobRequeueOutcome.Requeued:
+                BellhopLog.JobRequeued(logger, job.Id, job.Name, requeue.PreviousState, identity.Id);
+                return true;
+            case JobRequeueOutcome.StateRefused:
+                BellhopLog.JobRequeueRefused(logger, job.Id, job.Name, requeue.Outcome);
+                throw new InvalidOperationException(
+                    $"Job {job.Id} (\"{job.Name}\") is {job.State}, so it was not requeued and is unchanged: only a succeeded, " +
+                    "dead-lettered or cancelled job can be requeued.");
+            case JobRequeueOutcome.KeyHeld:
+                BellhopLog.JobRequeueRefused(logger, job.Id, job.Name, requeue.Outcome);
+                throw new InvalidOperationException(
+                    $"Job {job.Id} (\"{job.Name}\") was not requeued and is unchanged: the active job {requeue.KeyHolderId} holds " +
+                    "its unique key, and requeuing it would make a second active job with that key. Requeue it once that job " +
+                    "has succeeded, been dead-lettered or been cancelled.");
+            default:
+                throw UnknownRequeueOutcome(store, requeue.Outcome);
+        }
+    }
+
+    public async Task<DeadLetterRequeueResult> RequeueDeadLetteredAsync(DeadLetterFilter filter, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(filter);
+        if (filter.FindProblem() is { } problem)
+        {
+            throw new ArgumentException($"The filter cannot be used, so nothing was requeued. {problem}", nameof(filter));
+        }
+
+        var store = node.Get();
+        var names = filter.Name is not { } name ? null
+            : jobs.TryResolve(name, out var registration) ? registration.StoredNames.ToArray()
+            : [name];
+        var query = new DeadLetterQuery(names, filter.Queue, filter.Tag, filter.DeadLetteredFrom, filter.DeadLetteredBefore);
+        int requeued = 0, stateChanged = 0, keyHeld = 0;
+        try
+        {
+            JobId? after = null;
+            IReadOnlyList<JobId> page;
+            do
+            {
+                page = await store.QueryDeadLetteredJobsAsync(query, new JobIndexPage(BulkRequeuePageSize, after), ct).ConfigureAwait(false);
+                foreach (var id in page)
+                {
+                    // Required even of a store that keeps its contract: a page that does not move on would never end.
+                    if (after is not null && string.CompareOrdinal(id.Value, after.Value) <= 0)
+                    {
+                        throw new InvalidOperationException(
+                            $"The store {store.GetType().FullName} returned dead-lettered job {id} on the page after job {after}; " +
+                            "it must return ids in ascending ordinal order after the page's start.");
+                    }
+
+                    var requeue = await store.RequeueJobAsync(id, identity.Id, JobState.DeadLettered, ct).ConfigureAwait(false);
+                    switch (requeue?.Outcome)
+                    {
+                        case JobRequeueOutcome.Requeued:
+                            requeued++;
+                            break;
+                        case null or JobRequeueOutcome.StateRefused:
+                            stateChanged++;
+                            break;
+                        case JobRequeueOutcome.KeyHeld:
+                            keyHeld++;
+                            break;
+                        case { } unknown:
+                            throw UnknownRequeueOutcome(store, unknown);
+                    }
+
+                    after = id;
+                }
+            }
+            while (page.Count == BulkRequeuePageSize);
+        }
+        catch (Exception exception) when (!IsCallersCancellation(exception, ct))
+        {
+            BellhopLog.DeadLetterRequeueFailed(logger, identity.Id, requeued, stateChanged, keyHeld, exception);
+            throw;
+        }
+
+        BellhopLog.DeadLettersRequeued(logger, identity.Id, requeued, stateChanged, keyHeld);
+        return new DeadLetterRequeueResult(requeued, stateChanged, keyHeld);
+    }
+
+    public async Task<bool> DeleteAsync(JobId jobId, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        var store = node.Get();
+        JobInfo? job;
+        try
+        {
+            job = await store.DeleteJobAsync(jobId, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!IsCallersCancellation(exception, ct))
+        {
+            BellhopLog.JobDeleteFailed(logger, jobId, exception);
+            throw;
+        }
+
+        if (job is null)
+        {
+            return false;
+        }
+
+        if (job.State == JobState.Processing)
+        {
+            BellhopLog.JobDeleteRefused(logger, job.Id, job.Name);
+            throw new InvalidOperationException(
+                $"Job {job.Id} (\"{job.Name}\") is processing, so it was not deleted and is unchanged. Cancel it first with " +
+                $"{nameof(IJobClient)}.{nameof(CancelAsync)}, and delete it once it has left processing.");
+        }
+
+        BellhopLog.JobDeleted(logger, job.Id, job.Name, job.State, identity.Id);
+        return true;
     }
 
     private async Task<EnqueueResult> CreateAsync(object job, Type declaredType, EnqueueOptions? options, DateTimeOffset? at, TimeSpan? delay, CancellationToken ct)
@@ -242,6 +380,10 @@ internal sealed class JobClient(
 
     private static bool IsCallersCancellation(Exception exception, CancellationToken ct) =>
         exception is OperationCanceledException && ct.IsCancellationRequested;
+
+    private static InvalidOperationException UnknownRequeueOutcome(IJobStore store, JobRequeueOutcome outcome) =>
+        new($"The store {store.GetType().FullName} answered a requeue with the outcome {outcome}, which is not one of " +
+            $"{nameof(JobRequeueOutcome)}'s; it must answer with a defined value.");
 
     // isRejection picks out what the store's contract documents as rejecting the call before anything is stored: the
     // caller's mistake, thrown without the log entry that says the job may have been stored.

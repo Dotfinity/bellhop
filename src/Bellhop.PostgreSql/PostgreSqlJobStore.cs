@@ -510,6 +510,71 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>The schema has no unique keys yet, so no job is refused as <see cref="JobRequeueOutcome.KeyHeld"/>.</remarks>
+    public async Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        JobTransition.RequireNode(node, nameof(node));
+        JobRequeue.RequireFinished(requiredState, nameof(requiredState));
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return null;
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.RequeueJob);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        Add(command.Parameters, "required_state", NpgsqlDbType.Integer, (int?)requiredState);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var outcome = reader.GetBoolean(0) ? JobRequeueOutcome.Requeued : JobRequeueOutcome.StateRefused;
+        return new JobRequeue(ReadJob(reader, 1), (JobState)reader.GetInt32(22), outcome);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(page);
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = _dataSource.CreateCommand(_sql.QueryDeadLetteredJobs);
+        var p = command.Parameters;
+        Add(p, "after", NpgsqlDbType.Text, page.After?.Value);
+        Add(p, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, query.Names?.ToArray());
+        Add(p, "queue", NpgsqlDbType.Text, query.Queue);
+        Add(p, "tag_index", NpgsqlDbType.Text, IJobIndex.TagIndex);
+        Add(p, "tag", NpgsqlDbType.Text, query.Tag);
+        Add(p, "from", NpgsqlDbType.TimestampTz, query.DeadLetteredFrom);
+        Add(p, "before", NpgsqlDbType.TimestampTz, query.DeadLetteredBefore);
+        Add(p, "size", NpgsqlDbType.Integer, page.Size);
+        return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Captured logs are not stored yet, so a job has none to remove.</remarks>
+    public async Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return null;
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.DeleteJob);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(command.Parameters, "job_id", NpgsqlDbType.Text, jobId.Value);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadJob(reader, 0) : null;
+    }
+
+    /// <inheritdoc/>
     public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct)
     {
         RequireQueue(queue);

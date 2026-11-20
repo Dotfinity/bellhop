@@ -39,6 +39,9 @@ public interface IJobIndex
     /// <summary>The longest indexed value, in UTF-16 code units.</summary>
     const int MaxValueLength = 256;
 
+    /// <summary>The index a job's tags are filed under, each tag as the value exactly as it was set.</summary>
+    const string TagIndex = "tag";
+
     /// <summary>
     /// Files a job under an index and a value. Reads and changes the one entry; nothing else.
     /// </summary>

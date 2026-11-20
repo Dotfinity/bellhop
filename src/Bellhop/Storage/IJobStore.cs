@@ -109,7 +109,7 @@ public interface IJobStore : IJobIndex
     /// the requested time, past or future, and changes nothing else, so it stays scheduled until it is promoted; the call
     /// returns its id as <see cref="JobCreationOutcome.Rescheduled"/> and records no transition, as the state does not
     /// change. A job created under a key once its holder is <see cref="JobState.Succeeded"/>,
-    /// <see cref="JobState.DeadLettered"/> or <see cref="JobState.Cancelled"/> is stored as usual.
+    /// <see cref="JobState.DeadLettered"/> or <see cref="JobState.Cancelled"/>, or deleted, is stored as usual.
     /// </para>
     /// <para>
     /// Calls from several threads or nodes at once each store their own job under an id no other job has, and the check
@@ -471,6 +471,89 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="detachment"/> is not a defined value.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct);
+
+    /// <summary>
+    /// Requeues a finished job for an application or operator: a <see cref="JobState.Succeeded"/>,
+    /// <see cref="JobState.DeadLettered"/> or <see cref="JobState.Cancelled"/> job, or only one in
+    /// <paramref name="requiredState"/> when it is given, becomes <see cref="JobState.Enqueued"/> under the same id, with
+    /// its attempt number at zero, its cancellation request cleared and no retryAt, and waits behind the jobs of its
+    /// priority already enqueued. The move is recorded with reason <see cref="JobTransitionReason.Requeued"/> and the
+    /// given node, after the history the job already has. Reads the store's clock once and changes nothing else: its
+    /// payload, parameters, max attempts and the rest stay as they are.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A job in any other state is left unchanged, as <see cref="JobRequeueOutcome.StateRefused"/>. So is a job with a
+    /// unique key that another active job holds (see <see cref="CreateJobAsync"/> for the active states), as
+    /// <see cref="JobRequeueOutcome.KeyHeld"/>: requeuing it would make a second active job with that key. A requeued job
+    /// with a unique key holds it again.
+    /// </para>
+    /// <para>
+    /// The check of the state and the key and the change are one atomic step against every other call, so of two calls
+    /// that requeue the same job, or that requeue and create jobs with one key, at most one makes a job active, and no
+    /// reader ever sees the job enqueued with its earlier attempt number or cancellation request. A call whose outcome is
+    /// unknown may have requeued the job; repeating it then finds the job enqueued and refuses it.
+    /// </para>
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="node">The id of the node that requeues it.</param>
+    /// <param name="requiredState">
+    /// The one finished state the job may be requeued from, such as <see cref="JobState.DeadLettered"/> for a bulk requeue
+    /// of dead letters; null for any of the three.
+    /// </param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>What the call did, with the job as the call left it; null when the store has no job with that id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="requiredState"/> is not a finished state.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct);
+
+    /// <summary>
+    /// Reads one page of the ids of the <see cref="JobState.DeadLettered"/> jobs that match the query, for a bulk
+    /// requeue. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// The page holds the ids after <see cref="JobIndexPage.After"/>, in ascending ordinal order, at most
+    /// <see cref="JobIndexPage.Size"/> of them, each read from one consistent state. A job is dead-lettered at the time
+    /// of its latest transition, the one into <see cref="JobState.DeadLettered"/>. While a caller pages through, a job
+    /// dead-lettered and matching the whole time is returned exactly once; one that changes meanwhile may or may not be.
+    /// </remarks>
+    /// <param name="query">Which dead-lettered jobs match.</param>
+    /// <param name="page">Which page to read.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The page's ids; fewer than the page size, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct);
+
+    /// <summary>
+    /// Deletes a job for an application or operator, in any state but <see cref="JobState.Processing"/>: the job is
+    /// removed with its history, its parameters, its captured logs and its entries in the secondary index
+    /// (<see cref="IJobIndex"/>), and a unique key it held is free. Changes nothing else and records no transition, since
+    /// nothing of the job is left to hold one.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A <see cref="JobState.Processing"/> job is left unchanged, also when its cancellation was requested: a run holds
+    /// its lease, so it must be cancelled and leave processing first.
+    /// </para>
+    /// <para>
+    /// The check and the removal are one atomic step against claims, promotions and every other call, so a job deleted
+    /// before a claim is never claimed, and one claimed first is refused. A removed job is gone from then on: it is never
+    /// promoted, claimed or returned by any read, and its id is never given to another job. Repeating the call is
+    /// harmless: it then finds no job.
+    /// </para>
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The job as the call found it, which was removed unless its state is <see cref="JobState.Processing"/>; null when
+    /// the store has no job with that id.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct);
 
     /// <summary>
     /// Pauses or resumes a queue for every node sharing the store: no job is claimed from a paused queue. Changes nothing

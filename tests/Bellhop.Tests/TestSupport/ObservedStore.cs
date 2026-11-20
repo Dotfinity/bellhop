@@ -609,6 +609,50 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             ? Task.FromException<bool>(failure)
             : inner.RecordDetachmentAsync(jobId, leaseToken, detachment, ct);
 
+    /// <summary>Thrown by RequeueJobAsync instead of requeuing the job.</summary>
+    public Exception? RequeueFailure { get; set; }
+
+    /// <summary>
+    /// Called with each requeue's job before the inner store requeues it, so a test can change the job meanwhile or fail
+    /// the call part-way through a bulk requeue by throwing.
+    /// </summary>
+    public Action<JobId>? BeforeRequeue { get; set; }
+
+    /// <summary>Thrown by QueryDeadLetteredJobsAsync instead of reading the page.</summary>
+    public Exception? DeadLetterQueryFailure { get; set; }
+
+    /// <summary>The page QueryDeadLetteredJobsAsync answers instead of the inner store's, as from a broken store.</summary>
+    public Func<IReadOnlyList<JobId>, IReadOnlyList<JobId>>? CorruptDeadLetterPage { get; set; }
+
+    /// <summary>The pages QueryDeadLetteredJobsAsync was asked for, in order.</summary>
+    public ConcurrentQueue<JobIndexPage> DeadLetterPages { get; } = new();
+
+    /// <summary>Thrown by DeleteJobAsync instead of deleting the job.</summary>
+    public Exception? DeleteFailure { get; set; }
+
+    public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct)
+    {
+        BeforeRequeue?.Invoke(jobId);
+        return RequeueFailure is { } failure
+            ? Task.FromException<JobRequeue?>(failure)
+            : inner.RequeueJobAsync(jobId, node, requiredState, ct);
+    }
+
+    public async Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct)
+    {
+        DeadLetterPages.Enqueue(page);
+        if (DeadLetterQueryFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        var ids = await inner.QueryDeadLetteredJobsAsync(query, page, ct);
+        return CorruptDeadLetterPage is { } corrupt ? corrupt(ids) : ids;
+    }
+
+    public Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct) =>
+        DeleteFailure is { } failure ? Task.FromException<JobInfo?>(failure) : inner.DeleteJobAsync(jobId, ct);
+
     public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => inner.GetNodesAsync(ct);
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => inner.GetSchedulingLagAsync(ct);

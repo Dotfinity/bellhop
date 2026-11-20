@@ -5,8 +5,9 @@ using Bellhop.Storage;
 namespace Bellhop.Jobs;
 
 /// <summary>
-/// Creates, reads and cancels jobs. Inject it where application code enqueues or schedules work; it is registered by
-/// <see cref="BellhopBuilder.AddClient"/> and by <see cref="BellhopBuilder.AddWorker(Action{BellhopWorkerOptions})"/>.
+/// Creates, reads, cancels, requeues and deletes jobs. Inject it where application code enqueues or schedules work; it
+/// is registered by <see cref="BellhopBuilder.AddClient"/> and by
+/// <see cref="BellhopBuilder.AddWorker(Action{BellhopWorkerOptions})"/>.
 /// Bellhop has no static entry point: replace this interface with a test double to test code that uses it.
 /// </summary>
 /// <remarks>
@@ -181,4 +182,71 @@ public interface IJobClient
     /// <exception cref="InvalidOperationException">The node is not running.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<JobState?> CancelAsync(JobId jobId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Requeues a finished job: a succeeded, dead-lettered or cancelled job is enqueued again under the same id, as a
+    /// fresh start: its attempt number is zero, so its next run is attempt 1, and its cancellation request is cleared.
+    /// Its history is kept, with the requeue after it. Only the job itself runs again; continuations cancelled with it
+    /// stay cancelled.
+    /// </summary>
+    /// <remarks>
+    /// Each call is one atomic step in the store. A call that throws because the store failed or did not answer may still
+    /// have requeued the job; calling again then fails, because the job is no longer finished. Requeuing raises no
+    /// <see cref="IJobEvents.OnEnqueued"/>, which reports created jobs.
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the job was requeued; false when no job has that id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The job is not succeeded, dead-lettered or cancelled, or another active job holds its unique key; the job was left
+    /// unchanged. Also thrown when the node is not running.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> RequeueAsync(JobId jobId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Requeues the dead-lettered jobs that match a filter, by name, queue, tag and time range, each in its own atomic
+    /// step, as <see cref="RequeueAsync"/> does one: at attempt zero with its cancellation request cleared. A job whose
+    /// unique key another active job holds is skipped and left dead-lettered, as is a job that is no longer
+    /// dead-lettered when its turn comes.
+    /// </summary>
+    /// <remarks>
+    /// The steps are per job, not all-or-nothing, so a large set never holds one long transaction, and two calls with
+    /// overlapping filters requeue each job once. When the store fails or <paramref name="ct"/> is cancelled part-way,
+    /// the jobs already requeued stay requeued and the rest stay dead-lettered, and calling again requeues the rest. A
+    /// store failure is thrown after a log entry with the counts so far.
+    /// </remarks>
+    /// <param name="filter">Which dead-lettered jobs to requeue; at least one criterion must be set.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>How many jobs were requeued and how many were skipped, and why.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="filter"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="filter"/> sets no criterion, a name, queue or tag no store keeps, or a time range that ends before
+    /// it starts; nothing was changed.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The node is not running.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<DeadLetterRequeueResult> RequeueDeadLetteredAsync(DeadLetterFilter filter, CancellationToken ct = default);
+
+    /// <summary>
+    /// Deletes a job in any state but processing: the job is removed from the store with its history, parameters,
+    /// captured logs and tags, it never runs again, and a unique key it held is free. The removal is logged with the
+    /// job's id and name.
+    /// </summary>
+    /// <remarks>
+    /// A processing job is refused: cancel it first with <see cref="CancelAsync"/>, and delete it once it has left
+    /// processing. Deleting is one atomic step in the store, so a job deleted before a worker claims it never runs, and
+    /// one claimed first is refused. Calling again is safe: it then finds no job.
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the job was deleted; false when no job has that id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The job is processing and was left unchanged; the message says to cancel it first. Also thrown when the node is
+    /// not running.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> DeleteAsync(JobId jobId, CancellationToken ct = default);
 }

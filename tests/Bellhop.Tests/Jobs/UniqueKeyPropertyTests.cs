@@ -5,9 +5,10 @@ using Bellhop.Storage;
 namespace Bellhop.Tests.Jobs;
 
 /// <summary>
-/// Random runs of creating calls mixed with every lifecycle step the store has, checked after each step against the
-/// rules of <c>specs/model/jobs/Jobs_Unique.tla</c>: which call creates a job, which returns the holder, which fails,
-/// which moves a scheduled holder's time, and that no two active jobs ever hold one key.
+/// Random runs of creating calls and single and bulk requeues mixed with every lifecycle step the store has, checked
+/// after each step against the rules of <c>specs/model/jobs/Jobs_Unique.tla</c> and <c>Jobs.tla</c>: which call creates
+/// a job, which returns the holder, which fails, which moves a scheduled holder's time, which job a requeue changes, and
+/// that no two active jobs ever hold one key.
 /// </summary>
 public sealed class UniqueKeyPropertyTests
 {
@@ -26,6 +27,15 @@ public sealed class UniqueKeyPropertyTests
         Unchanged,
     }
 
+    private enum RequeueRule
+    {
+        Requeued,
+        StateRefused,
+        KeyHeld,
+        BulkRequeued,
+        BulkKeyHeld,
+    }
+
     [Fact]
     [Trait("Req", "INV-100")]
     [Trait("Req", "INV-135")]
@@ -33,18 +43,24 @@ public sealed class UniqueKeyPropertyTests
     [Trait("Req", "REQ-151")]
     [Trait("Req", "REQ-152")]
     [Trait("Req", "REQ-107")]
-    public async Task EveryCreatingCall_FollowsTheRuleThatApplies_AndNoTwoActiveJobsHoldAKey_ForRandomRuns()
+    [Trait("Req", "INV-129")]
+    [Trait("Req", "REQ-141")]
+    [Trait("Req", "REQ-142")]
+    [Trait("Req", "REQ-143")]
+    public async Task EveryCreatingCallAndRequeue_FollowsTheRuleThatApplies_AndNoTwoActiveJobsHoldAKey_ForRandomRuns()
     {
         var rules = new Dictionary<Rule, int>();
+        var requeueRules = new Dictionary<RequeueRule, int>();
         var duplicateHolderStates = new HashSet<JobState>();
         var freedKeysTaken = 0;
 
         await RandomCases.ForAllAsync(60, async random =>
         {
             await using var run = await Run.StartAsync();
-            for (var step = 0; step < 80; step++)
+            for (var step = 0; step < 150; step++)
             {
-                if (random.Next(10) < 4)
+                var kind = random.Next(12);
+                if (kind < 4)
                 {
                     var (rule, holderState, freedKeyTaken) = await run.CreateAsync(random);
                     rules[rule] = rules.GetValueOrDefault(rule) + 1;
@@ -54,6 +70,13 @@ public sealed class UniqueKeyPropertyTests
                     }
 
                     freedKeysTaken += freedKeyTaken ? 1 : 0;
+                }
+                else if (kind < 6)
+                {
+                    foreach (var rule in await run.RequeueAsync(random))
+                    {
+                        requeueRules[rule] = requeueRules.GetValueOrDefault(rule) + 1;
+                    }
                 }
                 else
                 {
@@ -72,6 +95,11 @@ public sealed class UniqueKeyPropertyTests
         foreach (var rule in Enum.GetValues<Rule>())
         {
             rules.GetValueOrDefault(rule).Should().BeGreaterThan(20, $"the runs must often reach {rule} for the property to say anything");
+        }
+
+        foreach (var rule in Enum.GetValues<RequeueRule>())
+        {
+            requeueRules.GetValueOrDefault(rule).Should().BeGreaterThan(20, $"the runs must often reach {rule} for the property to say anything");
         }
 
         duplicateHolderStates.Should().BeEquivalentTo(
@@ -192,6 +220,87 @@ public sealed class UniqueKeyPropertyTests
             return (effective == DuplicatePolicy.ReplaceSchedule && schedules ? Rule.Unchanged : Rule.Ignored, held.State, false);
         }
 
+        /// <summary>
+        /// Requeues one random job, or every dead letter in bulk, through the client, and checks the call changed a job
+        /// only when the model's Requeue and BulkRequeueOne actions allow it for the store as it was just before: the
+        /// job is finished and no other active job holds its key.
+        /// </summary>
+        /// <returns>The rule that applied to each job the call considered.</returns>
+        public async Task<IReadOnlyList<RequeueRule>> RequeueAsync(Random random)
+        {
+            var before = await ShapesAsync();
+            bool KeyHeldByAnother(Shape job, IEnumerable<Shape> jobs) =>
+                job.UniqueKey is { } key && jobs.Any(other => other.Id != job.Id && other.UniqueKey == key && KeyHolders.IsActive(other.State));
+            Shape Requeued(Shape job) =>
+                job with { State = JobState.Enqueued, Attempt = 0, RetryAt = null, CancellationRequested = false, Transitions = job.Transitions + 1 };
+
+            if (random.Chance())
+            {
+                if (before.Count == 0)
+                {
+                    return [];
+                }
+
+                var job = random.Pick(before);
+                var what = $"requeue of a {job.State} job with key {job.UniqueKey ?? "none"}";
+                var refused = false;
+                try
+                {
+                    (await _node.Client.RequeueAsync(job.Id, Ct)).Should().BeTrue(what);
+                }
+                catch (InvalidOperationException)
+                {
+                    refused = true;
+                }
+
+                var after = await ShapesAsync();
+                if (IsFinished(job.State) && !KeyHeldByAnother(job, before))
+                {
+                    refused.Should().BeFalse(what);
+                    after.Should().Equal(before.Select(j => j.Id == job.Id ? Requeued(j) : j), what);
+                    return [RequeueRule.Requeued];
+                }
+
+                refused.Should().BeTrue(what);
+                after.Should().Equal(before, $"{what}: a refused requeue changes nothing");
+                return [IsFinished(job.State) ? RequeueRule.KeyHeld : RequeueRule.StateRefused];
+            }
+
+            DeadLetterFilter[] filters =
+            [
+                new() { Queue = "default" },
+                new() { Name = "PlainJob" },
+                new() { DeadLetteredFrom = DateTimeOffset.MinValue },
+            ];
+            var filter = random.Pick(filters);
+            var expected = before.ToList();
+            var rules = new List<RequeueRule>();
+            for (var i = 0; i < expected.Count; i++)
+            {
+                if (expected[i].State != JobState.DeadLettered)
+                {
+                    continue;
+                }
+
+                if (KeyHeldByAnother(expected[i], expected))
+                {
+                    rules.Add(RequeueRule.BulkKeyHeld);
+                }
+                else
+                {
+                    expected[i] = Requeued(expected[i]);
+                    rules.Add(RequeueRule.BulkRequeued);
+                }
+            }
+
+            var result = await _node.Client.RequeueDeadLetteredAsync(filter, Ct);
+
+            var counted = new DeadLetterRequeueResult(rules.Count(r => r == RequeueRule.BulkRequeued), 0, rules.Count(r => r == RequeueRule.BulkKeyHeld));
+            result.Should().Be(counted, "every dead letter matches, and each is requeued unless an active job holds its key by then");
+            (await ShapesAsync()).Should().Equal(expected);
+            return rules;
+        }
+
         /// <summary>One random step of a job's life, through the store as the nodes would make it.</summary>
         public async Task LifecycleStepAsync(Random random)
         {
@@ -256,5 +365,7 @@ public sealed class UniqueKeyPropertyTests
         }
 
         public ValueTask DisposeAsync() => _node.DisposeAsync();
+
+        private static bool IsFinished(JobState state) => state is JobState.Succeeded or JobState.DeadLettered or JobState.Cancelled;
     }
 }

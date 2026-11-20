@@ -576,6 +576,103 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        JobTransition.RequireNode(node, nameof(node));
+        JobRequeue.RequireFinished(requiredState, nameof(requiredState));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (_jobs.GetValueOrDefault(jobId) is not { } job)
+            {
+                return Task.FromResult<JobRequeue?>(null);
+            }
+
+            var previous = job.State;
+            if (requiredState is { } required ? previous != required : !JobRequeue.IsFinished(previous))
+            {
+                return Task.FromResult<JobRequeue?>(new JobRequeue(job.ToInfo(), previous, JobRequeueOutcome.StateRefused));
+            }
+
+            // A finished job holds no key, so a holder found is always another job.
+            if (job.UniqueKey is { } key && FindKeyHolder(key) is { } holder)
+            {
+                return Task.FromResult<JobRequeue?>(new JobRequeue(job.ToInfo(), previous, JobRequeueOutcome.KeyHeld, holder.Id));
+            }
+
+            var now = Now();
+            job.State = JobState.Enqueued;
+            job.Attempt = 0;
+            job.CancellationRequested = false;
+            job.RetryAt = null;
+            Enqueue(job, now);
+            if (job.UniqueKey is { } taken)
+            {
+                _keyTakers[taken] = job;
+            }
+
+            job.Record(previous, JobState.Enqueued, now, node, JobTransitionReason.Requeued);
+            return Task.FromResult<JobRequeue?>(new JobRequeue(job.ToInfo(), previous, JobRequeueOutcome.Requeued));
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>This store scans its jobs for each page.</remarks>
+    public Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(page);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var tagged = query.Tag is { } tag ? _index.GetValueOrDefault((IJobIndex.TagIndex, tag)) : null;
+            if (query.Tag is not null && tagged is null)
+            {
+                return Task.FromResult<IReadOnlyList<JobId>>([]);
+            }
+
+            return Task.FromResult<IReadOnlyList<JobId>>(
+                _jobs.Values
+                    .Where(job => job.State == JobState.DeadLettered
+                        && (page.After is not { } after || ByValue.Compare(job.Id, after) > 0)
+                        && (query.Names?.Contains(job.Name, StringComparer.Ordinal) ?? true)
+                        && (query.Queue is null || string.Equals(job.Queue, query.Queue, StringComparison.Ordinal))
+                        && (tagged?.Contains(job.Id) ?? true)
+                        && IsInRange(job.EnteredStateAt, query.DeadLetteredFrom, query.DeadLetteredBefore))
+                    .Select(job => job.Id)
+                    .Order(ByValue)
+                    .Take(page.Size)
+                    .ToList());
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (_jobs.GetValueOrDefault(jobId) is not { } job)
+            {
+                return Task.FromResult<JobInfo?>(null);
+            }
+
+            var found = job.ToInfo();
+            if (job.State != JobState.Processing)
+            {
+                Remove(job);
+            }
+
+            return Task.FromResult<JobInfo?>(found);
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct)
     {
         RequireQueue(queue);
@@ -903,26 +1000,49 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <summary>
-    /// Removes a job and its history directly, for tests that need a job that is no longer stored before deletion and
-    /// retention exist. No transition is recorded.
+    /// Removes a job directly, in any state, Processing included, with everything <see cref="DeleteJobAsync"/> removes,
+    /// for tests that need a job that is no longer stored while a run still holds it. No transition is recorded.
     /// </summary>
     /// <returns>True when the job was stored.</returns>
     internal bool RemoveForTest(JobId jobId)
     {
         lock (_gate)
         {
-            if (!_jobs.Remove(jobId, out var job))
+            if (_jobs.GetValueOrDefault(jobId) is not { } job)
             {
                 return false;
             }
 
-            if (job.UniqueKey is { } key && _keyTakers.GetValueOrDefault(key) == job)
+            Remove(job);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Stores a captured log line on a job directly, for tests of what removing a job removes until log capture
+    /// exists. Lines are kept on the job, so they go when it goes.
+    /// </summary>
+    /// <returns>True when the job is stored and the line was added.</returns>
+    internal bool AddLogLineForTest(JobId jobId, string line)
+    {
+        lock (_gate)
+        {
+            if (_jobs.GetValueOrDefault(jobId) is not { } job)
             {
-                _keyTakers.Remove(key);
+                return false;
             }
 
-            RemoveFromQueues(job);
+            job.LogLines.Add(line);
             return true;
+        }
+    }
+
+    /// <summary>Reads a job's captured log lines, oldest first, for tests; null when the store has no job with that id.</summary>
+    internal IReadOnlyList<string>? GetLogLinesForTest(JobId jobId)
+    {
+        lock (_gate)
+        {
+            return _jobs.GetValueOrDefault(jobId)?.LogLines.ToArray();
         }
     }
 
@@ -1120,6 +1240,39 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <summary>
+    /// Removes the job with everything it holds: its history, parameters and log lines go with its record, and its
+    /// index entries, its place in its state's set and its unique key are taken here.
+    /// </summary>
+    private void Remove(StoredJob job)
+    {
+        _jobs.Remove(job.Id);
+        if (job.UniqueKey is { } key && _keyTakers.GetValueOrDefault(key) == job)
+        {
+            _keyTakers.Remove(key);
+        }
+
+        RemoveFromQueues(job);
+
+        // Scanned, not kept: deletes are rare, and a map from jobs to entries would have to follow every add and remove.
+        List<(string Index, string Value)>? emptied = null;
+        foreach (var (entry, jobs) in _index)
+        {
+            if (jobs.Remove(job.Id) && jobs.Count == 0)
+            {
+                (emptied ??= []).Add(entry);
+            }
+        }
+
+        foreach (var entry in emptied ?? [])
+        {
+            _index.Remove(entry);
+        }
+    }
+
+    private static bool IsInRange(DateTimeOffset at, DateTimeOffset? from, DateTimeOffset? before) =>
+        (from is null || at >= from) && (before is null || at < before);
+
     /// <summary>Takes the job out of the set its state keeps it in: due, waiting for a claim, or parked as Unroutable.</summary>
     private void RemoveFromQueues(StoredJob job)
     {
@@ -1230,6 +1383,8 @@ public sealed class InMemoryJobStore : IJobStore
 
         public string? UniqueKey { get; } = job.UniqueKey;
 
+        public DateTimeOffset CreatedAt { get; } = createdAt;
+
         public JobState State { get; set; }
 
         public DateTimeOffset? ScheduledAt { get; set; }
@@ -1256,6 +1411,11 @@ public sealed class InMemoryJobStore : IJobStore
 
         public List<JobTransition> History { get; } = [];
 
+        /// <summary>When the job entered its state: its latest transition, or its creation for a job inserted without one.</summary>
+        public DateTimeOffset EnteredStateAt => History.Count > 0 ? History[^1].At : CreatedAt;
+
+        public List<string> LogLines { get; } = [];
+
         /// <summary>The index in <see cref="History"/> of the Claimed transition each lease token started.</summary>
         public Dictionary<string, int> ClaimsByToken { get; } = new(StringComparer.Ordinal);
 
@@ -1270,7 +1430,7 @@ public sealed class InMemoryJobStore : IJobStore
             Queue = Queue,
             Priority = Priority,
             Payload = job.Payload,
-            CreatedAt = createdAt,
+            CreatedAt = CreatedAt,
             ScheduledAt = ScheduledAt,
             RetryAt = RetryAt,
             Attempt = Attempt,

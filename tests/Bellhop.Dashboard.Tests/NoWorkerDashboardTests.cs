@@ -150,6 +150,15 @@ public sealed class NoWorkerDashboardTests
         public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
             inner.RecordDetachmentAsync(jobId, leaseToken, detachment, ct);
 
+        public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct) =>
+            inner.RequeueJobAsync(jobId, node, requiredState, ct);
+
+        public Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct) =>
+            inner.QueryDeadLetteredJobsAsync(query, page, ct);
+
+        public Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct) =>
+            inner.DeleteJobAsync(jobId, ct);
+
         public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => inner.GetNodesAsync(ct);
 
         public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => inner.GetSchedulingLagAsync(ct);

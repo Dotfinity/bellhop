@@ -188,6 +188,47 @@ internal static partial class BellhopLog
             "fails, as the duplicate policy Error asks.")]
     public static partial void DuplicateJobRejected(ILogger logger, string jobName, JobId existingJobId);
 
+    [LoggerMessage(EventId = 2007, EventName = "JobRequeued", Level = LogLevel.Information,
+        Message = "Job {JobId} (\"{JobName}\") was requeued from {FromState} by node {Node}: it is enqueued again at attempt 0, " +
+            "with its cancellation request cleared.")]
+    public static partial void JobRequeued(ILogger logger, JobId jobId, string jobName, JobState fromState, string node);
+
+    [LoggerMessage(EventId = 2008, EventName = "JobRequeueRefused", Level = LogLevel.Debug,
+        Message = "Job {JobId} (\"{JobName}\") was not requeued and is unchanged: {Outcome}. The call fails.")]
+    public static partial void JobRequeueRefused(ILogger logger, JobId jobId, string jobName, JobRequeueOutcome outcome);
+
+    [LoggerMessage(EventId = 2009, EventName = "JobRequeueFailed", Level = LogLevel.Error,
+        Message = "Bellhop could not requeue job {JobId}. The failure is thrown to the caller. When the store failed or did " +
+            "not answer, the job may still have been requeued; a call made again then fails, because the job is no longer finished.")]
+    public static partial void JobRequeueFailed(ILogger logger, JobId jobId, Exception exception);
+
+    [LoggerMessage(EventId = 2014, EventName = "DeadLettersRequeued", Level = LogLevel.Information,
+        Message = "Node {Node} requeued {Requeued} dead-lettered jobs that matched a bulk requeue; it skipped " +
+            "{SkippedStateChanged} that were no longer dead-lettered and {SkippedKeyHeld} whose unique key another active job holds.")]
+    public static partial void DeadLettersRequeued(ILogger logger, string node, int requeued, int skippedStateChanged, int skippedKeyHeld);
+
+    [LoggerMessage(EventId = 2015, EventName = "DeadLetterRequeueFailed", Level = LogLevel.Error,
+        Message = "Bellhop could not finish a bulk requeue of dead-lettered jobs. The failure is thrown to the caller. " +
+            "Before it, node {Node} requeued {Requeued} and skipped {SkippedStateChanged} that were no longer " +
+            "dead-lettered and {SkippedKeyHeld} whose unique key is held; those stay as they are, and the rest are still " +
+            "dead-lettered, so calling again requeues them.")]
+    public static partial void DeadLetterRequeueFailed(
+        ILogger logger, string node, int requeued, int skippedStateChanged, int skippedKeyHeld, Exception exception);
+
+    [LoggerMessage(EventId = 2016, EventName = "JobDeleted", Level = LogLevel.Information,
+        Message = "Job {JobId} (\"{JobName}\") was deleted from {State} by node {Node}, with its history, parameters, " +
+            "captured logs and tags.")]
+    public static partial void JobDeleted(ILogger logger, JobId jobId, string jobName, JobState state, string node);
+
+    [LoggerMessage(EventId = 2017, EventName = "JobDeleteRefused", Level = LogLevel.Debug,
+        Message = "Job {JobId} (\"{JobName}\") was not deleted because it is processing; it must be cancelled first. The call fails.")]
+    public static partial void JobDeleteRefused(ILogger logger, JobId jobId, string jobName);
+
+    [LoggerMessage(EventId = 2018, EventName = "JobDeleteFailed", Level = LogLevel.Error,
+        Message = "Bellhop could not delete job {JobId}. The failure is thrown to the caller. When the store failed or did " +
+            "not answer, the job may still have been deleted; calling again is safe.")]
+    public static partial void JobDeleteFailed(ILogger logger, JobId jobId, Exception exception);
+
     [LoggerMessage(EventId = 2010, EventName = "JobsPromoted", Level = LogLevel.Debug,
         Message = "Bellhop moved {Count} due jobs to enqueued.")]
     public static partial void JobsPromoted(ILogger logger, int count);

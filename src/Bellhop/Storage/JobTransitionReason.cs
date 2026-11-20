@@ -75,4 +75,10 @@ public enum JobTransitionReason
     /// its cancellation was requested is recorded with <see cref="Interrupted"/> instead.
     /// </summary>
     Cancelled = 13,
+
+    /// <summary>
+    /// An application or operator requeued the finished job, one at a time or in bulk: it was enqueued again with its
+    /// attempt number at zero and its cancellation request cleared, keeping its earlier history.
+    /// </summary>
+    Requeued = 14,
 }

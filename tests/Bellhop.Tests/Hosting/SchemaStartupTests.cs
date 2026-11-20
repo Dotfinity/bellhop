@@ -442,6 +442,15 @@ public sealed class SchemaStartupTests
         public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
             Task.FromResult(false);
 
+        public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct) =>
+            Task.FromResult<JobRequeue?>(null);
+
+        public Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<JobId>>([]);
+
+        public Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct) =>
+            Task.FromResult<JobInfo?>(null);
+
         public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<NodeRecord>>([]);
 
         public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => Task.FromResult(TimeSpan.Zero);

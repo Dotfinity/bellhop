@@ -33,6 +33,7 @@ internal sealed class StoreSql
         var cancelled = Number(JobState.Cancelled);
         var cancellable = string.Join(
             ", ", Number(JobState.Scheduled), enqueued, Number(JobState.Awaiting), failed, unroutable);
+        var finished = string.Join(", ", succeeded, deadLettered, cancelled);
         var nextEnqueueOrder = $"nextval('{s}.enqueue_order')";
 
         StoreStateTable = $"{s}.store_state";
@@ -275,6 +276,74 @@ internal sealed class StoreSql
             WHERE job_id = @id AND reason = {Number(JobTransitionReason.Claimed)} AND lease_token = @lease_token
             """;
 
+        // Locked first, as CancelJob is, so a racing requeue, delete or cancel either commits before and is seen, or
+        // waits. The schema has no unique keys yet, so no job is refused for one.
+        RequeueJob = $"""
+            WITH target AS (
+                SELECT {JobColumns("j")}, j.state AS from_state
+                FROM {s}.jobs AS j
+                WHERE j.id = @id
+                FOR UPDATE
+            ), changed AS (
+                UPDATE {s}.jobs AS j
+                SET state = {enqueued}, attempt = 0, cancel_requested = false, retry_at = NULL,
+                    enqueued_at = now(), enqueue_order = {nextEnqueueOrder}
+                FROM target
+                WHERE j.id = target.id
+                    AND (target.from_state = @required_state OR (@required_state IS NULL AND target.from_state IN ({finished})))
+                RETURNING {JobColumns("j")}, target.from_state
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+                SELECT id, from_state, {enqueued}, now(), @node, {Number(JobTransitionReason.Requeued)} FROM changed
+            )
+            SELECT true AS requeued, changed.* FROM changed
+            UNION ALL
+            SELECT false, {JobColumns("target")}, target.from_state
+            FROM target
+            WHERE NOT EXISTS (SELECT 1 FROM changed)
+            """;
+
+        // A dead-lettered job's latest transition is the one into DeadLettered. Ids are compared as the 19-digit text
+        // JobId holds, in the "C" collation, which is their ordinal order.
+        QueryDeadLetteredJobs = $"""
+            SELECT j.id
+            FROM {s}.jobs AS j
+            CROSS JOIN LATERAL (
+                SELECT t.at FROM {s}.job_transitions AS t WHERE t.job_id = j.id ORDER BY t.id DESC LIMIT 1
+            ) AS latest
+            WHERE j.state = {deadLettered}
+                AND (@after IS NULL OR lpad(j.id::text, 19, '0') COLLATE "C" > @after)
+                AND (@names IS NULL OR j.name = ANY(@names))
+                AND (@queue IS NULL OR j.queue = @queue)
+                AND (@tag IS NULL OR EXISTS (
+                    SELECT 1 FROM {s}.job_index AS x
+                    WHERE x.index_name = @tag_index AND x.value = @tag AND x.job_id = lpad(j.id::text, 19, '0')))
+                AND (@from IS NULL OR latest.at >= @from)
+                AND (@before IS NULL OR latest.at < @before)
+            ORDER BY j.id
+            LIMIT @size
+            """;
+
+        // Locked first, so a claim either committed before and the job is refused as processing, or skips the locked row
+        // and finds it gone. History goes with the job by its foreign key; index entries are removed by the job's id.
+        DeleteJob = $"""
+            WITH target AS (
+                SELECT {JobColumns("j")}
+                FROM {s}.jobs AS j
+                WHERE j.id = @id
+                FOR UPDATE
+            ), removed AS (
+                DELETE FROM {s}.jobs AS j
+                USING target
+                WHERE j.id = target.id AND target.state <> {processing}
+                RETURNING j.id
+            ), unindexed AS (
+                DELETE FROM {s}.job_index AS x
+                WHERE x.job_id = @job_id AND EXISTS (SELECT 1 FROM removed)
+            )
+            SELECT * FROM target
+            """;
+
         GetQueue = $"SELECT is_paused, concurrency_limit FROM {s}.queues WHERE name = @name";
 
         UpsertQueue = $"""
@@ -442,6 +511,12 @@ internal sealed class StoreSql
     public string MarkJobCancelled { get; }
 
     public string RecordDetachment { get; }
+
+    public string RequeueJob { get; }
+
+    public string QueryDeadLetteredJobs { get; }
+
+    public string DeleteJob { get; }
 
     public string GetQueue { get; }
 

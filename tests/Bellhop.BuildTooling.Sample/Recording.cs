@@ -123,6 +123,15 @@ public sealed class RecordingJobStore : IJobStore
     public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
         Record<bool>(nameof(RecordDetachmentAsync));
 
+    public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct) =>
+        Record<JobRequeue?>(nameof(RequeueJobAsync));
+
+    public Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct) =>
+        Record<IReadOnlyList<JobId>>(nameof(QueryDeadLetteredJobsAsync));
+
+    public Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct) =>
+        Record<JobInfo?>(nameof(DeleteJobAsync));
+
     public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => Record<IReadOnlyList<NodeRecord>>(nameof(GetNodesAsync));
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => Record<TimeSpan>(nameof(GetSchedulingLagAsync));

@@ -666,6 +666,13 @@ public sealed class EnqueueTests
         public Task<JobInfo?> GetAsync(JobId jobId, CancellationToken ct = default) => Task.FromResult<JobInfo?>(null);
 
         public Task<JobState?> CancelAsync(JobId jobId, CancellationToken ct = default) => Task.FromResult<JobState?>(null);
+
+        public Task<bool> RequeueAsync(JobId jobId, CancellationToken ct = default) => Task.FromResult(false);
+
+        public Task<DeadLetterRequeueResult> RequeueDeadLetteredAsync(DeadLetterFilter filter, CancellationToken ct = default) =>
+            Task.FromResult(new DeadLetterRequeueResult(0, 0, 0));
+
+        public Task<bool> DeleteAsync(JobId jobId, CancellationToken ct = default) => Task.FromResult(false);
     }
 
     private sealed class ThrowingSerializer : IJobSerializer
@@ -743,6 +750,15 @@ public sealed class EnqueueTests
 
         public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
             _inner.RecordDetachmentAsync(jobId, leaseToken, detachment, ct);
+
+        public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct) =>
+            _inner.RequeueJobAsync(jobId, node, requiredState, ct);
+
+        public Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct) =>
+            _inner.QueryDeadLetteredJobsAsync(query, page, ct);
+
+        public Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct) =>
+            _inner.DeleteJobAsync(jobId, ct);
 
         public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => _inner.GetNodesAsync(ct);
 

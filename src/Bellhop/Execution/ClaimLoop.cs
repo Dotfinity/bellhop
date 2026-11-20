@@ -1015,11 +1015,12 @@ internal sealed class ClaimLoop(
 
     /// <summary>
     /// Whether an earlier try whose answer was lost had written the outcome, since repeating that write is refused. Each
-    /// claim counts one attempt and each shutdown release takes one back, so this run's claim is the last claim in the
-    /// history that brought the count to the run's attempt, whatever came after it: a failed job may already have been
-    /// retried. No later claim can bring it there again, since only this node's shutdown could release this run's claim,
-    /// and it does not once the run writes its outcome. The transition right after that claim must be this node's, with
-    /// one of the outcome's reasons.
+    /// claim counts one attempt, each shutdown release takes one back and a requeue starts the count again from zero, as
+    /// it resets the job's attempt number, so this run's claim is the last claim in the history that brought the count
+    /// to the run's attempt, whatever came after it: a failed job may already have been retried. No later claim can
+    /// bring it there again, since only this node's shutdown could release this run's claim, and it does not once the
+    /// run writes its outcome. The transition right after that claim must be this node's, with one of the outcome's
+    /// reasons.
     /// </summary>
     /// <returns>The state the earlier try left the job in; null when no earlier try wrote the outcome.</returns>
     private async Task<JobState?> EarlierTryMarkedAsync(IJobStore store, JobInfo job, IReadOnlyList<JobTransitionReason> reasons)
@@ -1041,6 +1042,10 @@ internal sealed class ClaimLoop(
             else if (history[i].Reason == JobTransitionReason.Shutdown)
             {
                 attempt--;
+            }
+            else if (history[i].Reason == JobTransitionReason.Requeued)
+            {
+                attempt = 0;
             }
         }
 
