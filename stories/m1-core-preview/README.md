@@ -40,7 +40,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 27 | [ST-027 Test jobs with Bellhop.Testing and inline execution](../completed/m1-core-preview/027-testing-harness.md) | ST-021, ST-026 | 18 | done (2026-11-20) |
 | 28 | [ST-028 Emit OpenTelemetry traces and metrics](../completed/m1-core-preview/028-tracing-and-metrics.md) | ST-010, ST-014, ST-018, ST-026, ST-021 | 18 | done (2026-11-20) |
 | 29 | [ST-029 Create and migrate the PostgreSQL schema](../completed/m1-core-preview/029-postgres-schema.md) | ST-016 | 12 | done (2026-11-14) |
-| 30 | [ST-030 Run jobs and recurring jobs on PostgreSQL](030-postgres-jobs.md) | ST-029, ST-021, ST-026, ST-027 | 19 | in progress |
+| 30 | [ST-030 Run jobs and recurring jobs on PostgreSQL](../completed/m1-core-preview/030-postgres-jobs.md) | ST-029, ST-021, ST-026, ST-027 | 19 | done (2026-11-21) |
 | 31 | [ST-031 Mount the dashboard and protect it](../completed/m1-core-preview/031-dashboard-access.md) | ST-006 | 6 | done (2026-11-10) |
 | 32 | [ST-032 Build the dashboard shell, overview page and live updates](032-dashboard-shell.md) | ST-031, ST-015, ST-030 | 20 | not started |
 | 33 | [ST-033 Browse jobs on the jobs list and job detail pages](033-dashboard-jobs.md) | ST-032 | 21 | not started |
