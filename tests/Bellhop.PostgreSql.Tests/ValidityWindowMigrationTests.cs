@@ -24,7 +24,7 @@ public sealed class ValidityWindowMigrationTests(PostgresServer server)
         await WriteVersionThreeRecurringJobAsync(db);
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(4, 5, 6, 7, 8, 9);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(4, 5, 6, 7, 8, 9, 10);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var columns = await db.ColumnTypesAsync();

@@ -107,10 +107,8 @@ public sealed class BatchPlanTests(PostgresServer server)
 
         var plans = await CleanupPlansAsync(db);
 
-        // job_index has no index on job_id yet, so removing a job's entries scans it, as DeleteJob always has; that is
-        // the schema's gap, not these statements'.
-        ScansOf(plans, "LockExpiredJobs", "RemoveExpiredJobs", "RemoveBatches").Where(scan => !scan.EndsWith(" scans job_index", StringComparison.Ordinal))
-            .Should().BeEmpty("each of these statements reads jobs, batches and job_transitions through an index");
+        ScansOf(plans, "LockExpiredJobs", "RemoveExpiredJobs", "RemoveBatches")
+            .Should().BeEmpty("each of these statements reads jobs, batches, job_transitions and job_index through an index");
     }
 
     [Fact]

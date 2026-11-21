@@ -22,6 +22,7 @@ internal static class EmbeddedMigrations
         new(7, "adds jobs' concurrency keys, rate-limit keys and LongRunning flags, the throttle settings and the rate limits' recorded starts", Load("0007-throttles.sql")),
         new(8, "adds jobs' stored results and their sizes", Load("0008-job-results.sql")),
         new(9, "adds batches, jobs' batch ids, and the indexes of batch members and awaiting batch continuations", Load("0009-batches.sql")),
+        new(10, "adds the index of the secondary index's entries by job id", Load("0010-job-index-by-job.sql")),
     ];
 
     public static int ExpectedVersion => All[^1].Version;
