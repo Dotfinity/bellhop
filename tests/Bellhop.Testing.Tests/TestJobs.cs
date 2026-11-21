@@ -34,3 +34,31 @@ public sealed class OtherJobHandler : IJobHandler<OtherJob>
 {
     public Task HandleAsync(OtherJob job, JobContext ctx, CancellationToken ct) => Task.CompletedTask;
 }
+
+/// <summary>A job whose concurrency key comes from its type, as a recurring job's does, run as its <see cref="Script"/> says.</summary>
+[JobName("tenant")]
+[Concurrency(TenantJob.Key7)]
+public sealed record TenantJob(int Key) : IJob
+{
+    public const string Key7 = "tenant:7";
+}
+
+public sealed class TenantJobHandler(Script script, IJobClient client, TimeProvider time) : IJobHandler<TenantJob>
+{
+    public Task HandleAsync(TenantJob job, JobContext ctx, CancellationToken ct) =>
+        script.RunAsync(new ScriptedJob(job.Key), ctx, client, time.GetUtcNow(), ct);
+}
+
+/// <summary>A job whose rate-limit key comes from its type, run as its <see cref="Script"/> says.</summary>
+[JobName("rated")]
+[RateLimit(RatedJob.RateKey)]
+public sealed record RatedJob(int Key) : IJob
+{
+    public const string RateKey = "rated";
+}
+
+public sealed class RatedJobHandler(Script script, IJobClient client, TimeProvider time) : IJobHandler<RatedJob>
+{
+    public Task HandleAsync(RatedJob job, JobContext ctx, CancellationToken ct) =>
+        script.RunAsync(new ScriptedJob(job.Key), ctx, client, time.GetUtcNow(), ct);
+}
