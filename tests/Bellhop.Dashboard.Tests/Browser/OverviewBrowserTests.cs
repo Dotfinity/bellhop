@@ -1,0 +1,147 @@
+using System.Globalization;
+using Bellhop.Jobs;
+using Microsoft.Playwright;
+using static Microsoft.Playwright.Assertions;
+
+namespace Bellhop.Dashboard.Tests.Browser;
+
+/// <summary>
+/// What every page renders from the JSON API: the no-worker banner and its two texts, which come and go without a
+/// reload, and the overview's counts, throughput, failures and worker nodes.
+/// </summary>
+public sealed class OverviewBrowserTests(BrowserFixture browser)
+{
+    private const string NoWorkerTitle = "No worker is running, so enqueued and scheduled jobs will not run.";
+
+    private static readonly TimeSpan NodeLostAfter = TimeSpan.FromMinutes(5);
+
+    [Fact]
+    [Trait("Req", "SCN-308")]
+    [Trait("Req", "REQ-341")]
+    [Trait("Req", "REQ-307")]
+    public async Task TheOnlyWorkerStoppedTenMinutesAgo_ThreeJobsEnqueued_EveryPageShowsTheBannerWithWhenItWasLastSeen()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        await host.HeartbeatAsync();
+        var lastSeen = (await host.Store.GetNodesAsync(TestContext.Current.CancellationToken)).Single().LastHeartbeatAt;
+        host.Clock.Jump(TimeSpan.FromMinutes(10));
+        for (var i = 0; i < 3; i++)
+        {
+            await host.InStateAsync(JobState.Enqueued);
+        }
+
+        await using var context = await browser.NewContextAsync();
+
+        foreach (var url in await DashboardPages.DiscoverAsync(context, host.DashboardUrl))
+        {
+            var page = await context.NewPageAsync();
+            await page.GotoAsync(url);
+
+            await Expect(DashboardPages.Banner(page)).ToBeVisibleAsync(DashboardPages.Visible);
+            (await DashboardPages.Banner(page).GetAttributeAsync("role")).Should().Be("alert", "assistive technology announces it");
+            (await Title(page).InnerTextAsync()).Should().Be(NoWorkerTitle);
+            (await page.GetByTestId("no-worker-detail").InnerTextAsync()).Should().Be(
+                $"The last worker was seen at {lastSeen.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} UTC.");
+            await Expect(DashboardPages.Count(page, "enqueued")).ToHaveAttributeAsync("data-count", "3", DashboardPages.Attribute);
+            await page.CloseAsync();
+        }
+
+        foreach (var id in host.Store.ListJobs().Select(j => j.Id))
+        {
+            (await host.Store.GetJobAsync(id, TestContext.Current.CancellationToken))!.State.Should().Be(JobState.Enqueued, "no worker ran them");
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-341")]
+    public async Task NoWorkerEverConnected_TheBannerSaysSo_AndShowsNoTime()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        await using var context = await browser.NewContextAsync();
+
+        foreach (var url in await DashboardPages.DiscoverAsync(context, host.DashboardUrl))
+        {
+            var page = await context.NewPageAsync();
+            await page.GotoAsync(url);
+
+            await Expect(DashboardPages.Banner(page)).ToBeVisibleAsync(DashboardPages.Visible);
+            (await Title(page).InnerTextAsync()).Should().Be(NoWorkerTitle);
+            (await page.GetByTestId("no-worker-detail").InnerTextAsync()).Should().Be("No worker has connected to this store.");
+            (await DashboardPages.Banner(page).InnerTextAsync()).Should().NotMatchRegex(@"\d{4}-\d{2}-\d{2}|UTC");
+            await page.CloseAsync();
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-341")]
+    [Trait("Req", "REQ-315")]
+    public async Task TheBanner_ComesUpWithoutAReloadWhenTheHeartbeatAgesPastNodeLostAfter_AndGoesWhenAHeartbeatArrives()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        await host.HeartbeatAsync();
+        await using var context = await browser.NewContextAsync();
+
+        foreach (var url in await DashboardPages.DiscoverAsync(context, host.DashboardUrl))
+        {
+            var page = await context.NewPageAsync();
+            await page.GotoAsync(url);
+            await DashboardPages.LoadedAsync(page, "stream");
+            await Expect(page.Locator("[data-node=worker-1][data-alive=true]")).ToBeVisibleAsync(DashboardPages.Visible);
+            await Expect(DashboardPages.Banner(page)).ToBeHiddenAsync();
+
+            host.Clock.Jump(NodeLostAfter);
+            await Expect(DashboardPages.Banner(page)).ToBeVisibleAsync(DashboardPages.Visible);
+            await Expect(page.Locator("[data-node=worker-1][data-alive=false]")).ToBeVisibleAsync(DashboardPages.Visible);
+
+            await host.HeartbeatAsync();
+            await Expect(DashboardPages.Banner(page)).ToBeHiddenAsync(new LocatorAssertionsToBeHiddenOptions { Timeout = DashboardPages.Timeout });
+            await Expect(page.Locator("[data-node=worker-1][data-alive=true]")).ToBeVisibleAsync(DashboardPages.Visible);
+            await page.CloseAsync();
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-307")]
+    public async Task EveryPage_RendersTheOverviewTheApiAnswers_CountsThroughputFailuresAndALiveWorker()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        var states = Enum.GetValues<JobState>();
+        for (var i = 0; i < states.Length; i++)
+        {
+            for (var n = 0; n <= i; n++)
+            {
+                await host.InStateAsync(states[i]);
+            }
+        }
+
+        await host.HeartbeatAsync();
+        var overview = await host.OverviewAsync();
+        await using var context = await browser.NewContextAsync();
+
+        foreach (var url in await DashboardPages.DiscoverAsync(context, host.DashboardUrl))
+        {
+            var page = await context.NewPageAsync();
+            await page.GotoAsync(url);
+            await DashboardPages.LoadedAsync(page, "stream");
+
+            foreach (var state in states)
+            {
+                var name = DashboardPages.Name(state);
+                var count = overview.GetProperty("counts").GetProperty(name).GetInt64().ToString(CultureInfo.InvariantCulture);
+                await Expect(DashboardPages.Count(page, name)).ToHaveAttributeAsync("data-count", count, DashboardPages.Attribute);
+                (await DashboardPages.Count(page, name).InnerTextAsync()).Should().Be(count, "the card shows its count");
+            }
+
+            var recent = overview.GetProperty("recent");
+            (await page.GetByTestId("throughput").Locator("[data-count]").GetAttributeAsync("data-count"))
+                .Should().Be(recent.GetProperty("succeeded").GetInt64().ToString(CultureInfo.InvariantCulture));
+            (await page.GetByTestId("failures").Locator("[data-count]").GetAttributeAsync("data-count"))
+                .Should().Be(recent.GetProperty("failedAttempts").GetInt64().ToString(CultureInfo.InvariantCulture));
+            await Expect(page.GetByTestId("nodes").Locator("[data-node=worker-1][data-alive=true]")).ToBeVisibleAsync(DashboardPages.Visible);
+            await Expect(DashboardPages.Banner(page)).ToBeHiddenAsync();
+            await page.CloseAsync();
+        }
+    }
+
+    private static ILocator Title(IPage page) => DashboardPages.Banner(page).Locator("[data-slot=alert-title]");
+}

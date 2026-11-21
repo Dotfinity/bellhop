@@ -1,0 +1,87 @@
+using System.Collections.Concurrent;
+using Bellhop.Jobs;
+using Bellhop.Tests.TestSupport;
+using Microsoft.Playwright;
+
+namespace Bellhop.Dashboard.Tests.Browser;
+
+/// <summary>
+/// No page shows a secret: the rendered page, every response body the browser received and every stream event it
+/// read are scanned for the canary secrets the host is configured with, as is everything the host logged and sent.
+/// </summary>
+public sealed class SecretScanBrowserTests(BrowserFixture browser)
+{
+    // Records each stream event's data as the page receives it.
+    private const string RecordStreamEvents =
+        """
+        window.__streamData = [];
+        const Native = window.EventSource;
+        window.EventSource = class extends Native {
+          constructor(...args) {
+            super(...args);
+            this.addEventListener("overview", e => window.__streamData.push(e.data));
+          }
+        };
+        """;
+
+    [Fact]
+    [Trait("Req", "NFR-41")]
+    public async Task NoPageNoResponseAndNoStreamEvent_ContainsASecret()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        await host.HeartbeatAsync();
+        await using var context = await browser.NewContextAsync();
+        await context.AddInitScriptAsync(RecordStreamEvents);
+        var findings = new ConcurrentQueue<string>();
+        var bodies = new ConcurrentQueue<Task>();
+        context.Response += (_, response) =>
+        {
+            if (!DashboardPages.IsEvents(response.Url))
+            {
+                bodies.Enqueue(ScanAsync(response, findings));
+            }
+        };
+
+        var scanned = 0;
+        foreach (var url in await DashboardPages.DiscoverAsync(context, host.DashboardUrl))
+        {
+            var page = await context.NewPageAsync();
+            await page.GotoAsync(url);
+            await DashboardPages.LoadedAsync(page, "stream");
+            await host.InStateAsync(JobState.Enqueued);
+            await DashboardPages.ShowsAsync(page, host.Store, JobState.Enqueued);
+
+            SecretScan.Scan(await page.ContentAsync(), $"The page {url}", findings);
+            SecretScan.Scan(await page.Locator("body").InnerTextAsync(), $"The text of {url}", findings);
+            var events = await page.EvaluateAsync<string[]>("window.__streamData");
+            events.Should().HaveCountGreaterThanOrEqualTo(2, "the page read the first overview and the update");
+            foreach (var data in events)
+            {
+                SecretScan.Scan(data, $"A stream event of {url}", findings);
+            }
+
+            scanned += events.Length;
+            await page.CloseAsync();
+        }
+
+        await Task.WhenAll(bodies);
+        bodies.Should().HaveCountGreaterThanOrEqualTo(4, "the pages, their script, styles and icon were received");
+        scanned.Should().BeGreaterThan(0);
+        findings.Should().BeEmpty();
+        await context.CloseAsync();
+        await host.DisposeAsync();
+        host.Findings.Should().BeEmpty("nothing the host logged or sent contains a secret");
+    }
+
+    private static async Task ScanAsync(IResponse response, ConcurrentQueue<string> findings)
+    {
+        try
+        {
+            SecretScan.Scan(await response.TextAsync(), $"The response to {response.Url}", findings);
+        }
+        catch (PlaywrightException)
+        {
+            // A redirect or a request the page cancelled has no body to read.
+        }
+    }
+}
