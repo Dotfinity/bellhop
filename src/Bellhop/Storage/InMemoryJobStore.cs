@@ -1506,7 +1506,7 @@ public sealed class InMemoryJobStore : IJobStore
             // Every step is decided before anything is written, so a refused step leaves the store as it was. The ids the
             // stored steps will take are known, as nothing else takes one under the lock.
             var creations = new List<JobCreation>(steps.Count);
-            var planned = new List<(NewJob Step, JobId? Continues)>(steps.Count);
+            var planned = new List<(NewJob Step, JobId Id, JobId? Continues)>(steps.Count);
             var keysInChain = new Dictionary<string, JobId>(StringComparer.Ordinal);
             JobId? previous = null;
             foreach (var step in steps)
@@ -1528,7 +1528,7 @@ public sealed class InMemoryJobStore : IJobStore
                 }
 
                 var id = IdOf(_lastId + planned.Count + 1);
-                planned.Add((step, previous));
+                planned.Add((step, id, previous));
                 creations.Add(new JobCreation(id, JobCreationOutcome.Created, previous is null ? JobState.Enqueued : JobState.Awaiting));
                 if (step.UniqueKey is { } taken)
                 {
@@ -1539,12 +1539,18 @@ public sealed class InMemoryJobStore : IJobStore
             }
 
             var now = Now();
-            foreach (var (step, continues) in planned)
+            foreach (var (step, id, continues) in planned)
             {
                 var state = continues is null ? JobState.Enqueued : JobState.Awaiting;
                 var stored = continues is null
                     ? Insert(step, state, now, scheduledAt: null, retryAt: null)
                     : Insert(step, state, now, scheduledAt: null, retryAt: null, ContinuationCondition.OnSuccess, continues);
+                if (stored.Id != id)
+                {
+                    throw new InvalidOperationException(
+                        $"The in-memory store gave a chain step the id {stored.Id}, not the {id} it decided the chain with.");
+                }
+
                 stored.Record(null, state, now, node, JobTransitionReason.Created);
                 if (continues is not null)
                 {

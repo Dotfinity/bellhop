@@ -24,6 +24,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
     private const int Spin = 4_000;
     private const int RemovalSpin = 20_000;
     private const int CancelRaceAddSpin = 100_000;
+    private const int MiddleCancelSpin = 100_000;
 
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
 
@@ -328,9 +329,11 @@ public sealed class ContinuationRaceTests(PostgresServer server)
             }
         }
 
+        var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         async Task ReadAsync()
         {
-            while (!stop.IsCancellationRequested)
+            // At least once, and the chains start only after the first read, so the reader runs while they are created.
+            do
             {
                 await using var connection = await db.OpenAsync();
                 await using var command = new NpgsqlCommand("SELECT payload, count(*) FROM bellhop.jobs GROUP BY payload", connection);
@@ -344,10 +347,13 @@ public sealed class ContinuationRaceTests(PostgresServer server)
                 }
 
                 Interlocked.Increment(ref reads);
+                firstRead.TrySetResult();
             }
+            while (!stop.IsCancellationRequested);
         }
 
         var workers = new[] { Task.Run(() => ClaimAsync(nodeA, "node-a"), Ct), Task.Run(() => ClaimAsync(nodeB, "node-b"), Ct), Task.Run(ReadAsync, Ct) };
+        await firstRead.Task.WaitAsync(NoDeadlock, Ct);
         for (var chain = 0; chain < chains; chain++)
         {
             var payload = string.Create(CultureInfo.InvariantCulture, $"{{\"Chain\":{chain}}}");
@@ -402,6 +408,125 @@ public sealed class ContinuationRaceTests(PostgresServer server)
         again.Select(c => c.Outcome).Should().AllBeEquivalentTo(JobCreationOutcome.Created, "the cut chain left no step and no key behind");
     }
 
+    [Theory]
+    [Trait("Req", "REQ-176")]
+    [Trait("Req", "REQ-150")]
+    [Trait("Req", "TECH-37")]
+    [InlineData("Cancelled", 0)]
+    [InlineData("Cancelled", 1)]
+    [InlineData("Succeeded", 0)]
+    [InlineData("Succeeded", 1)]
+    public async Task AChainStepWhoseKeysHolderFinishesBeforeTheChainLocksIt_IsCreated_AndTheNextStepContinuesIt(string holderEnds, int keyedStep)
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var holder = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Parents, uniqueKey: "k"), "client", Ct)).JobId;
+        var ended = holderEnds == "Cancelled" ? JobState.Cancelled : JobState.Succeeded;
+        var steps = Enumerable.Range(0, 3)
+            .Select(i => new NewJob("PlainJob", "{}", Children, uniqueKey: i == keyedStep ? "k" : null, duplicatePolicy: DuplicatePolicy.Ignore))
+            .ToList();
+        Task<IReadOnlyList<JobCreation>> chain;
+        await using (var session = await db.OpenAsync())
+        {
+            // The chain finds the holder active, then waits on this lock to lock the holder as the next step's parent;
+            // meanwhile the holder finishes and gives up its key.
+            await using var holding = await session.BeginTransactionAsync(Ct);
+            await using (var lockHolder = new NpgsqlCommand($"SELECT id FROM bellhop.jobs WHERE id = {PostgresJobs.Number(holder)} FOR UPDATE", session, holding))
+            {
+                await lockHolder.ExecuteNonQueryAsync(Ct);
+            }
+
+            chain = Task.Run(() => store.CreateChainAsync(steps, "client", Ct), Ct);
+            await BlockedBehindAsync(db, session.ProcessID);
+            await using (var finish = new NpgsqlCommand($"UPDATE bellhop.jobs SET state = {(int)ended} WHERE id = {PostgresJobs.Number(holder)}", session, holding))
+            {
+                await finish.ExecuteNonQueryAsync(Ct);
+            }
+
+            await holding.CommitAsync(Ct);
+        }
+
+        var creations = await chain.WaitAsync(NoDeadlock, Ct);
+
+        creations.Select(c => c.Outcome).Should().AllBeEquivalentTo(JobCreationOutcome.Created, "the key was free once the holder finished, so no step is a duplicate");
+        creations.Select(c => c.JobId).Should().NotContain(holder);
+        var jobs = new List<JobInfo>();
+        foreach (var creation in creations)
+        {
+            jobs.Add((await store.GetJobAsync(creation.JobId, Ct))!);
+            (await store.GetJobHistoryAsync(creation.JobId, Ct))!.Select(t => (t.From, t.To, t.Reason))
+                .Should().Equal([(null, creation.State!.Value, JobTransitionReason.Created)], "step {0} was created once, by the chain decided again", creation.JobId);
+        }
+
+        jobs.Select(j => (j.State, j.ParentId, j.ContinuationCondition)).Should().Equal(
+            (JobState.Enqueued, (JobId?)null, (ContinuationCondition?)null),
+            (JobState.Awaiting, (JobId?)jobs[0].Id, (ContinuationCondition?)ContinuationCondition.OnSuccess),
+            (JobState.Awaiting, (JobId?)jobs[1].Id, (ContinuationCondition?)ContinuationCondition.OnSuccess));
+        jobs[keyedStep].UniqueKey.Should().Be("k");
+        (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(4, "the chain's first try was rolled back");
+        (await store.GetJobAsync(holder, Ct))!.State.Should().Be(ended);
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-173")]
+    [Trait("Req", "REQ-134")]
+    [Trait("Req", "REQ-176")]
+    [Trait("Req", "TECH-37")]
+    [InlineData(3)]
+    [InlineData(5)]
+    [InlineData(8)]
+    public async Task ACancelOfAChainsRoot_RacingACancelOfAnAwaitingMiddleStepOnAnotherNode_CancelsEachStepOnce_WithoutADeadlock(int length)
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var nodeA = await db.CreateMigratedStoreAsync();
+        await using var nodeB = db.CreateStore();
+        var (middleByOperator, middleByCascade) = (0, 0);
+        for (var round = 0; round < Rounds; round++)
+        {
+            var steps = (await nodeA.CreateChainAsync([.. Enumerable.Range(0, length).Select(_ => Child())], "client", Ct)).Select(c => c.JobId).ToList();
+            var middle = 1 + (round % (length - 2));
+            var random = new Random(round);
+            var (rootSpin, middleSpin) = (random.Next(Spin), random.Next(MiddleCancelSpin));
+            using var start = new ManualResetEventSlim();
+
+            var root = Task.Run(
+                () =>
+                {
+                    start.Wait(Ct);
+                    Thread.SpinWait(rootSpin);
+                    return nodeA.CancelJobAsync(steps[0], "node-a", Ct);
+                },
+                Ct);
+            var operatorCancel = Task.Run(
+                () =>
+                {
+                    start.Wait(Ct);
+                    Thread.SpinWait(middleSpin);
+                    return nodeB.CancelJobAsync(steps[middle], "node-b", Ct);
+                },
+                Ct);
+            start.Set();
+            await Task.WhenAll(root, operatorCancel).WaitAsync(NoDeadlock, Ct);
+
+            (await root)!.Changed.Should().BeTrue($"round {round}");
+            for (var i = 1; i < length; i++)
+            {
+                (await nodeB.GetJobAsync(steps[i], Ct))!.State.Should().Be(JobState.Cancelled, $"round {round}: step {i} of {length}");
+                var history = (await nodeB.GetJobHistoryAsync(steps[i], Ct))!;
+                history.Where(t => t.To == JobState.Cancelled).Should().ContainSingle($"round {round}: step {i} is cancelled once, by one cascade or the operator")
+                    .Which.From.Should().Be(JobState.Awaiting);
+                if (i > middle)
+                {
+                    history[^1].Reason.Should().Be(JobTransitionReason.ParentCancelled, $"round {round}: step {i}");
+                }
+            }
+
+            _ = (await nodeB.GetJobHistoryAsync(steps[middle], Ct))![^1].Reason == JobTransitionReason.Cancelled ? middleByOperator++ : middleByCascade++;
+        }
+
+        TestContext.Current.TestOutputHelper?.WriteLine($"the operator cancelled the middle step in {middleByOperator} rounds, the root's cascade in {middleByCascade}");
+    }
+
     /// <summary>Waits until a session of the database waits for a lock that <paramref name="holderPid"/> holds; its pid.</summary>
     private static async Task<int> BlockedBehindAsync(TestDatabase db, int holderPid)
     {
@@ -416,7 +541,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
                 blocked = (int?)await command.ExecuteScalarAsync(Ct);
                 return blocked is not null;
             },
-            "the chain waits on the held key");
+            "a session waits on a lock that the given session holds");
         return blocked!.Value;
     }
 

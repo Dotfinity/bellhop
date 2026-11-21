@@ -1877,7 +1877,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <summary>
     /// Stores the chain in one transaction of its own and commits it; returns the creations, ending at a step refused
     /// under <see cref="DuplicatePolicy.Error"/> with nothing stored, or null, with nothing stored, when the holder a
-    /// step continues was gone once locked.
+    /// step continues was gone or finished once locked.
     /// </summary>
     private async Task<IReadOnlyList<JobCreation>?> TryCreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct)
     {
@@ -1921,8 +1921,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             }
 
             // The next step continues the holder, so it is locked and read as a continuation's parent is. A holder that
-            // is an earlier step of this chain is this transaction's own row and is read as written.
-            if (await LockContinuationParentAsync(connection, transaction, stored.Id, ct).ConfigureAwait(false) is not { } holderState)
+            // is an earlier step of this chain is this transaction's own row and is read as written. One that finished
+            // since the step's snapshot no longer holds the key, so the chain is decided again, and that step is created.
+            if (await LockContinuationParentAsync(connection, transaction, stored.Id, ct).ConfigureAwait(false) is not { } holderState ||
+                JobRequeue.IsFinished(holderState))
             {
                 return null;
             }

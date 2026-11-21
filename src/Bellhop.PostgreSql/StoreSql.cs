@@ -826,8 +826,10 @@ internal sealed class StoreSql
         // a job that is not finished, changes nothing. A continuation it cancels takes its own awaiting continuations
         // with it, all the way down. The parents' write runs as an earlier statement of the same transaction: this one's
         // snapshot is taken after that write locked the parents, so a continuation added under a share lock of a parent
-        // (LockContinuationParent) has committed by then and is seen. A continuation changed since this snapshot is
-        // re-read when its row is locked, and left as it is unless it still awaits.
+        // (LockContinuationParent) has committed by then and is seen; that needs READ COMMITTED, which takes a snapshot
+        // per statement. The continuations are locked root first, as adds lock them, so two cascades through one chain
+        // never wait on each other in a cycle. A continuation changed since this snapshot is re-read when its row is
+        // locked, and left as it is unless it still awaits.
         ResolveContinuations = $"""
             WITH RECURSIVE parents AS (
                 SELECT p.id, p.state FROM {s}.jobs AS p
@@ -850,12 +852,20 @@ internal sealed class StoreSql
                 FROM resolved AS r
                 JOIN {s}.jobs AS c ON c.parent_id = lpad(r.id::text, 19, '0')
                 WHERE r.to_state = {cancelled} AND c.state = {awaiting} AND c.continuation_condition IS NOT NULL
+            ), locked AS (
+                SELECT j.id
+                FROM {s}.jobs AS j
+                JOIN resolved AS r ON r.id = j.id
+                WHERE j.state = {awaiting}
+                ORDER BY r.depth, j.id
+                FOR UPDATE OF j
             ), moved AS (
                 UPDATE {s}.jobs AS j
                 SET state = r.to_state,
                     enqueued_at = CASE WHEN r.to_state = {enqueued} THEN now() ELSE j.enqueued_at END,
                     enqueue_order = CASE WHEN r.to_state = {enqueued} THEN {nextEnqueueOrder} ELSE j.enqueue_order END
                 FROM resolved AS r
+                JOIN locked AS l ON l.id = r.id
                 WHERE j.id = r.id AND j.state = {awaiting}
                 RETURNING {JobColumns("j")}, r.reason, r.depth
             ), recorded AS (
