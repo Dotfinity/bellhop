@@ -455,6 +455,111 @@ public sealed class RequeueDeadLetteredTests
         _ => throw new ArgumentOutOfRangeException(nameof(which), which, "No such filter."),
     };
 
+    /// <summary>How many dead letters match, the bound, and how many a bounded call requeues.</summary>
+    public static TheoryData<int, int, int> Bounds => new()
+    {
+        { 1, 1, 1 },
+        { 2, 1, 1 },
+        { 2, 3, 2 },
+        { 3, 3, 3 },
+        { 4, 3, 3 },
+        { 100, 100, 100 },
+        { 101, 100, 100 },
+        { 230, 150, 150 },
+        { 230, 250, 230 },
+    };
+
+    [Theory]
+    [MemberData(nameof(Bounds))]
+    [Trait("Req", "REQ-142")]
+    [Trait("Req", "REQ-311")]
+    public async Task Bounded_LooksAtNoMoreThanItsBound_AndSaysMore_ExactlyWhenMatchesRemain(int count, int bound, int requeued)
+    {
+        var (node, store, ids) = await StartWithDeadLettersAsync(count);
+        await using var _ = node;
+
+        var batch = await ((JobClient)node.Client).RequeueDeadLetteredAsync(new DeadLetterFilter { Name = "PlainJob" }, bound, after: null, Ct);
+
+        batch.Should().Be(new DeadLetterRequeueBatch(new DeadLetterRequeueResult(requeued, 0, 0), count > bound ? ids[requeued - 1] : null));
+        batch.More.Should().Be(count > bound);
+        ids.Take(requeued).Should().AllSatisfy(id => store.Job(id).State.Should().Be(JobState.Enqueued), "the first by id are requeued");
+        ids.Skip(requeued).Should().AllSatisfy(id => store.Job(id).State.Should().Be(JobState.DeadLettered), "the rest wait for the next call");
+        node.Store.DeadLetterPages.Should().OnlyContain(p => p.Size <= 100, "a page is never larger than the client's page");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-142")]
+    [Trait("Req", "REQ-311")]
+    public async Task Bounded_CountsASkippedJobAgainstItsBound_AndAFreshCallLooksAtItAgain()
+    {
+        var store = new InMemoryJobStore(new ManualClock(Start));
+        var keyed = await DeadLetters.CreateAsync(store, key: Key);
+        var first = await DeadLetters.CreateAsync(store);
+        var second = await DeadLetters.CreateAsync(store);
+        await store.CreateJobAsync(new NewJob("HolderJob", "{}", "default", uniqueKey: Key), "client", Ct);
+        await using var node = await JobNode.StartAsync(store);
+        var client = (JobClient)node.Client;
+        var filter = new DeadLetterFilter { Name = "PlainJob" };
+
+        (await client.RequeueDeadLetteredAsync(filter, 2, after: null, Ct)).Should().Be(
+            new DeadLetterRequeueBatch(new DeadLetterRequeueResult(1, 0, 1), Next: first), "the skipped job is one of the two looked at");
+        (store.Job(keyed).State, store.Job(first).State, store.Job(second).State)
+            .Should().Be((JobState.DeadLettered, JobState.Enqueued, JobState.DeadLettered));
+
+        (await client.RequeueDeadLetteredAsync(filter, 2, after: null, Ct)).Should().Be(
+            new DeadLetterRequeueBatch(new DeadLetterRequeueResult(1, 0, 1), Next: null), "a fresh run looks at the held job again, and the last one is requeued");
+        store.Job(second).State.Should().Be(JobState.Enqueued);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-142")]
+    [Trait("Req", "REQ-311")]
+    public async Task Bounded_WhenTheBoundIsSpentOnJobsWhoseKeyIsHeld_TheNextCallStillGoesOnWithTheRest()
+    {
+        var store = new InMemoryJobStore(new ManualClock(Start));
+        var keyed = await DeadLetters.CreateAsync(store, key: Key);
+        var rest = await DeadLetters.CreateAsync(store);
+        await store.CreateJobAsync(new NewJob("HolderJob", "{}", "default", uniqueKey: Key), "client", Ct);
+        await using var node = await JobNode.StartAsync(store);
+        var client = (JobClient)node.Client;
+        var filter = new DeadLetterFilter { Name = "PlainJob" };
+
+        var first = await client.RequeueDeadLetteredAsync(filter, 1, after: null, Ct);
+        first.Should().Be(
+            new DeadLetterRequeueBatch(new DeadLetterRequeueResult(0, 0, 1), Next: keyed), "the one job looked at has its key held");
+        await client.RequeueDeadLetteredAsync(filter, 1, first.Next, Ct);
+
+        store.Job(keyed).State.Should().Be(JobState.DeadLettered);
+        store.Job(rest).State.Should().Be(
+            JobState.Enqueued, "the call said more remain and that calling again goes on with them, so it must not look at the held job again");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-142")]
+    public async Task Unbounded_ThePublicCall_RequeuesEveryMatch_PastTheDashboardsBound()
+    {
+        var (node, store, ids) = await StartWithDeadLettersAsync(1001);
+        await using var _ = node;
+
+        (await node.Client.RequeueDeadLetteredAsync(new DeadLetterFilter { Name = "PlainJob" }, Ct)).Should().Be(new DeadLetterRequeueResult(1001, 0, 0));
+        ids.Should().AllSatisfy(id => store.Job(id).State.Should().Be(JobState.Enqueued));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [Trait("Req", "REQ-142")]
+    public async Task Bounded_WithABoundBelowOne_IsRefused_AndChangesNothing(int bound)
+    {
+        var (node, store, ids) = await StartWithDeadLettersAsync(1);
+        await using var _ = node;
+
+        var act = () => ((JobClient)node.Client).RequeueDeadLetteredAsync(new DeadLetterFilter { Name = "PlainJob" }, bound, after: null, Ct);
+
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
+        store.Job(ids[0]).State.Should().Be(JobState.DeadLettered);
+    }
+
     private static async Task<(JobNode Node, InMemoryJobStore Store, IReadOnlyList<JobId> Ids)> StartWithDeadLettersAsync(int count)
     {
         var store = new InMemoryJobStore(new ManualClock(Start));

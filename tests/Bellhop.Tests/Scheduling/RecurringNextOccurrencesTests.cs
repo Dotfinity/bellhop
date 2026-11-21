@@ -1,4 +1,5 @@
 using Bellhop.Scheduling;
+using Microsoft.Extensions.DependencyInjection;
 using static Bellhop.Tests.Scheduling.RecurringTesting;
 using static Bellhop.Tests.Scheduling.ScheduleTesting;
 
@@ -205,5 +206,38 @@ public sealed class RecurringNextOccurrencesTests
         await using var op = await RecurringOperator.StartAsync(StoreNow);
 
         (await op.Manager.ListAsync(Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-230")]
+    [Trait("Req", "REQ-310")]
+    public async Task TheSharedComputation_TheDashboardUses_GivesExactlyTheManagersNextOccurrences_ForEveryState()
+    {
+        await using var op = await RecurringOperator.StartAsync(StoreNow);
+        await op.Manager.AddAsync<PlainJob>("active-berlin", "30 2 * * *", options: new RecurringJobOptions { TimeMode = TimeMode.Local, TimeZone = "Europe/Berlin" }, ct: Ct);
+        await op.Manager.AddAsync<PlainJob>("paused-hourly", "0 * * * *", ct: Ct);
+        await op.Manager.PauseAsync("paused-hourly", Ct);
+        await op.Memory.AddDirectlyAsync(Declared("orphaned-daily", StoreNow, "0 3 * * *") with
+        {
+            State = RecurringJobState.Orphaned,
+            StateBeforeOrphan = RecurringJobState.Active,
+        });
+
+        // Later than the active job's stored next run, which it still starts at; the others start after now.
+        op.StoreClock.Now = At(2026, 11, 12, 7, 15);
+        var code = op.Node.Host.Services.GetRequiredService<CodeRecurringJobs>();
+
+        foreach (var stored in await op.StoredAsync())
+        {
+            var (occurrences, zone) = code.NextOccurrences(stored, op.StoreClock.Now, 5);
+
+            occurrences.Should().Equal(await op.Manager.GetNextOccurrencesAsync(stored.Name, 5, Ct), stored.Name);
+            zone.Should().Be(ScheduleTimeZone.Resolve(stored.TimeMode, stored.TimeZone), stored.Name);
+        }
+
+        code.NextOccurrences((await op.Memory.RecurringAsync("active-berlin"))!, null, 1).Occurrences
+            .Should().Equal([(await op.Memory.RecurringAsync("active-berlin"))!.NextRunAt!.Value], "an Active job needs no now");
+        var paused = (await op.Memory.RecurringAsync("paused-hourly"))!;
+        FluentActions.Invoking(() => code.NextOccurrences(paused, null, 1)).Should().Throw<ArgumentNullException>("a paused job runs again from now");
     }
 }

@@ -35,6 +35,42 @@ internal sealed class CodeRecurringJobs(JobRegistry jobs, JobPayloads payloads)
             ? (job.Schedule, job.Zone)
             : (Scheduling.Schedule.Parse(stored.Schedule), ScheduleTimeZone.Resolve(stored.TimeMode, stored.TimeZone));
 
+    /// <summary>
+    /// A stored job's next occurrences, as UTC instants, with the zone they are evaluated in. An Active job's start at
+    /// its next run, even once that has passed; any other job's at the schedule's first occurrence after
+    /// <paramref name="now"/>, since it would run again from then.
+    /// </summary>
+    /// <param name="stored">The stored job.</param>
+    /// <param name="now">The store's time; read only for a job that is not Active.</param>
+    /// <param name="count">The most occurrences to compute, at least 1.</param>
+    /// <exception cref="FormatException">The stored schedule is not text this node can read.</exception>
+    /// <exception cref="ArgumentException">The stored time mode and zone do not resolve to a zone on this host.</exception>
+    /// <exception cref="InvalidOperationException">The schedule returned an occurrence that does not move on.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is less than 1.</exception>
+    public (IReadOnlyList<DateTimeOffset> Occurrences, TimeZoneInfo Zone) NextOccurrences(
+        RecurringJobRecord stored, DateTimeOffset? now, int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
+        var (schedule, zone) = ScheduleOf(stored);
+        var occurrences = new List<DateTimeOffset>(count);
+        var next = stored.State == RecurringJobState.Active
+            ? stored.NextRunAt
+            : Scheduling.Schedule.NextOccurrence(
+                schedule, now ?? throw new ArgumentNullException(nameof(now), "A job that is not Active runs again from now."), zone);
+        while (next is { } occurrence)
+        {
+            occurrences.Add(occurrence);
+            if (occurrences.Count == count)
+            {
+                break;
+            }
+
+            next = Scheduling.Schedule.NextOccurrence(schedule, occurrence, zone);
+        }
+
+        return (occurrences, zone);
+    }
+
     private static FrozenDictionary<string, CodeRecurringJob> Build(JobRegistry jobs, JobPayloads payloads)
     {
         var declared = new Dictionary<string, CodeRecurringJob>(StringComparer.Ordinal);

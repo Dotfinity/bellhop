@@ -134,9 +134,22 @@ internal sealed class JobClient(
         }
     }
 
-    public async Task<DeadLetterRequeueResult> RequeueDeadLetteredAsync(DeadLetterFilter filter, CancellationToken ct = default)
+    public async Task<DeadLetterRequeueResult> RequeueDeadLetteredAsync(DeadLetterFilter filter, CancellationToken ct = default) =>
+        (await RequeueDeadLetteredAsync(filter, int.MaxValue, after: null, ct).ConfigureAwait(false)).Result;
+
+    /// <summary>
+    /// Requeues as <see cref="RequeueDeadLetteredAsync(DeadLetterFilter, CancellationToken)"/> does, but looks at no
+    /// more than <paramref name="maxJobs"/> matching jobs, so one call's work is bounded. A call that stops at its bound
+    /// gives the last id it looked at, and a call that starts after it goes on with the rest, past the jobs it skipped.
+    /// </summary>
+    /// <param name="filter">Which dead-lettered jobs to requeue; at least one criterion must be set.</param>
+    /// <param name="maxJobs">The most matching jobs to look at, at least 1.</param>
+    /// <param name="after">The id to start after: the <see cref="DeadLetterRequeueBatch.Next"/> of the call before; null to start at the first.</param>
+    /// <param name="ct">Cancels the call.</param>
+    internal async Task<DeadLetterRequeueBatch> RequeueDeadLetteredAsync(DeadLetterFilter filter, int maxJobs, JobId? after, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(filter);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxJobs, 1);
         if (filter.FindProblem() is { } problem)
         {
             throw new ArgumentException($"The filter cannot be used, so nothing was requeued. {problem}", nameof(filter));
@@ -148,15 +161,25 @@ internal sealed class JobClient(
             : [name];
         var query = new DeadLetterQuery(names, filter.Queue, filter.Tag, filter.DeadLetteredFrom, filter.DeadLetteredBefore);
         int requeued = 0, stateChanged = 0, keyHeld = 0;
+        long remaining = maxJobs;
+        var more = false;
         try
         {
-            JobId? after = null;
             IReadOnlyList<JobId> page;
+            int pageSize;
             do
             {
-                page = await store.QueryDeadLetteredJobsAsync(query, new JobIndexPage(BulkRequeuePageSize, after), ct).ConfigureAwait(false);
+                // At most one more than the bound leaves, which says whether matches remain past it.
+                pageSize = (int)Math.Min(BulkRequeuePageSize, remaining + 1);
+                page = await store.QueryDeadLetteredJobsAsync(query, new JobIndexPage(pageSize, after), ct).ConfigureAwait(false);
                 foreach (var id in page)
                 {
+                    if (remaining == 0)
+                    {
+                        more = true;
+                        break;
+                    }
+
                     // Required even of a store that keeps its contract: a page that does not move on would never end.
                     if (after is not null && string.CompareOrdinal(id.Value, after.Value) <= 0)
                     {
@@ -182,9 +205,10 @@ internal sealed class JobClient(
                     }
 
                     after = id;
+                    remaining--;
                 }
             }
-            while (page.Count == BulkRequeuePageSize);
+            while (!more && page.Count == pageSize);
         }
         catch (Exception exception) when (!IsCallersCancellation(exception, ct))
         {
@@ -193,7 +217,7 @@ internal sealed class JobClient(
         }
 
         BellhopLog.DeadLettersRequeued(logger, identity.Id, requeued, stateChanged, keyHeld);
-        return new DeadLetterRequeueResult(requeued, stateChanged, keyHeld);
+        return new DeadLetterRequeueBatch(new DeadLetterRequeueResult(requeued, stateChanged, keyHeld), more ? after : null);
     }
 
     public async Task<bool> DeleteAsync(JobId jobId, CancellationToken ct = default)

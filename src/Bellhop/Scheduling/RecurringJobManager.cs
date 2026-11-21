@@ -79,6 +79,46 @@ internal sealed class RecurringJobManager(
                     nameof(job));
             }
 
+            // Updated or already so: either way the job was stored before this call.
+            if (await EditAsync(store, stored, definition, parsed, zone, action, attempt, ct).ConfigureAwait(false) is not null)
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Changes only the schedule, time mode and zone of a stored job whose definition may be edited at runtime; its
+    /// payload and policies stay as stored. A changed schedule runs from now, as any edit's does. Never adds a job.
+    /// </summary>
+    /// <returns>True when the edit was stored; false when the job already had this schedule, time mode and zone.</returns>
+    /// <exception cref="ArgumentException">The name, schedule, time mode or zone is not valid; nothing was changed.</exception>
+    /// <exception cref="RecurringJobRejectedException">
+    /// No job with the name is stored, its definition may not be edited at runtime, it is orphaned, or it kept changing
+    /// under the call; nothing was changed.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The node is not running.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    internal async Task<bool> EditScheduleAsync(string name, string schedule, TimeMode timeMode, string? timeZone, CancellationToken ct)
+    {
+        RequireName(name);
+        ArgumentNullException.ThrowIfNull(schedule);
+        if (FindScheduleProblem(schedule, timeMode, timeZone) is { } problem)
+        {
+            throw new ArgumentException(
+                $"The recurring job \"{name}\" cannot have this schedule, so nothing was changed: {problem}", nameof(schedule));
+        }
+
+        var parsed = Schedule.Parse(schedule);
+        var zone = ScheduleTimeZone.Resolve(timeMode, timeZone);
+        var store = node.Get();
+        var action = $"edit the schedule of the recurring job \"{name}\"";
+        for (var attempt = 1; ; attempt++)
+        {
+            // Read afresh on every attempt, so the edit keeps whatever payload and policies the job has by then.
+            var stored = await RequireStoredAsync(store, name, action, ct).ConfigureAwait(false);
+            RequireEditable(stored);
+            var definition = stored with { Schedule = parsed.ToString() ?? schedule, TimeMode = timeMode, TimeZone = timeZone };
             if (await EditAsync(store, stored, definition, parsed, zone, action, attempt, ct).ConfigureAwait(false) is { } edited)
             {
                 return edited;
@@ -87,8 +127,44 @@ internal sealed class RecurringJobManager(
     }
 
     /// <summary>
-    /// Stores <paramref name="definition"/> over <paramref name="stored"/>: false when the write landed or nothing needed
-    /// to change, null when it lost and the job is to be read again.
+    /// What is wrong with a schedule, time mode and zone a job is to be stored with, or null when the schedule reads and
+    /// the zone resolves on this host. The answer quotes the schedule or zone, so check them for control characters first.
+    /// </summary>
+    internal static string? FindScheduleProblem(string schedule, TimeMode timeMode, string? timeZone)
+    {
+        ArgumentNullException.ThrowIfNull(schedule);
+        try
+        {
+            Schedule.Parse(schedule);
+        }
+        catch (FormatException exception)
+        {
+            return exception.Message;
+        }
+
+        try
+        {
+            ScheduleTimeZone.Resolve(timeMode, timeZone);
+        }
+        catch (ArgumentException exception)
+        {
+            return WithoutParameterName(exception);
+        }
+
+        return null;
+    }
+
+    // An ArgumentException's message ends with the parameter's name, which means nothing to whoever reads the problem.
+    private static string WithoutParameterName(ArgumentException exception)
+    {
+        var message = exception.Message;
+        var suffix = $" (Parameter '{exception.ParamName}')";
+        return exception.ParamName is not null && message.EndsWith(suffix, StringComparison.Ordinal) ? message[..^suffix.Length] : message;
+    }
+
+    /// <summary>
+    /// Stores <paramref name="definition"/> over <paramref name="stored"/>: true when the write landed, false when nothing
+    /// needed to change, null when it lost and the job is to be read again.
     /// </summary>
     private async Task<bool?> EditAsync(
         IJobStore store,
@@ -136,7 +212,7 @@ internal sealed class RecurringJobManager(
 
         BellhopLog.RecurringJobEdited(logger, name, stored.Origin, updated.Schedule, updated.State, scheduleChanged, updated.NextRunAt);
         await misses.PassedOverAsync(name, passOver, "schedule change", result.Miss, ct).ConfigureAwait(false);
-        return false;
+        return true;
     }
 
     public async Task<bool> RemoveAsync(string name, CancellationToken ct = default)
@@ -265,26 +341,10 @@ internal sealed class RecurringJobManager(
         var stored = await RequireStoredAsync(store, name, action, ct).ConfigureAwait(false);
 
         // An Active job's next run is its next occurrence even once it has passed; any other job would run from now.
-        var from = stored.State == RecurringJobState.Active
+        var now = stored.State == RecurringJobState.Active
             ? (DateTimeOffset?)null
             : await CallStoreAsync(() => store.GetUtcNowAsync(ct), action, ct).ConfigureAwait(false);
-        return Evaluate(stored, (schedule, zone) =>
-        {
-            var occurrences = new List<DateTimeOffset>(count);
-            var next = from is { } now ? Schedule.NextOccurrence(schedule, now, zone) : stored.NextRunAt;
-            while (next is { } occurrence)
-            {
-                occurrences.Add(occurrence);
-                if (occurrences.Count == count)
-                {
-                    break;
-                }
-
-                next = Schedule.NextOccurrence(schedule, occurrence, zone);
-            }
-
-            return occurrences;
-        });
+        return Evaluate(stored, () => code.NextOccurrences(stored, now, count).Occurrences);
     }
 
     public async Task<RecurringJobOutcome?> GetLastOutcomeAsync(string name, CancellationToken ct = default)
@@ -406,12 +466,19 @@ internal sealed class RecurringJobManager(
     /// schedule wrapped in one that names the job.
     /// </summary>
     /// <exception cref="InvalidOperationException">This node cannot read or evaluate the stored schedule.</exception>
-    private T Evaluate<T>(RecurringJobRecord stored, Func<ISchedule, TimeZoneInfo, T> evaluate)
-    {
-        try
+    private T Evaluate<T>(RecurringJobRecord stored, Func<ISchedule, TimeZoneInfo, T> evaluate) =>
+        Evaluate(stored, () =>
         {
             var (schedule, zone) = code.ScheduleOf(stored);
             return evaluate(schedule, zone);
+        });
+
+    /// <inheritdoc cref="Evaluate{T}(RecurringJobRecord, Func{ISchedule, TimeZoneInfo, T})"/>
+    private static T Evaluate<T>(RecurringJobRecord stored, Func<T> evaluate)
+    {
+        try
+        {
+            return evaluate();
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
