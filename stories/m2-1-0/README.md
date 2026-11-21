@@ -12,7 +12,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | # | Story | Depends on | Wave | Status |
 |---|---|---|---|---|
 | 38 | [ST-038 Continue jobs after their parent, and chain them](../completed/m2-1-0/038-continuations-and-chains.md) | ST-030, ST-037 | 25 | done (2026-11-21) |
-| 39 | [ST-039 Group jobs into batches with batch continuations](039-batches.md) | ST-038 | 26 | not started |
+| 39 | [ST-039 Group jobs into batches with batch continuations](../completed/m2-1-0/039-batches.md) | ST-038 | 26 | done (2026-11-21) |
 | 40 | [ST-040 Enqueue in bulk, store job results and wait for completion](../completed/m2-1-0/040-bulk-results-and-waiting.md) | ST-030, ST-037 | 25 | done (2026-11-21) |
 | 41 | [ST-041 Enqueue inside the application's database transaction](../completed/m2-1-0/041-transactional-enqueue.md) | ST-030, ST-037 | 25 | done (2026-11-21) |
 | 42 | [ST-042 Throttle claims with concurrency keys, rate limits, LongRunning limits and weighted queues](../completed/m2-1-0/042-throttling.md) | ST-030, ST-037 | 25 | done (2026-11-21) |

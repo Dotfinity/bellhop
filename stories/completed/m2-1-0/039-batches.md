@@ -224,4 +224,218 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: done (2026-11-21)
+
+### What was built
+
+- **Client (TECH-19, TECH-16):**
+  - `IJobClient.CreateBatchAsync(string name, IReadOnlyList<BatchJob> jobs, IReadOnlyList<BatchContinuation>? continuations = null, ct)` returns `BatchResult`: the batch id, and one `EnqueueResult` per job and per continuation, in order.
+  - `IJobClient.GetBatchAsync(string batchId, ct)` returns `BatchInfo?` (id, name, state, created at, member count); null for an unknown or removed batch.
+  - New types: `BatchState` (Open 0, Succeeded 1, Completed 2), `BatchInfo`, `BatchJob`, `BatchContinuation`, `BatchResult`.
+  - `ContinuationCondition` gains OnBatchSucceeded 3 and OnBatchCompleted 4. `ContinueWithAsync` still refuses them, by name, as ST-038 decided.
+  - `JobInfo.BatchId`, and `JobContext.BatchId` filled from it: the batch a member belongs to, or the batch a batch continuation continues.
+  - `DeleteAsync` reports the continuations its delete cancelled and the batch it moved.
+- **Store contract:**
+  - Three members appended after ST-040's: `CreateBatchAsync(NewBatch, node, ct)`, `GetBatchAsync`, `RemoveExpiredBatchesAsync(retentions, maxCount, node, ct)`.
+  - Changed: `DeleteJobAsync` returns `JobDeletion?` and `RemoveExpiredJobsAsync` returns `JobRemoval`. Both now take a `node`, because the cancellations they make record transitions. `ResolvedContinuations` gains `Batches`, the batches a write moved.
+  - New storage types: `NewBatch`, `NewBatchContinuation`, `BatchCreation`, `JobDeletion`, `JobRemoval`, `BatchRemoval`.
+  - When a batch moves and what it releases is written once, in `BatchRules` (internal), used by the in-memory store and the client. The PostgreSQL SQL encodes the same table.
+- **Rules, on both stores, each in the same atomic step as the write that causes it (jobs A-10):**
+  - Every write that finishes or deletes a member evaluates its batch: success (with or without a result), dead-letter, operator cancel, MarkJobCancelled, lease recovery and delete.
+  - REQ-188: a delete, a REQ-145 removal and a REQ-192 removal cancel every continuation awaiting the removed job (ParentRemoved) or the removed batch (BatchRemoved), and those below them with ParentCancelled.
+  - REQ-145 keeps every member of an Open or Completed batch, now with real batches. ST-021's test-only batch records are gone.
+  - REQ-192 removes a Completed or Succeeded batch with its stored members once each is past its state's retention.
+- **Retention duty:** after the jobs, a loop over batches with the same pacing. Every member removed is logged as a job removed by retention is (INV-118), each batch at Information, and every cancelled continuation is reported, raising OnCancelled on the cleaning node.
+- **PostgreSQL:**
+  - Migration 9 (`0009-batches.sql`): a `batches` table, `jobs.batch_id`, and partial indexes on members by (batch_id, state), on awaiting batch continuations, and on batches past Open.
+  - The finishing writes gain two statements in the same batch of statements, after the continuations' resolution: one locks the member's batch row, the next moves the batch on a fresh snapshot. The success path is still one round trip.
+  - Delete is now an explicit transaction: 2 round trips, 3 for a member.
+  - `CreateBatchAsync` is one explicit transaction, retried whole when it loses a unique-index race or a deadlock.
+  - The cleanup statements probe indexes per row; `BatchPlanTests` checks them.
+- **Dashboard:** JSON names for the four reasons (parentRemoved, batchSucceeded, batchCompleted, batchRemoved) in `JobTransitionReasonText` and `openapi.json`.
+- **Docs:** a "Batches" section in `docs/concepts.md` with a compiled snippet, and two rules in `docs/production.md`: upgrade every node first, and apply migration 9 before starting a node with AutoMigrate off.
+
+### Decisions and trade-offs
+
+- **Open question 1 (REQ-177, REQ-181, TECH-19): the batch continuations are stored in the same transaction as the batch and its members, and none can be added later.**
+  - No method adds one, and `ContinueWithAsync` refuses the batch conditions.
+  - Trade-off: an application cannot add a continuation to a running batch. In exchange there is no race between an add and the last member's finish to lock against.
+- **Open question 2 (REQ-177, REQ-179): a batch with no jobs is refused with ArgumentException,** as an empty chain is.
+  - Alternative rejected: storing it Succeeded at once. That follows the sentence literally, but an empty list is almost always the caller's mistake.
+- **Open question 3 (REQ-177, TECH-19): the public shape.**
+  - `CreateBatchAsync` returns `BatchResult`. `GetBatchAsync` is added although TECH-19 does not list it: without it an application cannot read a batch's state.
+  - Names are labels, validated as job names (1 to 200 characters), and need not be unique.
+  - Batch ids are opaque strings in JobId's format. `JobContext.BatchId` stays `string?`, as ST-007 declared it, so there is no BatchId type.
+  - Members are created Enqueued, with no time: `EnqueueOptions` has none, and the stores refuse one. A member is never a continuation, and batches do not nest; the specs have neither.
+  - A member created during an execution has the running job as its parent, as an enqueue does. A batch continuation has no parent, since it continues the batch rather than a job, and carries the running job's trace context.
+  - A transaction on any job of the batch is refused, as for chains. Under Inline execution the batch is stored and its members are left to a worker or a drain (ST-043).
+  - Trade-off: one stored column, `batch_id`, means "member of" for a job without a condition and "continues" for a batch continuation, and every query uses that discriminator. Two columns would have meant two properties on `JobInfo` and `JobContext`.
+- **Open question 4 (REQ-177, REQ-150): a job whose unique key an active job holds is not created, under Ignore and under ReplaceSchedule (no job of a batch has a time to move), and is no member.** Its result is the holder's id with WasDuplicate.
+  - The batch waits only for the members it created. When none was created, it is stored Succeeded and its continuations Enqueued with reason BatchSucceeded, as REQ-175 resolves a continuation at once.
+  - Under Error the call fails with DuplicateJobException and stores nothing (REQ-152's notes).
+  - Keys are checked in order, members first, against the active jobs and the batch's own earlier jobs.
+  - Trade-off: a batch can succeed before the holder's work ends; the caller sees WasDuplicate.
+  - Alternatives rejected: making the holder a member, since it may belong to another batch or be a continuation; refusing the call, which REQ-150 rules out.
+- **Open question 5 (REQ-188, INV-116): four reasons, appended.**
+  - 21 ParentRemoved: the parent was deleted or removed by retention, alone or with its batch.
+  - 22 BatchSucceeded and 23 BatchCompleted record the releases, so a batch continuation's history says why it moved, as ST-038's ParentSucceeded does.
+  - 24 BatchRemoved: an awaiting batch continuation of a removed batch.
+  - As ST-038 decided for ConditionNotMet, only the continuation itself records the new reason; those below it record ParentCancelled.
+- **Open question 6 (REQ-192, REQ-145): a batch is removed with its members in one atomic step, however many it has.**
+  - "Together with" reads as one step, and a batch half removed would leave members whose batch is gone.
+  - A call removes whole batches, lowest id first, while the members and the batches stay within maxCount, and always at least one batch it can take.
+  - Trade-off: a very large batch is one long transaction.
+- **Migration number:** 9, provisional. The design started at 7; ST-042 took 7 and ST-040 took 8 while this story ran. The file name and the version agree.
+
+### IJobStore, schema, enum values and log ids
+
+- **IJobStore:** 64 members on this base, 67 with the three appended after ST-040's. Both stores and every double implement them: ObservedStore, both RecordingJobStores, NullIdStore, NullSchemaStore, DisposableJobStore, ClaimCountingStore and PublishedRulesStore. `EnqueueTests.FakeJobClient` implements the two client members.
+- **Changed members:** `DeleteJobAsync(jobId, node, ct)` returns `JobDeletion?`, and `RemoveExpiredJobsAsync(..., node, ct)` returns `JobRemoval`. About 120 test call sites changed mechanically, as ST-038's return-type change did. The alternative was a parallel set of members that cancel, which would have meant two ways to delete a job.
+- **PostgreSQL migration 9** (`0009-batches.sql`, provisional number): the `batches` table, a nullable `jobs.batch_id bigint` with no foreign key (as `parent_id` has none), and three partial indexes:
+  - `jobs_batch_members (batch_id, state)` on members;
+  - `jobs_awaiting_batch_continuations (batch_id)` on awaiting batch continuations;
+  - `batches_finished (id)` on batches past Open.
+  It is additive and idempotent.
+- **JobTransitionReason:** 21 ParentRemoved, 22 BatchSucceeded, 23 BatchCompleted, 24 BatchRemoved. These are provisional and renumbered at merge on a collision.
+- **ContinuationCondition:** 3 OnBatchSucceeded, 4 OnBatchCompleted.
+- **BatchState:** 0 Open, 1 Succeeded, 2 Completed.
+- **Log ids** (core job range):
+  - 2230 BatchCreated (Debug)
+  - 2231 BatchStateChanged (Information)
+  - 2232 BatchContinuationEnqueued (Debug)
+  - 2233 BatchContinuationCancelled (Information)
+  - 2234 BatchRemoved (Information)
+  - 2235 BatchReadFailed (Error)
+  - 2191's message now also names a parent deleted or removed by retention. `docs/event-ids.md` is regenerated.
+
+### Review changes (2026-11-21)
+
+- **Plan, PostgreSQL test writer: two cleanup statements scanned more than they should (NFR-15).**
+  - REQ-145's batch exemption was planned as a hashed subplan over the whole `batches` table. It is now a per-row probe of the primary key.
+  - `CancelOrphanedContinuations` walked the whole index of awaiting continuations (about 29,000 entries for 500 parents). It now probes per parent and per cancelled continuation (500 entries).
+  - `BatchPlanTests` pins both.
+- **Medium, code review: the batch cleanup loop could run without a pause.** A backlog of batches of 251 to 499 members was removed call after call. The duty now waits BatchPause after every call that removed something, and ends on an empty call. Both pacing tests fail without the fix.
+- **Low, code review: `LockRemovableBatches` locked more batches than it took, and gave up when the first batch had a held member.**
+  - It now locks only the batches it takes.
+  - A batch it cannot lock whole is skipped: the store rolls back to a savepoint and picks again, at most 10 times.
+  - Test: `BatchRemovalRaceTests.AFirstBatchLargerThanTheCallWithAHeldMember_IsSkipped_AndTheSameCallRemovesTheNextBatchThatQualifies`. Run once against the store code from before this fix, it failed: the call removed nothing ("found empty collection") where it should have removed the next batch. With the fix it passes.
+- **Low, code review: spec ids in test comments and assertion messages** were replaced with words.
+- **Not changed, code review:**
+  - DuplicateJobException can name an earlier entry of the same batch that was never stored, as chains do (finding 3).
+  - Two Information logs per batch (finding 4).
+  - The in-memory store recounts members on every finish (finding 5).
+- **Security review: no findings.**
+  - Every new SQL value is a bound parameter; only the quoted schema and enum constants are interpolated.
+  - A batch id from the caller is parsed as exactly 19 digits before it reaches SQL; any other id reads as no batch.
+  - The new logs and exceptions carry ids, names, states and counts, never payloads, parameters or unique keys.
+  - No dashboard endpoint or authorization changed.
+
+### What was verified
+
+- **Gate** (`artifacts/gate-1.log`), on the committed feature, tests and docs:
+  - 5415 tests: 5385 passed, 4 failed, 26 skipped.
+  - The four failures were 3 `IdleLoadTests` cases (pg_stat_statements evicted entries, a known flake) and `WaitForCompletionTests.AnInfiniteOrLargestTimeout_…(kind: "infinite")`, which timed out after 30 s while other worktrees ran gates.
+  - Both classes passed alone: 32 of 32 and 3 of 3 (`artifacts/gate-1-rerun.log`).
+- **Gates 2 and 3**, on the final tree, while other worktrees ran gates on the same machine:
+  - Gate 2 (`artifacts/gate-2.log`): 5415 tests, 5380 passed, 9 failed, 26 skipped. The failures were 3 `IdleLoadTests`, `DashboardIdleLoadTests`, `ThrottleRaceTests.SlotsOfTwoNodes…`, `UnroutableTests.FailingReturn_…`, and three 30 s timeouts (`WeightedQueueTests`, `WaitForCompletionTests`, `NotificationDutyTests`). Every class passed alone except `UnroutableTests`, which fails whenever it runs alone, on main too (`artifacts/gate-2-rerun.log`).
+  - Gate 3 (`artifacts/gate-3.log`): 5415 tests, 5385 passed, 4 failed, 26 skipped: 2 `IdleLoadTests`, `UnroutableTests.FailingReturn_…`, and `RetryTests.NothingConfigured_…`, which passed 3 of 3 alone (`artifacts/gate-3-rerun.log`).
+  - No batch, continuation or retention test failed in any gate. No gate ran fully green: each run failed a different set of load-sensitive tests from other stories.
+- **Acceptance** (`BELLHOP_ACCEPTANCE=1`, against the gate's packages, with an absolute `BELLHOP_PACKAGES_DIR`): 25 of 25 passed, in 3m 36s. Log: `artifacts/acceptance-st039.log`.
+- **Each commit builds** (`git rebase --exec`), and `tests/Bellhop.Tests` passes on each.
+  - On the feature commit, `NotificationLeaseStoreTests.NodesWritingAtRandomMoments_…(seed: 13)` failed once. Its class then passed 3 of 3 alone.
+- **Shared store checks:** `BatchStoreChecks` runs on both stores through `BatchStoreTests`, with 27 test methods per store. It covers:
+  - REQ-177's shape and every rejection;
+  - each of 14 ways a last member can finish or be deleted, and 17 ways a member can end before the others;
+  - every unfinished state keeping a batch open;
+  - the upgrade, and a Succeeded batch staying final;
+  - each condition released once, and an operator-cancelled continuation staying cancelled;
+  - REQ-188's delete and retention branches;
+  - REQ-145 with real batches;
+  - REQ-192's rules and maxCount;
+  - each case checks the state, reason, node and time, and the `ResolvedContinuations` the write reported.
+- **Client and nodes, in memory:**
+  - SCN-114 and SCN-119.
+  - `JobContext.BatchId`.
+  - A batch created by a handler.
+  - Every argument rejection, including PayloadHardLimit and an Error duplicate, each storing nothing and raising no event.
+  - Ten wrong store answers, each failing the call.
+  - Inline execution.
+  - Events and logs 2230 to 2235.
+  - TECH-19's static-entry-point check, extended; and no AddToBatch on IJobClient.
+- **Retention duty, with the fake clock:**
+  - The default retentions (7, 7 and 30 days).
+  - A requeue postponing the removal, and a deleted member skipped.
+  - INV-118: every dead-lettered member removed with its batch is logged with its id and name.
+  - Pacing.
+- **Properties**, run after every step:
+  - In memory, 40 seeds × 150 steps; on PostgreSQL, 10 seeds × 60.
+  - A batch moves only when its members decide it, and never back.
+  - Each continuation is released at most once, with a reason that matches its batch.
+  - Nothing awaits a parent or a batch that is gone.
+  - ST-038's LIV-102 property also checks ParentRemoved now.
+- **PostgreSQL races**, each run until both orders occurred, and stable over 5 runs:
+  - The last two members finishing at once on two nodes, for 8 pairs of ends, including results.
+  - A delete racing a finish.
+  - Lease recovery across 6 batches.
+  - Two claiming nodes while batches are created.
+  - A creation cut before its commit, at 3 points, and a row fault at 4 points: no batch, job or transition is left.
+  - Requeue against removal, two removers, REQ-145 against REQ-192, and adds racing removal.
+- **PostgreSQL nodes:** SCN-114 and SCN-119 on two workers; members that return results; OnCancelled raised once, on the writing node, after the commit.
+- **Plan** (`BatchPlanTests`, 276,668 jobs and 10,001 batches, one of them with 100,000 members):
+  - Finishing a job that is no member costs 5 + 5 buffers; finishing a member of the large batch that is not its last costs 9 + 11.
+  - No seq scan in the cleanup statements, except the existing `job_index` delete (finding 1).
+- **Mutations**:
+  - In memory: no batch evaluation failed 59 tests; a broken at-most-once release failed 5; no REQ-188 on delete failed 8; open batches removable failed 1; REQ-145 not holding members failed 13; the duty not reporting failed 2.
+  - On PostgreSQL: dropping the batch row lock failed 12 race tests; dropping the removal's recheck failed 2; dropping SKIP LOCKED failed the held-row cases.
+- **Docs:** the concepts page's snippet runs in `BatchesTests`.
+
+### Assumed
+
+- Batches do not nest, and a batch continuation is never a member. The specs have neither; the model's batches contain only new enqueued jobs.
+- A batch continuation's `JobContext.BatchId` is the batch it continues, so its handler can read the batch.
+- REQ-192 judges each member's retention from its latest transition, as REQ-145 does.
+- Under Inline execution, a batch's members stay enqueued until ST-043.
+
+### Questions for the owner
+
+1. Confirm the six open-question answers into the specs with refiner-requirements:
+   - continuations only at creation (REQ-177, REQ-181);
+   - an empty batch refused (REQ-177);
+   - the API, `GetBatchAsync` included (TECH-19);
+   - a duplicate member not created and no member, and an all-duplicate batch Succeeded at once (REQ-150's notes);
+   - the four reasons (REQ-188, INV-116);
+   - removal in one step per batch (REQ-192).
+2. Should TECH-19's list name `GetBatchAsync`?
+
+### Findings for the owner
+
+1. **`job_index` has no index on `job_id`.**
+   - Deleting a job's index entries by its id scans the table, in DeleteJob and RemoveExpiredJobs since they were written, and now in RemoveBatches, which copies them.
+   - That breaks NFR-15. `BatchPlanTests` allows only that scan, with a comment saying why.
+   - Fix: a migration adding `CREATE INDEX IF NOT EXISTS ... ON job_index (job_id)`.
+2. **Rolling upgrades.**
+   - A node of the release before never moves a batch, and deletes or removes jobs without cancelling their continuations. The docs say to upgrade every node first.
+   - As in ST-038's finding 1, a node started one schema version back fails every job read, because of the new `batch_id` column. `StoreSchema.IsAccepted`'s "or the one before it" does not hold for a migration that adds a job column.
+3. **DuplicateJobException can name a job that was never stored.** This happens when an earlier entry of the same batch, or of a chain, holds the key under Error. In memory the next job created may then take that id. A fix is to refuse, before the store is asked, two entries of one call that share a key under Error.
+4. **Log volume.** BatchStateChanged and BatchRemoved are Information: two lines per batch, where comparable per-job events are Debug. Your call.
+5. **The in-memory store recounts a batch's members on every finish**, which is O(n²) for a large batch. This is fine for a development store. Two counters on the batch would fix it.
+6. **ST-038's ResolveContinuations** steps down a cascade with the same join that walked the whole index here before the fix. It has no plan test with many awaiting continuations.
+7. **`RetentionCleanupRan`'s message** says "in {Batches} batches", meaning store calls, which now reads ambiguously next to job batches.
+8. **The dashboard does not show a job's batch yet.** ST-069 draws the batch graph.
+9. **Flaky tests seen, not fixed:**
+   - `WaitForCompletionTests.AnInfiniteOrLargestTimeout_…`, `ClaimAndRunTests.SuccessWriteThatKeepsFailing_…`, `WeightedQueueTests.APausedQueue_…`, `NotificationLeaseStoreTests.NodesWritingAtRandomMoments_…(seed: 13)`, `NotificationDutyTests.APublicationThatFailsAfterTheTake_…` and `ThrottleRaceTests.SlotsOfTwoNodes…`, `DashboardIdleLoadTests` and `RetryTests.NothingConfigured_…`: each timed out or failed once under load, and passed alone.
+   - `IdleLoadTests` (pg_stat_statements eviction) and `UnroutableTests.FailingReturn_…` fail as before.
+
+### Where to look hardest
+
+- `src/Bellhop.PostgreSql/StoreSql.cs`:
+  - `MoveMemberBatches` and `MoveGivenBatches`: the CASE table, the compare-and-set, and the release.
+  - `LockRemovableBatches`: the cut by member count, and the SKIP LOCKED counting.
+  - `CancelOrphanedContinuations`: the checks that the parent or the batch is gone, and which caller passes which ids.
+- `src/Bellhop.PostgreSql/PostgreSqlJobStore.cs`:
+  - `RemoveExpiredBatchesAsync`'s savepoint loop, and what its last attempt keeps;
+  - `DeleteJobAsync`'s explicit transaction;
+  - `TryCreateBatchAsync`'s retries.
+- `src/Bellhop/Storage/InMemoryJobStore.cs`: the batch bookkeeping on every removal path, and `MoveBatchOf` in `Finished`.
+- `src/Bellhop/Jobs/JobClient.cs`: `CreateBatchAsync`'s checks of the store's answer, and when events are raised.
+- `src/Bellhop/Nodes/RetentionCleanupDuty.cs`: the batch loop and its pacing.
