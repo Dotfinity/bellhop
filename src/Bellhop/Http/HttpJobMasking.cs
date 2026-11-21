@@ -6,7 +6,8 @@ namespace Bellhop.Http;
 
 /// <summary>
 /// Masks header values wherever Bellhop shows an HTTP job: the values of the headers the job names in
-/// <see cref="HttpRequestJob.SensitiveHeaders"/>, and always those that carry credentials.
+/// <see cref="HttpRequestJob.SensitiveHeaders"/>, and always those that carry credentials; and the user information of
+/// a URL.
 /// </summary>
 internal static class HttpJobMasking
 {
@@ -14,8 +15,10 @@ internal static class HttpJobMasking
     public const string Mask = "***";
 
     /// <summary>What the dashboard shows instead of an HTTP job's payload that cannot be read well enough to mask it.</summary>
-    public const string UnreadablePayload = "(not shown: an HTTP job payload that could not be read to mask its sensitive headers)";
+    public const string UnreadablePayload =
+        "(not shown: an HTTP job payload that could not be read to mask its URL's user information and its sensitive headers)";
 
+    private const string UrlProperty = "url";
     private const string HeadersProperty = "headers";
     private const string SensitiveHeadersProperty = "sensitiveHeaders";
 
@@ -34,9 +37,11 @@ internal static class HttpJobMasking
     }
 
     /// <summary>
-    /// The stored payload of an HTTP job with the masked header values replaced, read at JSON level so a node without
-    /// HTTP jobs registered masks it too. Property names are matched in any letter case and every occurrence of a
-    /// duplicated one is masked, as a serializer may read either. A payload that cannot be read that way is not shown.
+    /// The stored payload of an HTTP job with the masked header values and the URL's user information replaced, read at
+    /// JSON level so a node without HTTP jobs registered masks it too. Property names are matched in any letter case and
+    /// every occurrence of a duplicated one is masked, as a serializer may read either. A payload that cannot be read
+    /// that way is not shown, nor is one without a url property: an HTTP job always has one, so its serializer wrote the
+    /// properties under other names, which this cannot find.
     /// </summary>
     public static string MaskPayload(string payload)
     {
@@ -45,7 +50,7 @@ internal static class HttpJobMasking
         {
             using var document = JsonDocument.Parse(payload);
             var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object || !TryReadSensitive(root, out var sensitive))
+            if (root.ValueKind != JsonValueKind.Object || !TryReadSensitive(root, out var sensitive) || !HasUrl(root))
             {
                 return UnreadablePayload;
             }
@@ -56,6 +61,16 @@ internal static class HttpJobMasking
                 writer.WriteStartObject();
                 foreach (var property in root.EnumerateObject())
                 {
+                    if (IsNamed(property, UrlProperty))
+                    {
+                        if (!TryWriteUrl(writer, property))
+                        {
+                            return UnreadablePayload;
+                        }
+
+                        continue;
+                    }
+
                     if (!IsNamed(property, HeadersProperty))
                     {
                         property.WriteTo(writer);
@@ -98,6 +113,57 @@ internal static class HttpJobMasking
         {
             return UnreadablePayload;
         }
+    }
+
+    private static bool HasUrl(JsonElement root) => root.EnumerateObject().Any(property => IsNamed(property, UrlProperty));
+
+    // Fails for a value that is not an absolute URI as written, which a reader could still find user information in.
+    private static bool TryWriteUrl(Utf8JsonWriter writer, JsonProperty property)
+    {
+        if (property.Value.ValueKind != JsonValueKind.String || property.Value.GetString() is not { } text
+            || !Uri.TryCreate(text, UriKind.Absolute, out var url))
+        {
+            return false;
+        }
+
+        writer.WriteString(property.Name, MaskUserInfo(text, url));
+        return true;
+    }
+
+    /// <summary>
+    /// The URL as written with its user information replaced by <see cref="Mask"/>; the whole URL is the mask when the
+    /// user information cannot be told apart from the rest as written.
+    /// </summary>
+    public static string MaskUserInfo(string text, Uri url)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        ArgumentNullException.ThrowIfNull(url);
+
+        // Found in the text, not rebuilt from Uri, which may have escaped or unescaped it: the user information is what
+        // comes before the last @ of the authority, which ends at the first /, \, ? or #.
+        var start = text.IndexOf("://", StringComparison.Ordinal);
+        if (start < 0)
+        {
+            return url.UserInfo.Length == 0 && !text.Contains('@', StringComparison.Ordinal) ? text : Mask;
+        }
+
+        start += 3;
+        var end = text.AsSpan(start).IndexOfAny(@"/\?#");
+        end = end < 0 ? text.Length : start + end;
+        var at = text.AsSpan(start, end - start).LastIndexOf('@');
+        if (at < 0)
+        {
+            return url.UserInfo.Length == 0 ? text : Mask;
+        }
+
+        // Kept only when it reads back as the same destination with nothing but the mask before it.
+        var masked = string.Concat(text.AsSpan(0, start), Mask, text.AsSpan(start + at));
+        return Uri.TryCreate(masked, UriKind.Absolute, out var check)
+            && check.UserInfo == Mask
+            && string.Equals(check.IdnHost, url.IdnHost, StringComparison.Ordinal)
+            && check.Port == url.Port
+            ? masked
+            : Mask;
     }
 
     private static bool TryReadSensitive(JsonElement root, out IReadOnlySet<string> sensitive)

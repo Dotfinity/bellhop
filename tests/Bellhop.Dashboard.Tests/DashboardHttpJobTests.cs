@@ -89,9 +89,9 @@ public sealed class DashboardHttpJobTests
     {
         { """{"url": "https://a.example/", "headers": {"X-Api-Key": "CANARY", "X-Trace": "shown"}, "sensitiveHeaders": ["X-Api-Key"]}""", true },
         { """{"URL": "https://a.example/", "Headers": {"x-api-key": "CANARY", "X-Trace": "shown"}, "SENSITIVEHEADERS": ["X-API-KEY"]}""", true },
-        { """{"headers": {"X-Trace": "shown"}, "headers": {"X-Api-Key": "CANARY"}, "sensitiveHeaders": ["X-Other"], "sensitiveHeaders": ["X-Api-Key"]}""", true },
-        { """{"headers": {"Authorization": "Bearer CANARY", "Cookie": "CANARY", "X-Trace": "shown"}}""", true },
-        { """{"headers": {"X-Api-Key": "CANARY", "X-Trace": "shown"}, "sensitiveHeaders": ["x-api-key"]}""", true },
+        { """{"url": "https://a.example/", "headers": {"X-Trace": "shown"}, "headers": {"X-Api-Key": "CANARY"}, "sensitiveHeaders": ["X-Other"], "sensitiveHeaders": ["X-Api-Key"]}""", true },
+        { """{"url": "https://a.example/", "headers": {"Authorization": "Bearer CANARY", "Cookie": "CANARY", "X-Trace": "shown"}}""", true },
+        { """{"url": "https://a.example/", "headers": {"X-Api-Key": "CANARY", "X-Trace": "shown"}, "sensitiveHeaders": ["x-api-key"]}""", true },
         { "X-Api-Key: CANARY", false },
         { """["CANARY"]""", false },
         { """{"headers": "X-Api-Key: CANARY"}""", false },

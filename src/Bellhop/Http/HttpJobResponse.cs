@@ -9,7 +9,8 @@ namespace Bellhop.Http;
 /// </summary>
 /// <remarks>
 /// The values of the headers the job names in <see cref="HttpRequestJob.SensitiveHeaders"/>, and always those of
-/// Set-Cookie, Cookie, Authorization and Proxy-Authorization, are masked before the response is stored or logged.
+/// Set-Cookie, Cookie, Authorization and Proxy-Authorization, are masked before the response is stored or logged, as is
+/// the user information of a URL in Location or Content-Location.
 /// </remarks>
 public sealed class HttpJobResponse
 {

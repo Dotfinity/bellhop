@@ -54,15 +54,15 @@ public sealed class HttpJobMaskingTests
 
     [Theory]
     [Trait("Req", "INV-405")]
-    [InlineData("""{"Headers": {"X-Api-Key": "SECRET"}, "SensitiveHeaders": ["X-Api-Key"]}""")]
-    [InlineData("""{"HEADERS": {"x-api-key": "SECRET"}, "sensitiveheaders": ["X-API-KEY"]}""")]
-    [InlineData("""{"headers": {"X-Api-Key": "SECRET"}, "sensitiveHeaders": ["x-api-key"]}""")]
-    [InlineData("""{"headers": {"X-Api-Key": "public"}, "headers": {"X-Api-Key": "SECRET"}, "sensitiveHeaders": ["X-Api-Key"]}""")]
-    [InlineData("""{"headers": {"X-Api-Key": "SECRET"}, "headers": {"X-Api-Key": "SECRET"}, "sensitiveHeaders": ["X-Api-Key"]}""")]
-    [InlineData("""{"headers": {"X-Api-Key": "SECRET", "x-api-key": "SECRET"}, "sensitiveHeaders": ["X-Api-Key"]}""")]
-    [InlineData("""{"sensitiveHeaders": ["X-Other"], "headers": {"X-Api-Key": "SECRET"}, "SensitiveHeaders": ["X-Api-Key"]}""")]
-    [InlineData("""{"headers": {"X-Api-Key": {"nested": "SECRET"}}, "sensitiveHeaders": ["X-Api-Key"]}""")]
-    [InlineData("""{"headers": {"X-Api-Key": 12345}, "sensitiveHeaders": ["X-Api-Key"]}""")]
+    [InlineData("""{"url": "https://a.example/", "Headers": {"X-Api-Key": "SECRET"}, "SensitiveHeaders": ["X-Api-Key"]}""")]
+    [InlineData("""{"url": "https://a.example/", "HEADERS": {"x-api-key": "SECRET"}, "sensitiveheaders": ["X-API-KEY"]}""")]
+    [InlineData("""{"url": "https://a.example/", "headers": {"X-Api-Key": "SECRET"}, "sensitiveHeaders": ["x-api-key"]}""")]
+    [InlineData("""{"url": "https://a.example/", "headers": {"X-Api-Key": "public"}, "headers": {"X-Api-Key": "SECRET"}, "sensitiveHeaders": ["X-Api-Key"]}""")]
+    [InlineData("""{"url": "https://a.example/", "headers": {"X-Api-Key": "SECRET"}, "headers": {"X-Api-Key": "SECRET"}, "sensitiveHeaders": ["X-Api-Key"]}""")]
+    [InlineData("""{"url": "https://a.example/", "headers": {"X-Api-Key": "SECRET", "x-api-key": "SECRET"}, "sensitiveHeaders": ["X-Api-Key"]}""")]
+    [InlineData("""{"url": "https://a.example/", "sensitiveHeaders": ["X-Other"], "headers": {"X-Api-Key": "SECRET"}, "SensitiveHeaders": ["X-Api-Key"]}""")]
+    [InlineData("""{"url": "https://a.example/", "headers": {"X-Api-Key": {"nested": "SECRET"}}, "sensitiveHeaders": ["X-Api-Key"]}""")]
+    [InlineData("""{"url": "https://a.example/", "headers": {"X-Api-Key": 12345}, "sensitiveHeaders": ["X-Api-Key"]}""")]
     public void TheNames_AreMatchedInAnyCase_RepeatedOrEscaped_SoNoReadingOfThePayloadFindsTheValue(string payload)
     {
         var masked = HttpJobMasking.MaskPayload(payload.Replace("SECRET", Secret, StringComparison.Ordinal));
@@ -113,9 +113,9 @@ public sealed class HttpJobMaskingTests
             var sensitiveJson = string.Join(", ", sensitive.Select(n => $"\"{Recase(random, n)}\""));
             var payload = random.Next(4) switch
             {
-                0 => $$$"""{"{{{Recase(random, "sensitiveHeaders")}}}": [{{{sensitiveJson}}}], "{{{Recase(random, "headers")}}}": {{{{headersJson}}}}}""",
-                1 => $$$"""{"{{{Recase(random, "headers")}}}": {{{{headersJson}}}}, "{{{Recase(random, "sensitiveHeaders")}}}": [{{{sensitiveJson}}}]}""",
-                2 => $$$"""{"headers": {}, "{{{Recase(random, "headers")}}}": {{{{headersJson}}}}, "sensitiveHeaders": [{{{sensitiveJson}}}]}""",
+                0 => $$$"""{"url": "https://a.example/", "{{{Recase(random, "sensitiveHeaders")}}}": [{{{sensitiveJson}}}], "{{{Recase(random, "headers")}}}": {{{{headersJson}}}}}""",
+                1 => $$$"""{"url": "https://a.example/", "{{{Recase(random, "headers")}}}": {{{{headersJson}}}}, "{{{Recase(random, "sensitiveHeaders")}}}": [{{{sensitiveJson}}}]}""",
+                2 => $$$"""{"url": "https://a.example/", "headers": {}, "{{{Recase(random, "headers")}}}": {{{{headersJson}}}}, "sensitiveHeaders": [{{{sensitiveJson}}}]}""",
                 _ => $$$"""{"url": "https://a.example/", "headers": {{{{headersJson}}}}, "sensitiveHeaders": [], "SensitiveHeaders": [{{{sensitiveJson}}}]}""",
             };
 

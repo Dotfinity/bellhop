@@ -40,7 +40,7 @@ internal sealed class HttpResponseCapture
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (name, values) in response.Headers.Concat(response.Content.Headers))
         {
-            var value = string.Join(", ", values);
+            var value = MaskLocation(name, string.Join(", ", values));
             headers[name] = HttpJobMasking.IsMasked(name, sensitive) ? HttpJobMasking.Mask
                 : headers.TryGetValue(name, out var earlier) ? $"{earlier}, {value}"
                 : value;
@@ -92,6 +92,20 @@ internal sealed class HttpResponseCapture
         var chars = new char[_encoding.GetMaxCharCount(count)];
         var decoded = _encoding.GetDecoder().GetChars(_body, 0, count, chars, 0, flush: false);
         return new string(chars, 0, decoded);
+    }
+
+    // A server's redirect target can carry user information, which is a credential even when it is not the job's.
+    private static string MaskLocation(string name, string value)
+    {
+        if ((!name.Equals("Location", StringComparison.OrdinalIgnoreCase) && !name.Equals("Content-Location", StringComparison.OrdinalIgnoreCase))
+            || !value.Contains('@', StringComparison.Ordinal))
+        {
+            return value;
+        }
+
+        return Uri.TryCreate(value, UriKind.Absolute, out var url) ? HttpJobMasking.MaskUserInfo(value, url)
+            : value.Contains("//", StringComparison.Ordinal) ? HttpJobMasking.Mask
+            : value;
     }
 
     // Only the encodings .NET has without a provider; any other charset, or none, is read as UTF-8.
