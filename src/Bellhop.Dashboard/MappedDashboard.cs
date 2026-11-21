@@ -33,6 +33,7 @@ internal sealed class MappedDashboard : IMappedDashboard
     private readonly IServiceProvider _services;
     private readonly ILogger _logger;
     private readonly Lock _lock = new();
+    private readonly List<DashboardGrant> _grants = [];
     private bool _readOnly;
     private PermissionPolicies? _policies;
     private DashboardSettings? _settings;
@@ -68,6 +69,8 @@ internal sealed class MappedDashboard : IMappedDashboard
         _policies = policies;
     });
 
+    public void AddGrant(DashboardGrant grant) => Configure(() => _grants.Add(grant));
+
     public async Task<string> CheckAsync(CancellationToken ct)
     {
         var environment = _services.GetService<IHostEnvironment>();
@@ -77,7 +80,7 @@ internal sealed class MappedDashboard : IMappedDashboard
         DashboardSettings settings;
         lock (_lock)
         {
-            settings = _settings = new DashboardSettings(isDevelopment, HasFallbackPolicy: false, _readOnly, _policies);
+            settings = _settings = new DashboardSettings(isDevelopment, HasFallbackPolicy: false, _readOnly, _policies, [.. _grants]);
         }
 
         var protections = Endpoints.Endpoints.Select(e => e.Metadata.GetRequiredMetadata<EndpointProtection>()).Distinct().ToList();
@@ -144,6 +147,11 @@ internal sealed class MappedDashboard : IMappedDashboard
             DashboardLog.OpenInDevelopment(_logger, display);
         }
 
+        if (settings.Grants.Count > 0 && !settings.ReadOnly && Operators(settings) is null)
+        {
+            DashboardLog.NoOperateGrant(_logger, display);
+        }
+
         if (rules.Any(r => r.UsesFallbackPolicy))
         {
             DashboardLog.ProtectedOnlyByFallbackPolicy(_logger, display);
@@ -153,13 +161,29 @@ internal sealed class MappedDashboard : IMappedDashboard
         {
             var operators = !rules.Any(r => r.HasRequirement)
                 ? "No request can operate; add an authorization requirement to let signed-in users operate."
-                : settings.Policies is { } policies
-                    ? $"Signed-in requests that pass its operate policy {policies.Operate} can operate."
-                    : "Signed-in requests that pass its authorization requirement can operate.";
+                : Operators(settings) ?? "No request can operate: none of the roles or claims given to the dashboard grants operate.";
             DashboardLog.OpenToAnonymousViewers(_logger, display, operators);
         }
 
         _open = settings;
+    }
+
+    /// <summary>Who can operate, for warning 3001; null where grants decide the levels and none gives operate.</summary>
+    private static string? Operators(DashboardSettings settings)
+    {
+        if (!settings.DecidesLevels)
+        {
+            return "Signed-in requests that pass its authorization requirement can operate.";
+        }
+
+        var clauses = new List<string>();
+        if (settings.Policies is { } policies)
+        {
+            clauses.Add($"pass its operate policy {policies.Operate}");
+        }
+
+        clauses.AddRange(settings.Grants.Where(g => g.Level == DashboardPermission.Operate).Select(g => $"have the {g.Holder}"));
+        return clauses.Count == 0 ? null : $"Signed-in requests that {string.Join(", or that ", clauses)} can operate.";
     }
 
     private void Configure(Action change)
@@ -245,7 +269,7 @@ internal sealed class MappedDashboard : IMappedDashboard
                 // is no choice of who may operate the dashboard.
                 var granted = rules.UsesFallbackPolicy
                     ? DashboardPermission.View
-                    : await PermissionByPoliciesAsync(context, settings.Policies).ConfigureAwait(false);
+                    : await GrantedAsync(context, settings).ConfigureAwait(false);
                 permission = granted > permission ? granted : permission;
             }
             else
@@ -353,31 +377,55 @@ internal sealed class MappedDashboard : IMappedDashboard
             ?? throw new InvalidOperationException($"The authorization requirement of {endpoint.DisplayName} combines to no policy.");
     }
 
-    private static async Task<DashboardPermission> PermissionByPoliciesAsync(HttpContext context, PermissionPolicies? policies)
+    /// <summary>
+    /// The level a principal that passed the requirement has: operate where no policy, role or claim decides it, else
+    /// the highest level that any of them gives (none, so 403, where none accepts it).
+    /// </summary>
+    private static async Task<DashboardPermission> GrantedAsync(HttpContext context, DashboardSettings settings)
     {
-        if (policies is null)
+        if (!settings.DecidesLevels)
         {
             return DashboardPermission.Operate;
         }
 
-        if (await PassesPolicyAsync(context, policies.Operate).ConfigureAwait(false))
-        {
-            return DashboardPermission.Operate;
-        }
-
-        return await PassesPolicyAsync(context, policies.View).ConfigureAwait(false) ? DashboardPermission.View : DashboardPermission.None;
+        return await GivesAsync(context, settings, DashboardPermission.Operate).ConfigureAwait(false) ? DashboardPermission.Operate
+            : await GivesAsync(context, settings, DashboardPermission.View).ConfigureAwait(false) ? DashboardPermission.View
+            : DashboardPermission.None;
     }
 
-    /// <summary>
-    /// Judges a named policy as the authorization middleware would on its own endpoint: against the principal of the
-    /// policy's authentication schemes where it names any, not the one the default scheme or the requirement produced.
-    /// </summary>
-    private static async Task<bool> PassesPolicyAsync(HttpContext context, string name)
+    private static async Task<bool> GivesAsync(HttpContext context, DashboardSettings settings, DashboardPermission level)
     {
-        var services = context.RequestServices;
-        var policy = await services.GetRequiredService<IAuthorizationPolicyProvider>().GetPolicyAsync(name).ConfigureAwait(false)
+        if (settings.Policies is { } policies)
+        {
+            var name = level == DashboardPermission.Operate ? policies.Operate : policies.View;
+            if (await PassesPolicyAsync(context, await NamedPolicyAsync(context, name).ConfigureAwait(false)).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        foreach (var grant in settings.Grants)
+        {
+            if (grant.Level == level && await PassesPolicyAsync(context, grant.Policy).ConfigureAwait(false))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static async Task<AuthorizationPolicy> NamedPolicyAsync(HttpContext context, string name) =>
+        await context.RequestServices.GetRequiredService<IAuthorizationPolicyProvider>().GetPolicyAsync(name).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"The authorization policy \"{name}\" was removed after the dashboard was checked.");
-        var evaluator = services.GetRequiredService<IPolicyEvaluator>();
+
+    /// <summary>
+    /// Judges a policy as the authorization middleware would on its own endpoint: against the principal of the policy's
+    /// authentication schemes where it names any, not the one the default scheme or the requirement produced.
+    /// </summary>
+    private static async Task<bool> PassesPolicyAsync(HttpContext context, AuthorizationPolicy policy)
+    {
+        var evaluator = context.RequestServices.GetRequiredService<IPolicyEvaluator>();
 
         // The evaluator replaces context.User with the policy's own principal; the endpoint keeps the requirement's.
         var user = context.User;

@@ -19,6 +19,8 @@ namespace Bellhop.Dashboard.Tests;
 public sealed class DashboardAccessTests
 {
     private const int PrincipalsPerSetup = 40;
+    private const string Support = "Support";
+    private const string Admins = "Admins";
 
     private static readonly (string Index, string Value) ProbeEntry = (Probes.Index, Probes.Value);
 
@@ -42,6 +44,7 @@ public sealed class DashboardAccessTests
     [Trait("Req", "REQ-302")]
     [Trait("Req", "REQ-300")]
     [Trait("Req", "REQ-342")]
+    [Trait("Req", "REQ-306")]
     [Trait("Req", "NFR-41")]
     public async Task EveryEndpoint_ServesExactlyWhatThePermissionAllows(string setupName, bool readOnly)
     {
@@ -471,43 +474,82 @@ public sealed class DashboardAccessTests
     private static IEnumerable<Principal> Principals(Random random)
     {
         string[] claims = [TestAuth.Staff, "view", "operate"];
+
+        // "admins" differs from a configured role only in case, which does not make it that role.
+        string[] roles = [Support, Admins, "admins", "Other"];
         var count = 0;
         while (true)
         {
+            // Some carry roles on an identity that is not authenticated: anonymous ones, whom no role may lift above the
+            // anonymous grant, and signed-in ones, whose roles count there as ASP.NET Core counts them.
+            var unauthenticatedRoles = random.Next(4) == 0 ? Some(roles) : [];
             if (random.Next(4) == 0)
             {
-                yield return Principal.Anonymous;
+                yield return Principal.Anonymous with { UnauthenticatedRoles = unauthenticatedRoles };
                 continue;
             }
 
-            yield return new Principal($"user{count++}", [.. claims.Where(_ => random.Next(2) == 0)]);
+            yield return new Principal($"user{count++}", Some(claims)) { Roles = Some(roles), UnauthenticatedRoles = unauthenticatedRoles };
         }
+
+        string[] Some(string[] values) => [.. values.Where(_ => random.Next(2) == 0)];
     }
 
     /// <summary>
     /// One way of protecting the dashboard, with the level a principal has under it and the response it should get:
-    /// the specs' rules and the decisions recorded in the story, written independently of the dashboard's code.
+    /// the specs' rules and the decisions recorded in the stories, written independently of the dashboard's code.
     /// </summary>
+    /// <param name="Requirement">What the host's authorization middleware requires before the dashboard is reached.</param>
+    /// <param name="Grants">Who has which level once past the requirement; none means the requirement gives operate.</param>
     private sealed record Setup(
         string Name,
         string Environment,
         Func<BellhopDashboardConventionBuilder, BellhopDashboardConventionBuilder> Map,
         Requirement Requirement,
-        bool AllowAnonymous)
+        bool AllowAnonymous,
+        params Grant[] Grants)
     {
+        private static readonly Grant ViewClaim = new(DashboardPermission.View, p => p.Has("view"));
+        private static readonly Grant OperateClaim = new(DashboardPermission.Operate, p => p.Has("operate"));
+        private static readonly Grant SupportViews = new(DashboardPermission.View, p => p.IsInRole(Support));
+        private static readonly Grant AdminsOperate = new(DashboardPermission.Operate, p => p.IsInRole(Admins));
+
         public static Setup[] All { get; } =
         [
             new("open in Development", "Development", d => d, Requirement.None, AllowAnonymous: false),
             new("anonymous viewers", "Production", d => d.AllowAnonymous(), Requirement.None, AllowAnonymous: true),
             new("single policy", "Production", d => d.RequireAuthorization(TestAuth.StaffPolicy), Requirement.Staff, AllowAnonymous: false),
             new("single policy in Development", "Development", d => d.RequireAuthorization(TestAuth.StaffPolicy), Requirement.Staff, AllowAnonymous: false),
-            new("separate policies", "Production", d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy), Requirement.Policies, AllowAnonymous: false),
+            new("separate policies", "Production", d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
+                Requirement.SignedIn, AllowAnonymous: false, ViewClaim, OperateClaim),
             new("anonymous viewers and a policy", "Production", d => d.AllowAnonymous().RequireAuthorization(TestAuth.StaffPolicy), Requirement.Staff, AllowAnonymous: true),
             new("anonymous viewers and separate policies", "Staging",
-                d => d.AllowAnonymous().RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy), Requirement.Policies, AllowAnonymous: true),
+                d => d.AllowAnonymous().RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
+                Requirement.SignedIn, AllowAnonymous: true, ViewClaim, OperateClaim),
             new("a policy anonymous requests pass", "Production", d => d.RequireAuthorization(TestAuth.AnyonePolicy), Requirement.Anyone, AllowAnonymous: false),
             new("anonymous viewers and a policy anonymous requests pass", "Production",
                 d => d.AllowAnonymous().RequireAuthorization(TestAuth.AnyonePolicy), Requirement.Anyone, AllowAnonymous: true),
+            new("roles", "Production", d => d.RequireRole(DashboardPermission.View, Support).RequireRole(DashboardPermission.Operate, Admins),
+                Requirement.SignedIn, AllowAnonymous: false, SupportViews, AdminsOperate),
+            new("roles in Development", "Development", d => d.RequireRole(DashboardPermission.View, Support).RequireRole(DashboardPermission.Operate, Admins),
+                Requirement.SignedIn, AllowAnonymous: false, SupportViews, AdminsOperate),
+            new("claims", "Production",
+                d => d.RequireClaim(DashboardPermission.View, TestAuth.ClaimType, "view").RequireClaim(DashboardPermission.Operate, TestAuth.ClaimType, "operate"),
+                Requirement.SignedIn, AllowAnonymous: false, ViewClaim, OperateClaim),
+            new("anonymous viewers, a role and a claim", "Staging",
+                d => d.AllowAnonymous().RequireRole(DashboardPermission.View, Support).RequireClaim(DashboardPermission.Operate, TestAuth.ClaimType, "operate"),
+                Requirement.SignedIn, AllowAnonymous: true, SupportViews, OperateClaim),
+            new("roles behind a policy", "Production",
+                d => d.RequireAuthorization(TestAuth.StaffPolicy).RequireRole(DashboardPermission.View, Support).RequireRole(DashboardPermission.Operate, Admins),
+                Requirement.Staff, AllowAnonymous: false, SupportViews, AdminsOperate),
+            new("separate policies and a role", "Production",
+                d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy).RequireRole(DashboardPermission.Operate, Admins),
+                Requirement.SignedIn, AllowAnonymous: false, ViewClaim, OperateClaim, AdminsOperate),
+
+            // The claim type in another case, as ASP.NET Core matches it, and no value: any claim of the type grants view.
+            new("a claim of any value and a role", "Production",
+                d => d.RequireClaim(DashboardPermission.View, TestAuth.ClaimType.ToUpperInvariant()).RequireRole(DashboardPermission.Operate, Admins),
+                Requirement.SignedIn, AllowAnonymous: false, new Grant(DashboardPermission.View, p => p.Claims.Length > 0), AdminsOperate),
         ];
 
         /// <summary>What <see cref="Expected"/> gives for a request the endpoint serves, whatever it then answers.</summary>
@@ -525,17 +567,18 @@ public sealed class DashboardAccessTests
                 return AnonymousGrant;
             }
 
-            // A single requirement gives operate; separate policies give each level by its own policy, operate including view.
-            var granted = Requirement != Requirement.Policies ? DashboardPermission.Operate
-                : principal.Has("operate") ? DashboardPermission.Operate
-                : principal.Has("view") ? DashboardPermission.View
-                : DashboardPermission.None;
+            // Without grants the requirement gives operate; with them, the highest level any gives, operate including view.
+            var granted = Grants.Length == 0 ? DashboardPermission.Operate
+                : Grants.Where(g => g.Holds(principal)).Select(g => g.Level).DefaultIfEmpty(DashboardPermission.None).Max();
             return granted > AnonymousGrant ? granted : AnonymousGrant;
         }
 
         public int Expected(Principal principal, DashboardPermission needs, bool readOnly)
         {
-            var challengeOrForbid = principal.IsAuthenticated ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized;
+            // A scheme that hands back a principal, even one with no authenticated identity, is forbidden, not challenged:
+            // ASP.NET Core's policy evaluator reuses the authentication middleware's successful result.
+            var schemeSucceeded = principal.IsAuthenticated || principal.UnauthenticatedRoles.Length > 0;
+            var challengeOrForbid = schemeSucceeded ? StatusCodes.Status403Forbidden : StatusCodes.Status401Unauthorized;
 
             // The host's authorization middleware runs first, unless AllowAnonymous() skips it.
             if (Requirement != Requirement.None && !AllowAnonymous && !Passes(principal))
@@ -553,14 +596,20 @@ public sealed class DashboardAccessTests
                 return Served;
             }
 
-            // Where signing in could grant the permission, the scheme answers, as on any endpoint.
-            return Requirement != Requirement.None && !Qualifies(principal) ? challengeOrForbid : StatusCodes.Status403Forbidden;
+            if (Requirement == Requirement.None || Qualifies(principal))
+            {
+                return StatusCodes.Status403Forbidden;
+            }
+
+            // Where signing in could grant the permission, the scheme answers, as on any endpoint; the dashboard itself
+            // challenges a request that passed the requirement without being authenticated.
+            return Passes(principal) ? StatusCodes.Status401Unauthorized : challengeOrForbid;
         }
 
         private bool Passes(Principal principal) => Requirement switch
         {
             Requirement.Staff => principal.Has(TestAuth.Staff),
-            Requirement.Policies => principal.IsAuthenticated,
+            Requirement.SignedIn => principal.IsAuthenticated,
             Requirement.Anyone => true,
             _ => false,
         };
@@ -571,11 +620,14 @@ public sealed class DashboardAccessTests
         public override string ToString() => Name;
     }
 
+    /// <summary>A level, and who holds it.</summary>
+    private sealed record Grant(DashboardPermission Level, Func<Principal, bool> Holds);
+
     private enum Requirement
     {
         None,
         Staff,
-        Policies,
+        SignedIn,
         Anyone,
     }
 

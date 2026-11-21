@@ -1,3 +1,4 @@
+using Bellhop.Dashboard;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -28,6 +29,27 @@ public static class DashboardAccess
 
         #region dashboard-permission-policies
         app.MapBellhopDashboard("/jobs").RequirePermissionPolicies("JobsViewers", "JobsOperators");
+        #endregion
+
+        return app;
+    }
+
+    /// <summary>
+    /// Maps the dashboard with view and operate granted by role; the caller registers Bellhop and authentication.
+    /// </summary>
+    /// <param name="builder">The application's builder.</param>
+    /// <returns>The built application.</returns>
+    public static WebApplication BuildWithRoles(WebApplicationBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+
+        builder.Services.AddAuthorization();
+        var app = builder.Build();
+
+        #region dashboard-roles
+        app.MapBellhopDashboard("/jobs")
+            .RequireRole(DashboardPermission.View, "Support")
+            .RequireRole(DashboardPermission.Operate, "Admins");
         #endregion
 
         return app;

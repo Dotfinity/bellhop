@@ -206,7 +206,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 3001 | DashboardOpenToAnonymousViewers | Warning | The Bellhop dashboard at {Path} is open to anonymous viewers: AllowAnonymous() was called, so anonymous requests can view every page and JSON API read, though never operate. {Operators} |
 | 3002 | DashboardNotOpen | Warning | The Bellhop dashboard at {Path} answered {Method} {RequestPath} with 503: the Bellhop node has not finished starting, so the dashboard's access rules are not decided yet. |
 | 3003 | DashboardRequestRefused | Debug | The Bellhop dashboard refused {Method} {RequestPath} with {StatusCode}: {Reason} |
-| 3004 | DashboardProtectedOnlyByFallbackPolicy | Warning | The Bellhop dashboard at {Path} has no authorization requirement of its own and is protected only by the host's fallback authorization policy, so every request that passes that policy can view every page and JSON API read, though never operate. Add RequireAuthorization or RequirePermissionPolicies to the dashboard to choose who can view and operate it. |
+| 3004 | DashboardProtectedOnlyByFallbackPolicy | Warning | The Bellhop dashboard at {Path} has no authorization requirement of its own and is protected only by the host's fallback authorization policy, so every request that passes that policy can view every page and JSON API read, though never operate. Add RequireAuthorization, RequirePermissionPolicies, RequireRole or RequireClaim to the dashboard to choose who can view and operate it. |
 | 3005 | DashboardOverviewReadFailed | Warning | The Bellhop dashboard at {Path} could not read the overview from the store (failed reads in a row: {FailedReads}); open pages keep what they showed and the next update tries again. While the failures last, they are logged at Debug as DashboardOverviewReadStillFailing, and here again once a minute. |
 | 3006 | DashboardOverviewReadStillFailing | Debug | The Bellhop dashboard at {Path} still could not read the overview from the store (failed reads in a row: {FailedReads}). |
 | 3007 | DashboardOverviewReadRecovered | Information | The Bellhop dashboard at {Path} reads the overview from the store again, after {FailedReads} failed reads in a row. |
@@ -218,6 +218,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 3013 | DashboardActionRejected | Information | The Bellhop dashboard action {Action} of {Principal} on {Target} was refused ({Rejection}); nothing was changed. |
 | 3014 | DashboardActionFailed | Warning | The Bellhop dashboard action {Action} of {Principal} on {Target} failed, so it may or may not have been made; check its target before running it again. |
 | 3015 | DashboardNextRunsUnavailable | Debug | The Bellhop dashboard at {Path} shows no next runs for the recurring job {RecurringJobName}: this node cannot evaluate its stored schedule. |
+| 3016 | DashboardNoOperateGrant | Warning | No request can operate the Bellhop dashboard at {Path}: its RequireRole and RequireClaim calls grant only view, and once they decide the levels its authorization requirement grants none of its own. Grant operate with RequireRole or RequireClaim, or call ReadOnly() to say that nobody operates it. |
 
 ### Bellhop.PostgreSql
 

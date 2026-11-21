@@ -28,7 +28,7 @@ The check's description names only exception types, but the result carries the e
 
 The dashboard is protected by your application's ASP.NET Core authorization; there is no Bellhop authorization filter to write.
 
-- **With an authorization requirement**, such as `.RequireAuthorization("Admins")`, the users it accepts can view every page and operate: trigger, pause and edit recurring jobs, requeue dead letters, and pause and resume queues.
+- **With an authorization requirement**, such as `.RequireAuthorization("Admins")`, the users it accepts can view every page and operate: trigger, pause and edit recurring jobs, requeue dead letters, and pause and resume queues. Once permission policies, roles or claims (below) decide the levels, the requirement still has to pass but grants no level of its own.
 - **With separate view and operate policies**, viewers see everything and only operators change anything:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/DashboardAccess.cs#dashboard-policies -->
@@ -45,6 +45,18 @@ builder.Services.AddAuthorization(options =>
 app.MapBellhopDashboard("/jobs").RequirePermissionPolicies("JobsViewers", "JobsOperators");
 ```
 
+- **By role or claim**, without writing policies: each `.RequireRole(...)` grants its level to signed-in users in any of its roles, and each `.RequireClaim(...)`, such as `.RequireClaim(DashboardPermission.Operate, "scope", "jobs.operate")`, to signed-in users with that claim (`.RequireClaim(DashboardPermission.View, "scope")`, with no values, accepts any value). The calls add up: a user needs any one of them, not all, and gets the highest level among those they hold, operate including view. A rule that needs a role and a claim together is a policy for `.RequirePermissionPolicies(...)`. Here Support views and Admins operate:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/DashboardAccess.cs#dashboard-roles -->
+```csharp
+app.MapBellhopDashboard("/jobs")
+    .RequireRole(DashboardPermission.View, "Support")
+    .RequireRole(DashboardPermission.Operate, "Admins");
+```
+
+- **Roles and claims match as on your other endpoints**: values case-sensitively, claim types in any case, as ASP.NET Core's own `RequireRole` and `RequireClaim` do.
+- **A signed-in user with none of them** is refused with 403, or views where `.AllowAnonymous()` lets anonymous requests view; an anonymous request gets your scheme's challenge.
+- **Next to `.RequireAuthorization(...)`**, every request must still pass that policy. So `.RequireAuthorization("Admins").RequireRole(DashboardPermission.View, "Support")` lets only Admins who are also in Support view, and nobody operate; the node warns about it when it starts (event 3016) unless the dashboard is `.ReadOnly()`. Next to `.RequirePermissionPolicies(...)`, each policy, role and claim grants its own level.
 - **`.ReadOnly()`** refuses every operate action, whoever asks.
 - **Outside Development the application does not start** with a dashboard that has no authorization requirement, unless you call `.AllowAnonymous()`, which lets anonymous requests view it but never operate. A dashboard protected only by the host's fallback policy can be viewed, never operated.
 - **In Development**, a dashboard with no requirement is open: anonymous requests can operate when the request's host name is a loopback name (`localhost` or a name under it, or a loopback address such as `127.0.0.1` or `[::1]`), and only view otherwise; with a fallback policy it is view-only for requests that pass it. The host-name rule protects browsers against DNS rebinding; it does not stop another machine, which can send any host name. So keep a Development application bound to loopback, or give its dashboard a requirement, and never run a reachable deployment in the Development environment. The node logs which rules it applies when it starts.

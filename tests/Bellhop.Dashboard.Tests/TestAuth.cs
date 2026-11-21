@@ -19,6 +19,15 @@ internal static class TestAuth
     public const string ClaimType = "perm";
     public const string NameClaimTypeHeader = "X-Test-Name-Claim";
 
+    /// <summary>The roles of the signed-in identity, as role claims.</summary>
+    public const string RolesHeader = "X-Test-Roles";
+
+    /// <summary>
+    /// Roles on an identity that is not authenticated: added beside the signed-in one, as a claims transformation often
+    /// adds the application's own roles, or, without a signed-in user, the whole principal.
+    /// </summary>
+    public const string UnauthenticatedRolesHeader = "X-Test-Unauthenticated-Roles";
+
     /// <summary>When the ticket the scheme issues expires, in its properties, as a cookie or token scheme sets it.</summary>
     public const string ExpiresHeader = "X-Test-Expires";
 
@@ -59,9 +68,13 @@ internal static class TestAuth
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
             var strong = Scheme.Name == StrongScheme;
+            var unauthenticatedRoles = strong ? [] : Roles(UnauthenticatedRolesHeader);
             if (!Request.Headers.TryGetValue(strong ? StrongUserHeader : UserHeader, out var user) || string.IsNullOrEmpty(user))
             {
-                return Task.FromResult(AuthenticateResult.NoResult());
+                // A scheme that hands back a principal no identity of which is authenticated: anonymous, whatever its roles.
+                return Task.FromResult(unauthenticatedRoles.Count == 0
+                    ? AuthenticateResult.NoResult()
+                    : AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(unauthenticatedRoles)), Scheme.Name)));
             }
 
             var nameType = strong ? ClaimTypes.Name : Request.Headers[NameClaimTypeHeader].ToString() switch
@@ -74,7 +87,16 @@ internal static class TestAuth
             claims.AddRange(Request.Headers[strong ? StrongClaimsHeader : ClaimsHeader].ToString()
                 .Split(',', StringSplitOptions.RemoveEmptyEntries)
                 .Select(c => new Claim(ClaimType, c)));
+            if (!strong)
+            {
+                claims.AddRange(Roles(RolesHeader));
+            }
+
             var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name));
+            if (unauthenticatedRoles.Count > 0)
+            {
+                principal.AddIdentity(new ClaimsIdentity(unauthenticatedRoles));
+            }
             var properties = new AuthenticationProperties();
             if (!strong && Request.Headers[ExpiresHeader].ToString() is { Length: > 0 } expires)
             {
@@ -83,5 +105,8 @@ internal static class TestAuth
 
             return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, properties, Scheme.Name)));
         }
+
+        private List<Claim> Roles(string header) =>
+            [.. Request.Headers[header].ToString().Split(',', StringSplitOptions.RemoveEmptyEntries).Select(r => new Claim(ClaimTypes.Role, r))];
     }
 }

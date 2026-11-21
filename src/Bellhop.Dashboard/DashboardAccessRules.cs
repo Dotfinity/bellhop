@@ -49,6 +49,8 @@ internal sealed record DashboardAccessRules(bool HasRequirement, bool UsesFallba
                 parts.Add($"view policy {policies.View}, operate policy {policies.Operate}");
             }
 
+            parts.AddRange(settings.Grants.Select(g => $"{g.Level.ToText()} by {g.Holder}"));
+
             if (AnonymousGrant == DashboardPermission.View)
             {
                 parts.Add("anonymous requests can view");

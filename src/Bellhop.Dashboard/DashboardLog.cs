@@ -29,8 +29,8 @@ internal static partial class DashboardLog
     [LoggerMessage(EventId = 3004, EventName = "DashboardProtectedOnlyByFallbackPolicy", Level = LogLevel.Warning,
         Message = "The Bellhop dashboard at {Path} has no authorization requirement of its own and is protected only by the " +
             "host's fallback authorization policy, so every request that passes that policy can view every page and JSON API " +
-            "read, though never operate. Add RequireAuthorization or RequirePermissionPolicies to the dashboard to choose who " +
-            "can view and operate it.")]
+            "read, though never operate. Add RequireAuthorization, RequirePermissionPolicies, RequireRole or RequireClaim to the " +
+            "dashboard to choose who can view and operate it.")]
     public static partial void ProtectedOnlyByFallbackPolicy(ILogger logger, string path);
 
     [LoggerMessage(EventId = 3005, EventName = "DashboardOverviewReadFailed", Level = LogLevel.Warning,
@@ -84,4 +84,10 @@ internal static partial class DashboardLog
         Message = "The Bellhop dashboard at {Path} shows no next runs for the recurring job {RecurringJobName}: this node " +
             "cannot evaluate its stored schedule.")]
     public static partial void NextRunsUnavailable(ILogger logger, string path, string recurringJobName, Exception exception);
+
+    [LoggerMessage(EventId = 3016, EventName = "DashboardNoOperateGrant", Level = LogLevel.Warning,
+        Message = "No request can operate the Bellhop dashboard at {Path}: its RequireRole and RequireClaim calls grant only " +
+            "view, and once they decide the levels its authorization requirement grants none of its own. Grant operate with " +
+            "RequireRole or RequireClaim, or call ReadOnly() to say that nobody operates it.")]
+    public static partial void NoOperateGrant(ILogger logger, string path);
 }

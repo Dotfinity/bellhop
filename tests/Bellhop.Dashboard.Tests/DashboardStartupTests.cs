@@ -486,6 +486,131 @@ public sealed class DashboardStartupTests
             "Dashboard: /public (no authorization requirement: anonymous requests can view); /ops (authorization required)");
     }
 
+    public static TheoryData<string> GrantKinds => ["role", "claim"];
+
+    [Theory]
+    [MemberData(nameof(GrantKinds))]
+    [Trait("Req", "REQ-300")]
+    [Trait("Req", "REQ-306")]
+    public async Task Development_RequireRoleOrRequireClaimAlone_GivesAnonymousRequestsNothing_AndLogsNoNotice(string kind)
+    {
+        await using var app = TestApp.Create("Development", a => GrantOperate(a.MapBellhopDashboard(TestApp.Path), kind).WithOperateProbe(), recordingStore: false);
+
+        await app.StartAsync();
+
+        app.State.Should().Be(NodeState.Running);
+        (await app.GetAsync("/jobs/api/access")).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await app.WrittenAsync()).Should().Be(0);
+        app.Logged("DashboardOpenInDevelopment").Should().BeEmpty();
+        app.Logged("DashboardOpenToAnonymousViewers").Should().BeEmpty();
+    }
+
+    [Theory]
+    [MemberData(nameof(OtherEnvironments))]
+    [Trait("Req", "REQ-301")]
+    [Trait("Req", "REQ-306")]
+    public async Task OutsideDevelopment_RequireRoleOrRequireClaimAlone_Starts(string environment)
+    {
+        await using var roles = TestApp.Create(environment, a => GrantOperate(a.MapBellhopDashboard(TestApp.Path), "role"));
+        await using var claims = TestApp.Create(environment, a => GrantOperate(a.MapBellhopDashboard(TestApp.Path), "claim"));
+        await using var viewersOnly = TestApp.Create(environment, a => a.MapBellhopDashboard(TestApp.Path).RequireRole(DashboardPermission.View, "Support"));
+
+        await roles.StartAsync();
+        await claims.StartAsync();
+        await viewersOnly.StartAsync();
+
+        roles.State.Should().Be(NodeState.Running);
+        claims.State.Should().Be(NodeState.Running);
+        viewersOnly.State.Should().Be(NodeState.Running);
+        foreach (var app in new[] { roles, claims, viewersOnly })
+        {
+            app.Logged("DashboardOpenToAnonymousViewers").Should().BeEmpty();
+            app.Logged("DashboardOpenInDevelopment").Should().BeEmpty();
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-306")]
+    public async Task GrantsThatGiveOnlyView_LogThatNoRequestCanOperate_UnlessTheDashboardIsReadOnly()
+    {
+        await using var viewersOnly = TestApp.Create("Production", a => a.MapBellhopDashboard(TestApp.Path)
+            .RequireAuthorization(TestAuth.StaffPolicy).RequireRole(DashboardPermission.View, "Support"));
+        await using var readOnly = TestApp.Create("Production", a => a.MapBellhopDashboard(TestApp.Path)
+            .RequireRole(DashboardPermission.View, "Support").ReadOnly());
+        await using var operators = TestApp.Create("Production", a => a.MapBellhopDashboard(TestApp.Path)
+            .RequireRole(DashboardPermission.View, "Support").RequireClaim(DashboardPermission.Operate, TestAuth.ClaimType));
+
+        await viewersOnly.StartAsync();
+        await readOnly.StartAsync();
+        await operators.StartAsync();
+
+        var warning = viewersOnly.Logged("DashboardNoOperateGrant").Should().ContainSingle().Subject;
+        warning.Level.Should().Be(LogLevel.Warning);
+        warning.EventId.Id.Should().Be(3016);
+        warning.Message.Should().Contain("/jobs").And.Contain("No request can operate").And.Contain("ReadOnly()");
+        viewersOnly.Order.IndexOf("log DashboardNoOperateGrant").Should().BeLessThan(viewersOnly.Order.IndexOf("log NodeRunning"));
+        readOnly.Logged("DashboardNoOperateGrant").Should().BeEmpty();
+        operators.Logged("DashboardNoOperateGrant").Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-342")]
+    [Trait("Req", "REQ-306")]
+    public async Task AllowAnonymousWithRolesAndClaims_AnonymousRequestsView_AndTheWarningNamesWhoCanOperate()
+    {
+        await using var app = TestApp.Create(
+            "Production",
+            a => a.MapBellhopDashboard(TestApp.Path).AllowAnonymous()
+                .RequireRole(DashboardPermission.View, "Support")
+                .RequireRole(DashboardPermission.Operate, "Admins", "Ops")
+                .RequireClaim(DashboardPermission.Operate, TestAuth.ClaimType, "operate")
+                .WithOperateProbe(),
+            recordingStore: false);
+        await app.StartAsync();
+
+        (await Json.ReadAsync(await app.GetAsync("/jobs/api/access"))).GetProperty("permission").GetString().Should().Be("view");
+        (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await Json.ReadAsync(await app.GetAsync("/jobs/api/access", new Principal("sam")))).GetProperty("permission").GetString()
+            .Should().Be("view", "a signed-in user without a grant has what anonymous requests have");
+        (await app.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, new Principal("ada") { Roles = ["Ops"] })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await app.WrittenAsync()).Should().Be(1);
+        app.Logged("DashboardOpenToAnonymousViewers").Should().ContainSingle().Which.Message.Should().Contain(
+            $"Signed-in requests that have the role Admins or Ops, or that have the claim {TestAuth.ClaimType} with the value operate can operate.");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-342")]
+    [Trait("Req", "REQ-306")]
+    public async Task AllowAnonymousWithViewGrantsOnly_TheWarningSaysNoRequestCanOperate()
+    {
+        await using var app = TestApp.Create(
+            "Production",
+            a => a.MapBellhopDashboard(TestApp.Path).AllowAnonymous().RequireClaim(DashboardPermission.View, TestAuth.ClaimType));
+        await app.StartAsync();
+
+        app.Logged("DashboardOpenToAnonymousViewers").Should().ContainSingle().Which.Message.Should().Contain(
+            "No request can operate: none of the roles or claims given to the dashboard grants operate.");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-19")]
+    [Trait("Req", "REQ-306")]
+    public async Task Summary_NamesTheLevelEachRoleAndClaimGrants()
+    {
+        await using var app = TestApp.Create("Production", a => a.MapBellhopDashboard(TestApp.Path)
+            .RequireRole(DashboardPermission.View, "Support", "Admins")
+            .RequireClaim(DashboardPermission.Operate, TestAuth.ClaimType, "operate")
+            .RequireClaim(DashboardPermission.View, "scope"));
+
+        await app.StartAsync();
+
+        app.Logged("NodeRunning").Should().ContainSingle().Which.Message.Should().Contain(
+            $"  Dashboard: /jobs (authorization required; view by role Support or Admins; operate by claim {TestAuth.ClaimType} with the value operate; view by claim scope)");
+    }
+
+    private static BellhopDashboardConventionBuilder GrantOperate(BellhopDashboardConventionBuilder dashboard, string kind) =>
+        kind == "role" ? dashboard.RequireRole(DashboardPermission.Operate, "Admins") : dashboard.RequireClaim(DashboardPermission.Operate, TestAuth.ClaimType, "operate");
 }
 
 /// <summary>A startup step that records that it ran in the app's order, and fails when given a failure.</summary>
