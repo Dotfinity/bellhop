@@ -1157,10 +1157,17 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     /// <summary>
     /// Called with each delivery update before it reaches the inner store, which it reaches once the returned task ends,
-    /// without the call's token, as by a store that does not honour cancellation. A <see cref="NotificationFailure"/> set
+    /// without the call's token, as by a store that does not honour cancellation, unless
+    /// <see cref="DeliveryHoldsHonourCancellation"/> is set. A <see cref="NotificationFailure"/> set
     /// meanwhile is thrown instead, as by a node that crashed before its write left it.
     /// </summary>
     public Func<NotificationDeliveryUpdate, Task>? HoldDeliveryUpdate { get; set; }
+
+    /// <summary>
+    /// True makes <see cref="HoldDeliveryUpdate"/> end once the call's token is cancelled, throwing as a store that honours
+    /// cancellation does, and pass the token on to the inner store.
+    /// </summary>
+    public bool DeliveryHoldsHonourCancellation { get; set; }
 
     /// <summary>
     /// Called with each delivery update once the inner store has written it, whose answer comes once the returned task
@@ -1223,8 +1230,16 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
         if (HoldDeliveryUpdate is { } hold)
         {
-            await hold(update);
-            ct = CancellationToken.None;
+            if (DeliveryHoldsHonourCancellation)
+            {
+                await hold(update).WaitAsync(ct);
+            }
+            else
+            {
+                await hold(update);
+                ct = CancellationToken.None;
+            }
+
             if (NotificationFailure is { } crashed)
             {
                 throw crashed;

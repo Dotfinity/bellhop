@@ -23,7 +23,7 @@ public sealed class NotificationSenderLeaseTests
     [Fact]
     [Trait("Req", "INV-411")]
     [Trait("Req", "REQ-412")]
-    public async Task WhileAnOutcomeWriteHangs_TheDutyStillRenewsTheLeaseEvery20Seconds_AndTheDeliveryIsSentOnceTheStoreAnswers()
+    public async Task WhileAnOutcomeWriteHangsInAStoreThatIgnoresCancellation_TheDutyStillRenewsTheLeaseEvery20Seconds_AndTheDeliveryIsSentOnceTheStoreAnswers()
     {
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
@@ -53,6 +53,45 @@ public sealed class NotificationSenderLeaseTests
         {
             answer.TrySetResult();
         }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-412")]
+    [Trait("Req", "REQ-407")]
+    [Trait("Req", "INV-411")]
+    public async Task AnOutcomeWriteThatHangsInAStoreThatHonoursCancellation_IsGivenUpAfterTheStoreCallLimit_KeepingTheClaimedAttemptAndItsBackoff_AndTheDeliveryIsSentAgainAfterIt()
+    {
+        await using var lifecycle = new AlertsLifecycle();
+        await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
+        var node = await lifecycle.StartNodeAsync(Hook(webhook));
+        var writing = new TaskCompletionSource();
+        var never = new TaskCompletionSource();
+        var held = 0;
+        node.Store.DeliveryHoldsHonourCancellation = true;
+        node.Store.HoldDeliveryUpdate = u =>
+            u.State == NotificationDeliveryState.Sent && Interlocked.Exchange(ref held, 1) == 0 ? Hold(writing, never) : Task.CompletedTask;
+        var delivery = await lifecycle.CreateDeliveryAsync(Rule);
+        await lifecycle.RunUntilHeldAsync(() => writing.Task.IsCompleted, "the delivery was sent and its outcome is being written", Poll);
+        var claimedAt = lifecycle.Now;
+
+        node.SenderHeld = true;
+        await lifecycle.RunAsync(NotificationDuty.StoreCallLimit - TimeSpan.FromSeconds(1));
+        node.Logged("NotificationDeliveryWriteFailed").Should().BeEmpty("the store call limit has not passed");
+        await lifecycle.StepAsync(TimeSpan.FromSeconds(1));
+        node.SenderHeld = false;
+        await lifecycle.ParkedAsync();
+
+        var write = node.Logged("NotificationDeliveryWriteFailed").Should().ContainSingle().Subject;
+        (write.Value("DeliveryId"), write.Value("Write")).Should().Be(((object?)delivery.Id, (object?)"record it as sent after attempt 1"));
+        write.Exception.Should().BeAssignableTo<OperationCanceledException>();
+        var left = lifecycle.Delivery(delivery.Id);
+        (left.State, left.Attempts, left.LastError, left.UpdatedAt).Should().Be((NotificationDeliveryState.Pending, 1, (string?)null, claimedAt), "only the claim landed");
+        left.NextAttemptAt.Should().Be(claimedAt + NotificationBackoff.After(1), "the claim set the backoff");
+
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(delivery.Id).State == NotificationDeliveryState.Sent, "the delivery was sent again", NotificationBackoff.After(1) + Poll);
+        webhook.Calls.Select(c => (c.DeliveryId, c.Attempt)).Should().Equal((delivery.Id, 1), (delivery.Id, 2));
+        webhook.Calls.Last().At.Should().BeOnOrAfter(claimedAt + NotificationBackoff.After(1)).And.BeBefore(claimedAt + NotificationBackoff.After(1) + Poll);
+        node.Logged("NotificationDeliverySent").Should().ContainSingle().Which.Value("Attempt").Should().Be(2);
     }
 
     [Fact]
