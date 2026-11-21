@@ -207,6 +207,10 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2172 | RecurringConfigurationApplied | Information | Bellhop applied the changed recurring jobs of configuration section Bellhop:RecurringJobs without a restart. Added: {Added}; changed: {Changed}; removed: {Removed}. A removed job is orphaned or deleted, by its orphan policy, once no running worker node declares it. |
 | 2173 | RecurringConfigurationRefused | Warning | Bellhop did not apply the changed recurring jobs of configuration section Bellhop:RecurringJobs, and keeps every one it declared before, unchanged. It tries again at each scheduler pass, and logs again only when the problems change: {Problems} |
 | 2174 | RecurringDeclarationNotApplied | Warning | This node declares the recurring job "{RecurringJobName}" in {Origin}, but the store has a recurring job of that name with origin {StoredOrigin}, so this node leaves it as it is. To move the job to {Origin}, remove its declaration from {StoredOrigin}; once the stored job is orphaned, remove it, and a node that declares it in {Origin} creates it again. |
+| 2190 | ContinuationEnqueued | Debug | Continuation {JobId} ("{JobName}") of job {ParentId} was enqueued, as its parent's outcome released it. |
+| 2191 | ContinuationCancelled | Information | Continuation {JobId} ("{JobName}") of job {ParentId} was cancelled with its parent's outcome, and its history records why: its parent succeeded and its condition is OnFailure, or its parent, or a job further up the chain, was cancelled. It does not run, and requeuing the parent does not bring it back. |
+| 2192 | ContinuationAdded | Debug | Continuation {JobId} ("{JobName}") was added to job {ParentId} with condition {Condition}, and stored {State}. |
+| 2193 | ChainCreated | Debug | A chain of {StepCount} steps was stored, {CreatedCount} of them new jobs, starting with job {FirstJobId}. |
 
 ### Bellhop.Dashboard
 

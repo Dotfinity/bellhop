@@ -229,7 +229,7 @@ public sealed class CancellationStoreTests
         var (store, _, id, claimed) = await ClaimedAsync();
         await store.CancelJobAsync(id, "operator", Ct);
 
-        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().BeTrue();
+        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
 
         (await store.GetCancellationRequestsAsync("node-a", Ct)).Should().BeEmpty();
         var job = store.Job(id);
@@ -249,7 +249,7 @@ public sealed class CancellationStoreTests
 
         var marked = await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", Failure(), parameters, Ct);
 
-        marked.Should().BeTrue();
+        marked.Should().NotBeNull();
         var job = store.Job(id);
         (job.State, job.Attempt, job.LeaseOwner, job.LeaseExpiresAt, job.RetryAt).Should().Be(
             (JobState.Cancelled, 1, (string?)null, (DateTimeOffset?)null, (DateTimeOffset?)null));
@@ -270,7 +270,7 @@ public sealed class CancellationStoreTests
         await store.CancelJobAsync(id, "operator", Ct);
         var stored = store.Job(id).Parameters;
 
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeTrue();
+        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
 
         store.History(id)[^1].Failure.Should().BeNull("a handler that honoured its token did not fail");
         store.Job(id).Parameters.Should().Equal(stored);
@@ -284,18 +284,18 @@ public sealed class CancellationStoreTests
         var (store, _, id, claimed) = await ClaimedAsync();
         var before = Shape(store, id);
 
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeFalse("no cancellation was requested");
+        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeNull("no cancellation was requested");
         Shape(store, id).Should().Be(before);
 
         await store.CancelJobAsync(id, "operator", Ct);
         var requested = Shape(store, id);
-        (await store.MarkJobCancelledAsync(id, "not-the-token", "node-a", null, null, Ct)).Should().BeFalse();
-        (await store.MarkJobCancelledAsync(new JobId("unknown"), claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeFalse();
+        (await store.MarkJobCancelledAsync(id, "not-the-token", "node-a", null, null, Ct)).Should().BeNull();
+        (await store.MarkJobCancelledAsync(new JobId("unknown"), claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeNull();
         Shape(store, id).Should().Be(requested);
 
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeTrue();
+        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
         var cancelled = Shape(store, id);
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeFalse("a call whose answer was lost may be repeated");
+        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeNull("a call whose answer was lost may be repeated");
         Shape(store, id).Should().Be(cancelled);
     }
 
@@ -315,9 +315,9 @@ public sealed class CancellationStoreTests
 
         var marked = await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), delay, reason, null, Ct);
 
-        marked.Should().BeFalse("a request is never lost to Failed, or to a dead letter for the timeout");
+        marked.Should().BeNull("a request is never lost to Failed, or to a dead letter for the timeout");
         Shape(store, id).Should().Be(before);
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", Failure(), null, Ct)).Should().BeTrue("the run cancels the job instead");
+        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", Failure(), null, Ct)).Should().NotBeNull("the run cancels the job instead");
     }
 
     [Theory]
@@ -332,7 +332,7 @@ public sealed class CancellationStoreTests
         var (store, _, id, claimed) = await ClaimedAsync();
         TimeSpan? delay = retrySeconds is { } s ? TimeSpan.FromSeconds(s) : null;
 
-        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), delay, reason, null, Ct)).Should().BeTrue();
+        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), delay, reason, null, Ct)).Should().NotBeNull();
 
         store.Job(id).State.Should().Be(state);
     }
@@ -350,7 +350,7 @@ public sealed class CancellationStoreTests
 
         var marked = await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), null, reason, null, Ct);
 
-        marked.Should().BeTrue("a request stops the next attempt, it does not rewrite how this one ended");
+        marked.Should().NotBeNull("a request stops the next attempt, it does not rewrite how this one ended");
         var job = store.Job(id);
         (job.State, job.CancellationRequested).Should().Be((JobState.DeadLettered, true));
         store.History(id)[^1].Reason.Should().Be(reason);
@@ -598,7 +598,7 @@ public sealed class CancellationStoreTests
                     TimeSpan? delay = reason is JobTransitionReason.Failed || (reason == JobTransitionReason.Timeout && random.Chance())
                         ? TimeSpan.FromSeconds(10)
                         : null;
-                    if (!await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), delay, reason, null, Ct))
+                    if (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), delay, reason, null, Ct) is null)
                     {
                         await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", Failure(), null, Ct);
                     }

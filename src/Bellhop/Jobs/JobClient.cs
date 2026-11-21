@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Serialization;
@@ -22,6 +23,7 @@ internal sealed class JobClient(
     NodeIdentity identity,
     JobContextAccessor running,
     JobEventDispatcher events,
+    ContinuationReporter continuations,
     BellhopTracing tracing,
     BellhopMetrics metrics,
     IOptions<BellhopOptions> bellhopOptions,
@@ -84,6 +86,7 @@ internal sealed class JobClient(
             BellhopLog.JobCancelled(logger, job.Id, job.Name, cancellation.PreviousState, identity.Id);
             await events.CancelledAsync(
                 new JobEvent { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = identity.Id }, ct).ConfigureAwait(false);
+            await continuations.ReportAsync(cancellation.Continuations, ct).ConfigureAwait(false);
         }
         else if (changed)
         {
@@ -264,6 +267,284 @@ internal sealed class JobClient(
         // Read in the caller's flow, before any await: a job created during an execution is that execution's child.
         var parent = running.JobContext;
 
+        var operation = at is null && delay is null ? TelemetryNames.Enqueue : TelemetryNames.Schedule;
+        var prepared = await PrepareAsync(job, declaredType, options, at, delay, parent?.JobId, parent, operation, ct).ConfigureAwait(false);
+        var (store, request) = (prepared.Store, prepared.Request);
+        JobId created;
+        try
+        {
+            var creation = await CallStoreAsync(
+                async () => await store.CreateJobAsync(request, identity.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} returned no id from CreateJobAsync; it must return the new job's id, " +
+                    "or the id of the active job that holds its unique key."),
+                request.Name,
+                request.Queue,
+                ct,
+                isRejection: exception => exception is NotSupportedException || (delay is not null && exception is ArgumentOutOfRangeException))
+                .ConfigureAwait(false);
+
+            prepared.Producer?.SetTag(TelemetryNames.MessageId, creation.JobId.Value);
+            if (ResolveDuplicate(prepared, creation, hasTime: at is not null || delay is not null) is { } duplicate)
+            {
+                return duplicate;
+            }
+
+            created = creation.JobId;
+            await CreatedAsync(prepared, created, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            BellhopTracing.Failed(prepared.Producer, exception);
+            throw;
+        }
+        finally
+        {
+            tracing.End(prepared.Producer);
+        }
+
+        // Only an enqueue: a schedule call stores the job without running it, whatever its time. Resolved here, as only
+        // Inline execution registers the runner.
+        if (bellhop.RunsJobsInline && at is null && delay is null)
+        {
+            await services.GetRequiredService<InlineRunner>().RunEnqueuedAsync(store, created, request.Name, request.Queue, ct).ConfigureAwait(false);
+        }
+
+        return new EnqueueResult(created, WasDuplicate: false);
+    }
+
+    public async Task<EnqueueResult> ContinueWithAsync<TJob>(
+        JobId parentId, TJob job, ContinuationCondition condition, EnqueueOptions? options = null, CancellationToken ct = default)
+        where TJob : notnull
+    {
+        ArgumentNullException.ThrowIfNull(parentId);
+        ArgumentNullException.ThrowIfNull(job);
+
+        if (!ContinuationRules.IsJobCondition(condition))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(condition),
+                condition,
+                $"The condition is not {nameof(ContinuationCondition.OnSuccess)}, {nameof(ContinuationCondition.OnFailure)} or " +
+                $"{nameof(ContinuationCondition.OnCompletion)}, so nothing was stored.");
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        // Read before any await, as for an enqueue: the continuation carries the running job's trace context, while its
+        // parent is the job it continues.
+        var execution = running.JobContext;
+        var prepared = await PrepareAsync(job, typeof(TJob), options, at: null, delay: null, parentId, execution, TelemetryNames.Enqueue, ct)
+            .ConfigureAwait(false);
+        var (store, request) = (prepared.Store, prepared.Request);
+        try
+        {
+            var creation = await CallStoreAsync(
+                () => store.CreateContinuationAsync(request, condition, identity.Id, ct),
+                request.Name,
+                request.Queue,
+                ct,
+                isRejection: static exception => exception is NotSupportedException)
+                .ConfigureAwait(false)
+                ?? throw new ParentJobNotFoundException(parentId);
+
+            prepared.Producer?.SetTag(TelemetryNames.MessageId, creation.JobId.Value);
+            if (ResolveDuplicate(prepared, creation, hasTime: false) is { } duplicate)
+            {
+                return duplicate;
+            }
+
+            var state = creation.State is { } stored and (JobState.Enqueued or JobState.Awaiting or JobState.Cancelled)
+                ? stored
+                : throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} reported continuation {creation.JobId} as stored " +
+                    $"{creation.State?.ToString() ?? "in no state"}; it must report the state it stored it in: " +
+                    $"{nameof(JobState.Enqueued)}, {nameof(JobState.Awaiting)} or {nameof(JobState.Cancelled)}.");
+            var id = creation.JobId;
+            await CreatedAsync(prepared, id, ct).ConfigureAwait(false);
+            BellhopLog.ContinuationAdded(logger, id, request.Name, parentId, condition, state);
+            if (state == JobState.Cancelled)
+            {
+                await continuations.CancelledAsync(id, request.Name, request.Queue, attempt: 0, parentId, ct).ConfigureAwait(false);
+            }
+
+            return new EnqueueResult(id, WasDuplicate: false);
+        }
+        catch (Exception exception)
+        {
+            BellhopTracing.Failed(prepared.Producer, exception);
+            throw;
+        }
+        finally
+        {
+            tracing.End(prepared.Producer);
+        }
+    }
+
+    public async Task<IReadOnlyList<EnqueueResult>> ChainAsync(IReadOnlyList<ChainStep> steps, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(steps);
+        if (steps.Count == 0)
+        {
+            throw new ArgumentException("A chain has at least one step, so nothing was stored.", nameof(steps));
+        }
+
+        for (var i = 0; i < steps.Count; i++)
+        {
+            if (steps[i] is null)
+            {
+                throw new ArgumentNullException(nameof(steps), $"Step {i} of the chain is null, so nothing was stored.");
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        // Read before any await, as for an enqueue: the first step is the running job's child, and the store makes each
+        // later step the child of the one before it.
+        var execution = running.JobContext;
+        var prepared = new List<PreparedJob>(steps.Count);
+        List<EnqueueResult> results;
+        try
+        {
+            // Every step is prepared before the store is asked, so a step that cannot be stored stores none.
+            for (var i = 0; i < steps.Count; i++)
+            {
+                var step = steps[i];
+                prepared.Add(await PrepareAsync(
+                    step.Job, step.Job.GetType(), step.Options, at: null, delay: null, i == 0 ? execution?.JobId : null, execution,
+                    TelemetryNames.Enqueue, ct).ConfigureAwait(false));
+            }
+
+            var (store, first) = (prepared[0].Store, prepared[0].Request);
+            var requests = prepared.ConvertAll(job => job.Request);
+            var creations = await CallStoreAsync(
+                async () => await store.CreateChainAsync(requests, identity.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} returned no list from CreateChainAsync; it must return one creation for " +
+                    "each step it decided."),
+                first.Name,
+                first.Queue,
+                ct,
+                isRejection: static exception => exception is NotSupportedException)
+                .ConfigureAwait(false);
+
+            results = await ReadChainAsync(prepared, creations, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            prepared.ForEach(job => BellhopTracing.Failed(job.Producer, exception));
+            throw;
+        }
+        finally
+        {
+            prepared.ForEach(job => tracing.End(job.Producer));
+        }
+
+        var createdCount = results.Count(result => !result.WasDuplicate);
+        BellhopLog.ChainCreated(logger, steps.Count, createdCount, results[0].JobId);
+
+        // As for an enqueue, the first step runs in the call; the steps it releases are left to a worker or a drain.
+        if (bellhop.RunsJobsInline && !results[0].WasDuplicate)
+        {
+            var (store, first) = (prepared[0].Store, prepared[0].Request);
+            await services.GetRequiredService<InlineRunner>().RunEnqueuedAsync(store, results[0].JobId, first.Name, first.Queue, ct)
+                .ConfigureAwait(false);
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// Reads the store's answer to a chain, step by step, and reports each step it created. A step refused under
+    /// <see cref="DuplicatePolicy.Error"/> ends the answer, and the call, with nothing stored.
+    /// </summary>
+    private async Task<List<EnqueueResult>> ReadChainAsync(List<PreparedJob> prepared, IReadOnlyList<JobCreation> creations, CancellationToken ct)
+    {
+        var store = prepared[0].Store;
+        var refusedAt = -1;
+        for (var i = 0; i < creations.Count && i < prepared.Count; i++)
+        {
+            if (creations[i] is not { } creation)
+            {
+                throw ChainBreach(store, $"returned no creation for step {i}");
+            }
+
+            if (creation.Outcome == JobCreationOutcome.Duplicate && prepared[i].Request.DuplicatePolicy == DuplicatePolicy.Error)
+            {
+                refusedAt = i;
+                break;
+            }
+        }
+
+        if (refusedAt >= 0 ? refusedAt != creations.Count - 1 : creations.Count != prepared.Count)
+        {
+            throw ChainBreach(
+                store,
+                $"returned {creations.Count} creations for a chain of {prepared.Count} steps; it must return one for each step, or " +
+                $"end at a step refused under {nameof(DuplicatePolicy)}.{nameof(DuplicatePolicy.Error)}");
+        }
+
+        if (refusedAt >= 0)
+        {
+            prepared[refusedAt].Producer?.SetTag(TelemetryNames.MessageId, creations[refusedAt].JobId.Value);
+
+            // Throws DuplicateJobException, after the check that the step has a unique key at all.
+            ResolveDuplicate(prepared[refusedAt], creations[refusedAt], hasTime: false);
+        }
+
+        var results = new List<EnqueueResult>(prepared.Count);
+        for (var i = 0; i < prepared.Count; i++)
+        {
+            var (job, creation) = (prepared[i], creations[i]);
+            job.Producer?.SetTag(TelemetryNames.MessageId, creation.JobId.Value);
+            if (ResolveDuplicate(job, creation, hasTime: false) is { } duplicate)
+            {
+                results.Add(duplicate);
+                continue;
+            }
+
+            if (creation.State is not (JobState.Enqueued or JobState.Awaiting))
+            {
+                throw ChainBreach(
+                    store,
+                    $"reported step {i}, job {creation.JobId}, as stored {creation.State?.ToString() ?? "in no state"}; it must " +
+                    $"report the state it stored the step in: {nameof(JobState.Enqueued)} or {nameof(JobState.Awaiting)}");
+            }
+
+            results.Add(new EnqueueResult(creation.JobId, WasDuplicate: false));
+        }
+
+        // Only once the whole answer is known to keep the contract, so no event names a job the store did not keep.
+        for (var i = 0; i < prepared.Count; i++)
+        {
+            if (!results[i].WasDuplicate)
+            {
+                await CreatedAsync(prepared[i], results[i].JobId, ct).ConfigureAwait(false);
+            }
+        }
+
+        return results;
+    }
+
+    private static InvalidOperationException ChainBreach(IJobStore store, string what) =>
+        new($"The store {store.GetType().FullName} {what}.");
+
+    /// <summary>
+    /// Everything a creating call does for one job before the store is asked to keep it: finds its registration, resolves
+    /// its settings, writes its payload within the limits, rejects what this version cannot store, and starts its
+    /// producer span, which the caller ends. The job is stored with <paramref name="parentId"/>, the running job's, the
+    /// job a continuation continues, or none, and carries the trace context of <paramref name="execution"/>, the running
+    /// job's context read in the caller's flow.
+    /// </summary>
+    private async Task<PreparedJob> PrepareAsync(
+        object job,
+        Type declaredType,
+        EnqueueOptions? options,
+        DateTimeOffset? at,
+        TimeSpan? delay,
+        JobId? parentId,
+        JobContext? execution,
+        string operation,
+        CancellationToken ct)
+    {
         var registration = FindRegistration(job.GetType(), declaredType);
         RejectUnsupported(options);
         var metadata = jobs.GetMetadata(registration);
@@ -290,9 +571,7 @@ internal sealed class JobClient(
             throw new JobPayloadTooLargeException(registration.Name, size, limits.PayloadHardLimit);
         }
 
-        JobId created;
-        var producer = tracing.StartSend(
-            at is null && delay is null ? TelemetryNames.Enqueue : TelemetryNames.Schedule, registration.Name, queue, parent);
+        var producer = tracing.StartSend(operation, registration.Name, queue, execution);
         try
         {
             if (options?.Transaction is not null)
@@ -301,7 +580,7 @@ internal sealed class JobClient(
                 RejectTransaction(store, capabilities);
             }
 
-            var (traceParent, traceState) = BellhopTracing.ContextToStore(producer, parent);
+            var (traceParent, traceState) = BellhopTracing.ContextToStore(producer, execution);
             var request = new NewJob(
                 registration.Name,
                 payload,
@@ -309,7 +588,7 @@ internal sealed class JobClient(
                 options?.Priority ?? metadata.Priority ?? 0,
                 at,
                 delay,
-                parent?.JobId,
+                parentId,
                 traceParent,
                 traceState,
                 maxAttempts,
@@ -317,67 +596,69 @@ internal sealed class JobClient(
                 timeout,
                 uniqueKey,
                 duplicatePolicy);
-            var creation = await CallStoreAsync(
-                async () => await store.CreateJobAsync(request, identity.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
-                    $"The store {store.GetType().FullName} returned no id from CreateJobAsync; it must return the new job's id, " +
-                    "or the id of the active job that holds its unique key."),
-                registration.Name,
-                queue,
-                ct,
-                isRejection: exception => exception is NotSupportedException || (delay is not null && exception is ArgumentOutOfRangeException))
-                .ConfigureAwait(false);
-
-            var id = creation.JobId;
-            producer?.SetTag(TelemetryNames.MessageId, id.Value);
-            switch (creation.Outcome)
-            {
-                case not JobCreationOutcome.Created when uniqueKey is null:
-                    throw new InvalidOperationException(
-                        $"The store {store.GetType().FullName} reported job {id} as holding the unique key of a job that has none; " +
-                        "it must store a job without a unique key.");
-                case JobCreationOutcome.Rescheduled when duplicatePolicy != DuplicatePolicy.ReplaceSchedule || (at is null && delay is null):
-                    throw new InvalidOperationException(
-                        $"The store {store.GetType().FullName} reported job {id} as rescheduled for a call that cannot move a job's time; " +
-                        $"it must reschedule only for a call with a time or a delay under {nameof(DuplicatePolicy)}.{nameof(DuplicatePolicy.ReplaceSchedule)}.");
-                case JobCreationOutcome.Duplicate when duplicatePolicy == DuplicatePolicy.Error:
-                    BellhopLog.DuplicateJobRejected(logger, registration.Name, id);
-                    throw new DuplicateJobException(registration.Name, uniqueKey, id);
-                case JobCreationOutcome.Duplicate:
-                    BellhopLog.DuplicateJobIgnored(logger, registration.Name, id, duplicatePolicy);
-                    return new EnqueueResult(id, WasDuplicate: true);
-                case JobCreationOutcome.Rescheduled:
-                    BellhopLog.DuplicateJobRescheduled(logger, registration.Name, id);
-                    return new EnqueueResult(id, WasDuplicate: true);
-            }
-
-            if (size > limits.PayloadSoftLimit)
-            {
-                BellhopLog.PayloadAboveSoftLimit(logger, id, registration.Name, size, limits.PayloadSoftLimit);
-            }
-
-            metrics.Enqueued(registration.Name, queue);
-            await events.EnqueuedAsync(
-                new JobEvent { JobId = id, JobName = registration.Name, Queue = queue, Attempt = 0, Node = identity.Id }, ct).ConfigureAwait(false);
-            created = id;
+            return new PreparedJob(store, request, size, producer);
         }
         catch (Exception exception)
         {
             BellhopTracing.Failed(producer, exception);
+            tracing.End(producer);
             throw;
         }
-        finally
+    }
+
+    /// <summary>
+    /// What a creation the store did not make means for the call: the existing job's id as a duplicate, or the
+    /// <see cref="DuplicateJobException"/> the Error policy asks for; null when the store created the job. Without a time
+    /// or a delay (<paramref name="hasTime"/>), the store cannot have rescheduled.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The answer breaks the store's contract.</exception>
+    private EnqueueResult? ResolveDuplicate(PreparedJob prepared, JobCreation creation, bool hasTime)
+    {
+        var (store, request, id) = (prepared.Store, prepared.Request, creation.JobId);
+        if (creation.Outcome == JobCreationOutcome.Created)
         {
-            tracing.End(producer);
+            return null;
         }
 
-        // Only an enqueue: a schedule call stores the job without running it, whatever its time. Resolved here, as only
-        // Inline execution registers the runner.
-        if (bellhop.RunsJobsInline && at is null && delay is null)
+        if (request.UniqueKey is not { } uniqueKey)
         {
-            await services.GetRequiredService<InlineRunner>().RunEnqueuedAsync(store, created, registration.Name, queue, ct).ConfigureAwait(false);
+            throw new InvalidOperationException(
+                $"The store {store.GetType().FullName} reported job {id} as holding the unique key of a job that has none; " +
+                "it must store a job without a unique key.");
         }
 
-        return new EnqueueResult(created, WasDuplicate: false);
+        switch (creation.Outcome)
+        {
+            case JobCreationOutcome.Rescheduled when request.DuplicatePolicy != DuplicatePolicy.ReplaceSchedule || !hasTime:
+                throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} reported job {id} as rescheduled for a call that cannot move a job's time; " +
+                    $"it must reschedule only for a call with a time or a delay under {nameof(DuplicatePolicy)}.{nameof(DuplicatePolicy.ReplaceSchedule)}.");
+            case JobCreationOutcome.Duplicate when request.DuplicatePolicy == DuplicatePolicy.Error:
+                BellhopLog.DuplicateJobRejected(logger, request.Name, id);
+                throw new DuplicateJobException(request.Name, uniqueKey, id);
+            case JobCreationOutcome.Duplicate:
+                BellhopLog.DuplicateJobIgnored(logger, request.Name, id, request.DuplicatePolicy);
+                return new EnqueueResult(id, WasDuplicate: true);
+            case JobCreationOutcome.Rescheduled:
+                BellhopLog.DuplicateJobRescheduled(logger, request.Name, id);
+                return new EnqueueResult(id, WasDuplicate: true);
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>What every job the store created is reported with: the soft limit's warning, the metric and OnEnqueued.</summary>
+    private async Task CreatedAsync(PreparedJob prepared, JobId id, CancellationToken ct)
+    {
+        var (request, limits) = (prepared.Request, bellhopOptions.Value);
+        if (prepared.PayloadSize > limits.PayloadSoftLimit)
+        {
+            BellhopLog.PayloadAboveSoftLimit(logger, id, request.Name, prepared.PayloadSize, limits.PayloadSoftLimit);
+        }
+
+        metrics.Enqueued(request.Name, request.Queue);
+        await events.EnqueuedAsync(
+            new JobEvent { JobId = id, JobName = request.Name, Queue = request.Queue, Attempt = 0, Node = identity.Id }, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -577,4 +858,6 @@ internal sealed class JobClient(
         }
     }
 
+    /// <summary>One job a creating call has prepared: the store it goes to, the request, its payload's size and its producer span.</summary>
+    private sealed record PreparedJob(IJobStore Store, NewJob Request, long PayloadSize, Activity? Producer);
 }

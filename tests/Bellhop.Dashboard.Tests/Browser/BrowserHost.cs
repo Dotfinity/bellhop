@@ -206,7 +206,7 @@ internal sealed class BrowserHost : IAsyncDisposable
             new NewJob("PlainJob", FamilyPayload, queue, parentId: parent, traceParent: $"00-{FamilyTraceId}-b7ad6b7169203331-01"), "client", ct)).JobId;
         var first = (await Store.ClaimJobByIdAsync(job, "node-a", Lease, ct))!;
         var parameters = new Dictionary<string, string> { ["step"] = "1" };
-        (await Store.MarkJobFailedAsync(job, first.LeaseToken, "node-a", FamilyFailure, TimeSpan.Zero, JobTransitionReason.Failed, parameters, ct)).Should().BeTrue();
+        (await Store.MarkJobFailedAsync(job, first.LeaseToken, "node-a", FamilyFailure, TimeSpan.Zero, JobTransitionReason.Failed, parameters, ct)).Should().NotBeNull();
         (await Store.PromoteDueJobsAsync(100, "promoter", ct)).Should().Contain(job);
         (await Store.ClaimJobByIdAsync(job, "node-b", Lease, ct)).Should().NotBeNull();
         Clock.Jump(Lease + TimeSpan.FromSeconds(1));

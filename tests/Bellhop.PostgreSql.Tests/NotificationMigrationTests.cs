@@ -26,9 +26,9 @@ public sealed class NotificationMigrationTests(PostgresServer server)
 
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(5);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(5, 6);
 
-        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(5);
+        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var columns = await db.ColumnTypesAsync();
         columns["notification_lease.expires_at"].Should().Be("timestamp with time zone");
         columns["notification_rules.cooldown_ticks"].Should().Be("bigint");
@@ -46,14 +46,16 @@ public sealed class NotificationMigrationTests(PostgresServer server)
         (await store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = "r", Subject = "s" }, Ct)).Should().NotBeNull();
     }
 
+    // The notifications migration is no longer the newest, so a node no longer starts on the schema without it (two
+    // versions back); the window a rolling upgrade still has is the schema one version back, which has the tables.
     [Fact]
     [Trait("Req", "REQ-438")]
     [Trait("Req", "REQ-43")]
     [Trait("Req", "TECH-46")]
-    public async Task AnAlertsNodeOnTheSchemaBefore_WithAutoMigrateOff_RunsButItsChecksFail_UntilTheMigrationIsApplied_ThenTakesTheLeaseWithoutARestart()
+    public async Task AnAlertsNodeOnTheSchemaOneVersionBack_WithAutoMigrateOff_RunsAndTakesTheLease_AndKeepsItOnceTheMigrationIsApplied()
     {
         await using var db = await server.CreateDatabaseAsync();
-        foreach (var migration in EmbeddedMigrations.All.Where(m => m.Version <= 4))
+        foreach (var migration in EmbeddedMigrations.All.Where(m => m.Version < EmbeddedMigrations.ExpectedVersion))
         {
             await db.ExecuteAsync($"BEGIN;\n{migration.Render("bellhop")}\nCOMMIT;");
         }
@@ -70,14 +72,15 @@ public sealed class NotificationMigrationTests(PostgresServer server)
         await Eventually.Async(() => node.Timers!.StartsOf(interval).Count >= 1, "the node's first notification check was done");
 
         node.Host.Node().State.Should().Be(NodeState.Running, "a node runs on the schema one version back");
-        node.Logged("NotificationCheckFailed").Should().ContainSingle("the notification tables come with version 5");
+        node.Logged("NotificationCheckFailed").Should().BeEmpty("the notification tables come with version 5, which the schema has");
+        (await store.GetNotificationLeaseAsync(Ct))!.Node.Should().Be(node.Id);
 
-        await db.ExecuteAsync($"BEGIN;\n{EmbeddedMigrations.All[4].Render("bellhop")}\nCOMMIT;");
+        await db.ExecuteAsync($"BEGIN;\n{EmbeddedMigrations.All[^1].Render("bellhop")}\nCOMMIT;");
         var checks = node.Timers!.StartsOf(interval).Count;
         node.Clock.Advance(interval);
         await Eventually.Async(() => node.Timers!.StartsOf(interval).Count > checks, "the node's next notification check was done");
 
-        (await store.GetNotificationLeaseAsync(Ct))!.Node.Should().Be(node.Id);
-        node.Logged("NotificationCheckRecovered").Should().ContainSingle();
+        (await store.GetNotificationLeaseAsync(Ct))!.Node.Should().Be(node.Id, "the migration leaves the lease with its holder");
+        node.Logged("NotificationCheckFailed").Should().BeEmpty();
     }
 }

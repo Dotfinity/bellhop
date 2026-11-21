@@ -34,7 +34,7 @@ public sealed class FailureStoreTests
         var failure = Failure();
 
         (await store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, "runner", failure, TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct))
-            .Should().BeTrue();
+            .Should().NotBeNull();
 
         var job = store.Job(claimed.Job.Id);
         (job.State, job.Attempt, job.RetryAt, job.LeaseOwner, job.LeaseExpiresAt).Should().Be(
@@ -54,7 +54,7 @@ public sealed class FailureStoreTests
         var (store, clock, claimed) = await ClaimedAsync();
 
         (await store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, "runner", Failure(), null, JobTransitionReason.PermanentFailure, null, Ct))
-            .Should().BeTrue();
+            .Should().NotBeNull();
         clock.Now = JobNode.Start.AddYears(1);
 
         (await store.PromoteDueJobsAsync(100, "promoter", Ct)).Should().BeEmpty();
@@ -111,11 +111,11 @@ public sealed class FailureStoreTests
         var (store, _, claimed) = await ClaimedAsync();
         var id = claimed.Job.Id;
 
-        (await store.MarkJobFailedAsync(id, "another-token", "runner", Failure(), TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().BeFalse();
+        (await store.MarkJobFailedAsync(id, "another-token", "runner", Failure(), TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().BeNull();
         store.Job(id).State.Should().Be(JobState.Processing);
-        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "runner", Failure("first"), TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct)).Should().BeTrue();
-        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "runner", Failure("second"), null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().BeFalse();
-        (await store.MarkJobFailedAsync(new JobId("nobody"), claimed.LeaseToken, "runner", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().BeFalse();
+        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "runner", Failure("first"), TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "runner", Failure("second"), null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().BeNull();
+        (await store.MarkJobFailedAsync(new JobId("nobody"), claimed.LeaseToken, "runner", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().BeNull();
 
         store.Job(id).State.Should().Be(JobState.Failed);
         store.Failures(id).Should().ContainSingle().Which.Failure!.Message.Should().Be("first");

@@ -16,7 +16,7 @@ namespace Bellhop.PostgreSql;
 internal sealed class StoreSql
 {
     /// <summary>How many columns a job is read from: see <see cref="JobColumns"/>.</summary>
-    public const int JobColumnCount = 23;
+    public const int JobColumnCount = 24;
 
     /// <summary>The latest time .NET represents, at PostgreSQL's microsecond precision.</summary>
     public const string MaxTime = "'9999-12-31 23:59:59.999999+00'::timestamptz";
@@ -237,6 +237,7 @@ internal sealed class StoreSql
             ), {RecordOutcomes("done")}
             INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
             SELECT id, {processing}, {succeeded}, now(), @node, {Number(JobTransitionReason.Succeeded)} FROM done
+            RETURNING job_id
             """;
 
         // One row always: whether retryAt fits, then the job's id when it was marked.
@@ -357,6 +358,7 @@ internal sealed class StoreSql
             INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason, exception_type, message, stack_trace)
             SELECT id, {processing}, {cancelled}, now(), @node, {Number(JobTransitionReason.Cancelled)}, @exception_type, @message, @stack_trace
             FROM done
+            RETURNING job_id
             """;
 
         RecordDetachment = $"""
@@ -815,6 +817,108 @@ internal sealed class StoreSql
             )
             SELECT * FROM removed ORDER BY id
             """;
+
+        var awaiting = Number(JobState.Awaiting);
+        var onSuccess = Number(ContinuationCondition.OnSuccess);
+        var onFailure = Number(ContinuationCondition.OnFailure);
+
+        // Resolves the awaiting continuations of the given jobs by each one's current state, so running it again, or for
+        // a job that is not finished, changes nothing. A continuation it cancels takes its own awaiting continuations
+        // with it, all the way down. The parents' write runs as an earlier statement of the same transaction: this one's
+        // snapshot is taken after that write locked the parents, so a continuation added under a share lock of a parent
+        // (LockContinuationParent) has committed by then and is seen. A continuation changed since this snapshot is
+        // re-read when its row is locked, and left as it is unless it still awaits.
+        ResolveContinuations = $"""
+            WITH RECURSIVE parents AS (
+                SELECT p.id, p.state FROM {s}.jobs AS p
+                WHERE p.id = ANY(@ids) AND p.state IN ({finished})
+            ), resolved AS (
+                SELECT c.id,
+                    CASE WHEN p.state = {cancelled} OR (p.state = {succeeded} AND c.continuation_condition = {onFailure})
+                        THEN {cancelled} ELSE {enqueued} END AS to_state,
+                    CASE WHEN p.state = {cancelled} THEN {Number(JobTransitionReason.ParentCancelled)}
+                        WHEN p.state = {deadLettered} THEN {Number(JobTransitionReason.ParentDeadLettered)}
+                        WHEN c.continuation_condition = {onFailure} THEN {Number(JobTransitionReason.ConditionNotMet)}
+                        ELSE {Number(JobTransitionReason.ParentSucceeded)} END AS reason,
+                    1 AS depth
+                FROM parents AS p
+                JOIN {s}.jobs AS c ON c.parent_id = lpad(p.id::text, 19, '0')
+                WHERE c.state = {awaiting} AND c.continuation_condition IS NOT NULL
+                    AND NOT (p.state = {deadLettered} AND c.continuation_condition = {onSuccess})
+                UNION ALL
+                SELECT c.id, {cancelled}, {Number(JobTransitionReason.ParentCancelled)}, r.depth + 1
+                FROM resolved AS r
+                JOIN {s}.jobs AS c ON c.parent_id = lpad(r.id::text, 19, '0')
+                WHERE r.to_state = {cancelled} AND c.state = {awaiting} AND c.continuation_condition IS NOT NULL
+            ), moved AS (
+                UPDATE {s}.jobs AS j
+                SET state = r.to_state,
+                    enqueued_at = CASE WHEN r.to_state = {enqueued} THEN now() ELSE j.enqueued_at END,
+                    enqueue_order = CASE WHEN r.to_state = {enqueued} THEN {nextEnqueueOrder} ELSE j.enqueue_order END
+                FROM resolved AS r
+                WHERE j.id = r.id AND j.state = {awaiting}
+                RETURNING {JobColumns("j")}, r.reason, r.depth
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+                SELECT id, {awaiting}, state, now(), @node, reason FROM moved
+            )
+            SELECT moved.*, CASE WHEN moved.state = {enqueued} THEN pg_notify(@channel, '')::text END AS notified
+            FROM moved ORDER BY depth, id
+            """;
+
+        // Locks a job about to get a continuation FOR SHARE, with its ancestors while they are awaiting continuations, up
+        // to and including the first that is not; a row deleted meanwhile drops out. Every write that could resolve the
+        // new continuation, a finish or cancel of one of these jobs, updates or locks that job's row first, so it waits
+        // for the add to commit and its resolution then sees the new row. The rows are locked root first, the order in
+        // which a cascade reaches them, so an add and a cascade never wait on each other in a cycle. Each row is the
+        // latest committed version once locked, so its state stays as read until the add ends.
+        LockContinuationParent = $"""
+            WITH RECURSIVE chain AS (
+                SELECT j.id, j.state, j.continuation_condition, j.parent_id, 0 AS depth
+                FROM {s}.jobs AS j
+                WHERE j.id = @id
+                UNION ALL
+                SELECT a.id, a.state, a.continuation_condition, a.parent_id, c.depth + 1
+                FROM chain AS c
+                JOIN {s}.jobs AS a
+                    ON a.id = CASE WHEN c.state = {awaiting} AND c.continuation_condition IS NOT NULL THEN c.parent_id::bigint END
+                WHERE a.id < c.id
+            )
+            SELECT chain.depth, j.state
+            FROM chain
+            JOIN {s}.jobs AS j ON j.id = chain.id
+            ORDER BY chain.depth DESC
+            FOR SHARE OF j
+            """;
+
+        // Stores a job with no time in the state its caller decided, a continuation's from its parent's, unless an active
+        // job holds its key. One row always: the job created, or the holder. With neither, a create of the key that this
+        // statement could not see yet won the unique index, and the caller runs the statement again.
+        CreateStoredJob = $"""
+            WITH holder AS (
+                SELECT j.id
+                FROM {s}.jobs AS j
+                WHERE @unique_key IS NOT NULL AND j.unique_key = @unique_key AND j.state IN ({active})
+                LIMIT 1
+            ), job AS (
+                INSERT INTO {s}.jobs (name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
+                    max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key, continuation_condition)
+                SELECT @name, @queue, @priority, @state, @payload, now(),
+                    CASE WHEN @state = {enqueued} THEN now() END,
+                    CASE WHEN @state = {enqueued} THEN {nextEnqueueOrder} END,
+                    @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @unique_key, @condition
+                WHERE NOT EXISTS (SELECT 1 FROM holder)
+                ON CONFLICT DO NOTHING
+                RETURNING id, state
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+                SELECT id, NULL, state, now(), @node, @reason FROM job
+            )
+            SELECT job.id, holder.id, CASE WHEN job.state = {enqueued} THEN pg_notify(@channel, '')::text END AS notified
+            FROM (SELECT 1) AS one
+            LEFT JOIN job ON true
+            LEFT JOIN holder ON true
+            """;
     }
 
     /// <summary>The table that holds the schema version, for a check that it exists.</summary>
@@ -951,15 +1055,27 @@ internal sealed class StoreSql
     public string RemoveExpiredJobs { get; }
 
     /// <summary>
+    /// Resolves the awaiting continuations of the jobs <c>@ids</c> names, run after the write that finished them in the
+    /// same transaction.
+    /// </summary>
+    public string ResolveContinuations { get; }
+
+    /// <summary>Locks a continuation's parent and its awaiting ancestors before the continuation is stored.</summary>
+    public string LockContinuationParent { get; }
+
+    /// <summary>Stores a continuation or a chain step in the state its caller decided.</summary>
+    public string CreateStoredJob { get; }
+
+    /// <summary>
     /// The job columns in the order <see cref="PostgreSqlJobStore"/> reads them, <see cref="JobColumnCount"/> of them;
-    /// parameters as JSON text. The occurrence id is last, for the statements that record an occurrence's outcome.
+    /// parameters as JSON text. The occurrence id is there for the statements that record an occurrence's outcome.
     /// </summary>
     private static string JobColumns(string alias) =>
         $"{alias}.id, {alias}.name, {alias}.queue, {alias}.priority, {alias}.state, {alias}.payload, {alias}.created_at, " +
         $"{alias}.scheduled_at, {alias}.retry_at, {alias}.attempt, {alias}.max_attempts, {alias}.retry_delay_ticks, " +
         $"{alias}.timeout_ticks, {alias}.lease_owner, {alias}.lease_expires_at, {alias}.parent_id, {alias}.trace_parent, " +
         $"{alias}.trace_state, {alias}.parameters::text AS parameters, {alias}.cancel_requested, {alias}.lease_token, " +
-        $"{alias}.unique_key, {alias}.occurrence_id";
+        $"{alias}.unique_key, {alias}.occurrence_id, {alias}.continuation_condition";
 
     /// <summary>
     /// The columns of a job's summary in the order <see cref="PostgreSqlJobStore"/> reads them: no payload or parameters,

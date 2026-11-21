@@ -18,6 +18,7 @@ internal static class EmbeddedMigrations
         new(3, "adds jobs' unique keys with their unique index, and recurring occurrences, outcomes and missed-instant records", Load("0003-unique-keys-and-occurrences.sql")),
         new(4, "adds recurring jobs' validity windows", Load("0004-validity-windows.sql")),
         new(5, "adds the notification lease, the published notification rules and notification deliveries", Load("0005-notifications.sql")),
+        new(6, "adds jobs' continuation conditions and the index of awaiting continuations by parent", Load("0006-continuations.sql")),
     ];
 
     public static int ExpectedVersion => All[^1].Version;

@@ -70,11 +70,11 @@ internal abstract class QueryStore : IAsyncDisposable
                 var ended = state switch
                 {
                     JobState.Processing => true,
-                    JobState.Succeeded => await Store.MarkJobSucceededAsync(id, claimed.LeaseToken, Node, parameters, Ct),
+                    JobState.Succeeded => await Store.MarkJobSucceededAsync(id, claimed.LeaseToken, Node, parameters, Ct) is not null,
                     JobState.Failed => await Store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, Node, Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, parameters, Ct),
+                        id, claimed.LeaseToken, Node, Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, parameters, Ct) is not null,
                     JobState.DeadLettered => await Store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, parameters, Ct),
+                        id, claimed.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, parameters, Ct) is not null,
                     _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
                 };
                 ended.Should().BeTrue();

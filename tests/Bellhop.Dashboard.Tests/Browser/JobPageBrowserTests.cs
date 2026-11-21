@@ -201,7 +201,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
         await Expect(page.GetByTestId("job-state")).ToHaveAttributeAsync("data-state", "processing", DashboardPages.Attribute);
         await Expect(page.GetByTestId("job-attempts").Locator("li[data-outcome]").Last).ToHaveAttributeAsync("data-outcome", "running", DashboardPages.Attribute);
 
-        (await host.Store.MarkJobSucceededAsync(family.Job, claimed.LeaseToken, "node-live", null, Ct)).Should().BeTrue();
+        (await host.Store.MarkJobSucceededAsync(family.Job, claimed.LeaseToken, "node-live", null, Ct)).Should().NotBeNull();
 
         await Expect(DashboardPages.LastChange(page)).ToHaveAttributeAsync("data-reason", "succeeded", DashboardPages.Attribute);
         await Expect(page.GetByTestId("job-state")).ToHaveAttributeAsync("data-state", "succeeded", DashboardPages.Attribute);

@@ -87,7 +87,7 @@ public sealed class JobCountsStoreTests
         var id = await InStateAsync((InMemoryJobStore)store, clock, JobState.Succeeded);
         (await store.RequeueJobAsync(id, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         var claimed = (await store.ClaimJobAsync(new JobClaim("node-a", [store.Job(id).Queue], ["PlainJob"], Lease), Ct))!;
-        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().BeTrue();
+        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
         (await store.RequeueJobAsync(id, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
 
         var counts = await store.GetJobCountsAsync(Window, Ct);
@@ -125,7 +125,7 @@ public sealed class JobCountsStoreTests
         else
         {
             var retryDelay = reason is JobTransitionReason.Failed or JobTransitionReason.Timeout ? TimeSpan.FromHours(1) : (TimeSpan?)null;
-            (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure, retryDelay, reason, null, Ct)).Should().BeTrue();
+            (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure, retryDelay, reason, null, Ct)).Should().NotBeNull();
         }
 
         store.History(id)[^1].Reason.Should().Be(reason, "the attempt ended for that reason");
@@ -149,7 +149,7 @@ public sealed class JobCountsStoreTests
         (await store.ReleaseJobAsync(shutdown, first.LeaseToken, "node-a", Ct)).Should().BeTrue();
         var second = (await store.ClaimJobAsync(new JobClaim("node-a", ["a"], ["PlainJob"], Lease), Ct))!;
         (await store.CancelJobAsync(shutdown, "operator", Ct))!.Changed.Should().BeTrue();
-        (await store.MarkJobCancelledAsync(shutdown, second.LeaseToken, "node-a", null, null, Ct)).Should().BeTrue();
+        (await store.MarkJobCancelledAsync(shutdown, second.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
 
         // Cancelled before it ran, then requeued; scheduled and promoted; parked Unroutable and returned.
         await InStateAsync(memory, clock, JobState.Cancelled);

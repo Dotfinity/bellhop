@@ -32,7 +32,7 @@ public sealed class RecurringPageBrowserTests(BrowserFixture browser)
         var occurrence = await host.Store.CreateOccurrenceAsync(
             new NewOccurrence("hourly", new NewJob(OperateApiChecks.WelcomeJob, "{\"Email\":\"o@example.com\"}", "default", maxAttempts: 1), OverlapPolicy.Skip), "node-a", Ct);
         var run = (await host.Store.ClaimJobByIdAsync(occurrence.Job!.Id, "node-a", TimeSpan.FromMinutes(1), Ct))!;
-        (await host.Store.MarkJobSucceededAsync(run.Job.Id, run.LeaseToken, "node-a", null, Ct)).Should().BeTrue();
+        (await host.Store.MarkJobSucceededAsync(run.Job.Id, run.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
         await using var context = await browser.NewContextAsync();
         var page = await context.NewPageAsync();
 

@@ -78,7 +78,7 @@ public sealed class ScheduledOverlapTests
         // The waiting start does not get there before the 10:02 trigger.
         scheduler.Node.Store.WaitingStartFailure = new TimeoutException("the waiting start is slow");
         scheduler.StoreClock.Now = Ten.AddMinutes(1).AddSeconds(50);
-        (await scheduler.Store.MarkJobSucceededAsync(at1000.JobId!, token.LeaseToken, "node-x", null, Ct)).Should().BeTrue();
+        (await scheduler.Store.MarkJobSucceededAsync(at1000.JobId!, token.LeaseToken, "node-x", null, Ct)).Should().NotBeNull();
         await scheduler.PollAtAsync(Ten.AddMinutes(2).AddSeconds(1));
         scheduler.Node.Store.WaitingStartFailure = null;
         await scheduler.Node.RunPromotionAsync();

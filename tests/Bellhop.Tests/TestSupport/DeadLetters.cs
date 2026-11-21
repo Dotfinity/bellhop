@@ -45,7 +45,7 @@ internal static class DeadLetters
             (await store.CancelJobAsync(id, "operator", Ct))!.Job.CancellationRequested.Should().BeTrue();
         }
 
-        (await store.MarkJobFailedAsync(id, token, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().BeTrue();
+        (await store.MarkJobFailedAsync(id, token, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
         var stored = store.Job(id);
         (stored.State, stored.Attempt, stored.CancellationRequested).Should().Be((JobState.DeadLettered, attempts, requested));
         return id;
@@ -60,7 +60,7 @@ internal static class DeadLetters
             await store.CancelJobAsync(id, "operator", Ct);
         }
 
-        (await store.MarkJobSucceededAsync(id, token, Node, null, Ct)).Should().BeTrue();
+        (await store.MarkJobSucceededAsync(id, token, Node, null, Ct)).Should().NotBeNull();
         (store.Job(id).State, store.Job(id).CancellationRequested).Should().Be((JobState.Succeeded, requested));
         return id;
     }
@@ -70,7 +70,7 @@ internal static class DeadLetters
     {
         var (id, token) = await ClaimedAsync(store, job ?? Plain());
         await store.CancelJobAsync(id, "operator", Ct);
-        (await store.MarkJobCancelledAsync(id, token, Node, null, null, Ct)).Should().BeTrue();
+        (await store.MarkJobCancelledAsync(id, token, Node, null, null, Ct)).Should().NotBeNull();
         (store.Job(id).State, store.Job(id).CancellationRequested).Should().Be((JobState.Cancelled, true));
         return id;
     }

@@ -1045,4 +1045,23 @@ internal static partial class BellhopLog
             "declaration from {StoredOrigin}; once the stored job is orphaned, remove it, and a node that declares it in {Origin} creates it again.")]
     public static partial void RecurringDeclarationNotApplied(
         ILogger logger, string recurringJobName, RecurringJobOrigin origin, RecurringJobOrigin storedOrigin);
+
+    [LoggerMessage(EventId = 2190, EventName = "ContinuationEnqueued", Level = LogLevel.Debug,
+        Message = "Continuation {JobId} (\"{JobName}\") of job {ParentId} was enqueued, as its parent's outcome released it.")]
+    public static partial void ContinuationEnqueued(ILogger logger, JobId jobId, string jobName, JobId? parentId);
+
+    [LoggerMessage(EventId = 2191, EventName = "ContinuationCancelled", Level = LogLevel.Information,
+        Message = "Continuation {JobId} (\"{JobName}\") of job {ParentId} was cancelled with its parent's outcome, and its " +
+            "history records why: its parent succeeded and its condition is OnFailure, or its parent, or a job further up " +
+            "the chain, was cancelled. It does not run, and requeuing the parent does not bring it back.")]
+    public static partial void ContinuationCancelled(ILogger logger, JobId jobId, string jobName, JobId? parentId);
+
+    [LoggerMessage(EventId = 2192, EventName = "ContinuationAdded", Level = LogLevel.Debug,
+        Message = "Continuation {JobId} (\"{JobName}\") was added to job {ParentId} with condition {Condition}, and stored {State}.")]
+    public static partial void ContinuationAdded(
+        ILogger logger, JobId jobId, string jobName, JobId parentId, ContinuationCondition condition, JobState state);
+
+    [LoggerMessage(EventId = 2193, EventName = "ChainCreated", Level = LogLevel.Debug,
+        Message = "A chain of {StepCount} steps was stored, {CreatedCount} of them new jobs, starting with job {FirstJobId}.")]
+    public static partial void ChainCreated(ILogger logger, int stepCount, int createdCount, JobId firstJobId);
 }

@@ -115,7 +115,7 @@ public sealed class JobCountsStoreTests(PostgresServer server)
         else
         {
             var retryDelay = reason is JobTransitionReason.Failed or JobTransitionReason.Timeout ? TimeSpan.FromHours(1) : (TimeSpan?)null;
-            (await store.MarkJobFailedAsync(id, leaseToken, "node-a", Failure, retryDelay, reason, null, Ct)).Should().BeTrue();
+            (await store.MarkJobFailedAsync(id, leaseToken, "node-a", Failure, retryDelay, reason, null, Ct)).Should().NotBeNull();
         }
 
         (await store.GetJobHistoryAsync(id, Ct))![^1].Reason.Should().Be(reason, "the attempt ended for that reason");
@@ -136,7 +136,7 @@ public sealed class JobCountsStoreTests(PostgresServer server)
         (await store.ReleaseJobAsync(id, leaseToken, "node-a", Ct)).Should().BeTrue();
         var again = (await store.ClaimJobAsync(new JobClaim("node-a", ["counted"], ["PlainJob"], PostgresJobs.Lease), Ct))!;
         (await store.CancelJobAsync(id, "operator", Ct))!.Changed.Should().BeTrue();
-        (await store.MarkJobCancelledAsync(id, again.LeaseToken, "node-a", null, null, Ct)).Should().BeTrue();
+        (await store.MarkJobCancelledAsync(id, again.LeaseToken, "node-a", null, null, Ct)).Should().NotBeNull();
         await PostgresJobs.InStateAsync(db, store, JobState.Cancelled);
         await PostgresJobs.InStateAsync(db, store, JobState.Unroutable);
         (await store.GetJobHistoryAsync(id, Ct))!.Select(t => t.Reason).Should().Contain([JobTransitionReason.Shutdown, JobTransitionReason.Cancelled]);

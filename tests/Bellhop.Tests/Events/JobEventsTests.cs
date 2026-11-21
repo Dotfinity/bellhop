@@ -152,7 +152,7 @@ public sealed class JobEventsTests
         {
             var id = (await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
             await node.RunUntilAsync(() => gate.Running == 1, "the handler started");
-            (await store.Inner.MarkJobSucceededAsync(id, claims.Single().LeaseToken, "another-node", null, Ct)).Should().BeTrue();
+            (await store.Inner.MarkJobSucceededAsync(id, claims.Single().LeaseToken, "another-node", null, Ct)).Should().NotBeNull();
             gate.Release(1);
             await node.RunUntilAsync(() => node.Logged("JobCompletionRefused").Count == 1, "the success write was refused");
             await SettleAsync(node);

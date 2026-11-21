@@ -178,7 +178,7 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
         var created = await store.CreateJobAsync(new NewJob("PlainJob", "{}", Name), "client", Ct);
         var claimed = await store.ClaimJobAsync(new JobClaim(Worker, [Name], ["PlainJob"], Lease), Ct);
 
-        (await store.MarkJobSucceededAsync(created.JobId, claimed!.LeaseToken, Worker, null, Ct)).Should().BeTrue();
+        (await store.MarkJobSucceededAsync(created.JobId, claimed!.LeaseToken, Worker, null, Ct)).Should().NotBeNull();
 
         (await store.GetLastOutcomeAsync(Name, Ct)).Should().BeNull();
     }
@@ -212,7 +212,7 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
                 break;
             case "times out with no attempt left":
                 var timedOut = await occurrences.ClaimAsync(id);
-                (await store.MarkJobFailedAsync(id, timedOut, Worker, Failure, null, JobTransitionReason.Timeout, null, Ct)).Should().BeTrue();
+                (await store.MarkJobFailedAsync(id, timedOut, Worker, Failure, null, JobTransitionReason.Timeout, null, Ct)).Should().NotBeNull();
                 break;
             case "loses its lease with no attempt left":
                 await occurrences.ClaimAsync(id);

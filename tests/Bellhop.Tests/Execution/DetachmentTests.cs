@@ -349,7 +349,7 @@ public sealed class DetachmentTests
                     else if (c.Cause == Cause.LostItsLease)
                     {
                         // Another node ended the job under the run's token, so the run's next renewal is refused.
-                        (await inner.MarkJobSucceededAsync(id, tokens[id], "node-b", null, Ct)).Should().BeTrue();
+                        (await inner.MarkJobSucceededAsync(id, tokens[id], "node-b", null, Ct)).Should().NotBeNull();
                     }
                 }
 

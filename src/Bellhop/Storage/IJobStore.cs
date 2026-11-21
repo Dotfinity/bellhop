@@ -26,6 +26,19 @@ namespace Bellhop.Storage;
 /// as the change, with the store's time, the node that made it and the reason each member names. A node is identified
 /// by the id Bellhop gives it: 1 to <see cref="JobTransition.MaxNodeLength"/> characters with no control character.
 /// </para>
+/// <para>
+/// A continuation (<see cref="CreateContinuationAsync"/>, <see cref="CreateChainAsync"/>) is resolved in the same atomic
+/// step as its parent's outcome, by every member that makes a job succeeded, dead-lettered or cancelled. While it is
+/// <see cref="JobState.Awaiting"/>: when its parent succeeds, an OnSuccess or OnCompletion continuation is enqueued with
+/// reason <see cref="JobTransitionReason.ParentSucceeded"/>, and an OnFailure one is cancelled with reason
+/// <see cref="JobTransitionReason.ConditionNotMet"/>; when its parent is dead-lettered, an OnFailure or OnCompletion one is
+/// enqueued with reason <see cref="JobTransitionReason.ParentDeadLettered"/>, and an OnSuccess one keeps awaiting, since the
+/// parent can be requeued and succeed; when its parent is cancelled, it is cancelled with reason
+/// <see cref="JobTransitionReason.ParentCancelled"/>, whatever its condition. A cancelled continuation's own awaiting
+/// continuations are cancelled in that same step, with reason ParentCancelled, all the way down. A continuation that no
+/// longer awaits is never moved by its parent again, so a requeued parent releases nothing a second time. Deleting a parent
+/// or removing it by retention leaves its continuations as they are.
+/// </para>
 /// </remarks>
 public interface IJobStore : IJobIndex
 {
@@ -222,9 +235,10 @@ public interface IJobStore : IJobIndex
     /// <summary>
     /// Marks a <see cref="JobState.Processing"/> job held under the given lease token <see cref="JobState.Succeeded"/>,
     /// ends its lease, stores the run's parameters when given, and records the move with reason
-    /// <see cref="JobTransitionReason.Succeeded"/>. Reads the store's clock once.
+    /// <see cref="JobTransitionReason.Succeeded"/>. Reads the store's clock once. Resolves the job's awaiting
+    /// continuations in the same atomic step, as the interface's remarks say.
     /// </summary>
-    /// <remarks>A call whose outcome is unknown may have marked the job; repeating it then returns false.</remarks>
+    /// <remarks>A call whose outcome is unknown may have marked the job; repeating it then returns null.</remarks>
     /// <param name="jobId">The job's id.</param>
     /// <param name="leaseToken">The token of the claim whose run succeeded.</param>
     /// <param name="node">The id of the node that ran it.</param>
@@ -235,15 +249,15 @@ public interface IJobStore : IJobIndex
     /// </param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>
-    /// True when the job was marked; false, with nothing changed, when it is unknown, not processing, or held under
-    /// another token.
+    /// Once the job is marked, the continuations the call resolved, possibly none; null, with nothing changed, when it is
+    /// unknown, not processing, or held under another token.
     /// </returns>
     /// <exception cref="ArgumentNullException">An argument other than <paramref name="parameters"/> is null.</exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="node"/> is not a valid node id, or a parameter's key or value is not one every store can keep.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> MarkJobSucceededAsync(
+    Task<ResolvedContinuations?> MarkJobSucceededAsync(
         JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct);
 
     /// <summary>
@@ -252,12 +266,14 @@ public interface IJobStore : IJobIndex
     /// <see cref="PromoteDueJobsAsync"/> later enqueues; without one it becomes <see cref="JobState.DeadLettered"/> with
     /// no retryAt and is never claimed again. Either way its lease ends, its attempt number stays, the run's parameters
     /// are stored when given, and the move is recorded with the reason given and the failure. Reads the store's clock once.
+    /// A job dead-lettered resolves its awaiting continuations in the same atomic step, as the interface's remarks say; a
+    /// retry resolves none.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The failure is stored on the recorded transition, so every failed attempt of a job keeps its own exception and
     /// node, and a later attempt never overwrites an earlier one. A call whose outcome is unknown may have marked the
-    /// job; repeating it then returns false.
+    /// job; repeating it then returns null.
     /// </para>
     /// <para>
     /// A job whose cancellation was requested (<see cref="CancelJobAsync"/>) is never retried or dead-lettered for its
@@ -283,8 +299,9 @@ public interface IJobStore : IJobIndex
     /// </param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>
-    /// True when the job was marked; false, with nothing changed, when it is unknown, not processing, held under
-    /// another token, or its cancellation was requested and the call would retry it or end it for its timeout.
+    /// Once the job is marked, the continuations the call resolved, none for a retry; null, with nothing changed, when it
+    /// is unknown, not processing, held under another token, or its cancellation was requested and the call would retry
+    /// it or end it for its timeout.
     /// </returns>
     /// <exception cref="ArgumentNullException">An argument other than <paramref name="retryDelay"/> or <paramref name="parameters"/> is null.</exception>
     /// <exception cref="ArgumentException">
@@ -295,7 +312,7 @@ public interface IJobStore : IJobIndex
     /// <paramref name="reason"/> is not one that ends a failed attempt.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> MarkJobFailedAsync(
+    Task<ResolvedContinuations?> MarkJobFailedAsync(
         JobId jobId,
         string leaseToken,
         string node,
@@ -319,8 +336,9 @@ public interface IJobStore : IJobIndex
     /// <see cref="JobState.Enqueued"/>, or becomes <see cref="JobState.Cancelled"/> when its cancellation was requested;
     /// one that has reached it becomes <see cref="JobState.DeadLettered"/>. A cancelled or dead-lettered job is never
     /// claimed again. Either way its lease ends, its attempt number stays, and the move is recorded with reason
-    /// <see cref="JobTransitionReason.Interrupted"/>, the given node and no failure. Reads the store's clock once and
-    /// changes nothing else.
+    /// <see cref="JobTransitionReason.Interrupted"/>, the given node and no failure. A job dead-lettered or cancelled
+    /// resolves its awaiting continuations in the step that moves it, as the interface's remarks say. Reads the store's
+    /// clock once and changes nothing else.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -338,12 +356,15 @@ public interface IJobStore : IJobIndex
     /// <param name="maxCount">The most jobs to move, at least 1.</param>
     /// <param name="node">The id of the node that takes them back.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>The jobs this call moved, as it left them; fewer than <paramref name="maxCount"/>, possibly none, when no more had expired.</returns>
+    /// <returns>
+    /// The jobs this call moved, as it left them, fewer than <paramref name="maxCount"/>, possibly none, when no more had
+    /// expired; and the continuations their outcomes resolved.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct);
+    Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct);
 
     /// <summary>
     /// Hands back a <see cref="JobState.Processing"/> job held under the given lease token because its node is shutting
@@ -383,7 +404,8 @@ public interface IJobStore : IJobIndex
     /// with no retryAt, and the move is recorded with reason <see cref="JobTransitionReason.Cancelled"/> and the given
     /// node. A <see cref="JobState.Processing"/> job stays processing, and its cancellation request is recorded
     /// (<see cref="JobInfo.CancellationRequested"/>) with no transition; the node running it learns of it from
-    /// <see cref="GetCancellationRequestsAsync"/>. A finished job is left as it is.
+    /// <see cref="GetCancellationRequestsAsync"/>. A finished job is left as it is. A job the call cancels takes its
+    /// awaiting continuations with it, all the way down, as the interface's remarks say.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -421,11 +443,12 @@ public interface IJobStore : IJobIndex
     /// Marks a <see cref="JobState.Processing"/> job held under the given lease token, whose cancellation was requested,
     /// <see cref="JobState.Cancelled"/>: its lease ends, its attempt number stays, the run's parameters are stored when
     /// given, and the move is recorded with reason <see cref="JobTransitionReason.Cancelled"/>, the given node and the
-    /// failure, if any. Reads the store's clock once.
+    /// failure, if any. Reads the store's clock once. The job's awaiting continuations are cancelled in the same atomic
+    /// step, all the way down, as the interface's remarks say.
     /// </summary>
     /// <remarks>
     /// The caller is the node running the job, once its run ended without succeeding or being dead-lettered. A call
-    /// whose outcome is unknown may have marked the job; repeating it then returns false.
+    /// whose outcome is unknown may have marked the job; repeating it then returns null.
     /// </remarks>
     /// <param name="jobId">The job's id.</param>
     /// <param name="leaseToken">The token of the claim whose run ended.</param>
@@ -440,15 +463,15 @@ public interface IJobStore : IJobIndex
     /// </param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>
-    /// True when the job was marked; false, with nothing changed, when it is unknown, not processing, held under another
-    /// token, or its cancellation was not requested.
+    /// Once the job is marked, the continuations the call cancelled with it, possibly none; null, with nothing changed,
+    /// when it is unknown, not processing, held under another token, or its cancellation was not requested.
     /// </returns>
     /// <exception cref="ArgumentNullException">An argument other than <paramref name="failure"/> or <paramref name="parameters"/> is null.</exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="node"/> is not a valid node id, or a parameter's key or value is not one every store can keep.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<bool> MarkJobCancelledAsync(
+    Task<ResolvedContinuations?> MarkJobCancelledAsync(
         JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct);
 
     /// <summary>
@@ -1222,4 +1245,101 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="after"/> is negative, or <paramref name="maxCount"/> is less than 1.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Stores a new job as a continuation of the job <see cref="NewJob.ParentId"/> names, with the condition given, and
+    /// gives it a new id; or stores nothing when no job has that id. Reads the store's clock once and changes nothing but
+    /// the new job, whose history it starts with one transition from no state.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The parent's state decides the continuation's, as if the parent had just reached it (see the interface's
+    /// remarks). A parent that has succeeded makes an OnSuccess or OnCompletion continuation <see cref="JobState.Enqueued"/>,
+    /// reason <see cref="JobTransitionReason.ParentSucceeded"/>, and an OnFailure one <see cref="JobState.Cancelled"/>,
+    /// reason <see cref="JobTransitionReason.ConditionNotMet"/>. A dead-lettered parent makes an OnFailure or OnCompletion
+    /// continuation Enqueued, reason <see cref="JobTransitionReason.ParentDeadLettered"/>, and an OnSuccess one
+    /// <see cref="JobState.Awaiting"/>. A cancelled parent makes it Cancelled, reason
+    /// <see cref="JobTransitionReason.ParentCancelled"/>, whatever its condition. A parent in any other state makes it
+    /// Awaiting. An awaiting continuation is recorded with reason <see cref="JobTransitionReason.Created"/>, and no worker
+    /// claims it until its parent's outcome enqueues it.
+    /// </para>
+    /// <para>
+    /// The read of the parent and the write are one atomic step against every member that changes or removes the parent,
+    /// on any node: a continuation is never left awaiting behind a parent that has succeeded or been cancelled, nor behind
+    /// a dead-lettered one when its condition is OnFailure or OnCompletion, and a parent deleted or removed by retention
+    /// before the step is not found. A parent removed after it leaves the continuation as it is.
+    /// </para>
+    /// <para>
+    /// The job keeps the request's parent id, traceparent, tracestate, max attempts, retry delays and timeout as
+    /// <see cref="CreateJobAsync"/> does, and its condition as <see cref="JobInfo.ContinuationCondition"/>. A unique key is
+    /// decided as there, before the parent's state: when an active job holds it, nothing is stored and that job's id is
+    /// returned as <see cref="JobCreationOutcome.Duplicate"/>, whatever the policy, since a continuation has no time to
+    /// reschedule. A continuation stored cancelled holds no key.
+    /// </para>
+    /// </remarks>
+    /// <param name="job">
+    /// The continuation, whose <see cref="NewJob.ParentId"/> is the job it continues; it has no time and no delay.
+    /// </param>
+    /// <param name="condition">Which outcome of the parent releases it.</param>
+    /// <param name="node">The id of the node that creates it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// Once the job is stored, its id as <see cref="JobCreationOutcome.Created"/> with the state it was stored in;
+    /// otherwise the id of the active job that holds its unique key, as <see cref="JobCreationOutcome.Duplicate"/>. Null,
+    /// with nothing stored, when the store has no job with the parent's id.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="job"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="node"/> is not a valid node id, or <paramref name="job"/> has no parent id, or has a time or a delay.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="condition"/> is not <see cref="ContinuationCondition.OnSuccess"/>,
+    /// <see cref="ContinuationCondition.OnFailure"/> or <see cref="ContinuationCondition.OnCompletion"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">The store cannot keep something the job asks for; nothing was stored.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Stores a chain of new jobs in one atomic step: the first <see cref="JobState.Enqueued"/>, and each later one as an
+    /// <see cref="ContinuationCondition.OnSuccess"/> continuation of the one before it, <see cref="JobState.Awaiting"/>,
+    /// with that job as its parent id. Either the whole chain is stored or none of it. Reads the store's clock once and
+    /// changes nothing but the new jobs, each of whose histories it starts with one transition from no state, reason
+    /// <see cref="JobTransitionReason.Created"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// No reader sees part of a chain, and no worker claims its first job before the later ones are stored. A call whose
+    /// outcome is unknown may have stored the whole chain; repeating it can store a second one unless its steps have
+    /// unique keys.
+    /// </para>
+    /// <para>
+    /// Each step's unique key is decided as by <see cref="CreateJobAsync"/>, in the chain's order, against the active jobs
+    /// and the steps before it. When a step's key is held and its policy is <see cref="DuplicatePolicy.Error"/>, nothing at
+    /// all is stored. Under any other policy that step is not stored, and the next step continues the job that holds the
+    /// key in its place, so the rest of the chain waits for that job; a chain step has no time to reschedule.
+    /// </para>
+    /// <para>
+    /// The first job keeps the request's parent id, the job whose execution creates the chain, and is no continuation.
+    /// Every job keeps its traceparent, tracestate, max attempts, retry delays, timeout and unique key as
+    /// <see cref="CreateJobAsync"/> does.
+    /// </para>
+    /// </remarks>
+    /// <param name="steps">The jobs, in chain order, at least one; none has a time or a delay, and none after the first has a parent id.</param>
+    /// <param name="node">The id of the node that creates them.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// One creation for each step, in order, once the chain is stored: <see cref="JobCreationOutcome.Created"/> with the
+    /// state it was stored in, or <see cref="JobCreationOutcome.Duplicate"/> with the id of the job that holds its key.
+    /// When a step under DuplicatePolicy.Error found its key held, the list ends at that step, whose creation is Duplicate
+    /// with the holder's id; nothing was stored, so no id of an earlier Created entry names a job.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="steps"/>, a step or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="node"/> is not a valid node id; <paramref name="steps"/> is empty; or a step has a time or a delay,
+    /// or a step after the first has a parent id.
+    /// </exception>
+    /// <exception cref="NotSupportedException">The store cannot keep something a step asks for; nothing was stored.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct);
 }

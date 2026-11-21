@@ -40,6 +40,7 @@ internal sealed class InlineRunner(
     JobExecutor executor,
     RetryDecider retries,
     JobEventDispatcher events,
+    ContinuationReporter continuations,
     HealthSignals health,
     BellhopTracing tracing,
     BellhopMetrics metrics,
@@ -158,7 +159,8 @@ internal sealed class InlineRunner(
     private async Task SucceedAsync(IJobStore store, ClaimedJob claimed, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
     {
         var job = claimed.Job;
-        if (!await store.MarkJobSucceededAsync(job.Id, claimed.LeaseToken, node.Id, parameters, CancellationToken.None).ConfigureAwait(false))
+        if (await store.MarkJobSucceededAsync(job.Id, claimed.LeaseToken, node.Id, parameters, CancellationToken.None).ConfigureAwait(false)
+            is not { } resolved)
         {
             BellhopLog.JobCompletionRefused(logger, job.Id, job.Name, "succeeded");
             return;
@@ -167,6 +169,7 @@ internal sealed class InlineRunner(
         BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
         metrics.Succeeded(job);
         await events.SucceededAsync(EventOf(job), ct).ConfigureAwait(false);
+        await continuations.ReportAsync(resolved, ct).ConfigureAwait(false);
     }
 
     private async Task FailAsync(
@@ -181,7 +184,8 @@ internal sealed class InlineRunner(
         var failure = JobFailure.From(exception);
         var jobEvent = EventOf(job, exception);
         if (await store.MarkJobFailedAsync(
-            job.Id, claimed.LeaseToken, node.Id, failure, verdict.Delay, verdict.Reason, parameters, CancellationToken.None).ConfigureAwait(false))
+            job.Id, claimed.LeaseToken, node.Id, failure, verdict.Delay, verdict.Reason, parameters, CancellationToken.None).ConfigureAwait(false)
+            is { } marked)
         {
             if (verdict.Delay is { } delay)
             {
@@ -197,15 +201,17 @@ internal sealed class InlineRunner(
                 await events.DeadLetteredAsync(jobEvent, ct).ConfigureAwait(false);
             }
 
+            await continuations.ReportAsync(marked, ct).ConfigureAwait(false);
             return;
         }
 
         // A retry is refused also when the job's cancellation was requested after it was read.
         if (verdict.Delay is not null && await store.MarkJobCancelledAsync(
-            job.Id, claimed.LeaseToken, node.Id, failure, parameters, CancellationToken.None).ConfigureAwait(false))
+            job.Id, claimed.LeaseToken, node.Id, failure, parameters, CancellationToken.None).ConfigureAwait(false) is { } cancelled)
         {
             BellhopLog.RequestedCancellationDone(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, "ended in a failure that would have been retried");
             await events.CancelledAsync(jobEvent, ct).ConfigureAwait(false);
+            await continuations.ReportAsync(cancelled, ct).ConfigureAwait(false);
             return;
         }
 
@@ -222,7 +228,8 @@ internal sealed class InlineRunner(
     {
         var job = claimed.Job;
         var failure = exception is null ? null : JobFailure.From(exception);
-        if (!await store.MarkJobCancelledAsync(job.Id, claimed.LeaseToken, node.Id, failure, parameters, CancellationToken.None).ConfigureAwait(false))
+        if (await store.MarkJobCancelledAsync(job.Id, claimed.LeaseToken, node.Id, failure, parameters, CancellationToken.None).ConfigureAwait(false)
+            is not { } resolved)
         {
             BellhopLog.JobCompletionRefused(logger, job.Id, job.Name, "cancelled");
             return;
@@ -230,6 +237,7 @@ internal sealed class InlineRunner(
 
         BellhopLog.RequestedCancellationDone(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, ending);
         await events.CancelledAsync(EventOf(job, exception), ct).ConfigureAwait(false);
+        await continuations.ReportAsync(resolved, ct).ConfigureAwait(false);
     }
 
     private JobEvent EventOf(JobInfo job, Exception? exception = null) =>

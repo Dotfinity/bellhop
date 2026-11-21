@@ -228,7 +228,7 @@ public sealed class LastOutcomeStoreTests
                 break;
             case "times out with no attempt left":
                 var timedOut = await ClaimAsync(store);
-                (await store.Store.MarkJobFailedAsync(id, timedOut, Worker, Failure, null, JobTransitionReason.Timeout, null, Ct)).Should().BeTrue();
+                (await store.Store.MarkJobFailedAsync(id, timedOut, Worker, Failure, null, JobTransitionReason.Timeout, null, Ct)).Should().NotBeNull();
                 break;
             case "loses its lease with no attempt left":
                 await ClaimAsync(store);

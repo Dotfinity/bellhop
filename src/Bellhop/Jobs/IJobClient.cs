@@ -24,7 +24,8 @@ namespace Bellhop.Jobs;
 /// </para>
 /// <para>
 /// A job created while an execution runs, by its handler, its middleware or code they await, records that job as its
-/// parent and carries over the trace context its <see cref="JobContext"/> exposes. Once the job is stored, every
+/// parent, unless it is a continuation, whose parent is the job it continues, and carries over the trace context its
+/// <see cref="JobContext"/> exposes. Once the job is stored, every
 /// registered <see cref="IJobEvents"/> hears of it through OnEnqueued before the call returns.
 /// </para>
 /// <para>
@@ -249,4 +250,116 @@ public interface IJobClient
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<bool> DeleteAsync(JobId jobId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Adds a job as a continuation of a parent job: it is stored awaiting, with the parent as its parent id, and no
+    /// worker runs it until the parent's outcome enqueues it. When the parent succeeds, an OnSuccess or OnCompletion
+    /// continuation is enqueued and an OnFailure one is cancelled; when the parent is dead-lettered, an OnFailure or
+    /// OnCompletion one is enqueued and an OnSuccess one keeps awaiting, since the parent can be requeued and succeed; when
+    /// the parent is cancelled, every continuation is cancelled. A failed attempt that will be retried resolves nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A continuation added to a parent that has already succeeded, been dead-lettered or been cancelled is resolved at
+    /// once, as if the parent had just finished, so it never waits for an outcome that has already happened. The decision
+    /// and the write are one atomic step in the store against the parent's own outcome, on any node.
+    /// </para>
+    /// <para>
+    /// A continuation's parent is the job it continues, also when a handler adds it; it carries the running job's trace
+    /// context as any job created during an execution does. Every registered <see cref="IJobEvents"/> hears of it through
+    /// OnEnqueued once it is stored, whatever its state, and through OnCancelled also when it is stored cancelled. A
+    /// continuation enqueued or cancelled later by its parent's outcome raises no OnEnqueued again; one cancelled raises
+    /// OnCancelled on the node that made the parent's transition.
+    /// </para>
+    /// <para>
+    /// Settings, the unique key and the duplicate policy come as for <see cref="EnqueueAsync{TJob}"/>. A continuation has
+    /// no time, so <see cref="DuplicatePolicy.ReplaceSchedule"/> behaves as <see cref="DuplicatePolicy.Ignore"/>. Under
+    /// Inline execution the call stores the continuation without running it.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TJob">The job type.</typeparam>
+    /// <param name="parentId">The id of the job to continue.</param>
+    /// <param name="job">The job.</param>
+    /// <param name="condition">Which outcome of the parent releases it.</param>
+    /// <param name="options">Settings for this job, or null for the job type's.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The new job's id; or, when an active job holds the call's unique key and nothing was created, that job's id with
+    /// <see cref="EnqueueResult.WasDuplicate"/> set.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="parentId"/> or <paramref name="job"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="condition"/> is not <see cref="ContinuationCondition.OnSuccess"/>,
+    /// <see cref="ContinuationCondition.OnFailure"/> or <see cref="ContinuationCondition.OnCompletion"/>; nothing was stored.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// The queue or the unique key is blank, padded, longer than <see cref="NewJob.MaxQueueLength"/> or
+    /// <see cref="NewJob.MaxUniqueKeyLength"/>, or holds a control character or an unpaired surrogate, or the duplicate
+    /// policy is not a defined value; nothing was stored.
+    /// </exception>
+    /// <exception cref="ParentJobNotFoundException">
+    /// No stored job has <paramref name="parentId"/>: none ever had it, or it was deleted or removed by retention; nothing
+    /// was stored. The message names the id.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
+    /// <exception cref="DuplicateJobException">
+    /// An active job holds the call's unique key and the duplicate policy is <see cref="DuplicatePolicy.Error"/>; nothing
+    /// was created or changed.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// <paramref name="options"/> sets a setting this version does not support, or a transaction, or a unique key on a
+    /// store that cannot keep one; nothing was stored.
+    /// </exception>
+    /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
+    /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<EnqueueResult> ContinueWithAsync<TJob>(
+        JobId parentId, TJob job, ContinuationCondition condition, EnqueueOptions? options = null, CancellationToken ct = default)
+        where TJob : notnull;
+
+    /// <summary>
+    /// Creates a chain of jobs in one atomic step in the store: the first is enqueued, and each later one is an
+    /// OnSuccess continuation of the one before it, so each runs once the one before it has succeeded. Either the whole
+    /// chain is stored or none of it, and no worker claims the first job before the rest is stored.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A step that is dead-lettered leaves the rest of the chain awaiting: requeuing it, and its success, carry the chain
+    /// on. A step that is cancelled cancels the rest of the chain.
+    /// </para>
+    /// <para>
+    /// Each step's settings come from its <see cref="ChainStep.Options"/> as for <see cref="EnqueueAsync{TJob}"/>. A step
+    /// whose unique key an active job holds, the chain's earlier steps included, makes the call fail with
+    /// <see cref="DuplicateJobException"/> under <see cref="DuplicatePolicy.Error"/>, storing no step. Under any other
+    /// policy that step is not created, its result is the holder's id with <see cref="EnqueueResult.WasDuplicate"/> set, and
+    /// the next step continues the holder instead, so the chain still runs in order behind the same work.
+    /// </para>
+    /// <para>
+    /// The first step's parent is the running job when a handler creates the chain, and each later step's parent is the
+    /// step before it; every step carries the running job's trace context. Every registered <see cref="IJobEvents"/> hears
+    /// of each step created through OnEnqueued. Under Inline execution the first step runs before the call returns, as an
+    /// enqueue's job does; the steps it releases are left enqueued.
+    /// </para>
+    /// </remarks>
+    /// <param name="steps">The jobs in chain order, at least one.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>One result for each step, in order: its new id, or the holder's id for a step not created as a duplicate.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="steps"/> or a step is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="steps"/> is empty, or a step's queue, unique key or duplicate policy is not valid as for
+    /// <see cref="EnqueueAsync{TJob}"/>; nothing was stored.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">A step's job type is not registered, or the node is not running.</exception>
+    /// <exception cref="DuplicateJobException">
+    /// An active job holds a step's unique key and that step's duplicate policy is <see cref="DuplicatePolicy.Error"/>;
+    /// no step was created and nothing was changed.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// A step's options set a setting this version does not support, or a transaction, or a unique key on a store that
+    /// cannot keep one; nothing was stored.
+    /// </exception>
+    /// <exception cref="JobPayloadException">The serializer could not write a step's job.</exception>
+    /// <exception cref="JobPayloadTooLargeException">A step's serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<EnqueueResult>> ChainAsync(IReadOnlyList<ChainStep> steps, CancellationToken ct = default);
 }

@@ -336,7 +336,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    public async Task<bool> MarkJobSucceededAsync(
+    /// <remarks>
+    /// One round trip: the mark and the resolution of the job's continuations are two statements of one batch, so one
+    /// implicit transaction. For a job with no continuation the resolution is one probe of the index of awaiting
+    /// continuations.
+    /// </remarks>
+    public async Task<ResolvedContinuations?> MarkJobSucceededAsync(
         JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -346,20 +351,29 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ct.ThrowIfCancellationRequested();
         if (!TryParseId(jobId, out var id))
         {
-            return false;
+            return null;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.MarkJobSucceeded);
-        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
-        Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
-        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
-        Add(command.Parameters, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, keys);
-        Add(command.Parameters, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, values);
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+        await using var batch = _dataSource.CreateBatch();
+        var mark = new NpgsqlBatchCommand(_sql.MarkJobSucceeded);
+        Add(mark.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(mark.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
+        Add(mark.Parameters, "node", NpgsqlDbType.Text, node);
+        Add(mark.Parameters, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, keys);
+        Add(mark.Parameters, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, values);
+        batch.BatchCommands.Add(mark);
+        batch.BatchCommands.Add(ResolveCommand(id, node));
+
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var marked = await reader.ReadAsync(ct).ConfigureAwait(false);
+        await reader.NextResultAsync(ct).ConfigureAwait(false);
+        var resolved = await ReadResolvedAsync(reader, ct).ConfigureAwait(false);
+        return marked ? resolved : null;
     }
 
     /// <inheritdoc/>
-    public async Task<bool> MarkJobFailedAsync(
+    /// <remarks>As <see cref="MarkJobSucceededAsync"/>, one round trip; a retry resolves nothing.</remarks>
+    public async Task<ResolvedContinuations?> MarkJobFailedAsync(
         JobId jobId,
         string leaseToken,
         string node,
@@ -388,11 +402,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ct.ThrowIfCancellationRequested();
         if (!TryParseId(jobId, out var id))
         {
-            return false;
+            return null;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.MarkJobFailed);
-        var p = command.Parameters;
+        await using var batch = _dataSource.CreateBatch();
+        var mark = new NpgsqlBatchCommand(_sql.MarkJobFailed);
+        var p = mark.Parameters;
         Add(p, "id", NpgsqlDbType.Bigint, id);
         Add(p, "lease_token", NpgsqlDbType.Text, leaseToken);
         Add(p, "node", NpgsqlDbType.Text, node);
@@ -403,12 +418,21 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(p, "stack_trace", NpgsqlDbType.Text, failure.StackTrace);
         Add(p, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, keys);
         Add(p, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, values);
-        var (fits, marked) = await ReadSingleAsync(
-            command, static reader => (reader.GetBoolean(0), !reader.IsDBNull(1)), ct).ConfigureAwait(false);
-        return fits
-            ? marked
-            : throw new ArgumentOutOfRangeException(
+        batch.BatchCommands.Add(mark);
+        batch.BatchCommands.Add(ResolveCommand(id, node));
+
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await reader.ReadAsync(ct).ConfigureAwait(false);
+        var (fits, marked) = (reader.GetBoolean(0), !reader.IsDBNull(1));
+        if (!fits)
+        {
+            throw new ArgumentOutOfRangeException(
                 nameof(retryDelay), retryDelay, "The store's time plus the retry delay is not a representable time.");
+        }
+
+        await reader.NextResultAsync(ct).ConfigureAwait(false);
+        var resolved = await ReadResolvedAsync(reader, ct).ConfigureAwait(false);
+        return marked ? resolved : null;
     }
 
     /// <inheritdoc/>
@@ -428,17 +452,39 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct)
+    /// <remarks>
+    /// One transaction: the move, then the resolution of the continuations of the jobs it dead-lettered or cancelled. A
+    /// job whose row another session holds, such as one getting a continuation, is skipped and left for a later call.
+    /// </remarks>
+    public async Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.RecoverExpiredLeases);
-        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
-        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
-        AddChannel(command.Parameters);
-        return await ReadAllAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        IReadOnlyList<JobInfo> moved;
+        await using (var command = new NpgsqlCommand(_sql.RecoverExpiredLeases, connection, transaction))
+        {
+            Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+            Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+            AddChannel(command.Parameters);
+            moved = await ReadAllAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+        }
+
+        var finished = moved.Where(static job => job.State != JobState.Enqueued).Select(static job => ToId(job.Id)).ToArray();
+        var continuations = ResolvedContinuations.None;
+        if (finished.Length > 0)
+        {
+            await using var resolve = new NpgsqlCommand(_sql.ResolveContinuations, connection, transaction);
+            AddResolve(resolve.Parameters, finished, node);
+            await using var reader = await resolve.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            continuations = await ReadResolvedAsync(reader, ct).ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return new LeaseRecovery(moved, continuations);
     }
 
     /// <inheritdoc/>
@@ -488,7 +534,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    public async Task<bool> MarkJobCancelledAsync(
+    /// <remarks>As <see cref="MarkJobSucceededAsync"/>, one round trip.</remarks>
+    public async Task<ResolvedContinuations?> MarkJobCancelledAsync(
         JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -498,11 +545,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ct.ThrowIfCancellationRequested();
         if (!TryParseId(jobId, out var id))
         {
-            return false;
+            return null;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.MarkJobCancelled);
-        var p = command.Parameters;
+        await using var batch = _dataSource.CreateBatch();
+        var mark = new NpgsqlBatchCommand(_sql.MarkJobCancelled);
+        var p = mark.Parameters;
         Add(p, "id", NpgsqlDbType.Bigint, id);
         Add(p, "lease_token", NpgsqlDbType.Text, leaseToken);
         Add(p, "node", NpgsqlDbType.Text, node);
@@ -511,7 +559,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(p, "stack_trace", NpgsqlDbType.Text, failure?.StackTrace);
         Add(p, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, keys);
         Add(p, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, values);
-        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+        batch.BatchCommands.Add(mark);
+        batch.BatchCommands.Add(ResolveCommand(id, node));
+
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        var marked = await reader.ReadAsync(ct).ConfigureAwait(false);
+        await reader.NextResultAsync(ct).ConfigureAwait(false);
+        var resolved = await ReadResolvedAsync(reader, ct).ConfigureAwait(false);
+        return marked ? resolved : null;
     }
 
     /// <inheritdoc/>
@@ -1257,6 +1312,94 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         _alerts.GetDeliveriesAsync(after, maxCount, ct);
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// One transaction. It first locks the parent FOR SHARE, with its ancestors while they are awaiting continuations,
+    /// root first: a finish, cancel, delete or removal of any of them waits for the add to commit, and the parent's state
+    /// cannot change before it does. The continuation's state is then decided from the parent's locked state, and its
+    /// unique key by the unique index, as <see cref="CreateJobAsync"/> decides it.
+    /// </remarks>
+    public async Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        JobTransition.RequireNode(node, nameof(node));
+        ContinuationRules.RequireJobCondition(condition, nameof(condition));
+        if (job.ParentId is not { } parentId)
+        {
+            throw new ArgumentException("A continuation needs the parent id of the job it continues.", nameof(job));
+        }
+
+        ContinuationRules.RequireNoTime(job, nameof(job));
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(parentId, out var parent))
+        {
+            return null;
+        }
+
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        if (await LockContinuationParentAsync(connection, transaction, parent, ct).ConfigureAwait(false) is not { } parentState)
+        {
+            // Nothing was written; disposing the transaction rolls it back.
+            return null;
+        }
+
+        var (state, reason) = ContinuationRules.Resolve(parentState, condition) ?? (JobState.Awaiting, JobTransitionReason.Created);
+        var stored = await CreateStoredJobAsync(
+            connection, transaction, job, state, reason, condition, parentId.Value, node, ct).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return stored.IsCreated
+            ? new JobCreation(ToJobId(stored.Id), JobCreationOutcome.Created, state)
+            : new JobCreation(ToJobId(stored.Id), JobCreationOutcome.Duplicate);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One transaction, so no claimer sees the first step before the commit, which also delivers its notification. A
+    /// step that continues the holder of a duplicate key locks the holder as <see cref="CreateContinuationAsync"/> locks a
+    /// parent, and takes its state from the holder's locked state. When that holder is gone by then, or the transaction
+    /// deadlocks with another one creating the same keys in another order, the whole chain is rolled back and created
+    /// again, at most a few times.
+    /// </remarks>
+    public async Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(steps);
+        JobTransition.RequireNode(node, nameof(node));
+        if (steps.Count == 0)
+        {
+            throw new ArgumentException("A chain has at least one step.", nameof(steps));
+        }
+
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var step = steps[i] ?? throw new ArgumentNullException(nameof(steps), $"Step {i} of the chain is null.");
+            ContinuationRules.RequireNoTime(step, nameof(steps));
+            if (i > 0 && step.ParentId is not null)
+            {
+                throw new ArgumentException(
+                    $"Step {i} of the chain has a parent id; every step after the first continues the step before it.", nameof(steps));
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        {
+            try
+            {
+                if (await TryCreateChainAsync(steps, node, ct).ConfigureAwait(false) is { } creations)
+                {
+                    return creations;
+                }
+            }
+            catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.DeadlockDetected)
+            {
+                // PostgreSQL rolled this chain back so that a chain waiting on its keys could go on; it runs again.
+            }
+        }
+
+        throw KeyKeptChanging();
+    }
+
+    /// <inheritdoc/>
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -1488,6 +1631,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Parameters = ReadParameters(reader.GetString(first + 18)),
         CancellationRequested = reader.GetBoolean(first + 19),
         UniqueKey = ReadText(reader, first + 21),
+        ContinuationCondition = reader.IsDBNull(first + 23) ? null : (ContinuationCondition)reader.GetInt32(first + 23),
     };
 
     /// <summary>Reads a job's summary from the columns <see cref="StoreSql.QueryJobs"/> selects.</summary>
@@ -1675,19 +1819,180 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         return claimed;
     }
 
-    /// <summary>Cancels a job as <see cref="CancelJobAsync"/> does, on the caller's connection and transaction.</summary>
+    /// <summary>
+    /// Cancels a job as <see cref="CancelJobAsync"/> does, with its awaiting continuations, on the caller's connection and
+    /// transaction. The cancel and the resolution are one batch: one round trip and, outside a transaction, one implicit
+    /// one.
+    /// </summary>
     private async Task<JobCancellation?> CancelAsync(
         NpgsqlConnection connection, NpgsqlTransaction? transaction, long id, string node, JobTransitionReason reason, JobState? onlyState, CancellationToken ct)
     {
-        await using var command = new NpgsqlCommand(_sql.CancelJob, connection, transaction);
+        await using var batch = new NpgsqlBatch(connection, transaction);
+        var cancel = new NpgsqlBatchCommand(_sql.CancelJob);
+        Add(cancel.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(cancel.Parameters, "node", NpgsqlDbType.Text, node);
+        Add(cancel.Parameters, "reason", NpgsqlDbType.Integer, (int)reason);
+        Add(cancel.Parameters, "only_state", NpgsqlDbType.Integer, (int?)onlyState);
+        batch.BatchCommands.Add(cancel);
+        batch.BatchCommands.Add(ResolveCommand(id, node));
+
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var (job, previous, changed) = (ReadJob(reader, 1), (JobState)reader.GetInt32(1 + StoreSql.JobColumnCount), reader.GetBoolean(0));
+        await reader.NextResultAsync(ct).ConfigureAwait(false);
+        return new JobCancellation(job, previous, changed, await ReadResolvedAsync(reader, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>The statement that resolves the awaiting continuations of a job, for the batch of the write that finishes it.</summary>
+    private NpgsqlBatchCommand ResolveCommand(long parentId, string node)
+    {
+        var command = new NpgsqlBatchCommand(_sql.ResolveContinuations);
+        AddResolve(command.Parameters, [parentId], node);
+        return command;
+    }
+
+    private void AddResolve(NpgsqlParameterCollection parameters, long[] parentIds, string node)
+    {
+        Add(parameters, "ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, parentIds);
+        Add(parameters, "node", NpgsqlDbType.Text, node);
+        AddChannel(parameters);
+    }
+
+    /// <summary>Reads the continuations <see cref="StoreSql.ResolveContinuations"/> moved, from the reader's current result.</summary>
+    private static async Task<ResolvedContinuations> ReadResolvedAsync(NpgsqlDataReader reader, CancellationToken ct)
+    {
+        List<JobInfo>? jobs = null;
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            (jobs ??= []).Add(ReadJob(reader, 0));
+        }
+
+        return jobs is null ? ResolvedContinuations.None : new ResolvedContinuations(jobs);
+    }
+
+    /// <summary>
+    /// Stores the chain in one transaction of its own and commits it; returns the creations, ending at a step refused
+    /// under <see cref="DuplicatePolicy.Error"/> with nothing stored, or null, with nothing stored, when the holder a
+    /// step continues was gone once locked.
+    /// </summary>
+    private async Task<IReadOnlyList<JobCreation>?> TryCreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        var creations = new List<JobCreation>(steps.Count);
+        (long Id, JobState State)? previous = null;
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var step = steps[i];
+            var (state, reason) = previous is { } before
+                ? ContinuationRules.Resolve(before.State, ContinuationCondition.OnSuccess) ?? (JobState.Awaiting, JobTransitionReason.Created)
+                : (JobState.Enqueued, JobTransitionReason.Created);
+            var stored = await CreateStoredJobAsync(
+                connection,
+                transaction,
+                step,
+                state,
+                reason,
+                previous is null ? null : ContinuationCondition.OnSuccess,
+                previous is { } parent ? ToJobId(parent.Id).Value : step.ParentId?.Value,
+                node,
+                ct).ConfigureAwait(false);
+            if (stored.IsCreated)
+            {
+                creations.Add(new JobCreation(ToJobId(stored.Id), JobCreationOutcome.Created, state));
+                previous = (stored.Id, state);
+                continue;
+            }
+
+            creations.Add(new JobCreation(ToJobId(stored.Id), JobCreationOutcome.Duplicate));
+            if (step.DuplicatePolicy == DuplicatePolicy.Error)
+            {
+                // Disposing the transaction rolls back the steps before this one.
+                return creations;
+            }
+
+            if (i == steps.Count - 1)
+            {
+                break;
+            }
+
+            // The next step continues the holder, so it is locked and read as a continuation's parent is. A holder that
+            // is an earlier step of this chain is this transaction's own row and is read as written.
+            if (await LockContinuationParentAsync(connection, transaction, stored.Id, ct).ConfigureAwait(false) is not { } holderState)
+            {
+                return null;
+            }
+
+            previous = (stored.Id, holderState);
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return creations;
+    }
+
+    /// <summary>
+    /// Locks a job that is about to get a continuation, with its awaiting ancestors (<see cref="StoreSql.LockContinuationParent"/>),
+    /// and returns its latest state; null when no job has the id.
+    /// </summary>
+    private async Task<JobState?> LockContinuationParentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, long id, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(_sql.LockContinuationParent, connection, transaction);
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
-        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
-        Add(command.Parameters, "reason", NpgsqlDbType.Integer, (int)reason);
-        Add(command.Parameters, "only_state", NpgsqlDbType.Integer, (int?)onlyState);
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false)
-            ? new JobCancellation(ReadJob(reader, 1), (JobState)reader.GetInt32(1 + StoreSql.JobColumnCount), reader.GetBoolean(0))
-            : null;
+        var locked = await ReadAllAsync(command, static reader => (Depth: reader.GetInt32(0), State: (JobState)reader.GetInt32(1)), ct).ConfigureAwait(false);
+        return locked.Count > 0 && locked[^1].Depth == 0 ? locked[^1].State : null;
+    }
+
+    /// <summary>
+    /// Stores a continuation or a chain step in <paramref name="state"/>, in the caller's transaction; or, when an active
+    /// job holds its unique key, stores nothing and returns that job's id. A run that loses the unique index to a create
+    /// it could not see is repeated, and then finds that create's job.
+    /// </summary>
+    private async Task<StoredJob> CreateStoredJobAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        NewJob job,
+        JobState state,
+        JobTransitionReason reason,
+        ContinuationCondition? condition,
+        string? parentId,
+        string node,
+        CancellationToken ct)
+    {
+        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        {
+            await using var command = new NpgsqlCommand(_sql.CreateStoredJob, connection, transaction);
+            var p = command.Parameters;
+            Add(p, "name", NpgsqlDbType.Text, job.Name);
+            Add(p, "queue", NpgsqlDbType.Text, job.Queue);
+            Add(p, "priority", NpgsqlDbType.Integer, job.Priority);
+            Add(p, "payload", NpgsqlDbType.Text, job.Payload);
+            Add(p, "max_attempts", NpgsqlDbType.Integer, job.MaxAttempts);
+            Add(p, "retry_delay_ticks", NpgsqlDbType.Array | NpgsqlDbType.Bigint, job.RetryDelays.Select(static d => d.Ticks).ToArray());
+            Add(p, "timeout_ticks", NpgsqlDbType.Bigint, job.Timeout.Ticks);
+            Add(p, "parent_id", NpgsqlDbType.Text, parentId);
+            Add(p, "trace_parent", NpgsqlDbType.Text, job.TraceParent);
+            Add(p, "trace_state", NpgsqlDbType.Text, job.TraceState);
+            Add(p, "unique_key", NpgsqlDbType.Text, job.UniqueKey);
+            Add(p, "state", NpgsqlDbType.Integer, (int)state);
+            Add(p, "reason", NpgsqlDbType.Integer, (int)reason);
+            Add(p, "condition", NpgsqlDbType.Integer, (int?)condition);
+            Add(p, "node", NpgsqlDbType.Text, node);
+            AddChannel(p);
+            var (created, holder) = await ReadSingleAsync(
+                command,
+                static reader => (reader.IsDBNull(0) ? (long?)null : reader.GetInt64(0), reader.IsDBNull(1) ? (long?)null : reader.GetInt64(1)),
+                ct).ConfigureAwait(false);
+            if ((created ?? holder) is { } id)
+            {
+                return new StoredJob(id, IsCreated: created is not null);
+            }
+        }
+
+        throw KeyKeptChanging();
     }
 
     private async Task LockOccurrencesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string name, CancellationToken ct)
@@ -2007,6 +2312,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     private static JobId ToJobId(long id) => new(id.ToString("D19", CultureInfo.InvariantCulture));
 
+    /// <summary>The store id of a job this store read: its ids are always 19 digits.</summary>
+    private static long ToId(JobId jobId) =>
+        TryParseId(jobId, out var id) ? id : throw new InvalidOperationException($"The job id {jobId} is not one this store writes.");
+
     private static ArgumentOutOfRangeException LeasePastLatestTime(string paramName, TimeSpan duration) =>
         new(paramName, duration, "The store's time plus the lease duration is not a representable time.");
 
@@ -2024,6 +2333,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         StoreText.Validate(index, IJobIndex.MaxIndexLength, allowBlank: false, nameof(index));
         StoreText.Validate(value, IJobIndex.MaxValueLength, allowBlank: true, nameof(value));
     }
+
+    /// <summary>A job a create stored, or the active job that holds its unique key.</summary>
+    private readonly record struct StoredJob(long Id, bool IsCreated);
 
     /// <summary>An occurrence that a new one of its name may find in the way or supersede, with its job's state.</summary>
     private sealed record OpenOccurrence(long Id, RecurringOccurrenceState State, long? JobId, JobState? JobState)

@@ -104,21 +104,21 @@ internal sealed class PostgresOccurrences(TestDatabase db, PostgreSqlJobStore st
                 break;
             case JobState.Succeeded:
                 await RunningAsync(id);
-                (await store.MarkJobSucceededAsync(id, _tokens[id], Worker, null, Ct)).Should().BeTrue();
+                (await store.MarkJobSucceededAsync(id, _tokens[id], Worker, null, Ct)).Should().NotBeNull();
                 break;
             case JobState.Failed:
                 await RunningAsync(id);
                 (await store.MarkJobFailedAsync(id, _tokens[id], Worker, Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct))
-                    .Should().BeTrue();
+                    .Should().NotBeNull();
                 break;
             case JobState.DeadLettered:
                 await RunningAsync(id);
                 (await store.MarkJobFailedAsync(id, _tokens[id], Worker, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
-                    .Should().BeTrue();
+                    .Should().NotBeNull();
                 break;
             case JobState.Cancelled when job.State == JobState.Processing:
                 await store.CancelJobAsync(id, "operator", Ct);
-                (await store.MarkJobCancelledAsync(id, _tokens[id], Worker, null, null, Ct)).Should().BeTrue();
+                (await store.MarkJobCancelledAsync(id, _tokens[id], Worker, null, null, Ct)).Should().NotBeNull();
                 break;
             case JobState.Cancelled:
                 await store.CancelJobAsync(id, "operator", Ct);

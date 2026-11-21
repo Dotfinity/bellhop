@@ -239,7 +239,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>The capabilities to report instead of the inner store's.</summary>
     public StoreCapabilities? Capabilities { get; init; }
 
-    /// <summary>Thrown by CreateJobAsync instead of storing the job.</summary>
+    /// <summary>Thrown by CreateJobAsync, CreateContinuationAsync and CreateChainAsync instead of storing anything.</summary>
     public Exception? CreateFailure { get; set; }
 
     /// <summary>Thrown by GetJobAsync, GetJobHistoryAsync and QueryJobsAsync.</summary>
@@ -266,7 +266,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by PromoteDueJobsAsync instead of promoting.</summary>
     public Exception? PromoteFailure { get; set; }
 
-    /// <summary>Awaited by CreateJobAsync before it stores the job.</summary>
+    /// <summary>Awaited by CreateJobAsync, CreateContinuationAsync and CreateChainAsync before they store anything.</summary>
     public Task? HoldCreation { get; set; }
 
     /// <summary>Replaces the inner store's answer to CreateJobAsync, as a store that breaks the contract would.</summary>
@@ -375,6 +375,31 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return ChangeCreation is { } change ? change(creation) : creation;
     }
 
+    public async Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct)
+    {
+        await BeforeCreatingAsync(ct);
+        return await inner.CreateContinuationAsync(job, condition, node, ct);
+    }
+
+    public async Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct)
+    {
+        await BeforeCreatingAsync(ct);
+        return await inner.CreateChainAsync(steps, node, ct);
+    }
+
+    private async Task BeforeCreatingAsync(CancellationToken ct)
+    {
+        if (HoldCreation is { } hold)
+        {
+            await hold.WaitAsync(ct);
+        }
+
+        if (CreateFailure is { } failure)
+        {
+            throw failure;
+        }
+    }
+
     public async Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct)
     {
         Interlocked.Increment(ref _jobReads);
@@ -458,7 +483,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
-    public async Task<bool> MarkJobSucceededAsync(
+    public async Task<ResolvedContinuations?> MarkJobSucceededAsync(
         JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
     {
         try
@@ -473,7 +498,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
             return await CallAsync(
                 () => inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct),
-                marked => OnCompleted?.Invoke(jobId, marked));
+                marked => OnCompleted?.Invoke(jobId, marked is not null));
         }
         finally
         {
@@ -481,7 +506,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
-    public async Task<bool> MarkJobFailedAsync(
+    public async Task<ResolvedContinuations?> MarkJobFailedAsync(
         JobId jobId,
         string leaseToken,
         string node,
@@ -503,7 +528,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
             return await CallAsync(
                 () => inner.MarkJobFailedAsync(jobId, leaseToken, node, failure, retryDelay, reason, parameters, ct),
-                marked => OnFailed?.Invoke(jobId, marked));
+                marked => OnFailed?.Invoke(jobId, marked is not null));
         }
         finally
         {
@@ -607,7 +632,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
-    public async Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct)
+    public async Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct)
     {
         try
         {
@@ -673,7 +698,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             : inner.GetCancellationRequestsAsync(node, ct);
     }
 
-    public async Task<bool> MarkJobCancelledAsync(
+    public async Task<ResolvedContinuations?> MarkJobCancelledAsync(
         JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
     {
         await HeldOutcomeAsync();

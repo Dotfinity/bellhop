@@ -355,11 +355,11 @@ internal static class JobsApiChecks
             "client",
             Ct)).JobId;
         var first = await ClaimAsync(store, id, "node-a");
-        (await store.MarkJobFailedAsync(id, first.LeaseToken, "node-a", Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().BeTrue();
+        (await store.MarkJobFailedAsync(id, first.LeaseToken, "node-a", Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().Contain(id, "its retry is due at once");
         var second = await ClaimAsync(store, id, "node-b");
         var parameters = new Dictionary<string, string> { ["step"] = "2", ["label"] = "\"done\" <ok>", ["Alpha"] = "a b" };
-        (await store.MarkJobSucceededAsync(id, second.LeaseToken, "node-b", parameters, Ct)).Should().BeTrue();
+        (await store.MarkJobSucceededAsync(id, second.LeaseToken, "node-b", parameters, Ct)).Should().NotBeNull();
         var olderChild = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: id), "node-b", Ct)).JobId;
         var newerChild = (await store.CreateJobAsync(new NewJob("send-email", "{}", "mail", parentId: id), "node-b", Ct)).JobId;
         var job = (await store.GetJobAsync(id, Ct))!;
@@ -425,7 +425,7 @@ internal static class JobsApiChecks
         var lastAttempt = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: 1), "client", Ct)).JobId;
         var cancelling = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: 5), "client", Ct)).JobId;
         var first = await ClaimAsync(store, retried, "node-a");
-        (await store.MarkJobFailedAsync(retried, first.LeaseToken, "node-a", Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().BeTrue();
+        (await store.MarkJobFailedAsync(retried, first.LeaseToken, "node-a", Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().Contain(retried);
         await ClaimAsync(store, retried, "node-b");
         await ClaimAsync(store, lastAttempt, "node-b");
@@ -468,10 +468,10 @@ internal static class JobsApiChecks
         claims.Add(await ClaimAsync(store, id, "node-a"));
         (await store.ReleaseJobAsync(id, claims[^1].LeaseToken, "node-a", Ct)).Should().BeTrue();
         claims.Add(await ClaimAsync(store, id, "node-b"));
-        (await store.MarkJobFailedAsync(id, claims[^1].LeaseToken, "node-b", Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().BeTrue();
+        (await store.MarkJobFailedAsync(id, claims[^1].LeaseToken, "node-b", Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().Contain(id);
         claims.Add(await ClaimAsync(store, id, "node-c"));
-        (await store.MarkJobFailedAsync(id, claims[^1].LeaseToken, "node-c", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().BeTrue();
+        (await store.MarkJobFailedAsync(id, claims[^1].LeaseToken, "node-c", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
         (await store.RequeueJobAsync(id, "operator", null, Ct))!.Job.State.Should().Be(JobState.Enqueued);
         claims.Add(await ClaimAsync(store, id, "node-d"));
 

@@ -423,7 +423,7 @@ public sealed class ClaimAndRunTests
 
         storeClock.Now = JobNode.Start.AddMinutes(5);
         (await store.RenewLeaseAsync(id, "another-token", DefaultLease, Ct)).Should().BeNull();
-        (await store.MarkJobSucceededAsync(id, "another-token", "node-a", null, Ct)).Should().BeFalse();
+        (await store.MarkJobSucceededAsync(id, "another-token", "node-a", null, Ct)).Should().BeNull();
         store.Job(id).LeaseExpiresAt.Should().Be(JobNode.Start + DefaultLease, "a refused write changes nothing");
 
         (await store.RenewLeaseAsync(id, claimed.LeaseToken, DefaultLease, Ct)).Should().Be(storeClock.Now + DefaultLease);
@@ -582,7 +582,7 @@ public sealed class ClaimAndRunTests
             if (store.CompletionCalls == 0)
             {
                 store.Inner.MarkJobSucceededAsync(id, claims.Single().LeaseToken, "another-node", null, CancellationToken.None).GetAwaiter().GetResult()
-                    .Should().BeTrue();
+                    .Should().NotBeNull();
             }
             else
             {
@@ -716,7 +716,7 @@ public sealed class ClaimAndRunTests
         {
             var id = (await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
             await node.RunUntilAsync(() => gate.Running == 1, "the handler started");
-            (await store.Inner.MarkJobSucceededAsync(id, claims.Single().LeaseToken, "another-node", null, Ct)).Should().BeTrue();
+            (await store.Inner.MarkJobSucceededAsync(id, claims.Single().LeaseToken, "another-node", null, Ct)).Should().NotBeNull();
 
             await node.RunUntilAsync(() => node.Logged("LeaseRenewalRefused").Count == 1, "the next renewal was refused", TimeSpan.FromSeconds(1));
             var renewals = store.RenewCalls;

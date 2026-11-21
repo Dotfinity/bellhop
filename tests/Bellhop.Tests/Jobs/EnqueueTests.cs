@@ -674,6 +674,21 @@ public sealed class EnqueueTests
             Task.FromResult(new DeadLetterRequeueResult(0, 0, 0));
 
         public Task<bool> DeleteAsync(JobId jobId, CancellationToken ct = default) => Task.FromResult(false);
+
+        public Task<EnqueueResult> ContinueWithAsync<TJob>(
+            JobId parentId, TJob job, ContinuationCondition condition, EnqueueOptions? options = null, CancellationToken ct = default)
+            where TJob : notnull => EnqueueAsync(job, options, ct);
+
+        public async Task<IReadOnlyList<EnqueueResult>> ChainAsync(IReadOnlyList<ChainStep> steps, CancellationToken ct = default)
+        {
+            var results = new List<EnqueueResult>(steps.Count);
+            foreach (var step in steps)
+            {
+                results.Add(await EnqueueAsync(step.Job, step.Options, ct));
+            }
+
+            return results;
+        }
     }
 
     private sealed class ThrowingSerializer : IJobSerializer
@@ -697,6 +712,12 @@ public sealed class EnqueueTests
 
         public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct) => Task.FromResult<JobCreation>(null!);
 
+        public Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct) =>
+            _inner.CreateContinuationAsync(job, condition, node, ct);
+
+        public Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct) =>
+            _inner.CreateChainAsync(steps, node, ct);
+
         public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => _inner.GetJobAsync(jobId, ct);
 
         public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct) => _inner.PromoteDueJobsAsync(maxCount, node, ct);
@@ -706,10 +727,10 @@ public sealed class EnqueueTests
         public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
             _inner.RenewLeaseAsync(jobId, leaseToken, leaseDuration, ct);
 
-        public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+        public Task<ResolvedContinuations?> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
             _inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct);
 
-        public Task<bool> MarkJobFailedAsync(
+        public Task<ResolvedContinuations?> MarkJobFailedAsync(
             JobId jobId, string leaseToken, string node, JobFailure failure, TimeSpan? retryDelay, JobTransitionReason reason, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
             _inner.MarkJobFailedAsync(jobId, leaseToken, node, failure, retryDelay, reason, parameters, ct);
 
@@ -733,7 +754,7 @@ public sealed class EnqueueTests
             TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct) =>
             _inner.MarkUnroutableJobsAsync(unroutableAfter, nodeLostAfter, maxCount, node, ct);
 
-        public Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct) =>
+        public Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct) =>
             _inner.RecoverExpiredLeasesAsync(maxCount, node, ct);
 
         public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
@@ -745,7 +766,7 @@ public sealed class EnqueueTests
         public Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct) =>
             _inner.GetCancellationRequestsAsync(node, ct);
 
-        public Task<bool> MarkJobCancelledAsync(
+        public Task<ResolvedContinuations?> MarkJobCancelledAsync(
             JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
             _inner.MarkJobCancelledAsync(jobId, leaseToken, node, failure, parameters, ct);
 

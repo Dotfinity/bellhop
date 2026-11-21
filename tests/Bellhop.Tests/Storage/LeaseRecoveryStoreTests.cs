@@ -116,13 +116,13 @@ public sealed class LeaseRecoveryStoreTests
         var before = Shape(store, id);
 
         (await store.RenewLeaseAsync(id, a.LeaseToken, Lease, Ct)).Should().BeNull();
-        (await store.MarkJobSucceededAsync(id, a.LeaseToken, "node-a", null, Ct)).Should().BeFalse();
+        (await store.MarkJobSucceededAsync(id, a.LeaseToken, "node-a", null, Ct)).Should().BeNull();
         (await store.MarkJobFailedAsync(id, a.LeaseToken, "node-a", Failure(), TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct))
-            .Should().BeFalse();
+            .Should().BeNull();
 
         Shape(store, id).Should().Be(before, "a stale run's writes change nothing");
         (before.State, before.LeaseOwner, before.LeaseExpiresAt).Should().Be((JobState.Processing, "node-b", b.Job.LeaseExpiresAt));
-        (await store.MarkJobSucceededAsync(id, b.LeaseToken, "node-b", null, Ct)).Should().BeTrue("the current run still ends the job");
+        (await store.MarkJobSucceededAsync(id, b.LeaseToken, "node-b", null, Ct)).Should().NotBeNull("the current run still ends the job");
     }
 
     [Fact]
@@ -136,9 +136,9 @@ public sealed class LeaseRecoveryStoreTests
         var before = Shape(store, id);
 
         (await store.RenewLeaseAsync(id, a.LeaseToken, Lease, Ct)).Should().BeNull();
-        (await store.MarkJobSucceededAsync(id, a.LeaseToken, "node-a", null, Ct)).Should().BeFalse();
+        (await store.MarkJobSucceededAsync(id, a.LeaseToken, "node-a", null, Ct)).Should().BeNull();
         (await store.MarkJobFailedAsync(id, a.LeaseToken, "node-a", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct))
-            .Should().BeFalse();
+            .Should().BeNull();
 
         Shape(store, id).Should().Be(before);
         before.State.Should().Be(JobState.DeadLettered);
@@ -350,9 +350,9 @@ public sealed class LeaseRecoveryStoreTests
                         var answer = random.Next(3) switch
                         {
                             0 => await store.RenewLeaseAsync(id, token, Lease, Ct) is not null,
-                            1 => await store.MarkJobSucceededAsync(id, token, random.Pick(nodes), null, Ct),
+                            1 => await store.MarkJobSucceededAsync(id, token, random.Pick(nodes), null, Ct) is not null,
                             _ => await store.MarkJobFailedAsync(
-                                id, token, random.Pick(nodes), Failure(), TimeSpan.FromSeconds(random.Next(1, 30)), JobTransitionReason.Failed, null, Ct),
+                                id, token, random.Pick(nodes), Failure(), TimeSpan.FromSeconds(random.Next(1, 30)), JobTransitionReason.Failed, null, Ct) is not null,
                         };
                         answer.Should().Be(accepted, "only the current run of a processing job may write");
                         if (!accepted)

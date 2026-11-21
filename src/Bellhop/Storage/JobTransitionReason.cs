@@ -94,4 +94,29 @@ public enum JobTransitionReason
     /// attempts left. Inline execution runs a job once and never retries it, so the job was dead-lettered.
     /// </summary>
     InlineFailure = 16,
+
+    /// <summary>
+    /// The job is an OnFailure continuation and its parent succeeded, so its condition can no longer be met and it was
+    /// cancelled, when the parent succeeded or, for a parent that had already succeeded, when it was added.
+    /// </summary>
+    ConditionNotMet = 17,
+
+    /// <summary>
+    /// The job is a continuation and its parent was cancelled, directly or because a job further up the chain was, so it
+    /// was cancelled with it, whatever its condition: when the parent was cancelled or, for a parent already cancelled,
+    /// when it was added. Requeuing the parent does not bring it back.
+    /// </summary>
+    ParentCancelled = 18,
+
+    /// <summary>
+    /// The job is an OnSuccess or OnCompletion continuation and its parent succeeded, so it was enqueued: when the parent
+    /// succeeded or, for a parent that had already succeeded, when it was added.
+    /// </summary>
+    ParentSucceeded = 19,
+
+    /// <summary>
+    /// The job is an OnFailure or OnCompletion continuation and its parent was dead-lettered, so it was enqueued: when the
+    /// parent was dead-lettered or, for a parent already dead-lettered, when it was added.
+    /// </summary>
+    ParentDeadLettered = 20,
 }

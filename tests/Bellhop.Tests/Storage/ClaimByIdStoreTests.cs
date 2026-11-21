@@ -31,7 +31,7 @@ public sealed class ClaimByIdStoreTests
         store.Job(given).Should().BeEquivalentTo(claimed.Job, "the store holds what the claim answered");
         store.History(given)[^1].Should().BeEquivalentTo(
             new { From = (JobState?)JobState.Enqueued, To = JobState.Processing, Node = "inline-node", Reason = JobTransitionReason.Claimed });
-        (await store.MarkJobSucceededAsync(given, claimed.LeaseToken, "inline-node", null, Ct)).Should().BeTrue("the token is the claim's");
+        (await store.MarkJobSucceededAsync(given, claimed.LeaseToken, "inline-node", null, Ct)).Should().NotBeNull("the token is the claim's");
 
         var next = new JobClaim("worker", ["default"], ["PlainJob"], Lease);
         (await store.ClaimJobAsync(next, Ct))!.Job.Id.Should().Be(urgent, "the jobs it passed are left waiting in their order");

@@ -24,6 +24,10 @@ internal static class JobTransitionReasonText
         JobTransitionReason.Requeued => "requeued",
         JobTransitionReason.Superseded => "superseded",
         JobTransitionReason.InlineFailure => "inlineFailure",
+        JobTransitionReason.ConditionNotMet => "conditionNotMet",
+        JobTransitionReason.ParentCancelled => "parentCancelled",
+        JobTransitionReason.ParentSucceeded => "parentSucceeded",
+        JobTransitionReason.ParentDeadLettered => "parentDeadLettered",
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "The dashboard has no name for this transition reason."),
     };
 }

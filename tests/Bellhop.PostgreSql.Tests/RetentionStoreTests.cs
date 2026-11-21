@@ -111,7 +111,7 @@ public sealed class RetentionStoreTests(PostgresServer server)
         var id = await FinishedAsync(db, store, JobState.DeadLettered, Month + TimeSpan.FromDays(5));
         (await store.RequeueJobAsync(id, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
-        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().BeTrue();
+        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
 
         (await RemoveAsync(store)).Should().BeEmpty("it was dead-lettered again just now");
 
@@ -302,7 +302,7 @@ public sealed class RetentionStoreTests(PostgresServer server)
             JobState.DeadLettered => await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), null, JobTransitionReason.AttemptsExhausted, null, Ct),
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Not a finished state."),
         };
-        ended.Should().BeTrue();
+        ended.Should().NotBeNull();
         await db.ExecuteAsync(string.Create(
             CultureInfo.InvariantCulture,
             $"UPDATE bellhop.job_transitions SET at = at - interval '{(long)ago.TotalSeconds} seconds' WHERE job_id = {Number(id)}"));
@@ -333,7 +333,7 @@ public sealed class RetentionStoreTests(PostgresServer server)
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
         if (state == JobState.Failed)
         {
-            (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().BeTrue();
+            (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         }
 
         (await store.GetJobAsync(id, Ct))!.State.Should().Be(state);

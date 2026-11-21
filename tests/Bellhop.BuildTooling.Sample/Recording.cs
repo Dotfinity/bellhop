@@ -59,6 +59,12 @@ public sealed class RecordingJobStore : IJobStore
     public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct) =>
         throw new NotSupportedException("The recording store keeps no jobs.");
 
+    public Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct) =>
+        throw new NotSupportedException("The recording store keeps no jobs.");
+
+    public Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct) =>
+        throw new NotSupportedException("The recording store keeps no jobs.");
+
     public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => Task.FromResult<JobInfo?>(null);
 
     public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
@@ -76,12 +82,12 @@ public sealed class RecordingJobStore : IJobStore
     public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
         Record<DateTimeOffset?>(nameof(RenewLeaseAsync));
 
-    public Task<bool> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        Record<bool>(nameof(MarkJobSucceededAsync));
+    public Task<ResolvedContinuations?> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+        Record<ResolvedContinuations?>(nameof(MarkJobSucceededAsync));
 
-    public Task<bool> MarkJobFailedAsync(
+    public Task<ResolvedContinuations?> MarkJobFailedAsync(
         JobId jobId, string leaseToken, string node, JobFailure failure, TimeSpan? retryDelay, JobTransitionReason reason, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        Record<bool>(nameof(MarkJobFailedAsync));
+        Record<ResolvedContinuations?>(nameof(MarkJobFailedAsync));
 
     public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) =>
         Record<IReadOnlyList<JobTransition>?>(nameof(GetJobHistoryAsync));
@@ -105,8 +111,8 @@ public sealed class RecordingJobStore : IJobStore
         TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct) =>
         Record<IReadOnlyList<JobInfo>>(nameof(MarkUnroutableJobsAsync));
 
-    public Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct) =>
-        Record<IReadOnlyList<JobInfo>>(nameof(RecoverExpiredLeasesAsync));
+    public Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct) =>
+        Record<LeaseRecovery>(nameof(RecoverExpiredLeasesAsync));
 
     public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
         Record<bool>(nameof(ReleaseJobAsync));
@@ -117,9 +123,9 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct) =>
         Record<IReadOnlyList<JobId>>(nameof(GetCancellationRequestsAsync));
 
-    public Task<bool> MarkJobCancelledAsync(
+    public Task<ResolvedContinuations?> MarkJobCancelledAsync(
         JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        Record<bool>(nameof(MarkJobCancelledAsync));
+        Record<ResolvedContinuations?>(nameof(MarkJobCancelledAsync));
 
     public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
         Record<bool>(nameof(RecordDetachmentAsync));

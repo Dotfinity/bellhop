@@ -431,7 +431,7 @@ public sealed class DashboardAccessTests
             JobTransitionReason.Failed,
             new Dictionary<string, string> { ["sample"] = "1" },
             ct);
-        failed.Should().BeTrue("the sample job is claimed");
+        failed.Should().NotBeNull("the sample job is claimed");
         return new Dictionary<string, string> { [DashboardJobs.IdParameter] = parent.Value };
     }
 

@@ -1087,7 +1087,11 @@
           "cancelled",
           "requeued",
           "superseded",
-          "inlineFailure"
+          "inlineFailure",
+          "conditionNotMet",
+          "parentCancelled",
+          "parentSucceeded",
+          "parentDeadLettered"
         ]
       },
       "JobId": {

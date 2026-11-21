@@ -345,11 +345,11 @@ public sealed class JobParametersTests
             .Should().ThrowAsync<ArgumentException>();
         store.Job(id).State.Should().Be(JobState.Processing, "a refused argument changes nothing");
         (await store.MarkJobSucceededAsync(id, "another-token", "node", new Dictionary<string, string> { ["stale"] = "1" }, Ct))
-            .Should().BeFalse();
+            .Should().BeNull();
         store.Job(id).Parameters.Should().BeEmpty("a write under another token stores no parameters");
 
         var parameters = new Dictionary<string, string> { ["tenant"] = "\"acme\"" };
-        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node", parameters, Ct)).Should().BeTrue();
+        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node", parameters, Ct)).Should().NotBeNull();
         parameters["tenant"] = "\"changed later\"";
 
         store.Job(id).Parameters.Should().BeEquivalentTo(new Dictionary<string, string> { ["tenant"] = "\"acme\"" }, "the store keeps a copy");

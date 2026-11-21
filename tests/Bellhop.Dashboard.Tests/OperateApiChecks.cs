@@ -110,11 +110,11 @@ internal static class OperateApiChecks
             {
                 case RecurringJobOutcomeKind.Succeeded:
                     var claimed = (await api.Store.ClaimJobByIdAsync(id, Node, Lease, Ct))!;
-                    (await api.Store.MarkJobSucceededAsync(id, claimed.LeaseToken, Node, null, Ct)).Should().BeTrue();
+                    (await api.Store.MarkJobSucceededAsync(id, claimed.LeaseToken, Node, null, Ct)).Should().NotBeNull();
                     break;
                 case RecurringJobOutcomeKind.DeadLettered:
                     var run = (await api.Store.ClaimJobByIdAsync(id, Node, Lease, Ct))!;
-                    (await api.Store.MarkJobFailedAsync(id, run.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().BeTrue();
+                    (await api.Store.MarkJobFailedAsync(id, run.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
                     break;
                 case RecurringJobOutcomeKind.Cancelled:
                     (await api.Store.CancelJobAsync(id, Node, Ct))!.Changed.Should().BeTrue();
@@ -620,7 +620,7 @@ internal static class OperateApiChecks
         var claimed = (await store.ClaimJobByIdAsync(id, Node, Lease, Ct))!;
         claimed.Should().NotBeNull("the job is enqueued");
         (await store.CancelJobAsync(id, Node, Ct))!.Job.CancellationRequested.Should().BeTrue();
-        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().BeTrue();
+        (await store.MarkJobFailedAsync(id, claimed.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
         var job = (await store.GetJobAsync(id, Ct))!;
         (job.State, job.Attempt, job.CancellationRequested).Should().Be((JobState.DeadLettered, 1, true));
         return id;

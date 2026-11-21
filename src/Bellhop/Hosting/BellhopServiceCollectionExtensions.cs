@@ -64,6 +64,7 @@ public static class BellhopServiceCollectionExtensions
         services.TryAddSingleton<JobContextAccessor>();
         services.TryAddSingleton<IJobContextAccessor>(provider => provider.GetRequiredService<JobContextAccessor>());
         services.TryAddSingleton<JobEventDispatcher>();
+        services.TryAddSingleton<ContinuationReporter>();
         services.TryAddSingleton<HealthSignals>();
         services.TryAddSingleton<DeclaredRecurringJobs>();
 

@@ -76,8 +76,17 @@ public sealed class JobInfo
     /// </summary>
     public bool CancellationRequested { get; init; }
 
-    /// <summary>Gets the id of the job whose execution created this one; null for a job created outside any execution.</summary>
+    /// <summary>
+    /// Gets the id of the job this one continues, for a continuation (see <see cref="ContinuationCondition"/>), or else
+    /// of the job whose execution created it; null for a job created outside any execution that continues no job.
+    /// </summary>
     public JobId? ParentId { get; init; }
+
+    /// <summary>
+    /// Gets which outcome of its parent releases the job, for a continuation or a chain step after the first; null for
+    /// any other job.
+    /// </summary>
+    public ContinuationCondition? ContinuationCondition { get; init; }
 
     /// <summary>
     /// Gets the W3C Trace Context <c>traceparent</c> the job carries, such as

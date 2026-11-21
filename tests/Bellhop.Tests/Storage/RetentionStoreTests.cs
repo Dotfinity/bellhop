@@ -495,7 +495,7 @@ public sealed class RetentionStoreTests
             JobState.Cancelled => await store.MarkJobCancelledAsync(id, token, DeadLetters.Node, null, null, Ct),
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Not a finished state."),
         };
-        ended.Should().BeTrue();
+        ended.Should().NotBeNull();
         store.Job(id).State.Should().Be(state);
     }
 

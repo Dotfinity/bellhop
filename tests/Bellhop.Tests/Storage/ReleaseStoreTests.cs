@@ -75,7 +75,7 @@ public sealed class ReleaseStoreTests
         (await store.ReleaseJobAsync(new JobId("unknown"), claimed.LeaseToken, "node-a", Ct)).Should().BeFalse();
         Shape(store, id).Should().Be(before);
 
-        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().BeTrue();
+        (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
         var succeeded = Shape(store, id);
         (await store.ReleaseJobAsync(id, claimed.LeaseToken, "node-a", Ct)).Should().BeFalse("a succeeded job is not processing");
         Shape(store, id).Should().Be(succeeded);
@@ -123,14 +123,14 @@ public sealed class ReleaseStoreTests
         var before = Shape(store, id);
 
         (await store.RenewLeaseAsync(id, a.LeaseToken, Lease, Ct)).Should().BeNull();
-        (await store.MarkJobSucceededAsync(id, a.LeaseToken, "node-a", null, Ct)).Should().BeFalse();
+        (await store.MarkJobSucceededAsync(id, a.LeaseToken, "node-a", null, Ct)).Should().BeNull();
         (await store.MarkJobFailedAsync(id, a.LeaseToken, "node-a", Failure(), TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct))
-            .Should().BeFalse();
+            .Should().BeNull();
         (await store.ReleaseJobAsync(id, a.LeaseToken, "node-a", Ct)).Should().BeFalse();
 
         Shape(store, id).Should().Be(before, "a stale run's writes change nothing");
         (before.State, before.LeaseOwner, before.Attempt).Should().Be((JobState.Processing, "node-b", 1));
-        (await store.MarkJobSucceededAsync(id, b.LeaseToken, "node-b", null, Ct)).Should().BeTrue("the current run still ends the job");
+        (await store.MarkJobSucceededAsync(id, b.LeaseToken, "node-b", null, Ct)).Should().NotBeNull("the current run still ends the job");
     }
 
     [Fact]

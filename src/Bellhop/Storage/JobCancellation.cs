@@ -9,13 +9,17 @@ public sealed class JobCancellation
     /// <param name="job">The job as the call left it.</param>
     /// <param name="previousState">The job's state when the call found it.</param>
     /// <param name="changed">Whether the call cancelled the job or recorded its cancellation request.</param>
+    /// <param name="continuations">
+    /// The awaiting continuations the call cancelled with the job; null for none.
+    /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
-    public JobCancellation(JobInfo job, JobState previousState, bool changed)
+    public JobCancellation(JobInfo job, JobState previousState, bool changed, ResolvedContinuations? continuations = null)
     {
         ArgumentNullException.ThrowIfNull(job);
         Job = job;
         PreviousState = previousState;
         Changed = changed;
+        Continuations = continuations ?? ResolvedContinuations.None;
     }
 
     /// <summary>
@@ -32,6 +36,12 @@ public sealed class JobCancellation
     /// done so, or the job had already finished.
     /// </summary>
     public bool Changed { get; }
+
+    /// <summary>
+    /// Gets the awaiting continuations below the job that the call cancelled with it, with reason
+    /// <see cref="JobTransitionReason.ParentCancelled"/>; none unless the call cancelled the job.
+    /// </summary>
+    public ResolvedContinuations Continuations { get; }
 
     /// <inheritdoc/>
     public override string ToString() =>

@@ -25,7 +25,11 @@ namespace Bellhop.Events;
 /// </remarks>
 public interface IJobEvents
 {
-    /// <summary>Called when a job was created, by enqueueing or scheduling it, on the node that created it.</summary>
+    /// <summary>
+    /// Called when a job was created, by enqueueing or scheduling it, adding it as a continuation or storing it as a step
+    /// of a chain, on the node that created it: once per job, whatever state it was stored in, so a continuation stored
+    /// awaiting or cancelled raises it too, and one its parent's outcome enqueues later does not raise it again.
+    /// </summary>
     /// <param name="jobEvent">The job.</param>
     /// <param name="ct">Cancelled when the call that created the job is cancelled.</param>
     /// <returns>A task that completes when the observer is done.</returns>
@@ -62,7 +66,12 @@ public interface IJobEvents
     /// <returns>A task that completes when the observer is done.</returns>
     Task OnDeadLettered(JobEvent jobEvent, CancellationToken ct) => Task.CompletedTask;
 
-    /// <summary>Called when a job was cancelled, on the node that cancelled it.</summary>
+    /// <summary>
+    /// Called when a job was cancelled, on the node that cancelled it. A continuation cancelled because of its parent's
+    /// outcome, a chain step cancelled with the step before it included, raises it on the node whose write moved the
+    /// parent, after the parent's own event; one added behind a parent whose outcome cancels it raises it when it is
+    /// added, after OnEnqueued.
+    /// </summary>
     /// <param name="jobEvent">The job.</param>
     /// <param name="ct">Cancelled when the call or the worker that cancelled the job stops.</param>
     /// <returns>A task that completes when the observer is done.</returns>

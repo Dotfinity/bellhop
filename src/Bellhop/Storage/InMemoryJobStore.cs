@@ -91,6 +91,10 @@ public sealed class InMemoryJobStore : IJobStore
     // so no change of state has to update this.
     private readonly Dictionary<string, StoredJob> _keyTakers = new(StringComparer.Ordinal);
 
+    // The continuations of each parent, kept so that a parent's outcome resolves them without a scan. An entry may hold
+    // continuations that no longer await; a resolution drops them, and drops the entry once none awaits.
+    private readonly Dictionary<JobId, List<StoredJob>> _continuations = [];
+
     // Every occurrence by recurring job name, in creation order. Keyed by name, so a removed job's occurrences still
     // count for one created again with its name.
     private readonly Dictionary<string, List<StoredOccurrence>> _occurrences = new(StringComparer.Ordinal);
@@ -311,7 +315,7 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<bool> MarkJobSucceededAsync(
+    public Task<ResolvedContinuations?> MarkJobSucceededAsync(
         JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -324,21 +328,22 @@ public sealed class InMemoryJobStore : IJobStore
         {
             if (FindHeld(jobId, leaseToken) is not { } job)
             {
-                return Task.FromResult(false);
+                return Task.FromResult<ResolvedContinuations?>(null);
             }
 
+            var now = Now();
             job.State = JobState.Succeeded;
             job.Parameters = stored ?? job.Parameters;
             job.LeaseOwner = null;
             job.LeaseToken = null;
             job.LeaseExpiresAt = null;
-            job.Record(JobState.Processing, JobState.Succeeded, Now(), node, JobTransitionReason.Succeeded);
-            return Task.FromResult(true);
+            job.Record(JobState.Processing, JobState.Succeeded, now, node, JobTransitionReason.Succeeded);
+            return Task.FromResult<ResolvedContinuations?>(ResolveContinuations(job, now, node));
         }
     }
 
     /// <inheritdoc/>
-    public Task<bool> MarkJobFailedAsync(
+    public Task<ResolvedContinuations?> MarkJobFailedAsync(
         JobId jobId,
         string leaseToken,
         string node,
@@ -371,7 +376,7 @@ public sealed class InMemoryJobStore : IJobStore
             if (FindHeld(jobId, leaseToken) is not { } job ||
                 (job.CancellationRequested && (retryDelay is not null || reason == JobTransitionReason.Timeout)))
             {
-                return Task.FromResult(false);
+                return Task.FromResult<ResolvedContinuations?>(null);
             }
 
             var now = Now();
@@ -389,7 +394,8 @@ public sealed class InMemoryJobStore : IJobStore
             }
 
             job.Record(JobState.Processing, state, now, node, reason, failure);
-            return Task.FromResult(true);
+            return Task.FromResult<ResolvedContinuations?>(
+                state == JobState.DeadLettered ? ResolveContinuations(job, now, node) : ResolvedContinuations.None);
         }
     }
 
@@ -406,7 +412,7 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<JobInfo>> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct)
+    public Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         JobTransition.RequireNode(node, nameof(node));
@@ -425,6 +431,7 @@ public sealed class InMemoryJobStore : IJobStore
                 .ToList();
 
             var recovered = new List<JobInfo>(expired.Count);
+            List<JobInfo>? continuations = null;
             foreach (var job in expired)
             {
                 var state = job.Attempt >= job.MaxAttempts ? JobState.DeadLettered
@@ -441,9 +448,14 @@ public sealed class InMemoryJobStore : IJobStore
 
                 job.Record(JobState.Processing, state, now, node, JobTransitionReason.Interrupted);
                 recovered.Add(job.ToInfo());
+                if (state != JobState.Enqueued)
+                {
+                    ResolveContinuations(job, now, node, ref continuations);
+                }
             }
 
-            return Task.FromResult<IReadOnlyList<JobInfo>>(recovered);
+            return Task.FromResult(new LeaseRecovery(
+                recovered, continuations is null ? ResolvedContinuations.None : new ResolvedContinuations(continuations)));
         }
     }
 
@@ -508,7 +520,7 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<bool> MarkJobCancelledAsync(
+    public Task<ResolvedContinuations?> MarkJobCancelledAsync(
         JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -521,16 +533,17 @@ public sealed class InMemoryJobStore : IJobStore
         {
             if (FindHeld(jobId, leaseToken) is not { CancellationRequested: true } job)
             {
-                return Task.FromResult(false);
+                return Task.FromResult<ResolvedContinuations?>(null);
             }
 
+            var now = Now();
             job.State = JobState.Cancelled;
             job.Parameters = stored ?? job.Parameters;
             job.LeaseOwner = null;
             job.LeaseToken = null;
             job.LeaseExpiresAt = null;
-            job.Record(JobState.Processing, JobState.Cancelled, Now(), node, JobTransitionReason.Cancelled, failure);
-            return Task.FromResult(true);
+            job.Record(JobState.Processing, JobState.Cancelled, now, node, JobTransitionReason.Cancelled, failure);
+            return Task.FromResult<ResolvedContinuations?>(ResolveContinuations(job, now, node));
         }
     }
 
@@ -1426,6 +1439,123 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <inheritdoc/>
+    public Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        JobTransition.RequireNode(node, nameof(node));
+        ContinuationRules.RequireJobCondition(condition, nameof(condition));
+        if (job.ParentId is not { } parentId)
+        {
+            throw new ArgumentException("A continuation needs the parent id of the job it continues.", nameof(job));
+        }
+
+        ContinuationRules.RequireNoTime(job, nameof(job));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (!_jobs.TryGetValue(parentId, out var parent))
+            {
+                return Task.FromResult<JobCreation?>(null);
+            }
+
+            if (job.UniqueKey is { } key && FindKeyHolder(key) is { } holder)
+            {
+                return Task.FromResult<JobCreation?>(new JobCreation(holder.Id, JobCreationOutcome.Duplicate));
+            }
+
+            var now = Now();
+            var (state, reason) = ContinuationRules.Resolve(parent.State, condition) ?? (JobState.Awaiting, JobTransitionReason.Created);
+            var stored = Insert(job, state, now, scheduledAt: null, retryAt: null, condition);
+            stored.Record(null, state, now, node, reason);
+            if (state == JobState.Awaiting)
+            {
+                AddContinuation(parentId, stored);
+            }
+
+            return Task.FromResult<JobCreation?>(new JobCreation(stored.Id, JobCreationOutcome.Created, state));
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(steps);
+        JobTransition.RequireNode(node, nameof(node));
+        if (steps.Count == 0)
+        {
+            throw new ArgumentException("A chain has at least one step.", nameof(steps));
+        }
+
+        for (var i = 0; i < steps.Count; i++)
+        {
+            var step = steps[i] ?? throw new ArgumentNullException(nameof(steps), $"Step {i} of the chain is null.");
+            ContinuationRules.RequireNoTime(step, nameof(steps));
+            if (i > 0 && step.ParentId is not null)
+            {
+                throw new ArgumentException(
+                    $"Step {i} of the chain has a parent id; every step after the first continues the step before it.", nameof(steps));
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            // Every step is decided before anything is written, so a refused step leaves the store as it was. The ids the
+            // stored steps will take are known, as nothing else takes one under the lock.
+            var creations = new List<JobCreation>(steps.Count);
+            var planned = new List<(NewJob Step, JobId? Continues)>(steps.Count);
+            var keysInChain = new Dictionary<string, JobId>(StringComparer.Ordinal);
+            JobId? previous = null;
+            foreach (var step in steps)
+            {
+                var holder = step.UniqueKey is not { } key ? null
+                    : keysInChain.TryGetValue(key, out var earlier) ? earlier
+                    : FindKeyHolder(key)?.Id;
+                if (holder is not null)
+                {
+                    creations.Add(new JobCreation(holder, JobCreationOutcome.Duplicate));
+                    if (step.DuplicatePolicy == DuplicatePolicy.Error)
+                    {
+                        return Task.FromResult<IReadOnlyList<JobCreation>>(creations);
+                    }
+
+                    // The holder is active, so the next step awaits it as it would await a step of its own.
+                    previous = holder;
+                    continue;
+                }
+
+                var id = IdOf(_lastId + planned.Count + 1);
+                planned.Add((step, previous));
+                creations.Add(new JobCreation(id, JobCreationOutcome.Created, previous is null ? JobState.Enqueued : JobState.Awaiting));
+                if (step.UniqueKey is { } taken)
+                {
+                    keysInChain[taken] = id;
+                }
+
+                previous = id;
+            }
+
+            var now = Now();
+            foreach (var (step, continues) in planned)
+            {
+                var state = continues is null ? JobState.Enqueued : JobState.Awaiting;
+                var stored = continues is null
+                    ? Insert(step, state, now, scheduledAt: null, retryAt: null)
+                    : Insert(step, state, now, scheduledAt: null, retryAt: null, ContinuationCondition.OnSuccess, continues);
+                stored.Record(null, state, now, node, JobTransitionReason.Created);
+                if (continues is not null)
+                {
+                    AddContinuation(continues, stored);
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<JobCreation>>(creations);
+        }
+    }
+
     /// <summary>Every stored job, in the order the jobs were created, for the test harness's assertions.</summary>
     internal IReadOnlyList<JobInfo> ListJobs()
     {
@@ -1488,8 +1618,11 @@ public sealed class InMemoryJobStore : IJobStore
     /// Writes a job in any state directly, for tests that need a state no operation produces yet, such as a failed job
     /// waiting for its retry, an awaiting job, or a job left with the attempt and lease token of an earlier run.
     /// Scheduled and failed jobs become due at <paramref name="scheduledAt"/> and <paramref name="retryAt"/>. A job in
-    /// an active state holds its unique key, as a created one does. No transition is recorded.
+    /// an active state holds its unique key, as a created one does. With a <paramref name="condition"/>, the job is a
+    /// continuation of the job its <see cref="NewJob.ParentId"/> names, in whatever state is given, and that job's outcome
+    /// resolves it while it awaits; the parent need not be stored. No transition is recorded.
     /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="condition"/> is given for a job with no parent id.</exception>
     /// <exception cref="InvalidOperationException">
     /// The job would be active with a unique key that an active job already holds, a state no store may reach.
     /// </exception>
@@ -1500,9 +1633,15 @@ public sealed class InMemoryJobStore : IJobStore
         DateTimeOffset? retryAt = null,
         int attempt = 0,
         string? leaseToken = null,
-        IReadOnlyDictionary<string, string>? parameters = null)
+        IReadOnlyDictionary<string, string>? parameters = null,
+        ContinuationCondition? condition = null)
     {
         var copied = parameters is null ? null : CopyParameters(parameters, nameof(parameters));
+        if (condition is not null && job.ParentId is null)
+        {
+            throw new ArgumentException("A continuation needs the parent id of the job it continues.", nameof(condition));
+        }
+
         lock (_gate)
         {
             if (HoldsKey(state) && job.UniqueKey is { } key && FindKeyHolder(key) is { } holder)
@@ -1511,10 +1650,15 @@ public sealed class InMemoryJobStore : IJobStore
                     $"The active job {holder.Id} already holds the job's unique key, so a second active job cannot hold it.");
             }
 
-            var stored = Insert(job, state, Now(), scheduledAt?.ToUniversalTime(), retryAt?.ToUniversalTime());
+            var stored = Insert(job, state, Now(), scheduledAt?.ToUniversalTime(), retryAt?.ToUniversalTime(), condition);
             stored.Attempt = attempt;
             stored.LeaseToken = leaseToken;
             stored.Parameters = copied ?? stored.Parameters;
+            if (condition is not null && job.ParentId is { } parentId)
+            {
+                AddContinuation(parentId, stored);
+            }
+
             return stored.Id;
         }
     }
@@ -1732,12 +1876,13 @@ public sealed class InMemoryJobStore : IJobStore
 
     /// <summary>
     /// Cancels a job as <see cref="CancelJobAsync"/> does: at once unless it is processing, when its cancellation is
-    /// requested instead; a finished job is left as it is.
+    /// requested instead; a finished job is left as it is. A job cancelled at once takes its awaiting continuations with it.
     /// </summary>
     private JobCancellation Cancel(StoredJob job, DateTimeOffset now, string node, JobTransitionReason reason)
     {
         var previous = job.State;
         var changed = true;
+        var continuations = ResolvedContinuations.None;
         switch (job.State)
         {
             case JobState.Processing:
@@ -1749,14 +1894,100 @@ public sealed class InMemoryJobStore : IJobStore
                 job.State = JobState.Cancelled;
                 job.RetryAt = null;
                 job.Record(previous, JobState.Cancelled, now, node, reason);
+                continuations = ResolveContinuations(job, now, node);
                 break;
             default:
                 changed = false;
                 break;
         }
 
-        return new JobCancellation(job.ToInfo(), previous, changed);
+        return new JobCancellation(job.ToInfo(), previous, changed, continuations);
     }
+
+    /// <summary>
+    /// Resolves the awaiting continuations of a job that has just succeeded, been dead-lettered or been cancelled, in
+    /// the caller's write, by the rules of <see cref="IJobStore"/>'s remarks; a continuation cancelled takes its own
+    /// awaiting continuations with it, all the way down.
+    /// </summary>
+    private ResolvedContinuations ResolveContinuations(StoredJob parent, DateTimeOffset now, string node)
+    {
+        List<JobInfo>? resolved = null;
+        ResolveContinuations(parent, now, node, ref resolved);
+        return resolved is null ? ResolvedContinuations.None : new ResolvedContinuations(resolved);
+    }
+
+    /// <summary>
+    /// Resolves as <see cref="ResolveContinuations(StoredJob, DateTimeOffset, string)"/> does, adding each continuation it
+    /// moved to <paramref name="resolved"/>, created on the first, so a write that moves several parents lists them all.
+    /// </summary>
+    private void ResolveContinuations(StoredJob parent, DateTimeOffset now, string node, ref List<JobInfo>? resolved)
+    {
+        // Breadth first, with no recursion, so a long chain cannot exhaust the stack; each level follows the one above.
+        Queue<StoredJob>? cancelled = null;
+        var next = parent;
+        while (true)
+        {
+            if (_continuations.TryGetValue(next.Id, out var children))
+            {
+                // Kept in place: only the continuations that still await stay in the entry.
+                var kept = 0;
+                for (var i = 0; i < children.Count; i++)
+                {
+                    var child = children[i];
+                    if (child is not { State: JobState.Awaiting, Condition: { } condition })
+                    {
+                        continue;
+                    }
+
+                    if (ContinuationRules.Resolve(next.State, condition) is not { } resolution)
+                    {
+                        children[kept++] = child;
+                        continue;
+                    }
+
+                    child.State = resolution.State;
+                    if (resolution.State == JobState.Enqueued)
+                    {
+                        Enqueue(child, now);
+                    }
+                    else
+                    {
+                        (cancelled ??= new Queue<StoredJob>()).Enqueue(child);
+                    }
+
+                    child.Record(JobState.Awaiting, resolution.State, now, node, resolution.Reason);
+                    (resolved ??= []).Add(child.ToInfo());
+                }
+
+                children.RemoveRange(kept, children.Count - kept);
+                if (kept == 0)
+                {
+                    _continuations.Remove(next.Id);
+                }
+            }
+
+            if (cancelled is null || !cancelled.TryDequeue(out var below))
+            {
+                return;
+            }
+
+            next = below;
+        }
+    }
+
+    /// <summary>Puts a continuation in its parent's entry of the continuations index.</summary>
+    private void AddContinuation(JobId parentId, StoredJob continuation)
+    {
+        if (!_continuations.TryGetValue(parentId, out var children))
+        {
+            children = [];
+            _continuations.Add(parentId, children);
+        }
+
+        children.Add(continuation);
+    }
+
+    private static JobId IdOf(long value) => new(value.ToString("D19", CultureInfo.InvariantCulture));
 
     /// <summary>
     /// Whether an occurrence holds back a later one: it waits, or its job is unfinished. A job no longer stored, or
@@ -1866,14 +2097,27 @@ public sealed class InMemoryJobStore : IJobStore
             ? job
             : null;
 
-    private StoredJob Insert(NewJob job, JobState state, DateTimeOffset now, DateTimeOffset? scheduledAt, DateTimeOffset? retryAt)
+    /// <summary>
+    /// Stores the job with a new id. A continuation is given its <paramref name="condition"/> and, for a chain step, the
+    /// <paramref name="parentId"/> the store chose in place of the request's.
+    /// </summary>
+    private StoredJob Insert(
+        NewJob job,
+        JobState state,
+        DateTimeOffset now,
+        DateTimeOffset? scheduledAt,
+        DateTimeOffset? retryAt,
+        ContinuationCondition? condition = null,
+        JobId? parentId = null)
     {
-        var id = new JobId((++_lastId).ToString("D19", CultureInfo.InvariantCulture));
+        var id = IdOf(++_lastId);
         var stored = new StoredJob(id, job, now)
         {
             State = state,
             ScheduledAt = scheduledAt,
             RetryAt = retryAt,
+            ParentId = parentId ?? job.ParentId,
+            Condition = condition,
         };
         _jobs.Add(id, stored);
         if (job.UniqueKey is { } key && HoldsKey(state))
@@ -1958,6 +2202,14 @@ public sealed class InMemoryJobStore : IJobStore
             }
 
             RemoveFromQueues(job);
+
+            // A removed parent's continuations are left as they are, so its entry goes with it.
+            _continuations.Remove(job.Id);
+            if (job is { Condition: not null, ParentId: { } parentId } && _continuations.TryGetValue(parentId, out var siblings) &&
+                siblings.Remove(job) && siblings.Count == 0)
+            {
+                _continuations.Remove(parentId);
+            }
         }
 
         // Scanned once per call, not kept: a map from jobs to entries would have to follow every add and remove. Each
@@ -2124,7 +2376,10 @@ public sealed class InMemoryJobStore : IJobStore
 
         public DateTimeOffset CreatedAt { get; } = createdAt;
 
-        public JobId? ParentId { get; } = job.ParentId;
+        public JobId? ParentId { get; init; }
+
+        /// <summary>Which outcome of its parent releases the job, for a continuation; null for any other job.</summary>
+        public ContinuationCondition? Condition { get; init; }
 
         public JobState State { get; set; }
 
@@ -2208,6 +2463,7 @@ public sealed class InMemoryJobStore : IJobStore
             LeaseExpiresAt = LeaseExpiresAt,
             CancellationRequested = CancellationRequested,
             ParentId = ParentId,
+            ContinuationCondition = Condition,
             TraceParent = job.TraceParent,
             TraceState = job.TraceState,
             Parameters = Parameters,

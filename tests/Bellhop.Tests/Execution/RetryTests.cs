@@ -790,7 +790,7 @@ public sealed class RetryTests
         var claimed = (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["RetryJob"], TimeSpan.FromMinutes(1)), Ct))!;
         claimed.Job.Id.Should().Be(id);
         (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "runner", JobFailure.From(new IOException("down")), retryDelay, JobTransitionReason.Failed, null, Ct))
-            .Should().BeTrue();
+            .Should().NotBeNull();
         return id;
     }
 }

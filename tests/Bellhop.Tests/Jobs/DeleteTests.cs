@@ -270,7 +270,7 @@ public sealed class DeleteTests
             {
                 claimed!.Job.Id.Should().Be(id, $"round {round}: the delete is refused only for the claimed job");
                 store.Job(id).State.Should().Be(JobState.Processing, $"round {round}");
-                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-b", null, Ct)).Should().BeTrue($"round {round}");
+                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-b", null, Ct)).Should().NotBeNull($"round {round}");
             }
         }
     }

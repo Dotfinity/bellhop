@@ -6,8 +6,8 @@ namespace Bellhop.PostgreSql.Tests.TestSupport;
 
 /// <summary>
 /// Puts a job into a state on the PostgreSQL store through the store's own operations, as nodes would, and reads the
-/// jobs the default schema holds. Only Awaiting is written by SQL: nothing creates an awaiting job yet. Times the
-/// database decides are moved back by SQL, never waited for.
+/// jobs the default schema holds. Only Awaiting is written by SQL, as a job that awaits no parent, so no parent's outcome
+/// moves it. Times the database decides are moved back by SQL, never waited for.
 /// </summary>
 internal static class PostgresJobs
 {
@@ -64,11 +64,11 @@ internal static class PostgresJobs
                 var ended = state switch
                 {
                     JobState.Processing => true,
-                    JobState.Succeeded => await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct),
+                    JobState.Succeeded => await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct) is not null,
                     JobState.Failed => await store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, "node-a", Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct),
+                        id, claimed.LeaseToken, "node-a", Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
                     JobState.DeadLettered => await store.MarkJobFailedAsync(
-                        id, claimed.LeaseToken, "node-a", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
+                        id, claimed.LeaseToken, "node-a", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
                     _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run ends in this state."),
                 };
                 ended.Should().BeTrue();

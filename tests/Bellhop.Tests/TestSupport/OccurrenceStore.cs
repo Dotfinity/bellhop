@@ -111,21 +111,21 @@ internal sealed class OccurrenceStore
                 break;
             case JobState.Succeeded:
                 await RunningAsync(id);
-                (await Store.MarkJobSucceededAsync(id, _tokens[id], Worker, null, Ct)).Should().BeTrue();
+                (await Store.MarkJobSucceededAsync(id, _tokens[id], Worker, null, Ct)).Should().NotBeNull();
                 break;
             case JobState.Failed:
                 await RunningAsync(id);
                 (await Store.MarkJobFailedAsync(id, _tokens[id], Worker, Failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct))
-                    .Should().BeTrue();
+                    .Should().NotBeNull();
                 break;
             case JobState.DeadLettered:
                 await RunningAsync(id);
                 (await Store.MarkJobFailedAsync(id, _tokens[id], Worker, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
-                    .Should().BeTrue();
+                    .Should().NotBeNull();
                 break;
             case JobState.Cancelled when job.State == JobState.Processing:
                 await Store.CancelJobAsync(id, "operator", Ct);
-                (await Store.MarkJobCancelledAsync(id, _tokens[id], Worker, null, null, Ct)).Should().BeTrue();
+                (await Store.MarkJobCancelledAsync(id, _tokens[id], Worker, null, null, Ct)).Should().NotBeNull();
                 break;
             case JobState.Cancelled:
                 await Store.CancelJobAsync(id, "operator", Ct);

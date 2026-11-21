@@ -89,7 +89,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
         (await store.GetCancellationRequestsAsync("node-b", Ct)).Should().Equal(other);
         (await store.RenewLeaseAsync(other, held.LeaseToken, Lease, Ct)).Should().NotBeNull("the run still holds the job");
 
-        (await store.MarkJobSucceededAsync(other, held.LeaseToken, "node-b", null, Ct)).Should().BeTrue("a normal return still succeeds");
+        (await store.MarkJobSucceededAsync(other, held.LeaseToken, "node-b", null, Ct)).Should().NotBeNull("a normal return still succeeds");
         (await store.GetCancellationRequestsAsync("node-b", Ct)).Should().BeEmpty();
         var succeeded = (await store.GetJobAsync(other, Ct))!;
         (succeeded.State, succeeded.CancellationRequested).Should().Be((JobState.Succeeded, true), "the request stays recorded");
@@ -111,11 +111,11 @@ public sealed class CancellationStoreTests(PostgresServer server)
         var claimed = (await store.ClaimJobAsync(Claim(), Ct))!;
         var cursor = new Dictionary<string, string>(StringComparer.Ordinal) { ["cursor"] = "\"42\"" };
 
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeFalse("no cancellation was requested");
+        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeNull("no cancellation was requested");
         await store.CancelJobAsync(id, "operator", Ct);
-        (await store.MarkJobCancelledAsync(id, "another-token", "node-a", null, null, Ct)).Should().BeFalse();
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", Failure(), cursor, Ct)).Should().BeTrue();
-        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeFalse("repeating it changes nothing");
+        (await store.MarkJobCancelledAsync(id, "another-token", "node-a", null, null, Ct)).Should().BeNull();
+        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", Failure(), cursor, Ct)).Should().NotBeNull();
+        (await store.MarkJobCancelledAsync(id, claimed.LeaseToken, "node-a", null, null, Ct)).Should().BeNull("repeating it changes nothing");
 
         var job = (await store.GetJobAsync(id, Ct))!;
         (job.State, job.Attempt, job.LeaseOwner, job.LeaseExpiresAt).Should().Be((JobState.Cancelled, 1, (string?)null, (DateTimeOffset?)null));
@@ -151,7 +151,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
 
         var marked = await store.MarkJobFailedAsync(id, claimed.LeaseToken, "node-a", Failure(), delay, reason, null, Ct);
 
-        marked.Should().Be(lands);
+        (marked is not null).Should().Be(lands);
         var job = (await store.GetJobAsync(id, Ct))!;
         job.State.Should().Be(lands ? JobState.DeadLettered : JobState.Processing);
         (await store.GetJobHistoryAsync(id, Ct))!.Should().HaveCount(lands ? 3 : 2);
@@ -266,7 +266,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
                 (job.State, job.CancellationRequested, cancellation!.PreviousState, cancellation.Job.State)
                     .Should().Be((JobState.Processing, true, JobState.Processing, JobState.Processing), $"round {round}: a held job is never cancelled outright");
                 history.Should().NotContain(t => t.To == JobState.Cancelled, $"round {round}");
-                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().BeTrue();
+                (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
             }
         }
     }
