@@ -112,7 +112,8 @@ public interface IJobClient
     /// </para>
     /// <para>
     /// Each job created raises OnEnqueued, in the call's order, once all of them are stored. Under Inline execution each
-    /// job created runs before the call returns, in the call's order, as an enqueue's job does.
+    /// job created runs before the call returns, in the call's order, as an enqueue's job does, unless it is deferred
+    /// behind its concurrency key or held back by its rate limit.
     /// </para>
     /// </remarks>
     /// <typeparam name="TJob">The job type.</typeparam>
@@ -278,7 +279,8 @@ public interface IJobClient
     /// </para>
     /// <para>
     /// Tell a finish from a timeout by the returned job's <see cref="JobInfo.State"/>. On a node that runs jobs inline,
-    /// an enqueued job has finished by the time EnqueueAsync returns, so the wait returns at once.
+    /// an enqueued job has finished by the time EnqueueAsync returns, so the wait returns at once, unless it was deferred
+    /// behind its concurrency key or held back by its rate limit, when it waits for the run that takes it.
     /// </para>
     /// </remarks>
     /// <param name="jobId">The job's id.</param>

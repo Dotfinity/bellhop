@@ -1143,8 +1143,8 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2250, EventName = "InlineJobDeferred", Level = LogLevel.Information,
         Message = "Job {JobId} (\"{JobName}\") is enqueued, but its concurrency key \"{ConcurrencyKey}\" is held by as many " +
             "processing jobs as its Max, so Inline execution deferred it: the call goes on without it, and the call of the next " +
-            "inline run with the key to end in this process runs it. While only other processes hold the key, it waits for a " +
-            "worker or the test harness's drain.")]
+            "inline run with the key to end in this process runs it. While no inline run in this process holds the key, it " +
+            "waits for a worker or the test harness's drain.")]
     public static partial void InlineJobDeferred(ILogger logger, JobId jobId, string jobName, string concurrencyKey);
 
     [LoggerMessage(EventId = 2251, EventName = "InlineJobRateLimited", Level = LogLevel.Information,
@@ -1161,7 +1161,7 @@ internal static partial class BellhopLog
     public static partial void InlineReleasedJobNotClaimed(ILogger logger, JobId jobId, string jobName, string queue);
 
     [LoggerMessage(EventId = 2253, EventName = "InlineRunsTooDeep", Level = LogLevel.Warning,
-        Message = "Inline execution did not run the {Count} jobs a call stored, starting with job {JobId} (\"{JobName}\"): the " +
+        Message = "Inline execution did not run the jobs a call stored ({Count}), starting with job {JobId} (\"{JobName}\"): the " +
             "call is nested in {Depth} inline runs, the most it allows. The jobs stay enqueued and the call throws. Work that " +
             "enqueues itself recursively can schedule its next job instead, and a test can run it with the test harness's " +
             "RunPendingAsync.")]

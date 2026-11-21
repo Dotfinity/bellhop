@@ -150,7 +150,8 @@ public interface IRecurringJobManager
     /// is built as an enqueue of the job type builds it, with the job type's queue, priority, retries and timeout and no
     /// unique key. Waiting occurrences start one at a time, in the order they were created, on a worker node within
     /// about PollInterval of the earlier ones finishing. Under Inline execution an occurrence that starts runs before the
-    /// call returns, as an enqueue's job does.
+    /// call returns, as an enqueue's job does, unless it is deferred behind its concurrency key or held back by its rate
+    /// limit.
     /// </para>
     /// </remarks>
     /// <param name="name">The recurring job's name.</param>

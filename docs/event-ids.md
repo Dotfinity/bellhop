@@ -5,7 +5,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 | Range | Package | Events |
 |---|---|---|
 | 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules |
-| 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls |
+| 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls; from 2250 inline continuations and keys |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000–4999 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
 
@@ -226,10 +226,10 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2234 | BatchRemoved | Information | Batch {BatchId} ("{BatchName}"), {State}, was removed by retention cleanup on node {Node} with its {MemberCount} stored members, each past its state's retention. |
 | 2235 | BatchReadFailed | Error | Bellhop could not read batch {BatchId} from the store. The failure is thrown to the caller. |
 | 2240 | OutboundRequestRefused | Warning | Job {JobId} ("{JobName}") was refused its outbound request to host {Host} by the {Rule} rule before it was sent, and the job is dead-lettered without a retry. |
-| 2250 | InlineJobDeferred | Information | Job {JobId} ("{JobName}") is enqueued, but its concurrency key "{ConcurrencyKey}" is held by as many processing jobs as its Max, so Inline execution deferred it: the call goes on without it, and the call of the next inline run with the key to end in this process runs it. While only other processes hold the key, it waits for a worker or the test harness's drain. |
+| 2250 | InlineJobDeferred | Information | Job {JobId} ("{JobName}") is enqueued, but its concurrency key "{ConcurrencyKey}" is held by as many processing jobs as its Max, so Inline execution deferred it: the call goes on without it, and the call of the next inline run with the key to end in this process runs it. While no inline run in this process holds the key, it waits for a worker or the test harness's drain. |
 | 2251 | InlineJobRateLimited | Information | Job {JobId} ("{JobName}") is enqueued, but its rate limit is reached in the current window, so Inline execution did not run it: the call goes on without it, and it stays enqueued for a worker or the test harness's drain to run once the window allows. |
 | 2252 | InlineReleasedJobNotClaimed | Warning | Job {JobId} ("{JobName}") in queue "{Queue}" was enqueued by another job's outcome, or deferred behind its concurrency key, but Inline execution could not claim it to run it in this call: the maintenance pause is on, or the queue is paused or at its concurrency limit. It stays enqueued for a worker or the test harness's drain, as it would wait in production. |
-| 2253 | InlineRunsTooDeep | Warning | Inline execution did not run the {Count} jobs a call stored, starting with job {JobId} ("{JobName}"): the call is nested in {Depth} inline runs, the most it allows. The jobs stay enqueued and the call throws. Work that enqueues itself recursively can schedule its next job instead, and a test can run it with the test harness's RunPendingAsync. |
+| 2253 | InlineRunsTooDeep | Warning | Inline execution did not run the jobs a call stored ({Count}), starting with job {JobId} ("{JobName}"): the call is nested in {Depth} inline runs, the most it allows. The jobs stay enqueued and the call throws. Work that enqueues itself recursively can schedule its next job instead, and a test can run it with the test harness's RunPendingAsync. |
 
 ### Bellhop.Dashboard
 
