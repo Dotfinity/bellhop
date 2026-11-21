@@ -20,7 +20,8 @@ namespace Bellhop.Execution;
 /// <remarks>
 /// <para>
 /// Nothing runs in the background: the handler is awaited in the caller's flow, with no task of its own, so it starts on
-/// the caller's thread, and it gets the caller's token. No lease is renewed and no timeout is enforced: the caller waits
+/// the caller's thread, and it gets the caller's token. One gate guards every claim this runner makes, so a claim that
+/// waits for another call's resumes on a pool thread, and its handler starts there. No lease is renewed and no timeout is enforced: the caller waits
 /// for the handler however long it runs. A job's cancellation, requested while it ran, is read once the handler has
 /// ended, and decides the outcome as on a worker: a handler that threw OperationCanceledException makes the job
 /// cancelled, and so does a failure that would be retried, which only a run with retries has.
@@ -34,7 +35,9 @@ namespace Bellhop.Execution;
 /// <para>
 /// A job whose concurrency key is held by as many processing jobs as its Max is deferred: it stays enqueued, the call goes
 /// on without it, and the call of the next inline run with that key to end in this process runs it. A holder in another
-/// process never runs it: it waits for a worker or the harness's drain. A job whose rate limit is reached is not run and
+/// process, or one the harness's drain runs, never runs it: it waits for a worker or the drain, and stays registered here
+/// until an inline run with the key ends, which passes over it once it is no longer enqueued. A held key is judged
+/// after the processing controls, so a job that its queue's concurrency limit also refuses is not deferred. A job whose rate limit is reached is not run and
 /// stays enqueued for a worker or the drain, which judge the rate when they claim. The LongRunning limit is a worker's
 /// option, so a run here is never judged by it.
 /// </para>
@@ -46,7 +49,8 @@ namespace Bellhop.Execution;
 /// <para>
 /// A failure of the store itself is thrown at once and ends the call's remaining work. A write of the outcome that fails
 /// is not tried again: the caller gets the store's exception, and the job is left processing under its lease. The
-/// caller's cancellation is checked before each job after the first; what has not run yet stays as the store has it.
+/// caller's cancellation is checked before each job after the first; what has not run yet stays as the store has it, and
+/// the caller gets OperationCanceledException even when a job it ran threw first.
 /// </para>
 /// <para>
 /// A run is traced and measured as a worker's run is: a consumer span whose parent is the trace context stored on the job,
@@ -103,9 +107,10 @@ internal sealed class InlineRunner(
         if (_depth.Value >= MaxInlineDepth)
         {
             var job = created[0];
+            var stored = created.Count == 1 ? "the job" : $"the {created.Count} jobs";
             BellhopLog.InlineRunsTooDeep(logger, created.Count, job.Id, job.Name, _depth.Value);
             throw new InvalidOperationException(
-                $"Inline execution did not run the {created.Count} jobs this call stored, starting with job {job.Id} (\"{job.Name}\"): " +
+                $"Inline execution did not run {stored} this call stored, starting with job {job.Id} (\"{job.Name}\"): " +
                 $"the call is nested in {_depth.Value} inline runs, each a handler's call inside another job's run, the most it " +
                 "allows. The jobs stay enqueued. Work that enqueues itself recursively can schedule its next job instead, which " +
                 "only stores it, and a test can run it with the test harness's RunPendingAsync.");
@@ -254,16 +259,20 @@ internal sealed class InlineRunner(
                 return null;
             }
 
-            ct.ThrowIfCancellationRequested();
-
             while (waiting.First is { } next)
             {
+                ct.ThrowIfCancellationRequested();
                 var job = next.Value;
                 var claim = await ClaimByIdAsync(store, job, ct).ConfigureAwait(false);
                 switch (claim.Outcome)
                 {
                     case JobClaimByIdOutcome.Claimed:
                         waiting.RemoveFirst();
+                        if (waiting.Count == 0)
+                        {
+                            _deferred.Remove(key);
+                        }
+
                         return claim.Claimed;
                     case JobClaimByIdOutcome.ConcurrencyKeyHeld:
                         // Another holder took the key since: it takes this job when it ends.

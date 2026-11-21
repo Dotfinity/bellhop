@@ -349,6 +349,41 @@ public sealed class InlineDeferralTests
             .Should().Be("it is no longer enqueued, as another node claimed it first or it was cancelled or deleted");
     }
 
+    [Fact]
+    [Trait("Req", "INV-137")]
+    public async Task ADeferredJobThatCancelsTheCallersToken_AsTheLastOneBehindItsKey_EndsTheCallNormally()
+    {
+        var script = new Script();
+        using var cancel = new CancellationTokenSource();
+        script.On(1, async (_, _, client, ct) => await client.EnqueueAsync(new TenantJob(2), ct: ct));
+        script.On(2, (_, _, _, _) => cancel.CancelAsync());
+        await using var harness = await InlineHarness.StartAsync(script);
+
+        await harness.Client.EnqueueAsync(new TenantJob(1), ct: cancel.Token);
+
+        script.Runs.Select(run => run.Key).Should().Equal(1, 2);
+        harness.Jobs<TenantJob>().Should().AllSatisfy(job => job.State.Should().Be(JobState.Succeeded), "nothing was left to stop");
+    }
+
+    [Fact]
+    [Trait("Req", "INV-137")]
+    public async Task ADeferredJobCancelledBeforeItsHolderEnds_IsPassedOver_AndTheNextOneBehindTheKeyRuns()
+    {
+        var script = new Script();
+        script.On(1, async (_, _, client, ct) =>
+        {
+            var cancelled = await client.EnqueueAsync(new TenantJob(2), ct: ct);
+            await client.EnqueueAsync(new TenantJob(3), ct: ct);
+            await client.CancelAsync(cancelled.JobId, ct);
+        });
+        await using var harness = await InlineHarness.StartAsync(script);
+
+        await harness.Client.EnqueueAsync(new TenantJob(1), ct: Ct);
+
+        script.Runs.Select(run => run.Key).Should().Equal(1, 3);
+        harness.Jobs<TenantJob>().Select(job => job.State).Should().Equal(JobState.Succeeded, JobState.Cancelled, JobState.Succeeded);
+    }
+
     /// <summary>Cancels each job as soon as it is enqueued, before Inline execution claims it.</summary>
     private sealed class CancelOnEnqueued : IJobEvents
     {
