@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>Bellhop.EntityFrameworkCore</PackageId>
+    <RootNamespace>Bellhop.EntityFrameworkCore</RootNamespace>
+    <Description>dbContext.EnqueueAsync(job) for Bellhop: enqueue a job inside the DbContext's current transaction, on a store that shares the application's database, so the job exists exactly when the transaction commits.</Description>
+    <!-- This assembly's own code is trim-safe; whether the application's EF Core model is, EF Core's analysis says. -->
+    <IsTrimmable>true</IsTrimmable>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+  </ItemGroup>
+
+  <!-- An application that installs only this package gets the core's analyzers too: NuGet keeps them back by default. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Bellhop\Bellhop.csproj" PrivateAssets="contentfiles;build" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Bellhop.EntityFrameworkCore.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -111,6 +111,26 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
             .Should().BeEmpty();
 
     [Fact]
+    [Trait("Req", "TECH-49")]
+    [Trait("Req", "TECH-50")]
+    [Trait("Req", "TECH-9")]
+    [Trait("Req", "TECH-48")]
+    public void EntityFrameworkCorePackage_ShipsOnEfCoreAndTheCoreAtItsOwnVersion_AndNoOtherPackageDependsOnEither()
+    {
+        var package = Packages.Should().ContainSingle(p => p.Id == DependencyAudit.EntityFrameworkCorePackage).Subject;
+
+        package.Dependencies.Select(d => d.Id).Should().Contain("Microsoft.EntityFrameworkCore.Relational");
+        package.Dependencies.Where(d => d.Id == "Bellhop").Should().NotBeEmpty()
+            .And.OnlyContain(d => d.VersionRange == $"[{package.Version}]", "first-party packages pin each other exactly");
+        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.EntityFrameworkCore.dll", StringComparison.Ordinal));
+        Packages.Where(p => p.Id != package.Id)
+            .SelectMany(p => p.Dependencies
+                .Where(d => d.Id == package.Id || d.Id.Contains("EntityFrameworkCore", StringComparison.OrdinalIgnoreCase))
+                .Select(d => $"{p.Id} -> {d.Id}"))
+            .Should().BeEmpty("only an application that installs the package gets Entity Framework Core");
+    }
+
+    [Fact]
     [Trait("Req", "TECH-89")]
     public void NoPackage_DependsOnSignalR_AndTheDashboardsNuspecNamesNone()
     {

@@ -3,6 +3,7 @@
     <Project Path="src/Bellhop/Bellhop.csproj" />
     <Project Path="src/Bellhop.Analyzers/Bellhop.Analyzers.csproj" />
     <Project Path="src/Bellhop.Dashboard/Bellhop.Dashboard.csproj" />
+    <Project Path="src/Bellhop.EntityFrameworkCore/Bellhop.EntityFrameworkCore.csproj" />
     <Project Path="src/Bellhop.PostgreSql/Bellhop.PostgreSql.csproj" />
     <Project Path="src/Bellhop.Testing/Bellhop.Testing.csproj" />
   </Folder>
@@ -17,6 +18,7 @@
     <Project Path="tests/Bellhop.BuildTooling.Tests/Bellhop.BuildTooling.Tests.csproj" />
     <Project Path="tests/Bellhop.Dashboard.Tests/Bellhop.Dashboard.Tests.csproj" />
     <Project Path="tests/Bellhop.Docs.Tests/Bellhop.Docs.Tests.csproj" />
+    <Project Path="tests/Bellhop.EntityFrameworkCore.Tests/Bellhop.EntityFrameworkCore.Tests.csproj" />
     <Project Path="tests/Bellhop.MeasuredNode/Bellhop.MeasuredNode.csproj" />
     <Project Path="tests/Bellhop.Packaging.Tests/Bellhop.Packaging.Tests.csproj" />
     <Project Path="tests/Bellhop.PostgreSql.Tests/Bellhop.PostgreSql.Tests.csproj" />

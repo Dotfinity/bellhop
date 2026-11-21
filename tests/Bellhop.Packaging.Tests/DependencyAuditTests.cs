@@ -184,6 +184,60 @@ public sealed class DependencyAuditTests
         DependencyAudit.DataAccessViolations("Bellhop.PostgreSql", Read(assets)).Should().ContainSingle();
     }
 
+    [Theory]
+    [Trait("Req", "TECH-49")]
+    [Trait("Req", "TECH-48")]
+    [InlineData("Microsoft.EntityFrameworkCore")]
+    [InlineData("Microsoft.EntityFrameworkCore.Relational")]
+    [InlineData("Microsoft.EntityFrameworkCore.Abstractions")]
+    [InlineData("Microsoft.EntityFrameworkCore.Analyzers")]
+    public void EfCoreItselfInTheEntityFrameworkCorePackage_Passes(string id)
+    {
+        var assets = Assets(direct: ["Microsoft.EntityFrameworkCore.Relational"], packages: new() { ["Microsoft.EntityFrameworkCore.Relational"] = [id], [id] = [] });
+
+        DependencyAudit.DataAccessViolations("Bellhop.EntityFrameworkCore", Read(assets)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-49")]
+    [Trait("Req", "TECH-36")]
+    [Trait("Req", "TECH-48")]
+    [InlineData("Npgsql.EntityFrameworkCore.PostgreSQL")]
+    [InlineData("Microsoft.EntityFrameworkCore.SqlServer")]
+    [InlineData("Microsoft.EntityFrameworkCore.Sqlite")]
+    [InlineData("Microsoft.EntityFrameworkCore.InMemory")]
+    [InlineData("Microsoft.EntityFrameworkCore.Design")]
+    [InlineData("Dapper")]
+    public void AProviderToolOrDapperInTheEntityFrameworkCorePackage_Fails(string id)
+    {
+        var assets = Assets(
+            direct: ["Microsoft.EntityFrameworkCore.Relational", id],
+            packages: new() { ["Microsoft.EntityFrameworkCore.Relational"] = [], [id] = [] });
+
+        DependencyAudit.DataAccessViolations("Bellhop.EntityFrameworkCore", Read(assets))
+            .Should().ContainSingle().Which.Should().StartWith("TECH-36 TECH-48: Bellhop.EntityFrameworkCore depends on " + id);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-9")]
+    [Trait("Req", "TECH-48")]
+    [Trait("Req", "TECH-49")]
+    [InlineData("Bellhop")]
+    [InlineData("Bellhop.PostgreSql")]
+    [InlineData("Bellhop.Dashboard")]
+    [InlineData("Bellhop.Testing")]
+    [InlineData("Bellhop.EntityFrameworkCore.Extras")]
+    public void EfCoreItselfInAnyOtherPackage_Fails_NamingTheOnePackageThatMayReferenceIt(string packageId)
+    {
+        var assets = Assets(
+            direct: [],
+            packages: new() { ["Microsoft.EntityFrameworkCore.Relational"] = ["Microsoft.EntityFrameworkCore"], ["Microsoft.EntityFrameworkCore"] = [] },
+            projects: new() { ["Bellhop.EntityFrameworkCore"] = ["Microsoft.EntityFrameworkCore.Relational"] });
+
+        DependencyAudit.DataAccessViolations(packageId, Read(assets)).Should().HaveCount(2)
+            .And.AllSatisfy(v => v.Should().Contain("only Bellhop.EntityFrameworkCore references Entity Framework Core"));
+    }
+
     [Fact]
     [Trait("Req", "TECH-36")]
     public void PlainAdoNetProvider_Passes()

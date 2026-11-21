@@ -25,6 +25,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Bellhop.PostgreSql.Tests" />
+    <InternalsVisibleTo Include="Bellhop.EntityFrameworkCore.Tests" />
   </ItemGroup>
 
 </Project>

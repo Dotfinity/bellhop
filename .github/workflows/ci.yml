@@ -86,3 +86,9 @@ jobs:
         env:
           BELLHOP_POSTGRES_IMAGE: postgres:${{ matrix.postgres }}-alpine
         run: dotnet test --project tests/Bellhop.PostgreSql.Tests -c "$CONFIGURATION"
+
+      # A process of its own: the PostgreSQL suite checks that Entity Framework Core is never loaded beside the store.
+      - name: INV-101 REQ-431 TECH-49 DbContext tests on PostgreSQL ${{ matrix.postgres }}
+        env:
+          BELLHOP_POSTGRES_IMAGE: postgres:${{ matrix.postgres }}-alpine
+        run: dotnet test --project tests/Bellhop.EntityFrameworkCore.Tests -c "$CONFIGURATION"

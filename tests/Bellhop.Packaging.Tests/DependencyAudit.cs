@@ -111,14 +111,30 @@ public static class DependencyAudit
             .Select(p => $"TECH-51: {packageId} depends on the distributed-lock library {p.Id} {p.Version}.");
 
     /// <summary>
-    /// The SQL stores use plain ADO.NET, and no store needs a DbContext: no package may bring in EF Core, an EF Core
-    /// provider (Npgsql.EntityFrameworkCore.PostgreSQL and the like) or Dapper.
+    /// The SQL stores use plain ADO.NET, and no store needs a DbContext: only Bellhop.EntityFrameworkCore may bring in
+    /// Entity Framework Core, and only EF Core itself, so the application picks its provider. No package may bring in an
+    /// EF Core provider (Npgsql.EntityFrameworkCore.PostgreSQL and the like) or Dapper.
     /// </summary>
     public static IEnumerable<string> DataAccessViolations(string packageId, RuntimeDependencies dependencies) =>
         dependencies.Packages
             .Where(p => p.Id.Contains("EntityFrameworkCore", StringComparison.OrdinalIgnoreCase) || p.Id.Equals("Dapper", StringComparison.OrdinalIgnoreCase) || Starts(p.Id, "Dapper."))
+            .Where(p => !(packageId.Equals(EntityFrameworkCorePackage, StringComparison.OrdinalIgnoreCase) && EntityFrameworkCoreItself.Contains(p.Id)))
             .DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
-            .Select(p => $"TECH-36 TECH-48: {packageId} depends on {p.Id} {p.Version}; the SQL stores use plain ADO.NET, without EF Core or Dapper.");
+            .Select(p => packageId.Equals(EntityFrameworkCorePackage, StringComparison.OrdinalIgnoreCase)
+                ? $"TECH-36 TECH-48: {packageId} depends on {p.Id} {p.Version}; it references Entity Framework Core itself, without a provider or Dapper."
+                : $"TECH-36 TECH-48: {packageId} depends on {p.Id} {p.Version}; only {EntityFrameworkCorePackage} references Entity Framework Core, and the SQL stores use plain ADO.NET, without EF Core or Dapper.");
+
+    /// <summary>The one first-party package that may reference Entity Framework Core.</summary>
+    public const string EntityFrameworkCorePackage = "Bellhop.EntityFrameworkCore";
+
+    /// <summary>Entity Framework Core's own packages, as opposed to its providers and tools.</summary>
+    public static IReadOnlySet<string> EntityFrameworkCoreItself { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "Microsoft.EntityFrameworkCore",
+        "Microsoft.EntityFrameworkCore.Abstractions",
+        "Microsoft.EntityFrameworkCore.Analyzers",
+        "Microsoft.EntityFrameworkCore.Relational",
+    };
 
     /// <summary>The dashboard's live updates are Server-Sent Events: no package may bring in SignalR, client or server.</summary>
     public static IEnumerable<string> SignalRViolations(string packageId, RuntimeDependencies dependencies) =>

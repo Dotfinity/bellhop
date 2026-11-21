@@ -23,6 +23,7 @@
     <!-- Referenced for the event id catalogue, which reads every package's log events. -->
     <ProjectReference Include="..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
     <ProjectReference Include="..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
+    <ProjectReference Include="..\..\src\Bellhop.EntityFrameworkCore\Bellhop.EntityFrameworkCore.csproj" />
   </ItemGroup>
 
   <ItemGroup>
