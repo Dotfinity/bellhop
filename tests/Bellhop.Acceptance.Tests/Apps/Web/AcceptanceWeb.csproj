@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    The getting-started application built from the packages: the harness copies every source of
+    docs/snippets/Bellhop.Docs.GettingStarted here unchanged, Program.cs included, next to Acceptance/, which adds only
+    what the page leaves to the application.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Bellhop.Docs.GettingStarted</RootNamespace>
+    <!-- The page's types are in the global namespace, as the five-minute path shows them. -->
+    <NoWarn>$(NoWarn);CA1050</NoWarn>
+  </PropertyGroup>
+
+  <!-- Only the store and the dashboard, as the page adds them: they bring the matching Bellhop. -->
+  <ItemGroup>
+    <PackageReference Include="Bellhop.PostgreSql" Version="$(BellhopVersion)" />
+    <PackageReference Include="Bellhop.Dashboard" Version="$(BellhopVersion)" />
+  </ItemGroup>
+
+</Project>
