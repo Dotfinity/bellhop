@@ -41,7 +41,9 @@ internal sealed class AlertsLifecycle : IAsyncDisposable
     /// </summary>
     /// <param name="alerts">Defines the node's rules and channels.</param>
     /// <param name="options">Changes the node's options after the allowlist is set.</param>
-    public async Task<LifecycleNode> StartNodeAsync(Action<BellhopAlertsBuilder> alerts, Action<BellhopOptions>? options = null)
+    /// <param name="configure">Changes the node's registration further, such as its services.</param>
+    public async Task<LifecycleNode> StartNodeAsync(
+        Action<BellhopAlertsBuilder> alerts, Action<BellhopOptions>? options = null, Action<BellhopBuilder>? configure = null)
     {
         var node = LifecycleNode.Create(Store, Clock, Resolver, b =>
         {
@@ -51,6 +53,7 @@ internal sealed class AlertsLifecycle : IAsyncDisposable
                 options?.Invoke(o);
             });
             b.AddAlerts(alerts);
+            configure?.Invoke(b);
         });
         await node.Node.Host.StartAsync(Ct);
         _running.Add(node);

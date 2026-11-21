@@ -132,6 +132,11 @@ internal sealed class NotificationSender(
                     {
                         return;
                     }
+                    catch (Exception exception)
+                    {
+                        // The loop must outlive any failure: while it is down this node keeps the lease and nothing is sent.
+                        BellhopLog.NotificationSendingError(logger, "the due notification deliveries", exception);
+                    }
                 }
             }
 
@@ -154,9 +159,19 @@ internal sealed class NotificationSender(
         return Parallel.ForEachAsync(due, parallel, async (delivery, ct) =>
         {
             // A lease lost, or taken again under a new token, since the read: the next read finds what is due then.
-            if (heldLease()?.Token == token)
+            if (heldLease()?.Token != token)
+            {
+                return;
+            }
+
+            try
             {
                 await DeliverAsync(store, token, delivery, byName.GetValueOrDefault(delivery.Rule), ct).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (!ct.IsCancellationRequested)
+            {
+                // Thrown out of the loop, it would cancel the other deliveries' sends.
+                BellhopLog.NotificationSendingError(logger, $"notification delivery {delivery.Id}", exception);
             }
         });
     }

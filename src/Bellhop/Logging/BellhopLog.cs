@@ -271,6 +271,11 @@ internal static partial class BellhopLog
             "store last recorded it, and is tried again once it is due.")]
     public static partial void NotificationDeliveryWriteFailed(ILogger logger, long deliveryId, string write, Exception exception);
 
+    [LoggerMessage(EventId = 1074, EventName = "NotificationSendingError", Level = LogLevel.Error,
+        Message = "Bellhop failed unexpectedly while sending {What} on this node, which holds the notification lease. The " +
+            "deliveries stay as the store last recorded them, and are tried again once they are due.")]
+    public static partial void NotificationSendingError(ILogger logger, string what, Exception exception);
+
     [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
         Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +
             "The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job.")]

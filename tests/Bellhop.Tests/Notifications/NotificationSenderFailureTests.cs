@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using Bellhop.Notifications;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Bellhop.Tests.Notifications;
@@ -273,6 +274,47 @@ public sealed class NotificationSenderFailureTests
         webhook.Calls.Where(c => c.DeliveryId == first.Id).Select(c => c.Attempt).Should().Equal(claim ? [1] : [1, 2], "a sent message whose outcome was lost is sent again");
     }
 
+    [Fact]
+    [Trait("Req", "REQ-407")]
+    [Trait("Req", "REQ-408")]
+    [Trait("Req", "INV-411")]
+    public async Task AnUnexpectedFailureWhileHandlingOneDelivery_IsLoggedAsAnError_WithoutCancellingTheOtherSendsOfItsPoll_AndTheSenderGoesOn()
+    {
+        await using var lifecycle = new AlertsLifecycle();
+        await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
+        var sink = new BreakingLoggerProvider();
+        var node = await lifecycle.StartNodeAsync(Hook(webhook.Url), configure: b => b.Services.AddSingleton<ILoggerProvider>(sink));
+        var first = await lifecycle.CreateDeliveryAsync(Rule, "job-1");
+        var second = await lifecycle.CreateDeliveryAsync(Rule, "job-2");
+        sink.BreakOnSentOf(first.Id);
+
+        // The second channel answers only once the first delivery's handling has thrown, so a cancelled poll would cut it off.
+        webhook.Answer = async (call, e) =>
+        {
+            if (call.DeliveryId == second.Id)
+            {
+                await sink.Broke;
+                await Task.Delay(200, Ct);
+            }
+
+            await e.RespondAsync(200);
+        };
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(second.Id).State == NotificationDeliveryState.Sent, "the second delivery was sent", Poll);
+
+        lifecycle.Delivery(first.Id).State.Should().Be(NotificationDeliveryState.Sent, "its write landed before the log entry after it threw");
+        var error = node.Logged("NotificationSendingError").Should().ContainSingle().Subject;
+        (error.EventId.Id, error.Level, error.Value("What")).Should().Be((1074, LogLevel.Error, (object?)$"notification delivery {first.Id}"));
+        error.Exception!.ToString().Should().Contain(BreakingLoggerProvider.Failure);
+
+        var third = await lifecycle.CreateDeliveryAsync(Rule, "job-3");
+        await lifecycle.RunUntilAsync(() => lifecycle.Delivery(third.Id).State == NotificationDeliveryState.Sent, "a later delivery was sent", Poll);
+        webhook.Calls.Select(c => c.DeliveryId).Should().BeEquivalentTo([first.Id, second.Id, third.Id]);
+
+        await lifecycle.StopNodeAsync(node);
+        (await lifecycle.Store.GetNotificationLeaseAsync(Ct)).Should().BeNull("the node stopped cleanly and released the lease");
+        node.Logged("NotificationLeaseReleased").Should().ContainSingle();
+    }
+
     private static Action<BellhopAlertsBuilder> Hook(Uri url) => alerts => alerts
         .AddRule(new NotificationRule { Name = Rule, Trigger = NotificationTrigger.DeadLettered, Channel = Channel })
         .AddChannel(new NotificationChannel { Name = Channel, Type = NotificationChannelType.Webhook, Url = url });
@@ -289,4 +331,41 @@ public sealed class NotificationSenderFailureTests
     private static DateTimeOffset NextPoll(LifecycleNode node) => node.Waits.WaitsOf(Poll)[^1] + Poll;
 
     private static DateTimeOffset NextRenewal(LifecycleNode node) => node.Waits.WaitsOf(node.Interval)[^1] + node.Interval;
+
+    /// <summary>A log sink that throws on the entry that says one delivery was sent, as a broken logging provider would.</summary>
+    private sealed class BreakingLoggerProvider : ILoggerProvider
+    {
+        public const string Failure = "The log sink broke.";
+
+        private readonly TaskCompletionSource _broke = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private long _deliveryId = -1;
+
+        public Task Broke => _broke.Task;
+
+        public void BreakOnSentOf(long deliveryId) => Interlocked.Exchange(ref _deliveryId, deliveryId);
+
+        public ILogger CreateLogger(string categoryName) => new Breaking(this);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class Breaking(BreakingLoggerProvider provider) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                if (eventId.Name == "NotificationDeliverySent"
+                    && state is IReadOnlyList<KeyValuePair<string, object?>> values
+                    && values.Any(v => v.Key == "DeliveryId" && Equals(v.Value, Interlocked.Read(ref provider._deliveryId))))
+                {
+                    provider._broke.TrySetResult();
+                    throw new InvalidOperationException(Failure);
+                }
+            }
+        }
+    }
 }
