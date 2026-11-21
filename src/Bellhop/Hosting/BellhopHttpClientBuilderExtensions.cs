@@ -4,37 +4,42 @@ using Bellhop.Http;
 #pragma warning disable IDE0130 // In the namespace it extends, so UseForBellhopHttpJobs needs no using.
 namespace Microsoft.Extensions.DependencyInjection;
 
-/// <summary>Opts named HttpClient registrations in for Bellhop's HTTP jobs.</summary>
+/// <summary>Opts named HttpClient registrations in for Bellhop's HTTP jobs and webhook notification channels.</summary>
 public static class BellhopHttpClientBuilderExtensions
 {
     /// <summary>
-    /// Lets HTTP jobs send through this named registration, referenced by its name in
-    /// <see cref="HttpRequestJob.ClientName"/>. Put the credentials and other secrets a job needs here, in a delegating
-    /// handler or the default request headers, never in the job's payload.
+    /// Lets HTTP jobs and webhook notification channels send through this named registration, referenced by its name in
+    /// <see cref="HttpRequestJob.ClientName"/> and <see cref="Bellhop.Notifications.NotificationChannel.ClientName"/>. Put
+    /// the credentials and other secrets a job or a webhook needs here, in a delegating handler or the default request
+    /// headers, never in the job's payload or the channel's URL.
     /// </summary>
     /// <remarks>
     /// <para>
     /// Bellhop follows redirects itself, under <see cref="BellhopOptions.MaxRedirects"/> and only to the same host, so it
     /// turns automatic redirects off on this registration's primary handler after the rest of its configuration, when the
     /// handler is a SocketsHttpHandler or an HttpClientHandler. A primary handler of another type must not follow
-    /// redirects itself. The registration's HttpClient timeout is not used: each job's own timeout is.
+    /// redirects itself. The registration's HttpClient timeout is not used: each job's own timeout is, and a webhook
+    /// channel's fixed 10 seconds.
     /// </para>
     /// <para>
     /// When the primary handler is a SocketsHttpHandler (the default one of <c>AddHttpClient(name)</c> is) without a
-    /// ConnectCallback, Bellhop sets one, which checks a job's connection against
+    /// ConnectCallback, Bellhop sets one, which checks the connection of a job or a webhook against
     /// <see cref="BellhopOptions.DestinationAllowlist"/> and the private-address rule again and connects only to the
     /// addresses it checked; the application's own requests through the registration connect as usual. With another
     /// primary handler, a ConnectCallback of the application's own, or a proxy, only the check made before each request
     /// holds, so a name that resolves to a private address only when the connection is made is not caught.
     /// </para>
     /// <para>
-    /// Microsoft.Extensions.Http's own logging of this registration writes no header value. A primary handler that keeps
-    /// cookies (the default one does) shares them among all the jobs that use the registration.
+    /// Microsoft.Extensions.Http's own logging of this registration writes no header value, but it writes each request's
+    /// URL with its path at Information: on a registration a webhook channel sends through, whose URL's path is a secret,
+    /// remove that logging with <c>RemoveAllLoggers()</c>, as the <see cref="HttpRequestJob.DefaultClientName"/>
+    /// registration does. A primary handler that keeps cookies (the default one does) shares them among all the jobs that
+    /// use the registration.
     /// </para>
     /// </remarks>
     /// <param name="builder">The named registration, from <c>services.AddHttpClient(name)</c>.</param>
     /// <param name="hosts">
-    /// The hosts jobs may send to through this registration, in the syntax of
+    /// The hosts jobs and webhooks may send to through this registration, in the syntax of
     /// <see cref="BellhopOptions.DestinationAllowlist"/>, which must permit them too. A job whose URL host, or a followed
     /// redirect's, none of them covers is refused before anything is sent to it. None, the default, lets jobs send through
     /// the registration to any host the allowlist permits, so a registration that carries credentials should list its

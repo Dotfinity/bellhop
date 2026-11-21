@@ -27,9 +27,16 @@ namespace Bellhop.Notifications;
 /// LeaseDuration / 3 apart, so an outage does not flood the log. Stopping releases the lease, so another alerts node can
 /// take it at once instead of after LeaseDuration.
 /// </para>
+/// <para>
+/// The duty starts and stops its <see cref="NotificationSender"/>, which sends the due deliveries while the duty holds
+/// the lease, on a loop of its own, so a slow channel never delays a renewal. A stop ends the sender before the lease is
+/// released.
+/// </para>
 /// </remarks>
 internal sealed class NotificationDuty(
     NotificationRules rules,
+    NotificationChannels channels,
+    NotificationSender sender,
     IOptions<BellhopOptions> options,
     NodeIdentity node,
     TimeProvider time,
@@ -45,13 +52,21 @@ internal sealed class NotificationDuty(
     private Task? _loop;
     private IJobStore? _store;
 
-    // The lease this node holds, and the rules it published under it. Only the loop touches them while it runs.
+    // The lease this node holds, and the rules it published under it. Only the loop writes them while it runs; the
+    // sender reads the lease, so it is written and read with Volatile.
     private NotificationLease? _lease;
     private IReadOnlyList<PublishedNotificationRule>? _published;
 
     /// <summary>The rules the node evaluates while it holds the lease.</summary>
     /// <exception cref="InvalidOperationException">A configured rule is not valid.</exception>
     public IReadOnlyList<PublishedNotificationRule> Rules => rules.Current;
+
+    /// <summary>The channels the node sends through while it holds the lease, by name.</summary>
+    /// <exception cref="InvalidOperationException">A channel is not valid.</exception>
+    public IReadOnlyDictionary<string, NotificationChannel> Channels => channels.Current;
+
+    /// <summary>The lease this node holds now; null while it holds none.</summary>
+    public NotificationLease? HeldLease => Volatile.Read(ref _lease);
 
     /// <summary>How often a pass runs: the heartbeat interval of a job's lease, LeaseDuration / 3.</summary>
     public TimeSpan Interval => options.Value.LeaseDuration / 3;
@@ -67,12 +82,13 @@ internal sealed class NotificationDuty(
         _store = store;
         var stopping = _stopping = new StopSignal();
         _loop = Task.Run(() => RunAsync(store, stopping.Token), CancellationToken.None);
+        sender.Start(store, () => HeldLease);
     }
 
     /// <summary>
-    /// Stops the duty, waits for the pass in progress, if any, to end, and releases the lease it holds, waiting at most
-    /// <see cref="StoreCallLimit"/> for the store. A second stop, made while the first is still waiting, waits for the
-    /// same pass.
+    /// Stops the duty and its sender, waits for the pass and the sends in progress, if any, to end, and then releases
+    /// the lease it holds, waiting at most <see cref="StoreCallLimit"/> for the store. A second stop, made while the first
+    /// is still waiting, waits for the same pass.
     /// </summary>
     public async Task StopAsync(CancellationToken ct)
     {
@@ -82,7 +98,7 @@ internal sealed class NotificationDuty(
         }
 
         await stopping.SignalAsync().ConfigureAwait(false);
-        await loop.WaitAsync(ct).ConfigureAwait(false);
+        await Task.WhenAll(loop.WaitAsync(ct), sender.StopAsync(ct)).ConfigureAwait(false);
         if (Interlocked.CompareExchange(ref _loop, null, loop) == loop)
         {
             Interlocked.CompareExchange(ref _stopping, null, stopping);
@@ -156,7 +172,7 @@ internal sealed class NotificationDuty(
         {
             if (await store.RenewNotificationLeaseAsync(lease.Token, leaseDuration, stopping).ConfigureAwait(false) is { } expiresAt)
             {
-                _lease = lease with { ExpiresAt = expiresAt };
+                Volatile.Write(ref _lease, lease with { ExpiresAt = expiresAt });
             }
             else
             {
@@ -218,7 +234,7 @@ internal sealed class NotificationDuty(
 
     private void Took(NotificationLease lease, TimeSpan leaseDuration, int ruleCount)
     {
-        _lease = lease;
+        Volatile.Write(ref _lease, lease);
         _published = null;
         BellhopLog.NotificationLeaseTaken(logger, leaseDuration, Interval, ruleCount);
     }
@@ -246,7 +262,7 @@ internal sealed class NotificationDuty(
 
     private void Lost()
     {
-        _lease = null;
+        Volatile.Write(ref _lease, null);
         _published = null;
         BellhopLog.NotificationLeaseLost(logger);
     }
@@ -258,7 +274,7 @@ internal sealed class NotificationDuty(
             return;
         }
 
-        _lease = null;
+        Volatile.Write(ref _lease, null);
         _published = null;
         using var limit = new CancellationTokenSource(StoreCallLimit, time);
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);

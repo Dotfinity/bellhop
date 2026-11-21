@@ -76,6 +76,7 @@ internal sealed class HttpRequestJobHandler(
                 new HttpMethod(job.Method.ToUpperInvariant()),
                 job.Url,
                 job.Body is not null,
+                keepsRequest: false,
                 (method, url, sendsBody) => CreateRequest(job, method, url, sendsBody),
                 (response, token) => JudgeAsync(job, ctx, response, sensitive, token),
                 ct).ConfigureAwait(false);

@@ -1,0 +1,153 @@
+using Bellhop.Notifications;
+
+namespace Bellhop.Tests.Notifications;
+
+/// <summary>
+/// A delivery's message, rendered from its rule's template: the placeholders <c>{rule}</c>, <c>{trigger}</c>,
+/// <c>{subject}</c>, <c>{deliveryId}</c> and <c>{createdAt}</c>, everything else literal, unknown placeholders included;
+/// the default messages; the <c>[Test] </c> prefix of a test delivery with a template; and every placed value
+/// neutralized, so it carries no control, format or separator character.
+/// </summary>
+public sealed class NotificationMessageTests
+{
+    private static readonly DateTimeOffset Created = new(2026, 11, 10, 9, 30, 5, TimeSpan.Zero);
+
+    public static TheoryData<NotificationTrigger> Triggers => [.. Enum.GetValues<NotificationTrigger>()];
+
+    private static NotificationDelivery Delivery(string rule = "dead-letters", string subject = "job-42", bool isTest = false, DateTimeOffset? createdAt = null) => new()
+    {
+        Id = 42,
+        Rule = rule,
+        Subject = subject,
+        State = NotificationDeliveryState.Pending,
+        IsTest = isTest,
+        CreatedAt = createdAt ?? Created,
+        UpdatedAt = createdAt ?? Created,
+        Node = "node-1",
+    };
+
+    private static NotificationRule Rule(string? template, NotificationTrigger trigger = NotificationTrigger.DeadLettered) =>
+        NotificationStoreChecks.Rule("dead-letters", trigger) with { Template = template };
+
+    private static string Render(NotificationRule rule, NotificationDelivery delivery) => NotificationMessage.Render(rule, delivery, static v => v);
+
+    [Fact]
+    [Trait("Req", "TECH-115")]
+    public void EveryPlaceholder_IsReplacedByItsValue_AndTheLiteralTextAroundThemIsKeptAsWritten()
+    {
+        var rendered = Render(
+            Rule("Rule={rule}; trigger={trigger}; subject={subject}; id={deliveryId}; at={createdAt}. <b>Runbook</b>: https://ops.example/r?a=1&b=2", NotificationTrigger.QueueDepth),
+            Delivery());
+
+        rendered.Should().Be("Rule=dead-letters; trigger=queueDepth; subject=job-42; id=42; at=2026-11-10T09:30:05Z. <b>Runbook</b>: https://ops.example/r?a=1&b=2");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-115")]
+    [MemberData(nameof(Triggers))]
+    public void TheTriggerPlaceholder_IsTheTriggersCamelCaseName(NotificationTrigger trigger)
+    {
+        var name = trigger.ToString();
+
+        Render(Rule("{trigger}", trigger), Delivery()).Should().Be(char.ToLowerInvariant(name[0]) + name[1..]);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-115")]
+    [InlineData(0, "2026-11-10T09:30:05Z")]
+    [InlineData(2, "2026-11-10T07:30:05Z")]
+    [InlineData(-5, "2026-11-10T14:30:05Z")]
+    public void TheCreatedAtPlaceholder_IsUtcToTheSecond_WhateverTheOffsetItWasReadWith(int offsetHours, string expected)
+    {
+        var at = new DateTimeOffset(2026, 11, 10, 9, 30, 5, TimeSpan.FromHours(offsetHours)).AddTicks(9_999_999);
+
+        Render(Rule("{createdAt}"), Delivery(createdAt: at)).Should().Be(expected);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-115")]
+    [InlineData("{Rule} {SUBJECT} { rule } {rule } {severity} {} {0}", "{Rule} {SUBJECT} { rule } {rule } {severity} {} {0}")]
+    [InlineData("{rule", "{rule")]
+    [InlineData("rule}", "rule}")]
+    [InlineData("{{rule}}", "{dead-letters}")]
+    [InlineData("}{rule}{", "}dead-letters{")]
+    [InlineData("{unknown{rule}}", "{unknowndead-letters}")]
+    [InlineData("{{subject}", "{job-42")]
+    [InlineData("", "")]
+    public void AnythingThatIsNotAPlaceholder_IsLiteralText_UnknownPlaceholdersIncluded(string template, string expected)
+    {
+        Render(Rule(template), Delivery()).Should().Be(expected);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-115")]
+    [InlineData("{rule}")]
+    [InlineData("{subject}{deliveryId}")]
+    [InlineData("{createdAt}")]
+    public void APlaceholderInAValue_IsNotExpandedAgain(string subject)
+    {
+        Render(Rule("{subject} / {rule}"), Delivery(subject: subject)).Should().Be($"{subject} / dead-letters");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-115")]
+    [Trait("Req", "TECH-116")]
+    [Trait("Req", "TECH-117")]
+    [Trait("Req", "TECH-118")]
+    public void ARuleWithoutATemplate_GetsTheDefaultMessage()
+    {
+        Render(Rule(null, NotificationTrigger.QueueDepth), Delivery(subject: "emails"))
+            .Should().Be("Bellhop alert: notification rule dead-letters (queueDepth) fired for emails.");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-409")]
+    public void ATestDeliveryOfARuleWithoutATemplate_GetsTheDefaultTestMessage_WithoutThePrefix()
+    {
+        Render(Rule(null), Delivery(subject: NotificationDelivery.TestSubject, isTest: true))
+            .Should().Be("Bellhop test alert for notification rule dead-letters (deadLettered), sent with 'send test' on the dashboard.");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-409")]
+    public void ATestDeliveryOfARuleWithATemplate_IsTheRenderedTemplate_AfterTheTestPrefix_AndARealOneHasNoPrefix()
+    {
+        var rule = Rule("{rule} fired for {subject}");
+
+        Render(rule, Delivery(subject: NotificationDelivery.TestSubject, isTest: true)).Should().Be("[Test] dead-letters fired for test");
+        Render(rule, Delivery(subject: "job-42")).Should().Be("dead-letters fired for job-42");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-115")]
+    [Trait("Req", "NFR-41")]
+    [InlineData("line\nbreak", "line\\u000abreak")]
+    [InlineData("cr\r\nlf", "cr\\u000d\\u000alf")]
+    [InlineData("tab\tbell\u0007esc\u001b[31m", "tab\\u0009bell\\u0007esc\\u001b[31m")]
+    [InlineData("del\u007fc1\u0085", "del\\u007fc1\\u0085")]
+    [InlineData("rlo\u202Egnp.exe", "rlo\\u202egnp.exe")]
+    [InlineData("zero\u200Bwidth\u200C\u200D\u2060\uFEFF", "zero\\u200bwidth\\u200c\\u200d\\u2060\\ufeff")]
+    [InlineData("isolates\u2066\u2067\u2068\u2069", "isolates\\u2066\\u2067\\u2068\\u2069")]
+    [InlineData("separators\u2028\u2029", "separators\\u2028\\u2029")]
+    [InlineData("emoji \U0001F680 and é", "emoji \U0001F680 and é")]
+    public void EveryPlacedValue_IsNeutralized_EachControlFormatAndSeparatorCharacterWrittenAsAnEscape(string subject, string expected)
+    {
+        Render(Rule("[{subject}]"), Delivery(subject: subject)).Should().Be($"[{expected}]");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-115")]
+    public void TheTransform_IsAppliedToEachNeutralizedValue_AndNeverToTheLiteralText()
+    {
+        var seen = new List<string>();
+
+        var rendered = NotificationMessage.Render(Rule("a.b {subject} c.d {rule}"), Delivery(subject: "x\ny"), v =>
+        {
+            seen.Add(v);
+            return $"<{v}>";
+        });
+
+        rendered.Should().Be("a.b <x\\u000ay> c.d <dead-letters>");
+        seen.Should().Equal("x\\u000ay", "dead-letters");
+    }
+}

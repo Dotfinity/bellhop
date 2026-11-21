@@ -11,8 +11,9 @@ namespace Bellhop.Http;
 /// <remarks>
 /// It runs after the rest of the handler configuration, the application's included, whatever the order of the calls.
 /// A primary handler other than SocketsHttpHandler or HttpClientHandler is trusted not to follow redirects. A
-/// SocketsHttpHandler without a ConnectCallback also gets <see cref="DestinationGuard.ConnectAsync"/>, so an HTTP job's
-/// connection reaches only an address the outbound rules checked; one with the application's own callback keeps it.
+/// SocketsHttpHandler without a ConnectCallback also gets <see cref="DestinationGuard.ConnectAsync"/>, so the connection
+/// of an HTTP job or a webhook channel reaches only an address the outbound rules checked; one with the application's
+/// own callback keeps it.
 /// </remarks>
 internal sealed class HttpJobClientFilter(IOptions<HttpJobClients> clients, DestinationGuard guard) : IHttpMessageHandlerBuilderFilter
 {

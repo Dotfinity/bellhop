@@ -15,6 +15,9 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
     // HttpClient's own limit when it follows redirects itself is 50; a chain longer than this is a loop, not a move.
     private const int MaxRedirects = 20;
 
+    // Past 20 attempts, 10 minutes apart from the fourth, an alert arrives hours late: it is no longer an alert.
+    private const int MaxNotificationAttempts = 20;
+
     // Longer is almost always the bare-number trap ("30" is 30 days), and a timer cannot wait past about 49 days.
     private static readonly TimeSpan MaxPollInterval = TimeSpan.FromDays(1);
 
@@ -192,6 +195,16 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
         if (FindCountProblem(nameof(BellhopOptions.MaxRedirects), options.MaxRedirects, 0, MaxRedirects, "0") is { } redirects)
         {
             return ValidateOptionsResult.Fail(redirects);
+        }
+
+        if (FindCountProblem(
+            nameof(BellhopOptions.NotificationMaxAttempts),
+            options.NotificationMaxAttempts,
+            1,
+            MaxNotificationAttempts,
+            BellhopOptions.DefaultNotificationMaxAttempts.ToString(CultureInfo.InvariantCulture)) is { } notificationAttempts)
+        {
+            return ValidateOptionsResult.Fail(notificationAttempts);
         }
 
         return FindHealthProblem(options) is { } health ? ValidateOptionsResult.Fail(health) : ValidateOptionsResult.Success;

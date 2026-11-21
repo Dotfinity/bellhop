@@ -240,4 +240,14 @@ public sealed class BellhopOptions
     /// redirect is followed only to the same scheme, host and port; any other is the response, whatever this allows.
     /// </summary>
     public int MaxRedirects { get; set; }
+
+    /// <summary>
+    /// How many times a notification delivery is attempted in all, the first attempt included, before it is failed; 5 by
+    /// default, from 1 to 20. The waits between attempts are 10 s, 2 min, 8 min and then 10 min, so the default attempts
+    /// span about 20 minutes. Read by the node that holds the notification lease when it sends.
+    /// </summary>
+    public int NotificationMaxAttempts { get; set; } = DefaultNotificationMaxAttempts;
+
+    /// <summary>The default of <see cref="NotificationMaxAttempts"/>.</summary>
+    internal const int DefaultNotificationMaxAttempts = 5;
 }

@@ -28,6 +28,10 @@ internal sealed class OutboundHttp(
     /// <param name="method">The first hop's method.</param>
     /// <param name="url">The first hop's URL, absolute.</param>
     /// <param name="sendsBody">Whether the first hop sends the body; a redirect may drop it.</param>
+    /// <param name="keepsRequest">
+    /// Whether a redirect is followed only when it repeats the request as it was (307, 308, or a 301 or 302 of a method
+    /// other than POST); a redirect that would rewrite it into a body-less GET is then the answer.
+    /// </param>
     /// <param name="createRequest">Builds a hop's request from its method, URL and whether it sends the body.</param>
     /// <param name="readResponse">Reads the response that is the answer.</param>
     /// <param name="ct">Cancels the exchange.</param>
@@ -41,6 +45,7 @@ internal sealed class OutboundHttp(
         HttpMethod method,
         Uri url,
         bool sendsBody,
+        bool keepsRequest,
         Func<HttpMethod, Uri, bool, HttpRequestMessage> createRequest,
         Func<HttpResponseMessage, CancellationToken, Task<T>> readResponse,
         CancellationToken ct)
@@ -66,9 +71,12 @@ internal sealed class OutboundHttp(
             using var response = await SendGuardedAsync(client, request, ct).ConfigureAwait(false);
             if (redirects < maxRedirects && FindRedirect(url, response) is { } next)
             {
-                (method, sendsBody) = Redirected(response.StatusCode, method, sendsBody);
-                url = next;
-                continue;
+                var (nextMethod, nextSendsBody) = Redirected(response.StatusCode, method, sendsBody);
+                if (!keepsRequest || (nextMethod == method && nextSendsBody == sendsBody))
+                {
+                    (method, sendsBody, url) = (nextMethod, nextSendsBody, next);
+                    continue;
+                }
             }
 
             return await readResponse(response, ct).ConfigureAwait(false);

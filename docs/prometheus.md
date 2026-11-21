@@ -39,6 +39,7 @@ Prometheus then scrapes `/metrics`. The endpoint is anonymous and shows your job
 | `bellhop_jobs_scheduling_lag_seconds` | how long claimed jobs had waited, enqueued, by the store's clock (histogram) |
 | `bellhop_queue_depth` | enqueued jobs per queue, read from the store |
 | `bellhop_workers_active` | jobs this node's worker is running now |
+| `bellhop_notifications_failed_total` | notification deliveries this node marked failed, by rule and channel (`bellhop_notification_rule`, `bellhop_notification_channel`) |
 
 Job metrics carry the queue as `messaging_destination_name` and the job's name as `bellhop_job_name`.
 

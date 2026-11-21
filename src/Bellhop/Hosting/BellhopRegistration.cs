@@ -38,8 +38,14 @@ internal sealed class BellhopRegistration
 
     public bool HasHttpJobs { get; set; }
 
+    /// <summary>Whether the default named HttpClient, which HTTP jobs and webhook channels share, is registered.</summary>
+    public bool HasDefaultHttpClient { get; set; }
+
     /// <summary>The notification rules defined in code, in the order they were added.</summary>
     public List<NotificationRule> NotificationRules { get; } = [];
+
+    /// <summary>The notification channels defined in code, in the order they were added.</summary>
+    public List<NotificationChannel> NotificationChannels { get; } = [];
 
     /// <summary>
     /// Whether the worker's services and startup steps are registered for a caller that drives them itself, a test

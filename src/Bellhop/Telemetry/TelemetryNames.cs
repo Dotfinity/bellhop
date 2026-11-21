@@ -33,6 +33,10 @@ internal static class TelemetryNames
 
     public const string State = "bellhop.job.state";
 
+    public const string NotificationRule = "bellhop.notification.rule";
+
+    public const string NotificationChannel = "bellhop.notification.channel";
+
     public const string Enqueue = "enqueue";
 
     public const string Schedule = "schedule";

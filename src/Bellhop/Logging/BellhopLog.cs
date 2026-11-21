@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 namespace Bellhop.Logging;
 
 /// <summary>
-/// Bellhop's log events: the node's in the 1000s, jobs' in the 2000s (recurring jobs' from 2100, throttles' from 2210, outbound calls' from 2240). The event ids are
+/// Bellhop's log events: the node's in the 1000s (notifications' from 1035, their sending from 1065), jobs' in the 2000s (recurring jobs' from 2100, throttles' from 2210, outbound calls' from 2240). The event ids are
 /// stable: operators filter and alert on them.
 /// </summary>
 internal static partial class BellhopLog
@@ -223,6 +223,53 @@ internal static partial class BellhopLog
         Message = "This node could not release the notification lease as it stopped. The lease ends by itself at {ExpiresAt}, " +
             "by the store's clock, and another node with the alerts registration can take it then.")]
     public static partial void NotificationLeaseReleaseFailed(ILogger logger, DateTimeOffset expiresAt, Exception exception);
+
+    [LoggerMessage(EventId = 1065, EventName = "NotificationAlert", Level = LogLevel.Critical,
+        Message = "Bellhop alert {DeliveryId} from notification rule {Rule} for {Subject}: {Message}")]
+    public static partial void NotificationAlert(ILogger logger, long deliveryId, string rule, string subject, string message);
+
+    [LoggerMessage(EventId = 1066, EventName = "NotificationDeliverySent", Level = LogLevel.Information,
+        Message = "Notification delivery {DeliveryId} of rule {Rule} was sent through channel {Channel} ({ChannelType}) on attempt {Attempt}.")]
+    public static partial void NotificationDeliverySent(ILogger logger, long deliveryId, string rule, string channel, string channelType, int attempt);
+
+    [LoggerMessage(EventId = 1067, EventName = "NotificationDeliveryRetrying", Level = LogLevel.Warning,
+        Message = "Notification delivery {DeliveryId} of rule {Rule} was not accepted by channel {Channel} ({ChannelType}, host " +
+            "{Host}) on attempt {Attempt} of {MaxAttempts}: {Reason} It is tried again in {Delay}.")]
+    public static partial void NotificationDeliveryRetrying(
+        ILogger logger, long deliveryId, string rule, string channel, string channelType, string host, int attempt, int maxAttempts, string reason, TimeSpan delay);
+
+    [LoggerMessage(EventId = 1068, EventName = "NotificationDeliveryFailed", Level = LogLevel.Error,
+        Message = "Notification delivery {DeliveryId} of rule {Rule} failed after {Attempts} attempts and is not tried again. " +
+            "Channel {Channel} ({ChannelType}, host {Host}): {Reason}")]
+    public static partial void NotificationDeliveryFailed(
+        ILogger logger, long deliveryId, string rule, int attempts, string channel, string channelType, string host, string reason);
+
+    [LoggerMessage(EventId = 1069, EventName = "NotificationOutcomeUnrecorded", Level = LogLevel.Warning,
+        Message = "Bellhop could not record that notification delivery {DeliveryId} was {Outcome} on attempt {Attempt}: this node " +
+            "no longer holds the notification lease, or the delivery is no longer pending. The delivery keeps the attempt it " +
+            "claimed, and the node that holds the lease tries it again once its backoff has passed, so the channel may receive " +
+            "it more than once; receivers dedupe by the delivery id.")]
+    public static partial void NotificationOutcomeUnrecorded(ILogger logger, long deliveryId, string outcome, int attempt);
+
+    [LoggerMessage(EventId = 1070, EventName = "NotificationSendingFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not read the due notification deliveries from the store on this node, which holds the " +
+            "notification lease (failed in a row: {FailedPolls}); it tries again every {Interval}. While the failures last, " +
+            "they are logged at Debug as NotificationSendingStillFailing, and here again once a minute.")]
+    public static partial void NotificationSendingFailed(ILogger logger, int failedPolls, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 1071, EventName = "NotificationSendingStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not read the due notification deliveries from the store (failed in a row: {FailedPolls}); " +
+            "it tries again in {Interval}.")]
+    public static partial void NotificationSendingStillFailing(ILogger logger, int failedPolls, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 1072, EventName = "NotificationSendingRecovered", Level = LogLevel.Information,
+        Message = "Bellhop reads the due notification deliveries again, after {FailedPolls} failed reads in a row.")]
+    public static partial void NotificationSendingRecovered(ILogger logger, int failedPolls);
+
+    [LoggerMessage(EventId = 1073, EventName = "NotificationDeliveryWriteFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not write notification delivery {DeliveryId} to the store, to {Write}. The delivery stays as the " +
+            "store last recorded it, and is tried again once it is due.")]
+    public static partial void NotificationDeliveryWriteFailed(ILogger logger, long deliveryId, string write, Exception exception);
 
     [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
         Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +

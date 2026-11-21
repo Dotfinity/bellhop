@@ -153,17 +153,22 @@ public sealed class BellhopBuilder
     }
 
     /// <summary>
-    /// Registers the alerts: the notification rules and the duty that evaluates them, apart from the client and the
-    /// worker, so a node that only does alerts, or a web node, keeps alerting while no worker runs. Rules are defined in
-    /// <paramref name="configure"/> and in configuration section <c>Bellhop:Notifications:Rules</c>; a rule defined in
-    /// both is the code's, as a whole. Calling it again adds to the same alerts' rules.
+    /// Registers the alerts: the notification rules and channels, the duty that evaluates the rules and the sender that
+    /// delivers their notifications, apart from the client and the worker, so a node that only does alerts, or a web
+    /// node, keeps alerting while no worker runs. Rules and channels are defined in <paramref name="configure"/> and in
+    /// configuration sections <c>Bellhop:Notifications:Rules</c> and <c>Bellhop:Notifications:Channels</c>; one defined in
+    /// both is the code's, as a whole. It also registers IHttpClientFactory and the named HttpClient
+    /// <see cref="HttpRequestJob.DefaultClientName"/> that webhook channels send through by default, as
+    /// <see cref="AddHttpJobs"/> does, once for both. Calling it again adds to the same alerts' rules and channels.
     /// </summary>
     /// <remarks>
     /// Among the running nodes with the alerts registration and rules, one at a time holds the store's notification
-    /// lease, for LeaseDuration and renewed every LeaseDuration / 3, and only that node evaluates the rules, so one node
-    /// notifies for the whole deployment. A node without the registration reads no rule and evaluates none.
+    /// lease, for LeaseDuration and renewed every LeaseDuration / 3, and only that node evaluates the rules and sends
+    /// their deliveries, so one node notifies for the whole deployment. A node without the registration reads no rule and
+    /// evaluates none. Channels are read once, at start; webhooks go only to hosts on
+    /// <see cref="BellhopOptions.DestinationAllowlist"/>, under the rules of HTTP jobs' requests.
     /// </remarks>
-    /// <param name="configure">Defines notification rules in code, or null for configuration only.</param>
+    /// <param name="configure">Defines notification rules and channels in code, or null for configuration only.</param>
     /// <returns>This builder.</returns>
     public BellhopBuilder AddAlerts(Action<BellhopAlertsBuilder>? configure = null)
     {
@@ -171,8 +176,13 @@ public sealed class BellhopBuilder
         {
             _registration.HasAlerts = true;
             KeyedConfigurationSource<NotificationRulesConfiguration>.Register(Services, NotificationRulesConfiguration.SectionPath);
+            KeyedConfigurationSource<NotificationChannelsConfiguration>.Register(Services, NotificationChannelsConfiguration.SectionPath);
             Services.TryAddSingleton<NotificationRules>();
+            Services.TryAddSingleton<NotificationChannels>();
+            Services.TryAddSingleton<NotificationTransport>();
+            Services.TryAddSingleton<NotificationSender>();
             Services.TryAddSingleton<NotificationDuty>();
+            AddDefaultHttpClient();
         }
 
         configure?.Invoke(new BellhopAlertsBuilder(_registration));
@@ -181,8 +191,9 @@ public sealed class BellhopBuilder
 
     /// <summary>
     /// Registers HTTP jobs: <see cref="HttpRequestJob"/> with its built-in handler, IHttpClientFactory, and the named
-    /// HttpClient <see cref="HttpRequestJob.DefaultClientName"/>, which follows no redirect itself and keeps no cookies.
-    /// A node that does not call it neither creates nor runs HTTP jobs. Calling it again changes nothing.
+    /// HttpClient <see cref="HttpRequestJob.DefaultClientName"/>, which follows no redirect itself, keeps no cookies and
+    /// has Microsoft.Extensions.Http's own request logging removed. A node that does not call it neither creates nor runs
+    /// HTTP jobs. Calling it again changes nothing.
     /// </summary>
     /// <remarks>
     /// Requests go only to hosts on <see cref="BellhopOptions.DestinationAllowlist"/>, which is empty by default. A job
@@ -199,11 +210,31 @@ public sealed class BellhopBuilder
 
         _registration.HasHttpJobs = true;
         AddJob(typeof(HttpRequestJob), typeof(HttpRequestJobHandler));
+        AddDefaultHttpClient();
+        return this;
+    }
+
+    /// <summary>
+    /// Registers what HTTP jobs and webhook channels share, once for both: the outbound sender and the named HttpClient
+    /// <see cref="HttpRequestJob.DefaultClientName"/>, which follows no redirect itself, keeps no cookies and has
+    /// Microsoft.Extensions.Http's own request logging removed.
+    /// </summary>
+    private void AddDefaultHttpClient()
+    {
+        if (_registration.HasDefaultHttpClient)
+        {
+            return;
+        }
+
+        _registration.HasDefaultHttpClient = true;
         Services.TryAddSingleton<OutboundHttp>();
         Services.AddHttpClient(HttpRequestJob.DefaultClientName)
             .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
-            .UseForBellhopHttpJobs();
-        return this;
+            .UseForBellhopHttpJobs()
+
+            // That logging writes each request's URL with its path, which is a webhook URL's secret; Bellhop logs its
+            // own events, naming the host only.
+            .RemoveAllLoggers();
     }
 
     /// <summary>

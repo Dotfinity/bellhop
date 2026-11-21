@@ -31,6 +31,7 @@ public sealed class EnumValuesTests
         [typeof(MisfirePolicy)] = "RunOnce=0 Skip=1 RunAll=2",
         [typeof(NodeStartupStage)] = "NeedsNoStore=0 ReadsStoredData=1 Reconcile=2",
         [typeof(NodeState)] = "NotStarted=0 Starting=1 Running=2 StartupFailed=3 Stopped=4 Draining=5",
+        [typeof(NotificationChannelType)] = "Webhook=0 Slack=1 Teams=2 Logger=3",
         [typeof(NotificationDeliveryState)] = "Pending=0 Sent=1 Suppressed=2 Failed=3",
         [typeof(NotificationRuleOrigin)] = "Code=0 Configuration=1",
         [typeof(NotificationTrigger)] = "DeadLettered=0 RepeatedFailures=1 FailureRate=2 RecurringLate=3 NodeLost=4 QueueDepth=5 ThrottleStarved=6",

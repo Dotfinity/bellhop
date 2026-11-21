@@ -15,12 +15,14 @@ namespace Bellhop.Telemetry;
 /// schedule call that stored a new job, or a recurring occurrence it started), attempts it claimed (started), jobs it
 /// marked succeeded, attempts that failed (the handler threw or timed out, whatever came of it), failures it scheduled
 /// a retry for (retried), jobs it dead-lettered, attempts interrupted without an outcome (an expired lease this node
-/// recovered, or a job it handed back at shutdown) and jobs its retention cleanup removed.
+/// recovered, or a job it handed back at shutdown), jobs its retention cleanup removed and notification deliveries it
+/// marked failed.
 /// </para>
 /// <para>
 /// Measurements are tagged with the queue (<c>messaging.destination.name</c>) and the job's name, and a failure with
-/// its exception's type; never a payload, a parameter, a unique key, a tag or a job id. With no listener on an
-/// instrument, recording it costs only that check. A listener that throws loses its measurement and is logged; the
+/// its exception's type, and a failed notification delivery with its rule's and its channel's names; never a payload,
+/// a parameter, a unique key, a tag, a job id or a channel's URL. With no listener on an instrument, recording it costs
+/// only that check. A listener that throws loses its measurement and is logged; the
 /// job goes on.
 /// </para>
 /// </remarks>
@@ -42,6 +44,7 @@ internal sealed class BellhopMetrics : IDisposable
     private readonly Counter<long> _deadLettered;
     private readonly Counter<long> _interrupted;
     private readonly Counter<long> _removed;
+    private readonly Counter<long> _notificationsFailed;
     private readonly Histogram<double> _duration;
     private readonly Histogram<double> _schedulingLag;
     private readonly QueueDepths _depths;
@@ -68,6 +71,8 @@ internal sealed class BellhopMetrics : IDisposable
         _deadLettered = Counter("bellhop.jobs.dead_lettered", "Jobs this node dead-lettered.");
         _interrupted = Counter("bellhop.jobs.interrupted", "Attempts that ended without an outcome: a lease this node recovered once it expired, or a job it handed back at shutdown.");
         _removed = Counter("bellhop.jobs.removed", "Finished jobs this node's retention cleanup removed.");
+        _notificationsFailed = _meter.CreateCounter<long>(
+            "bellhop.notifications.failed", "{delivery}", "Notification deliveries this node marked failed.");
         _duration = _meter.CreateHistogram(
             "bellhop.jobs.execution.duration", "s", "How long each execution's middleware and handler ran on this node.", advice: SecondsAdvice);
         _schedulingLag = _meter.CreateHistogram(
@@ -125,6 +130,15 @@ internal sealed class BellhopMetrics : IDisposable
             var tags = Tags(job.Name, job.Queue);
             tags.Add(TelemetryNames.State, StateName(job.State));
             Add(_removed, tags);
+        }
+    }
+
+    /// <summary>Counts a notification delivery this node marked failed, once the write landed.</summary>
+    public void NotificationFailed(string rule, string channel)
+    {
+        if (_notificationsFailed.Enabled)
+        {
+            Add(_notificationsFailed, new TagList { { TelemetryNames.NotificationRule, rule }, { TelemetryNames.NotificationChannel, channel } });
         }
     }
 

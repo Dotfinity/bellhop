@@ -58,7 +58,7 @@ public sealed class MetricsTests
             [ActiveWorkers] = typeof(ObservableGauge<>),
         });
         kinds.Keys.Except([Enqueued, Started, Succeeded, Failed, Retried, DeadLettered, Interrupted, Duration, SchedulingLag, QueueDepth, ActiveWorkers])
-            .Should().Equal([Removed], "the only other instrument counts retention's removals");
+            .Should().Equal([Removed, "bellhop.notifications.failed"], "the only other instruments count retention's removals and failed notification deliveries");
         var meter = metrics.Instruments[Started].Meter;
         meter.TelemetrySchemaUrl.Should().Be("https://opentelemetry.io/schemas/1.44.0");
         (metrics.Instruments[Duration].Unit, metrics.Instruments[SchedulingLag].Unit, metrics.Instruments[Started].Unit).Should().Be(("s", "s", "{job}"));

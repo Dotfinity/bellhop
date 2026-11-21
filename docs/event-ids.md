@@ -4,7 +4,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 
 | Range | Package | Events |
 |---|---|---|
-| 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules |
+| 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules, from 1065 the sending of notifications |
 | 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls; from 2250 inline continuations and keys |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000–4999 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
@@ -61,6 +61,15 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 1042 | NotificationRulesApplied | Information | Bellhop applied the changed notification rules of configuration section Bellhop:Notifications:Rules without a restart. Added: {Added}; changed: {Changed}; removed: {Removed}. |
 | 1043 | NotificationRulesRefused | Warning | Bellhop did not apply the changed notification rules of configuration section Bellhop:Notifications:Rules, and keeps evaluating every rule as it was. It tries again at each notification check, and logs again only when the problems change: {Problems} |
 | 1044 | NotificationLeaseReleaseFailed | Warning | This node could not release the notification lease as it stopped. The lease ends by itself at {ExpiresAt}, by the store's clock, and another node with the alerts registration can take it then. |
+| 1065 | NotificationAlert | Critical | Bellhop alert {DeliveryId} from notification rule {Rule} for {Subject}: {Message} |
+| 1066 | NotificationDeliverySent | Information | Notification delivery {DeliveryId} of rule {Rule} was sent through channel {Channel} ({ChannelType}) on attempt {Attempt}. |
+| 1067 | NotificationDeliveryRetrying | Warning | Notification delivery {DeliveryId} of rule {Rule} was not accepted by channel {Channel} ({ChannelType}, host {Host}) on attempt {Attempt} of {MaxAttempts}: {Reason} It is tried again in {Delay}. |
+| 1068 | NotificationDeliveryFailed | Error | Notification delivery {DeliveryId} of rule {Rule} failed after {Attempts} attempts and is not tried again. Channel {Channel} ({ChannelType}, host {Host}): {Reason} |
+| 1069 | NotificationOutcomeUnrecorded | Warning | Bellhop could not record that notification delivery {DeliveryId} was {Outcome} on attempt {Attempt}: this node no longer holds the notification lease, or the delivery is no longer pending. The delivery keeps the attempt it claimed, and the node that holds the lease tries it again once its backoff has passed, so the channel may receive it more than once; receivers dedupe by the delivery id. |
+| 1070 | NotificationSendingFailed | Warning | Bellhop could not read the due notification deliveries from the store on this node, which holds the notification lease (failed in a row: {FailedPolls}); it tries again every {Interval}. While the failures last, they are logged at Debug as NotificationSendingStillFailing, and here again once a minute. |
+| 1071 | NotificationSendingStillFailing | Debug | Bellhop still could not read the due notification deliveries from the store (failed in a row: {FailedPolls}); it tries again in {Interval}. |
+| 1072 | NotificationSendingRecovered | Information | Bellhop reads the due notification deliveries again, after {FailedPolls} failed reads in a row. |
+| 1073 | NotificationDeliveryWriteFailed | Warning | Bellhop could not write notification delivery {DeliveryId} to the store, to {Write}. The delivery stays as the store last recorded it, and is tried again once it is due. |
 | 2000 | PayloadAboveSoftLimit | Warning | The payload of job {JobId} ("{JobName}") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job. |
 | 2001 | JobCreationFailed | Error | Bellhop could not create a job "{JobName}" in queue "{Queue}". The failure is thrown to the caller. When the store failed or did not answer, the job may still have been stored, and calling again can create a second one. |
 | 2002 | JobReadFailed | Error | Bellhop could not read job {JobId} from the store. The failure is thrown to the caller. |

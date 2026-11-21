@@ -81,25 +81,32 @@ Every page holds a Server-Sent Events stream open for live updates, one connecti
 
 ## Alerts
 
-Notification rules are evaluated on nodes with the alerts registration, `AddAlerts`. It is separate from the client and the worker, so it can sit on a web node, on a worker node or on a node of its own, and a node-lost alert still fires when the last worker is down. A node without it reads no rule and evaluates none. A web node that enqueues jobs and alerts:
+Notification rules are evaluated on nodes with the alerts registration, `AddAlerts`. It is separate from the client and the worker, so it can sit on a web node, on a worker node or on a node of its own, and a node-lost alert still fires when the last worker is down. A node without it reads no rule and evaluates none. A rule names a channel, and the channel says where the rule's notifications go. A web node that enqueues jobs and alerts, logging its backlog alert at Critical for the log pipeline to page on:
 
 <!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/Alerts.cs#alerts-registration -->
 ```csharp
-bellhop.AddClient().AddAlerts(alerts => alerts.AddRule(new NotificationRule
-{
-    Name = "backlog",
-    Trigger = NotificationTrigger.QueueDepth,
-    Threshold = 500,
-    Channel = "ops-pager",
-    Cooldown = TimeSpan.FromMinutes(30),
-}));
+bellhop.AddClient().AddAlerts(alerts => alerts
+    .AddRule(new NotificationRule
+    {
+        Name = "backlog",
+        Trigger = NotificationTrigger.QueueDepth,
+        Threshold = 500,
+        Channel = "ops-pager",
+        Cooldown = TimeSpan.FromMinutes(30),
+    })
+    .AddChannel(new NotificationChannel
+    {
+        Name = "ops-pager",
+        Type = NotificationChannelType.Logger,
+    }));
 ```
 
-Rules can also be defined in configuration section `Bellhop:Notifications:Rules`, one entry per rule, named by its key:
+Rules can also be defined in configuration section `Bellhop:Notifications:Rules`, and channels in `Bellhop:Notifications:Channels`, one entry each, named by its key. Here the configured rules notify a generic webhook, whose host the destination allowlist must permit:
 
 ```json
 {
   "Bellhop": {
+    "DestinationAllowlist": [ "alerts.example.com" ],
     "Notifications": {
       "Rules": {
         "dead-letters": {
@@ -110,6 +117,12 @@ Rules can also be defined in configuration section `Bellhop:Notifications:Rules`
           "Trigger": "QueueDepth",
           "Threshold": "100",
           "Channel": "ops-mail"
+        }
+      },
+      "Channels": {
+        "ops-mail": {
+          "Type": "Webhook",
+          "Url": "https://alerts.example.com/bellhop/ops-mail"
         }
       }
     }
@@ -127,4 +140,69 @@ Among the running nodes with the alerts registration and at least one rule, one 
 
 On PostgreSQL the notification tables come with schema version 5. A node that runs on version 4, with `Bellhop:AutoMigrate` off during a rolling deploy, starts, but its notification checks fail and log `NotificationCheckFailed` (event 1038) until the migration is applied; then it takes the lease without a restart.
 
+Delivery due times and errors come with schema version 11. An alerts node of this release on version 10, with `Bellhop:AutoMigrate` off, holds the lease and evaluates the rules, but its reads of due deliveries fail and log `NotificationSendingFailed` (event 1070), and "send test" and the dashboard's delivery lists fail, until the migration is applied; then it sends without a restart.
+
 Proved by `NotificationDutyTests.OfSeveralAlertsNodes_OneTakesTheLease_AndRenewsItEveryHeartbeatInterval_WhileNoOtherTakesIt`, `NotificationDutyTests.AHolderThatPausesPastTheLease_LosesItToAnotherNode_OnlyOnceLeaseDurationHasPassedSinceItsLastRenewal_AndItsPreparedWriteFails`, `NotificationDutyTests.ANodeWithoutTheAlertsRegistration_RunsNoNotificationCheck_WithOrWithoutTheWorker_WhileAnAlertsNodeBesideItDoes`, `NotificationLeaseStoreTests.NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLease` and `AlertsTests.TheSnippetAndTheConfigurationOnThePage_LoadBothRules_TheCodesBacklogReplacingTheConfigurations`.
+
+### Channels
+
+A channel has a `Type` and, for the three webhook types, a `Url` and an optional `ClientName`:
+
+| Type | What it sends | Accepted when |
+|---|---|---|
+| `Webhook` | a POST of a fixed JSON envelope (below) | the answer is any 2xx |
+| `Slack` | a POST to a Slack incoming webhook: the message as plain text, with formatting, mentions and unfurling off | the answer is any 2xx |
+| `Teams` | a POST to a Microsoft Teams Workflows webhook (the "post to a channel when a webhook request is received" flow): an Adaptive Card 1.4 with the message as plain text. The Office 365 connector webhooks that Microsoft is retiring are not supported | the answer is any 2xx |
+| `Logger` | one log entry at `Critical`, category `Bellhop.Notifications`, event 1065 `NotificationAlert`: `Bellhop alert {DeliveryId} from notification rule {Rule} for {Subject}: {Message}` | always, unless the logger throws |
+
+- `Url` is required for `Webhook`, `Slack` and `Teams`: an absolute `http` or `https` URL of at most 2048 characters, without user information. `Logger` takes neither `Url` nor `ClientName`.
+- `ClientName` names the HttpClient registration the webhook is posted through: `Bellhop` by default, which `AddAlerts` registers as `AddHttpJobs` does, one registration for both. Another registration must be opted in with `UseForBellhopHttpJobs()`, the same opt-in as HTTP jobs'; a webhook that needs credentials gets them there, in a delegating handler or its default request headers, never in the URL.
+- Channel names ignore case. A channel defined both in code (`AddChannel`) and in configuration is the code's, as a whole. Defining the same name twice in code throws.
+- Channels are read once, at start: a change to the section applies at the next restart. A channel that is not valid, or whose `ClientName` is not opted in, fails the start before the store is touched; the error names each bad channel, and never its URL.
+- A rule may name a channel that is not defined: that is not a start error. Its deliveries are not accepted on the node that sends them, so they are retried and then failed, with a reason that names the missing channel.
+
+**Outbound rules.** A webhook is an outbound call like an HTTP job's request, under the same rules: its host must be on `Bellhop:DestinationAllowlist`, which is empty by default, so add `hooks.slack.com`, your Teams workflow's host or your receiver's host; a host only a wildcard entry covers must not resolve to a private or loopback address, which is checked again when the connection is made; a registration opted in with `UseForBellhopHttpJobs(hosts)` sends only to its hosts; and a redirect is followed only to the same scheme, host and port, at most `MaxRedirects` times (0 by default). A destination these rules refuse fails the delivery at once, as retrying cannot succeed: it is logged as `NotificationDeliveryFailed` and counted in the metric.
+
+**Secrets.** A webhook URL lets anyone who holds it post, so Bellhop treats it as a secret: logs, the stored reason of a failed attempt, exception messages, the dashboard and the channel's `ToString` name at most its host. Keep it out of `appsettings.json` and source control, in a secret store or an environment variable such as `Bellhop__Notifications__Channels__ops-mail__Url`. Microsoft.Extensions.Http's own request logging writes each URL with its path, so the `Bellhop` registration has it removed; on a registration of your own that a channel sends through, call `RemoveAllLoggers()`. A channel's name and type are not secret.
+
+### Message templates
+
+A rule's `Template` is the message its notifications carry; without one, the message is `Bellhop alert: notification rule {rule} ({trigger}) fired for {subject}.` The placeholders are:
+
+| Placeholder | Value |
+|---|---|
+| `{rule}` | the rule's name |
+| `{trigger}` | the trigger's camelCase name, such as `queueDepth` |
+| `{subject}` | what the delivery is about: a job, a job name, a queue, a node or a throttle key |
+| `{deliveryId}` | the delivery's id |
+| `{createdAt}` | when the delivery was created, in UTC, as `yyyy-MM-ddTHH:mm:ssZ` |
+
+Anything else, an unknown placeholder such as `{job}` included, is literal text, so a template keeps rendering as it did when later versions add placeholders. There is no escape syntax. A test delivery's message is `Bellhop test alert for notification rule {rule} ({trigger}), sent with 'send test' on the dashboard.`, or, when the rule has a template, the template after `[Test] `.
+
+**Escaping.** The template's own text is kept as written. Every value a placeholder puts in is treated as untrusted, as a subject may come from a job's or a queue's name: each control, format (bidirectional overrides, zero-width characters) and line or paragraph separator character in it is written as `\uXXXX`. Then, per channel:
+
+- `Webhook`: the body is written by a JSON writer, so no value can break out of its string, and is sent as `application/json; charset=utf-8`. Beside the message it carries the delivery's fields, the rule and the subject as stored:
+
+  ```json
+  {"deliveryId":42,"rule":"backlog","trigger":"queueDepth","subject":"default","isTest":false,"createdAt":"2026-11-21T10:15:00Z","attempt":1,"message":"Bellhop alert: notification rule backlog (queueDepth) fired for default."}
+  ```
+
+- `Slack`: the whole text escapes `&`, `<` and `>` as Slack requires, so no `<!channel>`, user mention or `<url|label>` link can be formed, and the request turns parsing, link names and unfurling off. Values are also defanged: a zero-width space follows every `.`, `:` and `@` in them, so a value cannot become a link, a domain, an e-mail address or a plain `@channel`.
+- `Teams`: the text goes in a TextRun, which reads no Markdown; values are defanged as for Slack.
+- `Logger`: the rule, the subject and the message are logged as structured values, neutralized as above.
+
+### Sending, retries and failures
+
+The node that holds the notification lease sends the due deliveries, on a loop apart from the lease's, so a slow channel never delays a renewal or the node's stop. Every 5 seconds it reads up to 20 due deliveries and sends them, at most 4 at once, each on its own. Before each attempt it records the attempt in the store, so a node that crashes after sending still counts it; a webhook has 10 seconds to answer, over the whole exchange. Every write is checked against the lease in the same store step, so a node that lost the lease changes nothing.
+
+- **Accepted**: the delivery is `Sent` and never attempted again; logged as `NotificationDeliverySent` (1066).
+- **Not accepted**: an answer other than 2xx, a redirect not followed, a refused connection, a host that does not resolve, no answer within 10 seconds, or no rule or channel of that name on the sending node. While attempts remain, the delivery stays `Pending` and is attempted again after 10 seconds, 2 minutes, 8 minutes and then every 10 minutes, so the default 5 attempts span about 20 minutes; logged as `NotificationDeliveryRetrying` (1067), with the reason and the wait.
+- **Failed**: after the last attempt, or at once when the outbound rules refuse the destination, the delivery is `Failed`, logged as `NotificationDeliveryFailed` (1068, Error) with the rule, the channel, its type and host and the reason, and counted in the metric. The dashboard's Notifications page lists failed deliveries with their reason.
+
+`Bellhop:NotificationMaxAttempts`, 5 by default and from 1 to 20, sets the attempts in all, the first included, for every delivery the node sends; a smaller value cuts the schedule above, a larger one adds attempts 10 minutes apart. Attempts are counted in the store, so a delivery started by one lease holder continues on the next with the attempts already made.
+
+A delivery is sent at least once. When the outcome of a send cannot be recorded, because the lease was lost meanwhile (`NotificationOutcomeUnrecorded`, 1069) or the node stopped mid-send, the delivery keeps its recorded attempt, and the lease holder sends it again once its wait has passed; when that attempt was the last, the delivery is failed with a reason saying its outcome is unknown. A receiver that must not act twice dedupes by the delivery id. A failed read of the due deliveries is logged as `NotificationSendingFailed` (1070), then at Debug while it lasts, and as `NotificationSendingRecovered` (1072) when it ends; a failed write of one delivery as `NotificationDeliveryWriteFailed` (1073).
+
+The counter `bellhop.notifications.failed` (unit `{delivery}`; `bellhop_notifications_failed_total` in Prometheus) counts the deliveries the node marked failed, tagged with `bellhop.notification.rule` and `bellhop.notification.channel`, the names of the rule and the channel. Alert on it to learn that alerts are not getting through.
+
+'Send test' on the Notifications page creates a test delivery for a rule, which the lease holder sends through the rule's channel like any delivery, outside the rule's cooldowns. A test requested while no node holds the lease stays pending until one does.

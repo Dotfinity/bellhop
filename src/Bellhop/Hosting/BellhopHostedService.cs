@@ -327,8 +327,10 @@ internal sealed class BellhopHostedService(
         // fails must not have migrated or reconciled first.
         var worker = registration.HasWorker ? services.GetRequiredService<BellhopWorker>() : null;
 
-        // Describing reads the rules, which checks them, so a configured rule that is not valid fails the start here.
+        // Describing reads the rules, which checks them, so a configured rule that is not valid fails the start here; the
+        // channels are read and checked here too, once.
         var alerts = registration.HasAlerts ? services.GetRequiredService<NotificationDuty>() : null;
+        _ = alerts?.Channels;
         var summary = Describe(worker, alerts, dashboards.Count > 0);
 
         await RunStepsAsync(steps, NodeStartupStage.NeedsNoStore, null, ct).ConfigureAwait(false);
