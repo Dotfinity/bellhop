@@ -147,3 +147,49 @@ When the clocks change, a cron schedule in local time behaves like this:
 An interval schedule (`@every 01:00:00`) ignores time zones and clock changes: it runs at whole multiples of the interval counted from 1970-01-01 00:00 UTC, so an hourly interval does run twice in the repeated local hour.
 
 Proved by `DaylightSavingTests.SkippedTime_OccursOnceAtTheEndOfTheGap_AndTheNextDayAsUsual`, `DaylightSavingTests.HourlyCron_RunsTheRepeatedHourOnce_ButAnHourlyIntervalRunsItTwice`, `ScheduleTimeZoneTests.WindowsZoneId_IsRejectedOnEveryPlatform`, `ScheduleTimeZoneTests.UtcModeWithAZone_IsRejected_SoAForgottenLocalModeIsNotSilentlyUtc` and `CronScheduleTests.Every_IsAnchoredToAFixedGrid_NotToWhenItIsEvaluated`.
+
+## Validity windows
+
+A recurring job can be limited to a validity window: `ActiveFrom` and `ActiveUntil`, instants in whole seconds, both included, either of them optional. Outside the window the schedule's instants are not occurrences of the job at all: none is created on schedule, none is recorded as missed, and the job's next run is its first instant in the window, or none once the window has ended. The job itself stays as it is, and widening the window later brings it back. In code:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/RecurringWindows.cs#validity-window -->
+```csharp
+bellhop.AddRecurring<NightlyReport>("year-end-report", "0 2 * * *", options: new RecurringJobOptions
+{
+    ActiveFrom = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+    ActiveUntil = new DateTimeOffset(2026, 12, 31, 23, 59, 59, TimeSpan.Zero),
+});
+```
+
+The same options set a window through `IRecurringJobManager`, and configuration sets one too (below). An instant is in the window by its due time, so an instant inside it that a late trigger reaches after the window has ended is caught up as the misfire policy says; use `Skip` for no run after `ActiveUntil` at all. Triggering a job now is never limited by its window. Changing a window counts as changing the schedule: the next run is computed again from now.
+
+Proved by `ValidityWindowTriggerTests.AJobWithAWindow_TriggeredOnTimeAtEveryInstant_GetsOccurrencesOnlyForTheInstantsInTheWindow_AndNoNextRunOnceItEnds`, `ValidityWindowProperties.TwoNodesTriggeringOnTime_NeverCreateAnOccurrenceOnScheduleBeforeActiveFromOrAfterActiveUntil_OrWhilePaused`, `ValidityWindowTriggerTests.AnInstantInTheWindow_FoundLateAfterTheWindowEnded_FollowsTheMisfirePolicy_AndNoInstantAfterTheEndIsMissed` and `ValidityWindowTriggerTests.TriggeringNow_BeforeTheWindowStartsOrAfterItEnded_StillCreatesTheOccurrence_AndLeavesTheNextRun`.
+
+## Recurring jobs in configuration
+
+Recurring jobs can also be declared in configuration section `Bellhop:RecurringJobs`, one entry per job, named by its key:
+
+```json
+{
+  "Bellhop": {
+    "RecurringJobs": {
+      "nightly-report": {
+        "Job": "nightly-report",
+        "Schedule": "0 2 * * *",
+        "TimeMode": "Local",
+        "TimeZone": "Europe/Berlin",
+        "MisfirePolicy": "Skip",
+        "ActiveFrom": "2026-12-01T00:00:00Z"
+      }
+    }
+  }
+}
+```
+
+`Job`, the job name of a registered job type, and `Schedule` are required. The other settings are optional and take the defaults of `RecurringJobOptions`: `TimeMode`, `TimeZone`, `MisfirePolicy`, `MaxRunAllOccurrences`, `OverlapPolicy`, `MaxQueuedOccurrences`, `OrphanPolicy`, `AllowRuntimeOverride`, `ActiveFrom`, `ActiveUntil`, and `Payload`, the job's JSON as text. Policies are written by name, and window bounds as instants with their offset. A setting Bellhop does not read is an error, so a misspelt one never silently falls back to its default.
+
+A job in configuration is treated exactly like one in code. It is stored with origin `Configuration` and reconciled at start. It is orphaned, or removed under `OrphanPolicy` `Delete`, once no running worker node declares it. It cannot be removed while it is not orphaned, and its definition can be edited at runtime only when its entry sets `AllowRuntimeOverride`. A name is declared in code or in configuration, never both.
+
+The section is read through `IOptionsMonitor`, so a reload applies without a restart, at the node's next scheduler pass. Added and changed entries are stored as a start would store them. An unchanged entry writes nothing, so a runtime edit made under `AllowRuntimeOverride` lasts until the entry itself changes. A reload with an invalid entry is not applied at all: the node keeps every job it declared before and logs `RecurringConfigurationRefused` (event 2173) once. At start, the same invalid entry fails the start, naming the job.
+
+Proved by `ConfiguredRecurringJobTests.AnEntryAddedWhileTheNodeRuns_IsStoredWithoutARestart_ActiveWithOriginConfiguration_NextDueFromNow`, `ConfiguredRecurringJobTests.AScheduleChangedInConfiguration_TakesTheNewDefinitionAndHash_KeepsActiveOrPaused_AndRunsFromNow_WithNoCatchUp`, `ConfiguredRecurringJobTests.AReloadWithAProblem_ChangesNothing_KeepsThePreviousDeclarations_AndIsReportedOnceUntilTheConfigurationChangesAgain`, `ConfiguredRecurringStartupTests.AnEntryThatIsNotValid_FailsTheStart_NamingTheJobAndTheProblem_AndStoresNothing` and `ConfiguredRecurringDifferentialProperties.AJobDefinedInConfiguration_GoesThroughTheSameStatesDefinitionsAndNextRuns_AsTheSameJobDefinedInCode_OnlyItsOriginDiffers`.
