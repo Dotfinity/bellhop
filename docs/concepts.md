@@ -57,6 +57,25 @@ A unique key guards against a second *job*, not a second *run*: a retry or a rec
 
 Proved by `UniqueKeyTests.Enqueue_WithAKeyAnActiveJobHolds_AndNoPolicy_CreatesNothing_AndReturnsTheHoldersId`, `UniqueKeyTests.DuplicatePolicy_IsTheCallsThenTheFluentThenTheAttributesThenIgnore` and `UniqueKeyClusterTests.ManyCallsWithAFreeKeyFromTwoNodes_CreateExactlyOneJob_AndEveryOtherCallReturnsItOrFails`.
 
+## Continuations and chains
+
+A continuation is a job that waits for another job, its parent, to finish. `ContinueWithAsync` stores it awaiting, and no worker runs it until the parent's outcome releases it:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/Continuations.cs#continuation -->
+```csharp
+var charge = await jobs.EnqueueAsync(new ChargeOrder(orderId), ct: ct);
+// Awaits the charge: enqueued once it has succeeded, cancelled if it is cancelled.
+var receipt = await jobs.ContinueWithAsync(charge.JobId, new SendReceipt(orderId), ContinuationCondition.OnSuccess, ct: ct);
+```
+
+The condition says which outcome releases it: `OnSuccess` the parent's success, `OnFailure` its dead-lettering, `OnCompletion` either. A failed attempt that will be retried is no outcome, so a continuation waits through its parent's retries. An `OnFailure` continuation of a parent that succeeds is cancelled, with reason `ConditionNotMet`; an `OnSuccess` continuation of a dead-lettered parent keeps awaiting, since the parent can still be requeued and succeed. Cancelling a parent cancels every continuation below it, whatever the condition. The continuation is decided in the same store write as the parent's outcome, so no one sees the parent finished while the continuation still awaits, and one added to a parent that has already finished is decided at once. Adding one to a parent id that no stored job has, because it never existed or was deleted or removed by retention, throws `ParentJobNotFoundException` and stores nothing.
+
+`ChainAsync` stores a run of jobs in one step: the first is enqueued, and each later one is an `OnSuccess` continuation of the one before it, so either the whole chain exists or none of it does. A dead-lettered step holds the rest of the chain until it is requeued and succeeds; a cancelled step cancels the rest.
+
+A parent that is requeued and finishes again releases nothing a second time, and does not bring back the continuations cancelled with it: create those again.
+
+Proved by `ContinuationStoreTests.AParentsOutcome_ResolvesItsAwaitingContinuation_InTheSameWrite_ByItsCondition`, `ContinuationStoreTests.AContinuationOfAFinishedParent_IsResolvedAtOnce_AsIfTheParentHadJustFinished`, `ContinuationTests.Scn123_AContinuationOfAParentRemovedByRetention_IsRefused_NamingTheParent_AndNothingIsStored`, `ChainTests.Scn121_RequeuingADeadLetteredChainStep_RevivesTheChain_WithoutTheOperatorTouchingTheNextStep`, `ContinuationPropertyTests.AfterEveryStepOfARandomRun_NoContinuationAwaitsAParentWhoseOutcomeDecidedIt_AndEachMoveFollowsItsParentsOutcome` and `ContinuationsTests.TheReceipt_AwaitsTheCharge_AndRunsOnceTheChargeHasSucceeded`.
+
 ## Retries
 
 A job has 5 attempts by default, the first included. After a handler throws, the job waits 10 seconds, 1 minute, 5 minutes and 30 minutes before its next attempts, each wait varied by up to 20%, and is dead-lettered after its last. Throw `PermanentJobFailureException` to dead-letter it at once. Failures, timeouts and recovered runs all use up the same attempts. Set `MaxAttempts` and `RetryDelays` per call, with `ConfigureJob`, with `[Retry]` or globally.
