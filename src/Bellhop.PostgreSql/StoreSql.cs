@@ -548,6 +548,30 @@ internal sealed class StoreSql
             LEFT JOIN states ON true
             """;
 
+        // One statement, so one snapshot. Of the two cursors at most one is given: @after_id when the cursor is a store id,
+        // which lets the primary key bound the scan; @after, the 19-digit text in the "C" collation, for any other.
+        QueryJobs = $"""
+            SELECT {JobColumns("j")}
+            FROM {s}.jobs AS j
+            WHERE (@after_id IS NULL OR j.id < @after_id)
+                AND (@after IS NULL OR lpad(j.id::text, 19, '0') COLLATE "C" < @after)
+                AND (@state IS NULL OR j.state = @state)
+                AND (@names IS NULL OR j.name = ANY(@names))
+                AND (@queue IS NULL OR j.queue = @queue)
+                AND (@tag IS NULL OR EXISTS (
+                    SELECT 1 FROM {s}.job_index AS x
+                    WHERE x.index_name = @tag_index AND x.value = @tag AND x.job_id = lpad(j.id::text, 19, '0')))
+                AND (@correlation_id IS NULL OR EXISTS (
+                    SELECT 1 FROM {s}.job_index AS x
+                    WHERE x.index_name = @correlation_index AND x.value = @correlation_id
+                        AND x.job_id = lpad(j.id::text, 19, '0')))
+                AND (@parent_id IS NULL OR j.parent_id = @parent_id)
+                AND (@from IS NULL OR j.created_at >= @from)
+                AND (@before IS NULL OR j.created_at < @before)
+            ORDER BY j.id DESC
+            LIMIT @size
+            """;
+
         const string RecurringColumns =
             "name, origin, state, state_before_orphan, job_name, schedule, time_mode, time_zone, misfire_policy, " +
             "overlap_policy, orphan_policy, allow_runtime_override, payload, definition_hash, next_run_at, " +
@@ -873,6 +897,8 @@ internal sealed class StoreSql
     public string GetQueueDepths { get; }
 
     public string GetJobCounts { get; }
+
+    public string QueryJobs { get; }
 
     public string GetRecurringJobs { get; }
 

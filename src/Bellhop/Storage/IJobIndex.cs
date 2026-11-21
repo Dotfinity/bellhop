@@ -42,6 +42,9 @@ public interface IJobIndex
     /// <summary>The index a job's tags are filed under, each tag as the value exactly as it was set.</summary>
     const string TagIndex = "tag";
 
+    /// <summary>The index a job's correlation id is filed under, the id as the value exactly as it was captured.</summary>
+    const string CorrelationIdIndex = "correlationId";
+
     /// <summary>
     /// Files a job under an index and a value. Reads and changes the one entry; nothing else.
     /// </summary>

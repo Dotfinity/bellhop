@@ -192,6 +192,9 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct) => Record<JobCounts>(nameof(GetJobCountsAsync));
 
+    public Task<IReadOnlyList<JobInfo>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
+        Record<IReadOnlyList<JobInfo>>(nameof(QueryJobsAsync));
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(RemoveAsync));

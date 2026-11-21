@@ -2,11 +2,12 @@ using Bellhop.Jobs;
 
 namespace Bellhop.Storage;
 
-/// <summary>Which page of an <see cref="IJobIndex.QueryAsync"/> result to read.</summary>
+/// <summary>Which page of a paged store read to return.</summary>
 /// <remarks>
-/// Pages are keyed by job id, not by position: a query returns the ids after <see cref="After"/> in the store's
-/// ascending order of their values (see <see cref="IJobIndex.QueryAsync"/>). To read the next page, pass the last id of this one. Entries that change between pages
-/// therefore never shift other entries into or out of a page.
+/// Pages are keyed by job id, not by position: a read returns the ids after <see cref="After"/> in its own order, which
+/// is ascending for <see cref="IJobIndex.QueryAsync"/> and <see cref="IJobStore.QueryDeadLetteredJobsAsync"/> and
+/// descending for <see cref="IJobStore.QueryJobsAsync"/>. To read the next page, pass the last id of this one. Entries
+/// that change between pages therefore never shift other entries into or out of a page.
 /// </remarks>
 public sealed class JobIndexPage
 {
@@ -15,7 +16,7 @@ public sealed class JobIndexPage
 
     /// <summary>Creates a page request.</summary>
     /// <param name="size">How many ids to return at most, from 1 to <see cref="MaxSize"/>.</param>
-    /// <param name="after">The id the page starts after, or null for the first page. It need not be in the index.</param>
+    /// <param name="after">The id the page starts after, or null for the first page. It need not be in the index or the id of a stored job.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="size"/> is outside 1 to <see cref="MaxSize"/>.</exception>
     public JobIndexPage(int size, JobId? after = null)
     {

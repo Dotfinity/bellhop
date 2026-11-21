@@ -1065,4 +1065,34 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="window"/> is not positive.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct);
+
+    /// <summary>
+    /// Reads one page of the jobs that match the query, each as <see cref="GetJobAsync"/> returns it, for the dashboard's
+    /// jobs list. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A job matches when it is in <see cref="JobQuery.State"/>; has one of <see cref="JobQuery.Names"/> and the
+    /// <see cref="JobQuery.Queue"/>, compared ordinally; is filed under <see cref="JobQuery.Tag"/> in the
+    /// <see cref="IJobIndex.TagIndex"/> index and under <see cref="JobQuery.CorrelationId"/> in the
+    /// <see cref="IJobIndex.CorrelationIdIndex"/> index of this store; has <see cref="JobQuery.ParentId"/> as its
+    /// <see cref="JobInfo.ParentId"/>; and was created from <see cref="JobQuery.CreatedFrom"/>, inclusive, to
+    /// <see cref="JobQuery.CreatedBefore"/>, exclusive: each criterion the query gives. An index entry whose job does not
+    /// exist matches nothing.
+    /// </para>
+    /// <para>
+    /// The page holds the jobs whose ids come after <see cref="JobIndexPage.After"/> in descending ordinal order of their
+    /// values, at most <see cref="JobIndexPage.Size"/> of them, read from one consistent state. Both built-in stores give
+    /// ids whose ordinal order is the order the jobs were created in, so a page holds the newest jobs first. While a
+    /// caller pages through, a job that matches the whole time is returned exactly once; one that changes meanwhile may or
+    /// may not be.
+    /// </para>
+    /// </remarks>
+    /// <param name="query">Which jobs match.</param>
+    /// <param name="page">Which page to read.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The page's jobs; fewer than the page size, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobInfo>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct);
 }

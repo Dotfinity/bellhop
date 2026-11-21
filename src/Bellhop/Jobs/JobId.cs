@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Bellhop.Jobs;
 
@@ -41,6 +42,19 @@ public sealed record JobId
         }
 
         Value = value;
+    }
+
+    /// <summary>The id of a value from outside, such as a request, without throwing; false when it is not a valid id.</summary>
+    internal static bool TryCreate(string value, [NotNullWhen(true)] out JobId? id)
+    {
+        if (value.Length is 0 or > MaxLength || value.AsSpan().ContainsAnyExcept(Allowed))
+        {
+            id = null;
+            return false;
+        }
+
+        id = new JobId(value);
+        return true;
     }
 
     /// <summary>Gets the id's value.</summary>

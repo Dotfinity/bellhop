@@ -805,6 +805,9 @@ public sealed class EnqueueTests
 
         public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct) => _inner.GetJobCountsAsync(window, ct);
 
+        public Task<IReadOnlyList<JobInfo>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
+            _inner.QueryJobsAsync(query, page, ct);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.AddAsync(jobId, index, value, ct);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.RemoveAsync(jobId, index, value, ct);

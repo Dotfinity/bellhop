@@ -341,6 +341,9 @@ internal sealed class DisposableJobStore : IJobStore, IDisposable
 
     public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
 
+    public Task<IReadOnlyList<JobInfo>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<JobInfo>>([]);
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);

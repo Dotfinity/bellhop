@@ -40,6 +40,13 @@ internal static class TraceContextText
         return false;
     }
 
+    /// <summary>
+    /// The 32 lower-case hex digits of a traceparent's trace-id, or null when there is no traceparent or it is not a
+    /// valid one. The tracestate plays no part, so one that is not valid does not hide the trace id.
+    /// </summary>
+    public static string? FindTraceId(string? traceParent) =>
+        traceParent is not null && TryParse(traceParent, null, out var context) ? context.TraceId.ToHexString() : null;
+
     // ActivityContext.TryParse checks the length, version, ids and flags but not the '-' between them, so it would take
     // any character there, NUL and line breaks included.
     private static bool HasSeparators(string traceParent) =>

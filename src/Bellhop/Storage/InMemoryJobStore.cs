@@ -1213,6 +1213,42 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <inheritdoc/>
+    /// <remarks>This store scans its jobs for each page.</remarks>
+    public Task<IReadOnlyList<JobInfo>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(page);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var tagged = query.Tag is { } tag ? _index.GetValueOrDefault((IJobIndex.TagIndex, tag)) : null;
+            var correlated = query.CorrelationId is { } correlationId
+                ? _index.GetValueOrDefault((IJobIndex.CorrelationIdIndex, correlationId))
+                : null;
+            if ((query.Tag is not null && tagged is null) || (query.CorrelationId is not null && correlated is null))
+            {
+                return Task.FromResult<IReadOnlyList<JobInfo>>([]);
+            }
+
+            return Task.FromResult<IReadOnlyList<JobInfo>>(
+                _jobs.Values
+                    .Where(job => (page.After is not { } after || ByValue.Compare(job.Id, after) < 0)
+                        && (query.State is not { } state || job.State == state)
+                        && (query.Names?.Contains(job.Name, StringComparer.Ordinal) ?? true)
+                        && (query.Queue is null || string.Equals(job.Queue, query.Queue, StringComparison.Ordinal))
+                        && (tagged?.Contains(job.Id) ?? true)
+                        && (correlated?.Contains(job.Id) ?? true)
+                        && (query.ParentId is null || query.ParentId == job.ParentId)
+                        && IsInRange(job.CreatedAt, query.CreatedFrom, query.CreatedBefore))
+                    .OrderByDescending(job => job.Id, ByValue)
+                    .Take(page.Size)
+                    .Select(job => job.ToInfo())
+                    .ToList());
+        }
+    }
+
     /// <summary>Every stored job, in the order the jobs were created, for the test harness's assertions.</summary>
     internal IReadOnlyList<JobInfo> ListJobs()
     {
@@ -1905,6 +1941,8 @@ public sealed class InMemoryJobStore : IJobStore
 
         public DateTimeOffset CreatedAt { get; } = createdAt;
 
+        public JobId? ParentId { get; } = job.ParentId;
+
         public JobState State { get; set; }
 
         public DateTimeOffset? ScheduledAt { get; set; }
@@ -1971,7 +2009,7 @@ public sealed class InMemoryJobStore : IJobStore
             LeaseOwner = LeaseOwner,
             LeaseExpiresAt = LeaseExpiresAt,
             CancellationRequested = CancellationRequested,
-            ParentId = job.ParentId,
+            ParentId = ParentId,
             TraceParent = job.TraceParent,
             TraceState = job.TraceState,
             Parameters = Parameters,

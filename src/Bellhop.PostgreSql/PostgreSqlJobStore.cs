@@ -1194,6 +1194,32 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    public async Task<IReadOnlyList<JobInfo>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(page);
+        ct.ThrowIfCancellationRequested();
+
+        long? afterId = page.After is { } after && TryParseId(after, out var id) ? id : null;
+        await using var command = _dataSource.CreateCommand(_sql.QueryJobs);
+        var p = command.Parameters;
+        Add(p, "after_id", NpgsqlDbType.Bigint, afterId);
+        Add(p, "after", NpgsqlDbType.Text, afterId is null ? page.After?.Value : null);
+        Add(p, "state", NpgsqlDbType.Integer, (int?)query.State);
+        Add(p, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, query.Names?.ToArray());
+        Add(p, "queue", NpgsqlDbType.Text, query.Queue);
+        Add(p, "tag_index", NpgsqlDbType.Text, IJobIndex.TagIndex);
+        Add(p, "tag", NpgsqlDbType.Text, query.Tag);
+        Add(p, "correlation_index", NpgsqlDbType.Text, IJobIndex.CorrelationIdIndex);
+        Add(p, "correlation_id", NpgsqlDbType.Text, query.CorrelationId);
+        Add(p, "parent_id", NpgsqlDbType.Text, query.ParentId?.Value);
+        Add(p, "from", NpgsqlDbType.TimestampTz, query.CreatedFrom);
+        Add(p, "before", NpgsqlDbType.TimestampTz, query.CreatedBefore);
+        Add(p, "size", NpgsqlDbType.Integer, page.Size);
+        return await ReadAllAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
