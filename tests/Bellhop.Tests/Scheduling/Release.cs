@@ -1,5 +1,6 @@
 using Bellhop.Events;
 using Bellhop.Execution;
+using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Scheduling;
@@ -69,7 +70,8 @@ internal sealed class Release(params (string Name, ISchedule Schedule, PlainJob?
         var occurrences = new RecurringOccurrences(
             registry, payloads, identity, misses.Events, metrics, options, factory.CreateLogger<RecurringOccurrences>());
         var manager = new RecurringJobManager(
-            registry, payloads, code, occurrences, misses.Reports, node, identity, options, factory.CreateLogger<RecurringJobManager>());
+            registry, payloads, code, occurrences, misses.Reports, node, identity, options, new BellhopRegistration(),
+            new ServiceCollection().BuildServiceProvider(), factory.CreateLogger<RecurringJobManager>());
         var trigger = new RecurringTrigger(code, occurrences, misses.Reports, options, new FakeTimeProvider(), factory.CreateLogger<RecurringTrigger>());
         var reconciler = new RecurringReconciler(code, misses.Reports, options, factory.CreateLogger<RecurringReconciler>());
         return new RecurringWriters(store, manager, trigger, reconciler, code);

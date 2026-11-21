@@ -111,8 +111,8 @@ public interface IJobClient
     /// have the same unique key, whatever the policy.
     /// </para>
     /// <para>
-    /// Each job created raises OnEnqueued, in the call's order, once all of them are stored. Not supported yet when the
-    /// node runs jobs inline.
+    /// Each job created raises OnEnqueued, in the call's order, once all of them are stored. Under Inline execution each
+    /// job created runs before the call returns, in the call's order, as an enqueue's job does.
     /// </para>
     /// </remarks>
     /// <typeparam name="TJob">The job type.</typeparam>
@@ -139,9 +139,8 @@ public interface IJobClient
     /// of the call's jobs was stored, and nothing was changed.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    /// The node runs jobs inline; or, for a job, the options set a setting this version does not support, or a
-    /// transaction, which a bulk enqueue cannot take yet, or a unique key on a store that cannot keep one. Nothing was
-    /// stored.
+    /// For a job, the options set a setting this version does not support, or a transaction, which a bulk enqueue cannot
+    /// take yet, or a unique key on a store that cannot keep one. Nothing was stored.
     /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write a job.</exception>
     /// <exception cref="JobPayloadTooLargeException">A serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
@@ -428,7 +427,8 @@ public interface IJobClient
     /// <para>
     /// Settings, the unique key and the duplicate policy come as for <see cref="EnqueueAsync{TJob}"/>. A continuation has
     /// no time, so <see cref="DuplicatePolicy.ReplaceSchedule"/> behaves as <see cref="DuplicatePolicy.Ignore"/>. Under
-    /// Inline execution the call stores the continuation without running it.
+    /// Inline execution a continuation stored enqueued, as its parent has already finished, runs before the call returns;
+    /// one stored awaiting runs when its parent's inline run releases it.
     /// </para>
     /// </remarks>
     /// <typeparam name="TJob">The job type.</typeparam>
@@ -492,7 +492,7 @@ public interface IJobClient
     /// The first step's parent is the running job when a handler creates the chain, and each later step's parent is the
     /// step before it; every step carries the running job's trace context. Every registered <see cref="IJobEvents"/> hears
     /// of each step created through OnEnqueued. Under Inline execution the first step runs before the call returns, as an
-    /// enqueue's job does; the steps it releases are left enqueued.
+    /// enqueue's job does, and so does each step it releases, in chain order.
     /// </para>
     /// </remarks>
     /// <param name="steps">The jobs in chain order, at least one.</param>
@@ -546,7 +546,8 @@ public interface IJobClient
     /// continues the batch. Every job carries the running job's trace context, and a member's
     /// <see cref="JobContext.BatchId"/> gives the batch's id. Every registered <see cref="IJobEvents"/> hears of each job
     /// created through OnEnqueued; a continuation enqueued later by the batch's outcome raises none. Under Inline execution
-    /// the call stores the batch without running its members.
+    /// the members run before the call returns, in the call's order, and then the batch continuations their outcomes
+    /// release.
     /// </para>
     /// <para>
     /// Retention keeps the members of an open or completed batch. Once the batch is completed or succeeded and every member

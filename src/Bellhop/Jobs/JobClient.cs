@@ -485,6 +485,17 @@ internal sealed class JobClient(
 
         var createdCount = result.Jobs.Count(job => !job.WasDuplicate);
         BellhopLog.BatchCreated(logger, result.BatchId, name, createdCount, jobs.Count, continuations.Count, state);
+
+        // Every member created is stored enqueued; a batch continuation only when no member was created, so the batch
+        // finished at once. One stored awaiting runs when the last member's outcome releases it.
+        if (bellhop.RunsJobsInline)
+        {
+            var stored = StoredEnqueued(members, result.Jobs, static _ => true);
+            stored.AddRange(StoredEnqueued(
+                batchContinuations, result.Continuations, i => BatchRules.Release(state, continuations[i].Condition) is not null));
+            await RunInlineAsync(members[0].Store, stored, ct).ConfigureAwait(false);
+        }
+
         return result;
     }
 
@@ -650,11 +661,10 @@ internal sealed class JobClient(
             tracing.End(prepared.Producer);
         }
 
-        // Only an enqueue: a schedule call stores the job without running it, whatever its time. Resolved here, as only
-        // Inline execution registers the runner.
+        // Only an enqueue: a schedule call stores the job without running it, whatever its time.
         if (bellhop.RunsJobsInline && isEnqueue)
         {
-            await services.GetRequiredService<InlineRunner>().RunEnqueuedAsync(store, created, request.Name, request.Queue, ct).ConfigureAwait(false);
+            await RunInlineAsync(store, [InlineWork.Of(created, request)], ct).ConfigureAwait(false);
         }
 
         return new EnqueueResult(created, WasDuplicate: false);
@@ -669,15 +679,8 @@ internal sealed class JobClient(
 
         // Read before any await, as for an enqueue: every job created during an execution is that execution's child.
         var execution = running.JobContext;
-        if (bellhop.RunsJobsInline)
-        {
-            throw new NotSupportedException(
-                $"{nameof(IJobClient)}.{nameof(EnqueueManyAsync)} is not supported yet when the node runs jobs inline, so " +
-                $"nothing was stored. Enqueue the jobs one by one with {nameof(IJobClient)}.{nameof(EnqueueAsync)}, which runs " +
-                "each before it returns.");
-        }
-
         var prepared = jobs.TryGetNonEnumeratedCount(out var known) ? new List<PreparedJob>(known) : [];
+        List<EnqueueResult> results;
         try
         {
             // Every job is prepared before the store is asked, so a job that cannot be stored stores none.
@@ -724,7 +727,7 @@ internal sealed class JobClient(
                 throw;
             }
 
-            return await ReadBulkAsync(prepared, creations, ct).ConfigureAwait(false);
+            results = await ReadBulkAsync(prepared, creations, ct).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -735,6 +738,14 @@ internal sealed class JobClient(
         {
             prepared.ForEach(job => tracing.End(job.Producer));
         }
+
+        // A bulk enqueue stores every job it creates enqueued.
+        if (bellhop.RunsJobsInline)
+        {
+            await RunInlineAsync(prepared[0].Store, StoredEnqueued(prepared, results, static _ => true), ct).ConfigureAwait(false);
+        }
+
+        return results;
     }
 
     /// <exception cref="InvalidOperationException">The store did not return one creation per job.</exception>
@@ -823,6 +834,8 @@ internal sealed class JobClient(
             transactionRefusal: "A continuation cannot be created inside the application's database transaction in this version of Bellhop", ct)
             .ConfigureAwait(false);
         var (store, request) = (prepared.Store, prepared.Request);
+        JobId id;
+        JobState state;
         try
         {
             var creation = await CallStoreAsync(
@@ -840,21 +853,19 @@ internal sealed class JobClient(
                 return duplicate;
             }
 
-            var state = creation.State is { } stored and (JobState.Enqueued or JobState.Awaiting or JobState.Cancelled)
+            state = creation.State is { } stored and (JobState.Enqueued or JobState.Awaiting or JobState.Cancelled)
                 ? stored
                 : throw new InvalidOperationException(
                     $"The store {store.GetType().FullName} reported continuation {creation.JobId} as stored " +
                     $"{creation.State?.ToString() ?? "in no state"}; it must report the state it stored it in: " +
                     $"{nameof(JobState.Enqueued)}, {nameof(JobState.Awaiting)} or {nameof(JobState.Cancelled)}.");
-            var id = creation.JobId;
+            id = creation.JobId;
             await CreatedAsync(prepared, id, inApplicationTransaction: false, ct).ConfigureAwait(false);
             BellhopLog.ContinuationAdded(logger, id, request.Name, parentId, condition, state);
             if (state == JobState.Cancelled)
             {
                 await continuations.CancelledAsync(id, request.Name, request.Queue, attempt: 0, parentId, ct).ConfigureAwait(false);
             }
-
-            return new EnqueueResult(id, WasDuplicate: false);
         }
         catch (Exception exception)
         {
@@ -865,6 +876,15 @@ internal sealed class JobClient(
         {
             tracing.End(prepared.Producer);
         }
+
+        // Stored enqueued when its parent had already finished with an outcome that releases it; an awaiting one runs
+        // when its parent's outcome releases it.
+        if (bellhop.RunsJobsInline && state == JobState.Enqueued)
+        {
+            await RunInlineAsync(store, [InlineWork.Of(id, request)], ct).ConfigureAwait(false);
+        }
+
+        return new EnqueueResult(id, WasDuplicate: false);
     }
 
     public async Task<IReadOnlyList<EnqueueResult>> ChainAsync(IReadOnlyList<ChainStep> steps, CancellationToken ct = default)
@@ -890,6 +910,7 @@ internal sealed class JobClient(
         var execution = running.JobContext;
         var prepared = new List<PreparedJob>(steps.Count);
         List<EnqueueResult> results;
+        List<JobState?> stored;
         try
         {
             // Every step is prepared before the store is asked, so a step that cannot be stored stores none.
@@ -915,7 +936,7 @@ internal sealed class JobClient(
                 isRejection: static exception => exception is NotSupportedException)
                 .ConfigureAwait(false);
 
-            results = await ReadChainAsync(prepared, creations, ct).ConfigureAwait(false);
+            (results, stored) = await ReadChainAsync(prepared, creations, ct).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -930,11 +951,11 @@ internal sealed class JobClient(
         var createdCount = results.Count(result => !result.WasDuplicate);
         BellhopLog.ChainCreated(logger, steps.Count, createdCount, results[0].JobId);
 
-        // As for an enqueue, the first step runs in the call; the steps it releases are left to a worker or a drain.
-        if (bellhop.RunsJobsInline && !results[0].WasDuplicate)
+        // The first step, and a later one after a duplicate whose holder had already finished; an awaiting step runs when
+        // the step before it releases it.
+        if (bellhop.RunsJobsInline)
         {
-            var (store, first) = (prepared[0].Store, prepared[0].Request);
-            await services.GetRequiredService<InlineRunner>().RunEnqueuedAsync(store, results[0].JobId, first.Name, first.Queue, ct)
+            await RunInlineAsync(prepared[0].Store, StoredEnqueued(prepared, results, i => stored[i] == JobState.Enqueued), ct)
                 .ConfigureAwait(false);
         }
 
@@ -945,7 +966,9 @@ internal sealed class JobClient(
     /// Reads the store's answer to a chain, step by step, and reports each step it created. A step refused under
     /// <see cref="DuplicatePolicy.Error"/> ends the answer, and the call, with nothing stored.
     /// </summary>
-    private async Task<List<EnqueueResult>> ReadChainAsync(List<PreparedJob> prepared, IReadOnlyList<JobCreation> creations, CancellationToken ct)
+    /// <returns>What the call returns, and the state each step was stored in; null for a duplicate.</returns>
+    private async Task<(List<EnqueueResult> Results, List<JobState?> States)> ReadChainAsync(
+        List<PreparedJob> prepared, IReadOnlyList<JobCreation> creations, CancellationToken ct)
     {
         var store = prepared[0].Store;
         var refusedAt = -1;
@@ -1010,7 +1033,29 @@ internal sealed class JobClient(
             }
         }
 
-        return results;
+        return (results, creations.Select(creation => creation.State).ToList());
+    }
+
+    /// <summary>
+    /// Runs the jobs a creating call stored enqueued in the call, under Inline execution. Resolved here, as only Inline
+    /// execution needs the runner.
+    /// </summary>
+    private Task RunInlineAsync(IJobStore store, IReadOnlyList<InlineWork> jobs, CancellationToken ct) =>
+        services.GetRequiredService<InlineRunner>().RunCreatedAsync(store, jobs, ct);
+
+    /// <summary>The jobs of a creating call that it created, rather than found as duplicates, and stored enqueued, in its order.</summary>
+    private static List<InlineWork> StoredEnqueued(List<PreparedJob> prepared, IReadOnlyList<EnqueueResult> results, Func<int, bool> isEnqueued)
+    {
+        var stored = new List<InlineWork>();
+        for (var i = 0; i < results.Count; i++)
+        {
+            if (!results[i].WasDuplicate && isEnqueued(i))
+            {
+                stored.Add(InlineWork.Of(results[i].JobId, prepared[i].Request));
+            }
+        }
+
+        return stored;
     }
 
     private static InvalidOperationException StoreBreach(IJobStore store, string what) =>

@@ -1,9 +1,12 @@
 using System.Text;
+using Bellhop.Execution;
+using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Logging;
 using Bellhop.Nodes;
 using Bellhop.Serialization;
 using Bellhop.Storage;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -23,6 +26,8 @@ internal sealed class RecurringJobManager(
     NodeStore node,
     NodeIdentity identity,
     IOptions<BellhopOptions> bellhopOptions,
+    BellhopRegistration bellhop,
+    IServiceProvider services,
     ILogger<RecurringJobManager> logger) : IRecurringJobManager
 {
     /// <summary>
@@ -270,6 +275,14 @@ internal sealed class RecurringJobManager(
             action,
             ct).ConfigureAwait(false);
         await occurrences.ReportAsync(store, decision, ct).ConfigureAwait(false);
+
+        // Under Inline execution an occurrence that started runs in the call, as an enqueue's job does. Resolved here, as
+        // only Inline execution needs the runner.
+        if (bellhop.RunsJobsInline && decision.Job is { State: JobState.Enqueued } started)
+        {
+            await services.GetRequiredService<InlineRunner>().RunCreatedAsync(store, [InlineWork.Of(started)], ct).ConfigureAwait(false);
+        }
+
         return decision.Occurrence;
     }
 

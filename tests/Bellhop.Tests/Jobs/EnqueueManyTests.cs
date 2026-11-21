@@ -222,16 +222,18 @@ public sealed class EnqueueManyTests
     [Fact]
     [Trait("Req", "INV-102")]
     [Trait("Req", "TECH-19")]
-    public async Task ABulkCallInInlineMode_IsNotSupportedYet_AndStoresNothing()
+    [Trait("Req", "INV-137")]
+    public async Task ABulkCallInInlineMode_StoresEveryJobInOneStoreCall_AndRunsThemInTheCallsOrder_BeforeItReturns()
     {
         var store = new ObservedStore(new InMemoryJobStore(new ManualClock(JobNode.Start)));
         await using var node = await JobNode.StartAsync(store, configure: bellhop => bellhop.EnableInlineExecution());
 
-        await FluentActions.Awaiting(() => node.Client.EnqueueManyAsync(Jobs(2), ct: Ct))
-            .Should().ThrowAsync<NotSupportedException>().WithMessage("*not supported yet when the node runs jobs inline, so nothing was stored*");
+        var results = await node.Client.EnqueueManyAsync(Jobs(3), ct: Ct);
 
-        store.BulkCreateCalls.Should().Be(0);
-        (await store.Inner.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull();
+        store.BulkCreateCalls.Should().Be(1);
+        results.Select(result => store.Job(result.JobId).State).Should().AllBeEquivalentTo(JobState.Succeeded);
+        node.Logged("JobClaimed").Select(entry => entry.Message)
+            .Should().Equal(results, (message, result) => message.Contains(result.JobId.Value, StringComparison.Ordinal));
     }
 
     [Fact]

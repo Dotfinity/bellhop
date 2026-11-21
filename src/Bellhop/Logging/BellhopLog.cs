@@ -999,10 +999,10 @@ internal static partial class BellhopLog
     public static partial void WaitingOccurrenceDropped(ILogger logger, long occurrenceId, string recurringJobName, DateTimeOffset scheduledFor);
 
     [LoggerMessage(EventId = 2150, EventName = "InlineJobNotClaimed", Level = LogLevel.Warning,
-        Message = "Job {JobId} (\"{JobName}\") was stored enqueued, but Inline execution could not claim it to run it in the " +
-            "enqueue call: the maintenance pause is on, its queue \"{Queue}\" is paused or at its concurrency limit, or another " +
-            "node claimed it first. The call throws; the job stays as the store has it.")]
-    public static partial void InlineJobNotClaimed(ILogger logger, JobId jobId, string jobName, string queue);
+        Message = "Job {JobId} (\"{JobName}\") in queue \"{Queue}\" was stored enqueued, but Inline execution could not claim " +
+            "it to run it in the call that created it: {Reason}. The call throws once its other work is done; the job stays " +
+            "as the store has it.")]
+    public static partial void InlineJobNotClaimed(ILogger logger, JobId jobId, string jobName, string queue, string reason);
 
     [LoggerMessage(EventId = 2151, EventName = "InlineOutcomeNotWritten", Level = LogLevel.Error,
         Message = "Job {JobId} (\"{JobName}\") ran in the caller's call, but Bellhop could not write how its attempt ended, " +
@@ -1139,4 +1139,31 @@ internal static partial class BellhopLog
         Message = "Job {JobId} (\"{JobName}\") was refused its outbound request to host {Host} by the {Rule} rule before it was " +
             "sent, and the job is dead-lettered without a retry.")]
     public static partial void OutboundRequestRefused(ILogger logger, JobId jobId, string jobName, OutboundRule rule, string host);
+
+    [LoggerMessage(EventId = 2250, EventName = "InlineJobDeferred", Level = LogLevel.Information,
+        Message = "Job {JobId} (\"{JobName}\") is enqueued, but its concurrency key \"{ConcurrencyKey}\" is held by as many " +
+            "processing jobs as its Max, so Inline execution deferred it: the call goes on without it, and the call of the next " +
+            "inline run with the key to end in this process runs it. While only other processes hold the key, it waits for a " +
+            "worker or the test harness's drain.")]
+    public static partial void InlineJobDeferred(ILogger logger, JobId jobId, string jobName, string concurrencyKey);
+
+    [LoggerMessage(EventId = 2251, EventName = "InlineJobRateLimited", Level = LogLevel.Information,
+        Message = "Job {JobId} (\"{JobName}\") is enqueued, but its rate limit is reached in the current window, so Inline " +
+            "execution did not run it: the call goes on without it, and it stays enqueued for a worker or the test harness's " +
+            "drain to run once the window allows.")]
+    public static partial void InlineJobRateLimited(ILogger logger, JobId jobId, string jobName);
+
+    [LoggerMessage(EventId = 2252, EventName = "InlineReleasedJobNotClaimed", Level = LogLevel.Warning,
+        Message = "Job {JobId} (\"{JobName}\") in queue \"{Queue}\" was enqueued by another job's outcome, or deferred " +
+            "behind its concurrency key, but Inline execution could not claim it to run it in this call: the maintenance " +
+            "pause is on, or the queue is paused or at its concurrency limit. It stays enqueued for a worker or the test " +
+            "harness's drain, as it would wait in production.")]
+    public static partial void InlineReleasedJobNotClaimed(ILogger logger, JobId jobId, string jobName, string queue);
+
+    [LoggerMessage(EventId = 2253, EventName = "InlineRunsTooDeep", Level = LogLevel.Warning,
+        Message = "Inline execution did not run the {Count} jobs a call stored, starting with job {JobId} (\"{JobName}\"): the " +
+            "call is nested in {Depth} inline runs, the most it allows. The jobs stay enqueued and the call throws. Work that " +
+            "enqueues itself recursively can schedule its next job instead, and a test can run it with the test harness's " +
+            "RunPendingAsync.")]
+    public static partial void InlineRunsTooDeep(ILogger logger, int count, JobId jobId, string jobName, int depth);
 }

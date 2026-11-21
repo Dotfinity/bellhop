@@ -20,10 +20,18 @@ public static class BellhopTestingBuilderExtensions
     /// the handler enqueues runs inside the handler's call in the same way, so its exception reaches the handler.
     /// </para>
     /// <para>
+    /// The bulk enqueue, chains, continuations, batches and a recurring job's trigger run the jobs they store
+    /// enqueued in the call too, and every call runs the continuations, chain steps and batch continuations that a job's
+    /// outcome releases right after it, before it returns. A job whose concurrency key is held by as many processing jobs
+    /// as its Max is not run by its own call but deferred: it runs on the call of the job holding the key, once that job
+    /// ends. A job whose rate limit is reached stays enqueued for <see cref="BellhopTestHarness.RunPendingAsync"/>. A call
+    /// that ran several jobs rethrows the first exception, once its other work is done.
+    /// </para>
+    /// <para>
     /// A schedule call (<see cref="IJobClient.ScheduleAsync{TJob}(TJob, DateTimeOffset, EnqueueOptions, CancellationToken)"/>)
     /// stores the job without running it, also for a time that is not in the future, when the job is stored enqueued:
     /// <see cref="BellhopTestHarness.RunPendingAsync"/> runs it once it is due on the test's clock. So does a requeued
-    /// job (<see cref="IJobClient.RequeueAsync"/>): only an enqueue runs its job in the call.
+    /// job (<see cref="IJobClient.RequeueAsync"/>): only the calls that create jobs enqueued run them.
     /// </para>
     /// <para>
     /// The handler is awaited in the caller's call, with the caller's token, and no timeout is enforced. A node with

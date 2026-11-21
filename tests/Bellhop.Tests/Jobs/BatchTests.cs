@@ -317,17 +317,22 @@ public sealed class BatchTests
 
     [Fact]
     [Trait("Req", "REQ-177")]
-    public async Task UnderInlineExecution_ABatchIsStored_WithoutRunningItsMembers()
+    [Trait("Req", "INV-132")]
+    public async Task UnderInlineExecution_ABatchRunsItsMembers_ThenTheContinuationTheLastOneReleases_BeforeTheCallReturns()
     {
         var log = new StepLog();
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var node = await JobNode.StartAsync(store, configure: b => b.AddStepJobs(log).EnableInlineExecution());
 
         var batch = await node.Client.CreateBatchAsync(
-            "inline", [new BatchJob(new StepJob("m"))], [new BatchContinuation(new StepJob("c"), ContinuationCondition.OnBatchSucceeded)], Ct);
+            "inline",
+            [new BatchJob(new StepJob("m1")), new BatchJob(new StepJob("m2"))],
+            [new BatchContinuation(new StepJob("c"), ContinuationCondition.OnBatchSucceeded)],
+            Ct);
 
-        (store.Job(batch.Jobs[0].JobId).State, store.Job(batch.Continuations[0].JobId).State).Should().Be((JobState.Enqueued, JobState.Awaiting));
-        log.Runs.Should().BeEmpty();
+        log.Runs.Select(run => run.Label).Should().Equal("m1", "m2", "c");
+        store.Job(batch.Continuations[0].JobId).State.Should().Be(JobState.Succeeded);
+        (await node.Client.GetBatchAsync(batch.BatchId, Ct))!.State.Should().Be(BatchState.Succeeded);
     }
 
     public static TheoryData<string> BrokenAnswers => new(
