@@ -74,7 +74,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 40 | [ST-040 Enqueue in bulk, store job results and wait for completion](completed/m2-1-0/040-bulk-results-and-waiting.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | done (2026-11-21) |
 | 41 | [ST-041 Enqueue inside the application's database transaction](completed/m2-1-0/041-transactional-enqueue.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | done (2026-11-21) |
 | 42 | [ST-042 Throttle claims with concurrency keys, rate limits, LongRunning limits and weighted queues](completed/m2-1-0/042-throttling.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | done (2026-11-21) |
-| 43 | [ST-043 Run continuations, unique keys and concurrency keys inline](m2-1-0/043-inline-continuations-and-keys.md) | m2-1-0 | M2 | ST-038, ST-042, ST-039 | 27 | not started |
+| 43 | [ST-043 Run continuations, unique keys and concurrency keys inline](completed/m2-1-0/043-inline-continuations-and-keys.md) | m2-1-0 | M2 | ST-038, ST-042, ST-039 | 27 | done (2026-11-21) |
 | 44 | [ST-044 Tag jobs and carry correlation ids](m2-1-0/044-tags-and-correlation.md) | m2-1-0 | M2 | ST-038, ST-033, ST-039, ST-043 | 28 | not started |
 | 45 | [ST-045 Capture job logs and progress, and mask sensitive values](m2-1-0/045-log-capture-and-progress.md) | m2-1-0 | M2 | ST-044 | 29 | not started |
 | 46 | [ST-046 Share one store between applications with namespaces](m2-1-0/046-namespaces.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | not started |
