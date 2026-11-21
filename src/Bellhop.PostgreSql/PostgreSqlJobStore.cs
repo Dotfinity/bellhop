@@ -1638,6 +1638,18 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         _alerts.GetDeliveriesAsync(after, maxCount, ct);
 
     /// <inheritdoc/>
+    public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct) =>
+        _alerts.GetDueDeliveriesAsync(maxCount, ct);
+
+    /// <inheritdoc/>
+    public Task<NotificationDelivery?> RequestNotificationTestAsync(string rule, string node, CancellationToken ct) =>
+        _alerts.RequestTestAsync(rule, node, ct);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct) =>
+        _alerts.GetLatestDeliveriesAsync(state, maxCount, ct);
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One transaction. It first locks the parent FOR SHARE, with its ancestors while they are awaiting continuations,
     /// root first: a finish, cancel, delete or removal of any of them waits for the add to commit, and the parent's state

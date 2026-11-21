@@ -50,6 +50,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _nodeReads;
     private int _jobReads;
     private int _notificationLeaseCalls;
+    private int _dueDeliveryReads;
     private int _bulkCreateCalls;
     private int _resultReads;
     private Exception? _schemaFailure;
@@ -1136,10 +1137,45 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>When set, every lease release waits for it, or for its call's cancellation, before it reaches the inner store.</summary>
     public Task? HoldNotificationReleases { get; set; }
 
+    /// <summary>
+    /// When set, every notification lease take and renewal throws it while the delivery writes still go through, as for a
+    /// node whose lease calls time out.
+    /// </summary>
+    public Exception? NotificationLeaseFailure { get; set; }
+
+    /// <summary>The reads of the due notification deliveries that reached this store, failed ones included.</summary>
+    public int DueDeliveryReads => Volatile.Read(ref _dueDeliveryReads);
+
+    /// <summary>When set, every read of the due notification deliveries throws it.</summary>
+    public Exception? DueDeliveriesFailure { get; set; }
+
+    /// <summary>
+    /// Called with each delivery update before it reaches the inner store; an exception it returns is thrown instead of
+    /// writing, so a test can fail one delivery's claim or outcome write.
+    /// </summary>
+    public Func<NotificationDeliveryUpdate, Exception?>? FailDeliveryUpdate { get; set; }
+
+    /// <summary>
+    /// Called with each delivery update before it reaches the inner store, which it reaches once the returned task ends,
+    /// without the call's token, as by a store that does not honour cancellation. A <see cref="NotificationFailure"/> set
+    /// meanwhile is thrown instead, as by a node that crashed before its write left it.
+    /// </summary>
+    public Func<NotificationDeliveryUpdate, Task>? HoldDeliveryUpdate { get; set; }
+
+    /// <summary>
+    /// Called with each delivery update once the inner store has written it, whose answer comes once the returned task
+    /// ends; a <see cref="NotificationFailure"/> set meanwhile is thrown instead, as by a node that crashed after its write
+    /// landed.
+    /// </summary>
+    public Func<NotificationDeliveryUpdate, Task>? AfterDeliveryUpdate { get; set; }
+
+    /// <summary>The delivery updates the inner store answered, each with its answer, in order.</summary>
+    public ConcurrentQueue<(NotificationDeliveryUpdate Update, NotificationDelivery? Written)> DeliveryUpdates { get; } = new();
+
     public async Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
     {
         Interlocked.Increment(ref _notificationLeaseCalls);
-        if (NotificationFailure is { } failure)
+        if ((NotificationFailure ?? NotificationLeaseFailure) is { } failure)
         {
             throw failure;
         }
@@ -1151,7 +1187,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
     {
         Interlocked.Increment(ref _notificationLeaseCalls);
-        return NotificationFailure is { } failure ? Task.FromException<DateTimeOffset?>(failure) : inner.RenewNotificationLeaseAsync(leaseToken, leaseDuration, ct);
+        return (NotificationFailure ?? NotificationLeaseFailure) is { } failure
+            ? Task.FromException<DateTimeOffset?>(failure)
+            : inner.RenewNotificationLeaseAsync(leaseToken, leaseDuration, ct);
     }
 
     public async Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct)
@@ -1176,11 +1214,53 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct) =>
         NotificationFailure is { } failure ? Task.FromException<NotificationDelivery?>(failure) : inner.CreateNotificationDeliveryAsync(leaseToken, delivery, ct);
 
-    public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
-        NotificationFailure is { } failure ? Task.FromException<NotificationDelivery?>(failure) : inner.UpdateNotificationDeliveryAsync(leaseToken, update, ct);
+    public async Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct)
+    {
+        if ((NotificationFailure ?? FailDeliveryUpdate?.Invoke(update)) is { } failure)
+        {
+            throw failure;
+        }
+
+        if (HoldDeliveryUpdate is { } hold)
+        {
+            await hold(update);
+            ct = CancellationToken.None;
+            if (NotificationFailure is { } crashed)
+            {
+                throw crashed;
+            }
+        }
+
+        var written = await inner.UpdateNotificationDeliveryAsync(leaseToken, update, ct);
+        DeliveryUpdates.Enqueue((update, written));
+        if (AfterDeliveryUpdate is { } after)
+        {
+            await after(update);
+            if (NotificationFailure is { } crashed)
+            {
+                throw crashed;
+            }
+        }
+
+        return written;
+    }
 
     public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
         inner.GetNotificationDeliveriesAsync(after, maxCount, ct);
+
+    public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _dueDeliveryReads);
+        return DueDeliveriesFailure is { } failure
+            ? Task.FromException<IReadOnlyList<NotificationDelivery>>(failure)
+            : inner.GetDueNotificationDeliveriesAsync(maxCount, ct);
+    }
+
+    public Task<NotificationDelivery?> RequestNotificationTestAsync(string rule, string node, CancellationToken ct) =>
+        inner.RequestNotificationTestAsync(rule, node, ct);
+
+    public Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct) =>
+        inner.GetLatestNotificationDeliveriesAsync(state, maxCount, ct);
 
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         AfterControlAsync(CallAsync(() => inner.SetConcurrencyKeyMaxAsync(key, max, ct), null));

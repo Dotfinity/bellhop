@@ -287,6 +287,15 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
         Record<IReadOnlyList<NotificationDelivery>>(nameof(GetNotificationDeliveriesAsync));
 
+    public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct) =>
+        Record<IReadOnlyList<NotificationDelivery>>(nameof(GetDueNotificationDeliveriesAsync));
+
+    public Task<NotificationDelivery?> RequestNotificationTestAsync(string rule, string node, CancellationToken ct) =>
+        Record<NotificationDelivery?>(nameof(RequestNotificationTestAsync));
+
+    public Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct) =>
+        Record<IReadOnlyList<NotificationDelivery>>(nameof(GetLatestNotificationDeliveriesAsync));
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => Task.FromResult(false);
 
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => Task.FromResult(false);

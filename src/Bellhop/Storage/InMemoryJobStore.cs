@@ -1523,6 +1523,7 @@ public sealed class InMemoryJobStore : IJobStore
                 CreatedAt = now,
                 UpdatedAt = now,
                 Node = held.Node,
+                NextAttemptAt = now,
             };
             _deliveries.Add(created.Id, created);
             return Task.FromResult<NotificationDelivery?>(created);
@@ -1545,7 +1546,15 @@ public sealed class InMemoryJobStore : IJobStore
                 return Task.FromResult<NotificationDelivery?>(null);
             }
 
-            var written = pending with { State = update.State, Attempts = update.Attempts, UpdatedAt = now, Node = held.Node };
+            var written = pending with
+            {
+                State = update.State,
+                Attempts = update.Attempts,
+                UpdatedAt = now,
+                Node = held.Node,
+                NextAttemptAt = update.State == NotificationDeliveryState.Pending ? Later(now, update.RetryAfter, "the retry delay") : pending.NextAttemptAt,
+                LastError = update.LastError ?? pending.LastError,
+            };
             _deliveries[written.Id] = written;
             return Task.FromResult<NotificationDelivery?>(written);
         }
@@ -1562,6 +1571,75 @@ public sealed class InMemoryJobStore : IJobStore
         {
             return Task.FromResult<IReadOnlyList<NotificationDelivery>>(
                 [.. _deliveries.Values.Where(d => d.Id > after).Take(maxCount)]);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            return Task.FromResult<IReadOnlyList<NotificationDelivery>>(
+                [.. _deliveries.Values
+                    .Where(d => d.State == NotificationDeliveryState.Pending && d.NextAttemptAt <= now)
+                    .OrderBy(d => d.NextAttemptAt)
+                    .ThenBy(d => d.Id)
+                    .Take(maxCount)]);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<NotificationDelivery?> RequestNotificationTestAsync(string rule, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (_notificationRules is not { } published || !published.Rules.Any(r => string.Equals(r.Rule.Name, rule, StringComparison.Ordinal)))
+            {
+                return Task.FromResult<NotificationDelivery?>(null);
+            }
+
+            if (_deliveries.Values.FirstOrDefault(d => d is { State: NotificationDeliveryState.Pending, IsTest: true } && string.Equals(d.Rule, rule, StringComparison.Ordinal))
+                is { } pending)
+            {
+                return Task.FromResult<NotificationDelivery?>(pending);
+            }
+
+            var now = Now();
+            var created = new NotificationDelivery
+            {
+                Id = ++_lastDeliveryId,
+                Rule = rule,
+                Subject = NotificationDelivery.TestSubject,
+                State = NotificationDeliveryState.Pending,
+                IsTest = true,
+                CreatedAt = now,
+                UpdatedAt = now,
+                Node = node,
+                NextAttemptAt = now,
+            };
+            _deliveries.Add(created.Id, created);
+            return Task.FromResult<NotificationDelivery?>(created);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<NotificationDelivery>>(
+                [.. _deliveries.Values.Reverse().Where(d => state is null || d.State == state).Take(maxCount)]);
         }
     }
 

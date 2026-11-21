@@ -911,6 +911,15 @@ public sealed class EnqueueTests
         public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
             _inner.GetNotificationDeliveriesAsync(after, maxCount, ct);
 
+        public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct) =>
+            _inner.GetDueNotificationDeliveriesAsync(maxCount, ct);
+
+        public Task<NotificationDelivery?> RequestNotificationTestAsync(string rule, string node, CancellationToken ct) =>
+            _inner.RequestNotificationTestAsync(rule, node, ct);
+
+        public Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct) =>
+            _inner.GetLatestNotificationDeliveriesAsync(state, maxCount, ct);
+
         public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => _inner.SetConcurrencyKeyMaxAsync(key, max, ct);
 
         public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => _inner.SetRateLimitAsync(key, limit, ct);

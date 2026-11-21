@@ -11,11 +11,26 @@ namespace Bellhop.Dashboard.Tests;
 
 /// <summary>
 /// Passes every call to a store, but answers the published notification rules with <see cref="Rules"/> when set: rules
-/// a newer node may have published, which this release's store API would refuse to write.
+/// a newer node may have published, which this release's store API would refuse to write. The latest deliveries are
+/// read through <see cref="ChangeDeliveries"/> when set, and a test request or a deliveries read fails when told to.
 /// </summary>
 internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
 {
+    private int _testRequests;
+
     public NotificationRuleSet? Rules { get; set; }
+
+    /// <summary>Thrown by <see cref="RequestNotificationTestAsync"/> when set, before the inner store is called.</summary>
+    public Exception? TestRequestFailure { get; set; }
+
+    /// <summary>Thrown by <see cref="GetLatestNotificationDeliveriesAsync"/> when set.</summary>
+    public Exception? DeliveryReadFailure { get; set; }
+
+    /// <summary>Applied to each delivery <see cref="GetLatestNotificationDeliveriesAsync"/> reads, such as a state a newer node wrote.</summary>
+    public Func<NotificationDelivery, NotificationDelivery>? ChangeDeliveries { get; set; }
+
+    /// <summary>How many times <see cref="RequestNotificationTestAsync"/> was called.</summary>
+    public int TestRequests => Volatile.Read(ref _testRequests);
 
     public Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct) => inner.ClaimJobAsync(claim, ct);
 
@@ -167,6 +182,28 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
 
     public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
         inner.GetNotificationDeliveriesAsync(after, maxCount, ct);
+
+    public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct) =>
+        inner.GetDueNotificationDeliveriesAsync(maxCount, ct);
+
+    public Task<NotificationDelivery?> RequestNotificationTestAsync(string rule, string node, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _testRequests);
+        return TestRequestFailure is { } failure
+            ? Task.FromException<NotificationDelivery?>(failure)
+            : inner.RequestNotificationTestAsync(rule, node, ct);
+    }
+
+    public async Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct)
+    {
+        if (DeliveryReadFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        var deliveries = await inner.GetLatestNotificationDeliveriesAsync(state, maxCount, ct);
+        return ChangeDeliveries is { } change ? [.. deliveries.Select(change)] : deliveries;
+    }
 
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => inner.SetConcurrencyKeyMaxAsync(key, max, ct);
 

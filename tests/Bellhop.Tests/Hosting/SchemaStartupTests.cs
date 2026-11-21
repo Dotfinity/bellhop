@@ -544,6 +544,15 @@ public sealed class SchemaStartupTests
         public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<NotificationDelivery>>([]);
 
+        public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<NotificationDelivery>>([]);
+
+        public Task<NotificationDelivery?> RequestNotificationTestAsync(string rule, string node, CancellationToken ct) =>
+            Task.FromResult<NotificationDelivery?>(null);
+
+        public Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<NotificationDelivery>>([]);
+
         public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => Task.FromResult(false);
 
         public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => Task.FromResult(false);

@@ -3,6 +3,9 @@ namespace Bellhop.Notifications;
 /// <summary>A notification delivery as the store keeps it: one notification for one rule and subject.</summary>
 public sealed record NotificationDelivery
 {
+    /// <summary>The subject of every test delivery.</summary>
+    public const string TestSubject = "test";
+
     /// <summary>Gets its id, given by the store: greater than every id the store gave before.</summary>
     public required long Id { get; init; }
 
@@ -30,6 +33,21 @@ public sealed record NotificationDelivery
     /// <summary>Gets when it was last written, by the store's clock.</summary>
     public required DateTimeOffset UpdatedAt { get; init; }
 
-    /// <summary>Gets the id of the node that last wrote it, which held the notification lease when it did.</summary>
+    /// <summary>
+    /// Gets the id of the node that last wrote it, which held the notification lease when it did; for a test delivery no
+    /// node has attempted yet, the node whose dashboard requested it.
+    /// </summary>
     public required string Node { get; init; }
+
+    /// <summary>
+    /// Gets when a pending delivery is next due to be attempted, by the store's clock: when it was created, then when its
+    /// last write said. Once the delivery is final, the value it had when it was last written.
+    /// </summary>
+    public DateTimeOffset NextAttemptAt { get; init; }
+
+    /// <summary>
+    /// Gets why its last failed attempt failed, naming at most the channel's host and never its URL; null while no attempt
+    /// has failed.
+    /// </summary>
+    public string? LastError { get; init; }
 }

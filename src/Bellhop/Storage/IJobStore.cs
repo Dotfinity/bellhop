@@ -1688,4 +1688,43 @@ public interface IJobStore : IJobIndex
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<BatchRemoval>> RemoveExpiredBatchesAsync(
         TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the <see cref="NotificationDeliveryState.Pending"/> deliveries that are due, whose
+    /// <see cref="NotificationDelivery.NextAttemptAt"/> is at or before the store's time, earliest due first and then by
+    /// id. Reads the store's clock once and changes nothing.
+    /// </summary>
+    /// <param name="maxCount">The most deliveries to read, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The due deliveries; possibly none.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Creates a pending test delivery for the published notification rule named <paramref name="rule"/>, due at once,
+    /// with subject <c>test</c> and no attempts, at the store's time, unless a pending test delivery for that rule exists:
+    /// then it changes nothing and returns that one. Needs no notification lease, so any node's dashboard can request a
+    /// test; the lease holder sends it. Two calls at once for one rule create at most one delivery.
+    /// </summary>
+    /// <param name="rule">The rule's name, exactly as published.</param>
+    /// <param name="node">The id of the requesting node, recorded as the delivery's node.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The pending test delivery, created or found; null, with nothing changed, when no published rule has that name.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="rule"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<NotificationDelivery?> RequestNotificationTestAsync(string rule, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the latest notification deliveries, newest first by id, of every state or only of <paramref name="state"/>.
+    /// Changes nothing.
+    /// </summary>
+    /// <param name="state">The state to read; null for every state.</param>
+    /// <param name="maxCount">The most deliveries to read, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The deliveries; possibly none.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct);
 }
