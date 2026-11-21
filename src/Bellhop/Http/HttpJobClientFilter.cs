@@ -25,12 +25,14 @@ internal sealed class HttpJobClientFilter(IOptions<HttpJobClients> clients) : IH
                 return;
             }
 
+            // Only when it is on: either handler refuses any setter, an unchanged value included, once it has sent a
+            // request, so writing again would break a registration that hands out one shared handler instance.
             switch (builder.PrimaryHandler)
             {
-                case SocketsHttpHandler sockets:
+                case SocketsHttpHandler { AllowAutoRedirect: true } sockets:
                     sockets.AllowAutoRedirect = false;
                     break;
-                case HttpClientHandler client:
+                case HttpClientHandler { AllowAutoRedirect: true } client:
                     client.AllowAutoRedirect = false;
                     break;
             }

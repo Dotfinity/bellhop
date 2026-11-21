@@ -31,6 +31,9 @@ internal sealed class HttpJobHarness : IAsyncDisposable
 
     public CapturingLoggerProvider Logs { get; }
 
+    /// <summary>The services, for a test that builds clients of a registration itself.</summary>
+    public IServiceProvider Services => _services;
+
     public FakeTimeProvider Clock => (FakeTimeProvider)_services.GetRequiredService<TimeProvider>();
 
     public static HttpJobHarness Create(IReadOnlyList<string> allowlist, int maxRedirects = 0, Action<IServiceCollection>? configure = null)
