@@ -227,7 +227,10 @@ public sealed class BellhopOptions
     /// <remarks>
     /// A host that only a wildcard entry covers is resolved before the request, and refused when any of its addresses is
     /// private-network, loopback, link-local or otherwise not globally reachable; a host that is itself an entry is
-    /// permitted whatever it resolves to. Each node reads its own list at start, and checks every request, each followed
+    /// permitted whatever it resolves to. Through a registration whose primary handler is a SocketsHttpHandler without a
+    /// ConnectCallback of the application's own, and without a proxy, the rule is checked again when the connection is
+    /// made, which goes only to the addresses checked, so a name that resolves differently by then is refused; otherwise
+    /// only the check before the request holds. Each node reads its own list at start, and checks every request, each followed
     /// redirect included, when it is sent. Assign a new list to replace the configured one: configuration and code are not merged.
     /// </remarks>
     public IReadOnlyList<string> DestinationAllowlist { get; set; } = [];

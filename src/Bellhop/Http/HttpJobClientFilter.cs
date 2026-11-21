@@ -10,9 +10,11 @@ namespace Bellhop.Http;
 /// </summary>
 /// <remarks>
 /// It runs after the rest of the handler configuration, the application's included, whatever the order of the calls.
-/// A primary handler other than SocketsHttpHandler or HttpClientHandler is trusted not to follow redirects.
+/// A primary handler other than SocketsHttpHandler or HttpClientHandler is trusted not to follow redirects. A
+/// SocketsHttpHandler without a ConnectCallback also gets <see cref="DestinationGuard.ConnectAsync"/>, so an HTTP job's
+/// connection reaches only an address the outbound rules checked; one with the application's own callback keeps it.
 /// </remarks>
-internal sealed class HttpJobClientFilter(IOptions<HttpJobClients> clients) : IHttpMessageHandlerBuilderFilter
+internal sealed class HttpJobClientFilter(IOptions<HttpJobClients> clients, DestinationGuard guard) : IHttpMessageHandlerBuilderFilter
 {
     public Action<HttpMessageHandlerBuilder> Configure(Action<HttpMessageHandlerBuilder> next)
     {
@@ -36,6 +38,18 @@ internal sealed class HttpJobClientFilter(IOptions<HttpJobClients> clients) : IH
                     client.AllowAutoRedirect = false;
                     break;
             }
+
+            InstallConnectGuard(builder.PrimaryHandler);
         };
+    }
+
+    // Only on a handler without one, for the reason redirects are written only when on; a shared instance that already
+    // has the guard keeps it.
+    private void InstallConnectGuard(HttpMessageHandler primary)
+    {
+        if (primary is SocketsHttpHandler { ConnectCallback: null } sockets)
+        {
+            sockets.ConnectCallback = guard.ConnectAsync;
+        }
     }
 }

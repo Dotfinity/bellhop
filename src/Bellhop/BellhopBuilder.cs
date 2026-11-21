@@ -201,8 +201,6 @@ public sealed class BellhopBuilder
         Services.AddHttpClient(HttpRequestJob.DefaultClientName)
             .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
             .UseForBellhopHttpJobs();
-        Services.TryAddSingleton<IHostResolver, DnsHostResolver>();
-        Services.TryAddSingleton<DestinationGuard>();
         return this;
     }
 

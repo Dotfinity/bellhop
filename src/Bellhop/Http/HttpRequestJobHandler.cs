@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using Bellhop.Execution;
 using Bellhop.Jobs;
@@ -87,7 +88,7 @@ internal sealed class HttpRequestJobHandler(
             }
 
             using var request = CreateRequest(job, method, url, sendsBody);
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            using var response = await SendGuardedAsync(client, request, ctx, ct).ConfigureAwait(false);
             if (redirects < maxRedirects && FindRedirect(url, response) is { } next)
             {
                 (method, sendsBody) = Redirected(response.StatusCode, method, sendsBody);
@@ -99,9 +100,39 @@ internal sealed class HttpRequestJobHandler(
         }
     }
 
+    // The guard that checks the connection refuses inside the handler, which wraps its refusal: unwrapped, the job is
+    // dead-lettered as for a refusal before the request, and never taken for a timeout or a transport failure.
+    private async Task<HttpResponseMessage> SendGuardedAsync(HttpClient client, HttpRequestMessage request, JobContext ctx, CancellationToken ct)
+    {
+        try
+        {
+            return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (FindRefusal(exception.InnerException) is { Rule: { } rule, Host: { } host } refused)
+        {
+            BellhopLog.OutboundRequestRefused(logger, ctx.JobId, ctx.JobName, rule, host);
+            ExceptionDispatchInfo.Throw(refused);
+            throw;
+        }
+    }
+
+    private static OutboundRequestRefusedException? FindRefusal(Exception? exception)
+    {
+        for (; exception is not null; exception = exception.InnerException)
+        {
+            if (exception is OutboundRequestRefusedException refused)
+            {
+                return refused;
+            }
+        }
+
+        return null;
+    }
+
     private static HttpRequestMessage CreateRequest(HttpRequestJob job, HttpMethod method, Uri url, bool sendsBody)
     {
         var request = new HttpRequestMessage(method, url);
+        request.Options.Set(DestinationGuard.JobRequest, true);
         if (sendsBody && job.Body is { } body)
         {
             var content = new StringContent(body, Encoding.UTF8);

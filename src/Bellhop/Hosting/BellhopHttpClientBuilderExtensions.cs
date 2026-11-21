@@ -20,6 +20,14 @@ public static class BellhopHttpClientBuilderExtensions
     /// redirects itself. The registration's HttpClient timeout is not used: each job's own timeout is.
     /// </para>
     /// <para>
+    /// When the primary handler is a SocketsHttpHandler (the default one of <c>AddHttpClient(name)</c> is) without a
+    /// ConnectCallback, Bellhop sets one, which checks a job's connection against
+    /// <see cref="BellhopOptions.DestinationAllowlist"/> and the private-address rule again and connects only to the
+    /// addresses it checked; the application's own requests through the registration connect as usual. With another
+    /// primary handler, a ConnectCallback of the application's own, or a proxy, only the check made before each request
+    /// holds, so a name that resolves to a private address only when the connection is made is not caught.
+    /// </para>
+    /// <para>
     /// Microsoft.Extensions.Http's own logging of this registration writes no header value. A primary handler that keeps
     /// cookies (the default one does) shares them among all the jobs that use the registration.
     /// </para>

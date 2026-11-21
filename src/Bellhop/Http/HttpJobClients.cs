@@ -17,5 +17,9 @@ internal sealed class HttpJobClients
     {
         services.Configure<HttpJobClients>(clients => clients.Names.Add(name));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHttpMessageHandlerBuilderFilter, HttpJobClientFilter>());
+
+        // The filter needs the guard even when the registration is opted in without AddHttpJobs.
+        services.TryAddSingleton<IHostResolver, DnsHostResolver>();
+        services.TryAddSingleton<DestinationGuard>();
     }
 }
