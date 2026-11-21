@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Data.Common;
 using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
@@ -1560,6 +1561,20 @@ public sealed class InMemoryJobStore : IJobStore
 
             return Task.FromResult<IReadOnlyList<JobCreation>>(creations);
         }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Always throws <see cref="NotSupportedException"/> once the arguments are checked: process memory takes part in no database transaction.</remarks>
+    public Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(transaction);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+        throw new NotSupportedException(
+            $"The store {GetType().FullName} does not support transactional enqueue " +
+            $"({nameof(StoreCapabilities)}.{nameof(StoreCapabilities.TransactionalEnqueue)}), so a job cannot be created " +
+            "inside a database transaction on it, and nothing was stored.");
     }
 
     /// <summary>Every stored job, in the order the jobs were created, for the test harness's assertions.</summary>

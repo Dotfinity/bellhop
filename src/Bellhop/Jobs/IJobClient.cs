@@ -26,7 +26,16 @@ namespace Bellhop.Jobs;
 /// A job created while an execution runs, by its handler, its middleware or code they await, records that job as its
 /// parent, unless it is a continuation, whose parent is the job it continues, and carries over the trace context its
 /// <see cref="JobContext"/> exposes. Once the job is stored, every
-/// registered <see cref="IJobEvents"/> hears of it through OnEnqueued before the call returns.
+/// registered <see cref="IJobEvents"/> hears of it through OnEnqueued before the call returns, except for a job created
+/// in the application's transaction (<see cref="EnqueueOptions.Transaction"/>), which raises none: Bellhop cannot see
+/// whether that transaction commits.
+/// </para>
+/// <para>
+/// With <see cref="EnqueueOptions.Transaction"/> set, EnqueueAsync and ScheduleAsync create the job inside the
+/// application's open transaction, on a store whose capabilities include
+/// <see cref="StoreCapabilities.TransactionalEnqueue"/> and that shares the transaction's database: the job exists, and
+/// a worker can claim it, only once the application commits, and a rollback leaves nothing. Bellhop never commits,
+/// rolls back or disposes the transaction.
 /// </para>
 /// <para>
 /// A call with a unique key (<see cref="EnqueueOptions.UniqueKey"/>) creates no job while another job holding that key
@@ -59,7 +68,9 @@ public interface IJobClient
     /// <exception cref="ArgumentException">
     /// The queue or the unique key is blank, padded, longer than <see cref="NewJob.MaxQueueLength"/> or
     /// <see cref="NewJob.MaxUniqueKeyLength"/>, or holds a control character or an unpaired surrogate, or the duplicate
-    /// policy is not a defined value; nothing was stored.
+    /// policy is not a defined value; or the store cannot write through <see cref="EnqueueOptions.Transaction"/>, which is
+    /// not of the store's provider, has completed, is on a connection that is not open, or is on a connection to a database
+    /// other than the store's. Nothing was stored, and the transaction is left usable.
     /// </exception>
     /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
     /// <exception cref="DuplicateJobException">
@@ -68,7 +79,8 @@ public interface IJobClient
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// <paramref name="options"/> sets a setting this version does not support, or a transaction on a store without
-    /// transactional enqueue, or a unique key on a store that cannot keep one; nothing was stored.
+    /// transactional enqueue or under inline execution, which would run the job before the transaction commits, or a
+    /// unique key on a store that cannot keep one; nothing was stored.
     /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
     /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
@@ -93,7 +105,9 @@ public interface IJobClient
     /// <exception cref="ArgumentException">
     /// The queue or the unique key is blank, padded, longer than <see cref="NewJob.MaxQueueLength"/> or
     /// <see cref="NewJob.MaxUniqueKeyLength"/>, or holds a control character or an unpaired surrogate, or the duplicate
-    /// policy is not a defined value; nothing was stored.
+    /// policy is not a defined value; or the store cannot write through <see cref="EnqueueOptions.Transaction"/>, which is
+    /// not of the store's provider, has completed, is on a connection that is not open, or is on a connection to a database
+    /// other than the store's. Nothing was stored, and the transaction is left usable.
     /// </exception>
     /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
     /// <exception cref="DuplicateJobException">
@@ -127,7 +141,9 @@ public interface IJobClient
     /// <exception cref="ArgumentException">
     /// The queue or the unique key is blank, padded, longer than <see cref="NewJob.MaxQueueLength"/> or
     /// <see cref="NewJob.MaxUniqueKeyLength"/>, or holds a control character or an unpaired surrogate, or the duplicate
-    /// policy is not a defined value; nothing was stored.
+    /// policy is not a defined value; or the store cannot write through <see cref="EnqueueOptions.Transaction"/>, which is
+    /// not of the store's provider, has completed, is on a connection that is not open, or is on a connection to a database
+    /// other than the store's. Nothing was stored, and the transaction is left usable.
     /// </exception>
     /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
     /// <exception cref="DuplicateJobException">

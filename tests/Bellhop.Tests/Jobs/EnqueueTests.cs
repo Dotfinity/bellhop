@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Reflection;
 using Bellhop.Hosting;
 using Bellhop.Jobs;
@@ -714,6 +715,9 @@ public sealed class EnqueueTests
         public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => _inner.GetCapabilitiesAsync(ct);
 
         public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct) => Task.FromResult<JobCreation>(null!);
+
+        public Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct) =>
+            Task.FromResult<JobCreation>(null!);
 
         public Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct) =>
             _inner.CreateContinuationAsync(job, condition, node, ct);

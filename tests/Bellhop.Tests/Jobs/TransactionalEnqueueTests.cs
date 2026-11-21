@@ -79,25 +79,112 @@ public sealed class TransactionalEnqueueTests
         var options = new EnqueueOptions { Transaction = transaction };
 
         // The same in-memory store underneath: only the reported capabilities differ.
-        var missing = new ObservedStore(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start))) { Capabilities = StoreCapabilities.PushNotifications };
+        var missing = new ObservedStore(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)))
+        {
+            Capabilities = StoreCapabilities.PushNotifications,
+            CreatesInTransactionThroughInner = true,
+        };
         await using (var node = await JobNode.StartAsync(missing))
         {
             await FluentActions.Awaiting(() => node.Client.EnqueueAsync(new PlainJob("a", 1), options, Ct))
                 .Should().ThrowAsync<NotSupportedException>()
                 .WithMessage("The store Bellhop.Tests.TestSupport.ObservedStore does not support transactional enqueue*");
             missing.CapabilityReads.Should().Be(1);
+            missing.TransactionalCreates.Should().BeEmpty("the store is not asked to create the job");
+            (await missing.Inner.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull();
         }
 
-        var reported = new ObservedStore(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start))) { Capabilities = StoreCapabilities.TransactionalEnqueue };
+        var reported = new ObservedStore(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)))
+        {
+            Capabilities = StoreCapabilities.TransactionalEnqueue,
+            CreatesInTransactionThroughInner = true,
+        };
         await using (var node = await JobNode.StartAsync(reported))
         {
-            var rejection = await FluentActions.Awaiting(() => node.Client.EnqueueAsync(new PlainJob("a", 1), options, Ct))
-                .Should().ThrowAsync<NotSupportedException>();
-            rejection.Which.Message.Should().StartWith("The store Bellhop.Tests.TestSupport.ObservedStore supports transactional enqueue, but this version of Bellhop cannot pass a transaction")
-                .And.NotContain("does not support transactional enqueue");
+            var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), options, Ct)).JobId;
+
             reported.CapabilityReads.Should().Be(1);
-            (await reported.Inner.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull();
+            reported.TransactionalCreates.Should().ContainSingle().Which.Transaction.Should().BeSameAs(transaction);
+            reported.Creates.Should().BeEmpty();
+            (await reported.Inner.GetJobAsync(id, Ct)).Should().NotBeNull();
         }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-153")]
+    [Trait("Req", "TECH-20")]
+    [Trait("Req", "TECH-33")]
+    public async Task ContinuationAndChainWithATransaction_OnTheInMemoryStore_AreRejected_NamingTheCapabilityAndTheStore()
+    {
+        using var transaction = new UnusedTransaction();
+        var inTransaction = new EnqueueOptions { Transaction = transaction };
+        var logs = new CapturingLoggerProvider();
+        var builder = HostingTesting.Builder();
+        builder.Logging.AddProvider(logs);
+        builder.Services.AddBellhop(bellhop => bellhop.UseInMemoryStore().AddClient().AddJob<PlainJob, PlainJobHandler>());
+        using var host = builder.Build();
+        await host.StartAsync(Ct);
+        var client = host.Services.GetRequiredService<IJobClient>();
+        var parent = (await client.EnqueueAsync(new PlainJob("parent", 0), ct: Ct)).JobId;
+
+        Func<Task>[] calls =
+        [
+            () => client.ContinueWithAsync(parent, new PlainJob("c", 1), ContinuationCondition.OnSuccess, inTransaction, Ct),
+            () => client.ChainAsync([new ChainStep(new PlainJob("a", 1), inTransaction), new ChainStep(new PlainJob("b", 2))], Ct),
+        ];
+        foreach (var call in calls)
+        {
+            await FluentActions.Awaiting(call).Should().ThrowAsync<NotSupportedException>()
+                .WithMessage("The store Bellhop.Storage.InMemoryJobStore does not support transactional enqueue (StoreCapabilities.TransactionalEnqueue)*nothing was stored*");
+        }
+
+        (await host.Services.GetRequiredService<IJobStore>().GetJobAsync(Payloads.NthId(2), Ct)).Should().BeNull("nothing but the parent is stored");
+        logs.Entries.Should().NotContain(e => e.EventId.Name == "JobCreationFailed");
+        await host.StopAsync(Ct);
+    }
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("null job")]
+    [InlineData("null transaction")]
+    [InlineData("invalid node")]
+    [InlineData("cancelled")]
+    [Trait("Req", "REQ-153")]
+    [Trait("Req", "TECH-33")]
+    public async Task InMemoryStore_CreateJobInTransaction_ChecksItsArguments_ThenRefusesNamingTheCapability_AndStoresNothing(string fault)
+    {
+        var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
+        using var transaction = new UnusedTransaction();
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+        var job = fault == "null job" ? null! : new NewJob("PlainJob", "{}", "default");
+        var passed = fault == "null transaction" ? null! : transaction;
+        var node = fault == "invalid node" ? " " : "node-1";
+        var ct = fault == "cancelled" ? cancelled.Token : Ct;
+
+        var call = () => store.CreateJobInTransactionAsync(job, passed, node, ct);
+
+        switch (fault)
+        {
+            case "null job":
+                (await call.Should().ThrowAsync<ArgumentNullException>()).Which.ParamName.Should().Be("job");
+                break;
+            case "null transaction":
+                (await call.Should().ThrowAsync<ArgumentNullException>()).Which.ParamName.Should().Be("transaction");
+                break;
+            case "invalid node":
+                (await call.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("node");
+                break;
+            case "cancelled":
+                await call.Should().ThrowAsync<OperationCanceledException>();
+                break;
+            default:
+                await call.Should().ThrowAsync<NotSupportedException>()
+                    .WithMessage("The store Bellhop.Storage.InMemoryJobStore does not support transactional enqueue (StoreCapabilities.TransactionalEnqueue)*nothing was stored*");
+                break;
+        }
+
+        (await store.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull();
     }
 
     [Fact]

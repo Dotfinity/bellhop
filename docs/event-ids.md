@@ -5,7 +5,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 | Range | Package | Events |
 |---|---|---|
 | 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules |
-| 2000–2199 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work |
+| 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2220 transactional enqueue |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000–4999 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
 
@@ -211,6 +211,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2191 | ContinuationCancelled | Information | Continuation {JobId} ("{JobName}") of job {ParentId} was cancelled with its parent's outcome, and its history records why: its parent succeeded and its condition is OnFailure, or its parent, or a job further up the chain, was cancelled. It does not run, and requeuing the parent does not bring it back. |
 | 2192 | ContinuationAdded | Debug | Continuation {JobId} ("{JobName}") was added to job {ParentId} with condition {Condition}, and stored {State}. |
 | 2193 | ChainCreated | Debug | A chain of {StepCount} steps was stored, {CreatedCount} of them new jobs, starting with job {FirstJobId}. |
+| 2220 | JobCreatedInTransaction | Debug | Job {JobId} ("{JobName}") was created in queue "{Queue}" inside the application's database transaction; it exists only once that transaction commits, and no OnEnqueued event is raised for it. |
 
 ### Bellhop.Dashboard
 

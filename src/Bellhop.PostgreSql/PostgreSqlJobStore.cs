@@ -1,5 +1,7 @@
 using System.Collections.Frozen;
 using System.Collections.ObjectModel;
+using System.Data;
+using System.Data.Common;
 using System.Globalization;
 using System.Text.Json;
 using Bellhop.Jobs;
@@ -37,8 +39,10 @@ namespace Bellhop.PostgreSql;
 /// <para>
 /// Every write that makes work available, a job entering Enqueued or a control change that may admit claims, sends a
 /// NOTIFY on the channel named after the schema in its own statement or transaction, delivered when it commits; each
-/// store listens on that channel (<see cref="WaitForWorkAsync"/>). A unique key is enforced by a unique index over the
-/// key of the active jobs: no write decides it from what it read.
+/// store listens on that channel (<see cref="WaitForWorkAsync"/>). A job created in the application's transaction
+/// (<see cref="CreateJobInTransactionAsync"/>) notifies in that transaction, so its NOTIFY is delivered only if the
+/// application commits. A unique key is enforced by a unique index over the key of the active jobs: no write decides it
+/// from what it read.
 /// </para>
 /// </remarks>
 internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposable
@@ -60,6 +64,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private readonly WorkListener _listener;
     private readonly NpgsqlDataSource _listenDataSource;
     private int _disposed;
+
+    // The store's own database, read once and again after a mismatch, which a restart or a failover causes.
+    private volatile DatabaseIdentity? _databaseIdentity;
 
     // Set while this store's last claim found no job, so the next one first asks with one cheap read whether any waits.
     private volatile bool _idle;
@@ -166,11 +173,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    /// <remarks>Notifications, through LISTEN/NOTIFY.</remarks>
+    /// <remarks>
+    /// Transactional enqueue, through an Npgsql transaction on the store's own database, and notifications, through
+    /// LISTEN/NOTIFY.
+    /// </remarks>
     public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult(StoreCapabilities.PushNotifications);
+        return Task.FromResult(StoreCapabilities.TransactionalEnqueue | StoreCapabilities.PushNotifications);
     }
 
     /// <inheritdoc/>
@@ -178,15 +188,65 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// One statement decides and writes. The unique index refuses a second active job with the key; when the statement
     /// loses to a create it could not see yet, it runs again and then finds that job as the holder.
     /// </remarks>
-    public async Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
+    public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
+        return RunCreateJobAsync(job, node, () => _dataSource.CreateCommand(_sql.CreateJob), ct);
+    }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// <para>
+    /// The transaction must be an <see cref="NpgsqlTransaction"/>. Before it writes, the store reads, in the transaction,
+    /// which database its connection is on (the database's oid and the server's start time, from a catalog every role can
+    /// read) and compares it with its own; a transaction on another database is refused, as its job would never reach this
+    /// store's workers. That read touches no Bellhop table, so a refusal leaves the transaction usable.
+    /// </para>
+    /// <para>
+    /// The job is written by the statement <see cref="CreateJobAsync"/> runs, except that an active holder of the key is
+    /// read without a row lock, which would otherwise keep workers from changing that job until the application commits.
+    /// Under <see cref="DuplicatePolicy.ReplaceSchedule"/>, moving a scheduled holder's time does lock its row until then.
+    /// Under repeatable read or serializable isolation, a key taken by a transaction the application's snapshot cannot see
+    /// fails with PostgreSQL's serialization error rather than finding the holder.
+    /// </para>
+    /// <para>
+    /// The job's times (its creation, its due time from the delay, its enqueue and its first transition) are the
+    /// statement's, not the transaction's start, so a delay is counted from the call; they can still precede the commit,
+    /// which is when workers first see the job.
+    /// </para>
+    /// </remarks>
+    public async Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(transaction);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+        if (transaction is not NpgsqlTransaction npgsql)
+        {
+            throw new ArgumentException(
+                $"The transaction is a {transaction.GetType().FullName}, but the PostgreSQL store writes only through an " +
+                $"{nameof(NpgsqlTransaction)} on a connection to its own database, so nothing was written.",
+                nameof(transaction));
+        }
+
+        var connection = OpenConnectionOf(npgsql);
+        await RequireStoreDatabaseAsync(connection, npgsql, ct).ConfigureAwait(false);
+        return await RunCreateJobAsync(job, node, () => new NpgsqlCommand(_sql.CreateJobInTransaction, connection, npgsql), ct)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Runs a create statement, from <paramref name="createCommand"/>, until it decides: the job created, or the holder of
+    /// its key. The one statement decides and writes, so a run that loses the unique index to a create it could not see
+    /// changes nothing, and the next run finds that job.
+    /// </summary>
+    private async Task<JobCreation> RunCreateJobAsync(NewJob job, string node, Func<NpgsqlCommand> createCommand, CancellationToken ct)
+    {
         for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
         {
-            await using var command = _dataSource.CreateCommand(_sql.CreateJob);
+            await using var command = createCommand();
             var parameters = command.Parameters;
             Add(parameters, "scheduled_at", NpgsqlDbType.TimestampTz, job.ScheduledAt);
             Add(parameters, "delay", NpgsqlDbType.Interval, job.Delay);
@@ -205,24 +265,16 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             Add(parameters, "node", NpgsqlDbType.Text, node);
             AddChannel(parameters);
 
-            (bool Fits, long? Created, long? Holder, bool Rescheduled) row;
-            try
-            {
-                row = await ReadSingleAsync(
-                    command,
-                    static reader => (
-                        reader.GetBoolean(0),
-                        reader.IsDBNull(1) ? (long?)null : reader.GetInt64(1),
-                        reader.IsDBNull(2) ? (long?)null : reader.GetInt64(2),
-                        reader.GetBoolean(3)),
-                    ct).ConfigureAwait(false);
-            }
-            catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.DatetimeFieldOverflow)
-            {
-                // Below PostgreSQL's earliest time; the statement stored nothing.
-                row = (false, null, null, false);
-            }
+            var row = await ReadSingleAsync(
+                command,
+                static reader => (
+                    Fits: reader.GetBoolean(0),
+                    Created: reader.IsDBNull(1) ? (long?)null : reader.GetInt64(1),
+                    Holder: reader.IsDBNull(2) ? (long?)null : reader.GetInt64(2),
+                    Rescheduled: reader.GetBoolean(3)),
+                ct).ConfigureAwait(false);
 
+            // The statement decides this without raising, so an out-of-range delay leaves the application's transaction usable.
             if (!row.Fits)
             {
                 throw new ArgumentOutOfRangeException(
@@ -1722,6 +1774,72 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var command = new NpgsqlCommand(_sql.NotifyWork, connection, transaction);
         AddChannel(command.Parameters);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The transaction's connection, once it is known to be open and the transaction not completed.</summary>
+    /// <exception cref="ArgumentException">The transaction has completed, or its connection is not open.</exception>
+    private static NpgsqlConnection OpenConnectionOf(NpgsqlTransaction transaction)
+    {
+        const string Completed = "The transaction has completed: it was committed, rolled back or disposed, so the job " +
+            "cannot be created in it, and nothing was written. Create the job in a transaction that is still open.";
+        NpgsqlConnection? connection;
+        try
+        {
+            // Npgsql keeps the connection of a committed or rolled-back transaction; only its IsolationLevel tells, by
+            // throwing, as it does once the transaction is disposed.
+            _ = transaction.IsolationLevel;
+            connection = transaction.Connection;
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new ArgumentException(Completed, nameof(transaction), exception);
+        }
+
+        if (connection is null)
+        {
+            throw new ArgumentException(Completed, nameof(transaction));
+        }
+
+        if (connection.State != ConnectionState.Open)
+        {
+            throw new ArgumentException(
+                $"The transaction's connection is {connection.State}, not open, so the job cannot be created in it, and " +
+                "nothing was written.",
+                nameof(transaction));
+        }
+
+        return connection;
+    }
+
+    /// <summary>
+    /// Refuses a transaction whose connection is to a database other than the store's, reading only which database each
+    /// is on. The store's own is read again before a refusal, since a restart or a failover changes it.
+    /// </summary>
+    /// <exception cref="ArgumentException">The transaction is on another database.</exception>
+    private async Task RequireStoreDatabaseAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
+    {
+        DatabaseIdentity theirs;
+        await using (var command = new NpgsqlCommand(StoreSql.ReadDatabaseIdentity, connection, transaction))
+        {
+            theirs = await ReadSingleAsync(command, DatabaseIdentity.Read, ct).ConfigureAwait(false);
+        }
+
+        var ours = _databaseIdentity;
+        if (ours is null || ours != theirs)
+        {
+            await using var command = _dataSource.CreateCommand(StoreSql.ReadDatabaseIdentity);
+            ours = await ReadSingleAsync(command, DatabaseIdentity.Read, ct).ConfigureAwait(false);
+            _databaseIdentity = ours;
+        }
+
+        if (ours != theirs)
+        {
+            throw new ArgumentException(
+                "The transaction is on a connection to a different database than the PostgreSQL store's, so a job created in " +
+                "it would never reach the store's workers, and nothing was written. Create the job in a transaction on the " +
+                "store's own database, or leave the transaction out.",
+                nameof(transaction));
+        }
     }
 
     private static InvalidOperationException KeyKeptChanging() =>

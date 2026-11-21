@@ -1064,4 +1064,9 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2193, EventName = "ChainCreated", Level = LogLevel.Debug,
         Message = "A chain of {StepCount} steps was stored, {CreatedCount} of them new jobs, starting with job {FirstJobId}.")]
     public static partial void ChainCreated(ILogger logger, int stepCount, int createdCount, JobId firstJobId);
+
+    [LoggerMessage(EventId = 2220, EventName = "JobCreatedInTransaction", Level = LogLevel.Debug,
+        Message = "Job {JobId} (\"{JobName}\") was created in queue \"{Queue}\" inside the application's database transaction; " +
+            "it exists only once that transaction commits, and no OnEnqueued event is raised for it.")]
+    public static partial void JobCreatedInTransaction(ILogger logger, JobId jobId, string jobName, string queue);
 }

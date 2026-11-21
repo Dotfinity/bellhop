@@ -24,6 +24,17 @@ internal sealed class StoreSql
     /// <summary>The earliest time .NET represents.</summary>
     public const string MinTime = "'0001-01-01 00:00:00+00'::timestamptz";
 
+    /// <summary>
+    /// Which database a connection is on: the database's oid, and the server's start time, which tells apart servers
+    /// whose databases share an oid. It reads only a catalog every role can read and a public function, so it works on a
+    /// database without Bellhop's schema and leaves a transaction it runs in usable. Both are read as integers (the start
+    /// time in microseconds since the epoch), so neither the session's time zone and date style nor a type plugin on the
+    /// application's connection changes the answer.
+    /// </summary>
+    public const string ReadDatabaseIdentity =
+        "SELECT d.oid::bigint, (extract(epoch FROM pg_postmaster_start_time()) * 1000000)::bigint " +
+        "FROM pg_database AS d WHERE d.datname = current_database()";
+
     public StoreSql(string schema)
     {
         var s = SchemaName.Quote(schema);
@@ -71,31 +82,35 @@ internal sealed class StoreSql
 
         // One row always: whether the time fits, then the job created, or the active job holding its key and whether
         // its scheduledAt moved. With neither, a create of the key that this statement could not see yet won the unique
-        // index, and the caller runs the statement again.
-        CreateJob = $"""
-            WITH due AS (
-                SELECT coalesce(@scheduled_at, now() + @delay) AS at
-            ), fits AS (
-                SELECT @delay IS NULL OR due.at BETWEEN {MinTime} AND {MaxTime} AS ok FROM due
+        // index, and the caller runs the statement again. The update checks the holder's state again on the row's latest
+        // version, so a holder read without a lock that has left Scheduled meanwhile is not moved. The delay is checked
+        // against the room left from the clock before it is added, as a sum past PostgreSQL's range raises an error, which
+        // would abort the application's transaction.
+        string CreateJobStatement(string holderLock, string clock) => $"""
+            WITH fits AS (
+                SELECT @delay IS NULL OR @delay BETWEEN {MinTime} - {clock} AND {MaxTime} - {clock} AS ok
+            ), due AS (
+                SELECT CASE WHEN fits.ok THEN coalesce(@scheduled_at, {clock} + @delay) END AS at FROM fits
             ), holder AS (
                 SELECT j.id, j.state
                 FROM {s}.jobs AS j
                 WHERE @unique_key IS NOT NULL AND j.unique_key = @unique_key AND j.state IN ({active})
-                FOR UPDATE
+                {holderLock}
             ), rescheduled AS (
                 UPDATE {s}.jobs AS j
                 SET scheduled_at = due.at
                 FROM holder, due, fits
-                WHERE j.id = holder.id AND holder.state = {scheduled} AND @replace_schedule AND due.at IS NOT NULL AND fits.ok
+                WHERE j.id = holder.id AND holder.state = {scheduled} AND j.state = {scheduled} AND @replace_schedule
+                    AND due.at IS NOT NULL AND fits.ok
                 RETURNING j.id
             ), job AS (
                 INSERT INTO {s}.jobs (name, queue, priority, state, payload, created_at, scheduled_at, enqueued_at,
                     enqueue_order, max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key)
                 SELECT @name, @queue, @priority,
-                    CASE WHEN due.at > now() THEN {scheduled} ELSE {enqueued} END,
-                    @payload, now(), due.at,
-                    CASE WHEN due.at > now() THEN NULL ELSE now() END,
-                    CASE WHEN due.at > now() THEN NULL ELSE {nextEnqueueOrder} END,
+                    CASE WHEN due.at > {clock} THEN {scheduled} ELSE {enqueued} END,
+                    @payload, {clock}, due.at,
+                    CASE WHEN due.at > {clock} THEN NULL ELSE {clock} END,
+                    CASE WHEN due.at > {clock} THEN NULL ELSE {nextEnqueueOrder} END,
                     @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @unique_key
                 FROM due, fits
                 WHERE fits.ok AND NOT EXISTS (SELECT 1 FROM holder)
@@ -103,7 +118,7 @@ internal sealed class StoreSql
                 RETURNING id, state
             ), recorded AS (
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
-                SELECT id, NULL, state, now(), @node, {Number(JobTransitionReason.Created)} FROM job
+                SELECT id, NULL, state, {clock}, @node, {Number(JobTransitionReason.Created)} FROM job
             )
             SELECT fits.ok, job.id, holder.id, rescheduled.id IS NOT NULL,
                 CASE WHEN job.state = {enqueued} THEN pg_notify(@channel, '')::text END AS notified
@@ -112,6 +127,13 @@ internal sealed class StoreSql
             LEFT JOIN holder ON true
             LEFT JOIN rescheduled ON true
             """;
+
+        CreateJob = CreateJobStatement("FOR UPDATE", "now()");
+
+        // In the application's transaction a row lock would last until the application commits, keeping workers from
+        // renewing, finishing or cancelling the holder all that time, so the holder is read without one. now() is that
+        // transaction's start, which may be long past, so the statement's own time is used.
+        CreateJobInTransaction = CreateJobStatement(string.Empty, "statement_timestamp()");
 
         GetJob = $"SELECT {JobColumns("j")} FROM {s}.jobs AS j WHERE j.id = @id";
 
@@ -940,6 +962,9 @@ internal sealed class StoreSql
     public string StoredVersion { get; }
 
     public string CreateJob { get; }
+
+    /// <summary><see cref="CreateJob"/> for a statement run in the application's own transaction: the holder is not locked.</summary>
+    public string CreateJobInTransaction { get; }
 
     public string GetJob { get; }
 

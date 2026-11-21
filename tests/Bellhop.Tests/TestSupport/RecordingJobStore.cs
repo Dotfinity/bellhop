@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Notifications;
@@ -117,6 +118,9 @@ public sealed class RecordingJobStore : IJobStore
     public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => Task.FromResult(StoreCapabilities.None);
 
     public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct) =>
+        throw new NotSupportedException("The recording store keeps no jobs.");
+
+    public Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct) =>
         throw new NotSupportedException("The recording store keeps no jobs.");
 
     public Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct) =>

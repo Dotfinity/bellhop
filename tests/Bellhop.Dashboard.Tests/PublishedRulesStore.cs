@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Notifications;
@@ -26,6 +27,9 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
     public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => inner.GetCapabilitiesAsync(ct);
 
     public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct) => inner.CreateJobAsync(job, node, ct);
+
+    public Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct) =>
+        inner.CreateJobInTransactionAsync(job, transaction, node, ct);
 
     public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => inner.GetJobAsync(jobId, ct);
 

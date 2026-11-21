@@ -9,11 +9,13 @@ namespace Bellhop;
 /// </summary>
 /// <remarks>
 /// This preview honours the queue, the priority, the unique key and its duplicate policy, the max attempts, the retry
-/// delays and the timeout. The other settings are not supported yet, and a call that sets one fails with
-/// <see cref="NotSupportedException"/> and stores nothing, rather than ignoring it.
+/// delays, the timeout and, on a store with transactional enqueue, the transaction. The other settings are not supported
+/// yet, and a call that sets one fails with <see cref="NotSupportedException"/> and stores nothing, rather than ignoring it.
 /// </remarks>
 public sealed class EnqueueOptions
 {
+    private DbTransaction? _transaction;
+
     /// <summary>Gets the queue the job goes to; null for the job type's queue, or <c>default</c>.</summary>
     public string? Queue { get; init; }
 
@@ -61,9 +63,34 @@ public sealed class EnqueueOptions
     public string? ConcurrencyKey { get; init; }
 
     /// <summary>
-    /// Gets the application's database transaction to create the job in, so the job exists exactly when the
-    /// transaction commits. Only a store whose capabilities include <see cref="StoreCapabilities.TransactionalEnqueue"/>
-    /// can take one; on any other store the call fails with <see cref="NotSupportedException"/> and stores nothing.
+    /// Gets the application's open database transaction to create the job in, so the job exists, and a worker can claim
+    /// it, exactly when the transaction commits; a rollback leaves no job. Bellhop never commits, rolls back or disposes
+    /// it. Only a store whose capabilities include <see cref="StoreCapabilities.TransactionalEnqueue"/> can take one; on any
+    /// other store the call fails with <see cref="NotSupportedException"/> and stores nothing. A transaction the store
+    /// cannot write through (of another provider, completed, on a connection that is not open, or on a database other than
+    /// the store's) fails the call with <see cref="ArgumentException"/>; nothing is written and the transaction is left
+    /// usable.
     /// </summary>
-    public DbTransaction? Transaction { get; init; }
+    /// <remarks>
+    /// EnqueueAsync and both ScheduleAsync overloads honour it. ContinueWithAsync and ChainAsync reject it with
+    /// <see cref="NotSupportedException"/>, and so does an enqueue under inline execution, which would run the job
+    /// before the transaction commits. A job created in the application's transaction raises no
+    /// <see cref="Events.IJobEvents.OnEnqueued"/>, since Bellhop cannot see whether the transaction commits.
+    /// </remarks>
+    public DbTransaction? Transaction
+    {
+        get => _transaction;
+        init => _transaction = value;
+    }
+
+    /// <summary>
+    /// A copy of these options with every setting kept and only the transaction replaced, so a caller that supplies the
+    /// transaction itself leaves the application's options as they were.
+    /// </summary>
+    internal EnqueueOptions WithTransaction(DbTransaction transaction)
+    {
+        var copy = (EnqueueOptions)MemberwiseClone();
+        copy._transaction = transaction;
+        return copy;
+    }
 }

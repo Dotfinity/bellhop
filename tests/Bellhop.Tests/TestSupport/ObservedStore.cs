@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
@@ -239,7 +240,19 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>The capabilities to report instead of the inner store's.</summary>
     public StoreCapabilities? Capabilities { get; init; }
 
-    /// <summary>Thrown by CreateJobAsync, CreateContinuationAsync and CreateChainAsync instead of storing anything.</summary>
+    /// <summary>The job of every CreateJobAsync call that reached this store, in order.</summary>
+    public ConcurrentQueue<NewJob> Creates { get; } = new();
+
+    /// <summary>The job and transaction of every CreateJobInTransactionAsync call that reached this store, in order.</summary>
+    public ConcurrentQueue<(NewJob Job, DbTransaction Transaction)> TransactionalCreates { get; } = new();
+
+    /// <summary>
+    /// True makes CreateJobInTransactionAsync store the job with the inner store's CreateJobAsync, as a store with
+    /// transactional enqueue would once the application commits; false passes the call on to the inner store.
+    /// </summary>
+    public bool CreatesInTransactionThroughInner { get; init; }
+
+    /// <summary>Thrown by CreateJobAsync, CreateJobInTransactionAsync, CreateContinuationAsync and CreateChainAsync instead of storing anything.</summary>
     public Exception? CreateFailure { get; set; }
 
     /// <summary>Thrown by GetJobAsync, GetJobHistoryAsync and QueryJobsAsync.</summary>
@@ -266,7 +279,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by PromoteDueJobsAsync instead of promoting.</summary>
     public Exception? PromoteFailure { get; set; }
 
-    /// <summary>Awaited by CreateJobAsync, CreateContinuationAsync and CreateChainAsync before they store anything.</summary>
+    /// <summary>Awaited by CreateJobAsync, CreateJobInTransactionAsync, CreateContinuationAsync and CreateChainAsync before they store anything.</summary>
     public Task? HoldCreation { get; set; }
 
     /// <summary>Replaces the inner store's answer to CreateJobAsync, as a store that breaks the contract would.</summary>
@@ -361,6 +374,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     public async Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct)
     {
+        Creates.Enqueue(job);
         if (HoldCreation is { } hold)
         {
             await hold.WaitAsync(ct);
@@ -372,6 +386,26 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
 
         var creation = await inner.CreateJobAsync(job, node, ct);
+        return ChangeCreation is { } change ? change(creation) : creation;
+    }
+
+    // The same holds, failures and changes as an ordinary create.
+    public async Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct)
+    {
+        TransactionalCreates.Enqueue((job, transaction));
+        if (HoldCreation is { } hold)
+        {
+            await hold.WaitAsync(ct);
+        }
+
+        if (CreateFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        var creation = CreatesInTransactionThroughInner
+            ? await inner.CreateJobAsync(job, node, ct)
+            : await inner.CreateJobInTransactionAsync(job, transaction, node, ct);
         return ChangeCreation is { } change ? change(creation) : creation;
     }
 

@@ -267,30 +267,45 @@ internal sealed class JobClient(
         // Read in the caller's flow, before any await: a job created during an execution is that execution's child.
         var parent = running.JobContext;
 
-        var operation = at is null && delay is null ? TelemetryNames.Enqueue : TelemetryNames.Schedule;
-        var prepared = await PrepareAsync(job, declaredType, options, at, delay, parent?.JobId, parent, operation, ct).ConfigureAwait(false);
+        var isEnqueue = at is null && delay is null;
+        var operation = isEnqueue ? TelemetryNames.Enqueue : TelemetryNames.Schedule;
+
+        // Inline execution runs the job inside this call, before the application's transaction commits, when the job is
+        // not visible yet; a schedule call only stores it.
+        var transactionRefusal = bellhop.RunsJobsInline && isEnqueue
+            ? "Under inline execution an enqueue runs its job inside the call, before the application's database transaction " +
+              "commits and while the job is not visible yet, so a job cannot be enqueued inside that transaction"
+            : null;
+        var prepared = await PrepareAsync(job, declaredType, options, at, delay, parent?.JobId, parent, operation, transactionRefusal, ct)
+            .ConfigureAwait(false);
         var (store, request) = (prepared.Store, prepared.Request);
+        var transaction = options?.Transaction;
         JobId created;
         try
         {
             var creation = await CallStoreAsync(
-                async () => await store.CreateJobAsync(request, identity.Id, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
-                    $"The store {store.GetType().FullName} returned no id from CreateJobAsync; it must return the new job's id, " +
-                    "or the id of the active job that holds its unique key."),
+                async () => await (transaction is null
+                    ? store.CreateJobAsync(request, identity.Id, ct)
+                    : store.CreateJobInTransactionAsync(request, transaction, identity.Id, ct)).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} returned no id from " +
+                    $"{(transaction is null ? nameof(IJobStore.CreateJobAsync) : nameof(IJobStore.CreateJobInTransactionAsync))}; it must " +
+                    "return the new job's id, or the id of the active job that holds its unique key."),
                 request.Name,
                 request.Queue,
                 ct,
-                isRejection: exception => exception is NotSupportedException || (delay is not null && exception is ArgumentOutOfRangeException))
+                // In the application's transaction, an ArgumentException is the store refusing the transaction itself.
+                isRejection: exception => exception is NotSupportedException ||
+                    (transaction is not null ? exception is ArgumentException : delay is not null && exception is ArgumentOutOfRangeException))
                 .ConfigureAwait(false);
 
             prepared.Producer?.SetTag(TelemetryNames.MessageId, creation.JobId.Value);
-            if (ResolveDuplicate(prepared, creation, hasTime: at is not null || delay is not null) is { } duplicate)
+            if (ResolveDuplicate(prepared, creation, hasTime: !isEnqueue) is { } duplicate)
             {
                 return duplicate;
             }
 
             created = creation.JobId;
-            await CreatedAsync(prepared, created, ct).ConfigureAwait(false);
+            await CreatedAsync(prepared, created, inApplicationTransaction: transaction is not null, ct).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -304,7 +319,7 @@ internal sealed class JobClient(
 
         // Only an enqueue: a schedule call stores the job without running it, whatever its time. Resolved here, as only
         // Inline execution registers the runner.
-        if (bellhop.RunsJobsInline && at is null && delay is null)
+        if (bellhop.RunsJobsInline && isEnqueue)
         {
             await services.GetRequiredService<InlineRunner>().RunEnqueuedAsync(store, created, request.Name, request.Queue, ct).ConfigureAwait(false);
         }
@@ -333,7 +348,9 @@ internal sealed class JobClient(
         // Read before any await, as for an enqueue: the continuation carries the running job's trace context, while its
         // parent is the job it continues.
         var execution = running.JobContext;
-        var prepared = await PrepareAsync(job, typeof(TJob), options, at: null, delay: null, parentId, execution, TelemetryNames.Enqueue, ct)
+        var prepared = await PrepareAsync(
+            job, typeof(TJob), options, at: null, delay: null, parentId, execution, TelemetryNames.Enqueue,
+            transactionRefusal: "A continuation cannot be created inside the application's database transaction in this version of Bellhop", ct)
             .ConfigureAwait(false);
         var (store, request) = (prepared.Store, prepared.Request);
         try
@@ -360,7 +377,7 @@ internal sealed class JobClient(
                     $"{creation.State?.ToString() ?? "in no state"}; it must report the state it stored it in: " +
                     $"{nameof(JobState.Enqueued)}, {nameof(JobState.Awaiting)} or {nameof(JobState.Cancelled)}.");
             var id = creation.JobId;
-            await CreatedAsync(prepared, id, ct).ConfigureAwait(false);
+            await CreatedAsync(prepared, id, inApplicationTransaction: false, ct).ConfigureAwait(false);
             BellhopLog.ContinuationAdded(logger, id, request.Name, parentId, condition, state);
             if (state == JobState.Cancelled)
             {
@@ -411,7 +428,9 @@ internal sealed class JobClient(
                 var step = steps[i];
                 prepared.Add(await PrepareAsync(
                     step.Job, step.Job.GetType(), step.Options, at: null, delay: null, i == 0 ? execution?.JobId : null, execution,
-                    TelemetryNames.Enqueue, ct).ConfigureAwait(false));
+                    TelemetryNames.Enqueue,
+                    transactionRefusal: "A chain cannot be created inside the application's database transaction in this version of Bellhop",
+                    ct).ConfigureAwait(false));
             }
 
             var (store, first) = (prepared[0].Store, prepared[0].Request);
@@ -517,7 +536,7 @@ internal sealed class JobClient(
         {
             if (!results[i].WasDuplicate)
             {
-                await CreatedAsync(prepared[i], results[i].JobId, ct).ConfigureAwait(false);
+                await CreatedAsync(prepared[i], results[i].JobId, inApplicationTransaction: false, ct).ConfigureAwait(false);
             }
         }
 
@@ -532,7 +551,8 @@ internal sealed class JobClient(
     /// its settings, writes its payload within the limits, rejects what this version cannot store, and starts its
     /// producer span, which the caller ends. The job is stored with <paramref name="parentId"/>, the running job's, the
     /// job a continuation continues, or none, and carries the trace context of <paramref name="execution"/>, the running
-    /// job's context read in the caller's flow.
+    /// job's context read in the caller's flow. A transaction in <paramref name="options"/> is refused on a store without
+    /// transactional enqueue, and with <paramref name="transactionRefusal"/>, why this call cannot take one, when it is set.
     /// </summary>
     private async Task<PreparedJob> PrepareAsync(
         object job,
@@ -543,6 +563,7 @@ internal sealed class JobClient(
         JobId? parentId,
         JobContext? execution,
         string operation,
+        string? transactionRefusal,
         CancellationToken ct)
     {
         var registration = FindRegistration(job.GetType(), declaredType);
@@ -577,7 +598,7 @@ internal sealed class JobClient(
             if (options?.Transaction is not null)
             {
                 var capabilities = await CallStoreAsync(() => store.GetCapabilitiesAsync(ct), registration.Name, queue, ct).ConfigureAwait(false);
-                RejectTransaction(store, capabilities);
+                RejectTransaction(store, capabilities, transactionRefusal);
             }
 
             var (traceParent, traceState) = BellhopTracing.ContextToStore(producer, execution);
@@ -647,13 +668,23 @@ internal sealed class JobClient(
         }
     }
 
-    /// <summary>What every job the store created is reported with: the soft limit's warning, the metric and OnEnqueued.</summary>
-    private async Task CreatedAsync(PreparedJob prepared, JobId id, CancellationToken ct)
+    /// <summary>
+    /// What every job the store created is reported with: the soft limit's warning, the metric and OnEnqueued. A job
+    /// created in the application's transaction gets only the warning and a log entry of its own: Bellhop cannot see that
+    /// transaction commit, and a job it rolls back must be neither counted nor announced.
+    /// </summary>
+    private async Task CreatedAsync(PreparedJob prepared, JobId id, bool inApplicationTransaction, CancellationToken ct)
     {
         var (request, limits) = (prepared.Request, bellhopOptions.Value);
         if (prepared.PayloadSize > limits.PayloadSoftLimit)
         {
             BellhopLog.PayloadAboveSoftLimit(logger, id, request.Name, prepared.PayloadSize, limits.PayloadSoftLimit);
+        }
+
+        if (inApplicationTransaction)
+        {
+            BellhopLog.JobCreatedInTransaction(logger, id, request.Name, request.Queue);
+            return;
         }
 
         metrics.Enqueued(request.Name, request.Queue);
@@ -732,7 +763,7 @@ internal sealed class JobClient(
         }
     }
 
-    private static void RejectTransaction(IJobStore store, StoreCapabilities capabilities)
+    private static void RejectTransaction(IJobStore store, StoreCapabilities capabilities, string? refusal)
     {
         if (!capabilities.HasFlag(StoreCapabilities.TransactionalEnqueue))
         {
@@ -743,10 +774,11 @@ internal sealed class JobClient(
                 $"{nameof(EnqueueOptions.Transaction)} unset, or use a store whose capabilities include it.");
         }
 
-        throw new NotSupportedException(
-            $"The store {store.GetType().FullName} supports transactional enqueue, but this version of Bellhop cannot pass " +
-            $"a transaction to a store yet, so nothing was stored. Leave {nameof(EnqueueOptions)}." +
-            $"{nameof(EnqueueOptions.Transaction)} unset.");
+        if (refusal is not null)
+        {
+            throw new NotSupportedException(
+                $"{refusal}, so nothing was stored. Leave {nameof(EnqueueOptions)}.{nameof(EnqueueOptions.Transaction)} unset.");
+        }
     }
 
     /// <summary>Per enqueue, then the job type's, then the default queue; the job is stored in what wins.</summary>

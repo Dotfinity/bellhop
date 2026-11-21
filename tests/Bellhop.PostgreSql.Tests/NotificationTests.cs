@@ -35,12 +35,14 @@ public sealed class NotificationTests(PostgresServer server)
 
     [Fact]
     [Trait("Req", "TECH-38")]
-    public async Task TheStore_ReportsPushNotifications()
+    [Trait("Req", "TECH-33")]
+    [Trait("Req", "INV-101")]
+    public async Task TheStore_ReportsTransactionalEnqueueAndPushNotifications()
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
 
-        (await store.GetCapabilitiesAsync(Ct)).Should().Be(StoreCapabilities.PushNotifications);
+        (await store.GetCapabilitiesAsync(Ct)).Should().Be(StoreCapabilities.TransactionalEnqueue | StoreCapabilities.PushNotifications);
     }
 
     [Theory]
