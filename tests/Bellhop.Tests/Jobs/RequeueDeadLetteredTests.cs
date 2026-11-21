@@ -183,6 +183,7 @@ public sealed class RequeueDeadLetteredTests
         var logged = node.Logged("DeadLetterRequeueFailed").Should().ContainSingle().Subject;
         (logged.EventId.Id, logged.Level, logged.Value("Requeued"), logged.Value("SkippedStateChanged"), logged.Value("SkippedKeyHeld"), logged.Exception)
             .Should().Be((2015, LogLevel.Error, (object?)2, (object?)0, (object?)0, (Exception?)failure));
+        logged.Value("JobId").Should().Be(ids[2].Value, "the failure names the job whose requeue failed");
         node.Logged("DeadLettersRequeued").Should().BeEmpty();
 
         node.Store.BeforeRequeue = null;
@@ -204,7 +205,8 @@ public sealed class RequeueDeadLetteredTests
             .Should().ThrowAsync<IOException>()).Which.Should().BeSameAs(failure);
 
         ids.Should().AllSatisfy(id => store.Job(id).State.Should().Be(JobState.DeadLettered));
-        node.Logged("DeadLetterRequeueFailed").Should().ContainSingle().Which.Value("Requeued").Should().Be(0);
+        var logged = node.Logged("DeadLetterRequeueFailed").Should().ContainSingle().Subject;
+        (logged.Value("Requeued"), logged.Value("JobId")).Should().Be(((object?)0, (object?)"none"), "no job was being requeued");
     }
 
     [Fact]
@@ -223,6 +225,7 @@ public sealed class RequeueDeadLetteredTests
 
     [Fact]
     [Trait("Req", "REQ-142")]
+    [Trait("Req", "NFR-51")]
     public async Task Bulk_OverAStoreWhosePageDoesNotMoveOn_FailsNamingTheStore_InsteadOfLoopingForever()
     {
         var (node, store, ids) = await StartWithDeadLettersAsync(2);
@@ -234,7 +237,10 @@ public sealed class RequeueDeadLetteredTests
 
         refused.Which.Message.Should().Contain(typeof(ObservedStore).FullName!).And.Contain("ascending");
         (store.Job(ids[1]).State, store.Job(ids[0]).State).Should().Be((JobState.Enqueued, JobState.DeadLettered));
-        node.Logged("DeadLetterRequeueFailed").Should().ContainSingle().Which.Value("Requeued").Should().Be(1);
+        var logged = node.Logged("DeadLetterRequeueFailed").Should().ContainSingle().Subject;
+
+        // The reversed page gives ids[1] first, then ids[0], which is not after it.
+        (logged.Value("Requeued"), logged.Value("JobId")).Should().Be(((object?)1, (object?)ids[0].Value), "the failure names the job out of order");
     }
 
     public static TheoryData<string> UnusableFilters => new(

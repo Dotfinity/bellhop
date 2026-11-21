@@ -163,6 +163,7 @@ internal sealed class JobClient(
         int requeued = 0, stateChanged = 0, keyHeld = 0;
         long remaining = maxJobs;
         var more = false;
+        JobId? requeuing = null;
         try
         {
             IReadOnlyList<JobId> page;
@@ -179,6 +180,8 @@ internal sealed class JobClient(
                         more = true;
                         break;
                     }
+
+                    requeuing = id;
 
                     // Required even of a store that keeps its contract: a page that does not move on would never end.
                     if (after is not null && string.CompareOrdinal(id.Value, after.Value) <= 0)
@@ -206,13 +209,14 @@ internal sealed class JobClient(
 
                     after = id;
                     remaining--;
+                    requeuing = null;
                 }
             }
             while (!more && page.Count == pageSize);
         }
         catch (Exception exception) when (!IsCallersCancellation(exception, ct))
         {
-            BellhopLog.DeadLetterRequeueFailed(logger, identity.Id, requeued, stateChanged, keyHeld, exception);
+            BellhopLog.DeadLetterRequeueFailed(logger, identity.Id, requeued, stateChanged, keyHeld, requeuing?.Value ?? "none", exception);
             throw;
         }
 

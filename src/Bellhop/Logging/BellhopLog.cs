@@ -225,9 +225,10 @@ internal static partial class BellhopLog
         Message = "Bellhop could not finish a bulk requeue of dead-lettered jobs. The failure is thrown to the caller. " +
             "Before it, node {Node} requeued {Requeued} and skipped {SkippedStateChanged} that were no longer " +
             "dead-lettered and {SkippedKeyHeld} whose unique key is held; those stay as they are, and the rest are still " +
-            "dead-lettered, so calling again requeues them.")]
+            "dead-lettered, so calling again requeues them. The failure came while requeuing job {JobId} (none: while " +
+            "reading the matching jobs).")]
     public static partial void DeadLetterRequeueFailed(
-        ILogger logger, string node, int requeued, int skippedStateChanged, int skippedKeyHeld, Exception exception);
+        ILogger logger, string node, int requeued, int skippedStateChanged, int skippedKeyHeld, string jobId, Exception exception);
 
     [LoggerMessage(EventId = 2016, EventName = "JobDeleted", Level = LogLevel.Information,
         Message = "Job {JobId} (\"{JobName}\") was deleted from {State} by node {Node}, with its history, parameters, " +
