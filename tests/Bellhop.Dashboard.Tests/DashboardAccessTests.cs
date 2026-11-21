@@ -1,4 +1,6 @@
 using System.Net;
+using Bellhop.Jobs;
+using Bellhop.Storage;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
@@ -47,8 +49,12 @@ public sealed class DashboardAccessTests
         }, recordingStore: false);
         await app.StartAsync();
 
-        var endpoints = Classify(app.DashboardEndpoints());
+        var routeValues = await SampleRouteValuesAsync(app);
+        var endpoints = Classify(app.DashboardEndpoints(), routeValues);
         endpoints.Should().Contain(e => e.Needs == DashboardPermission.Operate).And.Contain(e => e.Needs == DashboardPermission.View);
+        endpoints.Select(e => e.Path).Should().Contain(
+            [TestApp.Path + "/api/jobs", $"{TestApp.Path}/api/jobs/{routeValues[DashboardJobs.IdParameter]}"],
+            "the jobs list and a stored job's detail are in the run");
 
         // Seeded, so a failure repeats.
         var random = new Random((Array.IndexOf(Setup.All, setup) * 2) + (readOnly ? 1 : 0));
@@ -297,10 +303,12 @@ public sealed class DashboardAccessTests
     }
 
     /// <summary>
-    /// Every endpoint the dashboard maps, with what it needs. An endpoint without a classification or with route
-    /// parameters fails the run, so endpoints added later cannot skip it.
+    /// Every endpoint the dashboard maps, with what it needs, and its path with each route parameter replaced by its
+    /// sample value. An endpoint without a classification, or with a route parameter that has no sample value, fails
+    /// the run, so endpoints added later cannot skip it.
     /// </summary>
-    internal static List<(HttpMethod Method, string Path, DashboardPermission Needs)> Classify(IReadOnlyList<RouteEndpoint> endpoints)
+    internal static List<(HttpMethod Method, string Path, DashboardPermission Needs)> Classify(
+        IReadOnlyList<RouteEndpoint> endpoints, IReadOnlyDictionary<string, string>? routeValues = null)
     {
         var classified = new List<(HttpMethod, string, DashboardPermission)>();
         foreach (var endpoint in endpoints)
@@ -308,12 +316,47 @@ public sealed class DashboardAccessTests
             var needs = endpoint.Metadata.GetMetadata<DashboardEndpointNeeds>();
             needs.Should().NotBeNull($"{endpoint.DisplayName} must say whether it needs view or operate");
             needs!.Permission.Should().BeOneOf(DashboardPermission.View, DashboardPermission.Operate);
-            endpoint.RoutePattern.Parameters.Should().BeEmpty($"{endpoint.DisplayName} has route parameters; give the run sample values for them");
+            var path = endpoint.RoutePattern.RawText!;
+            foreach (var parameter in endpoint.RoutePattern.Parameters)
+            {
+                string? value = null;
+                (routeValues?.TryGetValue(parameter.Name, out value) ?? false).Should()
+                    .BeTrue($"{endpoint.DisplayName} has the route parameter {parameter.Name}; give the run a sample value for it");
+                path = path.Replace("{" + parameter.Name + "}", value, StringComparison.Ordinal);
+            }
+
             var method = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Should().ContainSingle().Subject;
-            classified.Add((new HttpMethod(method), endpoint.RoutePattern.RawText!, needs.Permission));
+            classified.Add((new HttpMethod(method), path, needs.Permission));
         }
 
         return classified;
+    }
+
+    /// <summary>
+    /// Stores a job with a trace context, a failed attempt, a parameter and a child, so a read of it answers 200 with
+    /// every nested object filled in, and gives its id as the sample value of the {id} route parameter.
+    /// </summary>
+    internal static async Task<IReadOnlyDictionary<string, string>> SampleRouteValuesAsync(TestApp app)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        const string node = "sample-node";
+        var store = app.App.Services.GetRequiredService<IJobStore>();
+        var parent = (await store.CreateJobAsync(
+            new NewJob("sample", "{}", "default", traceParent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"), node, ct)).JobId;
+        await store.CreateJobAsync(new NewJob("sample", "{}", "default", parentId: parent), node, ct);
+        var claimed = await store.ClaimJobByIdAsync(parent, node, TimeSpan.FromMinutes(1), ct);
+        claimed.Should().NotBeNull("the sample job is enqueued");
+        var failed = await store.MarkJobFailedAsync(
+            parent,
+            claimed!.LeaseToken,
+            node,
+            new JobFailure("System.InvalidOperationException", "sample failure", "System.InvalidOperationException: sample failure"),
+            TimeSpan.FromMinutes(1),
+            JobTransitionReason.Failed,
+            new Dictionary<string, string> { ["sample"] = "1" },
+            ct);
+        failed.Should().BeTrue("the sample job is claimed");
+        return new Dictionary<string, string> { [DashboardJobs.IdParameter] = parent.Value };
     }
 
     private static IEnumerable<Principal> Principals(Random random)

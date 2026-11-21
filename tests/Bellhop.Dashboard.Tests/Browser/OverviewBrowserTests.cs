@@ -6,8 +6,8 @@ using static Microsoft.Playwright.Assertions;
 namespace Bellhop.Dashboard.Tests.Browser;
 
 /// <summary>
-/// What every page renders from the JSON API: the no-worker banner and its two texts, which come and go without a
-/// reload, and the overview's counts, throughput, failures and worker nodes.
+/// What the dashboard renders from the overview the JSON API answers: on every page, the no-worker banner and its two
+/// texts, which come and go without a reload; on the overview page, the counts, throughput, failures and worker nodes.
 /// </summary>
 public sealed class OverviewBrowserTests(BrowserFixture browser)
 {
@@ -83,26 +83,39 @@ public sealed class OverviewBrowserTests(BrowserFixture browser)
 
         foreach (var url in await DashboardPages.DiscoverAsync(context, host.DashboardUrl))
         {
+            // Only the overview page lists the nodes; the banner is the shell's, on every page.
+            var overviewPage = IsOverviewPage(url);
             var page = await context.NewPageAsync();
             await page.GotoAsync(url);
             await DashboardPages.LoadedAsync(page, "stream");
-            await Expect(page.Locator("[data-node=worker-1][data-alive=true]")).ToBeVisibleAsync(DashboardPages.Visible);
+            if (overviewPage)
+            {
+                await Expect(page.Locator("[data-node=worker-1][data-alive=true]")).ToBeVisibleAsync(DashboardPages.Visible);
+            }
+
             await Expect(DashboardPages.Banner(page)).ToBeHiddenAsync();
 
             host.Clock.Jump(NodeLostAfter);
             await Expect(DashboardPages.Banner(page)).ToBeVisibleAsync(DashboardPages.Visible);
-            await Expect(page.Locator("[data-node=worker-1][data-alive=false]")).ToBeVisibleAsync(DashboardPages.Visible);
+            if (overviewPage)
+            {
+                await Expect(page.Locator("[data-node=worker-1][data-alive=false]")).ToBeVisibleAsync(DashboardPages.Visible);
+            }
 
             await host.HeartbeatAsync();
             await Expect(DashboardPages.Banner(page)).ToBeHiddenAsync(new LocatorAssertionsToBeHiddenOptions { Timeout = DashboardPages.Timeout });
-            await Expect(page.Locator("[data-node=worker-1][data-alive=true]")).ToBeVisibleAsync(DashboardPages.Visible);
+            if (overviewPage)
+            {
+                await Expect(page.Locator("[data-node=worker-1][data-alive=true]")).ToBeVisibleAsync(DashboardPages.Visible);
+            }
+
             await page.CloseAsync();
         }
     }
 
     [Fact]
     [Trait("Req", "REQ-307")]
-    public async Task EveryPage_RendersTheOverviewTheApiAnswers_CountsThroughputFailuresAndALiveWorker()
+    public async Task TheOverviewPage_RendersTheOverviewTheApiAnswers_CountsThroughputFailuresAndALiveWorker()
     {
         await using var host = await BrowserHost.StartAsync();
         var states = Enum.GetValues<JobState>();
@@ -117,8 +130,10 @@ public sealed class OverviewBrowserTests(BrowserFixture browser)
         await host.HeartbeatAsync();
         var overview = await host.OverviewAsync();
         await using var context = await browser.NewContextAsync();
+        var overviewPages = (await DashboardPages.DiscoverAsync(context, host.DashboardUrl)).Where(IsOverviewPage).ToList();
+        overviewPages.Should().ContainSingle("the shell links to the overview");
 
-        foreach (var url in await DashboardPages.DiscoverAsync(context, host.DashboardUrl))
+        foreach (var url in overviewPages)
         {
             var page = await context.NewPageAsync();
             await page.GotoAsync(url);
@@ -144,4 +159,6 @@ public sealed class OverviewBrowserTests(BrowserFixture browser)
     }
 
     private static ILocator Title(IPage page) => DashboardPages.Banner(page).Locator("[data-slot=alert-title]");
+
+    private static bool IsOverviewPage(string url) => new Uri(url).Fragment is "" or "#/";
 }

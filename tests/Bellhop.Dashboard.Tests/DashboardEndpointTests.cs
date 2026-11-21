@@ -51,11 +51,12 @@ public sealed class DashboardEndpointTests
             return a.MapBellhopDashboard(TestApp.Path).RequireAuthorization(TestAuth.StaffPolicy);
         }, recordingStore: false);
         await app.StartAsync();
+        var routeValues = await DashboardAccessTests.SampleRouteValuesAsync(app);
 
         foreach (var principal in new[] { Principal.Anonymous, Other, Staff })
         {
             var control = (await app.GetAsync("/control", principal)).StatusCode;
-            foreach (var endpoint in DashboardAccessTests.Classify(app.DashboardEndpoints()))
+            foreach (var endpoint in DashboardAccessTests.Classify(app.DashboardEndpoints(), routeValues))
             {
                 // Disposed, so the event stream ends.
                 using var response = await app.SendAsync(endpoint.Method, endpoint.Path, principal);
@@ -136,15 +137,35 @@ public sealed class DashboardEndpointTests
 
         var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
 
-        var mapped = DashboardAccessTests.Classify(app.DashboardEndpoints())
+        // By route pattern, so a route parameter is compared as the document writes it: /jobs/{id}.
+        var endpoints = app.DashboardEndpoints();
+        var mapped = endpoints
+            .Select(e => (Method: e.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Single(), Path: e.RoutePattern.RawText!))
             .Where(e => e.Path.StartsWith("/jobs/api/", StringComparison.Ordinal) && e.Path != "/jobs" + DashboardApi.DocumentRoute)
-            .Select(e => $"{e.Method.Method.ToUpperInvariant()} {e.Path["/jobs/api".Length..]}")
+            .Select(e => $"{e.Method.ToUpperInvariant()} {e.Path["/jobs/api".Length..]}")
             .ToList();
         var documented = document.GetProperty("paths").EnumerateObject()
             .SelectMany(p => p.Value.EnumerateObject().Select(o => $"{o.Name.ToUpperInvariant()} {p.Name}"))
             .ToList();
         mapped.Should().NotBeEmpty();
         documented.Should().BeEquivalentTo(mapped);
+
+        // Each operation documents exactly its route's parameters, and the jobs list exactly the query parameters it takes.
+        foreach (var endpoint in endpoints.Where(e => e.RoutePattern.RawText!.StartsWith("/jobs/api/", StringComparison.Ordinal)))
+        {
+            var path = endpoint.RoutePattern.RawText!["/jobs/api".Length..];
+            if (!document.GetProperty("paths").TryGetProperty(path, out var item))
+            {
+                continue;
+            }
+
+            var operation = item.GetProperty("get");
+            var parameters = operation.TryGetProperty("parameters", out var listed) ? listed.EnumerateArray().ToList() : [];
+            parameters.Where(p => p.GetProperty("in").GetString() == "path").Select(p => p.GetProperty("name").GetString())
+                .Should().BeEquivalentTo(endpoint.RoutePattern.Parameters.Select(p => p.Name), path);
+            parameters.Where(p => p.GetProperty("in").GetString() == "query").Select(p => p.GetProperty("name").GetString())
+                .Should().BeEquivalentTo(path == "/jobs" ? JobListRequest.Parameters : [], path);
+        }
 
         // Every endpoint the dashboard maps is under its path, so the JSON API is too.
         app.DashboardEndpoints().Should().OnlyContain(e => e.RoutePattern.RawText!.StartsWith("/jobs/", StringComparison.Ordinal));
@@ -163,6 +184,9 @@ public sealed class DashboardEndpointTests
 
         // A node record, so the nested node objects are checked too.
         await app.App.Services.GetRequiredService<IJobStore>().RecordHeartbeatAsync(new NodeHeartbeat("worker-1", []), TestContext.Current.CancellationToken);
+
+        // A job with a failed attempt and a child, whose detail fills every nested object.
+        var routeValues = await DashboardAccessTests.SampleRouteValuesAsync(app);
         var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
         var schemas = document.GetProperty("components").GetProperty("schemas");
 
@@ -179,7 +203,8 @@ public sealed class DashboardEndpointTests
             }
 
             mediaType.Name.Should().Be("application/json", path.Name);
-            var response = await Json.ReadAsync(await app.GetAsync("/jobs/api" + path.Name));
+            var requestPath = routeValues.Aggregate(path.Name, (p, v) => p.Replace("{" + v.Key + "}", v.Value, StringComparison.Ordinal));
+            var response = await Json.ReadAsync(await app.GetAsync("/jobs/api" + requestPath));
             ShouldMatch(response, Resolve(mediaType.Value.GetProperty("schema"), schemas), schemas, path.Name);
         }
     }
@@ -190,6 +215,21 @@ public sealed class DashboardEndpointTests
     /// </summary>
     private static void ShouldMatch(JsonElement value, JsonElement schema, JsonElement schemas, string at)
     {
+        // A nullable reference: null where the document allows it, else the referenced schema.
+        if (schema.TryGetProperty("anyOf", out var anyOf))
+        {
+            var branches = anyOf.EnumerateArray().ToList();
+            var isNull = (JsonElement b) => b.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "null";
+            if (value.ValueKind == JsonValueKind.Null)
+            {
+                branches.Should().Contain(b => isNull(b), at);
+                return;
+            }
+
+            ShouldMatch(value, Resolve(branches.Should().ContainSingle(b => !isNull(b), at).Subject, schemas), schemas, at);
+            return;
+        }
+
         if (schema.TryGetProperty("properties", out var properties))
         {
             value.ValueKind.Should().Be(JsonValueKind.Object, at);

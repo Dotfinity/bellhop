@@ -21,6 +21,9 @@ internal sealed class PostgresQueryStore : QueryStore
 
     public override IJobStore Store => _store;
 
+    /// <summary>The store's database, for what a check writes or reads by SQL.</summary>
+    public TestDatabase Db => _db;
+
     public static async Task<PostgresQueryStore> CreateAsync(PostgresServer server)
     {
         var db = await server.CreateDatabaseAsync();

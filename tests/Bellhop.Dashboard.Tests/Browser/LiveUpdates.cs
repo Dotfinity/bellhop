@@ -1,12 +1,12 @@
 using System.Collections.Concurrent;
-using Bellhop.Jobs;
 using Microsoft.Playwright;
 
 namespace Bellhop.Dashboard.Tests.Browser;
 
 /// <summary>
-/// The live-update checks every page passes, shared by the tests that run them directly and under each proxy set-up:
-/// a job's state changes in the store while the page is open, and the page shows it without a reload.
+/// The live-update checks every page passes, a job's detail page included, shared by the tests that run them directly
+/// and under each proxy set-up: a job's state changes in the store while the page is open, and the page shows it
+/// without a reload.
 /// </summary>
 internal static class LiveUpdates
 {
@@ -16,7 +16,7 @@ internal static class LiveUpdates
     /// </summary>
     public static async Task ArriveOnTheStreamAsync(IBrowserContext context, BrowserHost host, Uri entry)
     {
-        foreach (var url in await DashboardPages.DiscoverAsync(context, entry))
+        foreach (var url in await DashboardPages.CheckedAsync(context, host, entry))
         {
             var page = await context.NewPageAsync();
             var streams = new ConcurrentQueue<IResponse>();
@@ -46,8 +46,8 @@ internal static class LiveUpdates
 
             await page.GotoAsync(url);
             await DashboardPages.LoadedAsync(page, "stream");
-            await host.InStateAsync(JobState.Enqueued);
-            await DashboardPages.ShowsAsync(page, host.Store, JobState.Enqueued);
+            var shown = await DashboardPages.ChangeAsync(page, host);
+            await shown();
 
             streams.Should().NotBeEmpty("a stream carries the page's updates");
             foreach (var stream in streams)
@@ -69,17 +69,17 @@ internal static class LiveUpdates
     /// </summary>
     public static async Task ArriveByPollingAsync(IBrowserContext context, BrowserHost host, Uri entry)
     {
-        foreach (var url in await DashboardPages.DiscoverAsync(context, entry))
+        foreach (var url in await DashboardPages.CheckedAsync(context, host, entry))
         {
             var page = await context.NewPageAsync();
             await page.GotoAsync(url);
             await DashboardPages.LoadedAsync(page, "polling");
 
-            await host.InStateAsync(JobState.Enqueued);
+            var shown = await DashboardPages.ChangeAsync(page, host);
             var poll = await page.WaitForResponseAsync(
                 r => DashboardPages.IsOverview(r.Url) && r.Status == 200,
                 new PageWaitForResponseOptions { Timeout = DashboardPages.Timeout });
-            await DashboardPages.ShowsAsync(page, host.Store, JobState.Enqueued);
+            await shown();
 
             poll.Headers["content-type"].Should().StartWith("application/json");
             await page.CloseAsync();

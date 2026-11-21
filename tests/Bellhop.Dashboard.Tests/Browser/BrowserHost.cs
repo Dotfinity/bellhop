@@ -31,8 +31,17 @@ internal sealed class BrowserHost : IAsyncDisposable
     /// <summary>Short, so a change in the store reaches an open stream within a fraction of a second of real time.</summary>
     public static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(200);
 
+    public const string FamilyPayload = "{\"To\":\"ana@example.com\",\"Lines\":[1,2]}";
+
+    public const string FamilyTraceId = "0af7651916cd43dd8448eb211c80319c";
+
+    public static readonly JobFailure FamilyFailure = new("System.InvalidOperationException", "the mail server refused it", "   at Mailer.Send()");
+
+    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
+
     private readonly WebApplication _app;
     private readonly HttpClient _client;
+    private readonly Lazy<Task<JobFamily>> _family;
     private int _disposed;
 
     private BrowserHost(WebApplication app, JumpingClock clock, InMemoryJobStore store, ConcurrentQueue<string> findings, Uri address, string dashboardPath)
@@ -44,6 +53,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         Address = address;
         DashboardPath = dashboardPath;
         _client = new HttpClient { BaseAddress = address };
+        _family = new(StoreFamilyAsync);
     }
 
     public JumpingClock Clock { get; }
@@ -98,6 +108,13 @@ internal sealed class BrowserHost : IAsyncDisposable
     /// <summary>A job moved into <paramref name="state"/> through the store's operations.</summary>
     public Task<JobId> InStateAsync(JobState state) => MemoryJobs.InStateAsync(Store, state, Clock.Jump);
 
+    /// <summary>
+    /// The job whose detail page every page check opens, stored on the first call through the store's own operations:
+    /// it has a parent, a payload, a trace context, a parameter, an attempt that failed with an exception and one whose
+    /// lease expired, two children, and it is enqueued again. Storing it moves the clock on past its lease.
+    /// </summary>
+    public Task<JobFamily> FamilyAsync() => _family.Value;
+
     /// <summary>A heartbeat of a node with the worker, recorded as its worker would.</summary>
     public Task HeartbeatAsync(string node = "worker-1") =>
         Store.RecordHeartbeatAsync(new NodeHeartbeat(node, ["PlainJob"]), TestContext.Current.CancellationToken);
@@ -126,6 +143,29 @@ internal sealed class BrowserHost : IAsyncDisposable
         {
             SecretScan.Findings.Enqueue(finding);
         }
+    }
+
+    private async Task<JobFamily> StoreFamilyAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var queue = $"family-{Guid.NewGuid():N}";
+        var parent = (await Store.CreateJobAsync(new NewJob("PlainJob", "{}", queue), "client", ct)).JobId;
+        var job = (await Store.CreateJobAsync(
+            new NewJob("PlainJob", FamilyPayload, queue, parentId: parent, traceParent: $"00-{FamilyTraceId}-b7ad6b7169203331-01"), "client", ct)).JobId;
+        var first = (await Store.ClaimJobByIdAsync(job, "node-a", Lease, ct))!;
+        var parameters = new Dictionary<string, string> { ["step"] = "1" };
+        (await Store.MarkJobFailedAsync(job, first.LeaseToken, "node-a", FamilyFailure, TimeSpan.Zero, JobTransitionReason.Failed, parameters, ct)).Should().BeTrue();
+        (await Store.PromoteDueJobsAsync(100, "promoter", ct)).Should().Contain(job);
+        (await Store.ClaimJobByIdAsync(job, "node-b", Lease, ct)).Should().NotBeNull();
+        Clock.Jump(Lease + TimeSpan.FromSeconds(1));
+        (await Store.RecoverExpiredLeasesAsync(100, "sweeper", ct)).Should().Contain(j => j.Id == job && j.State == JobState.Enqueued);
+        var children = new List<JobId>();
+        for (var i = 0; i < 2; i++)
+        {
+            children.Add((await Store.CreateJobAsync(new NewJob("PlainJob", "{}", queue, parentId: job), "node-b", ct)).JobId);
+        }
+
+        return new JobFamily(parent, job, children);
     }
 
     private static async Task ServeAsync(HttpContext context, RequestDelegate next, ConcurrentQueue<string> findings)

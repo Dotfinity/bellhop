@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { NoWorkerBanner } from "@/components/no-worker-banner";
 import { ThemeSwitch } from "@/components/theme-switch";
 import type { WorkerStatus } from "@/lib/api";
@@ -6,7 +6,10 @@ import { pollIntervalMs, type Transport } from "@/lib/live";
 import { useTheme } from "@/lib/theme";
 
 // The pages the shell links to. Links are fragments of this one page, so they work under any path base.
-export const pages = [{ href: "#/", label: "Overview" }] as const;
+export const pages = [
+  { href: "#/", label: "Overview" },
+  { href: "#/jobs", label: "Jobs" },
+] as const;
 
 const transportText: Record<Transport, string> = {
   connecting: "Connecting…",
@@ -14,8 +17,15 @@ const transportText: Record<Transport, string> = {
   polling: `Live, refreshed every ${pollIntervalMs / 1000} s`,
 };
 
+// The fragment names the page shown, so the skip link moves focus without changing it.
+function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
+  event.preventDefault();
+  document.getElementById("main")?.focus();
+}
+
 interface ShellProps {
-  current: string;
+  // The nav link of the page shown, or null when the address names no page.
+  current: string | null;
   worker: WorkerStatus | null;
   transport: Transport;
   error: string | null;
@@ -29,6 +39,7 @@ export function Shell({ current, worker, transport, error, children }: ShellProp
     <div className="min-h-screen" data-transport={transport}>
       <a
         href="#main"
+        onClick={skipToMain}
         className="sr-only focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:ring-2 focus:ring-ring"
       >
         Skip to content

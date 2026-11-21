@@ -9,7 +9,8 @@ namespace Bellhop.Dashboard.Tests.Browser;
 
 /// <summary>
 /// The dashboard's pages as a browser sees them: every page the shell links to, found through its navigation, so the
-/// pages later stories add join every browser test; and what a test waits for on a page.
+/// pages later stories add join every browser test, and a job's detail page reached from the jobs list; and what a test
+/// waits for on a page.
 /// </summary>
 internal static partial class DashboardPages
 {
@@ -38,6 +39,60 @@ internal static partial class DashboardPages
         }
     }
 
+    /// <summary>
+    /// The pages every dashboard-wide check covers, as absolute URLs: each page the shell's navigation links to from
+    /// <paramref name="entry"/>, and the detail page of the host's <see cref="BrowserHost.FamilyAsync"/> job, as its
+    /// row in the jobs list links to it.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> CheckedAsync(IBrowserContext context, BrowserHost host, Uri entry)
+    {
+        var family = await host.FamilyAsync();
+        var pages = (await DiscoverAsync(context, entry)).ToList();
+        var jobs = pages.Should().ContainSingle(url => new Uri(url).Fragment == "#/jobs", "the shell links to the jobs list").Subject;
+        var page = await context.NewPageAsync();
+        try
+        {
+            await page.GotoAsync(jobs);
+            var link = page.Locator($"tr[data-job-id='{family.Job.Value}'] a");
+            await Expect(link).ToBeVisibleAsync(Visible);
+            pages.Add(await link.EvaluateAsync<string>("a => a.href"));
+            return pages;
+        }
+        finally
+        {
+            await page.CloseAsync();
+        }
+    }
+
+    /// <summary>A job's detail page, which carries the job's id in data-job-id once it has rendered.</summary>
+    public static ILocator Detail(IPage page) => page.GetByTestId("job-detail");
+
+    /// <summary>The last state change of a job's timeline.</summary>
+    public static ILocator LastChange(IPage page) => page.GetByTestId("job-timeline").Locator("li").Last;
+
+    /// <summary>
+    /// Changes what the open page shows, through the store, and returns the wait until the page shows it: on a job's
+    /// detail page that job is claimed, which adds a change to its timeline; on any other page a job is enqueued, which
+    /// its counts show.
+    /// </summary>
+    public static async Task<Func<Task>> ChangeAsync(IPage page, BrowserHost host)
+    {
+        if (await Detail(page).CountAsync() > 0)
+        {
+            var id = new JobId((await Detail(page).GetAttributeAsync("data-job-id"))!);
+            (await host.Store.ClaimJobByIdAsync(id, "node-live", TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken))
+                .Should().NotBeNull("the job of {0} is enqueued", page.Url);
+            return async () =>
+            {
+                await Expect(LastChange(page)).ToHaveAttributeAsync("data-reason", "claimed", Attribute);
+                await Expect(LastChange(page)).ToHaveAttributeAsync("data-to", "processing", Attribute);
+            };
+        }
+
+        await host.InStateAsync(JobState.Enqueued);
+        return () => ShowsAsync(page, host.Store, JobState.Enqueued);
+    }
+
     /// <summary>The page's shell, which reports how it gets its updates in data-transport.</summary>
     public static ILocator Shell(IPage page) => page.Locator("[data-transport]");
 
@@ -46,11 +101,11 @@ internal static partial class DashboardPages
 
     public static ILocator Banner(IPage page) => page.GetByTestId("no-worker-banner");
 
-    /// <summary>Waits until the shell reports <paramref name="transport"/> and the counts have rendered.</summary>
+    /// <summary>Waits until the shell reports <paramref name="transport"/> and the counts, or a job's detail, have rendered.</summary>
     public static async Task LoadedAsync(IPage page, string transport)
     {
         await Expect(Shell(page)).ToHaveAttributeAsync("data-transport", transport, Attribute);
-        await Expect(Count(page, "enqueued")).ToBeVisibleAsync(Visible);
+        await Expect(page.Locator("[data-state=enqueued] [data-count], [data-testid=job-detail]").First).ToBeVisibleAsync(Visible);
     }
 
     /// <summary>Waits until the page shows the store's own count of <paramref name="state"/>.</summary>
@@ -68,9 +123,15 @@ internal static partial class DashboardPages
 
     public static bool IsOverview(string url) => OverviewUrl().IsMatch(url);
 
+    /// <summary>Whether a URL is a read of the jobs list or of a job's detail, under any prefix.</summary>
+    public static bool IsJobsRead(string url) => JobsUrl().IsMatch(url);
+
     [GeneratedRegex(@"/api/events(\?|$)")]
     private static partial Regex EventsUrl();
 
     [GeneratedRegex(@"/api/overview(\?|$)")]
     private static partial Regex OverviewUrl();
+
+    [GeneratedRegex(@"/api/jobs(/[^/?]+)?(\?|$)")]
+    private static partial Regex JobsUrl();
 }

@@ -37,21 +37,49 @@ export const overviewUrl = "api/overview";
 export const eventsUrl = "api/events";
 
 export class ApiError extends Error {
-  constructor(readonly status: number) {
+  // detail is the server's problem detail, shown for a refused query or an unknown job; it is text, never markup.
+  constructor(
+    readonly status: number,
+    readonly detail: string | null = null,
+  ) {
     super(
-      status === 401 || status === 403
-        ? "You are not allowed to view the dashboard any more; sign in again and reload the page."
-        : status === 503
-          ? "The dashboard cannot read the store right now; it keeps trying."
-          : `The dashboard's server answered ${status}; it keeps trying.`,
+      (status === 400 || status === 404) && detail
+        ? detail
+        : status === 401 || status === 403
+          ? "You are not allowed to view the dashboard any more; sign in again and reload the page."
+          : status === 503
+            ? "The dashboard cannot read the store right now; it keeps trying."
+            : `The dashboard's server answered ${status}; it keeps trying.`,
     );
   }
 }
 
-export async function fetchOverview(signal?: AbortSignal): Promise<Overview> {
-  const response = await fetch(overviewUrl, { headers: { Accept: "application/json" }, cache: "no-store", signal });
+async function problemDetail(response: Response): Promise<string | null> {
+  if (!(response.headers.get("content-type") ?? "").startsWith("application/problem+json")) {
+    return null;
+  }
+
+  try {
+    const problem = (await response.json()) as { detail?: unknown };
+    return typeof problem.detail === "string" ? problem.detail : null;
+  } catch {
+    return null;
+  }
+}
+
+export const unknownJobText = "No job has this id.";
+
+const missingDetail: Record<number, string> = {
+  400: "The dashboard's server refused this request.",
+  404: unknownJobText,
+};
+
+// withDetail: whether a 400 or 404 is about what was asked for, so the server's detail is worth showing.
+async function fetchJson<T>(url: string, signal: AbortSignal | undefined, withDetail: boolean): Promise<T> {
+  const response = await fetch(url, { headers: { Accept: "application/json" }, cache: "no-store", signal });
   if (!response.ok) {
-    throw new ApiError(response.status);
+    const asked = withDetail && (response.status === 400 || response.status === 404);
+    throw new ApiError(response.status, asked ? ((await problemDetail(response)) ?? missingDetail[response.status]) : null);
   }
 
   // A host whose sign-in expired may redirect to its login page, which answers 200 with HTML.
@@ -59,5 +87,113 @@ export async function fetchOverview(signal?: AbortSignal): Promise<Overview> {
     throw new ApiError(401);
   }
 
-  return (await response.json()) as Overview;
+  return (await response.json()) as T;
+}
+
+export function fetchOverview(signal?: AbortSignal): Promise<Overview> {
+  return fetchJson<Overview>(overviewUrl, signal, false);
+}
+
+// The jobs list's filters, named as the JSON API's query parameters; the page keeps them in its URL fragment too.
+export const jobFilterKeys = ["state", "name", "queue", "tag", "correlationId", "parent", "from", "before", "after"] as const;
+
+export type JobFilterKey = (typeof jobFilterKeys)[number];
+
+export type JobFilters = Partial<Record<JobFilterKey, string>>;
+
+export interface JobSummary {
+  id: string;
+  name: string;
+  queue: string;
+  state: JobStateName;
+  priority: number;
+  attempt: number;
+  maxAttempts: number;
+  createdAt: string;
+  scheduledAt: string | null;
+  retryAt: string | null;
+  parentId: string | null;
+}
+
+export interface JobListPage {
+  jobs: JobSummary[];
+  next: string | null;
+}
+
+export type AttemptOutcome =
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "timedOut"
+  | "interrupted"
+  | "releasedAtShutdown"
+  | "cancelled"
+  | "ended";
+
+export interface JobTransition {
+  from: JobStateName | null;
+  to: JobStateName;
+  at: string;
+  node: string;
+  reason: string;
+}
+
+export interface JobAttempt {
+  number: number;
+  node: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  outcome: AttemptOutcome;
+  reason: string | null;
+  failure: { exceptionType: string; message: string; stackTrace: string } | null;
+  detachment: "abandoned" | "leaseLost" | null;
+}
+
+export interface JobDetail extends JobSummary {
+  cancellationRequested: boolean;
+  payload: string;
+  parameters: { key: string; value: string }[];
+  traceId: string | null;
+  traceParent: string | null;
+  timeline: JobTransition[];
+  attempts: JobAttempt[];
+  children: JobSummary[];
+  moreChildren: boolean;
+}
+
+// The ids the store gives jobs. Only an id of this form is put in a link or a request path.
+const jobIdPattern = /^[a-z0-9_-]{1,64}$/;
+
+export function isJobId(id: string): boolean {
+  return jobIdPattern.test(id);
+}
+
+export function jobsUrl(filters: JobFilters): string {
+  const query = filterQuery(filters);
+  return query === "" ? "api/jobs" : `api/jobs?${query}`;
+}
+
+export function jobUrl(id: string): string {
+  return `api/jobs/${encodeURIComponent(id)}`;
+}
+
+// Empty filters are left out, in a fixed order so the same filters give the same URL.
+export function filterQuery(filters: JobFilters): string {
+  const query = new URLSearchParams();
+  for (const key of jobFilterKeys) {
+    const value = filters[key]?.trim();
+    if (value) {
+      query.set(key, value);
+    }
+  }
+
+  return query.toString();
+}
+
+export function fetchJobs(url: string, signal: AbortSignal): Promise<JobListPage> {
+  return fetchJson<JobListPage>(url, signal, true);
+}
+
+export function fetchJob(url: string, signal: AbortSignal): Promise<JobDetail> {
+  return fetchJson<JobDetail>(url, signal, true);
 }

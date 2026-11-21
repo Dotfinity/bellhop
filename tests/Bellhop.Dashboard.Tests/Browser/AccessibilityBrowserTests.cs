@@ -6,8 +6,8 @@ using static Microsoft.Playwright.Assertions;
 namespace Bellhop.Dashboard.Tests.Browser;
 
 /// <summary>
-/// An axe scan of every page at WCAG 2.2 level AA finds no violation, in the light and the dark theme (the System
-/// default follows the emulated scheme), with the no-worker banner showing and without it.
+/// An axe scan of every page, a job's detail page included, at WCAG 2.2 level AA finds no violation, in the light and
+/// the dark theme (the System default follows the emulated scheme), with the no-worker banner showing and without it.
 /// </summary>
 public sealed class AccessibilityBrowserTests(BrowserFixture browser)
 {
@@ -40,7 +40,7 @@ public sealed class AccessibilityBrowserTests(BrowserFixture browser)
             ReducedMotion = ReducedMotion.Reduce,
         });
 
-        foreach (var url in await DashboardPages.DiscoverAsync(context, host.DashboardUrl))
+        foreach (var url in await DashboardPages.CheckedAsync(context, host, host.DashboardUrl))
         {
             var page = await context.NewPageAsync();
             await page.GotoAsync(url);

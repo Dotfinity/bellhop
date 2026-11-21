@@ -45,4 +45,18 @@ internal static partial class DashboardLog
     [LoggerMessage(EventId = 3007, EventName = "DashboardOverviewReadRecovered", Level = LogLevel.Information,
         Message = "The Bellhop dashboard at {Path} reads the overview from the store again, after {FailedReads} failed reads in a row.")]
     public static partial void OverviewReadRecovered(ILogger logger, string path, int failedReads);
+
+    [LoggerMessage(EventId = 3008, EventName = "DashboardJobsReadFailed", Level = LogLevel.Warning,
+        Message = "The Bellhop dashboard at {Path} could not read jobs from the store (failed reads in a row: {FailedReads}); " +
+            "the request was answered 503 and the next request tries again. While the failures last, they are logged at " +
+            "Debug as DashboardJobsReadStillFailing, and here again once a minute.")]
+    public static partial void JobsReadFailed(ILogger logger, string path, int failedReads, Exception exception);
+
+    [LoggerMessage(EventId = 3009, EventName = "DashboardJobsReadStillFailing", Level = LogLevel.Debug,
+        Message = "The Bellhop dashboard at {Path} still could not read jobs from the store (failed reads in a row: {FailedReads}).")]
+    public static partial void JobsReadStillFailing(ILogger logger, string path, int failedReads, Exception exception);
+
+    [LoggerMessage(EventId = 3010, EventName = "DashboardJobsReadRecovered", Level = LogLevel.Information,
+        Message = "The Bellhop dashboard at {Path} reads jobs from the store again, after {FailedReads} failed reads in a row.")]
+    public static partial void JobsReadRecovered(ILogger logger, string path, int failedReads);
 }

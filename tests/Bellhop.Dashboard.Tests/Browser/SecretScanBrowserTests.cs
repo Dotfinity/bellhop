@@ -1,13 +1,13 @@
 using System.Collections.Concurrent;
-using Bellhop.Jobs;
 using Bellhop.Tests.TestSupport;
 using Microsoft.Playwright;
 
 namespace Bellhop.Dashboard.Tests.Browser;
 
 /// <summary>
-/// No page shows a secret: the rendered page, every response body the browser received and every stream event it
-/// read are scanned for the canary secrets the host is configured with, as is everything the host logged and sent.
+/// No page, a job's detail page included, shows a secret: the rendered page, every response body the browser received
+/// and every stream event it read are scanned for the canary secrets the host is configured with, as is everything the
+/// host logged and sent.
 /// </summary>
 public sealed class SecretScanBrowserTests(BrowserFixture browser)
 {
@@ -43,13 +43,12 @@ public sealed class SecretScanBrowserTests(BrowserFixture browser)
         };
 
         var scanned = 0;
-        foreach (var url in await DashboardPages.DiscoverAsync(context, host.DashboardUrl))
+        foreach (var url in await DashboardPages.CheckedAsync(context, host, host.DashboardUrl))
         {
             var page = await context.NewPageAsync();
             await page.GotoAsync(url);
             await DashboardPages.LoadedAsync(page, "stream");
-            await host.InStateAsync(JobState.Enqueued);
-            await DashboardPages.ShowsAsync(page, host.Store, JobState.Enqueued);
+            await (await DashboardPages.ChangeAsync(page, host))();
 
             SecretScan.Scan(await page.ContentAsync(), $"The page {url}", findings);
             SecretScan.Scan(await page.Locator("body").InnerTextAsync(), $"The text of {url}", findings);

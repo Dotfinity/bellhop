@@ -42,6 +42,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _workWaits;
     private int _jobCountReads;
     private int _nodeReads;
+    private int _jobReads;
     private Exception? _schemaFailure;
 
     public IJobStore Inner => inner;
@@ -227,8 +228,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by CreateJobAsync instead of storing the job.</summary>
     public Exception? CreateFailure { get; set; }
 
-    /// <summary>Thrown by GetJobAsync and GetJobHistoryAsync.</summary>
+    /// <summary>Thrown by GetJobAsync, GetJobHistoryAsync and QueryJobsAsync.</summary>
     public Exception? ReadFailure { get; set; }
+
+    /// <summary>The GetJobAsync, GetJobHistoryAsync and QueryJobsAsync calls that reached this store, failed ones included.</summary>
+    public int JobReads => Volatile.Read(ref _jobReads);
 
     /// <summary>Thrown by PromoteDueJobsAsync instead of promoting.</summary>
     public Exception? PromoteFailure { get; set; }
@@ -342,8 +346,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return ChangeCreation is { } change ? change(creation) : creation;
     }
 
-    public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) =>
-        ReadFailure is { } failure ? Task.FromException<JobInfo?>(failure) : inner.GetJobAsync(jobId, ct);
+    public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _jobReads);
+        return ReadFailure is { } failure ? Task.FromException<JobInfo?>(failure) : inner.GetJobAsync(jobId, ct);
+    }
 
     public async Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
     {
@@ -468,8 +475,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
-    public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) =>
-        ReadFailure is { } failure ? Task.FromException<IReadOnlyList<JobTransition>?>(failure) : inner.GetJobHistoryAsync(jobId, ct);
+    public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _jobReads);
+        return ReadFailure is { } failure ? Task.FromException<IReadOnlyList<JobTransition>?>(failure) : inner.GetJobHistoryAsync(jobId, ct);
+    }
 
     /// <summary>Thrown by the calls that set and read pauses and limits, after the inner store has answered.</summary>
     public Exception? ControlFailure { get; set; }
@@ -887,8 +897,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return await inner.GetJobCountsAsync(window, ct);
     }
 
-    public Task<IReadOnlyList<JobInfo>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
-        inner.QueryJobsAsync(query, page, ct);
+    public Task<IReadOnlyList<JobInfo>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _jobReads);
+        return ReadFailure is { } failure ? Task.FromException<IReadOnlyList<JobInfo>>(failure) : inner.QueryJobsAsync(query, page, ct);
+    }
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

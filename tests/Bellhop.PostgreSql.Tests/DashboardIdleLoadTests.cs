@@ -44,6 +44,7 @@ public sealed class DashboardIdleLoadTests(PostgresServer server)
             idle.Counts.Should().Be(0, "no dashboard page or stream is open");
             idle.Nodes.Should().Be(baseline.Nodes, "the dashboard reads no node records of its own");
             baseline.Counts.Should().Be(0);
+            (idle.Jobs, baseline.Jobs).Should().Be((0, 0), "no jobs list or job detail is requested");
 
             var stream = await mapped.OpenStreamAsync();
             await stream.NextOverviewAsync();
@@ -55,6 +56,13 @@ public sealed class DashboardIdleLoadTests(PostgresServer server)
             await Task.Delay(PollInterval * PollIntervalsInTheWindow, Ct);
 
             (await DashboardQueriesAsync(db, mappedRole)).Counts.Should().Be(0, "every stream is closed again");
+
+            // The jobs list reads the store for its request, and nothing reads it after.
+            (await mapped.Client.GetAsync(DashboardHost.Path + "/api/jobs", Ct)).EnsureSuccessStatusCode();
+            await Polling.UntilAsync(async () => (await DashboardQueriesAsync(db, mappedRole)).Jobs == 1, "the list's statement is counted");
+            await Task.Delay(PollInterval * PollIntervalsInTheWindow, Ct);
+
+            (await DashboardQueriesAsync(db, mappedRole)).Should().Be((0, 0, 1), "nothing reads the store after the request");
         }
         finally
         {
@@ -64,12 +72,16 @@ public sealed class DashboardIdleLoadTests(PostgresServer server)
         }
     }
 
-    /// <summary>The overview's two statements as <paramref name="role"/> ran them: the job counts, and the node records.</summary>
-    private static async Task<(long Counts, long Nodes)> DashboardQueriesAsync(TestDatabase db, string role)
+    /// <summary>
+    /// The dashboard's statements as <paramref name="role"/> ran them: the overview's job counts and node records, and the
+    /// jobs list's read, which the job detail's children read too.
+    /// </summary>
+    private static async Task<(long Counts, long Nodes, long Jobs)> DashboardQueriesAsync(TestDatabase db, string role)
     {
         var statements = await StatementStatistics.ReadAsync(db, role);
         return (
             statements.Where(s => s.Query.Contains("WITH recent AS", StringComparison.Ordinal)).Sum(s => s.Calls),
-            statements.Where(s => s.Query.StartsWith("SELECT node, names", StringComparison.Ordinal)).Sum(s => s.Calls));
+            statements.Where(s => s.Query.StartsWith("SELECT node, names", StringComparison.Ordinal)).Sum(s => s.Calls),
+            statements.Where(s => s.Query.Contains("ORDER BY j.id DESC", StringComparison.Ordinal)).Sum(s => s.Calls));
     }
 }

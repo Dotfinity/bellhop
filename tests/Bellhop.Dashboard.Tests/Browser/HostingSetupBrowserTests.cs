@@ -6,8 +6,9 @@ namespace Bellhop.Dashboard.Tests.Browser;
 /// <summary>
 /// The dashboard behind a reverse proxy, under UsePathBase, in an IIS virtual directory and behind Azure Front Door,
 /// with nothing added to the host but the standard forwarded-headers middleware (or the path base itself): the redirect
-/// to the page lands under the prefix, the shell's links resolve under it and load, and live updates arrive, on the
-/// stream and, when the stream fails, by polling.
+/// to the page lands under the prefix, the shell's links, the jobs list's link to a job and the job's links to its
+/// parent and children resolve under it and load, and live updates arrive, on the stream and, when the stream fails, by
+/// polling.
 /// </summary>
 public sealed class HostingSetupBrowserTests(BrowserFixture browser)
 {
@@ -29,16 +30,28 @@ public sealed class HostingSetupBrowserTests(BrowserFixture browser)
         response!.Status.Should().Be(200);
         await DashboardPages.LoadedAsync(page, "stream");
 
-        var links = await DashboardPages.DiscoverAsync(context, hosting.Entry);
+        var family = await hosting.Host.FamilyAsync();
+        var links = await DashboardPages.CheckedAsync(context, hosting.Host, hosting.Entry);
         foreach (var link in links)
         {
-            link.Should().StartWith(hosting.Entry.ToString(), "a link of the shell stays under the prefix");
+            link.Should().StartWith(hosting.Entry.ToString(), "a link of the shell or the jobs list stays under the prefix");
             var linked = await context.NewPageAsync();
             (await linked.GotoAsync(link))!.Status.Should().Be(200);
             await DashboardPages.LoadedAsync(linked, "stream");
             await Expect(linked.Locator("nav a").First).ToBeVisibleAsync();
+            if (await DashboardPages.Detail(linked).CountAsync() > 0)
+            {
+                var related = await linked.Locator("[data-testid=job-parent] a, [data-testid=job-children] a").EvaluateAllAsync<string[]>("links => links.map(a => a.href)");
+                related.Should().HaveCount(1 + family.Children.Count).And.OnlyContain(
+                    href => href.StartsWith(hosting.Entry.ToString(), StringComparison.Ordinal), "the job's links stay under the prefix");
+                await linked.Locator("[data-testid=job-parent] a").ClickAsync();
+                await Expect(DashboardPages.Detail(linked)).ToHaveAttributeAsync("data-job-id", family.Parent.Value, DashboardPages.Attribute);
+            }
+
             await linked.CloseAsync();
         }
+
+        links.Should().Contain(link => link.EndsWith("#/jobs/" + family.Job.Value, StringComparison.Ordinal), "a job's detail page is among the pages checked");
     }
 
     [Theory]

@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Bellhop.Jobs;
 using Bellhop.Storage;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -37,8 +38,16 @@ internal static class DashboardApi
             services.GetRequiredService<ILoggerFactory>().CreateLogger(MappedDashboard.LogCategory),
             stopping);
         var events = new DashboardEvents(overview, time, stopping);
+        var jobs = new DashboardJobs(
+            dashboard.Path,
+            services.GetRequiredService<NodeStore>(),
+            services.GetRequiredService<JobRegistry>(),
+            time,
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(MappedDashboard.LogCategory));
         endpoints.Map(HttpMethods.Get, Prefix + "/overview", DashboardPermission.View, overview.WriteAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/events", DashboardPermission.View, events.StreamAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/jobs", DashboardPermission.View, jobs.WriteListAsync);
+        endpoints.Map(HttpMethods.Get, $"{Prefix}/jobs/{{{DashboardJobs.IdParameter}}}", DashboardPermission.View, jobs.WriteJobAsync);
         DashboardAssets.Map(endpoints);
     }
 

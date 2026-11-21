@@ -106,6 +106,198 @@
           }
         }
       }
+    },
+    "/jobs": {
+      "get": {
+        "operationId": "listJobs",
+        "summary": "A page of the jobs that match every filter given, newest first",
+        "description": "Jobs are ordered by id, descending, which both built-in stores make the order they were created in, newest first. Every filter is optional and the filters given combine: a job is listed when it matches all of them. Each parameter may be given once; an empty value is taken as not given. A parameter this operation does not take is refused. To read the next page, pass the response's next as after. While a caller pages through, a job that matches the whole time is listed exactly once; one that changes meanwhile may or may not be. The store is read for each request.",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "The state the jobs are in.",
+            "schema": {
+              "$ref": "#/components/schemas/JobState"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "description": "The job name, matched exactly and case-sensitively. When it is the name or an alias of a job type registered on the dashboard's node, jobs stored under the name or any of its aliases match.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "queue",
+            "in": "query",
+            "required": false,
+            "description": "The queue the jobs are in, matched exactly and case-sensitively.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "description": "A tag the jobs carry, matched exactly and case-sensitively.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "correlationId",
+            "in": "query",
+            "required": false,
+            "description": "The correlation id the jobs carry, matched exactly and case-sensitively.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "parent",
+            "in": "query",
+            "required": false,
+            "description": "The id of the job whose execution created the jobs.",
+            "schema": {
+              "$ref": "#/components/schemas/JobId"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "description": "The earliest time the jobs were created, inclusive, by the store's clock: an ISO 8601 date and time with its offset or Z, such as 2026-11-21T09:50:00Z, with up to seven fractional digits.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "The time the jobs were created before, exclusive, by the store's clock, written as from is. It must be later than from when both are given.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The id the page starts after: the next of the previous page. Leave it out for the first page. It need not be the id of a stored job.",
+            "schema": {
+              "$ref": "#/components/schemas/JobId"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "The most jobs the page holds.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The page; its jobs are empty when none match.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query has a parameter this operation does not take, a parameter more than once, or a value that is not valid; the detail names the parameter and why, without quoting the value.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/jobs/{id}": {
+      "get": {
+        "operationId": "getJob",
+        "summary": "A job with its payload, parameters, trace id, state timeline, attempts and children",
+        "description": "The job as the store holds it now, read for each request. The job, its history and its children are separate reads, so a change between them can show.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The job's id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "No job with this id is stored: it never existed, or it was deleted or removed by retention. An id that is not a valid job id is answered the same way. The detail never quotes the id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -312,6 +504,463 @@
           }
         }
       },
+      "JobState": {
+        "type": "string",
+        "description": "A job's state.",
+        "enum": [
+          "scheduled",
+          "enqueued",
+          "processing",
+          "succeeded",
+          "failed",
+          "deadLettered",
+          "cancelled",
+          "awaiting",
+          "unroutable"
+        ]
+      },
+      "JobTransitionReason": {
+        "type": "string",
+        "description": "Why a job changed state.",
+        "enum": [
+          "created",
+          "promoted",
+          "claimed",
+          "succeeded",
+          "unroutable",
+          "handlerRegistered",
+          "failed",
+          "attemptsExhausted",
+          "retryDeclined",
+          "permanentFailure",
+          "interrupted",
+          "timeout",
+          "shutdown",
+          "cancelled",
+          "requeued",
+          "superseded",
+          "inlineFailure"
+        ]
+      },
+      "JobId": {
+        "type": "string",
+        "description": "A job id: 1 to 64 characters of a-z, 0-9, '-' and '_'.",
+        "pattern": "^[a-z0-9_-]{1,64}$"
+      },
+      "JobList": {
+        "type": "object",
+        "description": "A page of the jobs list.",
+        "additionalProperties": false,
+        "required": [
+          "jobs",
+          "next"
+        ],
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "description": "The page's jobs, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/JobSummary"
+            }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the page's last job, to pass as after for the next page; null when no more jobs follow."
+          }
+        }
+      },
+      "JobSummary": {
+        "type": "object",
+        "description": "A job as the jobs list shows it.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "queue",
+          "state",
+          "priority",
+          "attempt",
+          "maxAttempts",
+          "createdAt",
+          "scheduledAt",
+          "retryAt",
+          "parentId"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/JobId"
+          },
+          "name": {
+            "type": "string",
+            "description": "The job's stored name."
+          },
+          "queue": {
+            "type": "string",
+            "description": "The queue the job is in."
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "The job's priority within its queue."
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The number of the job's latest attempt; 0 before its first claim, and again after it is requeued."
+          },
+          "maxAttempts": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many attempts the job gets in all."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the job was stored, in UTC by the store's clock. The from and before filters apply to it."
+          },
+          "scheduledAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The time the job was scheduled for, in UTC by the store's clock, kept after it is enqueued; null for a job enqueued without a time."
+          },
+          "retryAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the failed job is enqueued again, in UTC by the store's clock; null when it is not waiting for a retry."
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the job whose execution created this one; null for a job created outside any execution."
+          }
+        }
+      },
+      "JobDetail": {
+        "type": "object",
+        "description": "A job as its detail page shows it: the JobSummary's properties and more.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "queue",
+          "state",
+          "priority",
+          "attempt",
+          "maxAttempts",
+          "createdAt",
+          "scheduledAt",
+          "retryAt",
+          "parentId",
+          "cancellationRequested",
+          "payload",
+          "parameters",
+          "traceParent",
+          "traceId",
+          "timeline",
+          "attempts",
+          "children",
+          "moreChildren"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/JobId"
+          },
+          "name": {
+            "type": "string",
+            "description": "The job's stored name."
+          },
+          "queue": {
+            "type": "string",
+            "description": "The queue the job is in."
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "The job's priority within its queue."
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The number of the job's latest attempt; 0 before its first claim, and again after it is requeued."
+          },
+          "maxAttempts": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many attempts the job gets in all."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the job was stored, in UTC by the store's clock."
+          },
+          "scheduledAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The time the job was scheduled for, in UTC by the store's clock; null for a job enqueued without a time."
+          },
+          "retryAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the failed job is enqueued again, in UTC by the store's clock; null when it is not waiting for a retry."
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the job whose execution created this one; null for a job created outside any execution."
+          },
+          "cancellationRequested": {
+            "type": "boolean",
+            "description": "Whether the job's cancellation was requested while it was processing; it stays set after the job left processing."
+          },
+          "payload": {
+            "type": "string",
+            "description": "The serialized job as stored, as a string: normally a JSON document, never parsed by the server."
+          },
+          "parameters": {
+            "type": "array",
+            "description": "The job's per-job parameters, ordered by key ordinally; empty when it has none.",
+            "items": {
+              "$ref": "#/components/schemas/JobParameter"
+            }
+          },
+          "traceParent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The W3C Trace Context traceparent the job carries; null when it carries none."
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "The trace id of traceParent, 32 lower-case hex digits; null when there is no traceParent or it is not a valid one."
+          },
+          "timeline": {
+            "type": "array",
+            "description": "Every change of the job's state, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/JobTimelineEntry"
+            }
+          },
+          "attempts": {
+            "type": "array",
+            "description": "The job's attempts, oldest first, read from its timeline: each starts when the job enters processing and ends when it leaves.",
+            "items": {
+              "$ref": "#/components/schemas/JobAttempt"
+            }
+          },
+          "children": {
+            "type": "array",
+            "description": "The jobs this job's executions created, newest first, at most 50.",
+            "items": {
+              "$ref": "#/components/schemas/JobSummary"
+            }
+          },
+          "moreChildren": {
+            "type": "boolean",
+            "description": "Whether the job has more children than are listed; list them all with GET /jobs?parent={id}."
+          }
+        }
+      },
+      "JobParameter": {
+        "type": "object",
+        "description": "One per-job parameter.",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "value"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The parameter's key."
+          },
+          "value": {
+            "type": "string",
+            "description": "The parameter's value as stored, a JSON document, as a string."
+          }
+        }
+      },
+      "JobTimelineEntry": {
+        "type": "object",
+        "description": "One change of a job's state.",
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "to",
+          "at",
+          "node",
+          "reason"
+        ],
+        "properties": {
+          "from": {
+            "description": "The state the job left; null for the change that created it.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the job changed state, in UTC by the store's clock."
+          },
+          "node": {
+            "type": "string",
+            "description": "The id of the node that made the change."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/JobTransitionReason"
+          }
+        }
+      },
+      "JobAttempt": {
+        "type": "object",
+        "description": "One attempt of a job.",
+        "additionalProperties": false,
+        "required": [
+          "number",
+          "node",
+          "startedAt",
+          "endedAt",
+          "outcome",
+          "reason",
+          "failure",
+          "detachment"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The attempt's number. A run released at shutdown is not counted, so the next attempt has the same number; a requeue starts again from 1."
+          },
+          "node": {
+            "type": "string",
+            "description": "The id of the node that ran the attempt."
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the attempt was claimed, in UTC by the store's clock; null when its claim is not in the timeline."
+          },
+          "endedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the job left processing, in UTC by the store's clock; null while the attempt runs, or when its end is not in the timeline."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "failed",
+              "timedOut",
+              "interrupted",
+              "releasedAtShutdown",
+              "cancelled",
+              "ended"
+            ],
+            "description": "How the attempt ended. interrupted: its lease ended while it ran, so its run was taken to be lost, a crashed, partitioned or stalled node, whether the job was then enqueued again, dead-lettered or cancelled. releasedAtShutdown: its node shut down and handed the job back without counting the attempt. ended: the attempt ended some other way, or its end is not in the timeline."
+          },
+          "reason": {
+            "description": "The reason of the change that ended the attempt; null when it has not ended.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobTransitionReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failure": {
+            "description": "The exception the attempt failed with; null when it did not fail with one.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobAttemptFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detachment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "abandoned",
+              "leaseLost",
+              null
+            ],
+            "description": "Why the attempt's handler kept running after its node gave it up, outside the node's concurrency limit: abandoned, still running after its timeout's grace period or at shutdown; leaseLost, its lease renewal was refused. null when it did not."
+          }
+        }
+      },
+      "JobAttemptFailure": {
+        "type": "object",
+        "description": "The exception an attempt failed with, as the application's exception wrote it.",
+        "additionalProperties": false,
+        "required": [
+          "exceptionType",
+          "message",
+          "stackTrace"
+        ],
+        "properties": {
+          "exceptionType": {
+            "type": "string",
+            "description": "The exception's type, by its full name."
+          },
+          "message": {
+            "type": "string",
+            "description": "The exception's message; empty when it had none."
+          },
+          "stackTrace": {
+            "type": "string",
+            "description": "The exception as its ToString() writes it: type, message and stack trace, followed by its inner exceptions'."
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "description": "An RFC 9457 problem.",
@@ -347,6 +996,16 @@
       },
       "NotStarted": {
         "description": "The Bellhop node has not finished starting, so the dashboard does not serve yet.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "StoreUnavailable": {
+        "description": "The Bellhop node has not finished starting or is not running, or the store could not be read. The detail says which, and never carries the store's error.",
         "content": {
           "application/problem+json": {
             "schema": {

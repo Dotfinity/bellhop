@@ -20,7 +20,7 @@
     <ProjectReference Include="..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
   </ItemGroup>
 
-  <!-- The suite-wide secret scan, the recording and observing stores and the test helpers, shared with the core's tests. -->
+  <!-- The suite-wide secret scan, the recording and observing stores, the jobs-list stores and the test helpers, shared with the core's tests. -->
   <ItemGroup>
     <Compile Include="..\Bellhop.Tests\TestSupport\SecretScan.cs" Link="Shared\SecretScan.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\SecretScanFixture.cs" Link="Shared\SecretScanFixture.cs" />
@@ -36,6 +36,12 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\RandomCases.cs" Link="Shared\RandomCases.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\MemoryJobs.cs" Link="Shared\MemoryJobs.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\WaitRecordingClock.cs" Link="Shared\WaitRecordingClock.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\JobNode.cs" Link="Shared\JobNode.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\TestJobs.cs" Link="Shared\TestJobs.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\ManualClock.cs" Link="Shared\ManualClock.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\QueryStore.cs" Link="Shared\QueryStore.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\MemoryQueryStore.cs" Link="Shared\MemoryQueryStore.cs" />
   </ItemGroup>
 
 </Project>

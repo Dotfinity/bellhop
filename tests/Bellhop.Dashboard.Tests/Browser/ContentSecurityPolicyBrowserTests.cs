@@ -1,12 +1,11 @@
 using System.Collections.Concurrent;
-using Bellhop.Jobs;
 using Microsoft.Playwright;
 
 namespace Bellhop.Dashboard.Tests.Browser;
 
 /// <summary>
-/// Every page works under <c>Content-Security-Policy: script-src 'self'</c>, which the host adds to every response:
-/// it loads, updates live, and the browser reports no violation.
+/// Every page, a job's detail page included, works under <c>Content-Security-Policy: script-src 'self'</c>, which the
+/// host adds to every response: it loads, updates live, and the browser reports no violation.
 /// </summary>
 public sealed class ContentSecurityPolicyBrowserTests(BrowserFixture browser)
 {
@@ -25,7 +24,7 @@ public sealed class ContentSecurityPolicyBrowserTests(BrowserFixture browser)
         await using var context = await browser.NewContextAsync();
         await context.AddInitScriptAsync(CollectViolations);
 
-        foreach (var url in await DashboardPages.DiscoverAsync(context, host.DashboardUrl))
+        foreach (var url in await DashboardPages.CheckedAsync(context, host, host.DashboardUrl))
         {
             var page = await context.NewPageAsync();
             var errors = new ConcurrentQueue<string>();
@@ -41,8 +40,7 @@ public sealed class ContentSecurityPolicyBrowserTests(BrowserFixture browser)
             var response = await page.GotoAsync(url);
             response!.Headers["content-security-policy"].Should().Contain(BrowserHost.ScriptPolicy, "the test host's policy is in force");
             await DashboardPages.LoadedAsync(page, "stream");
-            await host.InStateAsync(JobState.Enqueued);
-            await DashboardPages.ShowsAsync(page, host.Store, JobState.Enqueued);
+            await (await DashboardPages.ChangeAsync(page, host))();
 
             (await page.EvaluateAsync<string[]>("window.__cspViolations")).Should().BeEmpty("no inline script or other blocked resource");
             errors.Should().BeEmpty();

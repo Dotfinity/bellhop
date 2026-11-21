@@ -27,3 +27,145 @@ export function formatUtc(iso: string): string {
 export function formatCount(count: number): string {
   return count.toLocaleString("en-US");
 }
+
+const reasonLabels: Record<string, string> = {
+  created: "Created",
+  promoted: "Promoted: its scheduled or retry time came",
+  claimed: "Claimed by a worker",
+  succeeded: "Succeeded",
+  unroutable: "Unroutable: no running worker has its handler",
+  handlerRegistered: "A worker with its handler started",
+  failed: "Failed, to be retried",
+  attemptsExhausted: "Failed on its last attempt",
+  retryDeclined: "Failed, and the retry policy declined another attempt",
+  permanentFailure: "Failed permanently",
+  interrupted: "Lease expired (interrupted)",
+  timeout: "Timed out",
+  shutdown: "Released at shutdown",
+  cancelled: "Cancelled",
+  requeued: "Requeued",
+  superseded: "Superseded by a newer occurrence",
+  inlineFailure: "Failed when run inline",
+};
+
+export function reasonLabel(reason: string): string {
+  return reasonLabels[reason] ?? reason;
+}
+
+const outcomeLabels: Record<string, string> = {
+  running: "Running",
+  succeeded: "Succeeded",
+  failed: "Failed",
+  timedOut: "Timed out",
+  interrupted: "Interrupted: its lease expired",
+  releasedAtShutdown: "Released at shutdown (not counted)",
+  cancelled: "Cancelled",
+  ended: "Ended",
+};
+
+export function outcomeLabel(outcome: string): string {
+  return outcomeLabels[outcome] ?? outcome;
+}
+
+const detachmentNotes: Record<string, string> = {
+  abandoned:
+    "Its node abandoned the handler while it was still running, so it may have run on; nothing it returned or threw was recorded.",
+  leaseLost:
+    "Its node lost the job's lease while the handler was still running, so it may have run on; nothing it returned or threw was recorded.",
+};
+
+export function detachmentNote(detachment: string): string {
+  return detachmentNotes[detachment] ?? detachment;
+}
+
+// A datetime-local input has no time zone; the jobs filters read it as UTC, and the page says so.
+export function fromUtcInput(value: string): string {
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) {
+    return `${value}:00Z`;
+  }
+
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(value) ? `${value}Z` : value;
+}
+
+export function toUtcInput(iso: string | undefined): string {
+  if (!iso) {
+    return "";
+  }
+
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 16);
+}
+
+// Stored payloads are JSON; anything that does not parse is shown as it came. The text is re-indented rather than
+// re-serialised, so numbers beyond a double's precision keep their digits.
+export function prettyJson(text: string): string {
+  try {
+    JSON.parse(text);
+  } catch {
+    return text;
+  }
+
+  let out = "";
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let opened = false;
+  const newLine = () => `\n${"  ".repeat(depth)}`;
+  for (const ch of text) {
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      continue;
+    }
+
+    // An empty object or array stays on one line.
+    if (opened) {
+      opened = false;
+      if (ch === "}" || ch === "]") {
+        depth--;
+        out += ch;
+        continue;
+      }
+
+      out += newLine();
+    }
+
+    switch (ch) {
+      case "{":
+      case "[":
+        depth++;
+        opened = true;
+        out += ch;
+        break;
+      case "}":
+      case "]":
+        depth--;
+        out += newLine() + ch;
+        break;
+      case ",":
+        out += `,${newLine()}`;
+        break;
+      case ":":
+        out += ": ";
+        break;
+      case '"':
+        inString = true;
+        out += ch;
+        break;
+      default:
+        out += ch;
+    }
+  }
+
+  return out;
+}

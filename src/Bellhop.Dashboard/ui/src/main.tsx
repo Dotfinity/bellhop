@@ -1,27 +1,84 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Shell } from "@/components/shell";
+import { TextLink } from "@/components/text-link";
 import { useLiveOverview } from "@/lib/live";
+import { refreshKey } from "@/lib/refreshed";
+import { navHref, parseRoute, type Route } from "@/lib/routes";
+import { JobPage } from "@/pages/job-page";
+import { JobsPage } from "@/pages/jobs-page";
 import { OverviewPage } from "@/pages/overview-page";
 import "./index.css";
 
-function currentPage() {
+// Only fragments that start with "#/" name a page; any other is an anchor within the page shown.
+function routeHash(): string {
   return window.location.hash.startsWith("#/") ? window.location.hash : "#/";
 }
 
+function title(route: Route): string {
+  switch (route.page) {
+    case "overview":
+      return "Overview · Bellhop";
+    case "jobs":
+      return "Jobs · Bellhop";
+    case "job":
+      return `Job ${route.id} · Bellhop`;
+    default:
+      return "Page not found · Bellhop";
+  }
+}
+
+// Another page, or another job, is a new place to read from the top; new filters on the same list are not.
+function place(route: Route): string {
+  return route.page === "job" ? `job:${route.id}` : route.page;
+}
+
 function App() {
-  const [page, setPage] = useState(currentPage);
+  const [hash, setHash] = useState(routeHash);
   const live = useLiveOverview();
+  const route = parseRoute(hash);
+  const refresh = refreshKey(live.overview);
 
   useEffect(() => {
-    const follow = () => setPage(currentPage());
+    const follow = () => {
+      const next = window.location.hash;
+      setHash((shown) => (next === "" ? "#/" : next.startsWith("#/") ? next : shown));
+    };
     window.addEventListener("hashchange", follow);
     return () => window.removeEventListener("hashchange", follow);
   }, []);
 
+  const shownPlace = useRef(place(route));
+  const shownHash = useRef(hash);
+  useEffect(() => {
+    document.title = title(route);
+    const next = place(route);
+    // Within one page, focus stays where it was unless the element that had it went away, as a paging link does.
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (next !== shownPlace.current || (hash !== shownHash.current && lost)) {
+      document.getElementById("main")?.focus();
+    }
+
+    shownPlace.current = next;
+    shownHash.current = hash;
+  });
+
   return (
-    <Shell current={page} worker={live.overview?.worker ?? null} transport={live.transport} error={live.error}>
-      <OverviewPage overview={live.overview} />
+    <Shell current={navHref(route)} worker={live.overview?.worker ?? null} transport={live.transport} error={live.error}>
+      {route.page === "overview" ? (
+        <OverviewPage overview={live.overview} />
+      ) : route.page === "jobs" ? (
+        <JobsPage overview={live.overview} filters={route.filters} refresh={refresh} />
+      ) : route.page === "job" ? (
+        <JobPage key={route.id} id={route.id} refresh={refresh} />
+      ) : (
+        <>
+          <h1 className="text-2xl font-semibold tracking-tight">Page not found</h1>
+          <p>
+            The dashboard has no page at this address. <TextLink href="#/">Go to the overview</TextLink>
+          </p>
+        </>
+      )}
     </Shell>
   );
 }

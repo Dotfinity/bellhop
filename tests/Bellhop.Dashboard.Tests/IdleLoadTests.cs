@@ -1,4 +1,5 @@
 using System.Net;
+using Bellhop.Jobs;
 using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
 
@@ -34,6 +35,8 @@ public sealed class IdleLoadTests
         unmapped.Store.JobCountReads.Should().Be(0);
         mapped.Store.NodeReads.Should().Be(0, "the dashboard adds no node read of its own, and nothing else on these nodes reads them");
         unmapped.Store.NodeReads.Should().Be(0);
+        mapped.Store.JobReads.Should().Be(0, "no jobs list or job detail is requested");
+        unmapped.Store.JobReads.Should().Be(0);
     }
 
     [Fact]
@@ -50,7 +53,26 @@ public sealed class IdleLoadTests
 
         await RunWindowAsync(app);
 
-        (app.Store.JobCountReads, app.Store.NodeReads).Should().Be((0, 0), "a page reads the store only through the overview and the stream");
+        (app.Store.JobCountReads, app.Store.NodeReads, app.Store.JobReads).Should().Be(
+            (0, 0, 0), "a page reads the store only through the JSON API's reads and the stream");
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-11")]
+    [Trait("Req", "REQ-308")]
+    [Trait("Req", "REQ-309")]
+    public async Task TheJobsListAndAJobsDetail_ReadTheStoreOnlyForTheirRequest()
+    {
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient());
+        var id = await app.InStateAsync(JobState.Enqueued);
+
+        (await app.App.GetAsync(TestApp.Path + "/api/jobs")).StatusCode.Should().Be(HttpStatusCode.OK);
+        app.Store.JobReads.Should().Be(1, "the list is one read");
+        (await app.App.GetAsync(TestApp.Path + "/api/jobs/" + id.Value)).StatusCode.Should().Be(HttpStatusCode.OK);
+        app.Store.JobReads.Should().Be(4, "the detail reads the job, its history and its children");
+        await RunWindowAsync(app);
+
+        (app.Store.JobReads, app.Store.JobCountReads, app.Store.NodeReads).Should().Be((4, 0, 0), "nothing reads the store after the requests are answered");
     }
 
     public static TheoryData<string> Closes => ["closed by the client", "connection lost"];
