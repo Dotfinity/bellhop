@@ -152,7 +152,9 @@ public sealed class ApplicationTransactionTests
     [InlineData("continuation")]
     [InlineData("chain")]
     [InlineData("chain's second step")]
+    [InlineData("bulk enqueue's second job")]
     [Trait("Req", "INV-101")]
+    [Trait("Req", "INV-102")]
     [Trait("Req", "TECH-20")]
     public async Task AContinuationOrChainWithATransaction_IsRejected_OnAStoreThatHasTheCapability_AndNothingIsStored(string call)
     {
@@ -166,12 +168,18 @@ public sealed class ApplicationTransactionTests
         {
             "continuation" => () => node.Client.ContinueWithAsync(parent, new PlainJob("c", 1), ContinuationCondition.OnSuccess, inTransaction, Ct),
             "chain" => () => node.Client.ChainAsync([new ChainStep(new PlainJob("a", 1), inTransaction), new ChainStep(new PlainJob("b", 2))], Ct),
-            _ => () => node.Client.ChainAsync([new ChainStep(new PlainJob("a", 1)), new ChainStep(new PlainJob("b", 2), inTransaction)], Ct),
+            "chain's second step" => () => node.Client.ChainAsync([new ChainStep(new PlainJob("a", 1)), new ChainStep(new PlainJob("b", 2), inTransaction)], Ct),
+            _ => () => node.Client.EnqueueManyAsync([new PlainJob("a", 1), new PlainJob("b", 2)], job => job.To == "b" ? inTransaction : null, Ct),
         };
 
-        var expected = call == "continuation" ? "A continuation" : "A chain";
+        var expected = call switch
+        {
+            "continuation" => "A continuation cannot be created",
+            "bulk enqueue's second job" => "A bulk enqueue cannot be made",
+            _ => "A chain cannot be created",
+        };
         await act.Should().ThrowAsync<NotSupportedException>()
-            .WithMessage($"{expected} cannot be created inside the application's database transaction*nothing was stored*EnqueueOptions.Transaction unset*");
+            .WithMessage($"{expected} inside the application's database transaction*nothing was stored*EnqueueOptions.Transaction unset*");
         store.TransactionalCreates.Should().BeEmpty();
         (await store.Inner.GetJobAsync(Payloads.NthId(2), Ct)).Should().BeNull("nothing but the parent is stored");
         node.Logged("JobCreationFailed").Should().BeEmpty("the caller's mistake is thrown, not logged as a failure");

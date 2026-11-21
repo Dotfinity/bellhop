@@ -139,7 +139,7 @@ public interface IJobClient
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// The node runs jobs inline; or, for a job, the options set a setting this version does not support, or a
-    /// transaction on a store without transactional enqueue, or a unique key on a store that cannot keep one. Nothing was
+    /// transaction, which a bulk enqueue cannot take yet, or a unique key on a store that cannot keep one. Nothing was
     /// stored.
     /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write a job.</exception>
