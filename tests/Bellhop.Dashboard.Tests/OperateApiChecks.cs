@@ -498,7 +498,10 @@ internal static class OperateApiChecks
 
         (await api.ChangedAsync("queues/resume", Body(("queue", "work")))).Should().BeTrue();
         (await api.ChangedAsync("queues/resume", Body(("queue", "work")))).Should().BeFalse("it is already active");
-        (await api.QueuesAsync()).Single(q => q.Name == "work").Queue.GetProperty("paused").GetBoolean().Should().BeFalse();
+        // The running worker may claim and finish the held job before this read, and a queue with no
+        // jobs and no setting is not listed, so "work" may be absent; the wait below proves the resume.
+        (await api.QueuesAsync()).Where(q => q.Name == "work")
+            .Should().AllSatisfy(q => q.Queue.GetProperty("paused").GetBoolean().Should().BeFalse("the page shows it active"));
         await UntilAsync(async () => (await api.Store.GetJobAsync(held, Ct))!.State == JobState.Succeeded, "the resumed queue's job is claimed and run", worker);
     }
 
