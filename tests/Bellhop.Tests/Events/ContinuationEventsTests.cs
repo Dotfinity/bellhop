@@ -170,7 +170,7 @@ public sealed class ContinuationEventsTests
         await using var node = await JobNode.StartAsync(
             store, worker: true, claims: false, configure: b => b.AddStepJobs(new StepLog()).AddObserver<OrderedObserver>(events));
         var p = (await node.Client.EnqueueAsync(new StepJob("p"), ct: Ct)).JobId;
-        (await store.ClaimJobByIdAsync(p, "lost-node", TimeSpan.FromMinutes(1), Ct)).Should().NotBeNull();
+        (await store.ClaimJobByIdAsync(p, "lost-node", TimeSpan.FromMinutes(1), Ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed);
         (await store.CancelJobAsync(p, "operator", Ct))!.Job.CancellationRequested.Should().BeTrue();
         var c = (await node.Client.ContinueWithAsync(p, new StepJob("c"), ContinuationCondition.OnSuccess, ct: Ct)).JobId;
         var below = (await node.Client.ContinueWithAsync(c, new StepJob("below"), ContinuationCondition.OnCompletion, ct: Ct)).JobId;

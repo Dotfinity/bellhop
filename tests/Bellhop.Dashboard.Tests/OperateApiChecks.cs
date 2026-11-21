@@ -109,11 +109,11 @@ internal static class OperateApiChecks
             switch (kind)
             {
                 case RecurringJobOutcomeKind.Succeeded:
-                    var claimed = (await api.Store.ClaimJobByIdAsync(id, Node, Lease, Ct))!;
+                    var claimed = (await api.Store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
                     (await api.Store.MarkJobSucceededAsync(id, claimed.LeaseToken, Node, null, Ct)).Should().NotBeNull();
                     break;
                 case RecurringJobOutcomeKind.DeadLettered:
-                    var run = (await api.Store.ClaimJobByIdAsync(id, Node, Lease, Ct))!;
+                    var run = (await api.Store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
                     (await api.Store.MarkJobFailedAsync(id, run.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
                     break;
                 case RecurringJobOutcomeKind.Cancelled:
@@ -529,7 +529,7 @@ internal static class OperateApiChecks
         queues.Where(q => depths.ContainsKey(q.Name)).Should().OnlyContain(q => q.Queue.GetProperty("depth").GetInt64() == depths[q.Name], "the queue-depth gauge's number");
 
         // Read from the store on every request, so a page that reads again sees the change at once (REQ-315).
-        var claimed = await api.Store.ClaimJobByIdAsync((await api.Jobs.CreateAsync(JobState.Enqueued, queue: "beta")), "checks-node", Lease, Ct);
+        var claimed = (await api.Store.ClaimJobByIdAsync((await api.Jobs.CreateAsync(JobState.Enqueued, queue: "beta")), "checks-node", Lease, Ct)).Claimed;
         claimed.Should().NotBeNull();
         await api.Jobs.CreateAsync(JobState.Enqueued, queue: "alpha");
         (await api.QueuesAsync()).Select(q => q.Queue.GetProperty("depth").GetInt64()).Should().Equal([4L, 1L, 0L], "one more enqueued, one claimed");
@@ -617,7 +617,7 @@ internal static class OperateApiChecks
     public static async Task<JobId> DeadLetterAsync(IJobStore store, string name, string queue, string? uniqueKey = null, string payload = "{}")
     {
         var id = (await store.CreateJobAsync(new NewJob(name, payload, queue, maxAttempts: 1, uniqueKey: uniqueKey), Node, Ct)).JobId;
-        var claimed = (await store.ClaimJobByIdAsync(id, Node, Lease, Ct))!;
+        var claimed = (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
         claimed.Should().NotBeNull("the job is enqueued");
         (await store.CancelJobAsync(id, Node, Ct))!.Job.CancellationRequested.Should().BeTrue();
         (await store.MarkJobFailedAsync(id, claimed.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();

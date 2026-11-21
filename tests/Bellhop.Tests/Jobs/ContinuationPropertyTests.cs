@@ -98,7 +98,7 @@ public sealed class ContinuationPropertyTests
 
                     return "chain";
                 case 6 or 7:
-                    if (Pick(JobState.Enqueued) is { } enqueued && await Store.ClaimJobByIdAsync(enqueued, "runner", Lease, Ct) is { } claimed)
+                    if (Pick(JobState.Enqueued) is { } enqueued && (await Store.ClaimJobByIdAsync(enqueued, "runner", Lease, Ct)).Claimed is { } claimed)
                     {
                         _claims[enqueued] = claimed.LeaseToken;
                     }

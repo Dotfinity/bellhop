@@ -65,7 +65,7 @@ public sealed class JobResultTests(PostgresServer server)
         SchemaSnapshot.Diff(await db.SnapshotAsync(), before).Should().BeEmpty("migration 8 applied again leaves the schema unchanged");
 
         var created = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-        var claim = (await store.ClaimJobByIdAsync(created, "runner", TimeSpan.FromMinutes(1), Ct))!;
+        var claim = (await store.ClaimJobByIdAsync(created, "runner", TimeSpan.FromMinutes(1), Ct)).Claimed!;
         (await store.MarkJobSucceededWithResultAsync(created, claim.LeaseToken, "runner", null, StoredResult.Of("42"), Ct)).Should().NotBeNull();
         (await store.GetJobResultAsync(created, Ct)).Should().Be(StoredResult.Of("42"), "the migrated schema keeps results");
     }

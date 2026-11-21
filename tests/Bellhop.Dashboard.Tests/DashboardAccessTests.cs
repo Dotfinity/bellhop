@@ -420,7 +420,7 @@ public sealed class DashboardAccessTests
         var parent = (await store.CreateJobAsync(
             new NewJob("sample", "{}", "default", traceParent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"), node, ct)).JobId;
         await store.CreateJobAsync(new NewJob("sample", "{}", "default", parentId: parent), node, ct);
-        var claimed = await store.ClaimJobByIdAsync(parent, node, TimeSpan.FromMinutes(1), ct);
+        var claimed = (await store.ClaimJobByIdAsync(parent, node, TimeSpan.FromMinutes(1), ct)).Claimed;
         claimed.Should().NotBeNull("the sample job is enqueued");
         var failed = await store.MarkJobFailedAsync(
             parent,

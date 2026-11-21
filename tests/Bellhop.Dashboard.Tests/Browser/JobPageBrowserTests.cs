@@ -195,7 +195,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
         var changes = page.GetByTestId("job-timeline").Locator("li");
         var shownBefore = await changes.CountAsync();
 
-        var claimed = (await host.Store.ClaimJobByIdAsync(family.Job, "node-live", TimeSpan.FromMinutes(1), Ct))!;
+        var claimed = (await host.Store.ClaimJobByIdAsync(family.Job, "node-live", TimeSpan.FromMinutes(1), Ct)).Claimed!;
 
         await Expect(DashboardPages.LastChange(page)).ToHaveAttributeAsync("data-reason", "claimed", DashboardPages.Attribute);
         await Expect(page.GetByTestId("job-state")).ToHaveAttributeAsync("data-state", "processing", DashboardPages.Attribute);

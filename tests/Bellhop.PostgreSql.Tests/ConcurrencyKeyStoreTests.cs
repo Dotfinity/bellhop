@@ -7,7 +7,7 @@ namespace Bellhop.PostgreSql.Tests;
 /// <summary>
 /// Concurrency keys and LongRunning limits on the PostgreSQL store's claim: a key held by its Max is skipped for the next
 /// job, its holders are the processing jobs of every node and queue, a lowered Max stops nobody, and Inline claims by id
-/// ignore the keys.
+/// judge the keys but not the LongRunning limit.
 /// </summary>
 public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
 {
@@ -229,22 +229,32 @@ public sealed class ConcurrencyKeyStoreTests(PostgresServer server)
     [Trait("Req", "INV-109")]
     [Trait("Req", "INV-112")]
     [Trait("Req", "TECH-37")]
-    public async Task ClaimJobById_IgnoresTheThrottles_AndRecordsNoStart()
+    [Trait("Req", "INV-134")]
+    public async Task ClaimJobById_IsHeldBackByTheKeyThenTheRate_NotByTheLongRunningLimit_AndRecordsAStart()
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         await store.SetRateLimitAsync("api", new Throttling.RateLimit(1, TimeSpan.FromDays(30), Throttling.RateLimitWindow.Fixed), Ct);
-        await CreateAsync(store, Keyed(longRunning: true));
-        (await store.ClaimJobAsync(Claim("node-a", 1), Ct)).Should().NotBeNull("node-a holds the key and its one LongRunning slot");
-        await CreateAsync(store, new NewJob("PlainJob", "{}", "default", rateLimitKey: "api"));
-        (await store.ClaimJobAsync(Claim("node-b"), Ct)).Should().NotBeNull("the first start of api");
+        var holder = (await store.ClaimJobByIdAsync(await CreateAsync(store, Keyed()), "node-a", Lease, Ct)).Claimed!;
         var inline = await CreateAsync(store, new NewJob("PlainJob", "{}", "default", concurrencyKey: Key, rateLimitKey: "api", isLongRunning: true));
-        (await store.ClaimJobAsync(Claim("node-a", 1), Ct)).Should().BeNull("its key, its rate limit and node-a's LongRunning limit all hold it back");
+        var rated = await CreateAsync(store, new NewJob("PlainJob", "{}", "default", rateLimitKey: "api"));
 
-        var claimed = await store.ClaimJobByIdAsync(inline, "node-a", Lease, Ct);
+        (await store.ClaimJobByIdAsync(rated, "node-b", Lease, Ct)).Claimed!.Job.Id.Should().Be(rated, "the first start of api");
+        (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.throttle_starts")).Should().Be(1, "a claim by id records a start");
+        (await store.ClaimJobByIdAsync(inline, "node-a", Lease, Ct)).Outcome.Should().Be(
+            JobClaimByIdOutcome.ConcurrencyKeyHeld, "its key and its rate both hold it back, and the key is judged first");
+        (await store.MarkJobSucceededAsync(holder.Job.Id, holder.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        (await store.ClaimJobByIdAsync(inline, "node-a", Lease, Ct)).Outcome.Should().Be(
+            JobClaimByIdOutcome.RateLimitReached, "the claim by id took api's one start in the window");
+        (await store.GetJobAsync(inline, Ct))!.State.Should().Be(JobState.Enqueued, "a refused job is left as it is");
+        (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.throttle_starts")).Should().Be(1, "a refusal records no start");
 
-        claimed!.Job.Id.Should().Be(inline, "an Inline claim by id does not judge the throttles");
-        (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.throttle_starts")).Should().Be(1, "an Inline claim records no start");
+        var longRunning = await CreateAsync(store, Keyed(key: null, longRunning: true));
+        var other = await CreateAsync(store, Keyed(key: null, longRunning: true));
+        (await store.ClaimJobAsync(Claim("node-a", 1), Ct))!.Job.Id.Should().Be(longRunning, "api's rate holds back the job before it");
+        (await store.ClaimJobAsync(Claim("node-a", 1), Ct)).Should().BeNull("node-a's one LongRunning slot is taken");
+        (await store.ClaimJobByIdAsync(other, "node-a", Lease, Ct)).Claimed!.Job.Id.Should().Be(
+            other, "the LongRunning limit is a worker's, and a claim by id is no worker's");
     }
 
     [Fact]

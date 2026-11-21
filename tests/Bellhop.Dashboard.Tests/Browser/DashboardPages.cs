@@ -124,7 +124,7 @@ internal static partial class DashboardPages
         {
             var id = new JobId((await Detail(page).GetAttributeAsync("data-job-id"))!);
             (await host.Store.ClaimJobByIdAsync(id, "node-live", TimeSpan.FromMinutes(1), TestContext.Current.CancellationToken))
-                .Should().NotBeNull("the job of {0} is enqueued", page.Url);
+                .Outcome.Should().Be(JobClaimByIdOutcome.Claimed, "the job of {0} is enqueued", page.Url);
             return async () =>
             {
                 await Expect(LastChange(page)).ToHaveAttributeAsync("data-reason", "claimed", Attribute);

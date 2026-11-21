@@ -1,12 +1,18 @@
 using Bellhop.Jobs;
 using Bellhop.Storage;
+using static Bellhop.Tests.TestSupport.ClaimByIdThrottleStoreChecks;
 
 namespace Bellhop.Tests.Storage;
 
-/// <summary>Claiming one given job, which Inline execution does for the job its enqueue just created, on the in-memory store.</summary>
+/// <summary>
+/// Claiming one given job, which Inline execution does for the job its enqueue just created, on the in-memory store. The
+/// throttle cases are shared with the PostgreSQL store, see <see cref="TestSupport.ClaimByIdThrottleStoreChecks"/>.
+/// </summary>
 public sealed class ClaimByIdStoreTests
 {
     private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
+
+    public static TheoryData<string> EveryControl => new(Controls);
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -23,7 +29,7 @@ public sealed class ClaimByIdStoreTests
         var given = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         clock.Now += TimeSpan.FromSeconds(3);
 
-        var claimed = (await store.ClaimJobByIdAsync(given, "inline-node", Lease, Ct))!;
+        var claimed = (await store.ClaimJobByIdAsync(given, "inline-node", Lease, Ct)).Claimed!;
 
         claimed.Job.Id.Should().Be(given);
         (claimed.Job.State, claimed.Job.Attempt, claimed.Job.LeaseOwner, claimed.Job.LeaseExpiresAt)
@@ -47,15 +53,15 @@ public sealed class ClaimByIdStoreTests
         IJobStore store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         var scheduled = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromMinutes(1)), "client", Ct)).JobId;
         var processing = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
-        var claimed = (await store.ClaimJobByIdAsync(processing, "node", Lease, Ct))!;
+        var claimed = (await store.ClaimJobByIdAsync(processing, "node", Lease, Ct)).Claimed!;
         var succeeded = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
-        var done = (await store.ClaimJobByIdAsync(succeeded, "node", Lease, Ct))!;
+        var done = (await store.ClaimJobByIdAsync(succeeded, "node", Lease, Ct)).Claimed!;
         await store.MarkJobSucceededAsync(succeeded, done.LeaseToken, "node", null, Ct);
 
-        (await store.ClaimJobByIdAsync(scheduled, "node", Lease, Ct)).Should().BeNull("a scheduled job is not due");
-        (await store.ClaimJobByIdAsync(processing, "other", Lease, Ct)).Should().BeNull("a job has one lease owner at a time");
-        (await store.ClaimJobByIdAsync(succeeded, "node", Lease, Ct)).Should().BeNull();
-        (await store.ClaimJobByIdAsync(new JobId("9999999999999999999"), "node", Lease, Ct)).Should().BeNull();
+        (await store.ClaimJobByIdAsync(scheduled, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "a scheduled job is not due");
+        (await store.ClaimJobByIdAsync(processing, "other", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "a job has one lease owner at a time");
+        (await store.ClaimJobByIdAsync(succeeded, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued);
+        (await store.ClaimJobByIdAsync(new JobId("9999999999999999999"), "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued);
         (store.Job(scheduled).State, store.Job(processing).LeaseOwner, store.Job(succeeded).State)
             .Should().Be((JobState.Scheduled, "node", JobState.Succeeded), "nothing changed");
         store.Job(processing).Attempt.Should().Be(claimed.Job.Attempt);
@@ -72,16 +78,16 @@ public sealed class ClaimByIdStoreTests
         var second = (await store.CreateJobAsync(Plain("limited"), "client", Ct)).JobId;
 
         await store.SetMaintenanceAsync(true, Ct);
-        (await store.ClaimJobByIdAsync(first, "node", Lease, Ct)).Should().BeNull("nothing is claimed during maintenance");
+        (await store.ClaimJobByIdAsync(first, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "nothing is claimed during maintenance");
         await store.SetMaintenanceAsync(false, Ct);
 
         await store.SetQueuePausedAsync("limited", true, Ct);
-        (await store.ClaimJobByIdAsync(first, "node", Lease, Ct)).Should().BeNull("its queue is paused");
+        (await store.ClaimJobByIdAsync(first, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "its queue is paused");
         await store.SetQueuePausedAsync("limited", false, Ct);
 
         await store.SetQueueConcurrencyLimitAsync("limited", 1, Ct);
-        (await store.ClaimJobByIdAsync(first, "node", Lease, Ct)).Should().NotBeNull();
-        (await store.ClaimJobByIdAsync(second, "node", Lease, Ct)).Should().BeNull("its queue already runs as many jobs as its limit");
+        (await store.ClaimJobByIdAsync(first, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed);
+        (await store.ClaimJobByIdAsync(second, "node", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls, "its queue already runs as many jobs as its limit");
         store.Job(second).State.Should().Be(JobState.Enqueued);
     }
 
@@ -96,7 +102,7 @@ public sealed class ClaimByIdStoreTests
 
             var claims = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => Task.Run(() => store.ClaimJobByIdAsync(given, $"node-{i}", Lease, Ct), Ct)));
 
-            claims.Should().ContainSingle(c => c != null, $"round {round}: a job has one lease owner at a time");
+            claims.Should().ContainSingle(c => c.Outcome == JobClaimByIdOutcome.Claimed, $"round {round}: a job has one lease owner at a time");
         }
     }
 
@@ -117,4 +123,62 @@ public sealed class ClaimByIdStoreTests
         await FluentActions.Awaiting(() => store.ClaimJobByIdAsync(id, "node", Lease, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         store.Job(id).State.Should().Be(JobState.Enqueued, "no failed call changed the job");
     }
+
+    [Fact]
+    [Trait("Req", "REQ-146")]
+    [Trait("Req", "INV-134")]
+    public Task ANotEnqueuedJob_AnswersNotEnqueued_ThoughEveryOtherRefusalHoldsToo_AndNothingChanges() =>
+        ANotEnqueuedJob_AnswersNotEnqueued_ThoughEveryOtherRefusalHoldsToo_AndNothingChangesAsync(new MemoryContinuationStore());
+
+    [Theory]
+    [MemberData(nameof(EveryControl))]
+    [Trait("Req", "REQ-146")]
+    [Trait("Req", "INV-108")]
+    [Trait("Req", "INV-109")]
+    [Trait("Req", "INV-134")]
+    [Trait("Req", "INV-137")]
+    public Task TheRefusals_AnswerInOrder_TheControlsThenTheKeyThenTheRate_AndNoneChangesTheJob(string control) =>
+        TheRefusals_AnswerInOrder_TheControlsThenTheKeyThenTheRate_AndNoneChangesTheJobAsync(new MemoryContinuationStore(), control);
+
+    [Theory]
+    [MemberData(nameof(EveryControl))]
+    [Trait("Req", "REQ-146")]
+    [Trait("Req", "INV-109")]
+    [Trait("Req", "INV-134")]
+    public Task ARefusedClaim_RecordsNoStart_SoTheRateStillAdmitsWhatItDidBefore(string control) =>
+        ARefusedClaim_RecordsNoStart_SoTheRateStillAdmitsWhatItDidBeforeAsync(new MemoryContinuationStore(), control);
+
+    [Fact]
+    [Trait("Req", "INV-108")]
+    [Trait("Req", "INV-134")]
+    [Trait("Req", "INV-137")]
+    public Task AKeyWithMaxTwo_AdmitsTwoHolders_OfOtherNodesAndQueues_EitherWayClaimed_ThenAnswersConcurrencyKeyHeld() =>
+        AKeyWithMaxTwo_AdmitsTwoHolders_OfOtherNodesAndQueues_EitherWayClaimed_ThenAnswersConcurrencyKeyHeldAsync(new MemoryContinuationStore());
+
+    [Fact]
+    [Trait("Req", "INV-108")]
+    [Trait("Req", "INV-137")]
+    public Task AHolderWhoseLeaseRanOut_StillHoldsTheKey_UntilRecoveryTakesItBack() =>
+        AHolderWhoseLeaseRanOut_StillHoldsTheKey_UntilRecoveryTakesItBackAsync(new MemoryContinuationStore());
+
+    [Fact]
+    [Trait("Req", "INV-109")]
+    [Trait("Req", "INV-134")]
+    public Task AClaimById_RecordsOneStart_WhichAFixedWindowCounts_UntilTheNextWindow() =>
+        AClaimById_RecordsOneStart_WhichAFixedWindowCounts_UntilTheNextWindowAsync(new MemoryContinuationStore());
+
+    [Fact]
+    [Trait("Req", "INV-109")]
+    public Task AClaimById_InASlidingWindow_IsAdmittedAgain_OnlyOnceAWholeWindowHasPassedSinceTheStart() =>
+        AClaimById_InASlidingWindow_IsAdmittedAgain_OnlyOnceAWholeWindowHasPassedSinceTheStartAsync(new MemoryContinuationStore());
+
+    [Fact]
+    [Trait("Req", "INV-109")]
+    public Task AKeyWithoutARateLimit_NeverHoldsAClaimByIdBack_AndRecordsNoStart() =>
+        AKeyWithoutARateLimit_NeverHoldsAClaimByIdBack_AndRecordsNoStartAsync(new MemoryContinuationStore());
+
+    [Fact]
+    [Trait("Req", "INV-112")]
+    public Task ALongRunningJob_IsClaimedById_ThoughItsNodeHoldsAsManyLongRunningJobsAsItsWorkersLimit() =>
+        ALongRunningJob_IsClaimedById_ThoughItsNodeHoldsAsManyLongRunningJobsAsItsWorkersLimitAsync(new MemoryContinuationStore());
 }

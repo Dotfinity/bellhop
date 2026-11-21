@@ -555,7 +555,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
             return (parent, () => store.CancelJobAsync(parent, "node-a", Ct));
         }
 
-        var claim = (await store.ClaimJobByIdAsync(parent, "node-a", Lease, Ct))!;
+        var claim = (await store.ClaimJobByIdAsync(parent, "node-a", Lease, Ct)).Claimed!;
         switch (outcome)
         {
             case "Succeeded":

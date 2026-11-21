@@ -385,7 +385,7 @@ public sealed class BatchRemovalRaceTests(PostgresServer server)
         var own = (await store.CreateContinuationAsync(Child(members[1]), ContinuationCondition.OnSuccess, "client", Ct))!.JobId;
         foreach (var (member, i) in members.Select((m, i) => (m, i)))
         {
-            var claim = (await store.ClaimJobByIdAsync(member, "runner", Lease, Ct))!;
+            var claim = (await store.ClaimJobByIdAsync(member, "runner", Lease, Ct)).Claimed!;
             _ = completed && i == 1
                 ? await store.MarkJobFailedAsync(member, claim.LeaseToken, "runner", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)
                 : await store.MarkJobSucceededAsync(member, claim.LeaseToken, "runner", null, Ct);

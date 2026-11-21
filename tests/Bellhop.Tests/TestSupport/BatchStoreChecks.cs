@@ -137,7 +137,7 @@ internal static class BatchStoreChecks
             var created = (await s.HistoryAsync(continuation.Id)).Should().ContainSingle().Which;
             (created.From, created.To, created.Reason, created.Node, created.At)
                 .Should().Be(((JobState?)null, JobState.Awaiting, JobTransitionReason.Created, ContinuationStore.Client, batch.CreatedAt));
-            (await s.Store.ClaimJobByIdAsync(continuation.Id, "node-b", ContinuationStore.Lease, Ct)).Should().BeNull("an awaiting job is never claimed");
+            (await s.Store.ClaimJobByIdAsync(continuation.Id, "node-b", ContinuationStore.Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued, "an awaiting job is never claimed");
         }
 
         (await s.Store.ClaimJobAsync(ContinuationStore.ChildClaim(), Ct)).Should().BeNull();

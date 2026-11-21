@@ -578,7 +578,7 @@ internal static class JobsApiChecks
 
     private static async Task<ClaimedJob> ClaimAsync(IJobStore store, JobId id, string node)
     {
-        var claimed = await store.ClaimJobByIdAsync(id, node, Lease, Ct);
+        var claimed = (await store.ClaimJobByIdAsync(id, node, Lease, Ct)).Claimed;
         claimed.Should().NotBeNull("{0} is enqueued", id);
         return claimed!;
     }

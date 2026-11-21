@@ -85,7 +85,7 @@ internal static class ContinuationStoreChecks
         Shape(await s.HistoryAsync(child.Id)).Should().Equal((null, JobState.Awaiting, JobTransitionReason.Created, ContinuationStore.Client));
 
         (await s.Store.ClaimJobAsync(ContinuationStore.ChildClaim(), Ct)).Should().BeNull("an awaiting job is never claimed");
-        (await s.Store.ClaimJobByIdAsync(child.Id, "node-b", ContinuationStore.Lease, Ct)).Should().BeNull();
+        (await s.Store.ClaimJobByIdAsync(child.Id, "node-b", ContinuationStore.Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.NotEnqueued);
         (await s.Store.PromoteDueJobsAsync(100, "node-b", Ct)).Should().NotContain(child.Id);
         (await s.JobAsync(child.Id)).State.Should().Be(JobState.Awaiting);
         (await s.JobAsync(parent)).State.Should().Be(parentState, "adding a continuation leaves its parent as it was");

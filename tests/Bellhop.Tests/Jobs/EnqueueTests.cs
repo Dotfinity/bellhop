@@ -875,7 +875,7 @@ public sealed class EnqueueTests
         public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct) =>
             _inner.RemoveExpiredRecurringMissesAsync(retention, maxCount, ct);
 
-        public Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
+        public Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
             _inner.ClaimJobByIdAsync(jobId, node, leaseDuration, ct);
 
         public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) => _inner.GetQueueDepthsAsync(ct);

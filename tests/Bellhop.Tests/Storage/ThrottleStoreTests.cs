@@ -523,7 +523,8 @@ public sealed class ThrottleStoreTests
     [Trait("Req", "INV-108")]
     [Trait("Req", "INV-109")]
     [Trait("Req", "INV-112")]
-    public async Task ClaimingById_JudgesNoThrottle_AndRecordsNoStart()
+    [Trait("Req", "INV-134")]
+    public async Task ClaimingById_IsHeldBackByTheKeyAndTheRate_NotByTheLongRunningLimit_AndRecordsAStart()
     {
         await Store.SetRateLimitAsync("api", new RateLimit(1, TimeSpan.FromHours(1), RateLimitWindow.Fixed), Ct);
         await CreateAsync(concurrencyKey: "k");
@@ -532,9 +533,20 @@ public sealed class ThrottleStoreTests
         var rated2 = await CreateAsync(rateLimitKey: "api");
         await ClaimAsync("node-a");
 
-        (await Store.ClaimJobByIdAsync(keyed, "node-b", Lease, Ct))!.Job.Id.Should().Be(keyed, "Inline claims leave keys to their own rules");
-        (await Store.ClaimJobByIdAsync(rated, "node-b", Lease, Ct))!.Job.Id.Should().Be(rated);
-        (await ClaimAsync("node-a"))!.Job.Id.Should().Be(rated2, "the claim by id recorded no start");
+        (await Store.ClaimJobByIdAsync(keyed, "node-b", Lease, Ct)).Outcome.Should().Be(
+            JobClaimByIdOutcome.ConcurrencyKeyHeld, "the first job holds k, whose Max is 1 when none is set");
+        AssertUntouched(keyed);
+        (await Store.ClaimJobByIdAsync(rated, "node-b", Lease, Ct)).Claimed!.Job.Id.Should().Be(rated, "the first start of api");
+        (await Store.ClaimJobByIdAsync(rated2, "node-b", Lease, Ct)).Outcome.Should().Be(
+            JobClaimByIdOutcome.RateLimitReached, "the claim by id recorded api's one start in the window");
+        AssertUntouched(rated2);
+        (await ClaimAsync("node-a")).Should().BeNull("a worker's claim sees the same key holder and the same start");
+
+        await CreateAsync(longRunning: true);
+        var longRunning = await CreateAsync(longRunning: true);
+        (await ClaimAsync("node-b", longRunningLimit: 1)).Should().NotBeNull();
+        (await Store.ClaimJobByIdAsync(longRunning, "node-b", Lease, Ct)).Claimed!.Job.Id.Should().Be(
+            longRunning, "the LongRunning limit is a worker's, and a claim by id is no worker's");
     }
 
     [Fact]

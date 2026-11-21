@@ -62,7 +62,7 @@ public sealed class WaitForCompletionTests
         public async Task<(JobId Id, ClaimedJob Claim)> ProcessingAsync()
         {
             var id = (await Store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-            return (id, (await Store.ClaimJobByIdAsync(id, "node-b", Lease, Ct))!);
+            return (id, (await Store.ClaimJobByIdAsync(id, "node-b", Lease, Ct)).Claimed!);
         }
 
         public async Task SucceedAsync(JobId id, ClaimedJob claim) =>
@@ -323,7 +323,7 @@ public sealed class WaitForCompletionTests
         {
             waiter.StoreClock.Now += TimeSpan.FromSeconds(10);
             (await waiter.Store.PromoteDueJobsAsync(10, "node-b", Ct)).Should().Equal(id);
-            var retry = (await waiter.Store.ClaimJobByIdAsync(id, "node-b", Lease, Ct))!;
+            var retry = (await waiter.Store.ClaimJobByIdAsync(id, "node-b", Lease, Ct)).Claimed!;
             (await waiter.Store.MarkJobFailedAsync(id, retry.LeaseToken, "node-b", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
                 .Should().NotBeNull();
         });

@@ -257,9 +257,10 @@ internal sealed class StoreSql
             )
             """;
 
-        // Claims the candidate, if any. One row always comes back: whether the lease fits, then the claimed job or nulls.
-        // The statements of afterClaim, CTEs that follow the claim's own, read the claimed job from "claimed".
-        string ClaimCandidate(string candidate, string afterClaim = "") => $"""
+        // Claims the candidate, if any. One row always comes back: whether the lease fits, then the claimed job or nulls,
+        // then the trailing columns, which may read "claimed" and the candidate's CTEs. The statements of afterClaim, CTEs
+        // that follow the claim's own, read the claimed job from "claimed".
+        string ClaimCandidate(string candidate, string afterClaim = "", string trailing = "") => $"""
             WITH {candidate}, claimed AS (
                 UPDATE {s}.jobs AS j
                 SET state = {processing}, attempt = j.attempt + 1, lease_owner = @node,
@@ -271,7 +272,7 @@ internal sealed class StoreSql
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason, lease_token)
                 SELECT id, {enqueued}, {processing}, now(), @node, {Number(JobTransitionReason.Claimed)}, lease_token FROM claimed
             ){afterClaim}
-            SELECT now() + @lease <= {MaxTime} AS fits, claimed.*
+            SELECT now() + @lease <= {MaxTime} AS fits, claimed.*{trailing}
             FROM (SELECT 1) AS one LEFT JOIN claimed ON true
             """;
 
@@ -293,6 +294,48 @@ internal sealed class StoreSql
         // a window's start counts, with no upper bound. The microseconds since the epoch are rounded from extract's
         // value, which is a double before PostgreSQL 14, close enough to round to the exact count.
         var limitsLocked = $"coalesce(current_setting('{LimitsLockedSetting}', true), '') = 'on'";
+
+        // The throttle rules ClaimJob and ClaimJobById both judge. A concurrency key is full while its processing jobs
+        // number its throttle row's Max, 1 when it has none; a rate-limit key's throttle row is exhausted while as many
+        // starts as its limit lie in its window, by the clock CTE.
+        const string ThrottleClock = """
+            clock AS (
+                SELECT statement_timestamp() AS at, round(extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS us
+            )
+            """;
+        static string KeyFull(string count, string throttle) => $"{count} >= coalesce({throttle}.concurrency_key_max, 1)";
+        string RateExhausted(string throttle) => $"""
+            {throttle}.rate_limit IS NOT NULL
+                AND (SELECT count(*) FROM {s}.throttle_starts AS st
+                    WHERE st.key = {throttle}.key AND st.started_at >= CASE WHEN {throttle}.sliding
+                        THEN clock.at - ({throttle}.window_ticks / 10 - 1) * interval '1 microsecond'
+                        ELSE timestamptz 'epoch' + (clock.us - clock.us % ({throttle}.window_ticks / 10)) * interval '1 microsecond' END
+                ) >= {throttle}.rate_limit
+            """;
+
+        // A claimed job whose rate-limit key has a rate limit records a start, and the key keeps its latest rate_limit
+        // starts. The delete cannot see the new start, which shares its snapshot, so it keeps one fewer.
+        var recordStart = $"""
+            , started AS (
+                INSERT INTO {s}.throttle_starts (key, started_at)
+                SELECT t.key, statement_timestamp()
+                FROM claimed
+                JOIN {s}.throttles AS t ON t.key = claimed.rate_limit_key AND t.rate_limit IS NOT NULL
+            ), prune_edge AS MATERIALIZED (
+                SELECT t.key, t.rate_limit, edge.started_at, edge.id
+                FROM claimed
+                JOIN {s}.throttles AS t ON t.key = claimed.rate_limit_key AND t.rate_limit IS NOT NULL
+                LEFT JOIN LATERAL (
+                    SELECT k.started_at, k.id FROM {s}.throttle_starts AS k
+                    WHERE k.key = t.key
+                    ORDER BY k.started_at DESC, k.id DESC
+                    OFFSET greatest(t.rate_limit - 2, 0) LIMIT 1) AS edge ON true
+            ), pruned AS (
+                DELETE FROM {s}.throttle_starts AS st
+                USING prune_edge AS e
+                WHERE st.key = e.key AND (e.rate_limit = 1 OR (st.started_at, st.id) < (e.started_at, e.id))
+            )
+            """;
 
         // The claim of a node without a LongRunning limit while no job with a throttle key waits in its queues: the
         // queue guards and order of ClaimJob without its throttle sets, so it costs no more than a claim did before
@@ -327,24 +370,17 @@ internal sealed class StoreSql
                 WHERE NOT (SELECT maintenance_on FROM {s}.store_state)
                     AND (c.name IS NULL OR (NOT c.is_paused AND (c.concurrency_limit IS NULL
                         OR (SELECT count(*) FROM {s}.jobs AS p WHERE p.state = {processing} AND p.queue = q.name) < c.concurrency_limit)))
-            ), clock AS (
-                SELECT statement_timestamp() AS at, round(extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS us
-            ), full_keys AS MATERIALIZED (
+            ), {ThrottleClock}, full_keys AS MATERIALIZED (
                 SELECT p.concurrency_key AS key
                 FROM {s}.jobs AS p
                 LEFT JOIN {s}.throttles AS t ON t.key = p.concurrency_key
                 WHERE p.state = {processing} AND p.concurrency_key IS NOT NULL
                 GROUP BY p.concurrency_key, t.concurrency_key_max
-                HAVING count(*) >= coalesce(t.concurrency_key_max, 1)
+                HAVING {KeyFull("count(*)", "t")}
             ), exhausted_keys AS MATERIALIZED (
                 SELECT t.key
                 FROM {s}.throttles AS t, clock
-                WHERE t.rate_limit IS NOT NULL
-                    AND (SELECT count(*) FROM {s}.throttle_starts AS st
-                        WHERE st.key = t.key AND st.started_at >= CASE WHEN t.sliding
-                            THEN clock.at - (t.window_ticks / 10 - 1) * interval '1 microsecond'
-                            ELSE timestamptz 'epoch' + (clock.us - clock.us % (t.window_ticks / 10)) * interval '1 microsecond' END
-                    ) >= t.rate_limit
+                WHERE {RateExhausted("t")}
             ), long_running AS MATERIALIZED (
                 SELECT count(*) AS held
                 FROM {s}.jobs AS p
@@ -362,51 +398,55 @@ internal sealed class StoreSql
                 FOR UPDATE OF j SKIP LOCKED
             )
             """,
-            // A claimed job whose rate-limit key has a rate limit records a start, and the key keeps its latest
-            // rate_limit starts. The delete cannot see the new start, which shares its snapshot, so it keeps one fewer.
-            afterClaim: $"""
-            , started AS (
-                INSERT INTO {s}.throttle_starts (key, started_at)
-                SELECT t.key, statement_timestamp()
-                FROM claimed
-                JOIN {s}.throttles AS t ON t.key = claimed.rate_limit_key AND t.rate_limit IS NOT NULL
-            ), prune_edge AS MATERIALIZED (
-                SELECT t.key, t.rate_limit, edge.started_at, edge.id
-                FROM claimed
-                JOIN {s}.throttles AS t ON t.key = claimed.rate_limit_key AND t.rate_limit IS NOT NULL
-                LEFT JOIN LATERAL (
-                    SELECT k.started_at, k.id FROM {s}.throttle_starts AS k
-                    WHERE k.key = t.key
-                    ORDER BY k.started_at DESC, k.id DESC
-                    OFFSET greatest(t.rate_limit - 2, 0) LIMIT 1) AS edge ON true
-            ), pruned AS (
-                DELETE FROM {s}.throttle_starts AS st
-                USING prune_edge AS e
-                WHERE st.key = e.key AND (e.rate_limit = 1 OR (st.started_at, st.id) < (e.started_at, e.id))
-            )
-            """);
+            afterClaim: recordStart);
 
+        // Taken while the job's queue has a concurrency limit, or the job has a concurrency or rate-limit key, for the
+        // reason TakeConcurrencyLimitsIfLimited is. A job's keys and queue never change, so whether it needs the lock
+        // does not depend on its state, which may change before the claim reads it.
         TakeConcurrencyLimitsIfLimitedForJob = $"""
             SELECT pg_advisory_xact_lock(@limits_key)
             WHERE EXISTS (
-                SELECT 1 FROM {s}.queues AS q JOIN {s}.jobs AS j ON j.queue = q.name
-                WHERE j.id = @id AND q.concurrency_limit IS NOT NULL AND NOT q.is_paused
+                SELECT 1 FROM {s}.jobs AS j LEFT JOIN {s}.queues AS q ON q.name = j.queue
+                WHERE j.id = @id AND (j.concurrency_key IS NOT NULL OR j.rate_limit_key IS NOT NULL
+                    OR (q.concurrency_limit IS NOT NULL AND NOT q.is_paused))
             )
             """;
 
-        // The job's queue is judged as a claim judges each of its queues.
-        ClaimJobById = ClaimCandidate($"""
-            candidate AS (
-                SELECT j.id
-                FROM {s}.jobs AS j
-                LEFT JOIN {s}.queues AS c ON c.name = j.queue
-                WHERE j.id = @id AND j.state = {enqueued}
-                    AND NOT (SELECT maintenance_on FROM {s}.store_state)
-                    AND (c.name IS NULL OR (NOT c.is_paused AND (c.concurrency_limit IS NULL
+        // The job is judged, without a lock, as ClaimJob judges a candidate, and the first refusal that holds is
+        // returned in the trailing outcome column; only a job no refusal holds back is locked and claimed. A job that the
+        // judgement admits but the lock does not take, as another session holds it or it left Enqueued meanwhile, is
+        // NotEnqueued. The judgement is read twice, so it is materialized once.
+        ClaimJobById = ClaimCandidate(
+            $"""
+            {ThrottleClock}, judged AS MATERIALIZED (
+                SELECT CASE
+                    WHEN j.state IS DISTINCT FROM {enqueued} THEN {Number(JobClaimByIdOutcome.NotEnqueued)}
+                    WHEN (SELECT maintenance_on FROM {s}.store_state) OR NOT (c.name IS NULL OR (NOT c.is_paused AND (c.concurrency_limit IS NULL
                         OR (SELECT count(*) FROM {s}.jobs AS p WHERE p.state = {processing} AND p.queue = j.queue) < c.concurrency_limit)))
+                        THEN {Number(JobClaimByIdOutcome.ProcessingControls)}
+                    WHEN j.concurrency_key IS NOT NULL AND {KeyFull(
+                        $"(SELECT count(*) FROM {s}.jobs AS p WHERE p.state = {processing} AND p.concurrency_key = j.concurrency_key)", "k")}
+                        THEN {Number(JobClaimByIdOutcome.ConcurrencyKeyHeld)}
+                    WHEN r.key IS NOT NULL AND {RateExhausted("r")} THEN {Number(JobClaimByIdOutcome.RateLimitReached)}
+                    ELSE {Number(JobClaimByIdOutcome.Claimed)} END AS outcome
+                FROM clock
+                LEFT JOIN {s}.jobs AS j ON j.id = @id
+                LEFT JOIN {s}.queues AS c ON c.name = j.queue
+                LEFT JOIN {s}.throttles AS k ON k.key = j.concurrency_key
+                LEFT JOIN {s}.throttles AS r ON r.key = j.rate_limit_key
+            ), candidate AS (
+                SELECT j.id
+                FROM {s}.jobs AS j, judged
+                WHERE j.id = @id AND j.state = {enqueued} AND judged.outcome = {Number(JobClaimByIdOutcome.Claimed)}
                 FOR UPDATE OF j SKIP LOCKED
             )
-            """);
+            """,
+            afterClaim: recordStart,
+            trailing: $"""
+                , CASE WHEN claimed.id IS NOT NULL THEN {Number(JobClaimByIdOutcome.Claimed)}
+                    ELSE coalesce(nullif((SELECT outcome FROM judged), {Number(JobClaimByIdOutcome.Claimed)}), {Number(JobClaimByIdOutcome.NotEnqueued)})
+                    END AS outcome
+                """);
 
         RenewLease = $"""
             WITH renewed AS (

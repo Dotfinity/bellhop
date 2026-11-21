@@ -216,7 +216,7 @@ public sealed class NoWorkerDashboardTests
         public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct) =>
             inner.RemoveExpiredRecurringMissesAsync(retention, maxCount, ct);
 
-        public Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
+        public Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
             inner.ClaimJobByIdAsync(jobId, node, leaseDuration, ct);
 
         public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) => inner.GetQueueDepthsAsync(ct);

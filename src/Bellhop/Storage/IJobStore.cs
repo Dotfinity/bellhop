@@ -1047,23 +1047,36 @@ public interface IJobStore : IJobIndex
     /// that created it (Inline execution). Reads the store's clock once. When the job is <see cref="JobState.Enqueued"/>,
     /// it becomes <see cref="JobState.Processing"/> with <paramref name="node"/> as its lease owner, a new lease token,
     /// its attempt number increased by one and its lease ending at the store's time plus
-    /// <paramref name="leaseDuration"/>; the move is recorded with reason <see cref="JobTransitionReason.Claimed"/>.
-    /// Nothing else changes.
+    /// <paramref name="leaseDuration"/>; the move is recorded with reason <see cref="JobTransitionReason.Claimed"/>, and
+    /// a start is recorded for its rate-limit key while the key has a rate limit. Nothing else changes.
     /// </summary>
     /// <remarks>
-    /// The job is claimed only under the conditions <see cref="ClaimJobAsync"/> reads: not while the maintenance pause is
-    /// on, nor while its queue is paused or already has as many jobs processing, across all nodes, as its concurrency
-    /// limit. Its name and queue are not checked against anything else, and its throttles are not judged here: its
-    /// concurrency key, rate-limit key and LongRunning flag neither hold it back nor record a start. The check and the
-    /// claim are one atomic step against every other claim, so a job is never claimed twice.
+    /// <para>
+    /// The job is claimed only under the conditions <see cref="ClaimJobAsync"/> reads for it: not while the maintenance
+    /// pause is on, nor while its queue is paused or already has as many jobs processing, across all nodes, as its
+    /// concurrency limit; not while as many <see cref="JobState.Processing"/> jobs with its
+    /// <see cref="JobInfo.ConcurrencyKey"/>, on any node and in any queue, as the key's Max
+    /// (<see cref="SetConcurrencyKeyMaxAsync"/>; 1 when none is set); and not while its <see cref="JobInfo.RateLimitKey"/>
+    /// has a rate limit (<see cref="SetRateLimitAsync"/>) and as many starts with that key as the limit lie in the current
+    /// window. Its <see cref="JobInfo.IsLongRunning"/> flag is not judged: the LongRunning limit is a worker's, and a
+    /// node claims a job by id outside any worker. Its name and queue are not checked against anything else. The start is
+    /// recorded as <see cref="ClaimJobAsync"/> records one, at the store's time of the claim.
+    /// </para>
+    /// <para>
+    /// A job the call refuses is left as it is, and no start is recorded. When several refusals hold, the call answers the
+    /// first of <see cref="JobClaimByIdOutcome.NotEnqueued"/>, <see cref="JobClaimByIdOutcome.ProcessingControls"/>,
+    /// <see cref="JobClaimByIdOutcome.ConcurrencyKeyHeld"/> and <see cref="JobClaimByIdOutcome.RateLimitReached"/>. The
+    /// check, the claim and the start are one atomic step against every other claim, so a job is never claimed twice and
+    /// two claims never both count the same slot, key or rate free.
+    /// </para>
     /// </remarks>
     /// <param name="jobId">The job to claim.</param>
     /// <param name="node">The id of the claiming node, recorded as the job's lease owner.</param>
     /// <param name="leaseDuration">How long the claim lasts without a renewal.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>
-    /// The claimed job with its lease token; null, with nothing changed, when the store has no such job, it is not
-    /// enqueued, or the processing controls admit no claim of it.
+    /// The claimed job with its lease token, as <see cref="JobClaimByIdOutcome.Claimed"/>; otherwise why nothing was
+    /// claimed, with nothing changed.
     /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="node"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
@@ -1071,7 +1084,7 @@ public interface IJobStore : IJobIndex
     /// <paramref name="leaseDuration"/> is not positive, or the store's time plus it is not a representable time.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct);
+    Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct);
 
     /// <summary>
     /// Counts the <see cref="JobState.Enqueued"/> jobs of each queue that has any, waiting to be claimed: those in a

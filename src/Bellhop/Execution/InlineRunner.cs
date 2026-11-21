@@ -57,8 +57,8 @@ internal sealed class InlineRunner(
     /// <exception cref="InvalidOperationException">The store did not let this node claim the job, so it did not run.</exception>
     public async Task RunEnqueuedAsync(IJobStore store, JobId jobId, string jobName, string queue, CancellationToken ct)
     {
-        var claimed = await store.ClaimJobByIdAsync(jobId, node.Id, options.Value.LeaseDuration, ct).ConfigureAwait(false);
-        if (claimed is null)
+        var claim = await store.ClaimJobByIdAsync(jobId, node.Id, options.Value.LeaseDuration, ct).ConfigureAwait(false);
+        if (claim.Claimed is not { } claimed)
         {
             BellhopLog.InlineJobNotClaimed(logger, jobId, jobName, queue);
             throw new InvalidOperationException(

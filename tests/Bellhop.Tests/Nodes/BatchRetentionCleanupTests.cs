@@ -257,7 +257,7 @@ public sealed class BatchRetentionCleanupTests
             return;
         }
 
-        var claimed = (await store.ClaimJobByIdAsync(id, DeadLetters.Node, DeadLetters.Lease, Ct))!;
+        var claimed = (await store.ClaimJobByIdAsync(id, DeadLetters.Node, DeadLetters.Lease, Ct)).Claimed!;
         var ended = state == JobState.Succeeded
             ? await store.MarkJobSucceededAsync(id, claimed.LeaseToken, DeadLetters.Node, null, Ct)
             : await store.MarkJobFailedAsync(id, claimed.LeaseToken, DeadLetters.Node, DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);

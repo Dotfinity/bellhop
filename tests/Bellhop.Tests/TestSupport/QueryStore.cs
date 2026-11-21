@@ -65,7 +65,7 @@ internal abstract class QueryStore : IAsyncDisposable
                 (await Store.CancelJobAsync(id, "operator", Ct))!.Changed.Should().BeTrue();
                 break;
             default:
-                var claimed = (await Store.ClaimJobByIdAsync(id, Node, Lease, Ct))!;
+                var claimed = (await Store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
                 claimed.Should().NotBeNull("the job is enqueued");
                 var ended = state switch
                 {

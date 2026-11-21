@@ -327,7 +327,7 @@ public sealed class InMemoryJobStore : IJobStore
             }
 
             var now = Now();
-            var throttles = new ThrottleCounts(this, claim, now);
+            var throttles = new ThrottleCounts(this, now, claim);
             foreach (var queue in claim.Queues)
             {
                 if (!_enqueued.TryGetValue(queue, out var waiting) || !AdmitsClaim(queue))
@@ -348,7 +348,7 @@ public sealed class InMemoryJobStore : IJobStore
 
                 if (found is { } entry)
                 {
-                    return Task.FromResult<ClaimedJob?>(Claim(waiting, entry, claim.Node, claim.LeaseDuration, now, recordsStart: true));
+                    return Task.FromResult<ClaimedJob?>(Claim(waiting, entry, claim.Node, claim.LeaseDuration, now));
                 }
             }
 
@@ -1265,7 +1265,7 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct)
+    public Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
         JobTransition.RequireNode(node, nameof(node));
@@ -1274,13 +1274,30 @@ public sealed class InMemoryJobStore : IJobStore
 
         lock (_gate)
         {
-            if (_maintenance || _jobs.GetValueOrDefault(jobId) is not { State: JobState.Enqueued } job || !AdmitsClaim(job.Queue))
+            if (_jobs.GetValueOrDefault(jobId) is not { State: JobState.Enqueued } job)
             {
-                return Task.FromResult<ClaimedJob?>(null);
+                return Task.FromResult(new JobClaimById(JobClaimByIdOutcome.NotEnqueued));
             }
 
-            return Task.FromResult<ClaimedJob?>(
-                Claim(_enqueued[job.Queue], (job.Priority, job.EnqueueOrder, job.Id), node, leaseDuration, Now(), recordsStart: false));
+            if (_maintenance || !AdmitsClaim(job.Queue))
+            {
+                return Task.FromResult(new JobClaimById(JobClaimByIdOutcome.ProcessingControls));
+            }
+
+            var now = Now();
+            var throttles = new ThrottleCounts(this, now, claim: null);
+            if (!throttles.AdmitsKey(job))
+            {
+                return Task.FromResult(new JobClaimById(JobClaimByIdOutcome.ConcurrencyKeyHeld));
+            }
+
+            if (!throttles.AdmitsRate(job))
+            {
+                return Task.FromResult(new JobClaimById(JobClaimByIdOutcome.RateLimitReached));
+            }
+
+            return Task.FromResult(new JobClaimById(
+                Claim(_enqueued[job.Queue], (job.Priority, job.EnqueueOrder, job.Id), node, leaseDuration, now)));
         }
     }
 
@@ -2815,11 +2832,10 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <summary>
-    /// Claims a waiting job for the node: under the caller's lock, once the processing controls admitted it. A claim that
-    /// records a start records one for the job's rate-limit key while the key has a rate limit.
+    /// Claims a waiting job for the node: under the caller's lock, once the processing controls and throttles admitted it.
+    /// Records a start for the job's rate-limit key while the key has a rate limit.
     /// </summary>
-    private ClaimedJob Claim(
-        SortedSet<WaitingJob> waiting, WaitingJob entry, string node, TimeSpan leaseDuration, DateTimeOffset now, bool recordsStart)
+    private ClaimedJob Claim(SortedSet<WaitingJob> waiting, WaitingJob entry, string node, TimeSpan leaseDuration, DateTimeOffset now)
     {
         var expiresAt = Later(now, leaseDuration);
         var job = _jobs[entry.Id];
@@ -2831,7 +2847,7 @@ public sealed class InMemoryJobStore : IJobStore
         job.LeaseExpiresAt = expiresAt;
         job.ClaimsByToken.Add(job.LeaseToken, job.History.Count);
         job.Record(JobState.Enqueued, JobState.Processing, now, node, JobTransitionReason.Claimed);
-        if (recordsStart && job.RateLimitKey is { } key && _rateLimits.TryGetValue(key, out var limit))
+        if (job.RateLimitKey is { } key && _rateLimits.TryGetValue(key, out var limit))
         {
             RecordStart(key, limit, now);
         }
@@ -3121,9 +3137,10 @@ public sealed class InMemoryJobStore : IJobStore
 
     /// <summary>
     /// What one claim reads of the throttles, under the store's lock: counted, not kept, so no later change of state can
-    /// leave a count behind, and each count is made at most once per claim, when a candidate first needs it.
+    /// leave a count behind, and each count is made at most once per claim, when a candidate first needs it. A claim by
+    /// id has no <paramref name="claim"/>, and so no LongRunning limit.
     /// </summary>
-    private sealed class ThrottleCounts(InMemoryJobStore store, JobClaim claim, DateTimeOffset now)
+    private sealed class ThrottleCounts(InMemoryJobStore store, DateTimeOffset now, JobClaim? claim)
     {
         private Dictionary<string, int>? _holders;
         private Dictionary<string, bool>? _rateAdmits;
@@ -3131,9 +3148,15 @@ public sealed class InMemoryJobStore : IJobStore
 
         /// <summary>Whether the job's concurrency key, its rate limit and the claim's LongRunning limit all admit it.</summary>
         public bool Admit(StoredJob job) =>
-            (job.ConcurrencyKey is not { } key || Holders(key) < store._concurrencyKeyMax.GetValueOrDefault(key, 1))
-            && (job.RateLimitKey is not { } rateKey || RateAdmits(rateKey))
-            && (!job.IsLongRunning || claim.LongRunningLimit is not { } limit || LongRunning() < limit);
+            AdmitsKey(job) && AdmitsRate(job)
+            && (!job.IsLongRunning || claim?.LongRunningLimit is not { } limit || LongRunning(claim.Node) < limit);
+
+        /// <summary>Whether fewer jobs with the job's concurrency key are processing than the key's Max, if it has a key.</summary>
+        public bool AdmitsKey(StoredJob job) =>
+            job.ConcurrencyKey is not { } key || Holders(key) < store._concurrencyKeyMax.GetValueOrDefault(key, 1);
+
+        /// <summary>Whether the job's rate-limit key, if it has one with a rate limit, has a start left in the window.</summary>
+        public bool AdmitsRate(StoredJob job) => job.RateLimitKey is not { } key || RateAdmits(key);
 
         private int Holders(string key)
         {
@@ -3166,9 +3189,9 @@ public sealed class InMemoryJobStore : IJobStore
             return admits;
         }
 
-        private int LongRunning() =>
+        private int LongRunning(string node) =>
             _longRunning ??= store._jobs.Values.Count(job =>
-                job is { State: JobState.Processing, IsLongRunning: true } && string.Equals(job.LeaseOwner, claim.Node, StringComparison.Ordinal));
+                job is { State: JobState.Processing, IsLongRunning: true } && string.Equals(job.LeaseOwner, node, StringComparison.Ordinal));
     }
 
     /// <summary>

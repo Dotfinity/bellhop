@@ -22,6 +22,7 @@ public sealed class EnumValuesTests
         [typeof(BatchState)] = "Open=0 Succeeded=1 Completed=2",
         [typeof(ContinuationCondition)] = "OnSuccess=0 OnFailure=1 OnCompletion=2 OnBatchSucceeded=3 OnBatchCompleted=4",
         [typeof(DuplicatePolicy)] = "Ignore=0 Error=1 ReplaceSchedule=2",
+        [typeof(JobClaimByIdOutcome)] = "Claimed=0 NotEnqueued=1 ProcessingControls=2 ConcurrencyKeyHeld=3 RateLimitReached=4",
         [typeof(JobCreationOutcome)] = "Created=0 Duplicate=1 Rescheduled=2",
         [typeof(JobState)] = "Scheduled=0 Enqueued=1 Processing=2 Succeeded=3 Failed=4 DeadLettered=5 Cancelled=6 Awaiting=7 Unroutable=8",
         [typeof(JobTransitionReason)] =

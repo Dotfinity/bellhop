@@ -403,7 +403,7 @@ public sealed class BatchRaceTests(PostgresServer server)
             return async () => (await store.CancelJobAsync(id, node, Ct))!.Continuations;
         }
 
-        var claim = (await store.ClaimJobByIdAsync(id, node, Lease, Ct))!;
+        var claim = (await store.ClaimJobByIdAsync(id, node, Lease, Ct)).Claimed!;
         switch (end)
         {
             case "Succeeded":

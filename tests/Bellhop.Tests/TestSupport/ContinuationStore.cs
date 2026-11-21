@@ -143,7 +143,7 @@ internal abstract class ContinuationStore : IAsyncDisposable
     /// <summary>Claims an enqueued job by its id, as the node "runner".</summary>
     public async Task<ClaimedJob> ClaimAsync(JobId id)
     {
-        var claimed = await Store.ClaimJobByIdAsync(id, "runner", Lease, Ct);
+        var claimed = (await Store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed;
         claimed.Should().NotBeNull("job {0} is enqueued", id);
         return claimed!;
     }

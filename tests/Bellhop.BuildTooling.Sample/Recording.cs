@@ -202,8 +202,8 @@ public sealed class RecordingJobStore : IJobStore
     public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct) =>
         Record<int>(nameof(RemoveExpiredRecurringMissesAsync));
 
-    public Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
-        Record<ClaimedJob?>(nameof(ClaimJobByIdAsync));
+    public Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
+        Record<JobClaimById>(nameof(ClaimJobByIdAsync));
 
     public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) =>
         Record<IReadOnlyDictionary<string, long>>(nameof(GetQueueDepthsAsync));

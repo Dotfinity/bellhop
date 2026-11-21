@@ -484,11 +484,11 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         // is sent again whole, and so are the claims after it until one finds none waiting. A claim with a LongRunning
         // limit is always sent whole.
         var unthrottled = !_throttleKeysWaiting && claim.LongRunningLimit is null;
-        var (claimed, throttleKeysWaiting) = await ClaimAsync(
+        var (claimed, throttleKeysWaiting, _) = await ClaimAsync(
             LimitsCommand(queues, names), TakeCommand(claim, queues, names, unthrottled), nameof(claim), claim.LeaseDuration, ct).ConfigureAwait(false);
         if (unthrottled && claimed is null && throttleKeysWaiting)
         {
-            (claimed, throttleKeysWaiting) = await ClaimAsync(
+            (claimed, throttleKeysWaiting, _) = await ClaimAsync(
                 LimitsCommand(queues, names), TakeCommand(claim, queues, names, unthrottled: false), nameof(claim), claim.LeaseDuration, ct).ConfigureAwait(false);
         }
 
@@ -1502,10 +1502,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <inheritdoc/>
     /// <remarks>
     /// As <see cref="ClaimJobAsync"/>, the claim holds the controls lock shared, and the limits lock when the job's
-    /// queue has a concurrency limit. A job another session has locked, to claim, cancel, requeue or delete it, is not
-    /// waited for: the call claims nothing.
+    /// queue has a concurrency limit or the job has a concurrency or rate-limit key, so two claims never both count the
+    /// same slot, key or rate free. The job is judged and claimed, its start recorded and the outcome returned in one
+    /// statement. A job another session has locked, to claim, cancel, requeue or delete it, is not waited for: the call
+    /// claims nothing and answers <see cref="JobClaimByIdOutcome.NotEnqueued"/>.
     /// </remarks>
-    public async Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct)
+    public async Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
         JobTransition.RequireNode(node, nameof(node));
@@ -1513,7 +1515,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ct.ThrowIfCancellationRequested();
         if (!TryParseId(jobId, out var id))
         {
-            return null;
+            return new JobClaimById(JobClaimByIdOutcome.NotEnqueued);
         }
 
         var limits = new NpgsqlBatchCommand(_sql.TakeConcurrencyLimitsIfLimitedForJob);
@@ -1523,7 +1525,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(take.Parameters, "id", NpgsqlDbType.Bigint, id);
         Add(take.Parameters, "node", NpgsqlDbType.Text, node);
         Add(take.Parameters, "lease", NpgsqlDbType.Interval, leaseDuration);
-        return (await ClaimAsync(limits, take, nameof(leaseDuration), leaseDuration, ct).ConfigureAwait(false)).Claimed;
+        var (claimed, _, outcome) = await ClaimAsync(limits, take, nameof(leaseDuration), leaseDuration, ct).ConfigureAwait(false);
+        return claimed is null ? new JobClaimById(outcome ?? JobClaimByIdOutcome.NotEnqueued) : new JobClaimById(claimed);
     }
 
     /// <inheritdoc/>
@@ -2613,9 +2616,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <summary>
     /// Runs a claim in one transaction: the controls lock shared, then <paramref name="limits"/>, then
     /// <paramref name="take"/>, whose one row says whether the lease fits and holds the claimed job or nulls. Also
-    /// answers whether the limits statement found a job with a throttle key waiting, which only ClaimJobAsync's reports.
+    /// answers whether the limits statement found a job with a throttle key waiting, which only ClaimJobAsync's reports,
+    /// and the outcome column that follows the job's, which only ClaimJobByIdAsync's statement has.
     /// </summary>
-    private async Task<(ClaimedJob? Claimed, bool ThrottleKeysWaiting)> ClaimAsync(
+    private async Task<(ClaimedJob? Claimed, bool ThrottleKeysWaiting, JobClaimByIdOutcome? Outcome)> ClaimAsync(
         NpgsqlBatchCommand limits, NpgsqlBatchCommand take, string leaseParamName, TimeSpan leaseDuration, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
@@ -2630,6 +2634,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         ClaimedJob? claimed = null;
         var throttleKeysWaiting = false;
+        JobClaimByIdOutcome? outcome = null;
         await using (var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
             // The two lock statements' results come first; the limits statement's has a row only when it took the lock.
@@ -2650,10 +2655,15 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             {
                 claimed = new ClaimedJob(ReadJob(reader, 1), reader.GetString(21), reader.GetFieldValue<TimeSpan>(1 + StoreSql.JobColumnCount));
             }
+
+            if (reader.FieldCount > 2 + StoreSql.JobColumnCount)
+            {
+                outcome = (JobClaimByIdOutcome)reader.GetInt32(2 + StoreSql.JobColumnCount);
+            }
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return (claimed, throttleKeysWaiting);
+        return (claimed, throttleKeysWaiting, outcome);
     }
 
     /// <summary>

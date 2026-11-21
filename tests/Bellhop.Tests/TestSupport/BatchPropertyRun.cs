@@ -84,7 +84,7 @@ internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dicti
 
                 return "add a continuation";
             case 5 or 6 or 7:
-                if (await PickAsync(JobState.Enqueued) is { } enqueued && await Store.ClaimJobByIdAsync(enqueued, "runner", Lease, Ct) is { } claimed)
+                if (await PickAsync(JobState.Enqueued) is { } enqueued && (await Store.ClaimJobByIdAsync(enqueued, "runner", Lease, Ct)).Claimed is { } claimed)
                 {
                     _claims[enqueued] = claimed.LeaseToken;
                 }

@@ -179,7 +179,7 @@ public sealed class RetentionStoreTests
     }
 
     private static async Task ClaimAndEndAsync(InMemoryJobStore store, JobId id, JobState state) =>
-        await EndAsync(store, (await store.ClaimJobByIdAsync(id, DeadLetters.Node, DeadLetters.Lease, Ct))!, state);
+        await EndAsync(store, (await store.ClaimJobByIdAsync(id, DeadLetters.Node, DeadLetters.Lease, Ct)).Claimed!, state);
 
     [Fact]
     [Trait("Req", "REQ-145")]

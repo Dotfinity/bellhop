@@ -507,7 +507,8 @@ public sealed class SchemaStartupTests
 
         public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct) => Task.FromResult(0);
 
-        public Task<ClaimedJob?> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) => Task.FromResult<ClaimedJob?>(null);
+        public Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
+            Task.FromResult(new JobClaimById(JobClaimByIdOutcome.NotEnqueued));
 
         public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) =>
             Task.FromResult<IReadOnlyDictionary<string, long>>(new Dictionary<string, long>());

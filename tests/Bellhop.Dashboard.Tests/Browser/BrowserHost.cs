@@ -204,11 +204,11 @@ internal sealed class BrowserHost : IAsyncDisposable
         var parent = (await Store.CreateJobAsync(new NewJob("PlainJob", "{}", queue), "client", ct)).JobId;
         var job = (await Store.CreateJobAsync(
             new NewJob("PlainJob", FamilyPayload, queue, parentId: parent, traceParent: $"00-{FamilyTraceId}-b7ad6b7169203331-01"), "client", ct)).JobId;
-        var first = (await Store.ClaimJobByIdAsync(job, "node-a", Lease, ct))!;
+        var first = (await Store.ClaimJobByIdAsync(job, "node-a", Lease, ct)).Claimed!;
         var parameters = new Dictionary<string, string> { ["step"] = "1" };
         (await Store.MarkJobFailedAsync(job, first.LeaseToken, "node-a", FamilyFailure, TimeSpan.Zero, JobTransitionReason.Failed, parameters, ct)).Should().NotBeNull();
         (await Store.PromoteDueJobsAsync(100, "promoter", ct)).Should().Contain(job);
-        (await Store.ClaimJobByIdAsync(job, "node-b", Lease, ct)).Should().NotBeNull();
+        (await Store.ClaimJobByIdAsync(job, "node-b", Lease, ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed);
         Clock.Jump(Lease + TimeSpan.FromSeconds(1));
         (await Store.RecoverExpiredLeasesAsync(100, "sweeper", ct)).Should().Contain(j => j.Id == job && j.State == JobState.Enqueued);
         var children = new List<JobId>();
