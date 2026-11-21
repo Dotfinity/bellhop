@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using Bellhop.Hosting;
+using Bellhop.Http;
 using Bellhop.Jobs;
 using Bellhop.Notifications;
 using Bellhop.Scheduling;
@@ -33,6 +34,7 @@ public sealed class EnumValuesTests
         [typeof(NotificationRuleOrigin)] = "Code=0 Configuration=1",
         [typeof(NotificationTrigger)] = "DeadLettered=0 RepeatedFailures=1 FailureRate=2 RecurringLate=3 NodeLost=4 QueueDepth=5 ThrottleStarved=6",
         [typeof(OrphanPolicy)] = "Orphan=0 Delete=1",
+        [typeof(OutboundRule)] = "DestinationAllowlist=0 PrivateAddress=1 PayloadCredentials=2",
         [typeof(OverlapPolicy)] = "Skip=0 Queue=1 Allow=2 CancelPrevious=3",
         [typeof(RateLimitWindow)] = "Fixed=0 Sliding=1",
         [typeof(RecurringJobOrigin)] = "Code=0 Runtime=1 Configuration=2",

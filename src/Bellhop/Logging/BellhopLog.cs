@@ -1,3 +1,4 @@
+using Bellhop.Http;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
@@ -7,7 +8,7 @@ using Microsoft.Extensions.Logging;
 namespace Bellhop.Logging;
 
 /// <summary>
-/// Bellhop's log events: the node's in the 1000s, jobs' in the 2000s (recurring jobs' from 2100, throttles' from 2210). The event ids are
+/// Bellhop's log events: the node's in the 1000s, jobs' in the 2000s (recurring jobs' from 2100, throttles' from 2210, outbound calls' from 2240). The event ids are
 /// stable: operators filter and alert on them.
 /// </summary>
 internal static partial class BellhopLog
@@ -1133,4 +1134,9 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2235, EventName = "BatchReadFailed", Level = LogLevel.Error,
         Message = "Bellhop could not read batch {BatchId} from the store. The failure is thrown to the caller.")]
     public static partial void BatchReadFailed(ILogger logger, string batchId, Exception exception);
+
+    [LoggerMessage(EventId = 2240, EventName = "OutboundRequestRefused", Level = LogLevel.Warning,
+        Message = "Job {JobId} (\"{JobName}\") was refused its outbound request to host {Host} by the {Rule} rule, so nothing was " +
+            "sent and the job is dead-lettered without a retry.")]
+    public static partial void OutboundRequestRefused(ILogger logger, JobId jobId, string jobName, OutboundRule rule, string host);
 }

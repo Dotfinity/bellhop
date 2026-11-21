@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Bellhop.Execution;
 using Bellhop.Hosting;
+using Bellhop.Http;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Notifications;
@@ -175,6 +176,33 @@ public sealed class BellhopBuilder
         }
 
         configure?.Invoke(new BellhopAlertsBuilder(_registration));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers HTTP jobs: <see cref="HttpRequestJob"/> with its built-in handler, IHttpClientFactory, and the named
+    /// HttpClient <see cref="HttpRequestJob.DefaultClientName"/>, which follows no redirect itself and keeps no cookies.
+    /// A node that does not call it neither creates nor runs HTTP jobs. Calling it again changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Requests go only to hosts on <see cref="BellhopOptions.DestinationAllowlist"/>, which is empty by default. A job
+    /// that needs credentials references a registration of its own, opted in with <c>UseForBellhopHttpJobs()</c>.
+    /// </remarks>
+    /// <returns>This builder.</returns>
+    public BellhopBuilder AddHttpJobs()
+    {
+        if (_registration.HasHttpJobs)
+        {
+            return this;
+        }
+
+        _registration.HasHttpJobs = true;
+        AddJob(typeof(HttpRequestJob), typeof(HttpRequestJobHandler));
+        Services.AddHttpClient(HttpRequestJob.DefaultClientName)
+            .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+            .UseForBellhopHttpJobs();
+        Services.TryAddSingleton<IHostResolver, DnsHostResolver>();
+        Services.TryAddSingleton<DestinationGuard>();
         return this;
     }
 

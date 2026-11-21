@@ -1,0 +1,39 @@
+using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Options;
+
+namespace Bellhop.Http;
+
+/// <summary>
+/// Turns off the redirects a primary handler follows itself, on the registrations opted in for HTTP jobs, so Bellhop
+/// alone follows redirects, under MaxRedirects and only to the same host. IHttpClientFactory's default primary handler
+/// follows them, so a plain AddHttpClient(name) registration would otherwise bypass both rules.
+/// </summary>
+/// <remarks>
+/// It runs after the rest of the handler configuration, the application's included, whatever the order of the calls.
+/// A primary handler other than SocketsHttpHandler or HttpClientHandler is trusted not to follow redirects.
+/// </remarks>
+internal sealed class HttpJobClientFilter(IOptions<HttpJobClients> clients) : IHttpMessageHandlerBuilderFilter
+{
+    public Action<HttpMessageHandlerBuilder> Configure(Action<HttpMessageHandlerBuilder> next)
+    {
+        ArgumentNullException.ThrowIfNull(next);
+        return builder =>
+        {
+            next(builder);
+            if (builder.Name is not { } name || !clients.Value.Names.Contains(name))
+            {
+                return;
+            }
+
+            switch (builder.PrimaryHandler)
+            {
+                case SocketsHttpHandler sockets:
+                    sockets.AllowAutoRedirect = false;
+                    break;
+                case HttpClientHandler client:
+                    client.AllowAutoRedirect = false;
+                    break;
+            }
+        };
+    }
+}

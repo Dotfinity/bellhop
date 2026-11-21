@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Bellhop.Http;
 using Bellhop.Jobs;
 
 namespace Bellhop.Serialization;
@@ -11,7 +12,8 @@ namespace Bellhop.Serialization;
 /// serializer's result is checked against it, so even a replaced serializer cannot hand back another type.
 /// </summary>
 /// <remarks>
-/// Failures throw <see cref="JobPayloadException"/>; callers log them with the job id they hold. The serializer's
+/// Failures throw <see cref="JobPayloadException"/>; callers log them with the job id they hold. A job its own rules
+/// refuse, such as an HTTP job with credentials, throws <see cref="ArgumentException"/> to the caller. The serializer's
 /// exception is described, not attached: its message or JSON path can quote stored values.
 /// </remarks>
 internal sealed class JobPayloads(IJobSerializer serializer)
@@ -27,6 +29,12 @@ internal sealed class JobPayloads(IJobSerializer serializer)
         {
             throw new ArgumentException(
                 $"The job is a {job.GetType().FullName}, not a {registration.JobType.FullName}.", nameof(job));
+        }
+
+        // Every way of creating a job writes its payload here, so an HTTP job is refused before anything is stored.
+        if (job is HttpRequestJob http && HttpRequestJobRules.Find(http) is { } problem)
+        {
+            throw new ArgumentException($"The HTTP job is not valid, so nothing was stored. {problem.Text}", nameof(job));
         }
 
         string? payload;

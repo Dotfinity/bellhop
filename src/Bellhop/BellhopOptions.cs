@@ -216,4 +216,25 @@ public sealed class BellhopOptions
     /// each removal is logged with the job's id and name.
     /// </summary>
     public TimeSpan RetentionDeadLettered { get; set; } = TimeSpan.FromDays(30);
+
+    /// <summary>
+    /// The hosts outbound calls may reach: HTTP jobs, and every other request Bellhop sends. Empty by default, so nothing
+    /// is sent until hosts are added. An entry is a host name (<c>api.example.com</c>), an IP address (IPv6 with or
+    /// without brackets), or a wildcard <c>*.example.com</c> that covers every subdomain at any depth but not
+    /// <c>example.com</c> itself; no scheme, port or path. Names are compared in any letter case, internationalized ones
+    /// in their ASCII form. A request to a host off the list is refused and its job dead-lettered at once.
+    /// </summary>
+    /// <remarks>
+    /// A host that only a wildcard entry covers is resolved before the request, and refused when any of its addresses is
+    /// private-network, loopback, link-local or otherwise not globally reachable; a host that is itself an entry is
+    /// permitted whatever it resolves to. Each node reads its own list at start, and checks every request, each followed
+    /// redirect included, when it is sent. Assign a new list to replace the configured one: configuration and code are not merged.
+    /// </remarks>
+    public IReadOnlyList<string> DestinationAllowlist { get; set; } = [];
+
+    /// <summary>
+    /// How many redirects an outbound call follows; 0 by default, so a redirect response is the response. From 0 to 20. A
+    /// redirect is followed only to the same scheme, host and port; any other is the response, whatever this allows.
+    /// </summary>
+    public int MaxRedirects { get; set; }
 }

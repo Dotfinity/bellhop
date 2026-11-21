@@ -1,5 +1,6 @@
 using System.Globalization;
 using Bellhop.Execution;
+using Bellhop.Http;
 using Microsoft.Extensions.Options;
 
 namespace Bellhop.Hosting;
@@ -10,6 +11,9 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
     private const int MaxHealthCount = 100_000;
     private const int MaxMinNodesAlive = 1000;
     private const int MaxHealthyAfterPasses = 100;
+
+    // HttpClient's own limit when it follows redirects itself is 50; a chain longer than this is a loop, not a move.
+    private const int MaxRedirects = 20;
 
     // Longer is almost always the bare-number trap ("30" is 30 days), and a timer cannot wait past about 49 days.
     private static readonly TimeSpan MaxPollInterval = TimeSpan.FromDays(1);
@@ -176,6 +180,18 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
         if (FindRetentionProblem(nameof(BellhopOptions.RetentionDeadLettered), options.RetentionDeadLettered, "30") is { } deadLettered)
         {
             return ValidateOptionsResult.Fail(deadLettered);
+        }
+
+        if (OutboundAllowlist.FindProblem(options.DestinationAllowlist) is { } allowlist)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.DestinationAllowlist)} is not valid. {allowlist} Give host " +
+                "names such as api.example.com, IP addresses, or wildcards such as *.example.com, without a scheme, port or path.");
+        }
+
+        if (FindCountProblem(nameof(BellhopOptions.MaxRedirects), options.MaxRedirects, 0, MaxRedirects, "0") is { } redirects)
+        {
+            return ValidateOptionsResult.Fail(redirects);
         }
 
         return FindHealthProblem(options) is { } health ? ValidateOptionsResult.Fail(health) : ValidateOptionsResult.Success;

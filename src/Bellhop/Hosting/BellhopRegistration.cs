@@ -36,6 +36,8 @@ internal sealed class BellhopRegistration
 
     public bool HasAlerts { get; set; }
 
+    public bool HasHttpJobs { get; set; }
+
     /// <summary>The notification rules defined in code, in the order they were added.</summary>
     public List<NotificationRule> NotificationRules { get; } = [];
 

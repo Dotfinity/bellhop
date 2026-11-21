@@ -17,8 +17,11 @@ public static class SecretScan
     public const string CanaryConnectionString =
         "Host=db.internal;Port=5432;Database=jobs;Username=bellhop;Password=" + CanaryPassword;
 
+    /// <summary>The value of an HTTP job's header marked sensitive, which no log line and no dashboard response may show.</summary>
+    public const string CanaryHeaderValue = "canary-hdr-5e3a9d";
+
     /// <summary>The canaries; a connection string is caught by its password even when it is reformatted.</summary>
-    public static IReadOnlyList<string> Canaries { get; } = [CanaryPassword, CanaryConnectionString];
+    public static IReadOnlyList<string> Canaries { get; } = [CanaryPassword, CanaryConnectionString, CanaryHeaderValue];
 
     /// <summary>Configuration every test host gets, where a careless dump of configuration would leak it.</summary>
     public static IReadOnlyDictionary<string, string?> CanaryConfiguration { get; } = new Dictionary<string, string?>

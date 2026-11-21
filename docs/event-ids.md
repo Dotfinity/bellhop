@@ -5,7 +5,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 | Range | Package | Events |
 |---|---|---|
 | 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules |
-| 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches |
+| 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000–4999 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
 
@@ -225,6 +225,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2233 | BatchContinuationCancelled | Information | Batch continuation {JobId} ("{JobName}") of batch {BatchId} was cancelled because retention removed its batch while it still awaited it. It does not run. |
 | 2234 | BatchRemoved | Information | Batch {BatchId} ("{BatchName}"), {State}, was removed by retention cleanup on node {Node} with its {MemberCount} stored members, each past its state's retention. |
 | 2235 | BatchReadFailed | Error | Bellhop could not read batch {BatchId} from the store. The failure is thrown to the caller. |
+| 2240 | OutboundRequestRefused | Warning | Job {JobId} ("{JobName}") was refused its outbound request to host {Host} by the {Rule} rule, so nothing was sent and the job is dead-lettered without a retry. |
 
 ### Bellhop.Dashboard
 
