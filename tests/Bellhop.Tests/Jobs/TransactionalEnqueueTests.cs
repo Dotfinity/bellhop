@@ -13,14 +13,14 @@ public sealed class TransactionalEnqueueTests
 
     [Fact]
     [Trait("Req", "TECH-33")]
-    public async Task InMemoryStore_ReportsNoOptionalCapability()
+    public async Task InMemoryStore_ReportsResultStorage_AndNoOtherOptionalCapability()
     {
         IJobStore store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
 
         var capabilities = await store.GetCapabilitiesAsync(Ct);
 
         capabilities.HasFlag(StoreCapabilities.TransactionalEnqueue).Should().BeFalse();
-        capabilities.Should().Be(StoreCapabilities.None);
+        capabilities.Should().Be(StoreCapabilities.ResultStorage, "it keeps results, and nothing else optional");
 
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();

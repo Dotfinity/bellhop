@@ -52,9 +52,56 @@ internal sealed class JobClient(
     {
         ArgumentNullException.ThrowIfNull(jobId);
         var store = node.Get();
+        return await ReadAsync(() => store.GetJobAsync(jobId, ct), jobId, ct).ConfigureAwait(false);
+    }
+
+    public async Task<T?> GetResultAsync<T>(JobId jobId, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        var store = node.Get();
+        var capabilities = await ReadAsync(() => store.GetCapabilitiesAsync(ct), jobId, ct).ConfigureAwait(false);
+        if (!capabilities.HasFlag(StoreCapabilities.ResultStorage))
+        {
+            throw new NotSupportedException(
+                $"The store {store.GetType().FullName} does not keep job results ({nameof(StoreCapabilities)}." +
+                $"{nameof(StoreCapabilities.ResultStorage)}), so job {jobId}'s result cannot be read from it.");
+        }
+
+        var stored = await ReadAsync(() => store.GetJobResultAsync(jobId, ct), jobId, ct).ConfigureAwait(false);
+        if (stored is null)
+        {
+            var job = await ReadAsync(() => store.GetJobAsync(jobId, ct), jobId, ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"No job has id {jobId}, so there is no result to read.");
+            if (job.State != JobState.Succeeded)
+            {
+                throw new InvalidOperationException(
+                    $"Job {jobId} (\"{job.Name}\") is {job.State}, so it has no result to read: a result is stored when the job " +
+                    "succeeds. Wait for that with WaitForCompletionAsync.");
+            }
+
+            // It may have succeeded between the two reads.
+            stored = await ReadAsync(() => store.GetJobResultAsync(jobId, ct), jobId, ct).ConfigureAwait(false)
+                ?? throw new InvalidOperationException(
+                    $"Job {jobId} (\"{job.Name}\") succeeded but stored no result: its type returns none, its result could not be " +
+                    "serialized, or it succeeded before results were stored.");
+        }
+
+        if (stored.Json is not { } json)
+        {
+            throw new InvalidOperationException(
+                $"Job {jobId} succeeded, but its result of {stored.Size} bytes was larger than {BellhopOptions.SectionName}:" +
+                $"{nameof(BellhopOptions.ResultSizeLimit)} ({bellhopOptions.Value.ResultSizeLimit} bytes on this node), so it was not stored.");
+        }
+
+        return payloads.ReadResult<T>(jobId, json);
+    }
+
+    /// <summary>A read for a call about one job, whose failure is logged as GetAsync's is and thrown.</summary>
+    private async Task<T> ReadAsync<T>(Func<Task<T>> read, JobId jobId, CancellationToken ct)
+    {
         try
         {
-            return await store.GetJobAsync(jobId, ct).ConfigureAwait(false);
+            return await read().ConfigureAwait(false);
         }
         catch (Exception exception) when (!IsCallersCancellation(exception, ct))
         {

@@ -727,7 +727,7 @@ internal sealed class ClaimLoop(
             }
             else
             {
-                await SucceedAsync(store, claimed, outcome.Parameters, lease, stopping).ConfigureAwait(false);
+                await SucceedAsync(store, claimed, outcome.Parameters, outcome.Result, lease, stopping).ConfigureAwait(false);
             }
         }
         catch (Exception exception)
@@ -936,7 +936,12 @@ internal sealed class ClaimLoop(
 
     /// <summary>Marks the job succeeded, with the parameters the run set, and then raises OnSucceeded.</summary>
     private async Task SucceedAsync(
-        IJobStore store, ClaimedJob claimed, IReadOnlyDictionary<string, string>? parameters, LeaseReckoning lease, CancellationToken stopping)
+        IJobStore store,
+        ClaimedJob claimed,
+        IReadOnlyDictionary<string, string>? parameters,
+        StoredResult? result,
+        LeaseReckoning lease,
+        CancellationToken stopping)
     {
         var job = claimed.Job;
         var recorded = await RecordAsync(
@@ -944,12 +949,13 @@ internal sealed class ClaimLoop(
             claimed,
             "succeeded",
             [JobTransitionReason.Succeeded],
-            async () => await store.MarkJobSucceededAsync(job.Id, claimed.LeaseToken, node.Id, parameters, CancellationToken.None).ConfigureAwait(false)
+            async () => await ResultWrites.MarkSucceededAsync(store, job.Id, claimed.LeaseToken, node.Id, parameters, result).ConfigureAwait(false)
                 is { } resolved ? new Recorded(JobState.Succeeded, resolved) : null,
             lease,
             stopping).ConfigureAwait(false);
         if (recorded is { } succeeded)
         {
+            ResultWrites.ReportDropped(logger, job, result, options.Value.ResultSizeLimit);
             BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
             metrics.Succeeded(job);
             await events.SucceededAsync(EventOf(job), stopping).ConfigureAwait(false);

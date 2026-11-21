@@ -241,6 +241,11 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct) =>
         throw new NotSupportedException("The recording store keeps no jobs.");
 
+    public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult result, CancellationToken ct) =>
+        Record<ResolvedContinuations?>(nameof(MarkJobSucceededWithResultAsync));
+
+    public Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct) => Record<StoredResult?>(nameof(GetJobResultAsync));
+
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 
     public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(RemoveAsync));

@@ -22,6 +22,7 @@ internal sealed class JobRegistry
     // The open methods, kept by the trimmer because they are named here; each registration closes one over its types.
     private static readonly MethodInfo PlainHandleMethod = typeof(IJobHandler<>).GetMethod(nameof(IJobHandler<IJob>.HandleAsync))!;
     private static readonly MethodInfo ResultHandleMethod = typeof(IJobHandler<,>).GetMethod(nameof(IJobHandler<IJob>.HandleAsync))!;
+    private static readonly MethodInfo TaskResultGetter = typeof(Task<>).GetProperty(nameof(Task<object>.Result))!.GetMethod!;
 
     private readonly object _gate = new();
     private readonly ConcurrentDictionary<string, JobRegistration> _byName = new(StringComparer.Ordinal);
@@ -55,6 +56,11 @@ internal sealed class JobRegistry
         var handlerServiceType = GetHandlerServiceType(jobType, resultType, handlerType);
         var handleMethod = (MethodInfo)MethodBase.GetMethodFromHandle(
             (resultType is null ? PlainHandleMethod : ResultHandleMethod).MethodHandle, handlerServiceType.TypeHandle)!;
+
+        // A result handler's HandleAsync returns the closed Task<TResult>, whose Result getter reads what it returned.
+        var resultGetter = resultType is null
+            ? null
+            : (MethodInfo)MethodBase.GetMethodFromHandle(TaskResultGetter.MethodHandle, handleMethod.ReturnType.TypeHandle)!;
         var (name, aliases, display) = GetIdentity(jobType);
         var attributeMetadata = JobMetadata.FromAttributes(jobType);
 
@@ -80,7 +86,7 @@ internal sealed class JobRegistry
             }
 
             var registration = new JobRegistration(
-                name, aliases, display, jobType, resultType, handlerType, handlerServiceType, handleMethod, attributeMetadata);
+                name, aliases, display, jobType, resultType, handlerType, handlerServiceType, handleMethod, resultGetter, attributeMetadata);
 
             foreach (var identifier in aliases.Prepend(name))
             {

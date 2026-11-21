@@ -97,6 +97,35 @@ internal sealed class JobPayloads(IJobSerializer serializer)
         return job;
     }
 
+    /// <summary>Reads a job's stored result as <typeparamref name="T"/>, checked as a payload is.</summary>
+    /// <exception cref="JobPayloadException">The serializer could not read it, or read it as something that is not a <typeparamref name="T"/>.</exception>
+    public T? ReadResult<T>(JobId jobId, string json)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(json);
+
+        object? result;
+        try
+        {
+            result = serializer.Deserialize(json, typeof(T));
+        }
+        catch (Exception exception)
+        {
+            throw new JobPayloadException(
+                $"The stored result of job {jobId} could not be read as {typeof(T).FullName} by {serializer.GetType().FullName}: {Describe(exception)}.");
+        }
+
+        // Null is a T only where T can hold it.
+        return result switch
+        {
+            T value => value,
+            null when !typeof(T).IsValueType || Nullable.GetUnderlyingType(typeof(T)) is not null => default,
+            _ => throw new JobPayloadException(
+                $"{serializer.GetType().FullName} read the stored result of job {jobId} as {(result is null ? "null" : $"a {result.GetType().FullName}")}, " +
+                $"not a {typeof(T).FullName}."),
+        };
+    }
+
     // Exception types and the position only: a dictionary key in Path or an unknown discriminator in the message
     // would carry stored data, line breaks included, into the logs.
     internal static string Describe(Exception exception)

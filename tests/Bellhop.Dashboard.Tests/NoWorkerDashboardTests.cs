@@ -252,6 +252,11 @@ public sealed class NoWorkerDashboardTests
         public Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct) =>
             inner.CreateJobsAsync(jobs, node, ct);
 
+        public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult result, CancellationToken ct) =>
+            inner.MarkJobSucceededWithResultAsync(jobId, leaseToken, node, parameters, result, ct);
+
+        public Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct) => inner.GetJobResultAsync(jobId, ct);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.RemoveAsync(jobId, index, value, ct);

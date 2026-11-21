@@ -15,6 +15,7 @@ internal sealed class JobRegistration
         [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] Type handlerType,
         Type handlerServiceType,
         MethodInfo handleMethod,
+        MethodInfo? resultGetter,
         JobMetadata attributeMetadata)
     {
         Name = name;
@@ -25,6 +26,7 @@ internal sealed class JobRegistration
         HandlerType = handlerType;
         HandlerServiceType = handlerServiceType;
         HandleMethod = handleMethod;
+        ResultGetter = resultGetter;
         AttributeMetadata = attributeMetadata;
     }
 
@@ -49,6 +51,12 @@ internal sealed class JobRegistration
 
     /// <summary>HandleAsync of <see cref="HandlerServiceType"/>, which every execution calls.</summary>
     public MethodInfo HandleMethod { get; }
+
+    /// <summary>
+    /// The Result getter of the Task&lt;TResult&gt; that <see cref="HandleMethod"/> returns, which reads a completed
+    /// run's result; null for a job without a result.
+    /// </summary>
+    public MethodInfo? ResultGetter { get; }
 
     /// <summary>The name and its aliases: every name a stored job of this type can have.</summary>
     public IEnumerable<string> StoredNames => Aliases.Prepend(Name);

@@ -128,7 +128,7 @@ internal sealed class InlineRunner(
         if (outcome.Failure is not { } thrown)
         {
             metrics.ExecutionEnded(job, duration, failure: null);
-            await SucceedAsync(store, claimed, outcome.Parameters, ct).ConfigureAwait(false);
+            await SucceedAsync(store, claimed, outcome.Parameters, outcome.Result, ct).ConfigureAwait(false);
             return;
         }
 
@@ -156,15 +156,18 @@ internal sealed class InlineRunner(
         await FailAsync(store, claimed, thrown, verdict, outcome.Parameters, ct).ConfigureAwait(false);
     }
 
-    private async Task SucceedAsync(IJobStore store, ClaimedJob claimed, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
+    private async Task SucceedAsync(
+        IJobStore store, ClaimedJob claimed, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
     {
         var job = claimed.Job;
-        if (await store.MarkJobSucceededAsync(job.Id, claimed.LeaseToken, node.Id, parameters, CancellationToken.None).ConfigureAwait(false)
+        if (await ResultWrites.MarkSucceededAsync(store, job.Id, claimed.LeaseToken, node.Id, parameters, result).ConfigureAwait(false)
             is not { } resolved)
         {
             BellhopLog.JobCompletionRefused(logger, job.Id, job.Name, "succeeded");
             return;
         }
+
+        ResultWrites.ReportDropped(logger, job, result, options.Value.ResultSizeLimit);
 
         BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
         metrics.Succeeded(job);

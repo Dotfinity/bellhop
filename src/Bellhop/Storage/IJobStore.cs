@@ -517,8 +517,9 @@ public interface IJobStore : IJobIndex
     /// <paramref name="requiredState"/> when it is given, becomes <see cref="JobState.Enqueued"/> under the same id, with
     /// its attempt number at zero, its cancellation request cleared and no retryAt, and waits behind the jobs of its
     /// priority already enqueued. The move is recorded with reason <see cref="JobTransitionReason.Requeued"/> and the
-    /// given node, after the history the job already has. Reads the store's clock once and changes nothing else: its
-    /// payload, parameters, max attempts and the rest stay as they are.
+    /// given node, after the history the job already has. Its stored result, if any, is removed in the same step: a
+    /// requeued job has none until it succeeds again. Reads the store's clock once and changes nothing else: its payload,
+    /// parameters, max attempts and the rest stay as they are.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -1495,4 +1496,49 @@ public interface IJobStore : IJobIndex
     /// <exception cref="NotSupportedException">The store cannot keep something a job asks for; nothing was stored.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Marks a job succeeded as <see cref="MarkJobSucceededAsync"/> does, continuations included, and in the same atomic
+    /// step stores the run's result, or the mark that it was dropped for size, in place of any the job had. So the result
+    /// can be read (<see cref="GetJobResultAsync"/>) from the moment the job reads as succeeded.
+    /// </summary>
+    /// <remarks>
+    /// A run whose lease was taken over, by another token or because the job is no longer processing, changes nothing
+    /// and stores no result. Only a store that reports <see cref="StoreCapabilities.ResultStorage"/> is asked to keep one.
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim whose run succeeded.</param>
+    /// <param name="node">The id of the node that ran it.</param>
+    /// <param name="parameters">As for <see cref="MarkJobSucceededAsync"/>.</param>
+    /// <param name="result">The run's result, or the mark that it was dropped for size.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// Once the job is marked, the continuations the call resolved, possibly none; null, with nothing changed, when it is
+    /// unknown, not processing, or held under another token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">An argument other than <paramref name="parameters"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="node"/> is not a valid node id, or a parameter's key or value is not one every store can keep.
+    /// </exception>
+    /// <exception cref="NotSupportedException">The store does not keep results.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(
+        JobId jobId,
+        string leaseToken,
+        string node,
+        IReadOnlyDictionary<string, string>? parameters,
+        StoredResult result,
+        CancellationToken ct);
+
+    /// <summary>
+    /// Reads what the job's last success stored: its result, or the mark that it was dropped for size. Changes nothing.
+    /// A result is part of its job: it goes when the job is deleted or removed by retention, a requeue clears it, and the
+    /// next success replaces it.
+    /// </summary>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The stored result or mark; null when no job has that id or it has none.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct);
 }

@@ -50,6 +50,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _jobReads;
     private int _notificationLeaseCalls;
     private int _bulkCreateCalls;
+    private int _resultReads;
     private Exception? _schemaFailure;
 
     public IJobStore Inner => inner;
@@ -191,7 +192,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by RenewLeaseAsync instead of renewing.</summary>
     public Exception? RenewFailure { get; set; }
 
-    /// <summary>Thrown by MarkJobSucceededAsync instead of marking the job.</summary>
+    /// <summary>Thrown by MarkJobSucceededAsync and MarkJobSucceededWithResultAsync instead of marking the job.</summary>
     public Exception? CompletionFailure { get; set; }
 
     /// <summary>The traceparent claimed jobs are handed out with instead of their own, as from a store another writer corrupted.</summary>
@@ -222,7 +223,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task? HoldRenewal { get; set; }
 
     /// <summary>
-    /// Awaited by MarkJobSucceededAsync and MarkJobFailedAsync, without the call's token, before the inner store marks the
+    /// Awaited by both success writes and MarkJobFailedAsync, without the call's token, before the inner store marks the
     /// job, as by a store slow to answer.
     /// </summary>
     public Task? HoldOutcome { get; set; }
@@ -286,6 +287,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     /// <summary>Replaces the inner store's answer to CreateJobAsync, as a store that breaks the contract would.</summary>
     public Func<JobCreation, JobCreation>? ChangeCreation { get; set; }
+
+    /// <summary>The GetJobResultAsync calls that reached this store, failed ones included.</summary>
+    public int ResultReads => Volatile.Read(ref _resultReads);
+
+    /// <summary>Thrown by GetJobResultAsync instead of reading the result.</summary>
+    public Exception? ResultReadFailure { get; set; }
 
     /// <summary>The CreateJobsAsync calls that reached this store, failed ones included.</summary>
     public int BulkCreateCalls => Volatile.Read(ref _bulkCreateCalls);
@@ -534,8 +541,28 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
-    public async Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
+    public Task<ResolvedContinuations?> MarkJobSucceededAsync(
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+        SucceedAsync(jobId, parameters, () => inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct));
+
+    public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(
+        JobId jobId,
+        string leaseToken,
+        string node,
+        IReadOnlyDictionary<string, string>? parameters,
+        StoredResult result,
+        CancellationToken ct) =>
+        SucceedAsync(jobId, parameters, () => inner.MarkJobSucceededWithResultAsync(jobId, leaseToken, node, parameters, result, ct));
+
+    public Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _resultReads);
+        return ResultReadFailure is { } failure ? throw failure : inner.GetJobResultAsync(jobId, ct);
+    }
+
+    // Both success writes, with or without a result, pass the same hooks.
+    private async Task<ResolvedContinuations?> SucceedAsync(
+        JobId jobId, IReadOnlyDictionary<string, string>? parameters, Func<Task<ResolvedContinuations?>> succeed)
     {
         try
         {
@@ -547,9 +574,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
                 throw failure;
             }
 
-            return await CallAsync(
-                () => inner.MarkJobSucceededAsync(jobId, leaseToken, node, parameters, ct),
-                marked => OnCompleted?.Invoke(jobId, marked is not null));
+            return await CallAsync(succeed, marked => OnCompleted?.Invoke(jobId, marked is not null));
         }
         finally
         {

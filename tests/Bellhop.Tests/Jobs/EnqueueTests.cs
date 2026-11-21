@@ -683,6 +683,8 @@ public sealed class EnqueueTests
 
         public Task<JobInfo?> GetAsync(JobId jobId, CancellationToken ct = default) => Task.FromResult<JobInfo?>(null);
 
+        public Task<T?> GetResultAsync<T>(JobId jobId, CancellationToken ct = default) => Task.FromResult<T?>(default);
+
         public Task<JobState?> CancelAsync(JobId jobId, CancellationToken ct = default) => Task.FromResult<JobState?>(null);
 
         public Task<bool> RequeueAsync(JobId jobId, CancellationToken ct = default) => Task.FromResult(false);
@@ -882,6 +884,11 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<JobCreation>>([]);
+
+        public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult result, CancellationToken ct) =>
+            _inner.MarkJobSucceededWithResultAsync(jobId, leaseToken, node, parameters, result, ct);
+
+        public Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct) => _inner.GetJobResultAsync(jobId, ct);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.AddAsync(jobId, index, value, ct);
 

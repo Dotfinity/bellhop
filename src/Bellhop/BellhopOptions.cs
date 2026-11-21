@@ -88,6 +88,13 @@ public sealed class BellhopOptions
     public long PayloadHardLimit { get; set; } = 1024 * 1024;
 
     /// <summary>
+    /// The result size, in bytes, above which a job's result is not stored: the job still succeeds, a warning gives the
+    /// result's size, and the job keeps only the mark that its result was dropped. 1 MB (1,048,576 bytes) by default.
+    /// The size is the UTF-8 length of the serialized result; one exactly at the limit is stored. At least 1.
+    /// </summary>
+    public long ResultSizeLimit { get; set; } = 1024 * 1024;
+
+    /// <summary>
     /// The lowest level of the log lines a job writes through its context's logger that are kept with the job;
     /// <see cref="LogLevel.Information"/> by default, and <see cref="LogLevel.None"/> keeps none. This preview does not
     /// keep log lines yet; the option only holds the setting.

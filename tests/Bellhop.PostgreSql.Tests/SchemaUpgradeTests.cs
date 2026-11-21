@@ -6,9 +6,9 @@ namespace Bellhop.PostgreSql.Tests;
 
 /// <summary>
 /// A database a release before left at schema version 2, with its jobs and recurring jobs, migrated to the unique keys
-/// and occurrences of version 3, the validity windows of version 4, the continuations of version 6 and the throttles of
-/// version 7: the old rows read as they were, with no key, maxima of 1, no window, no continuation condition and no
-/// throttle key, the new behaviour works on them,
+/// and occurrences of version 3, the validity windows of version 4, the notifications of version 5, the continuations of
+/// version 6, the throttles of version 7 and the results of version 8: the old rows read as they were, with no key, maxima
+/// of 1, no window, no continuation condition, no throttle key and no result, the new behaviour works on them,
 /// migrating again changes nothing, and a node of this release reads the recurring jobs before it migrates.
 /// </summary>
 public sealed class SchemaUpgradeTests(PostgresServer server)
@@ -26,7 +26,7 @@ public sealed class SchemaUpgradeTests(PostgresServer server)
         await WriteVersionTwoRowsAsync(db);
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(3, 4, 5, 6, 7);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(3, 4, 5, 6, 7, 8);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var jobs = await PostgresJobs.AllAsync(db, store);
@@ -44,8 +44,8 @@ public sealed class SchemaUpgradeTests(PostgresServer server)
         var before = await db.SnapshotAsync();
         (await store.MigrateAsync(Ct)).Should().BeEmpty();
         await db.ExecuteAsync(
-            $"BEGIN;\n{EmbeddedMigrations.All[2].Render("bellhop")}\n{EmbeddedMigrations.All[3].Render("bellhop")}\n{EmbeddedMigrations.All[4].Render("bellhop")}\n{EmbeddedMigrations.All[5].Render("bellhop")}\n{EmbeddedMigrations.All[6].Render("bellhop")}\nCOMMIT;");
-        SchemaSnapshot.Diff(await db.SnapshotAsync(), before).Should().BeEmpty("migrations 3 to 7 applied again leave the schema unchanged");
+            $"BEGIN;\n{EmbeddedMigrations.All[2].Render("bellhop")}\n{EmbeddedMigrations.All[3].Render("bellhop")}\n{EmbeddedMigrations.All[4].Render("bellhop")}\n{EmbeddedMigrations.All[5].Render("bellhop")}\n{EmbeddedMigrations.All[6].Render("bellhop")}\n{EmbeddedMigrations.All[7].Render("bellhop")}\nCOMMIT;");
+        SchemaSnapshot.Diff(await db.SnapshotAsync(), before).Should().BeEmpty("migrations 3 to 8 applied again leave the schema unchanged");
     }
 
     [Fact]

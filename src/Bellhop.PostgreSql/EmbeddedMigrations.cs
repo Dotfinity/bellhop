@@ -20,6 +20,7 @@ internal static class EmbeddedMigrations
         new(5, "adds the notification lease, the published notification rules and notification deliveries", Load("0005-notifications.sql")),
         new(6, "adds jobs' continuation conditions and the index of awaiting continuations by parent", Load("0006-continuations.sql")),
         new(7, "adds jobs' concurrency keys, rate-limit keys and LongRunning flags, the throttle settings and the rate limits' recorded starts", Load("0007-throttles.sql")),
+        new(8, "adds jobs' stored results and their sizes", Load("0008-job-results.sql")),
     ];
 
     public static int ExpectedVersion => All[^1].Version;

@@ -410,11 +410,13 @@ internal sealed class StoreSql
             FROM (SELECT 1) AS one LEFT JOIN renewed ON true
             """;
 
-        MarkJobSucceeded = $"""
+        // The result is written only with one, so a success without a result leaves the stored one: only a requeue,
+        // which clears it, lets a job succeed again.
+        string MarkSucceeded(string result) => $"""
             WITH done AS (
                 UPDATE {s}.jobs
                 SET state = {succeeded}, parameters = coalesce(jsonb_object(@parameter_keys, @parameter_values), parameters),
-                    lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
+                    lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL{result}
                 WHERE id = @id AND state = {processing} AND lease_token = @lease_token
                 RETURNING id, state, occurrence_id
             ), {RecordOutcomes("done")}
@@ -422,6 +424,13 @@ internal sealed class StoreSql
             SELECT id, {processing}, {succeeded}, now(), @node, {Number(JobTransitionReason.Succeeded)} FROM done
             RETURNING job_id
             """;
+
+        MarkJobSucceeded = MarkSucceeded(string.Empty);
+
+        MarkJobSucceededWithResult = MarkSucceeded(", result = @result, result_size = @result_size");
+
+        // One row for a job, with nulls when it has no result; none for an unknown id.
+        GetJobResult = $"SELECT result, result_size FROM {s}.jobs WHERE id = @id";
 
         // One row always: whether retryAt fits, then the job's id when it was marked.
         MarkJobFailed = $"""
@@ -567,7 +576,7 @@ internal sealed class StoreSql
                 LIMIT 1
             ), changed AS (
                 UPDATE {s}.jobs AS j
-                SET state = {enqueued}, attempt = 0, cancel_requested = false, retry_at = NULL,
+                SET state = {enqueued}, attempt = 0, cancel_requested = false, retry_at = NULL, result = NULL, result_size = NULL,
                     enqueued_at = now(), enqueue_order = {nextEnqueueOrder}
                 FROM target
                 WHERE j.id = target.id
@@ -1175,6 +1184,10 @@ internal sealed class StoreSql
     public string RenewLease { get; }
 
     public string MarkJobSucceeded { get; }
+
+    public string MarkJobSucceededWithResult { get; }
+
+    public string GetJobResult { get; }
 
     public string MarkJobFailed { get; }
 

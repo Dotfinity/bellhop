@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
+using System.Text;
 using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Logging;
@@ -8,6 +9,7 @@ using Bellhop.Serialization;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Bellhop.Execution;
 
@@ -27,6 +29,7 @@ internal sealed class JobExecutor(
     IJobSerializer serializer,
     BellhopRegistration bellhop,
     JobContextAccessor accessor,
+    IOptions<BellhopOptions> options,
     ILoggerFactory loggers,
     ILogger<JobExecutor> logger)
 {
@@ -39,7 +42,7 @@ internal sealed class JobExecutor(
     /// <param name="traceContext">The trace context the job's context exposes: its execution's span, when there is one.</param>
     /// <param name="reportProgress">Takes each progress report the handler makes through its context.</param>
     /// <param name="ct">The token the handler is given.</param>
-    /// <returns>Why the execution failed, which is not thrown, and the parameters it set.</returns>
+    /// <returns>Why the execution failed, which is not thrown, the parameters it set, and the result it returned.</returns>
     public async Task<ExecutionOutcome> ExecuteAsync(
         JobInfo job, ActivityContext traceContext, Func<double, string?, Task> reportProgress, CancellationToken ct)
     {
@@ -66,16 +69,13 @@ internal sealed class JobExecutor(
         using var current = accessor.Enter(context);
         var scope = scopes.CreateAsyncScope();
         Exception? failure = null;
+        StoredResult? result = null;
         try
         {
             var payload = payloads.Read(registration, job.Payload);
             var execution = new JobExecutionContext(context, registration.JobType, payload, scope.ServiceProvider, ct);
-            var handlerCalled = false;
-            JobExecutionDelegate pipeline = ctx =>
-            {
-                handlerCalled = true;
-                return RunHandlerAsync(registration, ctx);
-            };
+            Task? handled = null;
+            JobExecutionDelegate pipeline = ctx => handled = RunHandlerAsync(registration, ctx);
 
             var middleware = MiddlewareFor(registration);
             for (var i = middleware.Length - 1; i >= 0; i--)
@@ -84,9 +84,14 @@ internal sealed class JobExecutor(
             }
 
             await pipeline(execution).ConfigureAwait(false);
-            if (!handlerCalled)
+            if (handled is null)
             {
                 BellhopLog.HandlerNotCalled(logger, job.Id, job.Name);
+            }
+            else if (registration is { ResultGetter: { } getter, ResultType: { } resultType } && handled.IsCompletedSuccessfully)
+            {
+                // Before the scope is disposed: the result may use the run's scoped services.
+                result = SerializeResult(job, getter, resultType, handled);
             }
         }
         catch (Exception exception)
@@ -104,7 +109,33 @@ internal sealed class JobExecutor(
             BellhopLog.ExecutionScopeDisposalFailed(logger, job.Id, job.Name, exception);
         }
 
-        return new ExecutionOutcome(failure, context.Parameters.TakeChanges());
+        return new ExecutionOutcome(failure, context.Parameters.TakeChanges(), failure is null ? result : null);
+    }
+
+    /// <summary>
+    /// The handler's result as a store keeps it: serialized, or only the mark that it was larger than
+    /// <see cref="BellhopOptions.ResultSizeLimit"/>; null, logged, when the serializer cannot write it, as the work was
+    /// done and running it again would do it twice.
+    /// </summary>
+    private StoredResult? SerializeResult(JobInfo job, MethodInfo getter, Type resultType, Task handled)
+    {
+        try
+        {
+            var value = getter.Invoke(handled, BindingFlags.DoNotWrapExceptions, null, null, null);
+            var json = value is null ? "null" : serializer.Serialize(value, resultType);
+            if (string.IsNullOrEmpty(json))
+            {
+                throw new InvalidOperationException($"{serializer.GetType().FullName} wrote an empty result.");
+            }
+
+            var size = (long)Encoding.UTF8.GetByteCount(json);
+            return size > options.Value.ResultSizeLimit ? StoredResult.Dropped(size) : StoredResult.Of(json);
+        }
+        catch (Exception exception)
+        {
+            BellhopLog.JobResultNotSerialized(logger, job.Id, job.Name, exception);
+            return null;
+        }
     }
 
     private JobContext CreateContext(

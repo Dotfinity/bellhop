@@ -101,6 +101,13 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
                 "Lower the soft limit or raise the hard limit; both are sizes in bytes.");
         }
 
+        if (options.ResultSizeLimit < 1)
+        {
+            return ValidateOptionsResult.Fail(
+                $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.ResultSizeLimit)} is {options.ResultSizeLimit}; it must be at " +
+                "least 1. Give a size in bytes, or remove it for the 1 MB default.");
+        }
+
         if (!Enum.IsDefined(options.CapturedLogLevel))
         {
             return ValidateOptionsResult.Fail(

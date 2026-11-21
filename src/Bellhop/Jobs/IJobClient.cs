@@ -232,6 +232,31 @@ public interface IJobClient
     Task<JobInfo?> GetAsync(JobId jobId, CancellationToken ct = default);
 
     /// <summary>
+    /// Reads the result a job's last success stored, as a <typeparamref name="T"/>. A result job's result is stored in
+    /// the same step that marks it succeeded, so it can be read on any node from the moment the job reads as succeeded.
+    /// </summary>
+    /// <remarks>
+    /// A result is part of its job: it goes when the job is deleted or removed by retention, a requeue clears it, and the
+    /// next success replaces it. A result larger than <see cref="BellhopOptions.ResultSizeLimit"/> is not stored; the job
+    /// keeps only the mark that it was dropped, and this call says so.
+    /// </remarks>
+    /// <typeparam name="T">The type to read the result as: the job's TResult, or a type the serializer reads it as.</typeparam>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The result; null when the job returned null.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// No result can be read, and the message says why: no job has that id; the job has not succeeded (wait for it with
+    /// WaitForCompletionAsync); its result was larger than <see cref="BellhopOptions.ResultSizeLimit"/> and was dropped; or
+    /// it succeeded but stored none, because its type returns none, its result could not be serialized, or it succeeded
+    /// before results were stored. Also thrown when the node is not running.
+    /// </exception>
+    /// <exception cref="NotSupportedException">The store does not keep results (<see cref="StoreCapabilities.ResultStorage"/>).</exception>
+    /// <exception cref="JobPayloadException">The serializer could not read the stored result as <typeparamref name="T"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<T?> GetResultAsync<T>(JobId jobId, CancellationToken ct = default);
+
+    /// <summary>
     /// Cancels a job. A job that is scheduled, enqueued, awaiting, failed or unroutable is cancelled at once and never
     /// runs. For a processing job the request is recorded and its handler's cancellation token is signalled on the node
     /// running it, within that node's PollInterval; the job is then cancelled when the handler throws

@@ -26,7 +26,8 @@ namespace Bellhop.Storage;
 /// </para>
 /// <para>
 /// Job ids and lease tokens are per-instance counters written as 19 digits. Index queries page ids in ordinal order,
-/// which is the order the jobs were created in. It reports none of the optional <see cref="StoreCapabilities"/>.
+/// which is the order the jobs were created in. Of the optional <see cref="StoreCapabilities"/> it reports only
+/// <see cref="StoreCapabilities.ResultStorage"/>.
 /// </para>
 /// <para>
 /// Every call completes synchronously under one lock, so each is atomic and calls from several threads are safe.
@@ -174,7 +175,7 @@ public sealed class InMemoryJobStore : IJobStore
     public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult(StoreCapabilities.None);
+        return Task.FromResult(StoreCapabilities.ResultStorage);
     }
 
     /// <inheritdoc/>
@@ -381,7 +382,37 @@ public sealed class InMemoryJobStore : IJobStore
 
     /// <inheritdoc/>
     public Task<ResolvedContinuations?> MarkJobSucceededAsync(
-        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+        Succeed(jobId, leaseToken, node, parameters, result: null, ct);
+
+    /// <inheritdoc/>
+    public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(
+        JobId jobId,
+        string leaseToken,
+        string node,
+        IReadOnlyDictionary<string, string>? parameters,
+        StoredResult result,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return Succeed(jobId, leaseToken, node, parameters, result, ct);
+    }
+
+    /// <inheritdoc/>
+    public Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult(_jobs.GetValueOrDefault(jobId)?.Result);
+        }
+    }
+
+    // A success without a result leaves the stored one as it is: only a requeue, which clears it, lets a job succeed again.
+    private Task<ResolvedContinuations?> Succeed(
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
         ArgumentNullException.ThrowIfNull(leaseToken);
@@ -399,6 +430,7 @@ public sealed class InMemoryJobStore : IJobStore
             var now = Now();
             job.State = JobState.Succeeded;
             job.Parameters = stored ?? job.Parameters;
+            job.Result = result ?? job.Result;
             job.LeaseOwner = null;
             job.LeaseToken = null;
             job.LeaseExpiresAt = null;
@@ -681,6 +713,7 @@ public sealed class InMemoryJobStore : IJobStore
             job.Attempt = 0;
             job.CancellationRequested = false;
             job.RetryAt = null;
+            job.Result = null;
             Enqueue(job, now);
             if (job.UniqueKey is { } taken)
             {
@@ -2628,6 +2661,9 @@ public sealed class InMemoryJobStore : IJobStore
         public bool CancellationRequested { get; set; }
 
         public IReadOnlyDictionary<string, string> Parameters { get; set; } = JobParameters.None;
+
+        // What the last success stored; cleared by a requeue.
+        public StoredResult? Result { get; set; }
 
         public List<JobTransition> History { get; } = [];
 

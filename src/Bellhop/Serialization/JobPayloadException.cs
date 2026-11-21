@@ -1,6 +1,6 @@
 namespace Bellhop.Serialization;
 
-/// <summary>A job's payload could not be written or read by the configured <see cref="IJobSerializer"/>.</summary>
+/// <summary>A job's payload, or its stored result, could not be written or read by the configured <see cref="IJobSerializer"/>.</summary>
 /// <remarks>
 /// The message names the job, its type and the types of the serializer's exceptions, and never includes payload
 /// content. The serializer's exception is not attached, because its message can quote stored values.

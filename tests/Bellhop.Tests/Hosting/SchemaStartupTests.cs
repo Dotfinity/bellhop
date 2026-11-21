@@ -542,6 +542,11 @@ public sealed class SchemaStartupTests
 
         public Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
 
+        public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult result, CancellationToken ct) =>
+            Task.FromResult<ResolvedContinuations?>(null);
+
+        public Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct) => Task.FromResult<StoredResult?>(null);
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);

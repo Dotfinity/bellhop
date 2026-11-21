@@ -73,6 +73,7 @@ Every page holds a Server-Sent Events stream open for live updates, one connecti
 - Bellhop's SQL uses nothing newer than PostgreSQL 12. The test suite runs against PostgreSQL 18 by default.
 - Leave the database's `default_transaction_isolation` at `read committed`, PostgreSQL's default. A continuation is resolved by a second statement in its parent's write, which must see a continuation added while that write waited; under `repeatable read` it would not, and the continuation would keep awaiting.
 - Upgrade every node before using continuations or chains (`ContinueWithAsync`, `ChainAsync`). A node of the release before keeps working on the new schema, but when it finishes or cancels a job it does not resolve that job's continuations, which then keep awaiting until an operator cancels them.
+- Apply the schema's job results (version 8) before any node of this release runs jobs, with `Bellhop:AutoMigrate` on or by your DBA's script. On version 7 such a node's requeues fail, and so does every success of a job that returns a result. A node of the release before keeps working on version 8, but a job it requeues keeps its earlier result, which `GetResultAsync` then returns again once the job succeeds on that node, since that node stores no new one.
 
 ## Alerts
 
