@@ -225,7 +225,7 @@ public sealed class RecurringNextOccurrencesTests
 
         // Later than the active job's stored next run, which it still starts at; the others start after now.
         op.StoreClock.Now = At(2026, 11, 12, 7, 15);
-        var code = op.Node.Host.Services.GetRequiredService<CodeRecurringJobs>();
+        var code = op.Node.Host.Services.GetRequiredService<DeclaredRecurringJobs>();
 
         foreach (var stored in await op.StoredAsync())
         {

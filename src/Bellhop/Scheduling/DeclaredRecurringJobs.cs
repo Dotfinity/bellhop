@@ -11,18 +11,18 @@ namespace Bellhop.Scheduling;
 /// stores. Built once, on first use; the startup check uses it first, so a definition that cannot be built fails the
 /// start before the store is touched.
 /// </summary>
-internal sealed class CodeRecurringJobs(JobRegistry jobs, JobPayloads payloads)
+internal sealed class DeclaredRecurringJobs(JobRegistry jobs, JobPayloads payloads)
 {
-    private readonly Lazy<FrozenDictionary<string, CodeRecurringJob>> _declared = new(() => Build(jobs, payloads));
+    private readonly Lazy<FrozenDictionary<string, DeclaredRecurringJob>> _declared = new(() => Build(jobs, payloads));
 
     /// <summary>The declared jobs by name.</summary>
     /// <exception cref="InvalidOperationException">A declared job is not valid; the message names each one and its problem.</exception>
-    public FrozenDictionary<string, CodeRecurringJob> Declared => _declared.Value;
+    public FrozenDictionary<string, DeclaredRecurringJob> Declared => _declared.Value;
 
     /// <summary>Each declared job's name with the hash of its code definition, as the node's heartbeat publishes them.</summary>
     public IReadOnlyDictionary<string, string> Hashes() => Declared.ToDictionary(d => d.Key, d => d.Value.DefinitionHash, StringComparer.Ordinal);
 
-    public bool TryGet(string name, [NotNullWhen(true)] out CodeRecurringJob? job) => Declared.TryGetValue(name, out job);
+    public bool TryGet(string name, [NotNullWhen(true)] out DeclaredRecurringJob? job) => Declared.TryGetValue(name, out job);
 
     /// <summary>
     /// The schedule and zone a stored job is evaluated with. While the stored schedule is this node's code's, it is the
@@ -71,9 +71,9 @@ internal sealed class CodeRecurringJobs(JobRegistry jobs, JobPayloads payloads)
         return (occurrences, zone);
     }
 
-    private static FrozenDictionary<string, CodeRecurringJob> Build(JobRegistry jobs, JobPayloads payloads)
+    private static FrozenDictionary<string, DeclaredRecurringJob> Build(JobRegistry jobs, JobPayloads payloads)
     {
-        var declared = new Dictionary<string, CodeRecurringJob>(StringComparer.Ordinal);
+        var declared = new Dictionary<string, DeclaredRecurringJob>(StringComparer.Ordinal);
         var problems = new List<string>();
         foreach (var registration in jobs.Registrations.OrderBy(r => r.JobType.FullName, StringComparer.Ordinal))
         {
@@ -104,7 +104,7 @@ internal sealed class CodeRecurringJobs(JobRegistry jobs, JobPayloads payloads)
         string name,
         RecurringDefinition definition,
         JobPayloads payloads,
-        [NotNullWhen(true)] out CodeRecurringJob? job,
+        [NotNullWhen(true)] out DeclaredRecurringJob? job,
         [NotNullWhen(false)] out string? problem)
     {
         job = null;
@@ -152,7 +152,7 @@ internal sealed class CodeRecurringJobs(JobRegistry jobs, JobPayloads payloads)
             }
         }
 
-        job = new CodeRecurringJob(name, registration.Name, definition.Schedule, zone, definition.Options, payload);
+        job = new DeclaredRecurringJob(name, registration.Name, definition.Schedule, zone, definition.Options, payload);
         problem = null;
         return true;
     }

@@ -33,7 +33,7 @@ internal sealed class HeartbeatDuty(
     IOptions<BellhopOptions> options,
     JobRegistry jobs,
     NodeIdentity node,
-    CodeRecurringJobs recurring,
+    DeclaredRecurringJobs recurring,
     RecurringReconciler reconciler,
     ClockSkewMonitor skew,
     TimeProvider time,

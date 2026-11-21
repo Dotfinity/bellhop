@@ -46,7 +46,7 @@ internal static class DashboardApi
         var actions = new DashboardActions(reads, node, services, logger);
         var jobs = new DashboardJobs(reads, registry);
         var recurring = new DashboardRecurring(
-            dashboard.Path, reads, actions, services.GetRequiredService<CodeRecurringJobs>(), registry, logger);
+            dashboard.Path, reads, actions, services.GetRequiredService<DeclaredRecurringJobs>(), registry, logger);
         var deadLetters = new DashboardDeadLetters(actions);
         var queues = new DashboardQueues(reads, actions);
         endpoints.Map(HttpMethods.Get, Prefix + "/overview", DashboardPermission.View, overview.WriteAsync);

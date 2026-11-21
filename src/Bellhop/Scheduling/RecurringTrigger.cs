@@ -31,7 +31,7 @@ namespace Bellhop.Scheduling;
 /// <para>Not thread-safe: the trigger duty's one loop owns it.</para>
 /// </remarks>
 internal sealed class RecurringTrigger(
-    CodeRecurringJobs code,
+    DeclaredRecurringJobs code,
     RecurringOccurrences occurrences,
     RecurringMissReports misses,
     IOptions<BellhopOptions> options,

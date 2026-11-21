@@ -31,9 +31,9 @@ internal sealed class Release(params (string Name, ISchedule Schedule, PlainJob?
     }
 
     /// <summary>The definitions the release's code builds, as a node on it builds them.</summary>
-    public CodeRecurringJobs Code() => new(Registry(), Payloads());
+    public DeclaredRecurringJobs Code() => new(Registry(), Payloads());
 
-    public CodeRecurringJob this[string name] => Code().Declared[name];
+    public DeclaredRecurringJob this[string name] => Code().Declared[name];
 
     public string HashOf(string name) => this[name].DefinitionHash;
 
@@ -53,7 +53,7 @@ internal sealed class Release(params (string Name, ISchedule Schedule, PlainJob?
         var factory = logs ?? NullLoggerFactory.Instance;
         var registry = Registry();
         var payloads = Payloads();
-        var code = new CodeRecurringJobs(registry, payloads);
+        var code = new DeclaredRecurringJobs(registry, payloads);
         var options = Options.Create(new BellhopOptions());
         var identity = new NodeIdentity();
         var misses = Misses(factory, identity);

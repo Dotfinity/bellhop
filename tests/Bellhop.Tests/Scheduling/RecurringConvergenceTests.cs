@@ -195,6 +195,6 @@ public sealed class RecurringConvergenceTests
     {
         var node = JobNode.Create(new InMemoryJobStore(new ManualClock(JobNode.Start)), worker: true);
         using var host = node.Host;
-        yield return host.Services.GetRequiredService<CodeRecurringJobs>().Hashes()[name];
+        yield return host.Services.GetRequiredService<DeclaredRecurringJobs>().Hashes()[name];
     }
 }

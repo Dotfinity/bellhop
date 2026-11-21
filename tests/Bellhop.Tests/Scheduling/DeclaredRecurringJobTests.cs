@@ -4,7 +4,7 @@ using static Bellhop.Tests.Scheduling.ScheduleTesting;
 namespace Bellhop.Tests.Scheduling;
 
 /// <summary>A recurring job as code declares it: the definition it stores, its hash, and nextRunAt when it is applied.</summary>
-public sealed class CodeRecurringJobTests
+public sealed class DeclaredRecurringJobTests
 {
     private static readonly DateTimeOffset NineThirty = At(2026, 11, 10, 9, 30);
 
@@ -71,9 +71,9 @@ public sealed class CodeRecurringJobTests
         second.DefinitionHash.Should().Be(first.DefinitionHash, "two nodes with identical code compute the same hash");
     }
 
-    private static readonly Dictionary<string, Func<CodeRecurringJob>> ChangedCode = new()
+    private static readonly Dictionary<string, Func<DeclaredRecurringJob>> ChangedCode = new()
     {
-        ["job type"] = () => new CodeRecurringJob("nightly-cleanup", "other-job", Cron.Hourly(), TimeZoneInfo.Utc, new RecurringJobOptions(), null),
+        ["job type"] = () => new DeclaredRecurringJob("nightly-cleanup", "other-job", Cron.Hourly(), TimeZoneInfo.Utc, new RecurringJobOptions(), null),
         ["schedule"] = () => Code(schedule: Cron.Hourly(30)),
         ["time mode and zone"] = () => Code(options: new RecurringJobOptions { TimeMode = TimeMode.Local, TimeZone = "Europe/Berlin" }),
         ["misfire policy"] = () => Code(options: new RecurringJobOptions { MisfirePolicy = MisfirePolicy.Skip }),
@@ -177,9 +177,9 @@ public sealed class CodeRecurringJobTests
         applied.NextRunAt.Should().Be(At(2026, 11, 11, 2), "03:00 in Berlin, never left at an instant of the old zone");
     }
 
-    private static CodeRecurringJob Code(ISchedule? schedule = null, RecurringJobOptions? options = null, string? payload = null)
+    private static DeclaredRecurringJob Code(ISchedule? schedule = null, RecurringJobOptions? options = null, string? payload = null)
     {
         options ??= new RecurringJobOptions();
-        return new CodeRecurringJob("nightly-cleanup", "plain-job", schedule ?? Cron.Hourly(), options.Validate(), options, payload);
+        return new DeclaredRecurringJob("nightly-cleanup", "plain-job", schedule ?? Cron.Hourly(), options.Validate(), options, payload);
     }
 }

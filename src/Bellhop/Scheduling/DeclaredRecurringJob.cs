@@ -8,9 +8,9 @@ namespace Bellhop.Scheduling;
 /// A recurring job as this node's code declares it: the definition it stores, with the hash every node with the same
 /// code computes alike, and the schedule instance it evaluates.
 /// </summary>
-internal sealed class CodeRecurringJob
+internal sealed class DeclaredRecurringJob
 {
-    public CodeRecurringJob(string name, string jobName, ISchedule schedule, TimeZoneInfo zone, RecurringJobOptions options, string? payload)
+    public DeclaredRecurringJob(string name, string jobName, ISchedule schedule, TimeZoneInfo zone, RecurringJobOptions options, string? payload)
     {
         Name = name;
         Schedule = schedule;

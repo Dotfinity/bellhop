@@ -23,7 +23,7 @@ namespace Bellhop.Scheduling;
 /// </para>
 /// </remarks>
 internal sealed class RecurringReconciler(
-    CodeRecurringJobs code, RecurringMissReports misses, IOptions<BellhopOptions> options, ILogger<RecurringReconciler> logger)
+    DeclaredRecurringJobs code, RecurringMissReports misses, IOptions<BellhopOptions> options, ILogger<RecurringReconciler> logger)
 {
     /// <summary>
     /// How many writes one declared job may lose at this node's start before the start fails. Each loss means another
@@ -99,7 +99,7 @@ internal sealed class RecurringReconciler(
         }
     }
 
-    private async Task ApplyAtStartAsync(IJobStore store, CodeRecurringJob job, RecurringJobRecord? current, CancellationToken ct)
+    private async Task ApplyAtStartAsync(IJobStore store, DeclaredRecurringJob job, RecurringJobRecord? current, CancellationToken ct)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -198,7 +198,7 @@ internal sealed class RecurringReconciler(
     }
 
     private async Task RestoreAsync(
-        IJobStore store, RecurringJobRecord stored, CodeRecurringJob job, DateTimeOffset now, List<Exception> unevaluable, CancellationToken ct)
+        IJobStore store, RecurringJobRecord stored, DeclaredRecurringJob job, DateTimeOffset now, List<Exception> unevaluable, CancellationToken ct)
     {
         var state = stored.StateBeforeOrphan ?? RecurringJobState.Active;
         var definitionChanged = !string.Equals(stored.DefinitionHash, job.DefinitionHash, StringComparison.Ordinal);
@@ -218,7 +218,7 @@ internal sealed class RecurringReconciler(
     }
 
     private async Task ReapplyAsync(
-        IJobStore store, RecurringJobRecord stored, CodeRecurringJob job, DateTimeOffset now, List<Exception> unevaluable, CancellationToken ct)
+        IJobStore store, RecurringJobRecord stored, DeclaredRecurringJob job, DateTimeOffset now, List<Exception> unevaluable, CancellationToken ct)
     {
         if (!TryEvaluate(stored.Name, () => job.ApplyTo(stored, now), unevaluable, out var updated))
         {

@@ -17,7 +17,7 @@ namespace Bellhop.Scheduling;
 internal sealed class RecurringJobManager(
     JobRegistry jobs,
     JobPayloads payloads,
-    CodeRecurringJobs code,
+    DeclaredRecurringJobs code,
     RecurringOccurrences occurrences,
     RecurringMissReports misses,
     NodeStore node,

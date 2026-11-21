@@ -12,7 +12,7 @@ namespace Bellhop.Dashboard;
 /// trigger, pause, resume and schedule edit actions, through the registered <see cref="IRecurringJobManager"/>.
 /// </summary>
 internal sealed class DashboardRecurring(
-    string path, DashboardStoreReads reads, DashboardActions actions, CodeRecurringJobs code, JobRegistry jobs, ILogger logger)
+    string path, DashboardStoreReads reads, DashboardActions actions, DeclaredRecurringJobs code, JobRegistry jobs, ILogger logger)
 {
     /// <summary>How many next runs the list shows for each job.</summary>
     public const int NextRunCount = 5;

@@ -203,7 +203,7 @@ public sealed class RecurringStartupTests
         var release = new Release(("weekly-report", Cron.Hourly(), new PlainJob("ops", 1), new RecurringJobOptions { AllowRuntimeOverride = true }));
         var store = new InMemoryJobStore(new ManualClock(StoreNow));
         JobNode first = await StartWorkerAsync(store, release);
-        var firstHashes = first.Host.Services.GetRequiredService<CodeRecurringJobs>().Hashes();
+        var firstHashes = first.Host.Services.GetRequiredService<DeclaredRecurringJobs>().Hashes();
         await first.DisposeAsync();
         var edited = (await store.EditDirectlyAsync("weekly-report", j => j with { Schedule = "30 * * * *", NextRunAt = At(2026, 11, 10, 13, 30) }))!;
 
@@ -211,7 +211,7 @@ public sealed class RecurringStartupTests
 
         (await store.RecurringAsync("weekly-report")).Should().Be(edited, "the code did not change, so the operator's edit stands");
         second.Logged("RecurringJobUpdated").Should().BeEmpty();
-        second.Host.Services.GetRequiredService<CodeRecurringJobs>().Hashes()
+        second.Host.Services.GetRequiredService<DeclaredRecurringJobs>().Hashes()
             .Should().Equal(firstHashes, "two nodes with identical code compute the same hashes");
     }
 

@@ -8,7 +8,7 @@ namespace Bellhop.Scheduling;
 /// and zone, policies and payload. It needs no store, so an invalid declaration fails the start before the node
 /// connects. It runs on every node, with or without the worker.
 /// </summary>
-internal sealed class RecurringDefinitionCheck(CodeRecurringJobs code) : INodeStartupStep
+internal sealed class RecurringDefinitionCheck(DeclaredRecurringJobs code) : INodeStartupStep
 {
     public NodeStartupStage Stage => NodeStartupStage.NeedsNoStore;
 

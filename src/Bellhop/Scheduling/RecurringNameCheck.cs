@@ -9,7 +9,7 @@ namespace Bellhop.Scheduling;
 /// stored job's name and origin, which every schema version keeps, so it runs before the store is migrated. It is
 /// registered by AddWorker: a node without the worker never stores the jobs its code declares, so it declares none.
 /// </summary>
-internal sealed class RecurringNameCheck(CodeRecurringJobs code) : INodeStartupStep
+internal sealed class RecurringNameCheck(DeclaredRecurringJobs code) : INodeStartupStep
 {
     public NodeStartupStage Stage => NodeStartupStage.ReadsStoredData;
 
