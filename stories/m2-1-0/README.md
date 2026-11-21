@@ -26,7 +26,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 50 | [ST-050 Send alerts through webhook, Slack, Teams and ILogger channels](050-alert-channels.md) | ST-049, ST-048 | 27 | not started |
 | 51 | [ST-051 Alert on dead letters at most once per cooldown, with digests](051-alert-cooldowns.md) | ST-050 | 28 | not started |
 | 52 | [ST-052 Alert on failures, failure rates, late recurring jobs, lost nodes, deep queues and waiting throttles](052-alert-events.md) | ST-051, ST-042 | 29 | not started |
-| 53 | [ST-053 Ship Roslyn analyzers for job names, handlers, payloads and cron literals](053-analyzers.md) | ST-003, ST-012, ST-037 | 25 | not started |
+| 53 | [ST-053 Ship Roslyn analyzers for job names, handlers, payloads and cron literals](../completed/m2-1-0/053-analyzers.md) | ST-003, ST-012, ST-037 | 25 | done (2026-11-21) |
 | 54 | [ST-054 Publish the store conformance suite](054-conformance-suite.md) | ST-039, ST-040, ST-041, ST-043, ST-045, ST-046, ST-047, ST-052 | 30 | not started |
 | 55 | [ST-055 Store jobs in SQL Server](055-sqlserver-store.md) | ST-054 | 31 | not started |
 | 56 | [ST-056 Store jobs in SQLite for a single node](056-sqlite-store.md) | ST-054 | 31 | not started |
