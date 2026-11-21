@@ -174,8 +174,8 @@ internal sealed class NotificationSender(
         if (delivery.Attempts >= maxAttempts)
         {
             // A node stopped, crashed or lost the lease after it claimed the last attempt, before recording its outcome.
-            var reason = $"The outcome of attempt {delivery.Attempts} is unknown: the node that made it stopped, crashed or lost the " +
-                $"notification lease before it recorded the outcome, and NotificationMaxAttempts ({maxAttempts}) leaves no further attempt.";
+            var reason = $"The outcome of attempt {delivery.Attempts} is unknown: the node that made it stopped, crashed, lost the " +
+                $"notification lease or could not write to the store before it recorded the outcome, and NotificationMaxAttempts ({maxAttempts}) leaves no further attempt.";
             await WriteAsync(store, token, delivery, NotificationDeliveryState.Failed, delivery.Attempts, reason, target, afterSend: false, stopping)
                 .ConfigureAwait(false);
             return;

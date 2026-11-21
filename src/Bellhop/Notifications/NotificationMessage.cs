@@ -35,7 +35,7 @@ internal static class NotificationMessage
     public const string TimeFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
     /// <summary>The zero-width space that <see cref="Defang"/> inserts.</summary>
-    private const char ZeroWidthSpace = '​';
+    private const char ZeroWidthSpace = '\u200B';
 
     /// <summary>Renders the message, each value neutralized and then passed through <paramref name="transform"/>.</summary>
     public static string Render(NotificationRule rule, NotificationDelivery delivery, Func<string, string> transform)
