@@ -77,7 +77,7 @@ public sealed class DashboardIdleLoadTests(PostgresServer server)
     /// <summary>The overview's two statements as <paramref name="role"/> ran them: the job counts, and the node records.</summary>
     private static async Task<(long Counts, long Nodes)> DashboardQueriesAsync(TestDatabase db, string role)
     {
-        var statements = await StatementStatistics.OfRoleAsync(db, role);
+        var statements = await StatementStatistics.ReadAsync(db, role);
         return (
             statements.Where(s => s.Query.Contains("WITH recent AS", StringComparison.Ordinal)).Sum(s => s.Calls),
             statements.Where(s => s.Query.StartsWith("SELECT node, names", StringComparison.Ordinal)).Sum(s => s.Calls));

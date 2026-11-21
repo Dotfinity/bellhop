@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Npgsql;
 
 namespace Bellhop.PostgreSql.Tests;
 
@@ -35,14 +34,15 @@ public sealed class IdleLoadTests(PostgresServer server)
         }
 
         var pollInterval = TimeSpan.FromSeconds(pollSeconds);
-        var roles = Enumerable.Range(0, nodeCount).Select(_ => $"idle_{Guid.NewGuid():N}"[..24]).ToList();
+        var roles = new List<string>();
         var hosts = new List<IHost>();
         try
         {
-            foreach (var role in roles)
+            for (var n = 0; n < nodeCount; n++)
             {
-                await db.ExecuteAsync($"CREATE ROLE {role} LOGIN SUPERUSER PASSWORD '{SecretScan.CanaryPassword}'");
-                var connectionString = new NpgsqlConnectionStringBuilder(db.ConnectionString) { Username = role, Password = SecretScan.CanaryPassword }.ConnectionString;
+                var role = await StatementStatistics.CreateLoginRoleAsync(db, "idle");
+                roles.Add(role);
+                var connectionString = StatementStatistics.ConnectionStringOf(db, role);
                 var builder = HostingTesting.Builder(new Dictionary<string, string?> { ["Bellhop:PollInterval"] = pollInterval.ToString("c", CultureInfo.InvariantCulture) });
                 builder.Services.AddBellhop(bellhop => bellhop.UsePostgres(connectionString).AddWorker().AddJob<PlainJob, PlainJobHandler>());
                 var host = builder.Build();
@@ -52,16 +52,18 @@ public sealed class IdleLoadTests(PostgresServer server)
 
             foreach (var role in roles)
             {
-                await Polling.UntilAsync(async () => (await StatementStatistics.OfRoleAsync(db, role)).Where(s => IsPoll(s.Query)).Sum(s => s.Calls) >= 2, $"{role} is idle and polling");
+                await Polling.UntilAsync(
+                    async () => (await StatementStatistics.ReadAsync(db, role)).Where(s => StatementStatistics.IsPoll(s.Query)).Sum(s => s.Calls) >= 2,
+                    $"{role} is idle and polling");
                 await StatementStatistics.ResetAsync(db, role);
             }
 
             var window = Stopwatch.StartNew();
             await Task.Delay(pollInterval * PollIntervalsInTheWindow, Ct);
-            var counts = new List<IReadOnlyList<(string Query, long Calls)>>();
+            var counts = new List<IReadOnlyList<(string Query, long Calls, double TotalMilliseconds)>>();
             foreach (var role in roles)
             {
-                counts.Add(await StatementStatistics.OfRoleAsync(db, role));
+                counts.Add(await StatementStatistics.ReadAsync(db, role));
             }
 
             var elapsed = window.Elapsed;
@@ -70,17 +72,17 @@ public sealed class IdleLoadTests(PostgresServer server)
             for (var n = 0; n < roles.Count; n++)
             {
                 var statements = counts[n];
-                var polls = statements.Where(s => IsPoll(s.Query)).Sum(s => s.Calls);
+                var polls = statements.Where(s => StatementStatistics.IsPoll(s.Query)).Sum(s => s.Calls);
                 output?.WriteLine(FormattableString.Invariant(
                     $"Node {n + 1} of {roles.Count}, PollInterval {pollInterval}, window {elapsed.TotalSeconds:F1} s: {polls} poll statements (bound {bound}), {statements.Sum(s => s.Calls)} statements in all."));
-                foreach (var (query, calls) in statements.OrderByDescending(s => s.Calls))
+                foreach (var (query, calls, _) in statements.OrderByDescending(s => s.Calls))
                 {
-                    output?.WriteLine(FormattableString.Invariant($"  {calls,4} x {OneLine(query)}"));
+                    output?.WriteLine(FormattableString.Invariant($"  {calls,4} x {StatementStatistics.OneLine(query)}"));
                 }
 
                 polls.Should().BeGreaterThan(0, $"node {n + 1} polls while idle, so the measurement counts something");
                 polls.Should().BeLessThanOrEqualTo(bound, $"node {n + 1} is idle: its poll for work is at most one statement per PollInterval of {pollInterval}");
-                statements.Where(s => IsClaim(s.Query)).Sum(s => s.Calls).Should().Be(0, $"node {n + 1} found no job waiting, so it never ran the claim itself");
+                statements.Where(s => StatementStatistics.IsClaim(s.Query)).Sum(s => s.Calls).Should().Be(0, $"node {n + 1} found no job waiting, so it never ran the claim itself");
             }
         }
         finally
@@ -93,22 +95,8 @@ public sealed class IdleLoadTests(PostgresServer server)
 
             foreach (var role in roles)
             {
-                await db.ExecuteAsync($"DROP ROLE IF EXISTS {role}");
+                await StatementStatistics.DropRoleAsync(db, role);
             }
         }
-    }
-
-    /// <summary>The probe an idle node's claim runs, and the claim it runs when a job may wait.</summary>
-    private static bool IsPoll(string query) => IsProbe(query) || IsClaim(query);
-
-    private static bool IsProbe(string query) =>
-        query.StartsWith("SELECT EXISTS (", StringComparison.Ordinal) && query.Contains("queue = ANY(", StringComparison.Ordinal);
-
-    private static bool IsClaim(string query) => query.Contains("admitted AS", StringComparison.Ordinal);
-
-    private static string OneLine(string query)
-    {
-        var line = string.Join(' ', query.Split((char[])['\r', '\n', ' '], StringSplitOptions.RemoveEmptyEntries));
-        return line.Length > 140 ? line[..140] + "..." : line;
     }
 }

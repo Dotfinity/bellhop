@@ -95,9 +95,11 @@ public sealed class PostgresServer : IAsyncLifetime
                 image,
                 "-c", "max_connections=500",
                 "-c", "fsync=off",
-                // The idle-load measurement counts each node's statements at the server.
+                // The measurements count each node's statements at the server. The suite runs far more distinct
+                // statements than the default 5,000 entries hold, and a full table evicts the least used.
                 "-c", "shared_preload_libraries=pg_stat_statements",
-                "-c", "pg_stat_statements.track=all");
+                "-c", "pg_stat_statements.track=all",
+                "-c", "pg_stat_statements.max=50000");
         }
         catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
         {

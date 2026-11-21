@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- One worker node in a process of its own, so a test can measure the node's CPU and memory and nothing else's. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Bellhop.MeasuredNode</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -19,6 +19,21 @@
     <ProjectReference Include="..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
   </ItemGroup>
 
+  <!-- Built first, not referenced: the CPU and memory measurements run it as a process of its own. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Bellhop.MeasuredNode\Bellhop.MeasuredNode.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="BellhopMeasuredNode" />
+  </ItemGroup>
+
+  <Target Name="BellhopMeasuredNodePath" DependsOnTargets="ResolveProjectReferences" BeforeTargets="GetAssemblyAttributes">
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>MeasuredNodeAssembly</_Parameter1>
+        <_Parameter2>@(BellhopMeasuredNode->'%(FullPath)')</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <Using Include="Bellhop.PostgreSql.Tests.TestSupport" />
     <Using Include="Bellhop.Tests.TestSupport" />

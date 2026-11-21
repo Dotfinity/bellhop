@@ -166,6 +166,79 @@ public sealed class HarnessTests
 
     [Fact]
     [Trait("Req", "TECH-102")]
+    [Trait("Req", "NFR-53")]
+    public async Task TwoHarnesses_DrivenAtTheSameTime_EachRunsAndSeesOnlyItsOwnJobs()
+    {
+        const int Rounds = 4;
+        const int PerRound = 25;
+        var scripts = new[] { new Script(), new Script() };
+        await using var left = await StartScriptedAsync(scripts[0]);
+        await using var right = await StartScriptedAsync(scripts[1]);
+        var harnesses = new[] { left, right };
+        var starts = harnesses.Select(h => h.Time.GetUtcNow()).ToArray();
+
+        // A job of each side waits in its handler for the other side's, so both drains are running at once, in every
+        // round's RunPendingAsync and AdvanceTimeAsync alike.
+        var arrivals = Enumerable.Range(0, 2 * Rounds * 2)
+            .Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+            .ToArray();
+        Task MeetAsync(int side, int meeting, CancellationToken ct)
+        {
+            arrivals[(side * Rounds * 2) + meeting].TrySetResult();
+            return arrivals[((1 - side) * Rounds * 2) + meeting].Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        }
+
+        static int KeyOf(int side, int round, int index) => ((side + 1) * 100_000) + (round * 1_000) + index;
+
+        async Task<List<int>> DriveAsync(int side)
+        {
+            var harness = harnesses[side];
+            var own = new List<int>();
+            for (var round = 0; round < Rounds; round++)
+            {
+                var meeting = round * 2;
+                scripts[side].On(KeyOf(side, round, 0), (_, _, _, ct) => MeetAsync(side, meeting, ct));
+                scripts[side].On(KeyOf(side, round, 1), (_, _, _, ct) => MeetAsync(side, meeting + 1, ct));
+                for (var index = 0; index < PerRound; index++)
+                {
+                    var key = KeyOf(side, round, index);
+                    own.Add(key);
+                    if (index % 2 == 0)
+                    {
+                        await harness.Client.EnqueueAsync(new ScriptedJob(key), ct: Ct);
+                    }
+                    else
+                    {
+                        await harness.Client.ScheduleAsync(new ScriptedJob(key), TimeSpan.FromMinutes(1), ct: Ct);
+                    }
+                }
+
+                await harness.RunPendingAsync(Ct);
+                await harness.AdvanceTimeAsync(TimeSpan.FromMinutes(2), Ct);
+            }
+
+            return own;
+        }
+
+        var keys = await Task.WhenAll(Task.Run(() => DriveAsync(0), Ct), Task.Run(() => DriveAsync(1), Ct));
+
+        keys[0].Should().NotIntersectWith(keys[1]);
+        for (var side = 0; side < 2; side++)
+        {
+            var harness = harnesses[side];
+            scripts[side].Runs.Select(run => run.Key).Should().BeEquivalentTo(keys[side], "each side's handler ran each of its own jobs once, and none of the other's");
+            harness.Enqueued<ScriptedJob>().Select(job => job.Key).Should().BeEquivalentTo(keys[side]);
+            harness.Enqueued<IJob>().Should().HaveCount(Rounds * PerRound, "the other side's jobs are not in this store");
+            harness.Jobs<ScriptedJob>().Should().HaveCount(Rounds * PerRound)
+                .And.AllSatisfy(job => job.State.Should().Be(JobState.Succeeded));
+            harness.Time.GetUtcNow().Should().Be(starts[side] + (Rounds * TimeSpan.FromMinutes(2)), "each clock moved only by its own advances");
+        }
+
+        arrivals.Should().AllSatisfy(arrival => arrival.Task.IsCompletedSuccessfully.Should().BeTrue());
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-102")]
     public async Task RunPending_AlsoRunsTheJobsThatTheDrainedJobsEnqueue_InTheSameCall()
     {
         var script = new Script();
