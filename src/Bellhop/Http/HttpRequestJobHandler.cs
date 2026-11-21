@@ -5,6 +5,7 @@ using System.Text;
 using Bellhop.Execution;
 using Bellhop.Jobs;
 using Bellhop.Logging;
+using Bellhop.Serialization;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -19,6 +20,7 @@ internal sealed class HttpRequestJobHandler(
     IHttpClientFactory clientFactory,
     IOptions<HttpJobClients> clients,
     DestinationGuard guard,
+    IJobSerializer serializer,
     IOptions<BellhopOptions> options,
     TimeProvider time,
     ILogger<HttpRequestJobHandler> logger) : IJobHandler<HttpRequestJob, HttpJobResponse>
@@ -191,7 +193,7 @@ internal sealed class HttpRequestJobHandler(
         _ => (method, sendsBody),
     };
 
-    private static async Task<HttpJobResponse> JudgeAsync(
+    private async Task<HttpJobResponse> JudgeAsync(
         HttpRequestJob job, JobContext ctx, HttpResponseMessage response, IReadOnlySet<string> sensitive, CancellationToken ct)
     {
         var predicate = job.SuccessPredicate;
@@ -213,8 +215,27 @@ internal sealed class HttpRequestJobHandler(
         }
 
         // Stored with the attempt's failure, so the response of the last failed attempt stays with the job.
-        ctx.Parameters.Set(HttpRequestJob.FailedResponseParameter, stored);
+        ctx.Parameters.Set(HttpRequestJob.FailedResponseParameter, WithinResultSizeLimit(stored));
         throw new HttpRequestJobException(capture.StatusCode, failure);
+    }
+
+    // A parameter is stored with the attempt's outcome, which a store must take; the body is what can make it large.
+    private HttpJobResponse WithinResultSizeLimit(HttpJobResponse response)
+    {
+        string? json;
+        try
+        {
+            json = serializer.Serialize(response, typeof(HttpJobResponse));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Setting the parameter writes it again, and reports the failure as for any value it cannot write.
+            return response;
+        }
+
+        return json is null || Encoding.UTF8.GetByteCount(json) <= options.Value.ResultSizeLimit
+            ? response
+            : new HttpJobResponse { StatusCode = response.StatusCode, Headers = response.Headers, Body = string.Empty, BodyTruncated = true };
     }
 
     private static bool IsAccepted(int status, IReadOnlyList<int> accepted) =>

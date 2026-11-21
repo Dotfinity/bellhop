@@ -38,8 +38,10 @@ public sealed class HttpRequestJob : IJob<HttpJobResponse>
     public const string DefaultClientName = "Bellhop";
 
     /// <summary>
-    /// The job parameter that keeps the response of the job's last failed attempt, as an <see cref="HttpJobResponse"/>
-    /// with the same masking as a result. A later failed attempt's response replaces it; a success leaves it.
+    /// The job parameter that keeps the response of the job's last failed attempt that got a response, as an
+    /// <see cref="HttpJobResponse"/> with the same masking as a result: an attempt that then times out or fails to connect
+    /// leaves the earlier response in place. A later failed attempt's response replaces it; a success leaves it. One whose
+    /// serialized size exceeds <see cref="BellhopOptions.ResultSizeLimit"/> is kept without its body.
     /// </summary>
     public const string FailedResponseParameter = "Bellhop.FailedResponse";
 
@@ -114,9 +116,9 @@ public sealed class HttpRequestJob : IJob<HttpJobResponse>
     public HttpSuccessPredicate? SuccessPredicate { get; init; }
 
     /// <summary>
-    /// The most response body, in bytes, stored with the response; from 0 to <see cref="MaxResponseBodySize"/>, and
-    /// <see cref="DefaultResponseCaptureLimit"/> by default. A longer body is cut and marked
-    /// <see cref="HttpJobResponse.BodyTruncated"/>; a success predicate is still judged on the whole body.
+    /// The most response body stored with the response, in bytes of the stored body's UTF-8 form; from 0 to
+    /// <see cref="MaxResponseBodySize"/>, and <see cref="DefaultResponseCaptureLimit"/> by default. A longer body is cut
+    /// and marked <see cref="HttpJobResponse.BodyTruncated"/>; a success predicate is still judged on the whole body.
     /// </summary>
     [JsonPropertyName("responseCaptureLimit")]
     public int ResponseCaptureLimit { get; init; } = DefaultResponseCaptureLimit;

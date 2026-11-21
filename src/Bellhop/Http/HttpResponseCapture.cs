@@ -74,24 +74,48 @@ internal sealed class HttpResponseCapture
     /// <summary>The body as it arrived, up to the read limit, decoded.</summary>
     public string Text() => Decode(Length);
 
-    /// <summary>The response as it is stored: the body cut to <paramref name="captureLimit"/> bytes.</summary>
-    public HttpJobResponse ToResponse(int captureLimit) => new()
+    /// <summary>The response as it is stored: the body cut so its UTF-8 form is at most <paramref name="captureLimit"/> bytes.</summary>
+    public HttpJobResponse ToResponse(int captureLimit)
     {
-        StatusCode = StatusCode,
-        Headers = Headers,
-        Body = Length > captureLimit ? DecodeCut(captureLimit) : Decode(Length),
-        BodyTruncated = Length > captureLimit,
-    };
+        var decoded = Length > captureLimit ? DecodeCut(captureLimit) : Decode(Length);
+        var body = FitUtf8(decoded, captureLimit);
+        return new HttpJobResponse
+        {
+            StatusCode = StatusCode,
+            Headers = Headers,
+            Body = body,
+            BodyTruncated = Length > captureLimit || body.Length < decoded.Length,
+        };
+    }
 
     private string Decode(int count) => _encoding.GetString(_body, 0, count);
 
-    // A cut can fall inside a character; its first bytes are left out rather than decoded as a replacement character,
-    // which could make the stored body longer than the limit.
+    // A cut can fall inside a character, whose first bytes are left out rather than decoded as a replacement character.
     private string DecodeCut(int count)
     {
         var chars = new char[_encoding.GetMaxCharCount(count)];
         var decoded = _encoding.GetDecoder().GetChars(_body, 0, count, chars, 0, flush: false);
         return new string(chars, 0, decoded);
+    }
+
+    // Decoding can grow the body past the bytes read: an undecodable byte becomes U+FFFD, three bytes in UTF-8, and other
+    // charsets decode to wider characters. The longest prefix that fits keeps each surrogate pair whole.
+    private static string FitUtf8(string text, int limit)
+    {
+        var bytes = 0;
+        var chars = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            bytes += rune.Utf8SequenceLength;
+            if (bytes > limit)
+            {
+                break;
+            }
+
+            chars += rune.Utf16SequenceLength;
+        }
+
+        return chars == text.Length ? text : text[..chars];
     }
 
     // A server's redirect target can carry user information, which is a credential even when it is not the job's.
