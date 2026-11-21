@@ -40,6 +40,12 @@
     <Compile Include="..\Bellhop.Dashboard.Tests\Browser\BrowserFixture.cs" Link="Shared\BrowserFixture.cs" />
   </ItemGroup>
 
+  <!-- The getting-started page as the docs tests read it, so the run follows the page those tests check. -->
+  <ItemGroup>
+    <Compile Include="..\Bellhop.Docs.Tests\TestSupport\DocSnippets.cs" Link="Shared\DocSnippets.cs" />
+    <Compile Include="..\Bellhop.Docs.Tests\TestSupport\GettingStartedPage.cs" Link="Shared\GettingStartedPage.cs" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Include="Bellhop.Acceptance.Tests.TestSupport" />
     <Using Include="Bellhop.Packaging.Tests" />

@@ -76,6 +76,30 @@ internal sealed class AcceptanceCluster : IAsyncDisposable
         return node;
     }
 
+    /// <summary>
+    /// Starts the project made from the getting-started page in <paramref name="environment"/>, listening on a free
+    /// loopback port, and waits until its node runs. In Development it reads the connection string from user secrets,
+    /// set with the page's own command, as <c>dotnet run</c> would; elsewhere from the environment.
+    /// </summary>
+    public async Task<NodeProcess> StartFromPageAsync(string environment, string name = "web")
+    {
+        var app = await _apps.GetFromPageAsync();
+        var variables = new Dictionary<string, string> { ["ASPNETCORE_ENVIRONMENT"] = environment, ["APPDATA"] = app.Environment["APPDATA"] };
+        if (environment == "Development")
+        {
+            await _apps.SetPageConnectionStringAsync(ConnectionString);
+        }
+        else
+        {
+            variables["ConnectionStrings__Default"] = ConnectionString;
+        }
+
+        var node = await NodeProcess.StartAsync(app, name, Records, variables, ["--urls", "http://127.0.0.1:0"]);
+        _processes.Add(node);
+        await node.WaitForEventAsync(1004, "logs that its node runs");
+        return node;
+    }
+
     /// <summary>Starts a worker service or console app, and waits for its ready line unless <paramref name="ready"/> is false.</summary>
     public Task<NodeProcess> StartNodeAsync(string app, string name, IEnumerable<string>? arguments = null, bool ready = true) =>
         StartAsync(app, name, new Dictionary<string, string> { ["ConnectionStrings__Bellhop"] = ConnectionString }, arguments, ready);

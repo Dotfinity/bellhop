@@ -2,6 +2,7 @@ using System.Security;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Bellhop.Acceptance.Tests.TestSupport;
+using Bellhop.Docs.Tests.TestSupport;
 
 [assembly: AssemblyFixture(typeof(DemoApps))]
 
@@ -15,7 +16,9 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// <remarks>
 /// The getting-started app is docs/snippets/Bellhop.Docs.GettingStarted's sources, copied unchanged, with Apps/Web's
 /// project file and Acceptance/ folder. Two variants change only Program.cs: one without the dashboard line, and the
-/// page's split-process web API, which registers the client instead of the worker.
+/// page's split-process web API, which registers the client instead of the worker. <see cref="FromPage"/> is built
+/// apart from them, as a reader with only the page would build it: <c>dotnet new web</c>, the page's commands, and the
+/// files the page shows at the paths it names.
 /// </remarks>
 public sealed partial class DemoApps : IAsyncDisposable
 {
@@ -25,10 +28,26 @@ public sealed partial class DemoApps : IAsyncDisposable
     public const string Worker = "Worker";
     public const string Console = "Console";
 
+    /// <summary>The getting-started page followed from <c>dotnet new web</c>; built by <see cref="GetFromPageAsync"/>.</summary>
+    public const string FromPage = "WebFromPage";
+
+    // Directory.Packages.props above the run's folder would otherwise pin the reader's package versions.
+    private const string ReadersBuildProps = """
+        <Project>
+          <PropertyGroup>
+            <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
+          </PropertyGroup>
+        </Project>
+
+        """;
+
     private readonly Lock _lock = new();
     private PackedPackages? _packages;
     private string? _root;
+    private Dictionary<string, string> _environment = [];
+    private Task? _prepared;
     private Task<IReadOnlyDictionary<string, BuiltApp>>? _apps;
+    private Task<BuiltApp>? _fromPage;
 
     public static string AppsSource => Path.Combine(Repository.Root, "tests", "Bellhop.Acceptance.Tests", "Apps");
 
@@ -48,6 +67,46 @@ public sealed partial class DemoApps : IAsyncDisposable
 
         return (await apps)[name];
     }
+
+    /// <summary>
+    /// The project a reader makes from the getting-started page, built the first time a test asks for it. A page that a
+    /// reader cannot follow fails this call, and only the tests that make it.
+    /// </summary>
+    internal Task<BuiltApp> GetFromPageAsync()
+    {
+        lock (_lock)
+        {
+            return _fromPage ??= Task.Run(BuildFromPageAsync);
+        }
+    }
+
+    /// <summary>
+    /// Sets the page project's connection string as the page does, with its <c>dotnet user-secrets set</c> command and
+    /// <paramref name="connectionString"/> in place of the page's placeholder.
+    /// </summary>
+    /// <remarks>
+    /// The project and its one user secret are shared by the run, so only one test may start it in Development; the
+    /// others give it the connection string in its environment.
+    /// </remarks>
+    internal async Task SetPageConnectionStringAsync(string connectionString)
+    {
+        var app = await GetFromPageAsync();
+        var command = Page().Setup.Single(c => c is ["dotnet", "user-secrets", "set", "ConnectionStrings:Default", _]);
+        // A failure's message holds the command line and the output, and both hold the password, so only its kind is kept.
+        try
+        {
+            await CommandLine.RunAsync(CommandLine.DotNet, [.. command.Skip(1).SkipLast(1), connectionString], app.Directory, app.Environment);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or TimeoutException)
+        {
+            throw new InvalidOperationException(
+                $"The page's dotnet user-secrets set command failed ({exception.GetType().Name}) with the run's connection string; its command line and output hold the password, so they are not shown.");
+        }
+    }
+
+    /// <summary>The getting-started page as the docs tests read it.</summary>
+    internal static GettingStartedPage Page() =>
+        GettingStartedPage.Read(File.ReadAllText(Path.Combine(Repository.Root, GettingStartedPage.PagePath)));
 
     /// <summary>The getting-started Program.cs without its dashboard line.</summary>
     public static string WithoutDashboard(string program) => ReplaceOnce(program, DashboardLine(), "");
@@ -77,20 +136,79 @@ public sealed partial class DemoApps : IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
+    // The packages, the run's folder with its NuGet config, and the environment every dotnet command of the run has.
+    private Task PrepareAsync()
+    {
+        lock (_lock)
+        {
+            return _prepared ??= Task.Run(async () =>
+            {
+                _packages = new PackedPackages();
+                Version = _packages.Packages.Values.Single(p => p.Id == "Bellhop").Version;
+                // Only this user may write it (mode 0700 on Unix). Its own global.json and Directory.Build.targets, and
+                // Directory.Build.props' ImportDirectoryPackagesProps, stop the SDK and MSBuild from reading such files above it.
+                var root = Directory.CreateTempSubdirectory("bellhop-acceptance-").FullName;
+                _root = root;
+                CopyDirectory(AppsSource, root);
+                File.Copy(Path.Combine(Repository.Root, ".editorconfig"), Path.Combine(root, ".editorconfig"));
+                File.Copy(Path.Combine(Repository.Root, "global.json"), Path.Combine(root, "global.json"));
+                await File.WriteAllTextAsync(Path.Combine(root, "Directory.Build.targets"), "<Project />\n", AcceptanceRun.Ct);
+                await File.WriteAllTextAsync(Path.Combine(root, "nuget.config"), NuGetConfig(_packages.Directory), AcceptanceRun.Ct);
+                await File.WriteAllTextAsync(Path.Combine(root, "Versions.props"), VersionsProps(Version, HostingVersion()), AcceptanceRun.Ct);
+                _environment = new Dictionary<string, string>
+                {
+                    ["NUGET_PACKAGES"] = Path.Combine(root, "packages"),
+                    ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+                    ["DOTNET_NOLOGO"] = "1",
+                };
+            });
+        }
+    }
+
+    private async Task<BuiltApp> BuildFromPageAsync()
+    {
+        await PrepareAsync();
+        var page = Page();
+        var start = Path.Combine(_root!, FromPage);
+        Directory.CreateDirectory(start);
+        // A reader's machine has none of the acceptance apps' build rules, so these keep the run folder's from applying.
+        await File.WriteAllTextAsync(Path.Combine(start, "Directory.Build.props"), ReadersBuildProps, AcceptanceRun.Ct);
+        await File.WriteAllTextAsync(Path.Combine(start, "Directory.Build.targets"), "<Project />\n", AcceptanceRun.Ct);
+        await File.WriteAllTextAsync(Path.Combine(start, ".editorconfig"), "root = true\n", AcceptanceRun.Ct);
+        // User secrets are kept under APPDATA wherever it is set, so the page's secret stays in the run's folder.
+        var environment = new Dictionary<string, string>(_environment) { ["APPDATA"] = Path.Combine(start, "appdata") };
+
+        var directory = start;
+        foreach (var command in page.Setup)
+        {
+            if (command is ["cd", var to])
+            {
+                directory = Path.GetFullPath(Path.Combine(directory, to));
+                directory.Should().StartWith(start, "the page's project stays where the reader's build rules apply");
+                continue;
+            }
+
+            await CommandLine.RunAsync(CommandLine.DotNet, command.Skip(1), directory, environment, TimeSpan.FromMinutes(5));
+        }
+
+        foreach (var file in page.Files)
+        {
+            var target = Path.Combine(directory, file.Path.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            await File.WriteAllTextAsync(target, file.Text + "\n", AcceptanceRun.Ct);
+        }
+
+        // As the reader builds it: Debug, with the template's settings.
+        var project = Directory.GetFiles(directory, "*.csproj").Should().ContainSingle("dotnet new web makes one project").Subject;
+        await CommandLine.RunAsync(CommandLine.DotNet, ["build", project, "--disable-build-servers", "-nologo"], directory, environment, TimeSpan.FromMinutes(10));
+        var assembly = Path.Combine(directory, "bin", "Debug", "net10.0", Path.ChangeExtension(Path.GetFileName(project), ".dll"));
+        return new BuiltApp(FromPage, directory, project, assembly, environment);
+    }
+
     private async Task<IReadOnlyDictionary<string, BuiltApp>> BuildAllAsync()
     {
-        _packages = new PackedPackages();
-        Version = _packages.Packages.Values.Single(p => p.Id == "Bellhop").Version;
-        // Only this user may write it (mode 0700 on Unix). Its own global.json and Directory.Build.targets, and
-        // Directory.Build.props' ImportDirectoryPackagesProps, stop the SDK and MSBuild from reading such files above it.
-        _root = Directory.CreateTempSubdirectory("bellhop-acceptance-").FullName;
-        CopyDirectory(AppsSource, _root);
-        File.Copy(Path.Combine(Repository.Root, ".editorconfig"), Path.Combine(_root, ".editorconfig"));
-        File.Copy(Path.Combine(Repository.Root, "global.json"), Path.Combine(_root, "global.json"));
-        await File.WriteAllTextAsync(Path.Combine(_root, "Directory.Build.targets"), "<Project />\n", AcceptanceRun.Ct);
-        await File.WriteAllTextAsync(Path.Combine(_root, "nuget.config"), NuGetConfig(_packages.Directory), AcceptanceRun.Ct);
-
-        var web = Path.Combine(_root, Web);
+        await PrepareAsync();
+        var web = Path.Combine(_root!, Web);
         foreach (var source in Directory.EnumerateFiles(GettingStartedSource, "*.cs", SearchOption.AllDirectories))
         {
             var relative = Path.GetRelativePath(GettingStartedSource, source);
@@ -103,13 +221,7 @@ public sealed partial class DemoApps : IAsyncDisposable
         await VariantAsync(web, WebWithoutDashboard, WithoutDashboard(program));
         await VariantAsync(web, WebClientOnly, ClientOnly(program));
 
-        var environment = new Dictionary<string, string>
-        {
-            ["NUGET_PACKAGES"] = Path.Combine(_root, "packages"),
-            ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
-            ["DOTNET_NOLOGO"] = "1",
-        };
-        await File.WriteAllTextAsync(Path.Combine(_root, "Versions.props"), VersionsProps(Version, HostingVersion()), AcceptanceRun.Ct);
+        var environment = _environment;
         var apps = new Dictionary<string, BuiltApp>(StringComparer.Ordinal);
         foreach (var (name, project) in new[]
         {
@@ -120,7 +232,7 @@ public sealed partial class DemoApps : IAsyncDisposable
             (Console, "AcceptanceConsole.csproj"),
         })
         {
-            var directory = Path.Combine(_root, name);
+            var directory = Path.Combine(_root!, name);
             var projectPath = Path.Combine(directory, project);
             await CommandLine.RunAsync(
                 CommandLine.DotNet,
