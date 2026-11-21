@@ -52,6 +52,7 @@ internal sealed class TestApp : IAsyncDisposable
     /// <summary>
     /// Builds an application. The dashboard is mapped by <paramref name="map"/> when given; Bellhop uses a recording
     /// store unless <paramref name="bellhop"/> configures one with <paramref name="recordingStore"/> false.
+    /// <paramref name="configuration"/> is added after the canary secrets.
     /// </summary>
     public static TestApp Create(
         string environment,
@@ -61,13 +62,19 @@ internal sealed class TestApp : IAsyncDisposable
         Action<WebApplication>? pipeline = null,
         bool recordingStore = true,
         bool addBellhop = true,
-        bool authorization = true)
+        bool authorization = true,
+        IReadOnlyDictionary<string, string?>? configuration = null)
     {
         var events = new ConcurrentQueue<string>();
         var logs = new CapturingLoggerProvider();
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions { EnvironmentName = environment });
         builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(SecretScan.CanaryConfiguration);
+        if (configuration is not null)
+        {
+            builder.Configuration.AddInMemoryCollection(configuration);
+        }
+
         builder.Logging.AddProvider(new SecretScanningLoggerProvider());
         builder.Logging.AddFilter<SecretScanningLoggerProvider>(null, LogLevel.Trace);
         builder.Logging.AddProvider(logs);

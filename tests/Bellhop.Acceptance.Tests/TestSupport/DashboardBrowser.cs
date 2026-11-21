@@ -16,7 +16,8 @@ internal static class DashboardBrowser
     /// <summary>What each page renders once its own data has arrived, as the dashboard's browser tests wait for it.</summary>
     private const string Ready =
         "[data-state=enqueued] [data-count], [data-testid=job-detail], [data-testid=recurring-list], [data-testid=recurring-empty], " +
-        "[data-testid=dead-letters] [data-testid=jobs-table], [data-testid=dead-letters] [data-testid=jobs-empty]";
+        "[data-testid=dead-letters] [data-testid=jobs-table], [data-testid=dead-letters] [data-testid=jobs-empty], " +
+        "[data-testid=notification-rules], [data-testid=notification-rules-empty]";
 
     public static LocatorAssertionsToBeVisibleOptions Visible { get; } = new() { Timeout = Timeout };
 
@@ -27,7 +28,7 @@ internal static class DashboardBrowser
         try
         {
             var links = await page.EvalOnSelectorAllAsync<string[]>("nav a", "links => links.map(a => a.href)");
-            links.Should().HaveCount(5, "the shell links to the overview, jobs, recurring, dead letters and queues pages");
+            links.Should().HaveCount(6, "the shell links to the overview, jobs, recurring, dead letters, queues and notifications pages");
             return [.. links.Distinct(StringComparer.Ordinal), dashboard + "#/jobs/" + job];
         }
         finally

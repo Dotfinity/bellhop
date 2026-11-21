@@ -267,6 +267,51 @@ export function fetchQueues(url: string, signal: AbortSignal): Promise<QueueList
   return fetchJson<QueueList>(url, signal, false);
 }
 
+export type NotificationTrigger =
+  | "deadLettered"
+  | "repeatedFailures"
+  | "failureRate"
+  | "recurringLate"
+  | "nodeLost"
+  | "queueDepth"
+  | "throttleStarved"
+  // A trigger a newer node published that this dashboard has no name for.
+  | "unknown";
+
+export interface NotificationRule {
+  name: string;
+  trigger: NotificationTrigger;
+  channel: string;
+  // Each trigger reads only some of threshold, window and tolerance; the others are null.
+  threshold: number | null;
+  // Durations as configuration takes them: [d.]hh:mm:ss[.fffffff].
+  window: string | null;
+  tolerance: string | null;
+  template: string | null;
+  cooldown: string;
+  origin: "code" | "configuration" | "unknown";
+  // A code rule that replaced, as a whole, the configuration's rule of the same name.
+  overridesConfiguration: boolean;
+}
+
+export interface NotificationLease {
+  node: string;
+  expiresAt: string;
+}
+
+export interface Notifications {
+  // Null while no node holds an unexpired lease, so no rule is evaluated.
+  lease: NotificationLease | null;
+  // The rules a lease holder last published; null when none ever were.
+  published: { node: string; at: string; rules: NotificationRule[] } | null;
+}
+
+export const notificationsUrl = "api/notifications";
+
+export function fetchNotifications(url: string, signal: AbortSignal): Promise<Notifications> {
+  return fetchJson<Notifications>(url, signal, false);
+}
+
 export type Permission = "none" | "view" | "operate";
 
 export interface Access {

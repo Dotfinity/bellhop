@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Bellhop.Jobs;
+using Bellhop.Notifications;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Microsoft.Playwright;
@@ -20,7 +21,8 @@ internal static partial class DashboardPages
     /// <summary>What each page renders once its own data has arrived; see <see cref="LoadedAsync"/>.</summary>
     private const string Ready =
         "[data-state=enqueued] [data-count], [data-testid=job-detail], [data-testid=recurring-list], [data-testid=recurring-empty], " +
-        "[data-testid=dead-letters] [data-testid=jobs-table], [data-testid=dead-letters] [data-testid=jobs-empty]";
+        "[data-testid=dead-letters] [data-testid=jobs-table], [data-testid=dead-letters] [data-testid=jobs-empty], " +
+        "[data-testid=notification-rules], [data-testid=notification-rules-empty]";
 
     public static LocatorAssertionsToBeVisibleOptions Visible { get; } = new() { Timeout = Timeout };
 
@@ -81,8 +83,9 @@ internal static partial class DashboardPages
     /// Changes what the open page shows, through the store, and returns the wait until the page shows it: on a job's
     /// detail page that job is claimed, which adds a change to its timeline; on the dead letters page a job is
     /// dead-lettered, which its list and count show; on the recurring page a recurring job is added and a job enqueued,
-    /// since the page re-reads when the overview changes and a recurring job alone does not change it; on any other
-    /// page a job is enqueued, which its counts show (on the queues page, the total of the depths).
+    /// since the page re-reads when the overview changes and a recurring job alone does not change it; on the
+    /// notifications page a rule is published, which it lists, and a job enqueued, so the stream carries an update too;
+    /// on any other page a job is enqueued, which its counts show (on the queues page, the total of the depths).
     /// </summary>
     public static async Task<Func<Task>> ChangeAsync(IPage page, BrowserHost host)
     {
@@ -102,6 +105,19 @@ internal static partial class DashboardPages
             await host.Recurring.AddAsync(name, "0 * * * *", new SendWelcomeEmail("live@example.com"), ct: TestContext.Current.CancellationToken);
             await host.InStateAsync(JobState.Enqueued);
             return () => Expect(page.Locator($"[data-recurring='{name}']")).ToBeVisibleAsync(Visible);
+        }
+
+        if (await NotificationRules(page).CountAsync() > 0)
+        {
+            var rule = new NotificationRule
+            {
+                Name = $"live-{Guid.NewGuid():N}",
+                Trigger = NotificationTrigger.NodeLost,
+                Channel = "pager",
+            };
+            await host.PublishRulesAsync([.. NotificationExamples.Rules, new PublishedNotificationRule(rule, NotificationRuleOrigin.Code, OverridesConfiguration: false)], holdLease: false);
+            await host.InStateAsync(JobState.Enqueued);
+            return () => Expect(page.Locator($"[data-rule='{rule.Name}']")).ToBeVisibleAsync(Visible);
         }
 
         if (await Detail(page).CountAsync() > 0)
@@ -131,13 +147,18 @@ internal static partial class DashboardPages
     /// <summary>The dead letters page's list, which holds its table or the note that no job matches.</summary>
     public static ILocator DeadLetters(IPage page) => page.GetByTestId("dead-letters");
 
+    /// <summary>The notifications page's rules, or its note that none is published.</summary>
+    public static ILocator NotificationRules(IPage page) =>
+        page.Locator("[data-testid=notification-rules], [data-testid=notification-rules-empty]");
+
     /// <summary>The recurring page's list of jobs, or its note that none is stored.</summary>
     public static ILocator RecurringJobs(IPage page) => page.Locator("[data-testid=recurring-list], [data-testid=recurring-empty]");
 
     /// <summary>
     /// Waits until the shell reports <paramref name="transport"/> and the page's own data has rendered: the enqueued
     /// count of the overview, the jobs list and the queues page, a job's detail, the recurring jobs (or the note that
-    /// there are none), or the dead letters' table (or the note that none matches).
+    /// there are none), the dead letters' table (or the note that none matches), or the notification rules (or the note
+    /// that none is published).
     /// </summary>
     public static async Task LoadedAsync(IPage page, string transport)
     {

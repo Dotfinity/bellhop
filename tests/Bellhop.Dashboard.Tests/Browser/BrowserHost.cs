@@ -4,6 +4,7 @@ using System.Net;
 using System.Text.Json;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
+using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
@@ -41,10 +42,14 @@ internal sealed class BrowserHost : IAsyncDisposable
 
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
 
+    // Far past every jump of the clock a test makes, so the lease only ends when the test releases it.
+    private static readonly TimeSpan NotificationLeaseDuration = TimeSpan.FromDays(1);
+
     private readonly WebApplication _app;
     private readonly HttpClient _client;
     private readonly Lazy<Task<JobFamily>> _family;
     private readonly Lazy<Task<OperatedExamples>> _examples;
+    private NotificationLease? _notificationLease;
     private int _disposed;
 
     private BrowserHost(WebApplication app, JumpingClock clock, InMemoryJobStore store, ConcurrentQueue<string> findings, Uri address, string dashboardPath)
@@ -130,9 +135,37 @@ internal sealed class BrowserHost : IAsyncDisposable
 
     /// <summary>
     /// What the operate pages show in every page check, stored on the first call: a recurring job in local time with
-    /// its actions, and a dead-lettered job.
+    /// its actions, and a dead-lettered job; and, for the notifications page, the <see cref="NotificationExamples"/>
+    /// published by a lease holder that then released the lease, so the page shows its warning and the rules.
     /// </summary>
     public Task<OperatedExamples> ExamplesAsync() => _examples.Value;
+
+    /// <summary>
+    /// Publishes <paramref name="rules"/> as the node <see cref="NotificationExamples.Node"/> would while it holds the
+    /// notification lease, taking the lease first unless this host still holds it; then releases it unless
+    /// <paramref name="holdLease"/>, as a stopping alerts node does.
+    /// </summary>
+    public async Task PublishRulesAsync(IReadOnlyList<PublishedNotificationRule> rules, bool holdLease)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        _notificationLease ??= await Store.TakeNotificationLeaseAsync(NotificationExamples.Node, NotificationLeaseDuration, ct)
+            ?? throw new InvalidOperationException("Another node holds the notification lease, which only this host takes.");
+        (await Store.PublishNotificationRulesAsync(_notificationLease.Token, rules, ct)).Should().BeTrue("the host holds the lease");
+        if (!holdLease)
+        {
+            await ReleaseNotificationLeaseAsync();
+        }
+    }
+
+    /// <summary>Releases the notification lease this host holds, so no node holds it.</summary>
+    public async Task ReleaseNotificationLeaseAsync()
+    {
+        if (_notificationLease is { } lease)
+        {
+            (await Store.ReleaseNotificationLeaseAsync(lease.Token, TestContext.Current.CancellationToken)).Should().BeTrue();
+            _notificationLease = null;
+        }
+    }
 
     /// <summary>A heartbeat of a node with the worker, recorded as its worker would.</summary>
     public Task HeartbeatAsync(string node = "worker-1") =>
@@ -196,6 +229,7 @@ internal sealed class BrowserHost : IAsyncDisposable
             new SendWelcomeEmail("report@example.com"),
             new RecurringJobOptions { TimeMode = TimeMode.Local, TimeZone = "Europe/Sofia" },
             TestContext.Current.CancellationToken);
+        await PublishRulesAsync(NotificationExamples.Rules, holdLease: false);
         return new OperatedExamples(name, await InStateAsync(JobState.DeadLettered));
     }
 

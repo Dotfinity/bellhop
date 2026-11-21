@@ -815,6 +815,37 @@
           }
         }
       }
+    },
+    "/notifications": {
+      "get": {
+        "operationId": "getNotifications",
+        "summary": "The notification lease's holder and the notification rules it last published",
+        "description": "Which node holds the store's notification lease, the one node with the alerts registration (AddAlerts) that evaluates the rules, and the rules a holder last published to the store, as it evaluates them: the rules of the alerts node, not of the node serving the dashboard. The store is read for each request.",
+        "responses": {
+          "200": {
+            "description": "The lease's holder and the published rules; either is null when there is none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Notifications"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/ShowFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1831,6 +1862,176 @@
             ],
             "minimum": 1,
             "description": "The most of its jobs that may be processing at once; null for no limit."
+          }
+        }
+      },
+      "Notifications": {
+        "type": "object",
+        "description": "The notification lease's holder and the rules a holder published.",
+        "additionalProperties": false,
+        "required": [
+          "lease",
+          "published"
+        ],
+        "properties": {
+          "lease": {
+            "description": "The unexpired notification lease, by the store's clock; null when no node holds it, so no rule is evaluated.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NotificationLease"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "published": {
+            "description": "The rules last published by a node that held the lease; null when none were ever published. They stay listed after that node's lease ends, until the next holder publishes its own.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NotificationRuleSet"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "NotificationLease": {
+        "type": "object",
+        "description": "Who holds the notification lease. Its token, the credential of the holder's writes, is never shown.",
+        "additionalProperties": false,
+        "required": [
+          "node",
+          "expiresAt"
+        ],
+        "properties": {
+          "node": {
+            "type": "string",
+            "description": "The id of the node that holds it."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it ends without a renewal, in UTC by the store's clock; its holder renews it every LeaseDuration / 3."
+          }
+        }
+      },
+      "NotificationRuleSet": {
+        "type": "object",
+        "description": "The rules a lease holder published.",
+        "additionalProperties": false,
+        "required": [
+          "node",
+          "at",
+          "rules"
+        ],
+        "properties": {
+          "node": {
+            "type": "string",
+            "description": "The id of the node that published them."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the store recorded them, in UTC by the store's clock."
+          },
+          "rules": {
+            "type": "array",
+            "description": "Every rule the node evaluates, ordered by name (ordinal); empty when it evaluates none.",
+            "items": {
+              "$ref": "#/components/schemas/NotificationRule"
+            }
+          }
+        }
+      },
+      "NotificationRule": {
+        "type": "object",
+        "description": "A notification rule as its node evaluates it: the code's definition when code and configuration both define the name.",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "trigger",
+          "channel",
+          "threshold",
+          "window",
+          "tolerance",
+          "template",
+          "cooldown",
+          "origin",
+          "overridesConfiguration"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The rule's name, its identity, unique ignoring case."
+          },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "deadLettered",
+              "repeatedFailures",
+              "failureRate",
+              "recurringLate",
+              "nodeLost",
+              "queueDepth",
+              "throttleStarved",
+              "unknown"
+            ],
+            "description": "What the rule watches, which decides the settings it reads; unknown for a trigger that a newer node published and this dashboard has no name for."
+          },
+          "channel": {
+            "type": "string",
+            "description": "The name of the channel the rule notifies."
+          },
+          "threshold": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "The number the trigger compares with: the attempt number for repeatedFailures, the failure rate (a fraction) for failureRate and the depth for queueDepth; null for the other triggers."
+          },
+          "window": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^(\\d+\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{7})?$",
+            "description": "The span the failure rate is computed over, for failureRate, as [d.]hh:mm:ss[.fffffff], the form configuration takes; null for the other triggers."
+          },
+          "tolerance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^(\\d+\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{7})?$",
+            "description": "How late is too late, for recurringLate and throttleStarved, as [d.]hh:mm:ss[.fffffff]; null for the other triggers."
+          },
+          "template": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The message template; null for the channel's own message."
+          },
+          "cooldown": {
+            "type": "string",
+            "pattern": "^(\\d+\\.)?\\d{2}:\\d{2}:\\d{2}(\\.\\d{7})?$",
+            "description": "How long after a delivery for a subject later ones for it are suppressed, as [d.]hh:mm:ss[.fffffff]."
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "code",
+              "configuration",
+              "unknown"
+            ],
+            "description": "Where the definition came from; unknown for an origin that a newer node published and this dashboard has no name for."
+          },
+          "overridesConfiguration": {
+            "type": "boolean",
+            "description": "Whether configuration also defines a rule of this name, which the code's definition replaced as a whole; false for a rule of configuration."
           }
         }
       },

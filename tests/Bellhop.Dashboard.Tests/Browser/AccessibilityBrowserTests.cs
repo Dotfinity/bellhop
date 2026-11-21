@@ -11,7 +11,7 @@ namespace Bellhop.Dashboard.Tests.Browser;
 /// </summary>
 public sealed class AccessibilityBrowserTests(BrowserFixture browser)
 {
-    private static readonly List<string> WcagTags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
+    internal static readonly List<string> WcagTags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
     public static TheoryData<string, bool> Themes => new()
     {

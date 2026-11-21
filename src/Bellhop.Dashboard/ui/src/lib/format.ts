@@ -174,6 +174,7 @@ const originLabels: Record<string, string> = {
   code: "Code",
   configuration: "Configuration",
   runtime: "Runtime",
+  unknown: "Unknown to this dashboard",
 };
 
 export function originLabel(origin: string): string {
@@ -229,4 +230,48 @@ export function formatZoned(iso: string, zone: string): string {
 
 export function plural(count: number, one: string, many: string): string {
   return count === 1 ? one : many;
+}
+
+const triggerLabels: Record<string, string> = {
+  deadLettered: "Dead-lettered job",
+  repeatedFailures: "Repeated failures",
+  failureRate: "Failure rate",
+  recurringLate: "Recurring job late",
+  nodeLost: "Node lost",
+  queueDepth: "Queue depth",
+  throttleStarved: "Throttle starved",
+  unknown: "Unknown to this dashboard (published by a newer version)",
+};
+
+export function triggerLabel(trigger: string): string {
+  return triggerLabels[trigger] ?? trigger;
+}
+
+// A duration as the server writes it, [d.]hh:mm:ss[.fffffff], in words: "1 h 30 min"; any other text as it came.
+export function formatDuration(text: string): string {
+  const parts = /^(?:(\d+)\.)?(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,7}))?$/.exec(text);
+  if (parts === null) {
+    return text;
+  }
+
+  const [, days, hours, minutes, seconds, fraction] = parts;
+  const words: string[] = [];
+  if (days !== undefined && Number(days) > 0) {
+    words.push(`${Number(days)} d`);
+  }
+
+  if (Number(hours) > 0) {
+    words.push(`${Number(hours)} h`);
+  }
+
+  if (Number(minutes) > 0) {
+    words.push(`${Number(minutes)} min`);
+  }
+
+  const fractionText = fraction === undefined ? "" : fraction.replace(/0+$/, "");
+  if (Number(seconds) > 0 || fractionText !== "" || words.length === 0) {
+    words.push(`${Number(seconds)}${fractionText === "" ? "" : `.${fractionText}`} s`);
+  }
+
+  return words.join(" ");
 }

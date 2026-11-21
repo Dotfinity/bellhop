@@ -12,6 +12,7 @@ export const pages = [
   { href: "#/recurring", label: "Recurring" },
   { href: "#/dead-letters", label: "Dead letters" },
   { href: "#/queues", label: "Queues" },
+  { href: "#/notifications", label: "Notifications" },
 ] as const;
 
 const transportText: Record<Transport, string> = {

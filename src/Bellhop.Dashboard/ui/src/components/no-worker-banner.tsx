@@ -1,5 +1,4 @@
-import { ShineBorder } from "@/components/magicui/shine-border";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { WarningBanner } from "@/components/warning-banner";
 import type { WorkerStatus } from "@/lib/api";
 import { formatUtc } from "@/lib/format";
 
@@ -18,12 +17,8 @@ export function NoWorkerBanner({ worker }: { worker: WorkerStatus }) {
   }
 
   return (
-    <Alert data-testid="no-worker-banner" className="relative overflow-hidden border-warning/40 bg-warning-surface text-foreground">
-      <ShineBorder borderWidth={2} duration={10} shineColor={["#f59e0b", "#ef4444"]} />
-      <AlertTitle className="line-clamp-none text-warning">{noWorkerTitle}</AlertTitle>
-      <AlertDescription className="text-foreground">
-        <p data-testid="no-worker-detail">{noWorkerDetail(worker)}</p>
-      </AlertDescription>
-    </Alert>
+    <WarningBanner testId="no-worker-banner" title={noWorkerTitle}>
+      <p data-testid="no-worker-detail">{noWorkerDetail(worker)}</p>
+    </WarningBanner>
   );
 }
