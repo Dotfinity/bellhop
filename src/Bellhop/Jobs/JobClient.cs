@@ -38,6 +38,9 @@ internal sealed class JobClient(
     // Each page is read, then requeued job by job, so a page holds no lock and a large set is never one transaction.
     private const int BulkRequeuePageSize = 100;
 
+    // The shortest wait between two reads of a job a completion wait watches.
+    private static readonly TimeSpan MinWait = TimeSpan.FromMilliseconds(1);
+
     public Task<EnqueueResult> EnqueueAsync<TJob>(TJob job, EnqueueOptions? options = null, CancellationToken ct = default)
         where TJob : notnull =>
         CreateAsync(job, typeof(TJob), options, at: null, delay: null, ct);
@@ -134,6 +137,13 @@ internal sealed class JobClient(
                 }
 
                 wait = remaining < poll ? remaining : poll;
+            }
+
+            // A timer counts whole milliseconds, and one of none fires at once: a shorter wait would read the store in a
+            // tight loop until the time passed.
+            if (wait < MinWait)
+            {
+                wait = MinWait;
             }
 
             await WaitForSignalAsync(watch.Signalled, wait, ct).ConfigureAwait(false);

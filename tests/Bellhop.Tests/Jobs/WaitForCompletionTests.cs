@@ -201,6 +201,39 @@ public sealed class WaitForCompletionTests
     [Fact]
     [Trait("Req", "REQ-155")]
     [Trait("Req", "TECH-12")]
+    public async Task ATimeoutOfAFractionOfAMillisecond_WaitsAWholeMillisecond_AndReturnsOnceTheClockPassesIt_WithoutReadingInALoop()
+    {
+        await using var waiter = await Waiter.StartAsync();
+        var (id, _) = await waiter.ProcessingAsync();
+
+        // On a thread of its own, so a wait that reads in a tight loop fails the test instead of holding its thread.
+        var wait = Task.Run(() => waiter.Node.Client.WaitForCompletionAsync(id, TimeSpan.FromTicks(5_000), Ct), Ct);
+        (await waiter.RunNextWaitAsync(wait)).Should().Be(TimeSpan.FromMilliseconds(1), "a timer of less than a millisecond would fire at once");
+
+        (await wait.WaitAsync(Stuck, Ct))!.State.Should().Be(JobState.Processing);
+        waiter.Waits.Should().Equal(TimeSpan.FromMilliseconds(1));
+        waiter.Node.Store.JobReads.Should().Be(2, "a read at the start and one when the timeout passed");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-155")]
+    [Trait("Req", "TECH-12")]
+    public async Task APollIntervalOfAFractionOfAMillisecond_WaitsAWholeMillisecondBetweenReads()
+    {
+        await using var waiter = await Waiter.StartAsync(b => b.Configure(o => o.PollInterval = TimeSpan.FromTicks(1_000)));
+        var (id, claim) = await waiter.ProcessingAsync();
+
+        var wait = Task.Run(() => waiter.Node.Client.WaitForCompletionAsync(id, Timeout.InfiniteTimeSpan, Ct), Ct);
+        (await waiter.RunNextWaitAsync(wait)).Should().Be(TimeSpan.FromMilliseconds(1));
+        (await waiter.RunNextWaitAsync(wait, () => waiter.SucceedAsync(id, claim))).Should().Be(TimeSpan.FromMilliseconds(1));
+
+        (await wait.WaitAsync(Stuck, Ct))!.State.Should().Be(JobState.Succeeded);
+        waiter.Node.Store.JobReads.Should().Be(3, "one read for each millisecond the clock moved, and the first");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-155")]
+    [Trait("Req", "TECH-12")]
     public async Task AJobThatDoesNotFinish_EndsTheWaitWhenTheTimeoutPasses_AndNoEarlier_ReadingItThen()
     {
         await using var waiter = await Waiter.StartAsync();
