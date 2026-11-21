@@ -45,8 +45,27 @@ public sealed record RecurringJobOptions
     public bool AllowRuntimeOverride { get; init; }
 
     /// <summary>
-    /// Checks that every policy is defined, that the queue's and RunAll's maximums fit their policies, and that the time mode and
-    /// zone resolve to a zone.
+    /// The start of the job's validity window: the earliest instant of its schedule that the trigger creates an
+    /// occurrence for; null for no start. The bound is included and is a whole number of seconds.
+    /// </summary>
+    /// <remarks>
+    /// Instants outside the window are not occurrences of the job at all: none is created for them on schedule, none is
+    /// recorded as missed, and the job's next run is its first instant in the window, or none once the window has
+    /// ended. An instant is judged by its due time, so a late trigger's catch-up of an instant inside the window
+    /// follows the misfire policy. Triggering the job now is not limited by the window.
+    /// </remarks>
+    public DateTimeOffset? ActiveFrom { get; init; }
+
+    /// <summary>
+    /// The end of the job's validity window: the latest instant of its schedule that the trigger creates an occurrence
+    /// for; null for no end. The bound is included, is a whole number of seconds and is not before
+    /// <see cref="ActiveFrom"/>. See <see cref="ActiveFrom"/> for what the window limits.
+    /// </summary>
+    public DateTimeOffset? ActiveUntil { get; init; }
+
+    /// <summary>
+    /// Checks that every policy is defined, that the queue's and RunAll's maximums fit their policies, that the validity
+    /// window is whole seconds and does not end before it starts, and that the time mode and zone resolve to a zone.
     /// </summary>
     /// <returns>The zone the schedule is evaluated in.</returns>
     /// <exception cref="ArgumentException">An option is not valid; the message says which and why.</exception>
@@ -85,6 +104,11 @@ public sealed record RecurringJobOptions
                 $"which keeps no occurrence waiting. Set the {nameof(OverlapPolicy)} to {nameof(OverlapPolicy.Queue)}, or leave " +
                 $"{nameof(MaxQueuedOccurrences)} at 1.",
                 nameof(MaxQueuedOccurrences));
+        }
+
+        if (ValidityWindow.FindProblem(ActiveFrom, ActiveUntil) is { } windowProblem)
+        {
+            throw new ArgumentException(windowProblem, nameof(ActiveUntil));
         }
 
         return ScheduleTimeZone.Resolve(TimeMode, TimeZone);

@@ -25,15 +25,19 @@ internal sealed class DeclaredRecurringJobs(JobRegistry jobs, JobPayloads payloa
     public bool TryGet(string name, [NotNullWhen(true)] out DeclaredRecurringJob? job) => Declared.TryGetValue(name, out job);
 
     /// <summary>
-    /// The schedule and zone a stored job is evaluated with. While the stored schedule is this node's code's, it is the
-    /// code's own schedule instance, because an application's schedule cannot be read back from its text.
+    /// The schedule and zone a stored job is evaluated with, limited to its stored validity window. While the stored
+    /// schedule is this node's code's, it is the code's own schedule instance, because an application's schedule cannot
+    /// be read back from its text.
     /// </summary>
     /// <exception cref="FormatException">The stored schedule is not text this node can read.</exception>
     /// <exception cref="ArgumentException">The stored time mode and zone do not resolve to a zone on this host.</exception>
-    public (ISchedule Schedule, TimeZoneInfo Zone) ScheduleOf(RecurringJobRecord stored) =>
-        TryGet(stored.Name, out var job) && stored.HasSameScheduleAs(job.Definition)
-            ? (job.Schedule, job.Zone)
+    public (ISchedule Schedule, TimeZoneInfo Zone) ScheduleOf(RecurringJobRecord stored)
+    {
+        var (schedule, zone) = TryGet(stored.Name, out var job) && stored.HasSameRecurrenceAs(job.Definition)
+            ? (job.RawSchedule, job.Zone)
             : (Scheduling.Schedule.Parse(stored.Schedule), ScheduleTimeZone.Resolve(stored.TimeMode, stored.TimeZone));
+        return (ValidityWindow.Apply(schedule, stored.ActiveFrom, stored.ActiveUntil), zone);
+    }
 
     /// <summary>
     /// A stored job's next occurrences, as UTC instants, with the zone they are evaluated in. An Active job's start at

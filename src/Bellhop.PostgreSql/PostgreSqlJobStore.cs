@@ -1501,7 +1501,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         NextRunAt = ReadTime(reader, 14),
         MaxQueuedOccurrences = reader.GetInt32(15),
         MaxRunAllOccurrences = reader.GetInt32(16),
-        Version = reader.GetInt64(17),
+        ActiveFrom = ReadTime(reader, 17),
+        ActiveUntil = ReadTime(reader, 18),
+        Version = reader.GetInt64(19),
     };
 
     private static void AddRecurringJob(NpgsqlParameterCollection parameters, RecurringJobRecord job)
@@ -1523,6 +1525,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(parameters, "next_run_at", NpgsqlDbType.TimestampTz, job.NextRunAt?.ToUniversalTime());
         Add(parameters, "max_queued_occurrences", NpgsqlDbType.Integer, job.MaxQueuedOccurrences);
         Add(parameters, "max_run_all_occurrences", NpgsqlDbType.Integer, job.MaxRunAllOccurrences);
+        Add(parameters, "active_from", NpgsqlDbType.TimestampTz, job.ActiveFrom?.ToUniversalTime());
+        Add(parameters, "active_until", NpgsqlDbType.TimestampTz, job.ActiveUntil?.ToUniversalTime());
     }
 
     private static void Add(NpgsqlParameterCollection parameters, string name, NpgsqlDbType type, object? value) =>

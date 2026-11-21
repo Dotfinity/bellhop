@@ -44,8 +44,8 @@ namespace Bellhop.Scheduling;
 public interface IRecurringJobManager
 {
     /// <summary>
-    /// Adds a recurring job defined at runtime, Active, next due at its schedule's first occurrence after now. Fails when
-    /// a recurring job of any origin has the name.
+    /// Adds a recurring job defined at runtime, Active, next due at its schedule's first occurrence after now within its
+    /// validity window. Fails when a recurring job of any origin has the name.
     /// </summary>
     /// <typeparam name="TJob">The registered job type each occurrence creates.</typeparam>
     /// <param name="name">The recurring job's name, unique among recurring jobs of every origin.</param>
@@ -56,8 +56,8 @@ public interface IRecurringJobManager
     /// <returns>A task that completes once the job is stored.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="schedule"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// The name is not one a store can keep, the schedule cannot be read, or the time mode, zone or a policy is not
-    /// valid; the message says what is wrong.
+    /// The name is not one a store can keep, the schedule cannot be read, or the time mode, zone, a policy or the
+    /// validity window is not valid; the message says what is wrong.
     /// </exception>
     /// <exception cref="RecurringJobRejectedException">
     /// A recurring job with the name is stored (<see cref="RecurringJobRejection.NameTaken"/>, naming its origin), or
@@ -75,9 +75,9 @@ public interface IRecurringJobManager
     /// <summary>
     /// Adds a recurring job defined at runtime as <see cref="AddAsync{TJob}"/> does when no job has the name, and
     /// otherwise stores the new definition of the stored job: its schedule, time mode and zone, misfire and overlap
-    /// policies and payload. The job keeps its origin, state and job type. Its next run is unchanged, unless the
-    /// schedule, time mode or zone changed, when it is the new schedule's first occurrence after now and no occurrence
-    /// of the old schedule is caught up.
+    /// policies, validity window and payload. The job keeps its origin, state and job type. Its next run is unchanged,
+    /// unless the schedule, time mode, zone or validity window changed, when it is the new schedule's first occurrence
+    /// in the window after now and no occurrence of the old schedule is caught up.
     /// </summary>
     /// <typeparam name="TJob">The registered job type each occurrence creates; for a stored job, its own job type.</typeparam>
     /// <param name="name">The recurring job's name.</param>
@@ -88,8 +88,8 @@ public interface IRecurringJobManager
     /// <returns>True when the job was added; false when the stored job was updated, or already had this definition.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="schedule"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// The name is not one a store can keep, the schedule cannot be read, the time mode, zone or a policy is not valid,
-    /// or the stored job creates another job type; the message says what is wrong.
+    /// The name is not one a store can keep, the schedule cannot be read, the time mode, zone, a policy or the validity
+    /// window is not valid, or the stored job creates another job type; the message says what is wrong.
     /// </exception>
     /// <exception cref="RecurringJobRejectedException">
     /// The stored job is defined in code and not marked AllowRuntimeOverride (<see cref="RecurringJobRejection.DefinedInCode"/>),

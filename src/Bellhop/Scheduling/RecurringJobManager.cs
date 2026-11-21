@@ -186,6 +186,8 @@ internal sealed class RecurringJobManager(
             MaxRunAllOccurrences = definition.MaxRunAllOccurrences,
             OverlapPolicy = definition.OverlapPolicy,
             MaxQueuedOccurrences = definition.MaxQueuedOccurrences,
+            ActiveFrom = definition.ActiveFrom,
+            ActiveUntil = definition.ActiveUntil,
             Payload = definition.Payload,
         };
         if (updated == stored)
@@ -200,7 +202,7 @@ internal sealed class RecurringJobManager(
         if (scheduleChanged)
         {
             var now = await CallStoreAsync(() => store.GetUtcNowAsync(ct), action, ct).ConfigureAwait(false);
-            updated = updated with { NextRunAt = Schedule.NextOccurrence(parsed, now, zone) };
+            updated = updated with { NextRunAt = Schedule.NextOccurrence(ValidityWindow.Apply(parsed, updated.ActiveFrom, updated.ActiveUntil), now, zone) };
             passOver = PassedOver(stored, now, RecurringMissDropReason.ScheduleChange);
         }
 
@@ -411,6 +413,8 @@ internal sealed class RecurringJobManager(
             MaxRunAllOccurrences = options.MaxRunAllOccurrences,
             OverlapPolicy = options.OverlapPolicy,
             MaxQueuedOccurrences = options.MaxQueuedOccurrences,
+            ActiveFrom = options.ActiveFrom,
+            ActiveUntil = options.ActiveUntil,
             Payload = job is null ? null : WritePayload(registration, job),
         };
         return (definition, parsed, zone);
@@ -429,7 +433,10 @@ internal sealed class RecurringJobManager(
         IJobStore store, RecurringJobRecord definition, ISchedule schedule, TimeZoneInfo zone, string action, CancellationToken ct)
     {
         var now = await CallStoreAsync(() => store.GetUtcNowAsync(ct), action, ct).ConfigureAwait(false);
-        var created = definition with { NextRunAt = Schedule.NextOccurrence(schedule, now, zone) };
+        var created = definition with
+        {
+            NextRunAt = Schedule.NextOccurrence(ValidityWindow.Apply(schedule, definition.ActiveFrom, definition.ActiveUntil), now, zone),
+        };
         if (!await CallStoreAsync(() => store.AddRecurringJobAsync(created, ct), action, ct).ConfigureAwait(false))
         {
             BellhopLog.RecurringWriteLost(logger, definition.Name, "creation");

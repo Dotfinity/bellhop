@@ -13,7 +13,8 @@ internal sealed class DeclaredRecurringJob
     public DeclaredRecurringJob(string name, string jobName, ISchedule schedule, TimeZoneInfo zone, RecurringJobOptions options, string? payload)
     {
         Name = name;
-        Schedule = schedule;
+        RawSchedule = schedule;
+        Schedule = ValidityWindow.Apply(schedule, options.ActiveFrom, options.ActiveUntil);
         Zone = zone;
 
         var definition = new RecurringJobRecord
@@ -31,6 +32,8 @@ internal sealed class DeclaredRecurringJob
             MaxQueuedOccurrences = options.MaxQueuedOccurrences,
             OrphanPolicy = options.OrphanPolicy,
             AllowRuntimeOverride = options.AllowRuntimeOverride,
+            ActiveFrom = options.ActiveFrom,
+            ActiveUntil = options.ActiveUntil,
             Payload = payload,
         };
         Definition = definition with { DefinitionHash = Hash(definition) };
@@ -38,6 +41,10 @@ internal sealed class DeclaredRecurringJob
 
     public string Name { get; }
 
+    /// <summary>The schedule as declared, without the validity window.</summary>
+    public ISchedule RawSchedule { get; }
+
+    /// <summary>The schedule limited to the declared validity window, which every evaluation of this definition uses.</summary>
     public ISchedule Schedule { get; }
 
     /// <summary>The zone the schedule is evaluated in: UTC, or the job's IANA zone.</summary>
@@ -84,6 +91,14 @@ internal sealed class DeclaredRecurringJob
         Append(text, ((int)definition.OrphanPolicy).ToString(CultureInfo.InvariantCulture));
         Append(text, definition.AllowRuntimeOverride ? "1" : "0");
         Append(text, definition.Payload);
+
+        // Only a definition with a window hashes it, so every hash of a job without one stays what earlier releases computed.
+        if (definition.ActiveFrom is not null || definition.ActiveUntil is not null)
+        {
+            Append(text, definition.ActiveFrom?.UtcTicks.ToString(CultureInfo.InvariantCulture));
+            Append(text, definition.ActiveUntil?.UtcTicks.ToString(CultureInfo.InvariantCulture));
+        }
+
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())));
     }
 

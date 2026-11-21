@@ -575,19 +575,20 @@ internal sealed class StoreSql
         const string RecurringColumns =
             "name, origin, state, state_before_orphan, job_name, schedule, time_mode, time_zone, misfire_policy, " +
             "overlap_policy, orphan_policy, allow_runtime_override, payload, definition_hash, next_run_at, " +
-            "max_queued_occurrences, max_run_all_occurrences, version";
+            "max_queued_occurrences, max_run_all_occurrences, active_from, active_until, version";
         const string RecurringValues =
             "@name, @origin, @state, @state_before_orphan, @job_name, @schedule, @time_mode, @time_zone, @misfire_policy, " +
             "@overlap_policy, @orphan_policy, @allow_runtime_override, @payload, @definition_hash, @next_run_at, " +
-            "@max_queued_occurrences, @max_run_all_occurrences";
+            "@max_queued_occurrences, @max_run_all_occurrences, @active_from, @active_until";
 
         // A starting node reads the recurring jobs before it migrates, so the read works on a schema from before the
-        // occurrence maximums too, reading 1 for a column not added yet.
+        // occurrence maximums and validity windows too, reading 1, or no bound, for a column not added yet.
         GetRecurringJobs = $"""
             SELECT name, origin, state, state_before_orphan, job_name, schedule, time_mode, time_zone, misfire_policy,
                 overlap_policy, orphan_policy, allow_runtime_override, payload, definition_hash, next_run_at,
                 coalesce((to_jsonb(r) ->> 'max_queued_occurrences')::integer, 1),
-                coalesce((to_jsonb(r) ->> 'max_run_all_occurrences')::integer, 1), version
+                coalesce((to_jsonb(r) ->> 'max_run_all_occurrences')::integer, 1),
+                (to_jsonb(r) ->> 'active_from')::timestamptz, (to_jsonb(r) ->> 'active_until')::timestamptz, version
             FROM {s}.recurring_jobs AS r
             ORDER BY name
             """;

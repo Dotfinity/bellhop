@@ -5,9 +5,10 @@ using Bellhop.Storage;
 namespace Bellhop.PostgreSql.Tests;
 
 /// <summary>
-/// A database the release before left at schema version 2, with its jobs and recurring jobs, migrated to the unique keys
-/// and occurrences of version 3: the old rows read as they were, with no key and maxima of 1, the new behaviour works on
-/// them, migrating again changes nothing, and a node of this release reads the recurring jobs before it migrates.
+/// A database a release before left at schema version 2, with its jobs and recurring jobs, migrated to the unique keys
+/// and occurrences of version 3 and the validity windows of version 4: the old rows read as they were, with no key,
+/// maxima of 1 and no window, the new behaviour works on them, migrating again changes nothing, and a node of this
+/// release reads the recurring jobs before it migrates.
 /// </summary>
 public sealed class SchemaUpgradeTests(PostgresServer server)
 {
@@ -17,16 +18,16 @@ public sealed class SchemaUpgradeTests(PostgresServer server)
     [Trait("Req", "TECH-46")]
     [Trait("Req", "REQ-24")]
     [Trait("Req", "TECH-127")]
-    public async Task ADatabaseAtVersionTwoWithRows_MigratesToVersionThree_KeepingEveryRowReadable_AndMigratingAgainChangesNothing()
+    public async Task ADatabaseAtVersionTwoWithRows_MigratesToTheExpectedVersion_KeepingEveryRowReadable_AndMigratingAgainChangesNothing()
     {
         await using var db = await server.CreateDatabaseAsync();
         await MigrateToVersionTwoAsync(db);
         await WriteVersionTwoRowsAsync(db);
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(3);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(3, 4);
 
-        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(3);
+        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var jobs = await PostgresJobs.AllAsync(db, store);
         jobs.Select(j => (j.Name, j.State, j.UniqueKey, j.CancellationRequested)).Should().Equal(
             ("PlainJob", JobState.Enqueued, (string?)null, false),
@@ -34,13 +35,14 @@ public sealed class SchemaUpgradeTests(PostgresServer server)
         var recurring = (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Subject;
         (recurring.Name, recurring.OverlapPolicy, recurring.MaxQueuedOccurrences, recurring.MaxRunAllOccurrences, recurring.Version)
             .Should().Be(("nightly-sync", OverlapPolicy.Queue, 1, 1, 7L));
+        (recurring.ActiveFrom, recurring.ActiveUntil).Should().Be(((DateTimeOffset?)null, (DateTimeOffset?)null));
         (await store.GetOccurrencesAsync("nightly-sync", Ct)).Should().BeEmpty();
         (await store.GetLastOutcomeAsync("nightly-sync", Ct)).Should().BeNull();
 
         var before = await db.SnapshotAsync();
         (await store.MigrateAsync(Ct)).Should().BeEmpty();
-        await db.ExecuteAsync($"BEGIN;\n{EmbeddedMigrations.All[2].Render("bellhop")}\nCOMMIT;");
-        SchemaSnapshot.Diff(await db.SnapshotAsync(), before).Should().BeEmpty("migration 3 applied again leaves the schema unchanged");
+        await db.ExecuteAsync($"BEGIN;\n{EmbeddedMigrations.All[2].Render("bellhop")}\n{EmbeddedMigrations.All[3].Render("bellhop")}\nCOMMIT;");
+        SchemaSnapshot.Diff(await db.SnapshotAsync(), before).Should().BeEmpty("migrations 3 and 4 applied again leave the schema unchanged");
     }
 
     [Fact]
@@ -104,7 +106,7 @@ public sealed class SchemaUpgradeTests(PostgresServer server)
             },
             "the node ran the job the release before enqueued");
 
-        (await reader.GetSchemaAsync(Ct)).StoredVersion.Should().Be(3);
+        (await reader.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
     }
 
     private static async Task MigrateToVersionTwoAsync(TestDatabase db)

@@ -10,7 +10,7 @@ public enum RecurringMissDropReason
     /// </summary>
     MisfirePolicy = 0,
 
-    /// <summary>A change of the schedule, its time mode or zone, which moved the next run past them.</summary>
+    /// <summary>A change of the schedule, its time mode, zone or validity window, which moved the next run past them.</summary>
     ScheduleChange = 1,
 
     /// <summary>The recurring job was paused while they were overdue.</summary>

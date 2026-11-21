@@ -62,6 +62,18 @@ public sealed record RecurringJobRecord
     /// <summary>Gets whether an operator may edit the definition of a job defined in code.</summary>
     public bool AllowRuntimeOverride { get; init; }
 
+    /// <summary>
+    /// Gets the start of the validity window, the earliest instant of the schedule the trigger creates an occurrence
+    /// for, included; null for no start.
+    /// </summary>
+    public DateTimeOffset? ActiveFrom { get; init; }
+
+    /// <summary>
+    /// Gets the end of the validity window, the latest instant of the schedule the trigger creates an occurrence for,
+    /// included; null for no end.
+    /// </summary>
+    public DateTimeOffset? ActiveUntil { get; init; }
+
     /// <summary>Gets the serialized job each occurrence gets, a JSON document; null for none.</summary>
     public string? Payload { get; init; }
 
@@ -81,8 +93,15 @@ public sealed record RecurringJobRecord
     /// </summary>
     public long Version { get; init; }
 
-    /// <summary>Whether the schedule, time mode and zone are <paramref name="other"/>'s; when one differs, nextRunAt is computed again.</summary>
+    /// <summary>
+    /// Whether the schedule, time mode, zone and validity window are <paramref name="other"/>'s; when one differs,
+    /// nextRunAt is computed again.
+    /// </summary>
     internal bool HasSameScheduleAs(RecurringJobRecord other) =>
+        HasSameRecurrenceAs(other) && ActiveFrom == other.ActiveFrom && ActiveUntil == other.ActiveUntil;
+
+    /// <summary>Whether the schedule, time mode and zone are <paramref name="other"/>'s, so one schedule instance evaluates both.</summary>
+    internal bool HasSameRecurrenceAs(RecurringJobRecord other) =>
         string.Equals(Schedule, other.Schedule, StringComparison.Ordinal) &&
         TimeMode == other.TimeMode &&
         string.Equals(TimeZone, other.TimeZone, StringComparison.Ordinal);
@@ -138,6 +157,11 @@ public sealed record RecurringJobRecord
         if (job.MaxRunAllOccurrences < 1 || job.MaxRunAllOccurrences > MaxRunAllLimit)
         {
             return $"Its MaxRunAllOccurrences is not from 1 to {MaxRunAllLimit}.";
+        }
+
+        if (ValidityWindow.FindProblem(job.ActiveFrom, job.ActiveUntil) is { } windowProblem)
+        {
+            return windowProblem;
         }
 
         return (job.State, job.StateBeforeOrphan) switch
