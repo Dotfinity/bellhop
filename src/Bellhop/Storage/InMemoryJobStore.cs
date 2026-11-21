@@ -226,6 +226,51 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    public Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobs);
+        JobTransition.RequireNode(node, nameof(node));
+        NewJob.RequireBulkEnqueue(jobs, nameof(jobs));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            // Every holder is found, and an Error refusal thrown, before the first insert, so a refused call stores nothing.
+            var holders = new StoredJob?[jobs.Count];
+            for (var index = 0; index < jobs.Count; index++)
+            {
+                var job = jobs[index];
+                if (job.UniqueKey is { } key && FindKeyHolder(key) is { } holder)
+                {
+                    if (job.DuplicatePolicy == DuplicatePolicy.Error)
+                    {
+                        throw new DuplicateJobException(job.Name, key, holder.Id);
+                    }
+
+                    holders[index] = holder;
+                }
+            }
+
+            var now = Now();
+            var creations = new JobCreation[jobs.Count];
+            for (var index = 0; index < jobs.Count; index++)
+            {
+                if (holders[index] is { } holder)
+                {
+                    creations[index] = new JobCreation(holder.Id, JobCreationOutcome.Duplicate);
+                    continue;
+                }
+
+                var stored = Insert(jobs[index], JobState.Enqueued, now, scheduledAt: null, retryAt: null);
+                stored.Record(null, JobState.Enqueued, now, node, JobTransitionReason.Created);
+                creations[index] = new JobCreation(stored.Id, JobCreationOutcome.Created);
+            }
+
+            return Task.FromResult<IReadOnlyList<JobCreation>>(creations);
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);

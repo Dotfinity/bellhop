@@ -302,6 +302,119 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// One statement, with no transaction around it, decides and writes the whole call, whatever its size: each column
+    /// is one array parameter, so a call never nears PostgreSQL's limit on parameters. When the statement loses to a
+    /// create of a key it could not see yet, the unique index fails all of it, and it runs again and then finds that job
+    /// as the holder.
+    /// </remarks>
+    public async Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobs);
+        JobTransition.RequireNode(node, nameof(node));
+        NewJob.RequireBulkEnqueue(jobs, nameof(jobs));
+        ct.ThrowIfCancellationRequested();
+        if (jobs.Count == 0)
+        {
+            return [];
+        }
+
+        var retryFrom = new int[jobs.Count];
+        var retryTo = new int[jobs.Count];
+        var retryDelayTicks = new long[jobs.Sum(static j => j.RetryDelays.Count)];
+        var next = 0;
+        for (var index = 0; index < jobs.Count; index++)
+        {
+            // PostgreSQL arrays count from 1, and a slice includes both ends.
+            retryFrom[index] = next + 1;
+            foreach (var delay in jobs[index].RetryDelays)
+            {
+                retryDelayTicks[next++] = delay.Ticks;
+            }
+
+            retryTo[index] = next;
+        }
+
+        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        {
+            await using var command = _dataSource.CreateCommand(_sql.CreateJobs);
+            var parameters = command.Parameters;
+            Add(parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.Name).ToArray());
+            Add(parameters, "queues", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.Queue).ToArray());
+            Add(parameters, "priorities", NpgsqlDbType.Array | NpgsqlDbType.Integer, jobs.Select(static j => j.Priority).ToArray());
+            Add(parameters, "payloads", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.Payload).ToArray());
+            Add(parameters, "max_attempts", NpgsqlDbType.Array | NpgsqlDbType.Integer, jobs.Select(static j => j.MaxAttempts).ToArray());
+            Add(parameters, "retry_from", NpgsqlDbType.Array | NpgsqlDbType.Integer, retryFrom);
+            Add(parameters, "retry_to", NpgsqlDbType.Array | NpgsqlDbType.Integer, retryTo);
+            Add(parameters, "retry_delay_ticks", NpgsqlDbType.Array | NpgsqlDbType.Bigint, retryDelayTicks);
+            Add(parameters, "timeout_ticks", NpgsqlDbType.Array | NpgsqlDbType.Bigint, jobs.Select(static j => j.Timeout.Ticks).ToArray());
+            Add(parameters, "parent_ids", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.ParentId?.Value).ToArray());
+            Add(parameters, "trace_parents", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.TraceParent).ToArray());
+            Add(parameters, "trace_states", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.TraceState).ToArray());
+            Add(parameters, "unique_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.UniqueKey).ToArray());
+            Add(
+                parameters,
+                "rejects_duplicate",
+                NpgsqlDbType.Array | NpgsqlDbType.Boolean,
+                jobs.Select(static j => j.DuplicatePolicy == DuplicatePolicy.Error).ToArray());
+            Add(parameters, "concurrency_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.ConcurrencyKey).ToArray());
+            Add(parameters, "rate_limit_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.RateLimitKey).ToArray());
+            Add(parameters, "long_runnings", NpgsqlDbType.Array | NpgsqlDbType.Boolean, jobs.Select(static j => j.IsLongRunning).ToArray());
+            Add(parameters, "node", NpgsqlDbType.Text, node);
+            AddChannel(parameters);
+
+            IReadOnlyList<(long? Created, long? Holder, long? RefusedOrdinal, long? RefusedHolder)> rows;
+            try
+            {
+                rows = await ReadAllAsync(
+                    command,
+                    static reader => (
+                        reader.IsDBNull(0) ? (long?)null : reader.GetInt64(0),
+                        reader.IsDBNull(1) ? (long?)null : reader.GetInt64(1),
+                        reader.IsDBNull(2) ? (long?)null : reader.GetInt64(2),
+                        reader.IsDBNull(3) ? (long?)null : reader.GetInt64(3)),
+                    ct).ConfigureAwait(false);
+            }
+            catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
+            {
+                // The key's holder committed after this statement's snapshot; the next run sees it.
+                continue;
+            }
+
+            if (rows.Count != jobs.Count)
+            {
+                throw new InvalidOperationException(
+                    $"A statement of the Bellhop PostgreSQL store returned {rows.Count} rows for {jobs.Count} jobs where it " +
+                    "returns one per job; the schema may have been changed by hand.");
+            }
+
+            if (rows[0] is { RefusedOrdinal: { } ordinal, RefusedHolder: { } refusedHolder })
+            {
+                // Only a job with a unique key has a holder, so the refused job has one.
+                var refused = jobs[(int)ordinal - 1];
+                throw new DuplicateJobException(refused.Name, refused.UniqueKey!, ToJobId(refusedHolder));
+            }
+
+            var creations = new JobCreation[jobs.Count];
+            for (var index = 0; index < rows.Count; index++)
+            {
+                creations[index] = rows[index] switch
+                {
+                    { Created: { } created } => new JobCreation(ToJobId(created), JobCreationOutcome.Created),
+                    { Holder: { } holder } => new JobCreation(ToJobId(holder), JobCreationOutcome.Duplicate),
+                    _ => throw new InvalidOperationException(
+                        "A statement of the Bellhop PostgreSQL store neither created a job nor named the holder of its key; " +
+                        "the schema may have been changed by hand."),
+                };
+            }
+
+            return creations;
+        }
+
+        throw KeyKeptChanging();
+    }
+
+    /// <inheritdoc/>
     public async Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);

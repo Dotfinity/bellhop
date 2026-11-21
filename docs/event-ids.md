@@ -211,6 +211,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2191 | ContinuationCancelled | Information | Continuation {JobId} ("{JobName}") of job {ParentId} was cancelled with its parent's outcome, and its history records why: its parent succeeded and its condition is OnFailure, or its parent, or a job further up the chain, was cancelled. It does not run, and requeuing the parent does not bring it back. |
 | 2192 | ContinuationAdded | Debug | Continuation {JobId} ("{JobName}") was added to job {ParentId} with condition {Condition}, and stored {State}. |
 | 2193 | ChainCreated | Debug | A chain of {StepCount} steps was stored, {CreatedCount} of them new jobs, starting with job {FirstJobId}. |
+| 2200 | JobsCreationFailed | Error | Bellhop could not create the {Count} jobs of a bulk enqueue. The failure is thrown to the caller. When the store failed or did not answer, the jobs may still have been stored, all of them and never only some, and calling again can create them twice unless they have unique keys. |
 | 2210 | ConcurrencyKeyMaxSet | Information | Concurrency key "{Key}" now has Max {Max}: at most that many of its jobs process at once across all nodes. Jobs already running keep running. |
 | 2211 | RateLimitSet | Information | Rate-limit key "{Key}" now has the rate limit {RateLimit} across all nodes. Jobs already running keep running. |
 | 2212 | ThrottleUnchanged | Debug | Throttle key "{Key}" already had {Setting}; nothing changed. |

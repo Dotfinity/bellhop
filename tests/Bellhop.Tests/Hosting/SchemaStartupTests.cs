@@ -540,6 +540,8 @@ public sealed class SchemaStartupTests
 
         public Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ThrottleSettings>>([]);
 
+        public Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
+
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 
         public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);

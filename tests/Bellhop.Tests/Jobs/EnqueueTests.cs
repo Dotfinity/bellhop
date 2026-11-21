@@ -662,6 +662,19 @@ public sealed class EnqueueTests
             return Task.FromResult(new EnqueueResult(new JobId($"fake-{Enqueued.Count}"), WasDuplicate: false));
         }
 
+        public async Task<IReadOnlyList<EnqueueResult>> EnqueueManyAsync<TJob>(
+            IEnumerable<TJob> jobs, Func<TJob, EnqueueOptions?>? options = null, CancellationToken ct = default)
+            where TJob : notnull
+        {
+            var results = new List<EnqueueResult>();
+            foreach (var job in jobs)
+            {
+                results.Add(await EnqueueAsync(job, options?.Invoke(job), ct));
+            }
+
+            return results;
+        }
+
         public Task<EnqueueResult> ScheduleAsync<TJob>(TJob job, DateTimeOffset at, EnqueueOptions? options = null, CancellationToken ct = default)
             where TJob : notnull => EnqueueAsync(job, options, ct);
 
@@ -866,6 +879,9 @@ public sealed class EnqueueTests
         public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => _inner.SetRateLimitAsync(key, limit, ct);
 
         public Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct) => _inner.GetThrottlesAsync(ct);
+
+        public Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<JobCreation>>([]);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.AddAsync(jobId, index, value, ct);
 

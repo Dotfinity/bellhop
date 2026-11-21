@@ -89,6 +89,65 @@ public interface IJobClient
         where TJob : notnull;
 
     /// <summary>
+    /// Stores several jobs as enqueued in one call: every job the call creates is stored, or none is. Each job is
+    /// resolved, checked and serialized as <see cref="EnqueueAsync{TJob}"/> does one, and the first problem with any of
+    /// them fails the call before anything is stored.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The call reaches the store once, whatever its size, and the store writes all of its jobs in one atomic step: no
+    /// reader or worker sees some of them without the rest, and jobs of equal priority are claimed in the call's order.
+    /// A call that fails because the store failed or did not answer may still have stored all of the jobs, never only
+    /// some; calling again can create them twice unless they have unique keys.
+    /// </para>
+    /// <para>
+    /// A job whose unique key an active job holds is not created under <see cref="DuplicatePolicy.Ignore"/> or
+    /// <see cref="DuplicatePolicy.ReplaceSchedule"/> (which, as nothing is scheduled, behaves as Ignore): its result is
+    /// that job's id with <see cref="EnqueueResult.WasDuplicate"/> set, and the rest of the call is stored. When any such
+    /// job's policy is <see cref="DuplicatePolicy.Error"/>, the call stores none of its jobs. Two jobs of one call may not
+    /// have the same unique key, whatever the policy.
+    /// </para>
+    /// <para>
+    /// Each job created raises OnEnqueued, in the call's order, once all of them are stored. Not supported yet when the
+    /// node runs jobs inline.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TJob">The job type.</typeparam>
+    /// <param name="jobs">The jobs, in order; enumerated once.</param>
+    /// <param name="options">
+    /// Called once for each job, in order, for that job's settings, or null for the job type's; so each job can have
+    /// its own unique key. Null for the job type's settings for every job.
+    /// </param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// One result per job, in the call's order: the new job's id; or, when an active job holds the job's unique key and
+    /// it was not created, that job's id with <see cref="EnqueueResult.WasDuplicate"/> set. An empty list for no jobs.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobs"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// A job is null; two jobs have the same unique key; or, for a job, the queue or the unique key is blank, padded,
+    /// longer than <see cref="NewJob.MaxQueueLength"/> or <see cref="NewJob.MaxUniqueKeyLength"/>, or holds a control
+    /// character or an unpaired surrogate, or the duplicate policy is not a defined value. The message names the job's
+    /// index where it is the call's own check. Nothing was stored.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">A job's type is not registered, or the node is not running.</exception>
+    /// <exception cref="DuplicateJobException">
+    /// An active job holds the unique key of a job whose duplicate policy is <see cref="DuplicatePolicy.Error"/>; none
+    /// of the call's jobs was stored, and nothing was changed.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// The node runs jobs inline; or, for a job, the options set a setting this version does not support, or a
+    /// transaction on a store without transactional enqueue, or a unique key on a store that cannot keep one. Nothing was
+    /// stored.
+    /// </exception>
+    /// <exception cref="JobPayloadException">The serializer could not write a job.</exception>
+    /// <exception cref="JobPayloadTooLargeException">A serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<EnqueueResult>> EnqueueManyAsync<TJob>(
+        IEnumerable<TJob> jobs, Func<TJob, EnqueueOptions?>? options = null, CancellationToken ct = default)
+        where TJob : notnull;
+
+    /// <summary>
     /// Schedules a job for a point in time. It is stored as scheduled when that time is still in the future by the
     /// store's clock, and enqueued at once when it is not; either way its scheduledAt records <paramref name="at"/>.
     /// </summary>

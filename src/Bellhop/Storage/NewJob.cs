@@ -220,6 +220,37 @@ public sealed class NewJob
     /// </summary>
     public DuplicatePolicy DuplicatePolicy { get; }
 
+    /// <summary>Checks what every store refuses in a call of <see cref="IJobStore.CreateJobsAsync"/> before it stores anything.</summary>
+    /// <exception cref="ArgumentException">
+    /// A job is null, has a time or a delay, or has the unique key of an earlier job of the list. The message names the
+    /// indexes, never the key, which can carry application data.
+    /// </exception>
+    internal static void RequireBulkEnqueue(IReadOnlyList<NewJob> jobs, string parameterName)
+    {
+        Dictionary<string, int>? keys = null;
+        for (var index = 0; index < jobs.Count; index++)
+        {
+            var job = jobs[index] ?? throw new ArgumentException($"The job at index {index} is null; nothing was stored.", parameterName);
+            if (job.ScheduledAt is not null || job.Delay is not null)
+            {
+                throw new ArgumentException(
+                    $"The job at index {index} has a time or a delay, but a bulk create only enqueues; nothing was stored.", parameterName);
+            }
+
+            if (job.UniqueKey is { } key)
+            {
+                keys ??= new(StringComparer.Ordinal);
+                if (!keys.TryAdd(key, index))
+                {
+                    throw new ArgumentException(
+                        $"The jobs at indexes {keys[key]} and {index} have the same unique key, and one call can create only " +
+                        "one job per key; nothing was stored.",
+                        parameterName);
+                }
+            }
+        }
+    }
+
     /// <summary>
     /// Gets the job's concurrency key, as filled at enqueue: no claim makes more <see cref="JobState.Processing"/> jobs
     /// with it, across all nodes, than the key's Max (1 when none is set). Compared ordinally; null when the job has none.

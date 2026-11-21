@@ -49,6 +49,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _nodeReads;
     private int _jobReads;
     private int _notificationLeaseCalls;
+    private int _bulkCreateCalls;
     private Exception? _schemaFailure;
 
     public IJobStore Inner => inner;
@@ -285,6 +286,21 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     /// <summary>Replaces the inner store's answer to CreateJobAsync, as a store that breaks the contract would.</summary>
     public Func<JobCreation, JobCreation>? ChangeCreation { get; set; }
+
+    /// <summary>The CreateJobsAsync calls that reached this store, failed ones included.</summary>
+    public int BulkCreateCalls => Volatile.Read(ref _bulkCreateCalls);
+
+    /// <summary>Thrown by CreateJobsAsync instead of storing the jobs, as by a store that cannot be reached.</summary>
+    public Exception? BulkCreateFailure { get; set; }
+
+    /// <summary>Thrown by CreateJobsAsync after the inner store stored the jobs, as by a store whose answer was lost.</summary>
+    public Exception? BulkCreateAnswerLost { get; set; }
+
+    /// <summary>Awaited by CreateJobsAsync, with the call's token, before it stores the jobs.</summary>
+    public Task? HoldBulkCreation { get; set; }
+
+    /// <summary>Replaces the inner store's answer to CreateJobsAsync, as a store that breaks the contract would.</summary>
+    public Func<IReadOnlyList<JobCreation>, IReadOnlyList<JobCreation>?>? ChangeBulkCreations { get; set; }
 
     /// <summary>Called on each promotion, before the inner store promotes.</summary>
     public Action? OnPromote { get; set; }
@@ -1106,6 +1122,28 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         AfterControlAsync(CallAsync(() => inner.SetRateLimitAsync(key, limit, ct), null));
 
     public Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct) => AfterControlAsync(inner.GetThrottlesAsync(ct));
+
+    public async Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _bulkCreateCalls);
+        if (HoldBulkCreation is { } hold)
+        {
+            await hold.WaitAsync(ct);
+        }
+
+        if (BulkCreateFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        var creations = await inner.CreateJobsAsync(jobs, node, ct);
+        if (BulkCreateAnswerLost is { } lost)
+        {
+            throw lost;
+        }
+
+        return ChangeBulkCreations is { } change ? change(creations)! : creations;
+    }
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

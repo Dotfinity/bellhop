@@ -1065,6 +1065,12 @@ internal static partial class BellhopLog
         Message = "A chain of {StepCount} steps was stored, {CreatedCount} of them new jobs, starting with job {FirstJobId}.")]
     public static partial void ChainCreated(ILogger logger, int stepCount, int createdCount, JobId firstJobId);
 
+    [LoggerMessage(EventId = 2200, EventName = "JobsCreationFailed", Level = LogLevel.Error,
+        Message = "Bellhop could not create the {Count} jobs of a bulk enqueue. The failure is thrown to the caller. When the " +
+            "store failed or did not answer, the jobs may still have been stored, all of them and never only some, and calling " +
+            "again can create them twice unless they have unique keys.")]
+    public static partial void JobsCreationFailed(ILogger logger, int count, Exception exception);
+
     [LoggerMessage(EventId = 2210, EventName = "ConcurrencyKeyMaxSet", Level = LogLevel.Information,
         Message = "Concurrency key \"{Key}\" now has Max {Max}: at most that many of its jobs process at once across all " +
             "nodes. Jobs already running keep running.")]

@@ -1448,4 +1448,51 @@ public interface IJobStore : IJobIndex
     /// <returns>The settings as they are now.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Stores several new jobs as enqueued, each as <see cref="CreateJobAsync"/> stores one without a time, all in one
+    /// atomic step that reads the store's clock once: every job the call creates is stored, or none is, and no reader or
+    /// claimer ever sees some of them without the rest.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Each created job is <see cref="JobState.Enqueued"/>, with the history <see cref="CreateJobAsync"/> starts, and the
+    /// jobs enter Enqueued in the list's order, so a claim takes equal-priority jobs of one call in that order.
+    /// </para>
+    /// <para>
+    /// A job whose unique key an active job holds is not created; its result is that job's id as
+    /// <see cref="JobCreationOutcome.Duplicate"/>, and the holder is left as it was, whatever the policy, since nothing is
+    /// scheduled for <see cref="DuplicatePolicy.ReplaceSchedule"/> to move. The rest of the call is stored. But when any
+    /// such job's policy is <see cref="DuplicatePolicy.Error"/>, the call stores nothing and throws
+    /// <see cref="DuplicateJobException"/> for the first such job in the list. The check of the keys and the write are
+    /// one atomic step against every other call, as in <see cref="CreateJobAsync"/>.
+    /// </para>
+    /// <para>
+    /// One call is one round-trip to the store, whatever its size: a store must not split it into several writes. A call
+    /// whose outcome is unknown, such as one that timed out, may have stored all of its jobs, never only some; repeating
+    /// it can store them twice unless they have unique keys.
+    /// </para>
+    /// <para>
+    /// A store that cannot keep something a job asks for throws <see cref="NotSupportedException"/> and stores nothing.
+    /// </para>
+    /// </remarks>
+    /// <param name="jobs">The jobs to store, in order; none with a time or a delay.</param>
+    /// <param name="node">The id of the node that creates them.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// One result per job, in the list's order: the new job's id as <see cref="JobCreationOutcome.Created"/>, or the id of
+    /// the active job that holds its unique key as <see cref="JobCreationOutcome.Duplicate"/>. An empty list for an empty list.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobs"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="node"/> is not a valid node id, or a job is null, has a time or a delay, or has the same unique key
+    /// (compared ordinally) as another job of the list; nothing was stored.
+    /// </exception>
+    /// <exception cref="DuplicateJobException">
+    /// An active job holds the unique key of a job whose policy is <see cref="DuplicatePolicy.Error"/>; nothing was stored
+    /// or changed.
+    /// </exception>
+    /// <exception cref="NotSupportedException">The store cannot keep something a job asks for; nothing was stored.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct);
 }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Serialization;
@@ -326,6 +327,148 @@ internal sealed class JobClient(
         }
 
         return new EnqueueResult(created, WasDuplicate: false);
+    }
+
+    public async Task<IReadOnlyList<EnqueueResult>> EnqueueManyAsync<TJob>(
+        IEnumerable<TJob> jobs, Func<TJob, EnqueueOptions?>? options = null, CancellationToken ct = default)
+        where TJob : notnull
+    {
+        ArgumentNullException.ThrowIfNull(jobs);
+        ct.ThrowIfCancellationRequested();
+
+        // Read before any await, as for an enqueue: every job created during an execution is that execution's child.
+        var execution = running.JobContext;
+        if (bellhop.RunsJobsInline)
+        {
+            throw new NotSupportedException(
+                $"{nameof(IJobClient)}.{nameof(EnqueueManyAsync)} is not supported yet when the node runs jobs inline, so " +
+                $"nothing was stored. Enqueue the jobs one by one with {nameof(IJobClient)}.{nameof(EnqueueAsync)}, which runs " +
+                "each before it returns.");
+        }
+
+        var prepared = jobs.TryGetNonEnumeratedCount(out var known) ? new List<PreparedJob>(known) : [];
+        try
+        {
+            // Every job is prepared before the store is asked, so a job that cannot be stored stores none.
+            Dictionary<string, int>? keyIndexes = null;
+            foreach (var job in jobs)
+            {
+                var index = prepared.Count;
+                if (job is null)
+                {
+                    throw new ArgumentException($"The job at index {index} is null, so nothing was stored.", nameof(jobs));
+                }
+
+                prepared.Add(await PrepareAsync(
+                    job, typeof(TJob), options?.Invoke(job), at: null, delay: null, execution?.JobId, execution, TelemetryNames.Enqueue,
+                    transactionRefusal: "A bulk enqueue cannot be made inside the application's database transaction in this version of Bellhop",
+                    ct)
+                    .ConfigureAwait(false));
+                if (prepared[index].Request.UniqueKey is { } key && !(keyIndexes ??= new(StringComparer.Ordinal)).TryAdd(key, index))
+                {
+                    throw new ArgumentException(
+                        $"The jobs at indexes {keyIndexes[key]} and {index} have the same unique key, so nothing was stored. " +
+                        "One call can create only one job per unique key.",
+                        nameof(options));
+                }
+            }
+
+            if (prepared.Count == 0)
+            {
+                // Even a call with nothing to store needs a running node.
+                _ = node.Get();
+                return [];
+            }
+
+            var store = prepared[0].Store;
+            var requests = prepared.ConvertAll(job => job.Request);
+            IReadOnlyList<JobCreation> creations;
+            try
+            {
+                creations = await CallStoreAsync(
+                    async () => OnePerJob(store, await store.CreateJobsAsync(requests, identity.Id, ct).ConfigureAwait(false), requests.Count),
+                    exception => BellhopLog.JobsCreationFailed(logger, requests.Count, exception),
+                    ct,
+                    isRejection: static exception => exception is NotSupportedException or DuplicateJobException)
+                    .ConfigureAwait(false);
+            }
+            catch (DuplicateJobException exception) when (exception is { JobName: { } name, ExistingJobId: { } holder })
+            {
+                BellhopLog.DuplicateJobRejected(logger, name, holder);
+                throw;
+            }
+
+            return await ReadBulkAsync(prepared, creations, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            prepared.ForEach(job => BellhopTracing.Failed(job.Producer, exception));
+            throw;
+        }
+        finally
+        {
+            prepared.ForEach(job => tracing.End(job.Producer));
+        }
+    }
+
+    /// <exception cref="InvalidOperationException">The store did not return one creation per job.</exception>
+    private static IReadOnlyList<JobCreation> OnePerJob(IJobStore store, IReadOnlyList<JobCreation>? creations, int count)
+    {
+        var nullAt = -1;
+        for (var i = 0; creations is not null && i < creations.Count; i++)
+        {
+            if (creations[i] is null)
+            {
+                nullAt = i;
+                break;
+            }
+        }
+
+        if (creations is not null && creations.Count == count && nullAt < 0)
+        {
+            return creations;
+        }
+
+        var answer = creations is null ? "no" : creations.Count.ToString(CultureInfo.InvariantCulture);
+        var nullResult = nullAt >= 0 ? $", result {nullAt} null" : "";
+        throw new InvalidOperationException(
+            $"The store {store.GetType().FullName} returned {answer} results from CreateJobsAsync for {count} jobs{nullResult}; " +
+            "it must return one per job, in the call's order.");
+    }
+
+    /// <summary>
+    /// Reads the store's answer to a bulk enqueue and reports each job it created, once the whole answer is known to keep
+    /// the contract, so no event names a job the store did not keep.
+    /// </summary>
+    private async Task<List<EnqueueResult>> ReadBulkAsync(List<PreparedJob> prepared, IReadOnlyList<JobCreation> creations, CancellationToken ct)
+    {
+        var results = new List<EnqueueResult>(prepared.Count);
+        for (var i = 0; i < prepared.Count; i++)
+        {
+            var (job, creation) = (prepared[i], creations[i]);
+            job.Producer?.SetTag(TelemetryNames.MessageId, creation.JobId.Value);
+
+            // The store refuses an Error call as a whole, by throwing; a duplicate answered for one means it stored the rest.
+            if (creation.Outcome == JobCreationOutcome.Duplicate && job.Request is { UniqueKey: not null, DuplicatePolicy: DuplicatePolicy.Error })
+            {
+                throw new InvalidOperationException(
+                    $"The store {job.Store.GetType().FullName} reported job {creation.JobId} as holding the unique key of a job " +
+                    $"under {nameof(DuplicatePolicy)}.{nameof(DuplicatePolicy.Error)} in CreateJobsAsync; it must store none " +
+                    $"of the call's jobs and throw {nameof(DuplicateJobException)}.");
+            }
+
+            results.Add(ResolveDuplicate(job, creation, hasTime: false) ?? new EnqueueResult(creation.JobId, WasDuplicate: false));
+        }
+
+        for (var i = 0; i < prepared.Count; i++)
+        {
+            if (!results[i].WasDuplicate)
+            {
+                await CreatedAsync(prepared[i], results[i].JobId, inApplicationTransaction: false, ct).ConfigureAwait(false);
+            }
+        }
+
+        return results;
     }
 
     public async Task<EnqueueResult> ContinueWithAsync<TJob>(
@@ -754,8 +897,12 @@ internal sealed class JobClient(
 
     // isRejection picks out what the store's contract documents as rejecting the call before anything is stored: the
     // caller's mistake, thrown without the log entry that says the job may have been stored.
-    private async Task<T> CallStoreAsync<T>(
-        Func<Task<T>> call, string jobName, string queue, CancellationToken ct, Func<Exception, bool>? isRejection = null)
+    private Task<T> CallStoreAsync<T>(
+        Func<Task<T>> call, string jobName, string queue, CancellationToken ct, Func<Exception, bool>? isRejection = null) =>
+        CallStoreAsync(call, exception => BellhopLog.JobCreationFailed(logger, jobName, queue, exception), ct, isRejection);
+
+    private static async Task<T> CallStoreAsync<T>(
+        Func<Task<T>> call, Action<Exception> logFailure, CancellationToken ct, Func<Exception, bool>? isRejection = null)
     {
         try
         {
@@ -763,7 +910,7 @@ internal sealed class JobClient(
         }
         catch (Exception exception) when (!IsCallersCancellation(exception, ct) && isRejection?.Invoke(exception) != true)
         {
-            BellhopLog.JobCreationFailed(logger, jobName, queue, exception);
+            logFailure(exception);
             throw;
         }
     }

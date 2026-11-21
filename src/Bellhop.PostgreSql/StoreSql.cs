@@ -145,6 +145,60 @@ internal sealed class StoreSql
         // transaction's start, which may be long past, so the statement's own time is used.
         CreateJobInTransaction = CreateJobStatement(string.Empty, "statement_timestamp()");
 
+        // One row per job, in the call's order: the job created, or the active job holding its key. When a job under the
+        // Error policy has a holder, nothing is written and every row names the first such job and its holder. A create
+        // of a key that this statement could not see yet fails the whole statement on the unique index, and the caller
+        // runs it again. Ids and enqueue orders are drawn in the call's order, so both follow it whatever order the rows
+        // are written or returned in. Each job's retry delays are its slice of one flat array; the slice's colon is spaced,
+        // as Npgsql would read ":retry_to" as a parameter.
+        CreateJobs = $"""
+            WITH input AS (
+                SELECT *
+                FROM unnest(@names, @queues, @priorities, @payloads, @max_attempts, @retry_from, @retry_to, @timeout_ticks,
+                    @parent_ids, @trace_parents, @trace_states, @unique_keys, @rejects_duplicate, @concurrency_keys,
+                    @rate_limit_keys, @long_runnings)
+                    WITH ORDINALITY AS i(name, queue, priority, payload, max_attempts, retry_from, retry_to, timeout_ticks,
+                        parent_id, trace_parent, trace_state, unique_key, rejects_duplicate, concurrency_key, rate_limit_key,
+                        long_running, ord)
+            ), holder AS (
+                SELECT j.id, j.unique_key
+                FROM {s}.jobs AS j
+                WHERE j.unique_key = ANY(@unique_keys) AND j.state IN ({active})
+                FOR UPDATE
+            ), held AS (
+                SELECT i.ord, i.rejects_duplicate, holder.id AS holder_id
+                FROM input AS i
+                JOIN holder ON holder.unique_key = i.unique_key
+            ), refused AS (
+                SELECT ord, holder_id FROM held WHERE rejects_duplicate ORDER BY ord LIMIT 1
+            ), planned AS (
+                SELECT i.*, nextval(pg_get_serial_sequence('{s}.jobs', 'id')) AS id, {nextEnqueueOrder} AS enqueue_order
+                FROM input AS i
+                WHERE NOT EXISTS (SELECT 1 FROM refused) AND NOT EXISTS (SELECT 1 FROM held WHERE held.ord = i.ord)
+                ORDER BY i.ord
+            ), job AS (
+                INSERT INTO {s}.jobs (id, name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
+                    max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key,
+                    concurrency_key, rate_limit_key, long_running)
+                OVERRIDING SYSTEM VALUE
+                SELECT id, name, queue, priority, {enqueued}, payload, now(), now(), enqueue_order,
+                    max_attempts, (@retry_delay_ticks::bigint[])[retry_from : retry_to], timeout_ticks, parent_id, trace_parent,
+                    trace_state, unique_key, concurrency_key, rate_limit_key, long_running
+                FROM planned
+                RETURNING id
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+                SELECT id, NULL, {enqueued}, now(), @node, {Number(JobTransitionReason.Created)} FROM job
+            )
+            SELECT planned.id, held.holder_id, refused.ord, refused.holder_id,
+                CASE WHEN i.ord = 1 AND EXISTS (SELECT 1 FROM planned) THEN pg_notify(@channel, '')::text END AS notified
+            FROM input AS i
+            LEFT JOIN planned ON planned.ord = i.ord
+            LEFT JOIN held ON held.ord = i.ord
+            LEFT JOIN refused ON true
+            ORDER BY i.ord
+            """;
+
         GetJob = $"SELECT {JobColumns("j")} FROM {s}.jobs AS j WHERE j.id = @id";
 
         PromoteDueJobs = $"""
@@ -1095,6 +1149,8 @@ internal sealed class StoreSql
 
     /// <summary><see cref="CreateJob"/> for a statement run in the application's own transaction: the holder is not locked.</summary>
     public string CreateJobInTransaction { get; }
+
+    public string CreateJobs { get; }
 
     public string GetJob { get; }
 
