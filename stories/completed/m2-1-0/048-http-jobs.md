@@ -273,4 +273,149 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: done (2026-11-21)
+
+### What was built
+
+- **HTTP jobs, opt-in.** `BellhopBuilder.AddHttpJobs()` registers `HttpRequestJob` (job name `Bellhop.HttpRequest`) with its built-in handler, IHttpClientFactory and the default named client `Bellhop` (a SocketsHttpHandler that follows no redirect itself and keeps no cookies). A node that does not call it neither creates nor runs HTTP jobs, so no existing node's handler list changed.
+- **Named registrations.** `services.AddHttpClient(name).UseForBellhopHttpJobs(params string[] hosts)` opts a registration in. A job names it in `ClientName`; a name that is not opted in fails the attempt as an ordinary failure. The opt-in:
+  - turns off the primary handler's own redirects (SocketsHttpHandler or HttpClientHandler) through an `IHttpMessageHandlerBuilderFilter` that runs after all other configuration, writing only when the value is still true;
+  - installs the connect-time guard (below) on a SocketsHttpHandler primary that has no ConnectCallback of its own;
+  - redacts every header value in Microsoft.Extensions.Http's own logging, even after an earlier `RedactLoggedHeaders` override;
+  - with hosts, binds the registration to them: a job using it toward any other host is refused, so its credentials cannot be sent to another allowlisted host (a review finding; see below).
+- **Options.** `BellhopOptions.DestinationAllowlist` (empty by default) and `BellhopOptions.MaxRedirects` (0 by default, 0 to 20), per node, read at start like the other options and validated there.
+- **Execution.** The handler checks the stored payload again, checks the destination, sends through `IHttpClientFactory.CreateClient(job.ClientName)` with the HttpClient's own timeout off and the job's Timeout over the whole exchange, follows same-origin redirects up to MaxRedirects (re-checking every hop), reads the body with a hard bound, and judges status and predicate. Success returns `HttpJobResponse`, stored as the job's result through ST-040's result path. A failed judgement stores the masked response in the job parameter `Bellhop.FailedResponse` and throws `HttpRequestJobException`.
+- **Refusals.** `OutboundRequestRefusedException : PermanentJobFailureException`, with `Rule` (`OutboundRule.DestinationAllowlist`, `PrivateAddress`, `PayloadCredentials`) and `Host`, dead-letters the job at once (reason PermanentFailure) and logs warning 2240.
+- **Creation-time check.** `JobPayloads.Write`, the one path every creation takes, refuses an invalid HttpRequestJob with ArgumentException before anything is stored.
+- **Dashboard.** The job detail masks an HTTP job's payload at JSON level, by job name.
+- **Docs.** An "HTTP jobs" section in `docs/concepts.md` with a compiled snippet (`Concepts/HttpJobs.cs`), and row 2240 in `docs/event-ids.md`.
+
+### Decisions on the open questions
+
+1. **Allowlist and MaxRedirects: where, scope, syntax.**
+   - Both are flat `BellhopOptions` (`Bellhop:DestinationAllowlist:0`, `Bellhop:MaxRedirects`), per node, read at start. They apply to every outbound call Bellhop makes; ST-050's webhooks are to use the same guard (`DestinationGuard`).
+   - An entry is an exact host name, an IP literal (IPv6 with or without brackets), or `*.example.com`, which covers every subdomain at any depth but not `example.com` itself and never an IP address. Case-insensitive, IDN compared in punycode, one trailing dot ignored, IP literals canonicalized (so `2130706433`, `0177.0.0.1`, `0x7f.1` and `127.1` all equal `127.0.0.1`). Entries with a scheme, port, path, query, user information, `*` alone, a wildcard elsewhere than the leading label or over an IP address fail the start. Ports are not part of an entry: an allowed host is allowed on any port.
+   - Trade-off: one node-wide list. Per-registration hosts (`UseForBellhopHttpJobs(hosts)`) narrow it per client; there is no per-job allowlist.
+2. **Which addresses are private, and several addresses.**
+   - Every address that is not globally reachable: IPv4 0/8, 10/8, 100.64/10, 127/8, 169.254/16 (169.254.169.254 included), 172.16/12, 192.0.0/24, 192.168/16, 198.18/15, 224/4, 240/4; IPv6 ::, ::1, fc00::/7, fe80::/10, fec0::/10, ff00::/8, 100::/64, 64:ff9b:1::/48 and Teredo 2001::/32; IPv4-mapped, IPv4-compatible, NAT64 (64:ff9b::/96) and 6to4 addresses are judged by the IPv4 address they carry. An unknown address family counts as private.
+   - A name is refused when **any** of its addresses is private.
+   - Not included: the documentation ranges (192.0.2/24, 198.51.100/24, 203.0.113/24, 2001:db8::/32) and 192.88.99/24 (see the findings).
+3. **Another scheme or port; registrations that follow redirects.**
+   - A redirect is followed only to the same scheme, host and port, and never to a URL with user information. Another scheme or port is another host.
+   - Bellhop follows redirects itself. The opt-in turns off a SocketsHttpHandler or HttpClientHandler primary's own redirects after the application's configuration, whatever the order of calls. A primary handler of another type is trusted not to follow redirects (documented).
+4. **Names, defaults, opt-in, unregistered client.**
+   - `HttpRequestJob` properties, each with a camelCase `[JsonPropertyName]` so the JSON shape does not depend on the serializer's naming policy: `method` (GET by default; GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS), `url` (absolute http or https), `headers`, `sensitiveHeaders`, `body`, `contentType`, `clientName` (`Bellhop` by default), `timeout` (30 s, at most 1 day), `acceptedStatusCodes` (empty = any 2xx), `successPredicate`, `responseCaptureLimit` (64 KiB by default, 0 to 1 MiB).
+   - `HttpSuccessPredicate`: `{"path": "$.status", "equals": "ok"}` or `{"path": "$.id", "exists": true}` (C# `Path`, `EqualTo`, `Exists`). `HttpJobResponse`: `statusCode`, `headers`, `body`, `bodyTruncated`.
+   - Worker nodes handle HTTP jobs only after `AddHttpJobs()`.
+   - A client name that is not opted in fails the attempt as an ordinary failure, whose message names the registration to add (IHttpClientFactory would otherwise hand out an unconfigured client).
+5. **What the capture limit cuts, failed responses, ResultSizeLimit.**
+   - The limit cuts the body only, and bounds the stored body's UTF-8 bytes (an undecodable byte becomes U+FFFD, so the decoded text is cut again to fit). `bodyTruncated` says it was cut. The predicate is judged on the body as it arrived, read up to 1 MiB; a longer body with a predicate fails the attempt.
+   - A failed attempt's response is kept in the job parameter `Bellhop.FailedResponse`. A later failed attempt's response replaces it; an attempt that gets no response (timeout, transport error) leaves the earlier one, so it is the last attempt that **got** a response. A success leaves it in place. `JobParameters` has no remove.
+   - The success result meets ResultSizeLimit exactly as any result (ST-040: only the mark and warning 2201 when over). A kept failed response over ResultSizeLimit is kept with its headers and an empty body.
+   - Trade-off: no new store member or column; the failed response is visible wherever parameters are (dashboard included), already masked.
+6. **Wording and exception types.**
+   - Refusal at run: `OutboundRequestRefusedException`, message naming the rule, the host only (never path, query, headers or body) and, for per-registration hosts, the registration, e.g. "The HTTP job's destination host other.example.com is not on the destination allowlist (BellhopOptions.DestinationAllowlist), so the request was refused before it was sent."
+   - Rejection at creation: `ArgumentException` (parameter `job`), "The HTTP job is not valid, so nothing was stored. …", which for credentials says to set them on a named HttpClient registration opted in with UseForBellhopHttpJobs and reference it with ClientName.
+   - Not accepted / predicate: `HttpRequestJobException` with `StatusCode`; timeout: `TimeoutException`; transport and name-resolution errors: `HttpRequestException`.
+7. **Configuration rejection, reload, other creation paths.**
+   - A configured recurring HTTP job with a credential fails the start, as recurring REQ-210 does for any invalid entry; on a hot reload the whole reload is refused (event 2173) and the previous definitions stay, as recurring REQ-232 does. Nothing new was added: the readers already turn ArgumentException into a rejection.
+   - Because the check is in `JobPayloads.Write`, it covers every creation path: enqueue, both schedules, bulk enqueue, continuations, chains, batch members (the same PrepareAsync path; ST-039 merged after the tests were written, so this path is covered by construction, not by a test of its own), recurring in code, recurring at runtime and in configuration, and occurrences.
+8. **A stored payload with credentials anyway.** It is never sent: the handler checks the payload again and dead-letters the job at once with rule PayloadCredentials. Dropping the header and sending was rejected, since an unauthenticated request can still have effects.
+9. **How a header is marked [Sensitive]; response headers; traces; Microsoft.Extensions.Http logging.**
+   - A header is marked by naming it in `sensitiveHeaders` (any letter case); there is no [Sensitive] attribute yet (ST-045 adds payload properties).
+   - Masked as `***`: in the dashboard's payload (JSON level, every duplicate, any case, fail closed: a payload that is not a JSON object, has no `url`, or has `headers`/`sensitiveHeaders`/`url` of the wrong shape is replaced by a notice), and in stored responses (results and the kept failed response): the marked names plus Authorization, Proxy-Authorization, Cookie and Set-Cookie always.
+   - URL user information is masked too (`https://***@host/…`) in the dashboard's payload and in a stored `Location`/`Content-Location` response header, though a URL with user information is refused at creation and at run.
+   - Bellhop's own log lines and messages carry only the host. Microsoft.Extensions.Http's logging counts as logs: the opt-in redacts every header value. It still writes the request URL; .NET redacts the query, not the path.
+   - Traces: Bellhop adds no span attribute with headers.
+10. **TECH-8: Microsoft.Extensions.Http and JSONPath.**
+    - Microsoft.Extensions.Http (10.0.15) is allowed in core: TECH-112's source names it HTTP jobs' only dependency, and the dependency audit already allows Microsoft.Extensions.* (`DependencyAuditTests.ExtensionsAndMicrosoftBclPackages_AreAllowedInTheCore`). Trade-off: it is not an abstractions package, and it brings Microsoft.Extensions.Logging, Diagnostics and Options with it into every application that references core, HTTP jobs used or not. The literal reading of TECH-8 would forbid it; the owner should confirm (see the questions).
+    - JSONPath is a minimal subset written in Bellhop (`JsonPathSubset`): `$`, `.name`, `['name']`/`["name"]` and `[n]`, at most 1,000 characters and 100 segments, checked at creation. No wildcards, filters, slices or recursive descent. `equals` matches a JSON string exactly, or a number, `true`, `false` or `null` by its JSON text; `exists` matches presence (a JSON null is present).
+
+### Deviations from the spec, all stricter
+
+- **DNS rebinding is caught where it can be.** INV-402's notes accept that the check is made before the request. At the coordinator's request after the security review, the rule is also enforced when the connection is made: on a SocketsHttpHandler primary without a ConnectCallback of its own (the default `Bellhop` client, and a plain `AddHttpClient(name)` on .NET 10), a host covered only by a wildcard is resolved once, refused if any address is private, and connected to exactly those addresses. It applies only to Bellhop's own requests (marked with a request option), and not through a proxy. With an HttpClientHandler or other primary, an application ConnectCallback, or a proxy, only the check before the request holds; the docs say so.
+- **Credentials stay with their registration's hosts.** INV-404 only moves credentials onto registrations. Both reviews found that a payload could pair a credential-bearing registration with any allowlisted host (for example a wildcard webhook subdomain). `UseForBellhopHttpJobs(hosts)` binds a registration to its hosts; without hosts it behaves as the spec says. The docs example lists its hosts.
+- **More is refused at creation:** Host, Content-Length, Transfer-Encoding, Connection, Upgrade and Content-Type headers (use ContentType); body headers without a body; header values outside visible ASCII, space and tab; a ContentType with a non-UTF-8 charset; methods other than the seven above; non-http(s) and relative URLs.
+
+### Contracts
+
+- **New public types** (`Bellhop.Http`): `HttpRequestJob`, `HttpSuccessPredicate`, `HttpJobResponse`, `OutboundRule`, `OutboundRequestRefusedException`, `HttpRequestJobException`; `BellhopHttpClientBuilderExtensions.UseForBellhopHttpJobs(this IHttpClientBuilder, params string[] hosts)` in Microsoft.Extensions.DependencyInjection.
+- **Changed public types:** `BellhopBuilder.AddHttpJobs()`, `BellhopOptions.DestinationAllowlist`, `BellhopOptions.MaxRedirects`.
+- **Package:** core references Microsoft.Extensions.Http 10.0.15.
+- **Log ids:** 2240 OutboundRequestRefused (Warning), from the core job range 2240–2249; `docs/event-ids.md` regenerated.
+- **Job parameter key:** `Bellhop.FailedResponse`. **Dashboard API:** an HTTP job's `payload` is masked (openapi.json description updated).
+- **Not changed:** IJobStore (no member), the PostgreSQL schema (no migration), JobTransitionReason (no value).
+
+### Inspection
+
+- **TECH-113:** the HTTP-job path takes its client from IHttpClientFactory by the payload's client name, `src/Bellhop/Http/HttpRequestJobHandler.cs:74` (`clientFactory.CreateClient(job.ClientName)`), and constructs no HttpClient. The core package references Microsoft.Extensions.Http (`src/Bellhop/Bellhop.csproj:18`). The only HttpClient-adjacent construction in core is the default registration's primary SocketsHttpHandler in `BellhopBuilder.AddHttpJobs`.
+- **TECH-114:** the public shape is listed under question 4. Trim analysis (TECH-3) and the core dependency audit (TECH-8) pass in the gate. A trimmed or AOT application must add HttpRequestJob, HttpSuccessPredicate and HttpJobResponse to its JsonSerializerContext (documented).
+
+### Review changes (2026-11-21)
+
+**Code review (dotnet-code-reviewer).** No High findings.
+- M1 (credentials to any allowlisted host) and the security review's one finding: per-registration hosts, fix commit `fix: send a registration's credentials only to the hosts it lists`.
+- M2 (filter throws on a shared, used handler): writes only when needed (`fix: leave a shared primary handler's redirect setting alone…`).
+- M3 (stale kept response): documented as the last attempt that got a response, pinned by a 503-then-timeout test.
+- M4 (unbounded kept response): `fix: keep a stored response body within its byte limits`.
+- M5: these Notes.
+- L1: `fix: say a refused request was refused before it was sent` (2240 text and messages; "nothing was sent" was wrong for a refused redirect hop).
+- L2 and L3: in the URL masking and readable-payload fixes. L4: `fix: refuse header values and charsets that can only fail when sent`. L5: `fix: treat local-use NAT64 and discard-only IPv6 as private`. L6: Timeout docs. L7 and L8: `test: steady the HTTP job tests…` (a held, non-listening port for "refused connection", the TLS test asserting the message, a comment without a spec id).
+- L9 (JobPayloads knows one job type): kept; a per-registration validation hook is the way if another built-in job needs one.
+
+**Security review.**
+- The `/security-review` sub-task over `main...HEAD` found no bypass of the allowlist, private-address, redirect or credential rules (it checked Uri-versus-connect parsing, IDN, trailing dots, percent-encoding, `@` and backslashes, IP literal forms, zone ids, redirect forms, header tricks and duplicate keys, deserialization and masking). Its one finding was the credential/host binding above.
+- The coordinator then asked for two fixes, each with a regression test that fails without it: the connect-time check (`fix: check the private-address rule again when the connection is made`) and URL user information on the dashboard (`fix: mask a URL's user information wherever an HTTP job is shown`).
+
+### Security guarantees and their proof
+
+- **INV-401, empty by default:** `OutboundRefusalTests.NoAllowlistConfigured_EveryHttpJob_IsDeadLetteredOnItsFirstAttempt_WithoutARequest`, `DestinationGuardTests` (empty allowlist, off-list host, SCN-401, the random property over 250 cases), `OutboundAllowlistTests` (syntax and the start failure).
+- **INV-402, the resolved address:** `DestinationGuardTests` (13 private kinds under a wildcard, several addresses with one private, IP literals in decimal, octal, hex, short, IPv6 and mapped forms never covered by a wildcard, `127.0.0.1.example.com`, re-check per attempt and per redirect hop), `PrivateAddressesTests` (every block's first and last address and its neighbours outside), `ConnectTimeGuardTests` (public-then-loopback resolution refused with no connection to the server and two resolutions; the connection goes only to the checked addresses; a redirect hop turning private at connect; what holds with an HttpClientHandler primary, a proxy or an application ConnectCallback).
+- **INV-403 and REQ-416:** `RedirectTests` (each 3xx status, MaxRedirects 0, 2 and 3, other host, scheme, port and user information, method rewriting, a random property) and `RedirectTransportTests` against the local server with plain `AddHttpClient(name)`, an HttpClientHandler and a SocketsHttpHandler set to follow redirects after the opt-in (`localhost` and `127.0.0.1` as two hosts of one server). `SharedPrimaryHandlerTests` for the shared-handler case.
+- **INV-404 and INV-408:** `HttpJobCreationTests` (every creation path × 7 credential variants, recurring in code and configuration at start and on reload, a random property), `HttpRequestJobRulesTests`, `HeaderValueAndCharsetTests`, `OutboundRefusalTests` (credentials written straight into the store are never sent, with a random property), `HttpRequestJobTests` (a registration's Authorization is sent), `RegistrationHostsTests` (a registration's credentials only to its hosts).
+- **INV-405, masking:** `HttpJobMaskingTests`, `UrlUserInfoMaskingTests`, `MaskedPayloadTextTests`, `HttpJobSensitiveHeaderTests` (logs through enqueue, run, retry and dead-letter with Microsoft.Extensions.Http at Trace, results and the kept response, redaction surviving an earlier override), `DashboardHttpJobTests`, `DashboardHttpJobUserInfoTests` and `DashboardHttpJobPayloadTextTests` (every GET endpoint, dead letters included), and the suite-wide secret scan, which now holds the header canary.
+- **Response size:** `HttpJobResponseTests` (capture limit boundaries, the predicate on the whole body, over 1 MiB, an endless 50 MB body read no further than needed, ResultSizeLimit) and `ResponseBodyBytesTests` (invalid UTF-8, surrogate pairs, the kept response over ResultSizeLimit).
+- **Timeouts:** `HttpJobTimeoutTests` (on the fake clock, the client's own 100 s not used, cancellation not reported as a timeout), and the same on PostgreSQL.
+- **REQ-421, REQ-422, REQ-434, SCN-402, REQ-172:** `HttpJobExecutionTests` and `PostgreSql HttpJobTests` (in-memory and PostgreSQL, against the local server), `OutboundRefusalTests` (refused on attempt 1 with attempts left; OnFailure and OnCompletion continuations released, OnSuccess not), `RefusalWordingTests`.
+- **Mutation checks:** 22 mutations of the guards on the first commit (`artifacts/mutations-st048.log`): 20 failed tests. The two survivors were equivalent: removing the read loop's bound (the buffer is already capped at the limit, so the next read returns 0) and removing `RedactLoggedHeaders` (.NET redacts by default; the later test with an earlier override now kills it). Each of the nine fix commits' tests was shown to fail without its fix.
+
+### What was verified
+
+- **Final gate** (`bash eng/gate.sh` on the tip rebased onto main at e8f8e8b, before this notes commit): 6210 tests, 6180 passed, 26 skipped, 4 failed. Log: `artifacts/gate-2.log`.
+  - `TimeoutTests.LaterAttempt_HasItsTimeoutCountedFromItsOwnClaim` failed at 30 s, a load stall; its class passed 28/28 alone (`artifacts/rerun-2-timeout.log`).
+  - Three `IdleLoadTests.AnIdleWorkerNode_PollsTheStoreAtMostOncePerPollInterval` cases (PostgreSQL measurements under load) passed 3/3 alone (`artifacts/rerun-2-idleload.log`).
+- **First gate** (the feature before the review fixes): 5845 tests, 3 failed, `artifacts/gate-1.log`: `ValidityWindowTriggerTests.AWindowChangedByAnEdit_…` and two IdleLoad cases, all passing alone (`artifacts/rerun-1-*.log`).
+- **Acceptance** (`BELLHOP_ACCEPTANCE=1` against the final gate's packages): 25 of 25 passed, in 2m 50s. Log: `artifacts/acceptance-st048.log`.
+- **Per-commit builds:** every commit of the branch was built on its own after the rebase (`git rebase main --exec "dotnet build Bellhop.slnx"`, `artifacts/per-commit-build.log`); each built.
+- **Mutations:** `artifacts/mutations-st048.log` (see above).
+
+### Assumed
+
+- The allowlist, MaxRedirects and per-registration hosts are trusted configuration; payloads are not.
+- An application's own requests through an opted-in registration are not Bellhop's to police: the connect-time guard skips them, and a pooled connection one of them opened can be reused by a job request to the same host.
+
+### Questions for the owner
+
+- TECH-8 says "abstractions"; Microsoft.Extensions.Http is not one. Is it accepted in core, as TECH-112's source proposes?
+- INV-402's notes accepted DNS rebinding; this story now catches it on SocketsHttpHandler primaries. Should the notes be updated, and should a registration whose primary handler cannot be guarded (HttpClientHandler, custom) be refused for HTTP jobs instead of only documented?
+- Should `UseForBellhopHttpJobs` require hosts for every registration other than the default client, rather than leaving them optional?
+- Should the documentation ranges and 192.88.99/24 count as private? The docs say "not globally reachable"; they are not reachable but not dangerous either.
+
+### Findings for the owner
+
+- **Proxies.** With a proxy, the private-address rule is judged on this node's resolution while the proxy connects; the connect-time guard does not apply.
+- **Cookies.** A registration whose primary handler keeps cookies (the default for plain `AddHttpClient(name)`) shares them among the jobs that use it. The `Bellhop` client keeps none; the docs say so.
+- **URL path in Microsoft.Extensions.Http logs.** Its Information logs write the request URL; .NET redacts the query but not the path. Secrets belong in registrations, as the docs say.
+- **Connection reuse.** The connect-time guard checks connections, not requests; see Assumed.
+- **A recurring HTTP job without a payload** passes the load check (nothing is written) and is dead-lettered on every run as invalid with no Url.
+- **A test sends one SYN to 192.0.2.1** (TEST-NET-1, never assigned): `ConnectTimeGuardTests.TheConnection_GoesOnlyToTheAddressesChecked_…` proves the guard connects to the checked address, which cannot be a loopback test server. It is cancelled after 1.5 s and needs no answer.
+- **Agent memory outside the worktree:** the agents wrote lesson files under `E:/Projects/bellhop/.claude/agent-memory/` (untracked, outside the worktree).
+- **Flakes seen,** none in this story's code: `ValidityWindowTriggerTests.AWindowChangedByAnEdit_…`, `TimeoutTests.LaterAttempt_…` and `IdleLoadTests` (three cases); none reproduced alone.
+
+### Where to look hardest
+
+- `DestinationGuard.ConnectAsync` and `HttpJobClientFilter`: when the guard is installed, the request marking, the proxy detection (`IsHost`), and connecting to exactly the vetted addresses.
+- `HttpRequestJobHandler.SendAsync` and `SendGuardedAsync`: the redirect loop, the unwrapping of a connect-time refusal, and the timeout mapping.
+- `OutboundAllowlist.Canonical` and `ReadEntry`: the only place a URL host and an entry are compared.
+- `HttpJobMasking.MaskPayload` and `MaskUserInfo`: fail-closed handling of shapes the serializer did not write.
+- `HttpResponseCapture`: the bounded read and the byte cut.
