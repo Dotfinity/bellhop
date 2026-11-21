@@ -67,7 +67,8 @@ public sealed class HttpRequestJob : IJob<HttpJobResponse>
 
     /// <summary>
     /// The request's headers, by name. Authorization, Proxy-Authorization and Cookie are refused, as are Host,
-    /// Content-Length, Transfer-Encoding, Connection, Upgrade and Content-Type, which <see cref="ContentType"/> sets.
+    /// Content-Length, Transfer-Encoding, Connection, Upgrade and Content-Type, which <see cref="ContentType"/> sets. A
+    /// value holds only visible ASCII characters, spaces and tabs.
     /// </summary>
     [JsonPropertyName("headers")]
     public IReadOnlyDictionary<string, string> Headers { get; init; } = ReadOnlyDictionary<string, string>.Empty;
@@ -84,8 +85,8 @@ public sealed class HttpRequestJob : IJob<HttpJobResponse>
     public string? Body { get; init; }
 
     /// <summary>
-    /// The body's media type, such as <c>application/json</c>; only with a <see cref="Body"/>. Null sends the body as
-    /// <c>text/plain; charset=utf-8</c>.
+    /// The body's media type, such as <c>application/json</c>; only with a <see cref="Body"/>, and without a charset
+    /// other than utf-8, as the body is sent as UTF-8. Null sends the body as <c>text/plain; charset=utf-8</c>.
     /// </summary>
     [JsonPropertyName("contentType")]
     public string? ContentType { get; init; }

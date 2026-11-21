@@ -96,10 +96,12 @@ internal static class HttpRequestJobRules
                     : $"It sets the {controlled} header, which Bellhop and the HttpClient decide; remove it.";
             }
 
-            // The name is a token, so it can be quoted; the value is never.
-            if (value is null || value.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0)
+            // The name is a token, so it can be quoted; the value is never. The handler refuses any other character on
+            // every attempt, so the job could never be sent.
+            if (value is null || !value.All(IsValueCharacter))
             {
-                return $"Its header {name} has no value, or a value that holds a line break or a NUL character.";
+                return $"Its header {name} has no value, or a value with a character other than visible ASCII, space and tab, " +
+                    "such as a line break, a NUL character or a letter outside ASCII.";
             }
 
             if (job.Body is null && BodyHeaders.TryGetValue(name, out var bodyHeader))
@@ -133,9 +135,14 @@ internal static class HttpRequestJobRules
                 return "It sets ContentType but has no Body; set both, or neither.";
             }
 
-            if (contentType.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0 || !MediaTypeHeaderValue.TryParse(contentType, out _))
+            if (contentType.AsSpan().IndexOfAny('\r', '\n', '\0') >= 0 || !MediaTypeHeaderValue.TryParse(contentType, out var mediaType))
             {
                 return "Its ContentType is not a valid media type, such as application/json.";
+            }
+
+            if (mediaType.CharSet is { } charset && !string.Equals(charset.Trim('"'), "utf-8", StringComparison.OrdinalIgnoreCase))
+            {
+                return "Its ContentType names a charset other than utf-8, but the body is always sent as UTF-8; leave the charset out or give utf-8.";
             }
         }
 
@@ -183,6 +190,9 @@ internal static class HttpRequestJobRules
     // RFC 9110's token: the characters a header name may hold.
     private static bool IsToken(string name) =>
         name.Length > 0 && name.All(c => char.IsAsciiLetterOrDigit(c) || "!#$%&'*+-.^_`|~".Contains(c, StringComparison.Ordinal));
+
+    // RFC 9110's field value, without the obsolete octets above ASCII.
+    private static bool IsValueCharacter(char c) => c is '\t' or (>= ' ' and <= '~');
 
     private static FrozenDictionary<string, string> Canonical(params string[] names) =>
         names.ToFrozenDictionary(name => name, name => name, StringComparer.OrdinalIgnoreCase);
