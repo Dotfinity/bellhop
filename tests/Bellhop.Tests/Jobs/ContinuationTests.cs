@@ -104,6 +104,25 @@ public sealed class ContinuationTests
         events.All.Should().BeEmpty("no job was created");
     }
 
+    [Fact]
+    [Trait("Req", "INV-138")]
+    [Trait("Req", "TECH-19")]
+    public async Task AParentNoStoredJobHas_IsAJobNotFound_WhoseJobIdIsTheParents_SoOneCatchTakesEveryMissingJob()
+    {
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await using var node = await JobNode.StartAsync(store, configure: b => b.AddStepJobs(new StepLog()));
+        var parent = new JobId("no-such-parent");
+
+        var refused = (await FluentActions.Awaiting(() => node.Client.ContinueWithAsync(parent, new StepJob("c"), ContinuationCondition.OnSuccess, ct: Ct))
+            .Should().ThrowAsync<JobNotFoundException>()).Which;
+
+        var parentNotFound = refused.Should().BeOfType<ParentJobNotFoundException>().Subject;
+        (refused.JobId, parentNotFound.ParentId).Should().Be((parent, parent));
+        refused.Message.Should().StartWith($"No continuation was added: the store has no job {parent} to continue.", "it keeps its own message");
+        new ParentJobNotFoundException("by hand").JobId.Should().BeNull("an exception made without an id has none");
+        FluentActions.Invoking(() => new ParentJobNotFoundException((JobId)null!)).Should().Throw<ArgumentNullException>();
+    }
+
     [Theory]
     [Trait("Req", "INV-138")]
     [Trait("Req", "REQ-144")]

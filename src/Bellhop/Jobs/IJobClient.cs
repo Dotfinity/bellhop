@@ -247,11 +247,19 @@ public interface IJobClient
     /// <param name="ct">Cancels the call.</param>
     /// <returns>The result; null when the job returned null.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
+    /// <exception cref="JobNotFoundException">No job has that id.</exception>
+    /// <exception cref="JobNotFinishedException">
+    /// The job has not succeeded: it is still running or waiting, or it was dead-lettered or cancelled. Wait for it with
+    /// <see cref="WaitForCompletionAsync"/>.
+    /// </exception>
+    /// <exception cref="JobResultNotStoredException">
+    /// The job succeeded but no result was stored: it was larger than <see cref="BellhopOptions.ResultSizeLimit"/> and was
+    /// dropped (the exception gives its size and the limit), or the job's type returns none, its result could not be
+    /// serialized, or it succeeded before results were stored.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// No result can be read, and the message says why: no job has that id; the job has not succeeded (wait for it with
-    /// <see cref="WaitForCompletionAsync"/>); its result was larger than <see cref="BellhopOptions.ResultSizeLimit"/> and was dropped; or
-    /// it succeeded but stored none, because its type returns none, its result could not be serialized, or it succeeded
-    /// before results were stored. Also thrown when the node is not running.
+    /// The node is not running. The three exceptions above derive from it, so one catch takes every reason no result can
+    /// be read.
     /// </exception>
     /// <exception cref="NotSupportedException">The store does not keep results (<see cref="StoreCapabilities.ResultStorage"/>).</exception>
     /// <exception cref="JobPayloadException">The serializer could not read the stored result as <typeparamref name="T"/>.</exception>

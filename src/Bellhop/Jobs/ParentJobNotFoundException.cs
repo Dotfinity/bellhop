@@ -4,7 +4,8 @@ namespace Bellhop.Jobs;
 /// A continuation was added to a parent job id that no stored job has, because no job ever had it or because the job was
 /// deleted or removed by retention, so the call stored nothing.
 /// </summary>
-public sealed class ParentJobNotFoundException : InvalidOperationException
+/// <remarks>A <see cref="JobNotFoundException"/> whose <see cref="JobNotFoundException.JobId"/> is the parent id.</remarks>
+public sealed class ParentJobNotFoundException : JobNotFoundException
 {
     /// <summary>Creates the exception.</summary>
     public ParentJobNotFoundException()
@@ -30,13 +31,12 @@ public sealed class ParentJobNotFoundException : InvalidOperationException
     /// <param name="parentId">The parent id the call named.</param>
     /// <exception cref="ArgumentNullException"><paramref name="parentId"/> is null.</exception>
     public ParentJobNotFoundException(JobId parentId)
-        : base(CreateMessage(parentId))
+        : base(parentId, CreateMessage(parentId))
     {
-        ParentId = parentId;
     }
 
     /// <summary>Gets the parent id the call named; null when the exception was created without one.</summary>
-    public JobId? ParentId { get; }
+    public JobId? ParentId => JobId;
 
     private static string CreateMessage(JobId parentId)
     {

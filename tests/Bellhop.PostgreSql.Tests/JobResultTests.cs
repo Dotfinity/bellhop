@@ -188,8 +188,8 @@ public sealed class JobResultTests(PostgresServer server)
 
         ids.Select((id, i) => read[id]).Should().Equal(Enumerable.Range(0, Count).Select(i => new ResultPoint(i, -i)));
         unstored.Should().BeEmpty("the result is written by the statement that marks the job succeeded");
-        await FluentActions.Awaiting(() => reader.Client.GetResultAsync<string>(oversized, Ct)).Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("*its result of 62 bytes was larger than*");
+        (await FluentActions.Awaiting(() => reader.Client.GetResultAsync<string>(oversized, Ct)).Should().ThrowAsync<JobResultNotStoredException>()
+            .WithMessage("*its result of 62 bytes was larger than*")).Which.Size.Should().Be(62);
         (await readerStore.GetJobResultAsync(oversized, Ct)).Should().Be(StoredResult.Dropped(62), "the mark is read on any node");
         worker.Logged("JobResultDroppedForSize").Should().ContainSingle("the node that ran it warns, once");
         reader.Logged("JobResultDroppedForSize").Should().BeEmpty();

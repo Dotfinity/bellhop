@@ -125,8 +125,9 @@ public sealed class JobResultTests
 
         (await store.GetJobResultAsync(id, Ct)).Should().Be(StoredResult.Dropped(bytes + 1), "no part of it is stored, only the mark");
         store.History(id)[^1].Reason.Should().Be(JobTransitionReason.Succeeded);
-        var read = await FluentActions.Awaiting(() => node.Client.GetResultAsync<string>(id, Ct)).Should().ThrowAsync<InvalidOperationException>();
-        read.Which.Message.Should().Contain($"{bytes + 1} bytes").And.Contain($"({bytes} bytes");
+        var read = (await FluentActions.Awaiting(() => node.Client.GetResultAsync<string>(id, Ct)).Should().ThrowAsync<JobResultNotStoredException>()).Which;
+        (read.JobId, read.Size, read.Limit).Should().Be((id, (long?)(bytes + 1), (long?)bytes));
+        read.Message.Should().Contain($"{bytes + 1} bytes").And.Contain($"({bytes} bytes");
         var warning = node.Logged("JobResultDroppedForSize").Should().ContainSingle().Which;
         (warning.EventId.Id, warning.Level).Should().Be((2201, LogLevel.Warning));
         (warning.Value("JobId"), warning.Value("JobName"), warning.Value("Size"), warning.Value("Limit"))
@@ -190,7 +191,8 @@ public sealed class JobResultTests
 
         store.Job(id).Attempt.Should().Be(3);
         (await store.GetJobResultAsync(id, Ct)).Should().BeNull();
-        await FluentActions.Awaiting(() => node.Client.GetResultAsync<string>(id, Ct)).Should().ThrowAsync<InvalidOperationException>().WithMessage("*is DeadLettered*");
+        var notFinished = (await FluentActions.Awaiting(() => node.Client.GetResultAsync<string>(id, Ct)).Should().ThrowAsync<JobNotFinishedException>()).Which;
+        (notFinished.JobId, notFinished.State).Should().Be((id, (JobState?)JobState.DeadLettered));
     }
 
     [Fact]
@@ -304,8 +306,10 @@ public sealed class JobResultTests
                 (e.State != null && e.State.Values.Any(v => v != null && v.ToString()!.Contains(UnwritableResult.Content))),
             "no log line, value or exception carries the result's content");
         node.Logged("JobResultDroppedForSize").Should().BeEmpty();
-        await FluentActions.Awaiting(() => node.Client.GetResultAsync<UnwritableResult>(id, Ct))
-            .Should().ThrowAsync<InvalidOperationException>().WithMessage("*succeeded but stored no result*");
+        var notStored = (await FluentActions.Awaiting(() => node.Client.GetResultAsync<UnwritableResult>(id, Ct))
+            .Should().ThrowAsync<JobResultNotStoredException>()).Which;
+        (notStored.JobId, notStored.Size).Should().Be((id, (long?)null));
+        notStored.Message.Should().Contain("succeeded but stored no result");
     }
 
     [Fact]

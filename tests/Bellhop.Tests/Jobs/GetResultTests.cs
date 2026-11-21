@@ -83,8 +83,12 @@ public sealed class GetResultTests
         var (_, node) = await StartAsync();
         await using var __ = node;
 
-        await FluentActions.Awaiting(() => node.Client.GetResultAsync<string>(new JobId("0000000000000000042"), Ct))
-            .Should().ThrowAsync<InvalidOperationException>().WithMessage("No job has id 0000000000000000042*");
+        var missing = new JobId("0000000000000000042");
+        var thrown = (await FluentActions.Awaiting(() => node.Client.GetResultAsync<string>(missing, Ct))
+            .Should().ThrowExactlyAsync<JobNotFoundException>()).Which;
+
+        thrown.JobId.Should().Be(missing);
+        thrown.Message.Should().StartWith("No job has id 0000000000000000042.");
     }
 
     [Theory]
@@ -97,8 +101,13 @@ public sealed class GetResultTests
         await using var _ = node;
         var id = await jobs.CreateAsync(state);
 
-        await FluentActions.Awaiting(() => node.Client.GetResultAsync<string>(id, Ct))
-            .Should().ThrowAsync<InvalidOperationException>().WithMessage($"Job {id} (\"PlainJob\") is {state}, so it has no result to read*WaitForCompletionAsync*");
+        var thrown = (await FluentActions.Awaiting(() => node.Client.GetResultAsync<string>(id, Ct))
+            .Should().ThrowAsync<JobNotFinishedException>()).Which;
+
+        (thrown.JobId, thrown.State).Should().Be((id, state));
+        thrown.Message.Should().Be(
+            $"Job {id} is {state}, so it has no result to read: a result is stored when the job succeeds. Wait for that with " +
+            "IJobClient.WaitForCompletionAsync.");
     }
 
     [Fact]
@@ -110,8 +119,11 @@ public sealed class GetResultTests
         await using var _ = node;
         var id = await jobs.CreateAsync(JobState.Succeeded);
 
-        await FluentActions.Awaiting(() => node.Client.GetResultAsync<string>(id, Ct))
-            .Should().ThrowAsync<InvalidOperationException>().WithMessage($"Job {id} (\"PlainJob\") succeeded but stored no result: its type returns none*");
+        var thrown = (await FluentActions.Awaiting(() => node.Client.GetResultAsync<string>(id, Ct))
+            .Should().ThrowAsync<JobResultNotStoredException>()).Which;
+
+        (thrown.JobId, thrown.Size, thrown.Limit).Should().Be((id, (long?)null, (long?)null), "no result was dropped for its size");
+        thrown.Message.Should().StartWith($"Job {id} succeeded but stored no result: its type returns none");
         node.Store.ResultReads.Should().Be(2, "the result is read again once the job reads as succeeded");
     }
 
@@ -124,8 +136,65 @@ public sealed class GetResultTests
         await using var _ = node;
         var id = await SucceededWithAsync(jobs, StoredResult.Dropped(2_000_000));
 
-        await FluentActions.Awaiting(() => node.Client.GetResultAsync<string>(id, Ct)).Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage($"Job {id} succeeded, but its result of 2000000 bytes was larger than Bellhop:ResultSizeLimit (1048576 bytes on this node), so it was not stored.");
+        var thrown = (await FluentActions.Awaiting(() => node.Client.GetResultAsync<string>(id, Ct))
+            .Should().ThrowAsync<JobResultNotStoredException>()).Which;
+
+        (thrown.JobId, thrown.Size, thrown.Limit).Should().Be((id, (long?)2_000_000, (long?)1_048_576));
+        thrown.Message.Should().Be(
+            $"Job {id} succeeded, but its result of 2000000 bytes was larger than Bellhop:ResultSizeLimit (1048576 bytes on this node), so it was not stored.");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-128")]
+    [Trait("Req", "REQ-184")]
+    [Trait("Req", "TECH-19")]
+    public void TheExceptions_AsATestDoubleMakesThem_CarryWhatTheyNameAndRefuseANullId()
+    {
+        var id = new JobId("0000000000000000007");
+
+        new JobNotFoundException(id).JobId.Should().Be(id);
+        new JobNotFinishedException(id, JobState.Processing).Should().BeEquivalentTo(new { JobId = id, State = (JobState?)JobState.Processing });
+        new JobResultNotStoredException(id).Should().BeEquivalentTo(new { JobId = id, Size = (long?)null, Limit = (long?)null });
+        new JobResultNotStoredException(id, 10, 5).Should().BeEquivalentTo(new { JobId = id, Size = (long?)10, Limit = (long?)5 });
+        new JobNotFoundException("by hand").JobId.Should().BeNull();
+        new JobNotFinishedException("by hand").State.Should().BeNull();
+        FluentActions.Invoking(() => new JobNotFoundException((JobId)null!)).Should().Throw<ArgumentNullException>();
+        FluentActions.Invoking(() => new JobNotFinishedException(null!, JobState.Enqueued)).Should().Throw<ArgumentNullException>();
+        FluentActions.Invoking(() => new JobResultNotStoredException((JobId)null!)).Should().Throw<ArgumentNullException>();
+        FluentActions.Invoking(() => new JobResultNotStoredException(null!, 10, 5)).Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-128")]
+    [Trait("Req", "REQ-184")]
+    [Trait("Req", "TECH-19")]
+    public async Task EveryReasonThereIsNoResultToRead_IsAnInvalidOperationException_SoOneCatchTakesThemAll()
+    {
+        var (jobs, node) = await StartAsync();
+        await using var _ = node;
+        JobId[] ids =
+        [
+            new("0000000000000000042"),
+            await jobs.CreateAsync(JobState.Enqueued),
+            await jobs.CreateAsync(JobState.Succeeded),
+            await SucceededWithAsync(jobs, StoredResult.Dropped(2_000_000)),
+        ];
+
+        var caught = new List<Type>();
+        foreach (var id in ids)
+        {
+            try
+            {
+                await node.Client.GetResultAsync<string>(id, Ct);
+            }
+            catch (InvalidOperationException exception)
+            {
+                caught.Add(exception.GetType());
+            }
+        }
+
+        caught.Should().Equal(
+            typeof(JobNotFoundException), typeof(JobNotFinishedException), typeof(JobResultNotStoredException), typeof(JobResultNotStoredException));
     }
 
     [Fact]
