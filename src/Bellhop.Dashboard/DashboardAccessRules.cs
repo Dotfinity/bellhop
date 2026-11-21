@@ -38,7 +38,7 @@ internal sealed record DashboardAccessRules(bool HasRequirement, bool UsesFallba
         if (!HasRequirement)
         {
             parts.Add(AnonymousGrant == DashboardPermission.Operate
-                ? "open in Development: anonymous requests have operate"
+                ? "open in Development: anonymous requests have operate at a loopback host name"
                 : "no authorization requirement: anonymous requests can view");
         }
         else

@@ -7,7 +7,8 @@ internal static partial class DashboardLog
 {
     [LoggerMessage(EventId = 3000, EventName = "DashboardOpenInDevelopment", Level = LogLevel.Information,
         Message = "The Bellhop dashboard at {Path} has no authorization requirement and the environment is Development, " +
-            "so anonymous requests have operate permission, as the principal \"anonymous\". Outside Development the host " +
+            "so anonymous requests have operate permission, as the principal \"anonymous\", at a loopback host name and view " +
+            "permission at any other. Outside Development the host " +
             "does not start like this: add RequireAuthorization, or call AllowAnonymous() to let anonymous requests view it.")]
     public static partial void OpenInDevelopment(ILogger logger, string path);
 

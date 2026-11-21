@@ -1,3 +1,4 @@
+using System.Net;
 using System.Security.Claims;
 using Bellhop.Hosting;
 using Microsoft.AspNetCore.Authorization;
@@ -18,6 +19,11 @@ namespace Bellhop.Dashboard;
 internal sealed class MappedDashboard : IMappedDashboard
 {
     public const string LogCategory = "Bellhop.Dashboard";
+
+    public const string AnonymousOperateAtLoopbackOnly =
+        "An open Development dashboard gives anonymous requests operate permission only at a loopback host name " +
+        "(localhost, 127.0.0.1 or [::1]); at another name this request has view permission. Sign in through an " +
+        "authorization requirement to act from it.";
 
     private const string AnonymousName = "anonymous";
     private const string UnnamedName = "unnamed";
@@ -207,6 +213,14 @@ internal sealed class MappedDashboard : IMappedDashboard
 
         var rules = DashboardAccessRules.For(protection, settings);
         var permission = rules.AnonymousGrant;
+
+        // Another host name may be an attacker's, rebound in DNS to this host: the browser then counts the attacker's
+        // page as same-origin, so the cross-site check below passes it. Anonymous operate holds at loopback names only.
+        var rebindable = permission == DashboardPermission.Operate && !IsLoopbackHost(context.Request.Host);
+        if (rebindable)
+        {
+            permission = DashboardPermission.View;
+        }
         AuthorizationPolicy? requirement = null;
         PolicyAuthorizationResult? failed = null;
 
@@ -258,8 +272,8 @@ internal sealed class MappedDashboard : IMappedDashboard
                 return;
             }
 
-            await RefuseAsync(context, permission == DashboardPermission.None
-                ? "This request has no permission to use the dashboard."
+            await RefuseAsync(context, permission == DashboardPermission.None ? "This request has no permission to use the dashboard."
+                : rebindable ? AnonymousOperateAtLoopbackOnly
                 : $"This request has {permission.ToText()} permission; this needs {needs.ToText()}.").ConfigureAwait(false);
             return;
         }
@@ -299,6 +313,13 @@ internal sealed class MappedDashboard : IMappedDashboard
                 ? null
                 : (StatusCodes.Status415UnsupportedMediaType, "The dashboard's actions take a JSON body: send it with Content-Type: application/json.");
     }
+
+    // The name the browser asked for, after the forwarded-headers middleware: localhost and its subdomains, which
+    // browsers resolve to loopback themselves, or a loopback address.
+    private static bool IsLoopbackHost(HostString host) =>
+        host.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+        || host.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+        || (IPAddress.TryParse(host.Host, out var address) && IPAddress.IsLoopback(address));
 
     // As DenyAnonymousAuthorizationRequirement decides it: any authenticated identity counts.
     private static bool IsAuthenticated(ClaimsPrincipal user) => user.Identities.Any(i => i.IsAuthenticated);

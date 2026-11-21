@@ -375,7 +375,7 @@ public sealed class DashboardStartupTests
         await guarded.StartAsync();
 
         var openSummary = open.Logged("NodeRunning").Should().ContainSingle().Subject.Message;
-        openSummary.Should().Contain("dashboard yes").And.Contain("  Dashboard: /jobs (open in Development: anonymous requests have operate)");
+        openSummary.Should().Contain("dashboard yes").And.Contain("  Dashboard: /jobs (open in Development: anonymous requests have operate at a loopback host name)");
         guarded.Logged("NodeRunning").Should().ContainSingle().Which.Message.Should().Contain(
             "  Dashboard: /ops/jobs (authorization required; view policy BellhopView, operate policy BellhopOperate; read-only)");
     }

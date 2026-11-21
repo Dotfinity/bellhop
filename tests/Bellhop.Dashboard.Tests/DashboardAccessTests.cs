@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
@@ -260,6 +261,52 @@ public sealed class DashboardAccessTests
         access.GetProperty("authenticated").GetBoolean().Should().BeTrue();
         access.GetProperty("principal").GetString().Should().Be("unnamed");
         (await Json.ReadAsync(await app.GetAsync("/jobs/api/access"))).GetProperty("principal").GetString().Should().Be("anonymous");
+    }
+
+    public static TheoryData<string> LoopbackHosts => ["localhost", "localhost:5000", "app.localhost:5000", "127.0.0.1:5000", "127.1.2.3", "[::1]:5000"];
+
+    [Theory]
+    [MemberData(nameof(LoopbackHosts))]
+    [Trait("Req", "INV-301")]
+    public async Task InDevelopment_AnAnonymousRequestAtALoopbackName_HasOperate(string host)
+    {
+        await using var dev = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path).WithOperateProbe(), recordingStore: false);
+        await dev.StartAsync();
+
+        (await dev.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute, host: host)).IsSuccessStatusCode.Should().BeTrue();
+        (await Json.ReadAsync(await dev.SendAsync(HttpMethod.Get, "/jobs/api/access", host: host))).GetProperty("permission").GetString().Should().Be("operate");
+        (await dev.WrittenAsync()).Should().Be(1);
+    }
+
+    public static TheoryData<string> OtherHosts => ["evil.example", "evil.example:5000", "localhost.evil.example", "192.168.1.20:5000", "[2001:db8::1]"];
+
+    [Theory]
+    [MemberData(nameof(OtherHosts))]
+    [Trait("Req", "INV-301")]
+    public async Task InDevelopment_AnAnonymousRequestAtAnotherName_HasViewOnly_SoARebindingPageCannotOperate(string host)
+    {
+        await using var dev = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path).WithOperateProbe(), recordingStore: false);
+        await dev.StartAsync();
+
+        // A page of a name rebound in DNS to this host is same-origin to the browser, so it passes the cross-site check.
+        var request = new HttpRequestMessage(HttpMethod.Post, "/jobs" + Probes.OperateRoute)
+        {
+            Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Host = host;
+        request.Headers.TryAddWithoutValidation("Sec-Fetch-Site", "same-origin");
+        var refused = await dev.Client.SendAsync(request, TestContext.Current.CancellationToken);
+
+        refused.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        using (var problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)))
+        {
+            problem.RootElement.GetProperty("detail").GetString().Should().Be(MappedDashboard.AnonymousOperateAtLoopbackOnly);
+        }
+
+        (await dev.WrittenAsync()).Should().Be(0);
+        var access = await Json.ReadAsync(await dev.SendAsync(HttpMethod.Get, "/jobs/api/access", host: host));
+        access.GetProperty("permission").GetString().Should().Be("view", "the pages then offer no action");
+        (await dev.SendAsync(HttpMethod.Get, "/jobs/api/overview", host: host)).StatusCode.Should().Be(HttpStatusCode.OK, "reads are served as before");
     }
 
     [Fact]
