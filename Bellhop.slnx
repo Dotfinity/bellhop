@@ -5,10 +5,15 @@
     <Project Path="src/Bellhop.PostgreSql/Bellhop.PostgreSql.csproj" />
     <Project Path="src/Bellhop.Testing/Bellhop.Testing.csproj" />
   </Folder>
+  <Folder Name="/docs/">
+    <Project Path="docs/snippets/Bellhop.Docs.GettingStarted/Bellhop.Docs.GettingStarted.csproj" />
+    <Project Path="docs/snippets/Bellhop.Docs.Snippets/Bellhop.Docs.Snippets.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Bellhop.BuildTooling.Sample/Bellhop.BuildTooling.Sample.csproj" />
     <Project Path="tests/Bellhop.BuildTooling.Tests/Bellhop.BuildTooling.Tests.csproj" />
     <Project Path="tests/Bellhop.Dashboard.Tests/Bellhop.Dashboard.Tests.csproj" />
+    <Project Path="tests/Bellhop.Docs.Tests/Bellhop.Docs.Tests.csproj" />
     <Project Path="tests/Bellhop.MeasuredNode/Bellhop.MeasuredNode.csproj" />
     <Project Path="tests/Bellhop.Packaging.Tests/Bellhop.Packaging.Tests.csproj" />
     <Project Path="tests/Bellhop.PostgreSql.Tests/Bellhop.PostgreSql.Tests.csproj" />

@@ -11,6 +11,13 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+  </ItemGroup>
+
+  <!-- The getting-started page's application, run unchanged on PostgreSQL. Its types are in the global namespace, so an
+       alias keeps them from hiding the suite's own job types of the same names. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\docs\snippets\Bellhop.Docs.GettingStarted\Bellhop.Docs.GettingStarted.csproj" Aliases="GettingStarted" />
   </ItemGroup>
 
   <ItemGroup>
@@ -65,6 +72,7 @@
     <Compile Include="..\Bellhop.Dashboard.Tests\StoreSnapshot.cs" Link="Shared\StoreSnapshot.cs" />
     <Compile Include="..\Bellhop.Dashboard.Tests\TestAuth.cs" Link="Shared\TestAuth.cs" />
     <Compile Include="..\Bellhop.Dashboard.Tests\Principal.cs" Link="Shared\Principal.cs" />
+    <Compile Include="..\Bellhop.Docs.Tests\TestSupport\RoleAuth.cs" Link="Shared\RoleAuth.cs" />
   </ItemGroup>
 
 </Project>

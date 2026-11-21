@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The documentation's checks: every page's code blocks against their sources, the event id catalogue against the
+       code, and the snippets run, so a page cannot show code that does not do what it says. -->
+  <PropertyGroup>
+    <RootNamespace>Bellhop.Docs.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.TestHost" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\docs\snippets\Bellhop.Docs.Snippets\Bellhop.Docs.Snippets.csproj" />
+    <!-- The testing page's example runs against the getting-started page's jobs. -->
+    <ProjectReference Include="..\..\docs\snippets\Bellhop.Docs.GettingStarted\Bellhop.Docs.GettingStarted.csproj" />
+    <ProjectReference Include="..\..\src\Bellhop.Testing\Bellhop.Testing.csproj" />
+    <!-- Referenced for the event id catalogue, which reads every package's log events. -->
+    <ProjectReference Include="..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Bellhop.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
+  </ItemGroup>
+
+</Project>

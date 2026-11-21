@@ -33,6 +33,12 @@
     <!-- Tests only: the dashboard's browser tests drive an installed browser, and axe-core (MPL-2.0) scans the pages. -->
     <PackageVersion Include="Microsoft.Playwright" Version="1.65.1" />
     <PackageVersion Include="Deque.AxeCore.Playwright" Version="4.14.0" />
+    <!-- Tests only: runs the getting-started page's Program.cs unchanged, as an application's own tests would. -->
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
+    <!-- Docs recipes only: the samples compile against them; no first-party package references them. MediatR stays on
+         12.5.0, its last Apache-2.0 release: 13 and later are commercially licensed. -->
+    <PackageVersion Include="MediatR" Version="12.5.0" />
+    <PackageVersion Include="DistributedLock.Core" Version="1.0.9" />
   </ItemGroup>
 
 </Project>

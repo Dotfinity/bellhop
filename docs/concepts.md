@@ -1,0 +1,149 @@
+# Concepts
+
+What Bellhop guarantees, and what it leaves to your handlers. Each section names the tests that prove the behaviour it describes, under [tests/Bellhop.Tests](../tests/Bellhop.Tests).
+
+## At-least-once delivery
+
+Bellhop runs every job at least once, and sometimes more than once. A job's handler can start again when:
+
+- the node running it crashed or lost the store, and another worker recovers the job once its lease has expired (see [Leases](#leases-and-the-duplicate-window));
+- the handler threw, or ran past its timeout, and the job is retried;
+- the host shut down while the handler was still running after `ShutdownTimeout` (30 seconds), and the job was handed back for another node to run.
+
+So **write handlers that are idempotent**: running one twice for the same job must do no more harm than running it once. Give side effects a key derived from the job, and let the system you call refuse the second attempt:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/ChargeOrder.cs#idempotent-handler -->
+```csharp
+[JobName("charge-order")]
+public sealed record ChargeOrder(Guid OrderId) : IJob;
+
+public sealed class ChargeOrderHandler(IPayments payments) : IJobHandler<ChargeOrder>
+{
+    public Task HandleAsync(ChargeOrder job, JobContext ctx, CancellationToken ct)
+    {
+        // The idempotency key makes a second run of the same job charge nothing twice.
+        return payments.ChargeOnceAsync(job.OrderId, idempotencyKey: $"charge-order:{job.OrderId}", ct);
+    }
+}
+```
+
+A node that has lost a job's lease does not stop its handler: the handler's token is not signalled for it. Whatever that run then reports is refused by the store and discarded (event 2034, `JobCompletionRefused`), so the job's outcome is the other run's, but its side effects still happen. Idempotent handlers are the only defence against that.
+
+Proved by `LeaseRecoveryTests.JobOfANodeCutOffFromTheStore_RunsAgainOnAnotherNode_NoEarlierThanItsLeaseEnd_AndTheFirstRunCannotEndIt`, `DetachmentTests.HandlerWhoseRenewalIsRefused_WhileItStillRuns_IsWarnedAboutAndRecordedAsLeaseLost_AndItsSlotComesBackAtOnce` and `ShutdownReleaseTests.ShutdownHandsAnUnfinishedJobToAnotherNode_WhichRunsItAsAttemptOne_WhileTheOldHandlersResultChangesNothing`.
+
+## Leases and the duplicate window
+
+A worker that claims a job holds a lease on it for `LeaseDuration`, **60 seconds** by default, and renews it every third of that, every 20 seconds, for as long as the handler runs. A long job never loses its lease while its node is alive and reaches the store.
+
+When a node stops renewing, because it crashed or cannot reach the store, any worker node recovers the job once the lease has expired by the store's clock, within one `PollInterval` (1 second) after that. The job goes back to enqueued at once, with no retry wait, and the interrupted run counts as one of its attempts; at its last attempt it is dead-lettered instead.
+
+**The duplicate window is the lease length**, 60 seconds by default: a job whose node is lost can start again on another node as soon as its lease has run out, so two runs of one job can begin up to `LeaseDuration` apart. A shorter lease recovers crashed jobs sooner but renews more often; set it with `Bellhop:LeaseDuration` (from 1 second to 1 day).
+
+Proved by `ClaimStoreTests.LeaseDuration_DefaultsToSixtySeconds_AndBindsFromConfiguration`, `ClaimAndRunTests.LongRunningHandler_HasItsLeaseRenewedEveryThirdOfTheLease_AndItNeverExpires` and `LeaseRecoveryTests.JobAtItsLastAttempt_OfANodeCutOffFromTheStore_IsDeadLetteredByAnotherNode_WhichAloneRaisesTheEvent`.
+
+## Unique keys
+
+A unique key stops the same work from being created twice. While a job holding a key is active (scheduled, enqueued, processing, awaiting, failed and waiting for its retry, or unroutable), a call with that key creates nothing, whatever the job's name or queue:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/UniqueKeys.cs#unique-key -->
+```csharp
+var result = await jobs.EnqueueAsync(new ChargeOrder(orderId), new EnqueueOptions { UniqueKey = $"charge-order:{orderId}" }, ct);
+// result.WasDuplicate is true when an active job already held the key; result.JobId is then that job's id.
+```
+
+The duplicate policy says what such a call does instead: `Ignore`, the default, returns the active job's id; `Error` throws `DuplicateJobException`; `ReplaceSchedule` moves a scheduled holder to the new time. Set it per call, with `ConfigureJob`, or with `[Unique(Policy = ...)]`, which sets only the policy: the key always comes with the call. The key is free again once its job has succeeded, been dead-lettered or been cancelled.
+
+A unique key guards against a second *job*, not a second *run*: a retry or a recovered job is the same job, still holds its key, and runs again. Use unique keys and idempotent handlers together.
+
+Proved by `UniqueKeyTests.Enqueue_WithAKeyAnActiveJobHolds_AndNoPolicy_CreatesNothing_AndReturnsTheHoldersId`, `UniqueKeyTests.DuplicatePolicy_IsTheCallsThenTheFluentThenTheAttributesThenIgnore` and `UniqueKeyClusterTests.ManyCallsWithAFreeKeyFromTwoNodes_CreateExactlyOneJob_AndEveryOtherCallReturnsItOrFails`.
+
+## Retries
+
+A job has 5 attempts by default, the first included. After a handler throws, the job waits 10 seconds, 1 minute, 5 minutes and 30 minutes before its next attempts, each wait varied by up to 20%, and is dead-lettered after its last. Throw `PermanentJobFailureException` to dead-letter it at once. Failures, timeouts and recovered runs all use up the same attempts. Set `MaxAttempts` and `RetryDelays` per call, with `ConfigureJob`, with `[Retry]` or globally.
+
+Proved by `RetryTests.NothingConfigured_AnAlwaysFailingJob_RunsFiveAttempts_WaitingRoughly10s1m5m30m_ThenIsDeadLetteredForGood` and `RetryTests.PermanentJobFailure_DeadLettersAtOnce_WithNoRetryAt_WithoutAskingThePolicy`.
+
+## Timeouts
+
+> **Every job has a timeout of 5 minutes unless you give it another.** A job that ran for an hour under another library times out here after 5 minutes and is retried. Give long jobs their own timeout.
+
+When the timeout passes, the handler's cancellation token is signalled. A handler that honours it fails the attempt with reason Timeout, and the job is retried or dead-lettered like any failure. A handler that ignores its token is abandoned after `TimeoutGracePeriod`, 30 seconds: the attempt fails the same way and its worker slot is freed, but the handler keeps running in the process and whatever it does later is ignored. So pass `ct` on to everything a handler awaits.
+
+Set a job type's timeout with an attribute, in seconds:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/RebuildSearchIndex.cs#timeout-attribute -->
+```csharp
+[JobName("rebuild-search-index")]
+[Timeout(3600)]
+public sealed record RebuildSearchIndex : IJob;
+```
+
+or for one job when you create it:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/Timeouts.cs#timeout-per-enqueue -->
+```csharp
+await jobs.EnqueueAsync(new RebuildSearchIndex(), new EnqueueOptions { Timeout = TimeSpan.FromHours(2) }, ct);
+```
+
+or for every job that sets none:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/Timeouts.cs#timeout-default -->
+```csharp
+builder.Services.AddBellhop(bellhop => bellhop.Configure(options => options.DefaultJobTimeout = TimeSpan.FromMinutes(30)));
+```
+
+The call's timeout wins over `ConfigureJob`, which wins over the attribute, which wins over `DefaultJobTimeout`; the result is stored with the job when it is created.
+
+Proved by `TimeoutSettingsTests.NothingConfigured_StoresAFiveMinuteTimeoutWithTheJob_AndGivesAThirtySecondGracePeriod`, `TimeoutTests.TimeoutSetByAttribute_Fluently_OrPerEnqueue_IsTheOneTheRunIsSignalledAfter` and `TimeoutTests.AttemptOneOfFive_WhoseHandlerIgnoresItsToken_IsAbandoned_AndFailedWithReasonTimeout_WithRetryAtFromTheBackoff`.
+
+## Misfire
+
+A recurring job misfires when its due instants pass while no worker could trigger it: every node was down, or busy past the instant. Only the newest due instant can be on time, no more than `MisfireThreshold` (60 seconds) late; every older one is missed, however long ago. There is no limit on how far back the trigger looks: after downtime of any length, the first trigger catches up according to the job's `MisfirePolicy`:
+
+- `RunOnce`, the default: one run, for the newest due instant, stands in for all the missed ones.
+- `Skip`: missed instants are dropped; only an on-time instant runs.
+- `RunAll`: one run for each of the newest `MaxRunAllOccurrences` instants, 1 by default, up to 1000.
+
+`RunAll` with the default maximum of 1 runs only once, and its catch-up runs overlap each other, so the default overlap policy (`Skip`, below) would skip all but the first. For one run per missed hour, raise both limits:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/HourlyRollup.cs#misfire-run-all -->
+```csharp
+[JobName("hourly-rollup")]
+[Recurring("hourly-rollup", "0 * * * *", MisfirePolicy = MisfirePolicy.RunAll, MaxRunAllOccurrences = 24, OverlapPolicy = OverlapPolicy.Queue, MaxQueuedOccurrences = 24)]
+public sealed record HourlyRollup : IJob;
+```
+
+Every miss is recorded, with the instants missed and dropped, logged (events 2127 to 2130) and raised as `IJobEvents.OnRecurringMissed`.
+
+Proved by `MisfireTests.RunOnce_CatchesUpOnceAfterDowntime_LogsWhy_RaisesTheEventOnce_AndRecordsTheMiss`, `MisfireTests.Skip_AfterDowntime_CreatesNothing_DropsTheMissedInstants_AndSaysSo`, `MisfireTests.RunAll_KeepsTheMostRecentInstantsUpToItsMaximum_OldestFirst_AndLogsTheOlderOnesItDropped` and `MisfireTests.OnAScheduleMoreFrequentThanTheThreshold_OnlyTheNewestDueInstantIsOnTime_AndTheOlderOnesAreMissed`.
+
+## Overlap
+
+A recurring job overlaps when an occurrence falls due while an earlier one has not finished: its job is still scheduled, enqueued, processing, or failed and waiting for a retry. The `OverlapPolicy` decides:
+
+- `Skip`, the default: the new occurrence starts nothing and is recorded as skipped.
+- `Queue`: the new occurrence waits for the earlier one, up to `MaxQueuedOccurrences` waiting at once (1 by default); one more is skipped as QueueFull.
+- `Allow`: the new occurrence runs beside the earlier one.
+- `CancelPrevious`: the earlier job is cancelled, or its handler's token signalled if it is running, and the new occurrence starts. Until the earlier handler honours its token, both run.
+
+Every decision is one atomic step in the store, so it holds however many nodes trigger at once.
+
+Proved by `ScheduledOverlapTests.UnderSkip_AMinutesTriggerWhileTheEarlierRunProcesses_IsSkipped_AndEnqueuesNothing`, `ScheduledOverlapTests.UnderQueue_OneOccurrenceWaits_AndTheNextIsSkippedAsQueueFull_WhileTheEarlierRunProcesses` and `RecurringOverlapWorkerTests.UnderCancelPrevious_TheEarlierRunsHandlerIsSignalled_AndBothRunUntilItHonoursItsToken`.
+
+## Time zones
+
+A recurring schedule runs in UTC unless you ask for local time: `TimeMode.Local` with an IANA time zone id, such as `Europe/Berlin`. The machine's own time zone is never used, so every node computes the same instants. Windows ids such as `W. Europe Standard Time` are refused on every platform, as is a zone given in UTC mode, so a forgotten `TimeMode.Local` cannot silently run in UTC. In code:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/RecurringTimeZones.cs#time-zone-in-code -->
+```csharp
+bellhop.AddRecurring<NightlyReport>("nightly-report", "0 2 * * *", options: new RecurringJobOptions { TimeMode = TimeMode.Local, TimeZone = "Europe/Berlin" });
+```
+
+When the clocks change, a cron schedule in local time behaves like this:
+
+- A time the clocks skip over runs once, at the first moment after the gap: a 02:30 job runs at 03:00 on the night the clocks go forward, and several skipped times in one gap give one run.
+- A time the clocks pass twice runs once, at its first instance: an hourly job does not run again in the repeated hour.
+
+An interval schedule (`@every 01:00:00`) ignores time zones and clock changes: it runs at whole multiples of the interval counted from 1970-01-01 00:00 UTC, so an hourly interval does run twice in the repeated local hour.
+
+Proved by `DaylightSavingTests.SkippedTime_OccursOnceAtTheEndOfTheGap_AndTheNextDayAsUsual`, `DaylightSavingTests.HourlyCron_RunsTheRepeatedHourOnce_ButAnHourlyIntervalRunsItTwice`, `ScheduleTimeZoneTests.WindowsZoneId_IsRejectedOnEveryPlatform`, `ScheduleTimeZoneTests.UtcModeWithAZone_IsRejected_SoAForgottenLocalModeIsNotSilentlyUtc` and `CronScheduleTests.Every_IsAnchoredToAFixedGrid_NotToWhenItIsEvaluated`.
