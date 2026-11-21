@@ -55,6 +55,33 @@ internal abstract class ContinuationStore : IAsyncDisposable
     /// </summary>
     public abstract Task AgeAsync(JobId id, TimeSpan age);
 
+    /// <summary>
+    /// Moves the enqueued job, which must be the only enqueued job in the store, to <see cref="JobState.Unroutable"/>
+    /// through MarkUnroutableJobsAsync, as the node "sweeper", by making it older than UnroutableAfter. A store whose
+    /// checks need it overrides this.
+    /// </summary>
+    public virtual Task MakeUnroutableAsync(JobId id) =>
+        throw new NotSupportedException($"{GetType().Name} cannot yet make an enqueued job unroutable; override {nameof(MakeUnroutableAsync)}.");
+
+    /// <summary>
+    /// Moves the store's time on by <paramref name="time"/> for every job it holds, as if that much time had passed. A
+    /// store whose checks need it overrides this.
+    /// </summary>
+    public virtual Task PassTimeAsync(TimeSpan time) =>
+        throw new NotSupportedException($"{GetType().Name} cannot yet pass time; override {nameof(PassTimeAsync)}.");
+
+    /// <summary>Every job the store holds, in the order they were created.</summary>
+    public virtual async Task<IReadOnlyList<JobInfo>> AllJobsAsync()
+    {
+        var jobs = new List<JobInfo>();
+        foreach (var id in (await AllIdsAsync()).OrderBy(id => id.Value, StringComparer.Ordinal))
+        {
+            jobs.Add(await JobAsync(id));
+        }
+
+        return jobs;
+    }
+
     public abstract ValueTask DisposeAsync();
 
     /// <summary>

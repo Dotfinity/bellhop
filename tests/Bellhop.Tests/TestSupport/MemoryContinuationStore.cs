@@ -41,5 +41,21 @@ internal sealed class MemoryContinuationStore : ContinuationStore
         return Task.CompletedTask;
     }
 
+    public override async Task MakeUnroutableAsync(JobId id)
+    {
+        Clock.Now += TimeSpan.FromMinutes(2);
+        var minute = TimeSpan.FromMinutes(1);
+        var marked = await Memory.MarkUnroutableJobsAsync(minute, minute, 100, "sweeper", Ct);
+        marked.Select(job => job.Id).Should().Equal([id], "job {0} is the only enqueued job", id);
+    }
+
+    public override Task PassTimeAsync(TimeSpan time)
+    {
+        Clock.Now += time;
+        return Task.CompletedTask;
+    }
+
+    public override Task<IReadOnlyList<JobInfo>> AllJobsAsync() => Task.FromResult(Memory.ListJobs());
+
     public override ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
