@@ -21,8 +21,11 @@ namespace Bellhop.Http;
 /// </remarks>
 internal sealed class DestinationGuard
 {
-    /// <summary>Marks the requests an HTTP job sends, the only ones <see cref="ConnectAsync"/> checks.</summary>
-    public static readonly HttpRequestOptionsKey<bool> JobRequest = new("Bellhop.HttpJobRequest");
+    /// <summary>
+    /// Marks the requests Bellhop sends itself through <see cref="OutboundHttp"/>, the only ones <see cref="ConnectAsync"/>
+    /// checks.
+    /// </summary>
+    public static readonly HttpRequestOptionsKey<bool> OutboundRequest = new("Bellhop.OutboundRequest");
 
     private readonly IHostResolver _resolver;
 
@@ -57,7 +60,7 @@ internal sealed class DestinationGuard
     }
 
     /// <summary>
-    /// Connects a SocketsHttpHandler connection. For an HTTP job's request made without a proxy, an exact entry connects
+    /// Connects a SocketsHttpHandler connection. For one of Bellhop's own requests made without a proxy, an exact entry connects
     /// as the handler would, a host only a wildcard entry covers is resolved once and connected to only when none of its
     /// addresses is private, and any other host is refused. Every other connection is made as the handler would.
     /// </summary>
@@ -67,7 +70,7 @@ internal sealed class DestinationGuard
     {
         ArgumentNullException.ThrowIfNull(context);
         var request = context.InitialRequestMessage;
-        if (!request.Options.TryGetValue(JobRequest, out var isJobRequest) || !isJobRequest
+        if (!request.Options.TryGetValue(OutboundRequest, out var isOutbound) || !isOutbound
             || request.RequestUri is not { IsAbsoluteUri: true } destination)
         {
             return await ConnectSocketAsync(context.DnsEndPoint, ct).ConfigureAwait(false);

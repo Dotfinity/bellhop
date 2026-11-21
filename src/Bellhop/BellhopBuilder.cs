@@ -199,6 +199,7 @@ public sealed class BellhopBuilder
 
         _registration.HasHttpJobs = true;
         AddJob(typeof(HttpRequestJob), typeof(HttpRequestJobHandler));
+        Services.TryAddSingleton<OutboundHttp>();
         Services.AddHttpClient(HttpRequestJob.DefaultClientName)
             .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
             .UseForBellhopHttpJobs();

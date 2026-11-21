@@ -1,6 +1,4 @@
-using System.Net;
 using System.Net.Http.Headers;
-using System.Runtime.ExceptionServices;
 using System.Text;
 using Bellhop.Execution;
 using Bellhop.Jobs;
@@ -12,14 +10,13 @@ using Microsoft.Extensions.Options;
 namespace Bellhop.Http;
 
 /// <summary>
-/// Runs an <see cref="HttpRequestJob"/>: checks the stored payload again, refuses a destination the outbound rules do
-/// not allow, sends the request through the named HttpClient, follows same-host redirects up to MaxRedirects, and judges
-/// the response.
+/// Runs an <see cref="HttpRequestJob"/>: checks the stored payload again, sends the request through the named HttpClient
+/// with <see cref="OutboundHttp"/>, which refuses a destination the outbound rules do not allow and follows same-host
+/// redirects up to MaxRedirects, logs a refusal, and judges the response.
 /// </summary>
 internal sealed class HttpRequestJobHandler(
-    IHttpClientFactory clientFactory,
+    OutboundHttp outbound,
     IOptions<HttpJobClients> clients,
-    DestinationGuard guard,
     IJobSerializer serializer,
     IOptions<BellhopOptions> options,
     TimeProvider time,
@@ -71,71 +68,28 @@ internal sealed class HttpRequestJobHandler(
 
     private async Task<HttpJobResponse> SendAsync(HttpRequestJob job, JobContext ctx, CancellationToken ct)
     {
-        using var client = clientFactory.CreateClient(job.ClientName);
-
-        // The job's timeout covers the whole exchange; the client's own would cut it short at its 100-second default.
-        client.Timeout = Timeout.InfiniteTimeSpan;
-
-        var maxRedirects = options.Value.MaxRedirects;
         var sensitive = HttpJobMasking.SensitiveNames(job);
-        var url = job.Url;
-        var method = new HttpMethod(job.Method.ToUpperInvariant());
-        var sendsBody = job.Body is not null;
-        for (var redirects = 0; ; redirects++)
-        {
-            // The registration's own hosts first, as they need no resolution; the allowlist must permit the host too.
-            if ((clients.Value.Check(job.ClientName, url) ?? await guard.CheckAsync(url, ct).ConfigureAwait(false)) is { } refusal)
-            {
-                BellhopLog.OutboundRequestRefused(logger, ctx.JobId, ctx.JobName, refusal.Rule, refusal.Host);
-                throw refusal.ToException();
-            }
-
-            using var request = CreateRequest(job, method, url, sendsBody);
-            using var response = await SendGuardedAsync(client, request, ctx, ct).ConfigureAwait(false);
-            if (redirects < maxRedirects && FindRedirect(url, response) is { } next)
-            {
-                (method, sendsBody) = Redirected(response.StatusCode, method, sendsBody);
-                url = next;
-                continue;
-            }
-
-            return await JudgeAsync(job, ctx, response, sensitive, ct).ConfigureAwait(false);
-        }
-    }
-
-    // The guard that checks the connection refuses inside the handler, which wraps its refusal: unwrapped, the job is
-    // dead-lettered as for a refusal before the request, and never taken for a timeout or a transport failure.
-    private async Task<HttpResponseMessage> SendGuardedAsync(HttpClient client, HttpRequestMessage request, JobContext ctx, CancellationToken ct)
-    {
         try
         {
-            return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            return await outbound.SendAsync(
+                job.ClientName,
+                new HttpMethod(job.Method.ToUpperInvariant()),
+                job.Url,
+                job.Body is not null,
+                (method, url, sendsBody) => CreateRequest(job, method, url, sendsBody),
+                (response, token) => JudgeAsync(job, ctx, response, sensitive, token),
+                ct).ConfigureAwait(false);
         }
-        catch (Exception exception) when (FindRefusal(exception.InnerException) is { Rule: { } rule, Host: { } host } refused)
+        catch (OutboundRequestRefusedException refused) when (refused is { Rule: { } rule, Host: { } host })
         {
             BellhopLog.OutboundRequestRefused(logger, ctx.JobId, ctx.JobName, rule, host);
-            ExceptionDispatchInfo.Throw(refused);
             throw;
         }
-    }
-
-    private static OutboundRequestRefusedException? FindRefusal(Exception? exception)
-    {
-        for (; exception is not null; exception = exception.InnerException)
-        {
-            if (exception is OutboundRequestRefusedException refused)
-            {
-                return refused;
-            }
-        }
-
-        return null;
     }
 
     private static HttpRequestMessage CreateRequest(HttpRequestJob job, HttpMethod method, Uri url, bool sendsBody)
     {
         var request = new HttpRequestMessage(method, url);
-        request.Options.Set(DestinationGuard.JobRequest, true);
         if (sendsBody && job.Body is { } body)
         {
             var content = new StringContent(body, Encoding.UTF8);
@@ -159,39 +113,6 @@ internal sealed class HttpRequestJobHandler(
 
         return request;
     }
-
-    /// <summary>
-    /// Where a redirect response sends the request, when Bellhop may follow it: a 301, 302, 303, 307 or 308 with a
-    /// Location on the same scheme, host and port, without user information. Null makes the response the answer.
-    /// </summary>
-    private static Uri? FindRedirect(Uri current, HttpResponseMessage response)
-    {
-        if (response.StatusCode is not (HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther
-            or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
-            || response.Headers.Location is not { } location)
-        {
-            return null;
-        }
-
-        if (!Uri.TryCreate(current, location, out var target) || !target.IsAbsoluteUri || target.UserInfo.Length > 0)
-        {
-            return null;
-        }
-
-        var sameHost = string.Equals(target.Scheme, current.Scheme, StringComparison.Ordinal)
-            && target.Port == current.Port
-            && string.Equals(OutboundAllowlist.Canonical(target, out _), OutboundAllowlist.Canonical(current, out _), StringComparison.Ordinal);
-        return sameHost ? target : null;
-    }
-
-    // As browsers and HttpClient do: 303, and 301 or 302 after a POST, continue as a body-less GET; 307 and 308 repeat
-    // the request as it was.
-    private static (HttpMethod Method, bool SendsBody) Redirected(HttpStatusCode status, HttpMethod method, bool sendsBody) => status switch
-    {
-        HttpStatusCode.SeeOther when method != HttpMethod.Head => (HttpMethod.Get, false),
-        HttpStatusCode.MovedPermanently or HttpStatusCode.Found when method == HttpMethod.Post => (HttpMethod.Get, false),
-        _ => (method, sendsBody),
-    };
 
     private async Task<HttpJobResponse> JudgeAsync(
         HttpRequestJob job, JobContext ctx, HttpResponseMessage response, IReadOnlySet<string> sensitive, CancellationToken ct)
