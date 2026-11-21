@@ -76,6 +76,34 @@ A parent that is requeued and finishes again releases nothing a second time, and
 
 Proved by `ContinuationStoreTests.AParentsOutcome_ResolvesItsAwaitingContinuation_InTheSameWrite_ByItsCondition`, `ContinuationStoreTests.AContinuationOfAFinishedParent_IsResolvedAtOnce_AsIfTheParentHadJustFinished`, `ContinuationTests.Scn123_AContinuationOfAParentRemovedByRetention_IsRefused_NamingTheParent_AndNothingIsStored`, `ChainTests.Scn121_RequeuingADeadLetteredChainStep_RevivesTheChain_WithoutTheOperatorTouchingTheNextStep`, `ContinuationPropertyTests.AfterEveryStepOfARandomRun_NoContinuationAwaitsAParentWhoseOutcomeDecidedIt_AndEachMoveFollowsItsParentsOutcome` and `ContinuationsTests.TheReceipt_AwaitsTheCharge_AndRunsOnceTheChargeHasSucceeded`.
 
+## Batches
+
+A batch is a named group of jobs that `CreateBatchAsync` stores in one step, together with its batch continuations, jobs that wait for the whole group rather than for one job:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/Batches.cs#batch -->
+```csharp
+// Stored in one step: the quotes, and the charge that awaits all of them.
+var batch = await jobs.CreateBatchAsync(
+    $"quotes of order {orderId}",
+    [.. parcelsPerShipment.Select(parcels => new BatchJob(new QuoteShipping(parcels)))],
+    [new BatchContinuation(new ChargeOrder(orderId), ContinuationCondition.OnBatchSucceeded)],
+    ct);
+```
+
+Either the batch, every member and every continuation are stored, or none of them is, and no worker claims a member before the rest is stored. A batch is complete at creation: no job can be added to it later, and neither can a continuation. Its members are enqueued at once; each one's `JobContext.BatchId`, and its `JobInfo.BatchId`, name the batch, and so do its continuations'. `GetBatchAsync` reads the batch's state. A name is a label, not a key: two batches may share one. A batch with no jobs is refused with `ArgumentException`.
+
+**States.** A batch is `Open` until every member has finished. It becomes `Succeeded` when every member has succeeded, and `Completed` when every member has succeeded, been dead-lettered, been cancelled or been deleted, and at least one did not succeed; a deleted member counts as finished and not succeeded. A failed attempt that will be retried is no finish. `Completed` is not final: when the members that did not succeed are requeued and succeed, the batch is upgraded to `Succeeded`. `Succeeded` is final: a member requeued and finishing again changes nothing. The batch moves in the same store write as the member's outcome that decides it, so two members finishing at once on two nodes move it once.
+
+**Continuations.** An `OnBatchSucceeded` continuation is enqueued when its batch succeeds, from open or by an upgrade; while the batch stays completed it keeps awaiting, since the batch can still succeed, and an operator can cancel it. An `OnBatchCompleted` continuation is enqueued when its batch completes or succeeds, whichever comes first. Each is enqueued at most once, and one an operator cancelled stays cancelled. `ContinueWithAsync` does not take the batch conditions.
+
+**Duplicates.** A job of a batch whose unique key an active job holds makes the whole call fail with `DuplicateJobException` under `Error`, storing nothing. Under any other policy it is not created and is no member: its result is the holder's id with `WasDuplicate` set, and the batch waits only for the members it created. A batch none of whose members was created is stored succeeded, and its continuations enqueued.
+
+**Deleting and retention.** Deleting a job, or removing it by retention, cancels every continuation still awaiting it, with reason `ParentRemoved`, and the ones below those with `ParentCancelled`. Retention keeps every member of a batch that is open or completed, so the batch can still finish or be upgraded. Once a batch is completed or succeeded and every member still stored is past its state's retention, measured from when it last finished, the batch is removed together with those members, in one step, and its awaiting continuations are cancelled with reason `BatchRemoved`. Requeuing a member postpones the removal; a deleted member does not hold it back.
+
+Under inline execution a batch is stored without running its members. On PostgreSQL, upgrade every node before creating batches (see [production](production.md)).
+
+Proved by `BatchTests.Scn114_ABatchWhoseMembersAllSucceed_IsSucceeded_AndItsOnBatchSucceededContinuationIsEnqueuedExactlyOnce`, `BatchTests.Scn119_ACompletedBatch_IsUpgradedToSucceeded_OnceItsDeadLetteredMemberIsRequeuedAndSucceeds_AndItsContinuationIsEnqueuedOnce`, `BatchTests.ABatchJobWhoseKeyIsHeld_UnderError_FailsTheCall_StoresNothingOfTheBatch_AndRaisesNoEvent`, `BatchPropertyTests.AfterEveryStepOfARandomRun_EachBatchMovesOnlyByItsMembers_EachContinuationIsReleasedOnce_AndNothingAwaitsWhatIsGone`, `BatchRaceTests.TheLastTwoMembersFinishingAtOnceOnTwoNodes_MoveTheBatchOnce_AndReleaseEachContinuationOnce`, `BatchRetentionCleanupTests.WithDefaultRetention_ASucceededBatchGoesSevenDaysAfterItsMembers_AndACompletedOneOnceItsDeadLetterIsThirtyDaysOld` and `BatchesTests.TheCharge_AwaitsEveryQuote_AndRunsOnceAllOfThemHaveSucceeded`.
+
 ## Enqueueing inside the application's transaction
 
 A job can be created inside the application's own database transaction, so it exists exactly when the data saved with it does. On the PostgreSQL store, pass the open transaction as `EnqueueOptions.Transaction` to `EnqueueAsync` or `ScheduleAsync`; with the Bellhop.EntityFrameworkCore package, `dbContext.EnqueueAsync(job)` uses the context's current transaction. The job and its history are written in that transaction: no worker sees or claims the job until it commits, and a rollback leaves nothing. Bellhop never commits, rolls back or disposes the transaction.
