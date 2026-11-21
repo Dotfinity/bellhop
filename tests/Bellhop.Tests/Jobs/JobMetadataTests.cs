@@ -15,6 +15,8 @@ public sealed class JobMetadataTests
         typeof(TimeoutAttribute),
         typeof(UniqueAttribute),
         typeof(ConcurrencyAttribute),
+        typeof(RateLimitAttribute),
+        typeof(LongRunningAttribute),
         typeof(RecurringAttribute),
     ];
 
@@ -199,6 +201,8 @@ public sealed class JobMetadataTests
             effective.Timeout.Should().Be(fluent.Timeout ?? attribute.Timeout);
             effective.DuplicatePolicy.Should().Be(fluent.DuplicatePolicy ?? attribute.DuplicatePolicy);
             effective.ConcurrencyKey.Should().Be(fluent.ConcurrencyKey ?? attribute.ConcurrencyKey);
+            effective.RateLimitKey.Should().Be(fluent.RateLimitKey ?? attribute.RateLimitKey);
+            effective.LongRunning.Should().Be(fluent.LongRunning ?? attribute.LongRunning);
 
             var names = fluent.Recurring.Keys.Union(attribute.Recurring.Keys).ToList();
             effective.Recurring.Keys.Should().BeEquivalentTo(names);
@@ -237,6 +241,8 @@ public sealed class JobMetadataTests
             effective.Timeout.Should().Be(fluent.Timeout ?? attribute.Timeout);
             effective.DuplicatePolicy.Should().Be(fluent.DuplicatePolicy ?? attribute.DuplicatePolicy);
             effective.ConcurrencyKey.Should().Be(fluent.ConcurrencyKey ?? attribute.ConcurrencyKey);
+            effective.RateLimitKey.Should().Be(fluent.RateLimitKey ?? attribute.RateLimitKey);
+            effective.LongRunning.Should().Be(fluent.LongRunning ?? attribute.LongRunning);
             foreach (var name in attribute.Recurring.Keys.Union(fluent.Recurring.Keys))
             {
                 if (fluent.Recurring.TryGetValue(name, out var definition))
@@ -283,6 +289,8 @@ public sealed class JobMetadataTests
             Timeout = random.Chance() ? null : TimeSpan.FromSeconds(random.Next(1, 3600)),
             DuplicatePolicy = random.Chance() ? null : random.Pick(Enum.GetValues<DuplicatePolicy>()),
             ConcurrencyKey = random.Chance() ? null : $"key-{random.Next(5)}",
+            RateLimitKey = random.Chance() ? null : $"rate-{random.Next(5)}",
+            LongRunning = random.Chance() ? null : random.Chance(),
             Recurring = recurring.AsReadOnly(),
         };
     }
@@ -317,6 +325,16 @@ public sealed class JobMetadataTests
         if (values.ConcurrencyKey is { } key)
         {
             builder.Concurrency(key);
+        }
+
+        if (values.RateLimitKey is { } rateLimitKey)
+        {
+            builder.RateLimit(rateLimitKey);
+        }
+
+        if (values.LongRunning is { } longRunning)
+        {
+            builder.LongRunning(longRunning);
         }
 
         foreach (var (name, definition) in values.Recurring)

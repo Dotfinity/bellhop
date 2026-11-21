@@ -9,8 +9,9 @@ namespace Bellhop;
 /// </summary>
 /// <remarks>
 /// This preview honours the queue, the priority, the unique key and its duplicate policy, the max attempts, the retry
-/// delays, the timeout and, on a store with transactional enqueue, the transaction. The other settings are not supported
-/// yet, and a call that sets one fails with <see cref="NotSupportedException"/> and stores nothing, rather than ignoring it.
+/// delays, the timeout, the concurrency key and, on a store with transactional enqueue, the transaction. The tags are
+/// not supported yet, and a call that sets them fails with <see cref="NotSupportedException"/> and stores nothing, rather
+/// than ignoring them.
 /// </remarks>
 public sealed class EnqueueOptions
 {
@@ -59,7 +60,16 @@ public sealed class EnqueueOptions
     /// </summary>
     public IReadOnlyList<TimeSpan>? RetryDelays { get; init; }
 
-    /// <summary>Gets the concurrency key; null for the job type's key. Not supported yet.</summary>
+    /// <summary>
+    /// Gets the concurrency key: no claim makes more jobs with it processing at once, across all nodes, than its Max,
+    /// which is 1 unless one is set through <see cref="Throttling.IThrottleManager"/>; null for the job type's key, or
+    /// none. A <c>{Name}</c> placeholder, as in <c>tenant:{TenantId}</c>, is filled from the job's top-level property of
+    /// that name: its exact name, else the only one that matches ignoring case. A string gives its value, a number its
+    /// JSON text, and a boolean <c>true</c> or <c>false</c>. A key with a brace outside a placeholder, a placeholder whose
+    /// property is missing, null, an object or an array, or a key that, filled, is not 1 to
+    /// <see cref="NewJob.MaxThrottleKeyLength"/> characters with no control character and no white space at either end,
+    /// fails the call with <see cref="ArgumentException"/> and stores nothing. Keys are compared ordinally.
+    /// </summary>
     public string? ConcurrencyKey { get; init; }
 
     /// <summary>

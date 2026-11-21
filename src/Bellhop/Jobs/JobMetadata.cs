@@ -4,6 +4,7 @@ using System.Reflection;
 using Bellhop.Attributes;
 using Bellhop.Execution;
 using Bellhop.Scheduling;
+using Bellhop.Throttling;
 
 namespace Bellhop.Jobs;
 
@@ -27,7 +28,12 @@ internal sealed record JobMetadata
 
     public DuplicatePolicy? DuplicatePolicy { get; init; }
 
+    /// <summary>The concurrency key, or the template it is filled from at enqueue.</summary>
     public string? ConcurrencyKey { get; init; }
+
+    public string? RateLimitKey { get; init; }
+
+    public bool? LongRunning { get; init; }
 
     /// <summary>Recurring definitions by recurring name.</summary>
     public IReadOnlyDictionary<string, RecurringDefinition> Recurring { get; init; } =
@@ -54,6 +60,8 @@ internal sealed record JobMetadata
             Timeout = Timeout ?? fallback.Timeout,
             DuplicatePolicy = DuplicatePolicy ?? fallback.DuplicatePolicy,
             ConcurrencyKey = ConcurrencyKey ?? fallback.ConcurrencyKey,
+            RateLimitKey = RateLimitKey ?? fallback.RateLimitKey,
+            LongRunning = LongRunning ?? fallback.LongRunning,
             Recurring = recurring.AsReadOnly(),
         };
     }
@@ -102,6 +110,20 @@ internal sealed record JobMetadata
         {
             problems.Add($"[Concurrency] has the invalid key {JobMetadataRules.Quote(concurrency.Key)}.");
         }
+        else if (concurrency is not null && ConcurrencyKeyTemplate.FindProblem(concurrency.Key) is { } templateProblem)
+        {
+            problems.Add($"[Concurrency] has a key that is not a valid key template: {templateProblem}");
+        }
+
+        var rateLimit = jobType.GetCustomAttribute<RateLimitAttribute>(inherit: false);
+        if (rateLimit is not null && !JobMetadataRules.IsValidIdentifier(rateLimit.Key))
+        {
+            problems.Add($"[RateLimit] has the invalid key {JobMetadataRules.Quote(rateLimit.Key)}.");
+        }
+        else if (rateLimit is not null && JobMetadataRules.HasBrace(rateLimit.Key))
+        {
+            problems.Add("[RateLimit] has a key with a brace; a rate-limit key is taken literally and holds no placeholder.");
+        }
 
         var recurring = new Dictionary<string, RecurringDefinition>(StringComparer.Ordinal);
         foreach (var definition in jobType.GetCustomAttributes<RecurringAttribute>(inherit: false))
@@ -143,6 +165,8 @@ internal sealed record JobMetadata
             Timeout = timeout is null ? null : TimeSpan.FromSeconds(timeout.Seconds),
             DuplicatePolicy = unique?.Policy,
             ConcurrencyKey = concurrency?.Key,
+            RateLimitKey = rateLimit?.Key,
+            LongRunning = jobType.GetCustomAttribute<LongRunningAttribute>(inherit: false) is null ? null : true,
             Recurring = recurring.AsReadOnly(),
         };
     }

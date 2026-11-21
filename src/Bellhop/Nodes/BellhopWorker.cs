@@ -56,7 +56,7 @@ internal sealed class BellhopWorker(
             heartbeat.Start(store);
             cleanup.Start(store);
             triggers.Start(store);
-            claims.Start(store, Queues, ConcurrencyLimit);
+            claims.Start(store, Queues, ConcurrencyLimit, Options.LongRunningLimit);
             var queues = string.Join(", ", Queues);
             var concurrency = DescribeConcurrency();
             BellhopLog.WorkerStarted(logger, queues, concurrency);

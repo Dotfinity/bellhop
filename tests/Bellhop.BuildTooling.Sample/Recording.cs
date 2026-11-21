@@ -5,6 +5,7 @@ using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
+using Bellhop.Throttling;
 using Microsoft.EntityFrameworkCore;
 
 namespace Bellhop.BuildTooling.Sample;
@@ -229,6 +230,13 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
         Record<IReadOnlyList<NotificationDelivery>>(nameof(GetNotificationDeliveriesAsync));
+
+    public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => Record<bool>(nameof(SetConcurrencyKeyMaxAsync));
+
+    public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => Record<bool>(nameof(SetRateLimitAsync));
+
+    public Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct) =>
+        Record<IReadOnlyList<ThrottleSettings>>(nameof(GetThrottlesAsync));
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 

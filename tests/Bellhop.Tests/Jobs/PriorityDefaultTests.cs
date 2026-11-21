@@ -48,6 +48,8 @@ public sealed class PriorityDefaultTests
         var perEnqueue = (await node.Client.EnqueueAsync(new AttributedJob(), new EnqueueOptions { Queue = "q", Priority = 9 }, Ct)).JobId;
 
         (store.Job(bare).Priority, store.Job(fluent).Priority, store.Job(perEnqueue).Priority).Should().Be((0, 3, 9), "[Priority(7)] is overridden");
+        // Both AttributedJobs carry [Concurrency("smtp")], a mutex unless its Max admits them both at once.
+        await ((IJobStore)store).SetConcurrencyKeyMaxAsync("smtp", 2, Ct);
         var claim = new JobClaim("node", ["q"], ["BareJob", "AttributedJob"], Lease);
         var order = new List<JobId>();
         while (await ((IJobStore)store).ClaimJobAsync(claim, Ct) is { } claimed)

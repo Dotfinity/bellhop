@@ -22,6 +22,9 @@ public sealed class NewJob
     /// <summary>The longest unique key, in UTF-16 characters, that every store must keep.</summary>
     public const int MaxUniqueKeyLength = 200;
 
+    /// <summary>The longest concurrency or rate-limit key, in UTF-16 characters, that every store must keep.</summary>
+    public const int MaxThrottleKeyLength = 200;
+
     /// <summary>The longest tracestate, in characters, that W3C Trace Context allows and every store must keep.</summary>
     public const int MaxTraceStateLength = TraceContextText.MaxTraceStateLength;
 
@@ -60,12 +63,19 @@ public sealed class NewJob
     /// ordinally, character for character.
     /// </param>
     /// <param name="duplicatePolicy">What happens when an active job holds <paramref name="uniqueKey"/>.</param>
+    /// <param name="concurrencyKey">
+    /// The key that limits how many jobs with it are processing at once (see <see cref="ConcurrencyKey"/>), or null for none.
+    /// </param>
+    /// <param name="rateLimitKey">
+    /// The key whose rate limit bounds the job's starts (see <see cref="RateLimitKey"/>), or null for none.
+    /// </param>
+    /// <param name="isLongRunning">Whether the job counts against a worker's LongRunning limit.</param>
     /// <exception cref="ArgumentNullException"><paramref name="name"/>, <paramref name="payload"/> or <paramref name="queue"/> is null.</exception>
     /// <exception cref="ArgumentException">
-    /// The name, queue or unique key is blank, padded, longer than <see cref="MaxNameLength"/>,
-    /// <see cref="MaxQueueLength"/> or <see cref="MaxUniqueKeyLength"/>, or holds a control character or an unpaired
-    /// surrogate; the payload is empty; both <paramref name="scheduledAt"/>
-    /// and <paramref name="delay"/> are given; <paramref name="traceParent"/> is not a W3C traceparent; or
+    /// The name, queue, unique key, concurrency key or rate-limit key is blank, padded, longer than
+    /// <see cref="MaxNameLength"/>, <see cref="MaxQueueLength"/>, <see cref="MaxUniqueKeyLength"/> or
+    /// <see cref="MaxThrottleKeyLength"/>, or holds a control character or an unpaired surrogate; the payload is empty;
+    /// both <paramref name="scheduledAt"/> and <paramref name="delay"/> are given; <paramref name="traceParent"/> is not a W3C traceparent; or
     /// <paramref name="traceState"/> is given without it, is longer than <see cref="MaxTraceStateLength"/> or holds a
     /// character outside printable ASCII; or <paramref name="retryDelays"/> is empty, has more than
     /// <see cref="MaxRetryDelayCount"/> delays, or one that is negative or longer than <see cref="MaxRetryDelay"/>.
@@ -88,7 +98,10 @@ public sealed class NewJob
         IReadOnlyList<TimeSpan>? retryDelays = null,
         TimeSpan? timeout = null,
         string? uniqueKey = null,
-        DuplicatePolicy duplicatePolicy = DuplicatePolicy.Ignore)
+        DuplicatePolicy duplicatePolicy = DuplicatePolicy.Ignore,
+        string? concurrencyKey = null,
+        string? rateLimitKey = null,
+        bool isLongRunning = false)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(payload);
@@ -119,6 +132,16 @@ public sealed class NewJob
             RequireIdentifier(uniqueKey, MaxUniqueKeyLength, nameof(uniqueKey));
         }
 
+        if (concurrencyKey is not null)
+        {
+            RequireIdentifier(concurrencyKey, MaxThrottleKeyLength, nameof(concurrencyKey));
+        }
+
+        if (rateLimitKey is not null)
+        {
+            RequireIdentifier(rateLimitKey, MaxThrottleKeyLength, nameof(rateLimitKey));
+        }
+
         if (!Enum.IsDefined(duplicatePolicy))
         {
             throw new ArgumentOutOfRangeException(nameof(duplicatePolicy), duplicatePolicy, "The duplicate policy is not a defined value.");
@@ -138,6 +161,9 @@ public sealed class NewJob
         Timeout = timeout ?? JobTimeout.Default;
         UniqueKey = uniqueKey;
         DuplicatePolicy = duplicatePolicy;
+        ConcurrencyKey = concurrencyKey;
+        RateLimitKey = rateLimitKey;
+        IsLongRunning = isLongRunning;
     }
 
     /// <summary>Gets the job's stable name.</summary>
@@ -193,6 +219,24 @@ public sealed class NewJob
     /// Gets what happens when an active job holds <see cref="UniqueKey"/>; it decides nothing for a job without one.
     /// </summary>
     public DuplicatePolicy DuplicatePolicy { get; }
+
+    /// <summary>
+    /// Gets the job's concurrency key, as filled at enqueue: no claim makes more <see cref="JobState.Processing"/> jobs
+    /// with it, across all nodes, than the key's Max (1 when none is set). Compared ordinally; null when the job has none.
+    /// </summary>
+    public string? ConcurrencyKey { get; }
+
+    /// <summary>
+    /// Gets the job's rate-limit key: while a rate limit is set for it, no claim starts the job once the limit's starts
+    /// with the key lie in the current window. Compared ordinally; null when the job has none.
+    /// </summary>
+    public string? RateLimitKey { get; }
+
+    /// <summary>
+    /// Gets whether the job is LongRunning: a claim that carries a <see cref="JobClaim.LongRunningLimit"/> skips it while
+    /// that many LongRunning jobs are processing under the claiming node.
+    /// </summary>
+    public bool IsLongRunning { get; }
 
     /// <summary>
     /// Why a name or queue cannot be stored, or null when it can. It never quotes the value, so control characters in

@@ -1,6 +1,7 @@
 using Bellhop.Attributes;
 using Bellhop.Execution;
 using Bellhop.Scheduling;
+using Bellhop.Throttling;
 
 namespace Bellhop.Jobs;
 
@@ -96,12 +97,50 @@ public sealed class JobMetadataBuilder
     }
 
     /// <summary>Sets the concurrency key, as <see cref="ConcurrencyAttribute"/> does.</summary>
-    /// <param name="key">The concurrency key.</param>
+    /// <param name="key">
+    /// The concurrency key; a <c>{Name}</c> placeholder is filled at enqueue from the job's top-level property of that name.
+    /// </param>
     /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentException">
+    /// The key is blank or padded, or has a brace outside a placeholder, or a placeholder that is empty or not closed.
+    /// </exception>
     public JobMetadataBuilder Concurrency(string key)
     {
         RequireIdentifier(key, nameof(key));
+        if (ConcurrencyKeyTemplate.FindProblem(key) is { } problem)
+        {
+            throw new ArgumentException($"The concurrency key is not a valid key template. {problem}", nameof(key));
+        }
+
         Metadata = Metadata with { ConcurrencyKey = key };
+        return this;
+    }
+
+    /// <summary>Sets the rate-limit key, as <see cref="RateLimitAttribute"/> does.</summary>
+    /// <param name="key">The rate-limit key, taken literally: it holds no placeholder.</param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentException">The key is blank or padded, or holds a brace.</exception>
+    public JobMetadataBuilder RateLimit(string key)
+    {
+        RequireIdentifier(key, nameof(key));
+        if (JobMetadataRules.HasBrace(key))
+        {
+            throw new ArgumentException("The rate-limit key holds a brace; a rate-limit key is taken literally and holds no placeholder.", nameof(key));
+        }
+
+        Metadata = Metadata with { RateLimitKey = key };
+        return this;
+    }
+
+    /// <summary>
+    /// Marks jobs of this type as LongRunning, as <see cref="LongRunningAttribute"/> does, or, with false, as not
+    /// LongRunning though the attribute marks them.
+    /// </summary>
+    /// <param name="longRunning">Whether the jobs are LongRunning.</param>
+    /// <returns>This builder.</returns>
+    public JobMetadataBuilder LongRunning(bool longRunning = true)
+    {
+        Metadata = Metadata with { LongRunning = longRunning };
         return this;
     }
 

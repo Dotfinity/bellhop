@@ -36,7 +36,10 @@ internal sealed class RecurringOccurrences(
     /// for <paramref name="scheduledFor"/>, or for the store's time when it is created when that is null.
     /// </summary>
     /// <exception cref="InvalidOperationException">The recurring job's job type is not registered on this node.</exception>
-    /// <exception cref="ArgumentException"><paramref name="job"/> is not of the recurring job's job type.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="job"/> is not of the recurring job's job type, or the job type's concurrency key cannot be filled
+    /// from the payload or a throttle key is not valid.
+    /// </exception>
     /// <exception cref="JobPayloadException">
     /// The serializer could not write <paramref name="job"/>, or, for a recurring job with no payload, could not read
     /// the job type from an empty JSON object.
@@ -78,6 +81,7 @@ internal sealed class RecurringOccurrences(
 
         var metadata = jobs.GetMetadata(registration);
         var (maxAttempts, retryDelays) = JobClient.ResolveRetries(options: null, metadata, limits);
+        var (concurrencyKey, rateLimitKey, isLongRunning) = JobClient.ResolveThrottles(options: null, metadata, payload, registration.Name);
         var request = new NewJob(
             registration.Name,
             payload,
@@ -85,7 +89,10 @@ internal sealed class RecurringOccurrences(
             metadata.Priority ?? 0,
             maxAttempts: maxAttempts,
             retryDelays: retryDelays,
-            timeout: JobClient.ResolveTimeout(options: null, metadata, limits));
+            timeout: JobClient.ResolveTimeout(options: null, metadata, limits),
+            concurrencyKey: concurrencyKey,
+            rateLimitKey: rateLimitKey,
+            isLongRunning: isLongRunning);
         return new NewOccurrence(stored.Name, request, stored.OverlapPolicy, stored.MaxQueuedOccurrences, scheduledFor);
     }
 

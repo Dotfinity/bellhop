@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 namespace Bellhop.Logging;
 
 /// <summary>
-/// Bellhop's log events: the node's in the 1000s, jobs' in the 2000s (recurring jobs' from 2100). The event ids are
+/// Bellhop's log events: the node's in the 1000s, jobs' in the 2000s (recurring jobs' from 2100, throttles' from 2210). The event ids are
 /// stable: operators filter and alert on them.
 /// </summary>
 internal static partial class BellhopLog
@@ -1064,6 +1064,24 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2193, EventName = "ChainCreated", Level = LogLevel.Debug,
         Message = "A chain of {StepCount} steps was stored, {CreatedCount} of them new jobs, starting with job {FirstJobId}.")]
     public static partial void ChainCreated(ILogger logger, int stepCount, int createdCount, JobId firstJobId);
+
+    [LoggerMessage(EventId = 2210, EventName = "ConcurrencyKeyMaxSet", Level = LogLevel.Information,
+        Message = "Concurrency key \"{Key}\" now has Max {Max}: at most that many of its jobs process at once across all " +
+            "nodes. Jobs already running keep running.")]
+    public static partial void ConcurrencyKeyMaxSet(ILogger logger, string key, string max);
+
+    [LoggerMessage(EventId = 2211, EventName = "RateLimitSet", Level = LogLevel.Information,
+        Message = "Rate-limit key \"{Key}\" now has the rate limit {RateLimit} across all nodes. Jobs already running keep running.")]
+    public static partial void RateLimitSet(ILogger logger, string key, string rateLimit);
+
+    [LoggerMessage(EventId = 2212, EventName = "ThrottleUnchanged", Level = LogLevel.Debug,
+        Message = "Throttle key \"{Key}\" already had {Setting}; nothing changed.")]
+    public static partial void ThrottleUnchanged(ILogger logger, string key, string setting);
+
+    [LoggerMessage(EventId = 2213, EventName = "ThrottleChangeFailed", Level = LogLevel.Error,
+        Message = "Bellhop could not {Action}. The failure is thrown to the caller. When the store failed or did not " +
+            "answer, the change may still have been made; calling again is safe.")]
+    public static partial void ThrottleChangeFailed(ILogger logger, string action, Exception exception);
 
     [LoggerMessage(EventId = 2220, EventName = "JobCreatedInTransaction", Level = LogLevel.Debug,
         Message = "Job {JobId} (\"{JobName}\") was created in queue \"{Queue}\" inside the application's database transaction; " +

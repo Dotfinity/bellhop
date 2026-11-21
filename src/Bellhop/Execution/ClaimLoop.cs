@@ -91,10 +91,10 @@ internal sealed class ClaimLoop(
     public bool IsAlive => Volatile.Read(ref _loop) is not { IsCompleted: true };
 
     /// <summary>
-    /// Starts claiming from <paramref name="queues"/>, at most <paramref name="limit"/> jobs at once. A node with no job
-    /// it could run starts nothing.
+    /// Starts claiming from <paramref name="queues"/>, at most <paramref name="limit"/> jobs at once and at most
+    /// <paramref name="longRunningLimit"/> LongRunning ones. A node with no job it could run starts nothing.
     /// </summary>
-    public void Start(IJobStore store, IReadOnlyList<string> queues, int limit)
+    public void Start(IJobStore store, IReadOnlyList<string> queues, int limit, int? longRunningLimit)
     {
         ArgumentNullException.ThrowIfNull(store);
         if (_loop is not null)
@@ -109,7 +109,7 @@ internal sealed class ClaimLoop(
             return;
         }
 
-        var claim = new JobClaim(node.Id, queues, names, options.Value.LeaseDuration);
+        var claim = new JobClaim(node.Id, queues, names, options.Value.LeaseDuration, longRunningLimit);
         _store = store;
         _slots = new SemaphoreSlim(limit, limit);
         _stopping = new StopSignal();

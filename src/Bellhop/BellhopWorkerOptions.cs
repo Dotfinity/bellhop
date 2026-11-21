@@ -21,6 +21,9 @@ public sealed class BellhopWorkerOptions
     /// <summary>The most jobs the node runs at once, at least 1; null for the node default.</summary>
     public int? Concurrency { get; set; }
 
-    /// <summary>The most jobs tagged LongRunning the node runs at once, at least 1; null for no separate limit.</summary>
+    /// <summary>
+    /// The most LongRunning jobs (<see cref="Attributes.LongRunningAttribute"/>) the node runs at once, at least 1; null
+    /// for no separate limit, so only <see cref="Concurrency"/> bounds them.
+    /// </summary>
     public int? LongRunningLimit { get; set; }
 }

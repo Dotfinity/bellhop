@@ -7,6 +7,7 @@ using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
+using Bellhop.Throttling;
 
 namespace Bellhop.Tests.TestSupport;
 
@@ -1097,6 +1098,14 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
         inner.GetNotificationDeliveriesAsync(after, maxCount, ct);
+
+    public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
+        AfterControlAsync(CallAsync(() => inner.SetConcurrencyKeyMaxAsync(key, max, ct), null));
+
+    public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) =>
+        AfterControlAsync(CallAsync(() => inner.SetRateLimitAsync(key, limit, ct), null));
+
+    public Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct) => AfterControlAsync(inner.GetThrottlesAsync(ct));
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

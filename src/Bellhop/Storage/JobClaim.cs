@@ -1,3 +1,5 @@
+using Bellhop.Jobs;
+
 namespace Bellhop.Storage;
 
 /// <summary>
@@ -12,23 +14,35 @@ public sealed class JobClaim
     /// <param name="queues">The queues the node drains, in order.</param>
     /// <param name="names">The job names and aliases the node has handlers for.</param>
     /// <param name="leaseDuration">How long the claim lasts without a renewal.</param>
+    /// <param name="longRunningLimit">
+    /// The most LongRunning jobs the node may have processing at once, at least 1; null when it has no separate limit.
+    /// </param>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="ArgumentException">
     /// The node id, a queue or a name is not one every store can keep (see <see cref="NewJob"/>), or a list is empty.
     /// </exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="leaseDuration"/> is not positive.</exception>
-    public JobClaim(string node, IReadOnlyList<string> queues, IReadOnlyCollection<string> names, TimeSpan leaseDuration)
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="leaseDuration"/> is not positive, or <paramref name="longRunningLimit"/> is less than 1.
+    /// </exception>
+    public JobClaim(
+        string node, IReadOnlyList<string> queues, IReadOnlyCollection<string> names, TimeSpan leaseDuration, int? longRunningLimit = null)
     {
         JobTransition.RequireNode(node, nameof(node));
         ArgumentNullException.ThrowIfNull(queues);
         ArgumentNullException.ThrowIfNull(names);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
+        if (longRunningLimit is { } limit)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1, nameof(longRunningLimit));
+        }
 
         Node = node;
         Queues = Require(queues, NewJob.MaxQueueLength, "queue", nameof(queues)).ToArray();
         Names = Require(names, NewJob.MaxNameLength, "job name", nameof(names)).ToHashSet(StringComparer.Ordinal);
         LeaseDuration = leaseDuration;
+        LongRunningLimit = longRunningLimit;
     }
+
 
     /// <summary>Gets the id of the claiming node.</summary>
     public string Node { get; }
@@ -41,6 +55,13 @@ public sealed class JobClaim
 
     /// <summary>Gets how long the claim lasts without a renewal.</summary>
     public TimeSpan LeaseDuration { get; }
+
+    /// <summary>
+    /// Gets the most LongRunning jobs the node may have processing at once: the store skips a LongRunning job while
+    /// that many jobs with <see cref="JobInfo.IsLongRunning"/> are processing with the node as their lease owner. Null
+    /// when the node has no separate limit.
+    /// </summary>
+    public int? LongRunningLimit { get; }
 
     private static IEnumerable<string> Require(IEnumerable<string> values, int maxLength, string what, string parameterName)
     {

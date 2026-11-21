@@ -4,6 +4,7 @@ using Bellhop.Nodes;
 using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
+using Bellhop.Throttling;
 
 namespace Bellhop.Storage;
 
@@ -103,8 +104,8 @@ public interface IJobStore : IJobIndex
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The job keeps the request's parent id, traceparent, tracestate, max attempts, retry delays and timeout exactly as
-    /// given, and starts with no parameters. A store that drops the timeout runs every job under the 5-minute default.
+    /// The job keeps the request's parent id, traceparent, tracestate, max attempts, retry delays, timeout, concurrency
+    /// key, rate-limit key and LongRunning flag exactly as given, and starts with no parameters. A store that drops the timeout runs every job under the 5-minute default.
     /// </para>
     /// <para>
     /// Without a time or a delay the job is stored <see cref="JobState.Enqueued"/>, with no scheduledAt. With one, the
@@ -196,6 +197,19 @@ public interface IJobStore : IJobIndex
     /// entered <see cref="JobState.Enqueued"/> first: a job that enters it again, such as a promoted retry, goes behind
     /// the jobs already waiting. A job whose name is not one of the claim's is skipped, so it never holds back the jobs
     /// behind it. These conditions are read in the same atomic step as the claim.
+    /// </para>
+    /// <para>
+    /// The throttles skip a job in the same way, leaving it as it is (state, attempt and retryAt) and claiming the next
+    /// one: a job with a <see cref="JobInfo.ConcurrencyKey"/> while as many <see cref="JobState.Processing"/> jobs with
+    /// that key, on any node and in any queue, as the key's Max (<see cref="SetConcurrencyKeyMaxAsync"/>; 1 when none is
+    /// set); a job with a <see cref="JobInfo.RateLimitKey"/> that has a rate limit (<see cref="SetRateLimitAsync"/>)
+    /// while as many starts with that key as the limit lie in the current window; and a
+    /// <see cref="JobInfo.IsLongRunning"/> job, when the claim has a <see cref="JobClaim.LongRunningLimit"/>, while that
+    /// many LongRunning jobs are processing with the claiming node as their lease owner. A job whose lease has run out
+    /// still counts until lease recovery moves it. Each start is the claim of a job whose rate-limit key has a rate
+    /// limit, a retry's and a recovered job's included, recorded at the store's time of the claim in the same atomic
+    /// step. A fixed window starts at a whole multiple of its length after the Unix epoch, and a sliding one is the
+    /// window's length up to the claim, both by the store's clock. A store keeps at least each key's latest Limit starts.
     /// </para>
     /// <para>
     /// The check and the claim are one atomic step, so callers on any number of nodes at once never claim the same job:
@@ -1009,8 +1023,9 @@ public interface IJobStore : IJobIndex
     /// <remarks>
     /// The job is claimed only under the conditions <see cref="ClaimJobAsync"/> reads: not while the maintenance pause is
     /// on, nor while its queue is paused or already has as many jobs processing, across all nodes, as its concurrency
-    /// limit. Its name and queue are not checked against anything else. The check and the claim are one atomic step
-    /// against every other claim, so a job is never claimed twice.
+    /// limit. Its name and queue are not checked against anything else, and its throttles are not judged here: its
+    /// concurrency key, rate-limit key and LongRunning flag neither hold it back nor record a start. The check and the
+    /// claim are one atomic step against every other claim, so a job is never claimed twice.
     /// </remarks>
     /// <param name="jobId">The job to claim.</param>
     /// <param name="node">The id of the claiming node, recorded as the job's lease owner.</param>
@@ -1388,4 +1403,49 @@ public interface IJobStore : IJobIndex
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct);
+
+    /// <summary>
+    /// Sets or removes a concurrency key's Max for every node sharing the store: the most jobs with the key that a claim
+    /// lets be <see cref="JobState.Processing"/> at once (see <see cref="ClaimJobAsync"/>). Changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// A key need not be held by any job. A Max lowered below the jobs already processing with the key stops no job: new
+    /// claims with the key wait until fewer than the Max are processing. A key without a Max admits one at a time.
+    /// </remarks>
+    /// <param name="key">The concurrency key, compared ordinally.</param>
+    /// <param name="max">The Max, at least 1; null to remove it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the Max changed; false when it already was as asked.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="key"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="key"/> is not a key every store can keep (see <see cref="NewJob"/>).</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="max"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct);
+
+    /// <summary>
+    /// Sets, replaces or removes a rate-limit key's rate limit for every node sharing the store: the most starts with
+    /// the key in one window (see <see cref="ClaimJobAsync"/>). Changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// Starts are recorded only while the key has a rate limit: one set where none was counts the starts from then on,
+    /// one replaced judges the following claims against the new limit, counting the starts already recorded, and removing
+    /// one forgets the key's starts. No job already processing is stopped.
+    /// </remarks>
+    /// <param name="key">The rate-limit key, compared ordinally.</param>
+    /// <param name="limit">The rate limit; null to remove it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the rate limit changed; false when it already was as asked.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="key"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="key"/> is not a key every store can keep (see <see cref="NewJob"/>).</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct);
+
+    /// <summary>
+    /// Reads every key that has a concurrency Max or a rate limit, ordered by key (ordinal), from one consistent state.
+    /// Changes nothing.
+    /// </summary>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The settings as they are now.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct);
 }

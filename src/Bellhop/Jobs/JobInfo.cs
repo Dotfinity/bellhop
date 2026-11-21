@@ -61,6 +61,23 @@ public sealed class JobInfo
     /// </summary>
     public string? UniqueKey { get; init; }
 
+    /// <summary>
+    /// Gets the job's concurrency key, as it was filled and stored when the job was created (see
+    /// <see cref="NewJob.ConcurrencyKey"/>); null when it has none.
+    /// </summary>
+    public string? ConcurrencyKey { get; init; }
+
+    /// <summary>
+    /// Gets the job's rate-limit key, as it was stored when the job was created (see <see cref="NewJob.RateLimitKey"/>);
+    /// null when it has none.
+    /// </summary>
+    public string? RateLimitKey { get; init; }
+
+    /// <summary>
+    /// Gets whether the job is LongRunning, as it was stored when the job was created (see <see cref="NewJob.IsLongRunning"/>).
+    /// </summary>
+    public bool IsLongRunning { get; init; }
+
     /// <summary>Gets the id of the node whose worker holds the job's lease; null when the job is not processing.</summary>
     public string? LeaseOwner { get; init; }
 

@@ -8,6 +8,7 @@ using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
+using Bellhop.Throttling;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -95,8 +96,9 @@ public sealed class BellhopBuilder
     }
 
     /// <summary>
-    /// Registers <see cref="IJobClient"/>, <see cref="IQueueManager"/> and <see cref="IRecurringJobManager"/> for
-    /// application code. A node with the client only creates jobs; it never runs them. Calling it again changes nothing.
+    /// Registers <see cref="IJobClient"/>, <see cref="IQueueManager"/>, <see cref="IThrottleManager"/> and
+    /// <see cref="IRecurringJobManager"/> for application code. A node with the client only creates jobs; it never runs
+    /// them. Calling it again changes nothing.
     /// </summary>
     /// <returns>This builder.</returns>
     public BellhopBuilder AddClient()
@@ -104,6 +106,7 @@ public sealed class BellhopBuilder
         _registration.HasClient = true;
         Services.TryAddSingleton<IJobClient, JobClient>();
         Services.TryAddSingleton<IQueueManager, QueueManager>();
+        Services.TryAddSingleton<IThrottleManager, ThrottleManager>();
         Services.TryAddSingleton<IRecurringJobManager, RecurringJobManager>();
         return this;
     }

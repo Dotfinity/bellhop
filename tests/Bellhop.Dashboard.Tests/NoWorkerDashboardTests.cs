@@ -6,6 +6,7 @@ using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
+using Bellhop.Throttling;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -241,6 +242,12 @@ public sealed class NoWorkerDashboardTests
 
         public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
             inner.GetNotificationDeliveriesAsync(after, maxCount, ct);
+
+        public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => inner.SetConcurrencyKeyMaxAsync(key, max, ct);
+
+        public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => inner.SetRateLimitAsync(key, limit, ct);
+
+        public Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct) => inner.GetThrottlesAsync(ct);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

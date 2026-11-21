@@ -9,6 +9,7 @@ using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Serialization;
 using Bellhop.Storage;
+using Bellhop.Throttling;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -376,7 +377,6 @@ public sealed class EnqueueTests
     public static TheoryData<string, EnqueueOptions> UnsupportedOptions() => new()
     {
         { nameof(EnqueueOptions.Tags), new EnqueueOptions { Tags = new Dictionary<string, string> { ["tenant"] = "a" } } },
-        { nameof(EnqueueOptions.ConcurrencyKey), new EnqueueOptions { ConcurrencyKey = "smtp" } },
     };
 
     [Theory]
@@ -860,6 +860,12 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
             _inner.GetNotificationDeliveriesAsync(after, maxCount, ct);
+
+        public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => _inner.SetConcurrencyKeyMaxAsync(key, max, ct);
+
+        public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => _inner.SetRateLimitAsync(key, limit, ct);
+
+        public Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct) => _inner.GetThrottlesAsync(ct);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.AddAsync(jobId, index, value, ct);
 

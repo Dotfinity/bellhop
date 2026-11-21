@@ -10,6 +10,7 @@ using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
+using Bellhop.Throttling;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -70,6 +71,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     // Set while this store's last claim found no job, so the next one first asks with one cheap read whether any waits.
     private volatile bool _idle;
+
+    // Whether this store's last claim found a job with a throttle key waiting in its queues. Concurrent claims through
+    // one store may race on it; that only changes which claim statement is sent, never what a claim may take.
+    private volatile bool _throttleKeysWaiting;
 
     /// <summary>Creates the store. Does no I/O: the first call connects.</summary>
     /// <param name="connectionString">The Npgsql connection string.</param>
@@ -261,6 +266,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             Add(parameters, "trace_parent", NpgsqlDbType.Text, job.TraceParent);
             Add(parameters, "trace_state", NpgsqlDbType.Text, job.TraceState);
             Add(parameters, "unique_key", NpgsqlDbType.Text, job.UniqueKey);
+            AddThrottleKeys(parameters, job);
             Add(parameters, "replace_schedule", NpgsqlDbType.Boolean, job.DuplicatePolicy == DuplicatePolicy.ReplaceSchedule);
             Add(parameters, "node", NpgsqlDbType.Text, node);
             AddChannel(parameters);
@@ -327,9 +333,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The claim holds the controls lock shared, so a change of the maintenance pause or a queue's controls waits for
-    /// it, and, when one of its queues has a concurrency limit, the limits lock, so two claims never both count the same
-    /// slot free. The job itself is taken with <c>FOR UPDATE SKIP LOCKED</c>: a job another claim has locked is skipped.
+    /// The claim holds the controls lock shared, so a change of the maintenance pause, a queue's controls or a throttle
+    /// key's settings waits for it, and, when one of its queues has a concurrency limit or a job of its names with a
+    /// concurrency or rate-limit key waits in one, the limits lock, so two claims never both count the same slot, key or
+    /// rate free; a job with such a key is claimed only under that lock. Claims of jobs without keys from queues without
+    /// limits run side by side. The job itself is taken with <c>FOR UPDATE SKIP LOCKED</c>: a job another claim has
+    /// locked is skipped.
     /// After a claim that found no job, the next one first reads, in one indexed statement, whether any job of the
     /// claim's names waits in its queues, and claims only when one does, so an idle node's poll is one light query.
     /// </remarks>
@@ -351,17 +360,46 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             }
         }
 
+        // Most claims judge no throttle, so they are sent without the throttle sets, which cost the claim statement's
+        // planning on every call, until a claim finds a job with a throttle key waiting. That claim claims nothing and
+        // is sent again whole, and so are the claims after it until one finds none waiting. A claim with a LongRunning
+        // limit is always sent whole.
+        var unthrottled = !_throttleKeysWaiting && claim.LongRunningLimit is null;
+        var (claimed, throttleKeysWaiting) = await ClaimAsync(
+            LimitsCommand(queues, names), TakeCommand(claim, queues, names, unthrottled), nameof(claim), claim.LeaseDuration, ct).ConfigureAwait(false);
+        if (unthrottled && claimed is null && throttleKeysWaiting)
+        {
+            (claimed, throttleKeysWaiting) = await ClaimAsync(
+                LimitsCommand(queues, names), TakeCommand(claim, queues, names, unthrottled: false), nameof(claim), claim.LeaseDuration, ct).ConfigureAwait(false);
+        }
+
+        _throttleKeysWaiting = throttleKeysWaiting;
+        _idle = claimed is null;
+        return claimed;
+    }
+
+    private NpgsqlBatchCommand LimitsCommand(string[] queues, string[] names)
+    {
         var limits = new NpgsqlBatchCommand(_sql.TakeConcurrencyLimitsIfLimited);
         Add(limits.Parameters, "limits_key", NpgsqlDbType.Bigint, _limitsKey);
         Add(limits.Parameters, "queues", NpgsqlDbType.Array | NpgsqlDbType.Text, queues);
-        var take = new NpgsqlBatchCommand(_sql.ClaimJob);
+        Add(limits.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, names);
+        return limits;
+    }
+
+    private NpgsqlBatchCommand TakeCommand(JobClaim claim, string[] queues, string[] names, bool unthrottled)
+    {
+        var take = new NpgsqlBatchCommand(unthrottled ? _sql.ClaimUnthrottledJob : _sql.ClaimJob);
         Add(take.Parameters, "queues", NpgsqlDbType.Array | NpgsqlDbType.Text, queues);
         Add(take.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, names);
         Add(take.Parameters, "node", NpgsqlDbType.Text, claim.Node);
         Add(take.Parameters, "lease", NpgsqlDbType.Interval, claim.LeaseDuration);
-        var claimed = await ClaimAsync(limits, take, nameof(claim), claim.LeaseDuration, ct).ConfigureAwait(false);
-        _idle = claimed is null;
-        return claimed;
+        if (!unthrottled)
+        {
+            Add(take.Parameters, "long_running_limit", NpgsqlDbType.Integer, claim.LongRunningLimit);
+        }
+
+        return take;
     }
 
     /// <inheritdoc/>
@@ -1252,7 +1290,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(take.Parameters, "id", NpgsqlDbType.Bigint, id);
         Add(take.Parameters, "node", NpgsqlDbType.Text, node);
         Add(take.Parameters, "lease", NpgsqlDbType.Interval, leaseDuration);
-        return await ClaimAsync(limits, take, nameof(leaseDuration), leaseDuration, ct).ConfigureAwait(false);
+        return (await ClaimAsync(limits, take, nameof(leaseDuration), leaseDuration, ct).ConfigureAwait(false)).Claimed;
     }
 
     /// <inheritdoc/>
@@ -1452,6 +1490,47 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct)
+    {
+        RequireThrottleKey(key);
+        if (max is { } value)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThan(value, 1, nameof(max));
+        }
+
+        ct.ThrowIfCancellationRequested();
+        return ChangeThrottleAsync(key, current => current with { ConcurrencyKeyMax = max }, ct);
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct)
+    {
+        RequireThrottleKey(key);
+        ct.ThrowIfCancellationRequested();
+        return ChangeThrottleAsync(key, current => current with { RateLimit = limit }, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var command = _dataSource.CreateCommand(_sql.GetThrottles);
+        var settings = await ReadAllAsync(
+            command,
+            static reader => new ThrottleSettings
+            {
+                Key = reader.GetString(0),
+                ConcurrencyKeyMax = reader.IsDBNull(1) ? null : reader.GetInt32(1),
+                RateLimit = ReadRateLimit(reader, 2),
+            },
+            ct).ConfigureAwait(false);
+
+        // The "C" collation orders by UTF-8 bytes, which puts a surrogate pair before U+E000 to U+FFFF; ordinal
+        // order is by UTF-16 code units.
+        return [.. settings.OrderBy(static s => s.Key, StringComparer.Ordinal)];
+    }
+
+    /// <inheritdoc/>
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -1625,6 +1704,77 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         return true;
     }
 
+    /// <summary>
+    /// Sets a key's throttle settings to what <paramref name="change"/> makes of the current ones, under the controls
+    /// lock, so every claim judges the key wholly before the change or wholly after it, and no claim records a start of
+    /// a rate limit being removed. A key with nothing set has no row.
+    /// </summary>
+    private async Task<bool> ChangeThrottleAsync(string key, Func<ThrottleRow, ThrottleRow> change, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await TakeControlsExclusiveAsync(connection, transaction, ct).ConfigureAwait(false);
+
+        ThrottleRow current;
+        await using (var read = new NpgsqlCommand(_sql.GetThrottle, connection, transaction))
+        {
+            Add(read.Parameters, "key", NpgsqlDbType.Text, key);
+            await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            current = await reader.ReadAsync(ct).ConfigureAwait(false)
+                ? new ThrottleRow(reader.IsDBNull(0) ? null : reader.GetInt32(0), ReadRateLimit(reader, 1))
+                : default;
+        }
+
+        var next = change(current);
+        if (next == current)
+        {
+            return false;
+        }
+
+        var keep = next.ConcurrencyKeyMax is not null || next.RateLimit is not null;
+        await using (var write = new NpgsqlCommand(keep ? _sql.UpsertThrottle : _sql.DeleteThrottle, connection, transaction))
+        {
+            Add(write.Parameters, "key", NpgsqlDbType.Text, key);
+            if (keep)
+            {
+                Add(write.Parameters, "concurrency_key_max", NpgsqlDbType.Integer, next.ConcurrencyKeyMax);
+                Add(write.Parameters, "rate_limit", NpgsqlDbType.Integer, next.RateLimit?.Limit);
+                Add(write.Parameters, "window_ticks", NpgsqlDbType.Bigint, next.RateLimit?.Window.Ticks);
+                Add(write.Parameters, "sliding", NpgsqlDbType.Boolean, next.RateLimit is { } limit ? limit.Kind == RateLimitWindow.Sliding : null);
+            }
+
+            await write.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        if (current.RateLimit is not null && next.RateLimit is null)
+        {
+            await using var forget = new NpgsqlCommand(_sql.DeleteThrottleStarts, connection, transaction);
+            Add(forget.Parameters, "key", NpgsqlDbType.Text, key);
+            await forget.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        if (MayAdmitMore(current, next))
+        {
+            await NotifyWorkAsync(connection, transaction, ct).ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// Whether a change of a key's settings may admit claims they refused, as a queue limit raised or removed does: a
+    /// Max raised above the one in force, or a rate limit removed or replaced by one that is not at least as tight. A
+    /// removed Max admits no more, since a key without one admits one job at a time.
+    /// </summary>
+    private static bool MayAdmitMore(ThrottleRow before, ThrottleRow after)
+    {
+        var maxRaised = after.ConcurrencyKeyMax is { } max && max > (before.ConcurrencyKeyMax ?? 1);
+        var rateLoosened = before.RateLimit is { } old
+            && (after.RateLimit is not { } limit || limit.Limit > old.Limit || limit.Window < old.Window || limit.Kind != old.Kind);
+        return maxRaised || rateLoosened;
+    }
+
     private async Task<bool> ChangeIndexAsync(string sql, JobId jobId, string index, string value, CancellationToken ct)
     {
         await using var command = _dataSource.CreateCommand(sql);
@@ -1684,6 +1834,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         CancellationRequested = reader.GetBoolean(first + 19),
         UniqueKey = ReadText(reader, first + 21),
         ContinuationCondition = reader.IsDBNull(first + 23) ? null : (ContinuationCondition)reader.GetInt32(first + 23),
+        ConcurrencyKey = ReadText(reader, first + 24),
+        RateLimitKey = ReadText(reader, first + 25),
+        IsLongRunning = reader.GetBoolean(first + 26),
     };
 
     /// <summary>Reads a job's summary from the columns <see cref="StoreSql.QueryJobs"/> selects.</summary>
@@ -1900,9 +2053,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <summary>
     /// Runs a claim in one transaction: the controls lock shared, then <paramref name="limits"/>, then
-    /// <paramref name="take"/>, whose one row says whether the lease fits and holds the claimed job or nulls.
+    /// <paramref name="take"/>, whose one row says whether the lease fits and holds the claimed job or nulls. Also
+    /// answers whether the limits statement found a job with a throttle key waiting, which only ClaimJobAsync's reports.
     /// </summary>
-    private async Task<ClaimedJob?> ClaimAsync(
+    private async Task<(ClaimedJob? Claimed, bool ThrottleKeysWaiting)> ClaimAsync(
         NpgsqlBatchCommand limits, NpgsqlBatchCommand take, string leaseParamName, TimeSpan leaseDuration, CancellationToken ct)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
@@ -1916,10 +2070,16 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         batch.BatchCommands.Add(take);
 
         ClaimedJob? claimed = null;
+        var throttleKeysWaiting = false;
         await using (var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
-            // The two lock statements' results come first.
+            // The two lock statements' results come first; the limits statement's has a row only when it took the lock.
             await reader.NextResultAsync(ct).ConfigureAwait(false);
+            if (await reader.ReadAsync(ct).ConfigureAwait(false) && reader.FieldCount > 2)
+            {
+                throttleKeysWaiting = reader.GetBoolean(2);
+            }
+
             await reader.NextResultAsync(ct).ConfigureAwait(false);
             await reader.ReadAsync(ct).ConfigureAwait(false);
             if (!reader.GetBoolean(0))
@@ -1934,7 +2094,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return claimed;
+        return (claimed, throttleKeysWaiting);
     }
 
     /// <summary>
@@ -2097,6 +2257,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             Add(p, "trace_parent", NpgsqlDbType.Text, job.TraceParent);
             Add(p, "trace_state", NpgsqlDbType.Text, job.TraceState);
             Add(p, "unique_key", NpgsqlDbType.Text, job.UniqueKey);
+            AddThrottleKeys(p, job);
             Add(p, "state", NpgsqlDbType.Integer, (int)state);
             Add(p, "reason", NpgsqlDbType.Integer, (int)reason);
             Add(p, "condition", NpgsqlDbType.Integer, (int?)condition);
@@ -2228,7 +2389,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                     traceState: ReadText(reader, 10),
                     maxAttempts: reader.GetInt32(5),
                     retryDelays: Array.ConvertAll(reader.GetFieldValue<long[]>(6), TimeSpan.FromTicks),
-                    timeout: TimeSpan.FromTicks(reader.GetInt64(7)))),
+                    timeout: TimeSpan.FromTicks(reader.GetInt64(7)),
+                    concurrencyKey: ReadText(reader, 11),
+                    rateLimitKey: ReadText(reader, 12),
+                    isLongRunning: reader.GetBoolean(13))),
                 ct).ConfigureAwait(false);
         }
 
@@ -2302,6 +2466,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(p, "parent_id", NpgsqlDbType.Text, job?.ParentId?.Value);
         Add(p, "trace_parent", NpgsqlDbType.Text, job?.TraceParent);
         Add(p, "trace_state", NpgsqlDbType.Text, job?.TraceState);
+        Add(p, "concurrency_key", NpgsqlDbType.Text, job?.ConcurrencyKey);
+        Add(p, "rate_limit_key", NpgsqlDbType.Text, job?.RateLimitKey);
+        Add(p, "long_running", NpgsqlDbType.Boolean, job?.IsLongRunning);
         return await ReadSingleAsync(command, static reader => (reader.GetInt64(0), reader.GetFieldValue<DateTimeOffset>(1)), ct).ConfigureAwait(false);
     }
 
@@ -2411,6 +2578,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(parameters, "parent_id", NpgsqlDbType.Text, job.ParentId?.Value);
         Add(parameters, "trace_parent", NpgsqlDbType.Text, job.TraceParent);
         Add(parameters, "trace_state", NpgsqlDbType.Text, job.TraceState);
+        AddThrottleKeys(parameters, job);
+    }
+
+    private static void AddThrottleKeys(NpgsqlParameterCollection parameters, NewJob job)
+    {
+        Add(parameters, "concurrency_key", NpgsqlDbType.Text, job.ConcurrencyKey);
+        Add(parameters, "rate_limit_key", NpgsqlDbType.Text, job.RateLimitKey);
+        Add(parameters, "long_running", NpgsqlDbType.Boolean, job.IsLongRunning);
     }
 
     /// <summary>Why a write from <paramref name="read"/> to <paramref name="replacement"/> stops the job; null when it does not.</summary>
@@ -2448,6 +2623,24 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
     }
 
+    private static void RequireThrottleKey(string key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        if (NewJob.FindIdentifierProblem(key, NewJob.MaxThrottleKeyLength) is { } problem)
+        {
+            throw new ArgumentException($"The key is not valid. {problem}", nameof(key));
+        }
+    }
+
+    /// <summary>A rate limit from its limit, window ticks and sliding columns, starting at <paramref name="first"/>; null when none is set.</summary>
+    private static RateLimit? ReadRateLimit(NpgsqlDataReader reader, int first) =>
+        reader.IsDBNull(first)
+            ? null
+            : new RateLimit(
+                reader.GetInt32(first),
+                TimeSpan.FromTicks(reader.GetInt64(first + 1)),
+                reader.GetBoolean(first + 2) ? RateLimitWindow.Sliding : RateLimitWindow.Fixed);
+
     private static void ValidateEntry(string index, string value)
     {
         StoreText.Validate(index, IJobIndex.MaxIndexLength, allowBlank: false, nameof(index));
@@ -2456,6 +2649,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <summary>A job a create stored, or the active job that holds its unique key.</summary>
     private readonly record struct StoredJob(long Id, bool IsCreated);
+
+    /// <summary>A throttle key's settings as its row holds them; both null when it has no row.</summary>
+    private readonly record struct ThrottleRow(int? ConcurrencyKeyMax, RateLimit? RateLimit);
 
     /// <summary>An occurrence that a new one of its name may find in the way or supersede, with its job's state.</summary>
     private sealed record OpenOccurrence(long Id, RecurringOccurrenceState State, long? JobId, JobState? JobState)

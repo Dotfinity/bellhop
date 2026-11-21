@@ -26,7 +26,7 @@ public sealed class NotificationMigrationTests(PostgresServer server)
 
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(5, 6);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(5, 6, 7);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var columns = await db.ColumnTypesAsync();

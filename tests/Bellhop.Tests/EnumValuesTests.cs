@@ -5,6 +5,7 @@ using Bellhop.Jobs;
 using Bellhop.Notifications;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
+using Bellhop.Throttling;
 
 namespace Bellhop.Tests;
 
@@ -32,6 +33,7 @@ public sealed class EnumValuesTests
         [typeof(NotificationTrigger)] = "DeadLettered=0 RepeatedFailures=1 FailureRate=2 RecurringLate=3 NodeLost=4 QueueDepth=5 ThrottleStarved=6",
         [typeof(OrphanPolicy)] = "Orphan=0 Delete=1",
         [typeof(OverlapPolicy)] = "Skip=0 Queue=1 Allow=2 CancelPrevious=3",
+        [typeof(RateLimitWindow)] = "Fixed=0 Sliding=1",
         [typeof(RecurringJobOrigin)] = "Code=0 Runtime=1 Configuration=2",
         [typeof(RecurringJobOutcomeKind)] = "Succeeded=0 DeadLettered=1 Cancelled=2 Skipped=3",
         [typeof(RecurringJobRejection)] = "NameTaken=0 DefinedInCode=1 DefinedInConfiguration=2 WouldBeRecreated=3 NotFound=4 Orphaned=5 Changed=6",

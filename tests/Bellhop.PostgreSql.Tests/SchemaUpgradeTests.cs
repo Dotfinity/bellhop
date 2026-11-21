@@ -6,8 +6,9 @@ namespace Bellhop.PostgreSql.Tests;
 
 /// <summary>
 /// A database a release before left at schema version 2, with its jobs and recurring jobs, migrated to the unique keys
-/// and occurrences of version 3, the validity windows of version 4 and the continuations of version 5: the old rows read
-/// as they were, with no key, maxima of 1, no window and no continuation condition, the new behaviour works on them,
+/// and occurrences of version 3, the validity windows of version 4, the continuations of version 6 and the throttles of
+/// version 7: the old rows read as they were, with no key, maxima of 1, no window, no continuation condition and no
+/// throttle key, the new behaviour works on them,
 /// migrating again changes nothing, and a node of this release reads the recurring jobs before it migrates.
 /// </summary>
 public sealed class SchemaUpgradeTests(PostgresServer server)
@@ -25,13 +26,14 @@ public sealed class SchemaUpgradeTests(PostgresServer server)
         await WriteVersionTwoRowsAsync(db);
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(3, 4, 5, 6);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(3, 4, 5, 6, 7);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var jobs = await PostgresJobs.AllAsync(db, store);
         jobs.Select(j => (j.Name, j.State, j.UniqueKey, j.CancellationRequested, j.ContinuationCondition)).Should().Equal(
             ("PlainJob", JobState.Enqueued, (string?)null, false, (ContinuationCondition?)null),
             ("PlainJob", JobState.Succeeded, (string?)null, false, (ContinuationCondition?)null));
+        jobs.Should().OnlyContain(j => j.ConcurrencyKey == null && j.RateLimitKey == null && !j.IsLongRunning);
         var recurring = (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Subject;
         (recurring.Name, recurring.OverlapPolicy, recurring.MaxQueuedOccurrences, recurring.MaxRunAllOccurrences, recurring.Version)
             .Should().Be(("nightly-sync", OverlapPolicy.Queue, 1, 1, 7L));
@@ -42,8 +44,8 @@ public sealed class SchemaUpgradeTests(PostgresServer server)
         var before = await db.SnapshotAsync();
         (await store.MigrateAsync(Ct)).Should().BeEmpty();
         await db.ExecuteAsync(
-            $"BEGIN;\n{EmbeddedMigrations.All[2].Render("bellhop")}\n{EmbeddedMigrations.All[3].Render("bellhop")}\n{EmbeddedMigrations.All[4].Render("bellhop")}\n{EmbeddedMigrations.All[5].Render("bellhop")}\nCOMMIT;");
-        SchemaSnapshot.Diff(await db.SnapshotAsync(), before).Should().BeEmpty("migrations 3 to 6 applied again leave the schema unchanged");
+            $"BEGIN;\n{EmbeddedMigrations.All[2].Render("bellhop")}\n{EmbeddedMigrations.All[3].Render("bellhop")}\n{EmbeddedMigrations.All[4].Render("bellhop")}\n{EmbeddedMigrations.All[5].Render("bellhop")}\n{EmbeddedMigrations.All[6].Render("bellhop")}\nCOMMIT;");
+        SchemaSnapshot.Diff(await db.SnapshotAsync(), before).Should().BeEmpty("migrations 3 to 7 applied again leave the schema unchanged");
     }
 
     [Fact]

@@ -11,6 +11,7 @@ using Bellhop.Serialization;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Bellhop.Telemetry;
+using Bellhop.Throttling;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -592,6 +593,7 @@ internal sealed class JobClient(
             throw new JobPayloadTooLargeException(registration.Name, size, limits.PayloadHardLimit);
         }
 
+        var (concurrencyKey, rateLimitKey, isLongRunning) = ResolveThrottles(options, metadata, payload, registration.Name);
         var producer = tracing.StartSend(operation, registration.Name, queue, execution);
         try
         {
@@ -616,7 +618,10 @@ internal sealed class JobClient(
                 retryDelays,
                 timeout,
                 uniqueKey,
-                duplicatePolicy);
+                duplicatePolicy,
+                concurrencyKey,
+                rateLimitKey,
+                isLongRunning);
             return new PreparedJob(store, request, size, producer);
         }
         catch (Exception exception)
@@ -864,6 +869,64 @@ internal sealed class JobClient(
         return (options?.UniqueKey, options?.DuplicatePolicy ?? metadata.DuplicatePolicy ?? DuplicatePolicy.Ignore);
     }
 
+    /// <summary>
+    /// The job's throttles: its concurrency key per enqueue, then the job type's, with each placeholder filled from the
+    /// serialized job; the job type's rate-limit key and LongRunning flag.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// A key is not valid, the concurrency key is not a valid key template, or a placeholder cannot be filled from the job.
+    /// </exception>
+    internal static (string? ConcurrencyKey, string? RateLimitKey, bool IsLongRunning) ResolveThrottles(
+        EnqueueOptions? options, JobMetadata metadata, string payload, string jobName)
+    {
+        string? concurrencyKey = null;
+        if ((options?.ConcurrencyKey ?? metadata.ConcurrencyKey) is { } template)
+        {
+            var source = options?.ConcurrencyKey is null
+                ? $"The concurrency key configured for job \"{jobName}\""
+                : $"{nameof(EnqueueOptions)}.{nameof(EnqueueOptions.ConcurrencyKey)}";
+            if (ConcurrencyKeyTemplate.FindProblem(template) is { } syntaxProblem)
+            {
+                throw new ArgumentException(
+                    $"{source} is not a valid key template, so nothing was stored. {syntaxProblem} A placeholder is a property " +
+                    "name in braces, such as {TenantId}, and a key holds no other brace.",
+                    nameof(options));
+            }
+
+            concurrencyKey = template;
+            if (ConcurrencyKeyTemplate.HasPlaceholder(template))
+            {
+                if (ConcurrencyKeyTemplate.TryFill(template, payload, out var filled) is { } fillProblem)
+                {
+                    throw new ArgumentException($"{source} could not be filled from the job, so nothing was stored. {fillProblem}", nameof(options));
+                }
+
+                concurrencyKey = filled;
+                source += " as filled from the job";
+            }
+
+            RequireThrottleKey(concurrencyKey, source, "concurrency", nameof(options));
+        }
+
+        if (metadata.RateLimitKey is { } rateLimitKey)
+        {
+            RequireThrottleKey(rateLimitKey, $"The rate-limit key configured for job \"{jobName}\"", "rate-limit", nameof(options));
+        }
+
+        return (concurrencyKey, metadata.RateLimitKey, metadata.LongRunning ?? false);
+    }
+
+    private static void RequireThrottleKey(string key, string source, string kind, string paramName)
+    {
+        if (NewJob.FindIdentifierProblem(key, NewJob.MaxThrottleKeyLength) is { } problem)
+        {
+            throw new ArgumentException(
+                $"{source} is not a valid {kind} key, so nothing was stored. {problem} A {kind} key is 1 to " +
+                $"{NewJob.MaxThrottleKeyLength} characters, with no control character and no white space at either end.",
+                paramName);
+        }
+    }
+
     private static void RejectUnsupported(EnqueueOptions? enqueue)
     {
         if (enqueue is null)
@@ -875,11 +938,6 @@ internal sealed class JobClient(
         if (enqueue.Tags is not null)
         {
             unsupported.Add(nameof(EnqueueOptions.Tags));
-        }
-
-        if (enqueue.ConcurrencyKey is not null)
-        {
-            unsupported.Add(nameof(EnqueueOptions.ConcurrencyKey));
         }
 
         if (unsupported.Count > 0)

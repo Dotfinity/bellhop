@@ -16,7 +16,7 @@ namespace Bellhop.PostgreSql;
 internal sealed class StoreSql
 {
     /// <summary>How many columns a job is read from: see <see cref="JobColumns"/>.</summary>
-    public const int JobColumnCount = 24;
+    public const int JobColumnCount = 27;
 
     /// <summary>The latest time .NET represents, at PostgreSQL's microsecond precision.</summary>
     public const string MaxTime = "'9999-12-31 23:59:59.999999+00'::timestamptz";
@@ -34,6 +34,14 @@ internal sealed class StoreSql
     public const string ReadDatabaseIdentity =
         "SELECT d.oid::bigint, (extract(epoch FROM pg_postmaster_start_time()) * 1000000)::bigint " +
         "FROM pg_database AS d WHERE d.datname = current_database()";
+
+    /// <summary>
+    /// The transaction-local setting a claim's lock statement turns on when it takes the limits lock. A custom setting
+    /// left by an earlier transaction of the session reads as empty, never as on.
+    /// </summary>
+    private const string LimitsLockedSetting = "bellhop.limits_locked";
+
+    private const string ThrottledSetting = "bellhop.throttled";
 
     public StoreSql(string schema)
     {
@@ -105,13 +113,15 @@ internal sealed class StoreSql
                 RETURNING j.id
             ), job AS (
                 INSERT INTO {s}.jobs (name, queue, priority, state, payload, created_at, scheduled_at, enqueued_at,
-                    enqueue_order, max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key)
+                    enqueue_order, max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key,
+                    concurrency_key, rate_limit_key, long_running)
                 SELECT @name, @queue, @priority,
                     CASE WHEN due.at > {clock} THEN {scheduled} ELSE {enqueued} END,
                     @payload, {clock}, due.at,
                     CASE WHEN due.at > {clock} THEN NULL ELSE {clock} END,
                     CASE WHEN due.at > {clock} THEN NULL ELSE {nextEnqueueOrder} END,
-                    @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @unique_key
+                    @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @unique_key,
+                    @concurrency_key, @rate_limit_key, @long_running
                 FROM due, fits
                 WHERE fits.ok AND NOT EXISTS (SELECT 1 FROM holder)
                 ON CONFLICT DO NOTHING
@@ -162,16 +172,31 @@ internal sealed class StoreSql
 
         TakeControlsExclusive = "SELECT pg_advisory_xact_lock(@controls_key)";
 
+        // Taken while a queue of the claim has a concurrency limit, or a job of its names with a throttle key waits in one,
+        // so two claims never both count the same slot, key or rate free. Taking it is recorded in the transaction:
+        // ClaimJob, a later statement, claims a job with a throttle key only then, so a job enqueued after this check is
+        // never claimed without the lock, while claims of jobs without keys stay unserialized. Whether such a job waits
+        // is recorded too, and returned in the row that comes back when the lock was taken: ClaimUnthrottledJob then
+        // claims nothing, and the store claims again with ClaimJob.
         TakeConcurrencyLimitsIfLimited = $"""
-            SELECT pg_advisory_xact_lock(@limits_key)
-            WHERE EXISTS (
+            SELECT pg_advisory_xact_lock(@limits_key), set_config('{LimitsLockedSetting}', 'on', true),
+                set_config('{ThrottledSetting}', CASE WHEN waiting.throttled THEN 'on' ELSE 'off' END, true) = 'on'
+            FROM (
+                SELECT EXISTS (
+                    SELECT 1 FROM {s}.jobs
+                    WHERE state = {enqueued} AND (concurrency_key IS NOT NULL OR rate_limit_key IS NOT NULL)
+                        AND queue = ANY(@queues) AND name = ANY(@names)
+                ) AS throttled
+            ) AS waiting
+            WHERE waiting.throttled OR EXISTS (
                 SELECT 1 FROM {s}.queues
                 WHERE name = ANY(@queues) AND concurrency_limit IS NOT NULL AND NOT is_paused
             )
             """;
 
         // Claims the candidate, if any. One row always comes back: whether the lease fits, then the claimed job or nulls.
-        string ClaimCandidate(string candidate) => $"""
+        // The statements of afterClaim, CTEs that follow the claim's own, read the claimed job from "claimed".
+        string ClaimCandidate(string candidate, string afterClaim = "") => $"""
             WITH {candidate}, claimed AS (
                 UPDATE {s}.jobs AS j
                 SET state = {processing}, attempt = j.attempt + 1, lease_owner = @node,
@@ -182,7 +207,7 @@ internal sealed class StoreSql
             ), recorded AS (
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason, lease_token)
                 SELECT id, {enqueued}, {processing}, now(), @node, {Number(JobTransitionReason.Claimed)}, lease_token FROM claimed
-            )
+            ){afterClaim}
             SELECT now() + @lease <= {MaxTime} AS fits, claimed.*
             FROM (SELECT 1) AS one LEFT JOIN claimed ON true
             """;
@@ -196,8 +221,42 @@ internal sealed class StoreSql
             """;
 
         // The queues are judged once each, before any job: a paused queue, or one with as many jobs processing as its
-        // limit, admits no claim.
-        ClaimJob = ClaimCandidate($"""
+        // limit, admits no claim. The throttles are judged once per claim too, each set built only when a job needs it:
+        // the concurrency keys with as many jobs processing as their Max, the rate-limit keys with as many starts in
+        // their window as their limit, and the node's processing LongRunning jobs. A job they hold back is skipped,
+        // and one with a throttle key is claimed only under the limits lock (TakeConcurrencyLimitsIfLimited). Windows
+        // are judged, and starts recorded, at the statement's time, not the transaction's: the statement runs after
+        // the lock, so the claims it serializes record their starts in the order they were made. A start at or after
+        // a window's start counts, with no upper bound. The microseconds since the epoch are rounded from extract's
+        // value, which is a double before PostgreSQL 14, close enough to round to the exact count.
+        var limitsLocked = $"coalesce(current_setting('{LimitsLockedSetting}', true), '') = 'on'";
+
+        // The claim of a node without a LongRunning limit while no job with a throttle key waits in its queues: the
+        // queue guards and order of ClaimJob without its throttle sets, so it costs no more than a claim did before
+        // throttles. It never claims a job with a throttle key, and claims nothing once the limits statement found one
+        // waiting.
+        ClaimUnthrottledJob = ClaimCandidate($"""
+            admitted AS (
+                SELECT q.name, q.position
+                FROM unnest(@queues) WITH ORDINALITY AS q(name, position)
+                LEFT JOIN {s}.queues AS c ON c.name = q.name
+                WHERE NOT (SELECT maintenance_on FROM {s}.store_state)
+                    AND coalesce(current_setting('{ThrottledSetting}', true), '') <> 'on'
+                    AND (c.name IS NULL OR (NOT c.is_paused AND (c.concurrency_limit IS NULL
+                        OR (SELECT count(*) FROM {s}.jobs AS p WHERE p.state = {processing} AND p.queue = q.name) < c.concurrency_limit)))
+            ), candidate AS (
+                SELECT j.id
+                FROM {s}.jobs AS j
+                JOIN admitted AS a ON j.queue = a.name
+                WHERE j.state = {enqueued} AND j.name = ANY(@names) AND j.concurrency_key IS NULL AND j.rate_limit_key IS NULL
+                ORDER BY a.position, j.priority DESC, j.enqueue_order
+                LIMIT 1
+                FOR UPDATE OF j SKIP LOCKED
+            )
+            """);
+
+        ClaimJob = ClaimCandidate(
+            $"""
             admitted AS (
                 SELECT q.name, q.position
                 FROM unnest(@queues) WITH ORDINALITY AS q(name, position)
@@ -205,14 +264,62 @@ internal sealed class StoreSql
                 WHERE NOT (SELECT maintenance_on FROM {s}.store_state)
                     AND (c.name IS NULL OR (NOT c.is_paused AND (c.concurrency_limit IS NULL
                         OR (SELECT count(*) FROM {s}.jobs AS p WHERE p.state = {processing} AND p.queue = q.name) < c.concurrency_limit)))
+            ), clock AS (
+                SELECT statement_timestamp() AS at, round(extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS us
+            ), full_keys AS MATERIALIZED (
+                SELECT p.concurrency_key AS key
+                FROM {s}.jobs AS p
+                LEFT JOIN {s}.throttles AS t ON t.key = p.concurrency_key
+                WHERE p.state = {processing} AND p.concurrency_key IS NOT NULL
+                GROUP BY p.concurrency_key, t.concurrency_key_max
+                HAVING count(*) >= coalesce(t.concurrency_key_max, 1)
+            ), exhausted_keys AS MATERIALIZED (
+                SELECT t.key
+                FROM {s}.throttles AS t, clock
+                WHERE t.rate_limit IS NOT NULL
+                    AND (SELECT count(*) FROM {s}.throttle_starts AS st
+                        WHERE st.key = t.key AND st.started_at >= CASE WHEN t.sliding
+                            THEN clock.at - (t.window_ticks / 10 - 1) * interval '1 microsecond'
+                            ELSE timestamptz 'epoch' + (clock.us - clock.us % (t.window_ticks / 10)) * interval '1 microsecond' END
+                    ) >= t.rate_limit
+            ), long_running AS MATERIALIZED (
+                SELECT count(*) AS held
+                FROM {s}.jobs AS p
+                WHERE p.state = {processing} AND p.long_running AND p.lease_owner = @node
             ), candidate AS (
                 SELECT j.id
                 FROM {s}.jobs AS j
                 JOIN admitted AS a ON j.queue = a.name
                 WHERE j.state = {enqueued} AND j.name = ANY(@names)
+                    AND (j.concurrency_key IS NULL OR ({limitsLocked} AND j.concurrency_key NOT IN (SELECT key FROM full_keys)))
+                    AND (j.rate_limit_key IS NULL OR ({limitsLocked} AND j.rate_limit_key NOT IN (SELECT key FROM exhausted_keys)))
+                    AND (NOT j.long_running OR @long_running_limit IS NULL OR (SELECT held FROM long_running) < @long_running_limit)
                 ORDER BY a.position, j.priority DESC, j.enqueue_order
                 LIMIT 1
                 FOR UPDATE OF j SKIP LOCKED
+            )
+            """,
+            // A claimed job whose rate-limit key has a rate limit records a start, and the key keeps its latest
+            // rate_limit starts. The delete cannot see the new start, which shares its snapshot, so it keeps one fewer.
+            afterClaim: $"""
+            , started AS (
+                INSERT INTO {s}.throttle_starts (key, started_at)
+                SELECT t.key, statement_timestamp()
+                FROM claimed
+                JOIN {s}.throttles AS t ON t.key = claimed.rate_limit_key AND t.rate_limit IS NOT NULL
+            ), prune_edge AS MATERIALIZED (
+                SELECT t.key, t.rate_limit, edge.started_at, edge.id
+                FROM claimed
+                JOIN {s}.throttles AS t ON t.key = claimed.rate_limit_key AND t.rate_limit IS NOT NULL
+                LEFT JOIN LATERAL (
+                    SELECT k.started_at, k.id FROM {s}.throttle_starts AS k
+                    WHERE k.key = t.key
+                    ORDER BY k.started_at DESC, k.id DESC
+                    OFFSET greatest(t.rate_limit - 2, 0) LIMIT 1) AS edge ON true
+            ), pruned AS (
+                DELETE FROM {s}.throttle_starts AS st
+                USING prune_edge AS e
+                WHERE st.key = e.key AND (e.rate_limit = 1 OR (st.started_at, st.id) < (e.started_at, e.id))
             )
             """);
 
@@ -667,9 +774,11 @@ internal sealed class StoreSql
         InsertOccurrence = $"""
             WITH occurrence AS (
                 INSERT INTO {s}.recurring_occurrences (name, state, skip_reason, scheduled_for, job_name, payload, queue,
-                    priority, max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state)
+                    priority, max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state,
+                    concurrency_key, rate_limit_key, long_running)
                 VALUES (@name, @state, @skip_reason, coalesce(@scheduled_for, now()), @job_name, @payload, @queue,
-                    @priority, @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state)
+                    @priority, @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state,
+                    @concurrency_key, @rate_limit_key, @long_running)
                 RETURNING id, name, state, skip_reason, scheduled_for
             ), outcome AS (
                 INSERT INTO {s}.recurring_outcomes AS r (name, kind, occurrence_id, scheduled_for, job_id, skip_reason, at)
@@ -683,7 +792,7 @@ internal sealed class StoreSql
 
         GetWaitingOccurrenceJob = $"""
             SELECT scheduled_for, job_name, payload, queue, priority, max_attempts, retry_delay_ticks, timeout_ticks,
-                parent_id, trace_parent, trace_state
+                parent_id, trace_parent, trace_state, concurrency_key, rate_limit_key, coalesce(long_running, false)
             FROM {s}.recurring_occurrences
             WHERE id = @occurrence_id AND state = {Number(RecurringOccurrenceState.Waiting)}
             """;
@@ -693,15 +802,18 @@ internal sealed class StoreSql
         StartOccurrence = $"""
             WITH job AS (
                 INSERT INTO {s}.jobs AS j (name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
-                    max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, occurrence_id)
+                    max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, occurrence_id,
+                    concurrency_key, rate_limit_key, long_running)
                 VALUES (@name, @queue, @priority, {enqueued}, @payload, now(), now(), {nextEnqueueOrder},
-                    @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @occurrence_id)
+                    @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @occurrence_id,
+                    @concurrency_key, @rate_limit_key, @long_running)
                 RETURNING {JobColumns("j")}
             ), linked AS (
                 UPDATE {s}.recurring_occurrences AS o
                 SET state = {Number(RecurringOccurrenceState.Started)}, job_id = job.id, job_name = NULL, payload = NULL,
                     queue = NULL, priority = NULL, max_attempts = NULL, retry_delay_ticks = NULL, timeout_ticks = NULL,
-                    parent_id = NULL, trace_parent = NULL, trace_state = NULL
+                    parent_id = NULL, trace_parent = NULL, trace_state = NULL, concurrency_key = NULL, rate_limit_key = NULL,
+                    long_running = NULL
                 FROM job
                 WHERE o.id = @occurrence_id
             ), recorded AS (
@@ -717,7 +829,8 @@ internal sealed class StoreSql
                 UPDATE {s}.recurring_occurrences AS o
                 SET state = {Number(RecurringOccurrenceState.Skipped)}, skip_reason = @skip_reason, job_name = NULL,
                     payload = NULL, queue = NULL, priority = NULL, max_attempts = NULL, retry_delay_ticks = NULL,
-                    timeout_ticks = NULL, parent_id = NULL, trace_parent = NULL, trace_state = NULL
+                    timeout_ticks = NULL, parent_id = NULL, trace_parent = NULL, trace_state = NULL, concurrency_key = NULL,
+                    rate_limit_key = NULL, long_running = NULL
                 WHERE o.id IN (
                     SELECT id FROM {s}.recurring_occurrences
                     WHERE name = @name AND state = {Number(RecurringOccurrenceState.Waiting)}
@@ -934,11 +1047,13 @@ internal sealed class StoreSql
                 LIMIT 1
             ), job AS (
                 INSERT INTO {s}.jobs (name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
-                    max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key, continuation_condition)
+                    max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key, continuation_condition,
+                    concurrency_key, rate_limit_key, long_running)
                 SELECT @name, @queue, @priority, @state, @payload, now(),
                     CASE WHEN @state = {enqueued} THEN now() END,
                     CASE WHEN @state = {enqueued} THEN {nextEnqueueOrder} END,
-                    @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @unique_key, @condition
+                    @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @unique_key, @condition,
+                    @concurrency_key, @rate_limit_key, @long_running
                 WHERE NOT EXISTS (SELECT 1 FROM holder)
                 ON CONFLICT DO NOTHING
                 RETURNING id, state
@@ -951,6 +1066,21 @@ internal sealed class StoreSql
             LEFT JOIN job ON true
             LEFT JOIN holder ON true
             """;
+
+        GetThrottle = $"SELECT concurrency_key_max, rate_limit, window_ticks, sliding FROM {s}.throttles WHERE key = @key";
+
+        UpsertThrottle = $"""
+            INSERT INTO {s}.throttles (key, concurrency_key_max, rate_limit, window_ticks, sliding)
+            VALUES (@key, @concurrency_key_max, @rate_limit, @window_ticks, @sliding)
+            ON CONFLICT (key) DO UPDATE SET concurrency_key_max = excluded.concurrency_key_max, rate_limit = excluded.rate_limit,
+                window_ticks = excluded.window_ticks, sliding = excluded.sliding
+            """;
+
+        DeleteThrottle = $"DELETE FROM {s}.throttles WHERE key = @key";
+
+        DeleteThrottleStarts = $"DELETE FROM {s}.throttle_starts WHERE key = @key";
+
+        GetThrottles = $"SELECT key, concurrency_key_max, rate_limit, window_ticks, sliding FROM {s}.throttles";
     }
 
     /// <summary>The table that holds the schema version, for a check that it exists.</summary>
@@ -979,6 +1109,8 @@ internal sealed class StoreSql
     public string HasClaimableJob { get; }
 
     public string ClaimJob { get; }
+
+    public string ClaimUnthrottledJob { get; }
 
     public string TakeConcurrencyLimitsIfLimitedForJob { get; }
 
@@ -1101,6 +1233,18 @@ internal sealed class StoreSql
     /// <summary>Stores a continuation or a chain step in the state its caller decided.</summary>
     public string CreateStoredJob { get; }
 
+    public string GetThrottle { get; }
+
+    public string UpsertThrottle { get; }
+
+    public string DeleteThrottle { get; }
+
+    /// <summary>Forgets a key's recorded starts, when its rate limit is removed.</summary>
+    public string DeleteThrottleStarts { get; }
+
+    /// <summary>Every throttle key's settings, in no order.</summary>
+    public string GetThrottles { get; }
+
     /// <summary>
     /// The job columns in the order <see cref="PostgreSqlJobStore"/> reads them, <see cref="JobColumnCount"/> of them;
     /// parameters as JSON text. The occurrence id is there for the statements that record an occurrence's outcome.
@@ -1110,7 +1254,8 @@ internal sealed class StoreSql
         $"{alias}.scheduled_at, {alias}.retry_at, {alias}.attempt, {alias}.max_attempts, {alias}.retry_delay_ticks, " +
         $"{alias}.timeout_ticks, {alias}.lease_owner, {alias}.lease_expires_at, {alias}.parent_id, {alias}.trace_parent, " +
         $"{alias}.trace_state, {alias}.parameters::text AS parameters, {alias}.cancel_requested, {alias}.lease_token, " +
-        $"{alias}.unique_key, {alias}.occurrence_id, {alias}.continuation_condition";
+        $"{alias}.unique_key, {alias}.occurrence_id, {alias}.continuation_condition, {alias}.concurrency_key, " +
+        $"{alias}.rate_limit_key, {alias}.long_running";
 
     /// <summary>
     /// The columns of a job's summary in the order <see cref="PostgreSqlJobStore"/> reads them: no payload or parameters,
