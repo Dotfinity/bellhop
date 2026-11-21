@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
@@ -18,22 +19,18 @@ internal static class DashboardAssets
     // The page and its scripts come only from the dashboard itself. The host's own policy, if any, applies as well.
     private const string PagePolicy = "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'self'";
 
-    private static readonly Dictionary<string, string> ContentTypes = new(StringComparer.Ordinal)
+    private static readonly FrozenDictionary<string, string> ContentTypes = new Dictionary<string, string>
     {
         [".html"] = "text/html; charset=utf-8",
         [".js"] = "text/javascript; charset=utf-8",
         [".css"] = "text/css; charset=utf-8",
         [".svg"] = "image/svg+xml",
-    };
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
-    private static readonly Lazy<IReadOnlyList<Asset>> Embedded = new(Load);
-
-    /// <summary>Every embedded file, by its path under the dashboard, such as <c>assets/app.js</c>.</summary>
-    public static IReadOnlyList<Asset> All => Embedded.Value;
-
+    /// <summary>Maps every embedded file, read once for this dashboard, by its path under the dashboard.</summary>
     public static void Map(DashboardEndpointDataSource endpoints)
     {
-        foreach (var asset in All)
+        foreach (var asset in Load())
         {
             if (asset.Path == PagePath)
             {

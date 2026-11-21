@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -34,10 +35,10 @@ internal sealed class DashboardEvents(DashboardOverview overview, TimeProvider t
     public static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
 
     // The retry field asks the browser to reconnect 2 s after the stream ends, rather than after its own default.
-    private static readonly byte[] Opened = ": open\nretry: 2000\n\n"u8.ToArray();
-    private static readonly byte[] KeepAlive = ": keep-alive\n\n"u8.ToArray();
-    private static readonly byte[] OverviewEvent = "event: overview\ndata: "u8.ToArray();
-    private static readonly byte[] EventEnd = "\n\n"u8.ToArray();
+    private static readonly ImmutableArray<byte> Opened = ImmutableArray.Create(": open\nretry: 2000\n\n"u8);
+    private static readonly ImmutableArray<byte> KeepAlive = ImmutableArray.Create(": keep-alive\n\n"u8);
+    private static readonly ImmutableArray<byte> OverviewEvent = ImmutableArray.Create("event: overview\ndata: "u8);
+    private static readonly ImmutableArray<byte> EventEnd = ImmutableArray.Create("\n\n"u8);
 
     public async Task StreamAsync(HttpContext context)
     {
@@ -54,7 +55,7 @@ internal sealed class DashboardEvents(DashboardOverview overview, TimeProvider t
         var ct = ending.Token;
         try
         {
-            await WriteAsync(response, Opened, ct).ConfigureAwait(false);
+            await WriteAsync(response, Opened.AsMemory(), ct).ConfigureAwait(false);
             byte[]? sent = null;
             var lastWrite = time.GetTimestamp();
             while (true)
@@ -62,13 +63,13 @@ internal sealed class DashboardEvents(DashboardOverview overview, TimeProvider t
                 var current = await TryReadAsync(KeepAliveInterval - time.GetElapsedTime(lastWrite), ct).ConfigureAwait(false);
                 if (current is not null && (sent is null || !current.AsSpan().SequenceEqual(sent)))
                 {
-                    await WriteAsync(response, [OverviewEvent, current, EventEnd], ct).ConfigureAwait(false);
+                    await WriteAsync(response, [OverviewEvent.AsMemory(), current, EventEnd.AsMemory()], ct).ConfigureAwait(false);
                     sent = current;
                     lastWrite = time.GetTimestamp();
                 }
                 else if (time.GetElapsedTime(lastWrite) >= KeepAliveInterval)
                 {
-                    await WriteAsync(response, KeepAlive, ct).ConfigureAwait(false);
+                    await WriteAsync(response, KeepAlive.AsMemory(), ct).ConfigureAwait(false);
                     lastWrite = time.GetTimestamp();
                 }
 
@@ -121,9 +122,9 @@ internal sealed class DashboardEvents(DashboardOverview overview, TimeProvider t
         }
     }
 
-    private static Task WriteAsync(HttpResponse response, byte[] bytes, CancellationToken ct) => WriteAsync(response, [bytes], ct);
+    private static Task WriteAsync(HttpResponse response, ReadOnlyMemory<byte> bytes, CancellationToken ct) => WriteAsync(response, [bytes], ct);
 
-    private static async Task WriteAsync(HttpResponse response, byte[][] parts, CancellationToken ct)
+    private static async Task WriteAsync(HttpResponse response, ReadOnlyMemory<byte>[] parts, CancellationToken ct)
     {
         foreach (var part in parts)
         {
