@@ -944,18 +944,24 @@ internal sealed class ClaimLoop(
         CancellationToken stopping)
     {
         var job = claimed.Job;
+        StoredResult? written = null;
         var recorded = await RecordAsync(
             store,
             claimed,
             "succeeded",
             [JobTransitionReason.Succeeded],
-            async () => await ResultWrites.MarkSucceededAsync(store, job.Id, claimed.LeaseToken, node.Id, parameters, result).ConfigureAwait(false)
-                is { } resolved ? new Recorded(JobState.Succeeded, resolved) : null,
+            async () =>
+            {
+                var (resolved, stored) = await ResultWrites.MarkSucceededAsync(store, job.Id, claimed.LeaseToken, node.Id, parameters, result)
+                    .ConfigureAwait(false);
+                written = stored;
+                return resolved is null ? null : new Recorded(JobState.Succeeded, resolved);
+            },
             lease,
             stopping).ConfigureAwait(false);
         if (recorded is { } succeeded)
         {
-            ResultWrites.ReportDropped(logger, job, result, options.Value.ResultSizeLimit);
+            ResultWrites.ReportDropped(logger, job, written, options.Value.ResultSizeLimit);
             BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
             metrics.Succeeded(job);
             await events.SucceededAsync(EventOf(job), stopping).ConfigureAwait(false);

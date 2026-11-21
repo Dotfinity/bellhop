@@ -356,6 +356,55 @@ public sealed class JobResultTests
             .Should().ThrowAsync<NotSupportedException>().WithMessage($"The store {typeof(ObservedStore).FullName} does not keep job results*");
     }
 
+    [Theory]
+    [Trait("Req", "REQ-128")]
+    [Trait("Req", "REQ-127")]
+    [InlineData("a NUL", "\"before\0after\"", "NUL character at position 7")]
+    [InlineData("a lone surrogate", "\"before<high>after\"", "unpaired surrogate at position 7")]
+    [InlineData("nothing", "", "empty or white space")]
+    public async Task AResultTheSerializerWritesAsTextNoStoreCanKeep_IsNotStored_TheJobSucceedsAtItsFirstAttempt_AndTheWarningNamesTheProblem(
+        string written, string text, string problem)
+    {
+        // An attribute cannot hold an unpaired surrogate, so the case names it and the test puts it in.
+        text = text.Replace("<high>", "\ud800", StringComparison.Ordinal);
+        var (node, store) = await StartAsync(b => b.Services.AddSingleton<IJobSerializer>(new ResultTextSerializer(text)));
+        await using var _ = node;
+
+        var id = await RunAsync(node, new TextResultJob(1));
+
+        store.Job(id).Attempt.Should().Be(1, $"a result of {written} is dropped, not retried by a success write that always fails");
+        (await store.GetJobResultAsync(id, Ct)).Should().BeNull();
+        var warning = node.Logged("JobResultNotSerialized").Should().ContainSingle().Which;
+        warning.Message.Should().Contain(typeof(ResultTextSerializer).FullName!).And.Contain(problem);
+        node.Logs.Entries.Should().NotContain(e => e.Message.Contains("before", StringComparison.Ordinal), "no log line quotes the result");
+        node.Logged("JobCompletionFailed").Should().BeEmpty("the success write was never refused");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-184")]
+    [Trait("Req", "TECH-33")]
+    public async Task OnAStoreWithoutResultStorage_AResultOverTheLimit_LogsNoDroppedWarning_AsNoResultWasToBeStored()
+    {
+        var (node, store) = await StartAsync(b => b.Configure(o => o.ResultSizeLimit = 5), capabilities: StoreCapabilities.None);
+        await using var _ = node;
+
+        var id = await RunAsync(node, new TextResultJob(20));
+
+        (await store.GetJobResultAsync(id, Ct)).Should().BeNull();
+        node.Logged("JobResultDroppedForSize").Should().BeEmpty("such a store is given no result, so none was dropped from it");
+        node.Logged("JobSucceeded").Should().ContainSingle();
+    }
+
+    /// <summary>Writes jobs as the default serializer does, but every string result as the given text, as a custom serializer might.</summary>
+    private sealed class ResultTextSerializer(string text) : IJobSerializer
+    {
+        private readonly SystemTextJsonJobSerializer _inner = new();
+
+        public string Serialize(object job, Type jobType) => jobType == typeof(string) ? text : _inner.Serialize(job, jobType);
+
+        public object? Deserialize(string payload, Type jobType) => _inner.Deserialize(payload, jobType);
+    }
+
     public sealed record GatedResultJob(int Number, int Count) : IJob<string>;
 
     public sealed class GatedResultJobHandler(WaitGate gate) : IJobHandler<GatedResultJob, string>

@@ -122,10 +122,15 @@ internal sealed class JobExecutor(
         try
         {
             var value = getter.Invoke(handled, BindingFlags.DoNotWrapExceptions, null, null, null);
-            var json = value is null ? "null" : serializer.Serialize(value, resultType);
-            if (string.IsNullOrEmpty(json))
+            // A replaced serializer may break its contract and write null, which is read as an empty result.
+            var json = (value is null ? "null" : serializer.Serialize(value, resultType)) ?? string.Empty;
+
+            // A result no store can keep would fail the success write on every try, and the job would run again. The
+            // problem gives a position, never the text.
+            if (StoreText.FindProblem(json, int.MaxValue, allowBlank: false) is { } problem)
             {
-                throw new InvalidOperationException($"{serializer.GetType().FullName} wrote an empty result.");
+                BellhopLog.JobResultNotSerialized(logger, job.Id, job.Name, $"{serializer.GetType().FullName}: {problem.TrimEnd('.')}");
+                return null;
             }
 
             var size = (long)Encoding.UTF8.GetByteCount(json);

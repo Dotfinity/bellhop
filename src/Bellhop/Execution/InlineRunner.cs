@@ -160,14 +160,15 @@ internal sealed class InlineRunner(
         IJobStore store, ClaimedJob claimed, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
     {
         var job = claimed.Job;
-        if (await ResultWrites.MarkSucceededAsync(store, job.Id, claimed.LeaseToken, node.Id, parameters, result).ConfigureAwait(false)
-            is not { } resolved)
+        var (resolved, written) = await ResultWrites.MarkSucceededAsync(store, job.Id, claimed.LeaseToken, node.Id, parameters, result)
+            .ConfigureAwait(false);
+        if (resolved is null)
         {
             BellhopLog.JobCompletionRefused(logger, job.Id, job.Name, "succeeded");
             return;
         }
 
-        ResultWrites.ReportDropped(logger, job, result, options.Value.ResultSizeLimit);
+        ResultWrites.ReportDropped(logger, job, written, options.Value.ResultSizeLimit);
 
         BellhopLog.JobSucceeded(logger, job.Id, job.Name, job.Attempt);
         metrics.Succeeded(job);
