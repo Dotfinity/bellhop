@@ -532,13 +532,14 @@ internal sealed class RecurringJobManager(
     {
         switch (stored)
         {
-            case { Origin: RecurringJobOrigin.Configuration }:
+            case { Origin: RecurringJobOrigin.Configuration, AllowRuntimeOverride: false }:
                 throw new RecurringJobRejectedException(
                     stored.Name,
                     RecurringJobRejection.DefinedInConfiguration,
                     stored.Origin,
-                    $"The recurring job \"{stored.Name}\" is defined in configuration, so its definition cannot be edited at " +
-                    "runtime; nothing was changed. Change it in configuration.");
+                    $"The recurring job \"{stored.Name}\" is defined in configuration and not marked AllowRuntimeOverride, so its " +
+                    "definition cannot be edited at runtime; nothing was changed. Change its entry in configuration section " +
+                    "Bellhop:RecurringJobs, or set AllowRuntimeOverride to true there. It can still be paused and resumed.");
             case { Origin: RecurringJobOrigin.Code, AllowRuntimeOverride: false }:
                 throw new RecurringJobRejectedException(
                     stored.Name,

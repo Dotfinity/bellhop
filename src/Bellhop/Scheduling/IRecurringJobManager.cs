@@ -13,8 +13,9 @@ namespace Bellhop.Scheduling;
 /// <para>
 /// Recurring job names are unique across origins. A job defined in code can be paused and resumed, but its definition
 /// can be edited only when it is marked <see cref="RecurringJobOptions.AllowRuntimeOverride"/>, and it can be removed
-/// only once it is orphaned, because the next start would create it again. A job defined in configuration is treated
-/// alike, and its definition cannot be edited here.
+/// only once it is orphaned, because the next start would create it again. A job defined in configuration, under
+/// <c>Bellhop:RecurringJobs</c>, is treated exactly alike: its entry's AllowRuntimeOverride lets it be edited here,
+/// and an edit lasts until the entry itself changes.
 /// </para>
 /// <para>
 /// Every write is one compare-and-set on the job as the call read it. A write that loses to another changes nothing;
@@ -33,7 +34,7 @@ namespace Bellhop.Scheduling;
 /// A schedule given here is text that every node can read: a cron expression of 5 or 6 fields, or <c>@every</c> and an
 /// interval such as <c>@every 00:15:00</c> (see <see cref="Schedule.Parse(string)"/>).
 /// <see cref="RecurringJobOptions.OrphanPolicy"/> and <see cref="RecurringJobOptions.AllowRuntimeOverride"/> belong to
-/// jobs defined in code: a job added here keeps the defaults, and an edit keeps the stored values.
+/// jobs defined in code or configuration: a job added here keeps the defaults, and an edit keeps the stored values.
 /// </para>
 /// <para>
 /// It works once the node is running, as <see cref="IJobClient"/> does; earlier calls fail with
@@ -93,7 +94,7 @@ public interface IRecurringJobManager
     /// </exception>
     /// <exception cref="RecurringJobRejectedException">
     /// The stored job is defined in code and not marked AllowRuntimeOverride (<see cref="RecurringJobRejection.DefinedInCode"/>),
-    /// is defined in configuration (<see cref="RecurringJobRejection.DefinedInConfiguration"/>), is orphaned
+    /// is defined in configuration and not marked AllowRuntimeOverride (<see cref="RecurringJobRejection.DefinedInConfiguration"/>), is orphaned
     /// (<see cref="RecurringJobRejection.Orphaned"/>), or kept changing while the call ran, or was added while it ran
     /// (<see cref="RecurringJobRejection.Changed"/>).
     /// </exception>

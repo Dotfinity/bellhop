@@ -14,8 +14,8 @@ namespace Bellhop.Nodes;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Each pass records a heartbeat with the job names and aliases the node has handlers for and the recurring jobs its
-/// code declares. Then, and only after a heartbeat got through, it enqueues again a batch of the Unroutable jobs it can
+/// Each pass records a heartbeat with the job names and aliases the node has handlers for and the recurring jobs it
+/// declares, in code and in configuration as last applied. Then, and only after a heartbeat got through, it enqueues again a batch of the Unroutable jobs it can
 /// run, runs the sweep and reconciles the recurring jobs, so the node never marks a job it could run itself, or
 /// orphans a recurring job, from records that do not have its own yet. The heartbeat changes nothing but the
 /// record, so however many jobs are parked, it stays cheap and the node stays alive. The store decides against its
@@ -66,7 +66,7 @@ internal sealed class HeartbeatDuty(
             return;
         }
 
-        var heartbeat = new NodeHeartbeat(node.Id, jobs.HandledNames(), recurring.Hashes());
+        var heartbeat = Heartbeat();
         var stopping = _stopping = new StopSignal();
         _loop = Task.Run(() => RunAsync(store, heartbeat, stopping.Token), CancellationToken.None);
     }
@@ -86,6 +86,8 @@ internal sealed class HeartbeatDuty(
         await loop.WaitAsync(ct).ConfigureAwait(false);
         Ended(loop, stopping);
     }
+
+    private NodeHeartbeat Heartbeat() => new(node.Id, jobs.HandledNames(), recurring.Hashes());
 
     /// <summary>Ends a duty the host disposes without stopping it first, or while a stop is still running.</summary>
     public void Dispose() => Volatile.Read(ref _stopping)?.Dispose();
@@ -108,11 +110,19 @@ internal sealed class HeartbeatDuty(
         var returnFailures = new FailureStreak(time);
         var sweepFailures = new FailureStreak(time);
         var reconcileFailures = new FailureStreak(time);
+        var declared = recurring.Declared;
         while (!stopping.IsCancellationRequested)
         {
             var recorded = false;
             try
             {
+                // The pass before may have applied a reload of the configuration, which changes what the node declares.
+                if (!ReferenceEquals(declared, recurring.Declared))
+                {
+                    declared = recurring.Declared;
+                    heartbeat = Heartbeat();
+                }
+
                 await store.RecordHeartbeatAsync(heartbeat, stopping).ConfigureAwait(false);
                 recorded = true;
                 if (heartbeatFailures.Succeeded() is > 0 and var failedHeartbeats)

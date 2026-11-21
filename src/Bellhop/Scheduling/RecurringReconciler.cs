@@ -8,14 +8,16 @@ using Microsoft.Extensions.Options;
 namespace Bellhop.Scheduling;
 
 /// <summary>
-/// Keeps the stored code-defined recurring jobs in line with the code of the running worker nodes: at this node's start
-/// for what it declares, and in each scheduler pass for what every running worker node declares.
+/// Keeps the stored recurring jobs defined in code or configuration in line with what the running worker nodes declare:
+/// at this node's start for what it declares, when its configuration reloads for what that changes, and in each
+/// scheduler pass for what every running worker node declares. A job defined in configuration is reconciled exactly as
+/// one defined in code; a node's declaration counts only for a stored job of the same origin.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Every write is one compare-and-set on the job as it was read, so nodes reconcile at once with no leader and never
-/// store two jobs with one name. A node writes only its own code: a running worker node that declares a job runs the
-/// pass too, so a job any running node declares is always one some node can write.
+/// store two jobs with one name. A node writes only its own declarations: a running worker node that declares a job runs
+/// the pass too, so a job any running node declares is always one some node can write.
 /// </para>
 /// <para>
 /// A running worker node is one whose heartbeat record is live by NodeLostAfter; this node counts too, because the pass
@@ -32,8 +34,9 @@ internal sealed class RecurringReconciler(
     public const int MaxStartAttempts = 100;
 
     /// <summary>
-    /// Creates each declared job that is not stored, and updates each stored code-defined Active or Paused job whose
-    /// hash differs from this node's code. Every other stored job, of any origin or state, is left as it is.
+    /// Creates each declared job that is not stored, and updates each stored Active or Paused job of the declaration's
+    /// origin whose hash differs from this node's declaration. Every other stored job, of any origin or state, is left
+    /// as it is.
     /// </summary>
     /// <exception cref="InvalidOperationException">A write kept losing; see <see cref="MaxStartAttempts"/>.</exception>
     public async Task ReconcileAtStartAsync(IJobStore store, CancellationToken ct)
@@ -52,10 +55,11 @@ internal sealed class RecurringReconciler(
     }
 
     /// <summary>
-    /// One scheduler pass: orphans or removes each stored code-defined job no running worker node declares, restores
-    /// each orphaned one this node declares, moves each one whose definition no running declaring node runs to this
-    /// node's code, and creates each one this node declares that is not stored. A write that loses is left to the next
-    /// pass, which reads again.
+    /// One scheduler pass: first applies a reload of this node's configuration, then orphans or removes each stored job
+    /// defined in code or configuration that no running worker node declares with its origin, restores each orphaned one
+    /// this node declares, moves each one whose definition no running declaring node runs to this node's declaration,
+    /// and creates each one this node declares that is not stored. A write that loses is left to the next pass, which
+    /// reads again.
     /// </summary>
     /// <exception cref="AggregateException">
     /// A schedule could not be evaluated: its job was left as it is, and every other job was reconciled first.
@@ -63,8 +67,9 @@ internal sealed class RecurringReconciler(
     public async Task ReconcilePassAsync(IJobStore store, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(store);
+        await ApplyConfigurationChangeAsync(store, ct).ConfigureAwait(false);
         var stored = await ReadAsync(store, ct).ConfigureAwait(false);
-        if (code.Declared.Count == 0 && !stored.Any(j => j.Origin == RecurringJobOrigin.Code))
+        if (code.Declared.Count == 0 && stored.All(j => j.Origin == RecurringJobOrigin.Runtime))
         {
             return;
         }
@@ -76,7 +81,7 @@ internal sealed class RecurringReconciler(
         var declared = Declarations(nodes, now);
         var unevaluable = new List<Exception>();
 
-        foreach (var job in stored.Where(j => j.Origin == RecurringJobOrigin.Code))
+        foreach (var job in stored.Where(j => j.Origin != RecurringJobOrigin.Runtime))
         {
             await ReconcileStoredAsync(store, job, declared, now, unevaluable, ct).ConfigureAwait(false);
         }
@@ -99,6 +104,61 @@ internal sealed class RecurringReconciler(
         }
     }
 
+    /// <summary>
+    /// Applies a reload of this node's configuration, if there was one since the last pass, as a start would: when every
+    /// entry is valid and none has the name of a stored job defined at runtime, the configured jobs are declared anew,
+    /// and each one added or changed is created or updated. Otherwise nothing changes, and the refusal is logged once.
+    /// A job no longer configured is left to the pass, which orphans or removes it once no running worker node declares it.
+    /// </summary>
+    private async Task ApplyConfigurationChangeAsync(IJobStore store, CancellationToken ct)
+    {
+        if (code.TakeConfigurationChange() is not { } change)
+        {
+            return;
+        }
+
+        var stored = ByName(await ReadAsync(store, ct).ConfigureAwait(false));
+        var problems = change.Configured is { } configured
+            ? configured.Keys
+                .Where(name => stored.GetValueOrDefault(name) is { Origin: RecurringJobOrigin.Runtime })
+                .Order(StringComparer.Ordinal)
+                .Select(name =>
+                    $"The recurring job {ConfiguredRecurringJobReader.Quote(name)} in configuration has the name of a recurring job " +
+                    "already defined at runtime. Rename the entry, or remove the runtime-defined job with IRecurringJobManager.RemoveAsync.")
+                .ToList()
+            : change.Problems;
+        if (change.Configured is not { } applied || problems.Count > 0)
+        {
+            BellhopLog.RecurringConfigurationRefused(logger, string.Join(" ", problems));
+            return;
+        }
+
+        code.Apply(change);
+        var previous = change.Previous;
+        var changed = applied.Values
+            .Where(job => !previous.TryGetValue(job.Name, out var before) ||
+                !string.Equals(before.DefinitionHash, job.DefinitionHash, StringComparison.Ordinal))
+            .OrderBy(job => job.Name, StringComparer.Ordinal)
+            .ToList();
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            var added = Names(changed.Where(job => !previous.ContainsKey(job.Name)).Select(job => job.Name));
+            var updated = Names(changed.Where(job => previous.ContainsKey(job.Name)).Select(job => job.Name));
+            var removed = Names(previous.Keys.Where(name => !applied.ContainsKey(name)).Order(StringComparer.Ordinal));
+            BellhopLog.RecurringConfigurationApplied(logger, added, updated, removed);
+        }
+        foreach (var job in changed)
+        {
+            await ApplyAtStartAsync(store, job, stored.GetValueOrDefault(job.Name), ct).ConfigureAwait(false);
+        }
+    }
+
+    private static string Names(IEnumerable<string> names)
+    {
+        var quoted = string.Join(", ", names.Select(ConfiguredRecurringJobReader.Quote));
+        return quoted.Length == 0 ? "none" : quoted;
+    }
+
     private async Task ApplyAtStartAsync(IJobStore store, DeclaredRecurringJob job, RecurringJobRecord? current, CancellationToken ct)
     {
         for (var attempt = 1; ; attempt++)
@@ -113,8 +173,14 @@ internal sealed class RecurringReconciler(
             }
             else
             {
-                // Another origin is the name check's case; an orphaned job is the scheduler's to restore.
-                if (current is not { Origin: RecurringJobOrigin.Code, State: RecurringJobState.Active or RecurringJobState.Paused } ||
+                if (current.Origin != job.Origin)
+                {
+                    BellhopLog.RecurringDeclarationNotApplied(logger, job.Name, job.Origin, current.Origin);
+                    return;
+                }
+
+                // An orphaned job is the scheduler's to restore.
+                if (current.State == RecurringJobState.Orphaned ||
                     string.Equals(current.DefinitionHash, job.DefinitionHash, StringComparison.Ordinal))
                 {
                     return;
@@ -123,7 +189,7 @@ internal sealed class RecurringReconciler(
                 var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
                 var updated = job.ApplyTo(current, now);
                 var scheduleChanged = !updated.HasSameScheduleAs(current);
-                if (await WriteAsync(store, current, updated, now, scheduleChanged ? RecurringMissDropReason.ScheduleChange : null, "update from this node's code", ct)
+                if (await WriteAsync(store, current, updated, now, scheduleChanged ? RecurringMissDropReason.ScheduleChange : null, "update from this node's declaration", ct)
                     .ConfigureAwait(false))
                 {
                     BellhopLog.RecurringJobUpdated(logger, job.Name, updated.Schedule, updated.State, scheduleChanged, updated.NextRunAt);
@@ -134,7 +200,7 @@ internal sealed class RecurringReconciler(
             if (attempt == MaxStartAttempts)
             {
                 throw new InvalidOperationException(
-                    $"Bellhop could not store the recurring job \"{job.Name}\" from this node's code: {MaxStartAttempts} writes " +
+                    $"Bellhop could not store the recurring job \"{job.Name}\" as this node declares it: {MaxStartAttempts} writes " +
                     $"in a row lost to other writes. Check that the store {store.GetType().FullName} keeps the recurring jobs it accepts.");
             }
 
@@ -146,19 +212,19 @@ internal sealed class RecurringReconciler(
     private async Task ReconcileStoredAsync(
         IJobStore store,
         RecurringJobRecord stored,
-        Dictionary<string, HashSet<string>> declared,
+        Dictionary<(RecurringJobOrigin Origin, string Name), HashSet<string>> declared,
         DateTimeOffset now,
         List<Exception> unevaluable,
         CancellationToken ct)
     {
-        if (!declared.TryGetValue(stored.Name, out var hashes))
+        if (!declared.TryGetValue((stored.Origin, stored.Name), out var hashes))
         {
             await LeaveAsync(store, stored, now, ct).ConfigureAwait(false);
             return;
         }
 
-        // A job other nodes declare but this one does not is left to them: a node writes only its own code.
-        if (!code.TryGet(stored.Name, out var job))
+        // A job other nodes declare but this one does not is left to them: a node writes only its own declarations.
+        if (!code.TryGet(stored.Name, out var job) || job.Origin != stored.Origin)
         {
             return;
         }
@@ -227,7 +293,7 @@ internal sealed class RecurringReconciler(
 
         var scheduleChanged = !updated.HasSameScheduleAs(stored);
         var droppedBy = scheduleChanged ? RecurringMissDropReason.ScheduleChange : (RecurringMissDropReason?)null;
-        if (await WriteAsync(store, stored, updated, now, droppedBy, "update to a running release's code", ct).ConfigureAwait(false))
+        if (await WriteAsync(store, stored, updated, now, droppedBy, "update to a running release's declaration", ct).ConfigureAwait(false))
         {
             BellhopLog.RecurringJobReapplied(logger, stored.Name, updated.Schedule, updated.State, scheduleChanged, updated.NextRunAt);
         }
@@ -307,10 +373,13 @@ internal sealed class RecurringReconciler(
         return Schedule.NextOccurrence(schedule, now, zone);
     }
 
-    /// <summary>The names every running worker node declares, each with the hashes of the code definitions declaring it.</summary>
-    private Dictionary<string, HashSet<string>> Declarations(IReadOnlyList<NodeRecord> nodes, DateTimeOffset now)
+    /// <summary>
+    /// The names every running worker node declares, by the origin that declares them, each with the hashes of the
+    /// definitions declaring it. A hash tells its origin (<see cref="DeclaredRecurringJob.OriginOf"/>).
+    /// </summary>
+    private Dictionary<(RecurringJobOrigin Origin, string Name), HashSet<string>> Declarations(IReadOnlyList<NodeRecord> nodes, DateTimeOffset now)
     {
-        var declared = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var declared = new Dictionary<(RecurringJobOrigin Origin, string Name), HashSet<string>>();
         var nodeLostAfter = options.Value.NodeLostAfter;
         var declarations = nodes
             .Where(node => node.IsAliveAt(now, nodeLostAfter))
@@ -318,10 +387,11 @@ internal sealed class RecurringReconciler(
             .Concat(code.Declared.Select(d => KeyValuePair.Create(d.Key, d.Value.DefinitionHash)));
         foreach (var (name, hash) in declarations)
         {
-            if (!declared.TryGetValue(name, out var hashes))
+            var key = (DeclaredRecurringJob.OriginOf(hash), name);
+            if (!declared.TryGetValue(key, out var hashes))
             {
                 hashes = new HashSet<string>(StringComparer.Ordinal);
-                declared.Add(name, hashes);
+                declared.Add(key, hashes);
             }
 
             hashes.Add(hash);

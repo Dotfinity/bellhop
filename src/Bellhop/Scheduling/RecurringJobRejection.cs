@@ -9,7 +9,7 @@ public enum RecurringJobRejection
     /// <summary>The job is defined in code and not marked AllowRuntimeOverride, so its definition cannot be edited.</summary>
     DefinedInCode = 1,
 
-    /// <summary>The job is defined in configuration, so its definition cannot be edited at runtime.</summary>
+    /// <summary>The job is defined in configuration and not marked AllowRuntimeOverride, so its definition cannot be edited at runtime.</summary>
     DefinedInConfiguration = 2,
 
     /// <summary>The job is defined in code or configuration and not orphaned, so removing it would only last until the next start.</summary>

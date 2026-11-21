@@ -12,7 +12,7 @@ public sealed class NodeRecord
     public required IReadOnlySet<string> Names { get; init; }
 
     /// <summary>
-    /// Gets the recurring jobs the node's code declared at its latest heartbeat, by name, each with the hash of its code
+    /// Gets the recurring jobs the node declared in code or configuration at its latest heartbeat, by name, each with the hash of its
     /// definition.
     /// </summary>
     public IReadOnlyDictionary<string, string> RecurringJobs { get; init; } = ReadOnlyDictionary<string, string>.Empty;

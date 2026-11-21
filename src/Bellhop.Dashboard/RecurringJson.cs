@@ -47,7 +47,7 @@ internal static class RecurringJson
     /// <summary>Whether the dashboard offers to edit the job's schedule: the core would refuse an edit of any other.</summary>
     public static bool IsEditable(RecurringJobRecord job) =>
         job.State != RecurringJobState.Orphaned
-        && (job.Origin == RecurringJobOrigin.Runtime || (job.Origin == RecurringJobOrigin.Code && job.AllowRuntimeOverride));
+        && (job.Origin == RecurringJobOrigin.Runtime || job.AllowRuntimeOverride);
 
     private static void WriteJob(Utf8JsonWriter writer, RecurringJobView view)
     {

@@ -56,10 +56,10 @@ public sealed record RecurringJobRecord
     /// <summary>Gets how many occurrences may wait at once under <see cref="OverlapPolicy.Queue"/>, at least 1; 1 by default.</summary>
     public int MaxQueuedOccurrences { get; init; } = 1;
 
-    /// <summary>Gets what happens once no running worker node declares a job defined in code.</summary>
+    /// <summary>Gets what happens once no running worker node declares a job defined in code or configuration.</summary>
     public OrphanPolicy OrphanPolicy { get; init; }
 
-    /// <summary>Gets whether an operator may edit the definition of a job defined in code.</summary>
+    /// <summary>Gets whether an operator may edit the definition of a job defined in code or configuration.</summary>
     public bool AllowRuntimeOverride { get; init; }
 
     /// <summary>
@@ -79,7 +79,8 @@ public sealed record RecurringJobRecord
 
     /// <summary>
     /// Gets the hash of the code or configuration definition last applied; null for a job defined at runtime. An
-    /// operator's edit changes the definition but not the hash, so the edit lasts until the code itself changes.
+    /// operator's edit changes the definition but not the hash, so the edit lasts until the declaration itself changes. A
+    /// configuration definition's hash starts with <c>configuration:</c>.
     /// </summary>
     public string? DefinitionHash { get; init; }
 

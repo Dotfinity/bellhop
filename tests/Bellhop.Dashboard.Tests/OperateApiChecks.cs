@@ -270,7 +270,7 @@ internal static class OperateApiChecks
     {
         var overridable = await AddStoredAsync(api, Code("code-overridable", "0 3 * * *", At(2026, 12, 1, 3), allowOverride: true));
         await AddStoredAsync(api, Code("code-fixed", "0 3 * * *", At(2026, 12, 1, 3)));
-        await AddStoredAsync(api, Code("config-job", "0 3 * * *", At(2026, 12, 1, 3), allowOverride: true) with { Origin = RecurringJobOrigin.Configuration });
+        await AddStoredAsync(api, Code("config-job", "0 3 * * *", At(2026, 12, 1, 3)) with { Origin = RecurringJobOrigin.Configuration });
 
         (await api.ChangedAsync("recurring/edit", Body(("name", "code-overridable"), ("schedule", "0 4 * * *"), ("timeMode", "utc")))).Should().BeTrue();
 

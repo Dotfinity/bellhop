@@ -645,18 +645,18 @@ internal static partial class BellhopLog
     public static partial void JobCancelFailed(ILogger logger, JobId jobId, Exception exception);
 
     [LoggerMessage(EventId = 2100, EventName = "RecurringJobCreated", Level = LogLevel.Information,
-        Message = "Bellhop stored the recurring job \"{RecurringJobName}\" from this node's code ({Schedule}); it next runs at {NextRunAt:O}, by the store's clock.")]
+        Message = "Bellhop stored the recurring job \"{RecurringJobName}\" from this node's code or configuration ({Schedule}); it next runs at {NextRunAt:O}, by the store's clock.")]
     public static partial void RecurringJobCreated(ILogger logger, string recurringJobName, string schedule, DateTimeOffset? nextRunAt);
 
     [LoggerMessage(EventId = 2101, EventName = "RecurringJobUpdated", Level = LogLevel.Information,
-        Message = "Bellhop updated the recurring job \"{RecurringJobName}\" to this node's code ({Schedule}), because the code " +
-            "changed; it stays {State}. Schedule changed: {ScheduleChanged}; it next runs at {NextRunAt:O}, by the store's clock.")]
+        Message = "Bellhop updated the recurring job \"{RecurringJobName}\" to this node's code or configuration ({Schedule}), because its " +
+            "definition there changed; it stays {State}. Schedule changed: {ScheduleChanged}; it next runs at {NextRunAt:O}, by the store's clock.")]
     public static partial void RecurringJobUpdated(
         ILogger logger, string recurringJobName, string schedule, RecurringJobState state, bool scheduleChanged, DateTimeOffset? nextRunAt);
 
     [LoggerMessage(EventId = 2102, EventName = "RecurringJobReapplied", Level = LogLevel.Information,
         Message = "No running worker node runs the stored definition of the recurring job \"{RecurringJobName}\" any more, " +
-            "so Bellhop updated it to this node's code ({Schedule}); it stays {State}. Schedule changed: {ScheduleChanged}; it " +
+            "so Bellhop updated it to this node's code or configuration ({Schedule}); it stays {State}. Schedule changed: {ScheduleChanged}; it " +
             "next runs at {NextRunAt:O}, by the store's clock.")]
     public static partial void RecurringJobReapplied(
         ILogger logger, string recurringJobName, string schedule, RecurringJobState state, bool scheduleChanged, DateTimeOffset? nextRunAt);
@@ -664,19 +664,19 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2103, EventName = "RecurringJobOrphaned", Level = LogLevel.Warning,
         Message = "No running worker node declares the recurring job \"{RecurringJobName}\" any more, so it is orphaned: it " +
             "is kept but creates no occurrence, and any occurrence of it still waiting was skipped. It was " +
-            "{StateBeforeOrphan}, and returns to that state when a worker node whose code declares it runs again. Set its " +
+            "{StateBeforeOrphan}, and returns to that state when a worker node that declares it runs again. Set its " +
             "orphan policy to Delete to remove such a job instead.")]
     public static partial void RecurringJobOrphaned(ILogger logger, string recurringJobName, RecurringJobState stateBeforeOrphan);
 
     [LoggerMessage(EventId = 2104, EventName = "RecurringJobRemoved", Level = LogLevel.Warning,
         Message = "No running worker node declares the recurring job \"{RecurringJobName}\" any more, and its orphan policy " +
             "is Delete, so its definition was removed and any occurrence of it still waiting was skipped. A worker node " +
-            "whose code declares it creates it again.")]
+            "that declares it creates it again.")]
     public static partial void RecurringJobRemoved(ILogger logger, string recurringJobName);
 
     [LoggerMessage(EventId = 2105, EventName = "RecurringJobRestored", Level = LogLevel.Information,
         Message = "This node declares the orphaned recurring job \"{RecurringJobName}\", so it is {State} again, as before " +
-            "it was orphaned. Its definition was updated to this node's code: {DefinitionChanged}. Instants that fell due " +
+            "it was orphaned. Its definition was updated to this node's code or configuration: {DefinitionChanged}. Instants that fell due " +
             "while it was orphaned are not caught up; it next runs at {NextRunAt:O}, by the store's clock.")]
     public static partial void RecurringJobRestored(
         ILogger logger, string recurringJobName, RecurringJobState state, bool definitionChanged, DateTimeOffset? nextRunAt);
@@ -976,4 +976,22 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2171, EventName = "WorkWaitStillFailing", Level = LogLevel.Debug,
         Message = "Bellhop still could not wait for the store's news of new work; it claims again after {Interval}.")]
     public static partial void WorkWaitStillFailing(ILogger logger, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 2172, EventName = "RecurringConfigurationApplied", Level = LogLevel.Information,
+        Message = "Bellhop applied the changed recurring jobs of configuration section Bellhop:RecurringJobs without a restart. " +
+            "Added: {Added}; changed: {Changed}; removed: {Removed}. A removed job is orphaned or deleted, by its orphan policy, " +
+            "once no running worker node declares it.")]
+    public static partial void RecurringConfigurationApplied(ILogger logger, string added, string changed, string removed);
+
+    [LoggerMessage(EventId = 2173, EventName = "RecurringConfigurationRefused", Level = LogLevel.Warning,
+        Message = "Bellhop did not apply the changed recurring jobs of configuration section Bellhop:RecurringJobs, and keeps " +
+            "every one it declared before, unchanged, until the configuration changes again: {Problems}")]
+    public static partial void RecurringConfigurationRefused(ILogger logger, string problems);
+
+    [LoggerMessage(EventId = 2174, EventName = "RecurringDeclarationNotApplied", Level = LogLevel.Warning,
+        Message = "This node declares the recurring job \"{RecurringJobName}\" in {Origin}, but the store has a recurring job " +
+            "of that name with origin {StoredOrigin}, so this node leaves it as it is. To move the job to {Origin}, remove its " +
+            "declaration from {StoredOrigin}; once the stored job is orphaned, remove it, and a node that declares it in {Origin} creates it again.")]
+    public static partial void RecurringDeclarationNotApplied(
+        ILogger logger, string recurringJobName, RecurringJobOrigin origin, RecurringJobOrigin storedOrigin);
 }

@@ -114,7 +114,7 @@ public sealed class RecurringScheduleEditTests
                 await op.Memory.AddDirectlyAsync(declared);
                 break;
             case "defined in configuration":
-                await op.Memory.AddDirectlyAsync(declared with { Origin = RecurringJobOrigin.Configuration, AllowRuntimeOverride = true });
+                await op.Memory.AddDirectlyAsync(declared with { Origin = RecurringJobOrigin.Configuration });
                 break;
             case "orphaned":
                 await op.Memory.AddDirectlyAsync(declared with

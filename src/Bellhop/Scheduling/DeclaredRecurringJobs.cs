@@ -3,31 +3,90 @@ using System.Diagnostics.CodeAnalysis;
 using Bellhop.Jobs;
 using Bellhop.Serialization;
 using Bellhop.Storage;
+using Microsoft.Extensions.Options;
 
 namespace Bellhop.Scheduling;
 
 /// <summary>
-/// The recurring jobs this node's code declares, with [Recurring] or AddRecurring, each built into the definition it
-/// stores. Built once, on first use; the startup check uses it first, so a definition that cannot be built fails the
-/// start before the store is touched.
+/// The recurring jobs this node declares, each built into the definition it stores: in code, with [Recurring] or
+/// AddRecurring, and in configuration section <c>Bellhop:RecurringJobs</c>, read through IOptionsMonitor. Built on first
+/// use; the startup check uses it first, so a declaration that cannot be built fails the start before the store is
+/// touched.
 /// </summary>
-internal sealed class DeclaredRecurringJobs(JobRegistry jobs, JobPayloads payloads)
+/// <remarks>
+/// <para>
+/// The code is built once. A reload of the configuration is only noted when it happens; the scheduler pass takes it
+/// (<see cref="TakeConfigurationChange"/>), checks it and applies it (<see cref="Apply"/>), so a change is applied as a
+/// whole, from one thread, and one that is not valid leaves every configured job as it was.
+/// </para>
+/// <para>A name is declared once: in code or in configuration, never both.</para>
+/// </remarks>
+internal sealed class DeclaredRecurringJobs : IDisposable
 {
-    private readonly Lazy<FrozenDictionary<string, DeclaredRecurringJob>> _declared = new(() => Build(jobs, payloads));
+    private readonly JobRegistry _jobs;
+    private readonly JobPayloads _payloads;
+    private readonly IOptionsMonitor<RecurringJobsConfiguration>? _configuration;
+    private readonly IDisposable? _subscription;
+    private readonly Lazy<Declarations> _atStart;
+    private Declarations? _reloaded;
+    private int _changes;
+    private int _taken;
 
-    /// <summary>The declared jobs by name.</summary>
-    /// <exception cref="InvalidOperationException">A declared job is not valid; the message names each one and its problem.</exception>
-    public FrozenDictionary<string, DeclaredRecurringJob> Declared => _declared.Value;
+    public DeclaredRecurringJobs(JobRegistry jobs, JobPayloads payloads, IOptionsMonitor<RecurringJobsConfiguration>? configuration = null)
+    {
+        _jobs = jobs;
+        _payloads = payloads;
+        _configuration = configuration;
+        _subscription = configuration?.OnChange((_, _) => Interlocked.Increment(ref _changes));
+        _atStart = new Lazy<Declarations>(BuildAtStart);
+    }
 
-    /// <summary>Each declared job's name with the hash of its code definition, as the node's heartbeat publishes them.</summary>
+    /// <summary>The declared jobs by name, of both origins.</summary>
+    /// <exception cref="InvalidOperationException">At first use: a declared job is not valid; the message names each one and its problem.</exception>
+    public FrozenDictionary<string, DeclaredRecurringJob> Declared => Current.All;
+
+    private Declarations Current => Volatile.Read(ref _reloaded) ?? _atStart.Value;
+
+    /// <summary>Each declared job's name with the hash of its definition, as the node's heartbeat publishes them.</summary>
     public IReadOnlyDictionary<string, string> Hashes() => Declared.ToDictionary(d => d.Key, d => d.Value.DefinitionHash, StringComparer.Ordinal);
 
     public bool TryGet(string name, [NotNullWhen(true)] out DeclaredRecurringJob? job) => Declared.TryGetValue(name, out job);
 
     /// <summary>
+    /// The configuration's recurring jobs as they are now, built and checked, when the configuration reloaded since the
+    /// last call; null when it did not. Nothing changes until <see cref="Apply"/>. Only the scheduler pass calls it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The declarations at start are not valid, which already failed the start.</exception>
+    public RecurringConfigurationChange? TakeConfigurationChange()
+    {
+        var current = Current;
+        var changes = Volatile.Read(ref _changes);
+        if (_configuration is null || changes == _taken)
+        {
+            return null;
+        }
+
+        _taken = changes;
+        var problems = new List<string>();
+        var configured = BuildConfigured(_configuration.CurrentValue, current.Code, problems);
+        return new RecurringConfigurationChange(current.Configured, problems.Count == 0 ? configured : null, problems);
+    }
+
+    /// <summary>Declares the configured jobs of <paramref name="change"/> in place of the ones before; the code's stay.</summary>
+    /// <exception cref="ArgumentException">The change has problems, so it has nothing to apply.</exception>
+    public void Apply(RecurringConfigurationChange change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        var configured = change.Configured ?? throw new ArgumentException("A configuration change with problems is not applied.", nameof(change));
+        Volatile.Write(ref _reloaded, new Declarations(Current.Code, configured));
+    }
+
+    public void Dispose() => _subscription?.Dispose();
+
+    /// <summary>
     /// The schedule and zone a stored job is evaluated with, limited to its stored validity window. While the stored
-    /// schedule is this node's code's, it is the code's own schedule instance, because an application's schedule cannot
-    /// be read back from its text.
+    /// schedule is this node's declaration's, it is the declared schedule instance, because an application's schedule
+    /// cannot be read back from its text.
     /// </summary>
     /// <exception cref="FormatException">The stored schedule is not text this node can read.</exception>
     /// <exception cref="ArgumentException">The stored time mode and zone do not resolve to a zone on this host.</exception>
@@ -75,10 +134,52 @@ internal sealed class DeclaredRecurringJobs(JobRegistry jobs, JobPayloads payloa
         return (occurrences, zone);
     }
 
-    private static FrozenDictionary<string, DeclaredRecurringJob> Build(JobRegistry jobs, JobPayloads payloads)
+    private Declarations BuildAtStart()
+    {
+        // The change count is read before the configuration, so a reload while this runs is taken again later.
+        _taken = Volatile.Read(ref _changes);
+        var problems = new List<string>();
+        var code = BuildCode(_jobs, _payloads, problems);
+        var configured = _configuration is null
+            ? FrozenDictionary<string, DeclaredRecurringJob>.Empty
+            : BuildConfigured(_configuration.CurrentValue, code, problems);
+        if (problems.Count > 0)
+        {
+            throw new InvalidOperationException($"Bellhop's recurring jobs are not declared correctly: {string.Join(" ", problems)}");
+        }
+
+        return new Declarations(code, configured);
+    }
+
+    private FrozenDictionary<string, DeclaredRecurringJob> BuildConfigured(
+        RecurringJobsConfiguration configuration, FrozenDictionary<string, DeclaredRecurringJob> code, List<string> problems)
+    {
+        var configured = new Dictionary<string, DeclaredRecurringJob>(StringComparer.Ordinal);
+        foreach (var entry in configuration.Entries)
+        {
+            if (!ConfiguredRecurringJobReader.TryBuild(entry, _jobs, _payloads, out var job, out var problem))
+            {
+                problems.Add(problem);
+            }
+            else if (code.ContainsKey(job.Name))
+            {
+                problems.Add(
+                    $"The recurring job {ConfiguredRecurringJobReader.Quote(job.Name)} is declared both in code and in configuration " +
+                    $"section {RecurringJobsConfiguration.SectionPath}; a name is declared in one of them only, so remove the other.");
+            }
+            else
+            {
+                // Configuration keys ignore case, so two entries never share a name.
+                configured.TryAdd(job.Name, job);
+            }
+        }
+
+        return configured.ToFrozenDictionary(StringComparer.Ordinal);
+    }
+
+    private static FrozenDictionary<string, DeclaredRecurringJob> BuildCode(JobRegistry jobs, JobPayloads payloads, List<string> problems)
     {
         var declared = new Dictionary<string, DeclaredRecurringJob>(StringComparer.Ordinal);
-        var problems = new List<string>();
         foreach (var registration in jobs.Registrations.OrderBy(r => r.JobType.FullName, StringComparer.Ordinal))
         {
             foreach (var (name, definition) in jobs.GetMetadata(registration).Recurring.OrderBy(d => d.Key, StringComparer.Ordinal))
@@ -93,11 +194,6 @@ internal sealed class DeclaredRecurringJobs(JobRegistry jobs, JobPayloads payloa
                     problems.Add($"The recurring job \"{name}\" of {registration.JobType.FullName} {problem}");
                 }
             }
-        }
-
-        if (problems.Count > 0)
-        {
-            throw new InvalidOperationException($"Bellhop's recurring jobs are not declared correctly: {string.Join(" ", problems)}");
         }
 
         return declared.ToFrozenDictionary(StringComparer.Ordinal);
@@ -159,5 +255,16 @@ internal sealed class DeclaredRecurringJobs(JobRegistry jobs, JobPayloads payloa
         job = new DeclaredRecurringJob(name, registration.Name, definition.Schedule, zone, definition.Options, payload);
         problem = null;
         return true;
+    }
+
+    /// <summary>One set of declarations: the code's, the configuration's, and both by name.</summary>
+    private sealed class Declarations(FrozenDictionary<string, DeclaredRecurringJob> code, FrozenDictionary<string, DeclaredRecurringJob> configured)
+    {
+        public FrozenDictionary<string, DeclaredRecurringJob> Code { get; } = code;
+
+        public FrozenDictionary<string, DeclaredRecurringJob> Configured { get; } = configured;
+
+        public FrozenDictionary<string, DeclaredRecurringJob> All { get; } =
+            code.Concat(configured).ToFrozenDictionary(d => d.Key, d => d.Value, StringComparer.Ordinal);
     }
 }

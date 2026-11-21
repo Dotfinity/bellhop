@@ -4,7 +4,7 @@ using Bellhop.Storage;
 namespace Bellhop.Scheduling;
 
 /// <summary>
-/// The startup check that no recurring job this node's code declares has the name of a stored job defined at runtime:
+/// The startup check that no recurring job this node declares, in code or configuration, has the name of a stored job defined at runtime:
 /// names are unique across origins, so the start fails rather than leave one of the two unused. It reads only each
 /// stored job's name and origin, which every schema version keeps, so it runs before the store is migrated. It is
 /// registered by AddWorker: a node without the worker never stores the jobs its code declares, so it declares none.
@@ -31,7 +31,7 @@ internal sealed class RecurringNameCheck(DeclaredRecurringJobs code) : INodeStar
         if (taken.Count > 0)
         {
             throw new InvalidOperationException(
-                "This node's code declares recurring jobs whose names are already defined at runtime, so the node did not " +
+                "This node's code or configuration declares recurring jobs whose names are already defined at runtime, so the node did not " +
                 $"start: {string.Join(", ", taken)}. Recurring job names are unique across code, configuration and runtime. Rename the " +
                 "declaration, or remove the runtime-defined job with IRecurringJobManager.RemoveAsync from a node whose code " +
                 "does not declare it.");

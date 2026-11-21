@@ -5,7 +5,7 @@ namespace Bellhop.Nodes;
 
 /// <summary>
 /// What a running worker node publishes with <see cref="IJobStore.RecordHeartbeatAsync"/>: that it is alive, the job
-/// names and aliases it has handlers for, and the recurring jobs its code declares.
+/// names and aliases it has handlers for, and the recurring jobs it declares in code or configuration.
 /// </summary>
 public sealed class NodeHeartbeat
 {
@@ -13,7 +13,7 @@ public sealed class NodeHeartbeat
     /// <param name="node">The id of the node.</param>
     /// <param name="names">The job names and aliases the node has handlers for; empty when it has none.</param>
     /// <param name="recurringJobs">
-    /// The names of the recurring jobs the node's code declares, each with the hash of its code definition; null or
+    /// The names of the recurring jobs the node declares in code or configuration, each with the hash of its definition; null or
     /// empty when it declares none.
     /// </param>
     /// <exception cref="ArgumentNullException">The node id or the names are null.</exception>
@@ -48,7 +48,7 @@ public sealed class NodeHeartbeat
     /// <summary>Gets the job names and aliases the node has handlers for, compared ordinally.</summary>
     public IReadOnlySet<string> Names { get; }
 
-    /// <summary>Gets the recurring jobs the node's code declares, by name, each with the hash of its code definition.</summary>
+    /// <summary>Gets the recurring jobs the node declares in code or configuration, by name, each with the hash of its definition.</summary>
     public IReadOnlyDictionary<string, string> RecurringJobs { get; }
 
     private static ReadOnlyDictionary<string, string> CopyRecurringJobs(IReadOnlyDictionary<string, string>? recurringJobs)

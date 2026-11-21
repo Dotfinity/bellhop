@@ -39,7 +39,7 @@ public sealed record RecurringJobOptions
     public OrphanPolicy OrphanPolicy { get; init; }
 
     /// <summary>
-    /// Whether an operator may edit the stored definition at runtime. The edit lasts until the code definition itself
+    /// Whether an operator may edit the stored definition at runtime. The edit lasts until the declaration in code or configuration itself
     /// changes; false by default.
     /// </summary>
     public bool AllowRuntimeOverride { get; init; }

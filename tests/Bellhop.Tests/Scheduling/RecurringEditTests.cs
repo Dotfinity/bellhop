@@ -139,10 +139,10 @@ public sealed class RecurringEditTests
 
     [Fact]
     [Trait("Req", "REQ-212")]
-    public async Task EditingAConfigurationDefinedJob_IsRejectedAsDefinedInConfiguration_AndChangesNothing()
+    public async Task EditingAConfigurationDefinedJob_NotMarkedAllowRuntimeOverride_IsRejectedAsDefinedInConfiguration_AndChangesNothing()
     {
         await using var op = await RecurringOperator.StartAsync(StoreNow);
-        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", StoreNow, options: new RecurringJobOptions { AllowRuntimeOverride = true }) with
+        var stored = await op.Memory.AddDirectlyAsync(Declared("nightly-cleanup", StoreNow) with
         {
             Origin = RecurringJobOrigin.Configuration,
         });
