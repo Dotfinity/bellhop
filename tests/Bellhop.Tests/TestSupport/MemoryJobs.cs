@@ -6,7 +6,7 @@ namespace Bellhop.Tests.TestSupport;
 
 /// <summary>
 /// Puts a job into a state on the in-memory store through the store's own operations, as nodes would. Only Awaiting is
-/// written directly: nothing creates an awaiting job yet.
+/// written directly, as a job that awaits no parent, so no parent's outcome moves it.
 /// </summary>
 internal static class MemoryJobs
 {
