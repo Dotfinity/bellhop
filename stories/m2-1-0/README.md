@@ -22,7 +22,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 46 | [ST-046 Share one store between applications with namespaces](046-namespaces.md) | ST-030, ST-037 | 25 | not started |
 | 47 | [ST-047 Define recurring jobs in configuration and limit them to a validity window](../completed/m2-1-0/047-recurring-configuration-and-windows.md) | ST-030, ST-037 | 25 | done (2026-11-21) |
 | 48 | [ST-048 Run HTTP jobs and guard outbound calls](048-http-jobs.md) | ST-030, ST-033, ST-038 | 26 | not started |
-| 49 | [ST-049 Load alert rules and hold the notification lease on alerts nodes](049-alerts-lease.md) | ST-030, ST-032, ST-037 | 25 | not started |
+| 49 | [ST-049 Load alert rules and hold the notification lease on alerts nodes](../completed/m2-1-0/049-alerts-lease.md) | ST-030, ST-032, ST-037 | 25 | done (2026-11-21) |
 | 50 | [ST-050 Send alerts through webhook, Slack, Teams and ILogger channels](050-alert-channels.md) | ST-049, ST-048 | 27 | not started |
 | 51 | [ST-051 Alert on dead letters at most once per cooldown, with digests](051-alert-cooldowns.md) | ST-050 | 28 | not started |
 | 52 | [ST-052 Alert on failures, failure rates, late recurring jobs, lost nodes, deep queues and waiting throttles](052-alert-events.md) | ST-051, ST-042 | 29 | not started |
