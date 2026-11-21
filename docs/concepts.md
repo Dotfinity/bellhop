@@ -100,6 +100,33 @@ By default a worker drains its queues in strict order. Give it `QueueWeights` to
 
 Proved by `ConcurrencyKeyTests.TwoJobsWithAMutexKey_OnTwoFreeWorkers_RunOneAfterTheOther`, `ConcurrencyKeyTests.AMaxLoweredBelowTwoHoldersOnTwoNodes_StopsNeither_AndAdmitsNoClaimUntilNoneHoldsTheKey`, `RateLimitClaimTests.NStartsInAFixedWindow_StopEveryNodesStarts_UntilTheNextWindowOnTheStoresClock`, `LongRunningTests.ANodesLongRunningLimitBelowItsConcurrency_RunsAtMostThatMany_AndItsOtherSlotsClaimOtherJobs` and `WeightedQueueTests.AWeightedWorker_ClaimsEachQueueInProportionToItsWeight_FromLaterQueuesWhileEarlierOnesHaveJobs`.
 
+## Bulk enqueue, results and waiting
+
+`EnqueueManyAsync` stores many jobs in one call, each with the settings its options give it:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/ShippingQuotes.cs#bulk-enqueue -->
+```csharp
+// One round-trip: every quote is stored, or none is.
+var quotes = await jobs.EnqueueManyAsync(parcelsPerOrder.Select(parcels => new QuoteShipping(parcels)), ct: ct);
+```
+
+**All or none, in one round-trip.** Every job is checked and serialized before the store is reached, so one that `EnqueueAsync` would refuse, such as a payload over `PayloadHardLimit`, fails the whole call with nothing stored. The store then writes every job in one step: no reader or worker sees part of a call, and jobs of equal priority are claimed in the call's order. A call that fails because the store failed or did not answer may have stored all of its jobs, never only some. A store may limit one call's size (PostgreSQL takes at most 1 GB of payloads in one statement), so split very large sets into several calls.
+
+**Duplicates.** A job whose unique key an active job holds is not created under `Ignore`, or `ReplaceSchedule`, which has nothing to move as nothing is scheduled: its result is the holder's id with `WasDuplicate` set, and the rest of the call is stored. Under `Error` the whole call is refused with `DuplicateJobException` and stores none of its jobs. Two jobs of one call may not have the same key. Bulk enqueue is not supported yet on a node that runs jobs inline.
+
+**Results.** A job declared as `IJob<TResult>` keeps what its handler returns: the result is serialized when the job succeeds and stored in the same write, so `GetResultAsync<T>` reads it on any node from the moment the job reads as succeeded. A result larger than `ResultSizeLimit`, 1 MB (1,048,576 bytes of its UTF-8 JSON) by default, is not stored: the job still succeeds, keeps only the mark that its result was dropped, and a warning (event 2201, `JobResultDroppedForSize`) gives the size and the limit. A result is part of its job: it goes when the job is deleted or removed by retention, a requeue clears it, and the next success replaces it. `GetResultAsync` throws, saying why, when no job has the id, the job has not succeeded, its result was dropped, or it stored none; on a store that keeps no results it throws `NotSupportedException`.
+
+**Waiting.** `WaitForCompletionAsync` returns the job once it has succeeded, been dead-lettered or been cancelled, or as it reads when the timeout passes, so its `State` tells a finish from a timeout; null means no job has the id. A failed attempt that will be retried does not end the wait. A job that finishes on the waiting node ends it at once; one that finishes on another node is seen within one `PollInterval`:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/ShippingQuotes.cs#wait-and-read -->
+```csharp
+// Returns as soon as the quote has finished, on this node or another, or once a minute has passed.
+var job = await jobs.WaitForCompletionAsync(quote.JobId, TimeSpan.FromMinutes(1), ct);
+decimal? price = job?.State == JobState.Succeeded ? await jobs.GetResultAsync<decimal>(quote.JobId, ct) : null;
+```
+
+Proved by `EnqueueManyTests.ABulkCall_StoresEveryJobEnqueued_InOneStoreCall_AndReturnsTheirIdsInTheCallsOrder`, `BulkEnqueueTests.WorkersOnTwoNodesClaimingWhileBulkCallsLand_AndAReaderPollingTheTable_NeverSeePartOfACall`, `BulkRoundTripTests.ABulkEnqueue_IsExactlyOneStatement_WhateverItsSize`, `EnqueueManyKeyTests.ABulkCallWithAHeldKey_AnswersTheHolderForThatJob_AndStoresTheRest`, `EnqueueManyKeyTests.ABulkCallWithAKeyHeldUnderError_StoresNoneOfItsJobs_AndFailsNamingTheHolder`, `JobResultTests.AResultOneByteOverTheLimit_IsDropped_TheJobSucceeds_AndOneWarningGivesTheSizeAndTheLimit`, `GetResultTests.AJobThatHasNotSucceeded_IsAnErrorNamingItsState`, `WaitForCompletionTests.AJobFinishedOnTheWaitingNode_EndsTheWaitAtItsOutcome_WithoutTheClockMoving`, `WaitForCompletionTests.AJobFinishedByASecondNode_IsSeenByTheWaitingNodesNextRead` and `ShippingQuotesTests.TheQuotes_AreEnqueuedInOneCall_AndEachPriceIsReadOnceItsQuoteHasSucceeded`.
+
 ## Retries
 
 A job has 5 attempts by default, the first included. After a handler throws, the job waits 10 seconds, 1 minute, 5 minutes and 30 minutes before its next attempts, each wait varied by up to 20%, and is dead-lettered after its last. Throw `PermanentJobFailureException` to dead-letter it at once. Failures, timeouts and recovered runs all use up the same attempts. Set `MaxAttempts` and `RetryDelays` per call, with `ConfigureJob`, with `[Retry]` or globally.
