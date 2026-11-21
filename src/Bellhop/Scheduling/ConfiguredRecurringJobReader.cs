@@ -114,6 +114,15 @@ internal static class ConfiguredRecurringJobReader
             return $"has no {ScheduleKey}: set it to a cron expression, or to @every and an interval such as @every 00:15:00.";
         }
 
+        // The schedule's and zone's own problems quote them as they are, so a control character is refused first.
+        foreach (var key in (string[])[ScheduleKey, nameof(RecurringJobOptions.TimeZone)])
+        {
+            if (settings.TryGetValue(key, out var text) && text.Any(char.IsControl))
+            {
+                return $"has the {key} {Quote(text)}, which holds a control character.";
+            }
+        }
+
         ISchedule schedule;
         try
         {
@@ -200,10 +209,11 @@ internal static class ConfiguredRecurringJobReader
             return fallback;
         }
 
+        // Matched against the names, since Enum.TryParse also reads a comma-separated list of names as their combination.
         var trimmed = text.Trim();
-        if (trimmed.Length > 0 && char.IsLetter(trimmed[0]) && Enum.TryParse<TEnum>(trimmed, ignoreCase: true, out var value) && Enum.IsDefined(value))
+        if (Enum.GetNames<TEnum>().FirstOrDefault(n => string.Equals(n, trimmed, StringComparison.OrdinalIgnoreCase)) is { } name)
         {
-            return value;
+            return Enum.Parse<TEnum>(name);
         }
 
         problem = $"has the {key} {Quote(text)}, which is not one of {string.Join(", ", Enum.GetNames<TEnum>())}.";

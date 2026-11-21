@@ -313,7 +313,7 @@ public sealed class ConfiguredRecurringJobTests
     [Trait("Req", "REQ-210")]
     [Trait("Req", "REQ-236")]
     [MemberData(nameof(RefusedReloads))]
-    public async Task AReloadWithAProblem_ChangesNothing_KeepsThePreviousDeclarations_AndIsReportedOnceUntilTheConfigurationChangesAgain(string problem)
+    public async Task AReloadWithAProblem_ChangesNothing_KeepsThePreviousDeclarations_AndIsReportedOnceWhileItsProblemsStayTheSame(string problem)
     {
         var (_, store) = Store();
         var r1 = Plain("r1", "0 * * * *", Payload(new PlainJob("ops", 1)));
@@ -337,7 +337,7 @@ public sealed class ConfiguredRecurringJobTests
 
         (await store.GetRecurringJobsAsync(Ct)).Should().BeEquivalentTo(storedBefore, "a reload with a problem changes nothing");
         (await HeartbeatOfAsync(store, node)).Should().BeEquivalentTo(heartbeatBefore, "the node still declares what it declared before");
-        var refused = node.Logged("RecurringConfigurationRefused").Should().ContainSingle("it is not retried until the configuration changes").Subject;
+        var refused = node.Logged("RecurringConfigurationRefused").Should().ContainSingle("it is tried again at each pass, but reported again only when its problems change").Subject;
         (refused.Level, refused.EventId.Id).Should().Be((LogLevel.Warning, 2173));
         refused.Message.Should().Contain(says);
         node.Logged("RecurringConfigurationApplied").Should().BeEmpty();
@@ -375,7 +375,7 @@ public sealed class ConfiguredRecurringJobTests
     [Fact]
     [Trait("Req", "TECH-120")]
     [Trait("Req", "REQ-232")]
-    public void TheDeclarations_FollowTheOptionsMonitorsChangeNotification_TakingEachReloadOnce_AndUnsubscribeWhenDisposed()
+    public void TheDeclarations_FollowTheOptionsMonitorsChangeNotification_KeepingAReloadPendingUntilItIsApplied_AndUnsubscribeWhenDisposed()
     {
         var monitor = new FakeOptionsMonitor<RecurringJobsConfiguration>(Read(Plain("r1", "0 * * * *")));
         var declared = new DeclaredRecurringJobs(Registry(), Payloads(), monitor);
@@ -389,13 +389,207 @@ public sealed class ConfiguredRecurringJobTests
 
         change.Previous.Keys.Should().Equal("r1");
         change.Configured!.Keys.Should().BeEquivalentTo(["r1", "r2"]);
-        declared.TakeConfigurationChange().Should().BeNull("a reload is taken once");
+        change.Problems.Should().BeEmpty();
+        var again = declared.TakeConfigurationChange();
+        again.Should().NotBeNull("a reload stays pending until it is applied, so one the store interrupted is taken again");
+        again!.Configured!.Keys.Should().BeEquivalentTo(["r1", "r2"]);
         declared.Declared.Keys.Should().Equal(["r1"], "nothing changes until the change is applied");
         declared.Apply(change);
         declared.Declared.Keys.Should().BeEquivalentTo(["r1", "r2"]);
+        declared.TakeConfigurationChange().Should().BeNull("applying the change settled the reload");
 
         declared.Dispose();
         monitor.Listeners.Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-120")]
+    [Trait("Req", "REQ-232")]
+    public void AReloadThatLeavesEveryConfiguredJobAsItWas_SettlesItself_AndALaterChangeIsStillTaken()
+    {
+        var settings = Of(Plain("r1", "0 * * * *"), Plain("r2", "0 3 * * *"));
+        var monitor = new FakeOptionsMonitor<RecurringJobsConfiguration>(Read(settings));
+        var declared = new DeclaredRecurringJobs(Registry(), Payloads(), monitor);
+        var before = declared.Declared;
+
+        monitor.Set(Read(Of(settings, new Dictionary<string, string?> { ["Logging:LogLevel:Default"] = "Debug" })));
+
+        declared.TakeConfigurationChange().Should().BeNull("the reload changed no configured job");
+        declared.TakeConfigurationChange().Should().BeNull("and it is settled");
+        declared.Declared.Should().BeSameAs(before, "nothing was declared anew");
+
+        monitor.Set(Read(Plain("r1", "0 * * * *")));
+
+        declared.TakeConfigurationChange()!.Configured!.Keys.Should().Equal("r1");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-232")]
+    [Trait("Req", "REQ-210")]
+    public void ARefusedReload_IsTakenAgainAtEachCall_UntilTheConfigurationIsCorrected()
+    {
+        var monitor = new FakeOptionsMonitor<RecurringJobsConfiguration>(Read(Plain("r1", "0 * * * *")));
+        var declared = new DeclaredRecurringJobs(Registry(), Payloads(), monitor);
+        _ = declared.Declared;
+
+        monitor.Set(Read(Of(Plain("r1", "0 * * * *"), Plain("r3", "0 3 * *"))));
+
+        foreach (var call in new[] { "first", "second", "third" })
+        {
+            var refused = declared.TakeConfigurationChange();
+            refused.Should().NotBeNull($"the {call} call still finds the refused reload pending");
+            refused!.Configured.Should().BeNull(call);
+            refused.Problems.Should().ContainSingle(call).Which.Should().Contain("\"r3\"");
+        }
+
+        declared.Declared.Keys.Should().Equal(["r1"], "a refused reload declares nothing");
+
+        monitor.Set(Read(Of(Plain("r1", "0 * * * *"), Plain("r3", "0 3 * * *"))));
+        var corrected = declared.TakeConfigurationChange()!;
+
+        corrected.Problems.Should().BeEmpty();
+        declared.Apply(corrected);
+        declared.TakeConfigurationChange().Should().BeNull();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-232")]
+    [Trait("Req", "TECH-120")]
+    public async Task AReloadThatTheStoreFailsToRead_IsAppliedAtALaterPass()
+    {
+        var (clock, store) = Store();
+        var configuration = new ReloadableConfiguration(Plain("r1", "0 * * * *", Payload(new PlainJob("ops", 1))));
+        await using var node = await StartAsync(store, configuration);
+        node.Store.FailNextRecurringReads(new TimeoutException("the store did not answer"));
+        clock.Now = At(2026, 11, 10, 12, 45);
+
+        var settings = Of(Plain("r1", "0 * * * *", Payload(new PlainJob("ops", 2))), Plain("r2", "*/20 * * * *"));
+        configuration.Reload(settings);
+        await node.RunHeartbeatsAsync();
+        await node.RunHeartbeatsAsync();
+
+        node.Store.FailingRecurringReads.Should().Be(0, "the read after the reload failed");
+        node.Logged("RecurringReconciliationFailed").Should().NotBeEmpty();
+        (await store.RecurringAsync("r1"))!.Payload.Should().Be(PayloadOf(new PlainJob("ops", 2)), "the reload was not lost with the failed read");
+        (await store.RecurringAsync("r2")).Should().BeEquivalentTo(Declared(settings, "r2").Create(clock.Now), o => o.Excluding(j => j.Version));
+        (await HeartbeatOfAsync(store, node)).Should().Contain("r2", Declared(settings, "r2").DefinitionHash);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-232")]
+    [Trait("Req", "REQ-241")]
+    [Trait("Req", "INV-209")]
+    public async Task AScheduleChangeAppliedByOneNode_IsNotMovedBackByANodeStillOnTheOldConfiguration_WhileTheFirstNodeRuns()
+    {
+        var (clock, store) = Store();
+        var old = Plain("r1", "0 * * * *");
+        var configuration = new ReloadableConfiguration(old);
+        await using var a = await StartAsync(store, configuration);
+        await using var b = await StartAsync(store, new ReloadableConfiguration(old));
+        var changed = Plain("r1", "0 3 * * *");
+        var hash = Declared(changed, "r1").DefinitionHash;
+
+        // One iteration of A's heartbeat duty, and only one: its clock moves until its sweep, which follows its heartbeat.
+        configuration.Reload(changed);
+        var sweeps = a.Store.SweepCalls;
+        await Eventually.Async(
+            () => a.Store.SweepCalls > sweeps,
+            "node A ran one heartbeat pass",
+            () =>
+            {
+                if (a.Store.SweepCalls == sweeps)
+                {
+                    a.Clock.Advance(a.HeartbeatInterval);
+                }
+            });
+        await Eventually.Async(() => store.Recurring("r1")?.DefinitionHash == hash, "node A applied the reload");
+
+        // B passes now, with A idle, so A's record must already publish what A applied.
+        await b.RunHeartbeatsAsync();
+
+        var stored = (await store.RecurringAsync("r1"))!;
+        (stored.Schedule, stored.DefinitionHash).Should().Be(("0 3 * * *", hash), "a node on the old configuration leaves a definition a live node declares");
+        b.Logged("RecurringJobReapplied").Should().BeEmpty();
+
+        await PassAsync(clock, TimeSpan.FromMinutes(15), a, b);
+
+        (await store.RecurringAsync("r1"))!.DefinitionHash.Should().Be(hash, "it stays A's while A runs");
+        (await HeartbeatOfAsync(store, a)).Should().Contain("r1", hash);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-232")]
+    [Trait("Req", "REQ-210")]
+    public async Task ARefusedReload_ThatTheConfigurationUndoes_IsReportedAgain_WhenTheSameProblemComesBack()
+    {
+        var (_, store) = Store();
+        var r1 = Plain("r1", "0 * * * *");
+        var configuration = new ReloadableConfiguration(r1);
+        await using var node = await StartAsync(store, configuration);
+        var bad = Of(r1, Plain("r3", "0 3 * *"));
+
+        configuration.Reload(bad);
+        await node.RunHeartbeatsAsync();
+        configuration.Reload(r1);
+        await node.RunHeartbeatsAsync();
+        node.Logged("RecurringConfigurationApplied").Should().BeEmpty("going back to what applies changes no configured job");
+        configuration.Reload(bad);
+        await node.RunHeartbeatsAsync();
+
+        node.Logged("RecurringConfigurationRefused").Should().HaveCount(2, "the second reload with the problem is a new one");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-232")]
+    [Trait("Req", "TECH-120")]
+    public async Task AReloadOfUnrelatedConfiguration_IsNotReported_AndWritesNothing()
+    {
+        var (_, store) = Store();
+        var r1 = Plain("r1", "0 * * * *");
+        var configuration = new ReloadableConfiguration(r1);
+        await using var node = await StartAsync(store, configuration);
+        var before = await store.GetRecurringJobsAsync(Ct);
+        var writes = node.Store.RecurringWrites.Count;
+
+        configuration.Reload(Of(r1, new Dictionary<string, string?> { ["Billing:Currency"] = "EUR" }));
+        await node.RunHeartbeatsAsync();
+        configuration.ReloadUnchanged();
+        await node.RunHeartbeatsAsync();
+
+        node.Logged("RecurringConfigurationApplied").Should().BeEmpty("no configured recurring job changed");
+        node.Logged("RecurringConfigurationRefused").Should().BeEmpty();
+        node.Store.RecurringWrites.Count.Should().Be(writes);
+        (await store.GetRecurringJobsAsync(Ct)).Should().Equal(before);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-232")]
+    [Trait("Req", "REQ-236")]
+    [Trait("Req", "REQ-213")]
+    public async Task AReloadRefusedForTheNameOfARuntimeJob_IsAppliedOnceTheRuntimeJobIsRemoved_WithoutAnotherReload_AndReportedOnce()
+    {
+        var (_, store) = Store();
+        var r1 = Plain("r1", "0 * * * *");
+        var configuration = new ReloadableConfiguration(r1);
+        await using var node = await StartAsync(store, configuration);
+        await Manager(node).AddAsync<PlainJob>("ad-hoc", "0 5 * * *", ct: Ct);
+        var settings = Of(r1, Plain("ad-hoc", "0 6 * * *"));
+
+        configuration.Reload(settings);
+        await node.RunHeartbeatsAsync();
+        await node.RunHeartbeatsAsync();
+        (await store.RecurringAsync("ad-hoc"))!.Origin.Should().Be(RecurringJobOrigin.Runtime, "the reload was refused");
+
+        (await Manager(node).RemoveAsync("ad-hoc", Ct)).Should().BeTrue("a job defined at runtime can be removed");
+        await node.RunHeartbeatsAsync();
+        await node.RunHeartbeatsAsync();
+
+        var configured = (await store.RecurringAsync("ad-hoc"))!;
+        configured.Should().BeEquivalentTo(Declared(settings, "ad-hoc").Definition, o => o.Excluding(j => j.Version).Excluding(j => j.NextRunAt));
+        configured.Origin.Should().Be(RecurringJobOrigin.Configuration);
+        node.Logged("RecurringConfigurationRefused").Should().ContainSingle("the refusal stayed the same pass after pass");
+        node.Logged("RecurringConfigurationApplied").Should().ContainSingle().Which.Value("Added").Should().Be("\"ad-hoc\"");
+        (await HeartbeatOfAsync(store, node)).Should().Contain("ad-hoc", Declared(settings, "ad-hoc").DefinitionHash);
     }
 
     private static (ManualClock Clock, InMemoryJobStore Store) Store()

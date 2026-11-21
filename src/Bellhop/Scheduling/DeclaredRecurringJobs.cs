@@ -15,9 +15,10 @@ namespace Bellhop.Scheduling;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The code is built once. A reload of the configuration is only noted when it happens; the scheduler pass takes it
-/// (<see cref="TakeConfigurationChange"/>), checks it and applies it (<see cref="Apply"/>), so a change is applied as a
-/// whole, from one thread, and one that is not valid leaves every configured job as it was.
+/// The code is built once. A reload of the configuration is only noted when it happens; the heartbeat duty's loop takes
+/// it (<see cref="TakeConfigurationChange"/>), checks it and applies it (<see cref="Apply"/>), so a change is applied as
+/// a whole, from one thread, and one that is not valid leaves every configured job as it was. A reload stays pending
+/// until it is applied, or found to change nothing, so one that a failing store or a refusal held back is taken again.
 /// </para>
 /// <para>A name is declared once: in code or in configuration, never both.</para>
 /// </remarks>
@@ -30,7 +31,7 @@ internal sealed class DeclaredRecurringJobs : IDisposable
     private readonly Lazy<Declarations> _atStart;
     private Declarations? _reloaded;
     private int _changes;
-    private int _taken;
+    private int _settled;
 
     public DeclaredRecurringJobs(JobRegistry jobs, JobPayloads payloads, IOptionsMonitor<RecurringJobsConfiguration>? configuration = null)
     {
@@ -53,32 +54,43 @@ internal sealed class DeclaredRecurringJobs : IDisposable
     public bool TryGet(string name, [NotNullWhen(true)] out DeclaredRecurringJob? job) => Declared.TryGetValue(name, out job);
 
     /// <summary>
-    /// The configuration's recurring jobs as they are now, built and checked, when the configuration reloaded since the
-    /// last call; null when it did not. Nothing changes until <see cref="Apply"/>. Only the scheduler pass calls it.
+    /// The configuration's recurring jobs as they are now, built and checked, while a reload since the last one applied
+    /// is pending; null when none is, or when the reload left every configured job as it was, which settles it. Nothing
+    /// changes until <see cref="Apply"/>. Only one thread calls it at a time: the heartbeat duty's loop.
     /// </summary>
     /// <exception cref="InvalidOperationException">The declarations at start are not valid, which already failed the start.</exception>
     public RecurringConfigurationChange? TakeConfigurationChange()
     {
         var current = Current;
         var changes = Volatile.Read(ref _changes);
-        if (_configuration is null || changes == _taken)
+        if (_configuration is null || changes == _settled)
         {
             return null;
         }
 
-        _taken = changes;
         var problems = new List<string>();
         var configured = BuildConfigured(_configuration.CurrentValue, current.Code, problems);
-        return new RecurringConfigurationChange(current.Configured, problems.Count == 0 ? configured : null, problems);
+        if (problems.Count == 0 && IsSame(configured, current.Configured))
+        {
+            // A reload of other configuration, or one that rewrote the same entries.
+            _settled = changes;
+            return null;
+        }
+
+        return new RecurringConfigurationChange(changes, current.Configured, problems.Count == 0 ? configured : null, problems);
     }
 
-    /// <summary>Declares the configured jobs of <paramref name="change"/> in place of the ones before; the code's stay.</summary>
+    /// <summary>
+    /// Declares the configured jobs of <paramref name="change"/> in place of the ones before, and settles the reloads it
+    /// read; the code's jobs stay.
+    /// </summary>
     /// <exception cref="ArgumentException">The change has problems, so it has nothing to apply.</exception>
     public void Apply(RecurringConfigurationChange change)
     {
         ArgumentNullException.ThrowIfNull(change);
         var configured = change.Configured ?? throw new ArgumentException("A configuration change with problems is not applied.", nameof(change));
         Volatile.Write(ref _reloaded, new Declarations(Current.Code, configured));
+        _settled = change.Changes;
     }
 
     public void Dispose() => _subscription?.Dispose();
@@ -137,7 +149,7 @@ internal sealed class DeclaredRecurringJobs : IDisposable
     private Declarations BuildAtStart()
     {
         // The change count is read before the configuration, so a reload while this runs is taken again later.
-        _taken = Volatile.Read(ref _changes);
+        _settled = Volatile.Read(ref _changes);
         var problems = new List<string>();
         var code = BuildCode(_jobs, _payloads, problems);
         var configured = _configuration is null
@@ -150,6 +162,10 @@ internal sealed class DeclaredRecurringJobs : IDisposable
 
         return new Declarations(code, configured);
     }
+
+    private static bool IsSame(FrozenDictionary<string, DeclaredRecurringJob> configured, FrozenDictionary<string, DeclaredRecurringJob> before) =>
+        configured.Count == before.Count &&
+        configured.All(d => before.TryGetValue(d.Key, out var job) && string.Equals(job.DefinitionHash, d.Value.DefinitionHash, StringComparison.Ordinal));
 
     private FrozenDictionary<string, DeclaredRecurringJob> BuildConfigured(
         RecurringJobsConfiguration configuration, FrozenDictionary<string, DeclaredRecurringJob> code, List<string> problems)

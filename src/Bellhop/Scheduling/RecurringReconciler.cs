@@ -33,6 +33,9 @@ internal sealed class RecurringReconciler(
     /// </summary>
     public const int MaxStartAttempts = 100;
 
+    // The problems of the last reload refused, so a reload that stays refused pass after pass is logged once.
+    private string? _lastRefusal;
+
     /// <summary>
     /// Creates each declared job that is not stored, and updates each stored Active or Paused job of the declaration's
     /// origin whose hash differs from this node's declaration. Every other stored job, of any origin or state, is left
@@ -105,34 +108,52 @@ internal sealed class RecurringReconciler(
     }
 
     /// <summary>
-    /// Applies a reload of this node's configuration, if there was one since the last pass, as a start would: when every
-    /// entry is valid and none has the name of a stored job defined at runtime, the configured jobs are declared anew,
-    /// and each one added or changed is created or updated. Otherwise nothing changes, and the refusal is logged once.
-    /// A job no longer configured is left to the pass, which orphans or removes it once no running worker node declares it.
+    /// Applies a reload of this node's configuration that changed its recurring jobs, if there is one not applied yet,
+    /// as a start would: when every entry is valid and none has the name of a stored job defined at runtime, the
+    /// configured jobs are declared anew, and each one added or changed is created or updated. Otherwise nothing
+    /// changes; the reload stays pending and is tried again at the next call, and its refusal is logged only when its
+    /// problems differ from the last refusal's. A job no longer configured is left to the pass, which orphans or removes
+    /// it once no running worker node declares it. The heartbeat duty calls it before each heartbeat, so the node
+    /// publishes what it applied before another node can judge the stored jobs by its record; the pass calls it too.
     /// </summary>
-    private async Task ApplyConfigurationChangeAsync(IJobStore store, CancellationToken ct)
+    /// <remarks>A reload that a failing store interrupts stays pending, so the next call applies it.</remarks>
+    public async Task ApplyConfigurationChangeAsync(IJobStore store, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(store);
         if (code.TakeConfigurationChange() is not { } change)
         {
+            // No reload is pending, also when a refused one settled because the configuration went back to what applies;
+            // the same problem in a later reload is then reported again.
+            _lastRefusal = null;
             return;
         }
 
-        var stored = ByName(await ReadAsync(store, ct).ConfigureAwait(false));
-        var problems = change.Configured is { } configured
-            ? configured.Keys
+        IReadOnlyDictionary<string, RecurringJobRecord> stored = new Dictionary<string, RecurringJobRecord>(StringComparer.Ordinal);
+        var problems = change.Problems;
+        if (change.Configured is { } configured)
+        {
+            stored = ByName(await ReadAsync(store, ct).ConfigureAwait(false));
+            problems = [.. configured.Keys
                 .Where(name => stored.GetValueOrDefault(name) is { Origin: RecurringJobOrigin.Runtime })
                 .Order(StringComparer.Ordinal)
                 .Select(name =>
                     $"The recurring job {ConfiguredRecurringJobReader.Quote(name)} in configuration has the name of a recurring job " +
-                    "already defined at runtime. Rename the entry, or remove the runtime-defined job with IRecurringJobManager.RemoveAsync.")
-                .ToList()
-            : change.Problems;
+                    "already defined at runtime. Rename the entry, or remove the runtime-defined job with IRecurringJobManager.RemoveAsync.")];
+        }
+
         if (change.Configured is not { } applied || problems.Count > 0)
         {
-            BellhopLog.RecurringConfigurationRefused(logger, string.Join(" ", problems));
+            var refusal = string.Join(" ", problems);
+            if (!string.Equals(refusal, _lastRefusal, StringComparison.Ordinal))
+            {
+                _lastRefusal = refusal;
+                BellhopLog.RecurringConfigurationRefused(logger, refusal);
+            }
+
             return;
         }
 
+        _lastRefusal = null;
         code.Apply(change);
         var previous = change.Previous;
         var changed = applied.Values
@@ -147,6 +168,7 @@ internal sealed class RecurringReconciler(
             var removed = Names(previous.Keys.Where(name => !applied.ContainsKey(name)).Order(StringComparer.Ordinal));
             BellhopLog.RecurringConfigurationApplied(logger, added, updated, removed);
         }
+
         foreach (var job in changed)
         {
             await ApplyAtStartAsync(store, job, stored.GetValueOrDefault(job.Name), ct).ConfigureAwait(false);

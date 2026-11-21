@@ -114,9 +114,31 @@ internal sealed class HeartbeatDuty(
         while (!stopping.IsCancellationRequested)
         {
             var recorded = false;
+
+            // A reload of the configuration is applied before the heartbeat, as a start is, so the record publishes it at
+            // once and no other node moves the job back meanwhile; one the store fails is applied at the next pass.
             try
             {
-                // The pass before may have applied a reload of the configuration, which changes what the node declares.
+                await reconciler.ApplyConfigurationChangeAsync(store, stopping).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception)
+            {
+                if (reconcileFailures.Failed())
+                {
+                    BellhopLog.RecurringReconciliationFailed(logger, reconcileFailures.Count, interval, exception);
+                }
+                else
+                {
+                    BellhopLog.RecurringReconciliationStillFailing(logger, reconcileFailures.Count, interval, exception);
+                }
+            }
+
+            try
+            {
                 if (!ReferenceEquals(declared, recurring.Declared))
                 {
                     declared = recurring.Declared;

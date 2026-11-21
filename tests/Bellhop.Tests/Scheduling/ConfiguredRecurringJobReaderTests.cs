@@ -155,6 +155,8 @@ public sealed class ConfiguredRecurringJobReaderTests
         { "a setting nested in the payload", Plain("r1", "0 3 * * *", ("Payload:To", "ops")), "\"Payload:To\", which Bellhop does not read" },
         { "a time mode by number", Plain("r1", "0 3 * * *", ("TimeMode", "1")), "has the TimeMode \"1\", which is not one of Utc, Local" },
         { "an undefined policy", Plain("r1", "0 3 * * *", ("OverlapPolicy", "Sometimes")), "has the OverlapPolicy \"Sometimes\"" },
+        { "two time modes, as a list of names", Plain("r1", "0 3 * * *", ("TimeMode", "Utc,Local")), "has the TimeMode \"Utc,Local\", which is not one of Utc, Local" },
+        { "two policies, as a list of names", Plain("r1", "0 3 * * *", ("MisfirePolicy", "Skip, RunAll")), "has the MisfirePolicy \"Skip, RunAll\", which is not one of" },
         { "a maximum that is not a number", Plain("r1", "0 3 * * *", ("MaxQueuedOccurrences", "two")), "\"two\", which is not a whole number" },
         { "a flag that is not true or false", Plain("r1", "0 3 * * *", ("AllowRuntimeOverride", "yes")), "\"yes\", which is not true or false" },
         { "a start without an offset", Plain("r1", "0 3 * * *", ("ActiveFrom", "2026-12-01T00:00:00")), "ActiveFrom \"2026-12-01T00:00:00\", which is not an instant with its offset" },
@@ -178,6 +180,30 @@ public sealed class ConfiguredRecurringJobReaderTests
 
         job.Should().BeNull(entry);
         found.Should().StartWith($"The recurring job \"r1\" in configuration section {Section} ", entry).And.Contain(problem, entry);
+    }
+
+    public static TheoryData<string, string, string, string> ControlCharacters => new()
+    {
+        { "a newline in the schedule", "Schedule", "0 3 * * *\nForged: entry", "\"0 3 * * *\\u000aForged: entry\"" },
+        { "a tab in the schedule", "Schedule", "0\t3 * * *", "\"0\\u00093 * * *\"" },
+        { "an escape in the zone", "TimeZone", "Europe/Berlin\u001b[2J", "\"Europe/Berlin\\u001b[2J\"" },
+    };
+
+    [Theory]
+    [Trait("Req", "REQ-232")]
+    [Trait("Req", "REQ-210")]
+    [MemberData(nameof(ControlCharacters))]
+    public void AScheduleOrZoneHoldingAControlCharacter_IsRefusedBeforeItIsRead_QuotingItEscaped(string entry, string key, string value, string quoted)
+    {
+        var settings = key == "Schedule"
+            ? Plain("r1", value)
+            : Plain("r1", "0 3 * * *", ("TimeMode", "Local"), (key, value));
+
+        var (job, problem) = Build(settings, "r1");
+
+        job.Should().BeNull(entry);
+        problem.Should().Contain($"has the {key} {quoted}, which holds a control character.", entry);
+        problem!.Any(char.IsControl).Should().BeFalse("{0}: no control character reaches the log", entry);
     }
 
     [Fact]

@@ -179,6 +179,58 @@ public sealed class ValidityWindowTriggerTests
         (stored.Origin, stored.ActiveFrom, stored.ActiveUntil, stored.NextRunAt).Should().Be((RecurringJobOrigin.Code, (DateTimeOffset?)Ten, (DateTimeOffset?)One, (DateTimeOffset?)Ten));
     }
 
+    [Fact]
+    [Trait("Req", "INV-202")]
+    [Trait("Req", "REQ-216")]
+    public async Task ANextRunStoredBeforeTheWindow_AsANodeOfAnEarlierReleaseWritesIt_CreatesNoOccurrenceBeforeActiveFrom_AndMovesToTheFirstInstantInIt()
+    {
+        await using var scheduler = await Schedulers.StartAsync(HalfPastSeven);
+        await scheduler.Store.AddDirectlyAsync(Stored(nextRunAt: At(2026, 12, 1, 8)));
+
+        await scheduler.PollAtAsync(At(2026, 12, 1, 8));
+
+        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Ten, "the trigger only moves the next run into the window");
+        (await scheduler.OccurrencesAsync(Job)).Should().BeEmpty();
+
+        await scheduler.PollAtAsync(At(2026, 12, 1, 9));
+        await scheduler.PollAtAsync(Ten);
+
+        (await scheduler.OccurrencesAsync(Job)).Select(o => o.ScheduledFor).Should().Equal(Ten);
+        (await scheduler.MissesAsync(Job)).Should().BeEmpty("08:00 and 09:00 are not occurrences, so none is missed");
+        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(At(2026, 12, 1, 11));
+    }
+
+    [Fact]
+    [Trait("Req", "INV-202")]
+    [Trait("Req", "REQ-216")]
+    public async Task ANextRunStoredAfterTheWindow_IsSetToNone_WithNoOccurrenceAndNoMiss()
+    {
+        await using var scheduler = await Schedulers.StartAsync(HalfPastSeven);
+        await scheduler.Store.AddDirectlyAsync(Stored(nextRunAt: At(2026, 12, 1, 14)));
+
+        await scheduler.PollAtAsync(At(2026, 12, 1, 14, 0, 1));
+        await scheduler.PollAtAsync(At(2026, 12, 1, 18));
+
+        var stored = (await scheduler.RecurringAsync(Job))!;
+        (stored.State, stored.NextRunAt).Should().Be((RecurringJobState.Active, (DateTimeOffset?)null));
+        (await scheduler.OccurrencesAsync(Job)).Should().BeEmpty();
+        (await scheduler.MissesAsync(Job)).Should().BeEmpty();
+    }
+
+    /// <summary>The hourly job with the window from 10:00 to 13:00, stored with a next run its window does not allow.</summary>
+    private static RecurringJobRecord Stored(DateTimeOffset nextRunAt) => new()
+    {
+        Name = Job,
+        Origin = RecurringJobOrigin.Runtime,
+        State = RecurringJobState.Active,
+        JobName = "PlainJob",
+        Schedule = "0 * * * *",
+        OverlapPolicy = OverlapPolicy.Allow,
+        ActiveFrom = Ten,
+        ActiveUntil = One,
+        NextRunAt = nextRunAt,
+    };
+
     private static IRecurringJobManager Manager(Schedulers scheduler) => scheduler.Node.Host.Services.GetRequiredService<IRecurringJobManager>();
 
     /// <summary>Adds the hourly job at runtime, every occurrence allowed to overlap, so each instant's occurrence starts.</summary>

@@ -33,6 +33,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _heldReleases;
     private int _heldClaims;
     private int _recurringReads;
+    private int _failingRecurringReads;
+    private Exception? _nextRecurringReadFailure;
     private int _dueReads;
     private int _schemaReads;
     private int _migrateCalls;
@@ -107,6 +109,16 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     /// <summary>Thrown by GetRecurringJobsAsync instead of reading the recurring jobs.</summary>
     public Exception? RecurringReadFailure { get; set; }
+
+    /// <summary>How many of the reads <see cref="FailNextRecurringReads"/> armed are still to fail.</summary>
+    public int FailingRecurringReads => Volatile.Read(ref _failingRecurringReads);
+
+    /// <summary>Makes the next <paramref name="count"/> calls of GetRecurringJobsAsync throw <paramref name="failure"/>; later ones read again.</summary>
+    public void FailNextRecurringReads(Exception failure, int count = 1)
+    {
+        Volatile.Write(ref _nextRecurringReadFailure, failure);
+        Volatile.Write(ref _failingRecurringReads, count);
+    }
 
     /// <summary>
     /// Awaited with the job's name before each recurring add or write reaches the inner store, so a test can land
@@ -734,6 +746,23 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => inner.GetSchedulingLagAsync(ct);
 
+    private Exception? TakeArmedReadFailure()
+    {
+        while (true)
+        {
+            var left = Volatile.Read(ref _failingRecurringReads);
+            if (left <= 0)
+            {
+                return null;
+            }
+
+            if (Interlocked.CompareExchange(ref _failingRecurringReads, left - 1, left) == left)
+            {
+                return Volatile.Read(ref _nextRecurringReadFailure);
+            }
+        }
+    }
+
     public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct)
     {
         try
@@ -741,6 +770,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             if (RecurringReadFailure is { } failure)
             {
                 throw failure;
+            }
+
+            if (TakeArmedReadFailure() is { } armed)
+            {
+                throw armed;
             }
 
             return await inner.GetRecurringJobsAsync(ct);

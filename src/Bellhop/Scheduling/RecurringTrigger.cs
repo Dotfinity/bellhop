@@ -155,7 +155,18 @@ internal sealed class RecurringTrigger(
             var threshold = options.Value.MisfireThreshold;
             var (schedule, zone) = code.ScheduleOf(stored);
             var maxRunAll = stored.MisfirePolicy == MisfirePolicy.RunAll ? stored.MaxRunAllOccurrences : 1;
-            var due = DueInstants.Scan(schedule, zone, nextRunAt, now, threshold, maxRunAll);
+            // A node of an earlier release ignores the validity window, so the next run it stored can lie outside it.
+            // The scan then starts at the window's first instant from there; with none due yet, the write only moves
+            // the next run to that instant, or to none once the window has ended.
+            var firstInWindow = stored.ActiveFrom is null && stored.ActiveUntil is null
+                ? nextRunAt
+                : Scheduling.Schedule.NextOccurrence(schedule, nextRunAt.AddTicks(-1), zone);
+            if (firstInWindow is not { } start || start > now)
+            {
+                return new TriggerPlan(RecurringJobWrite.Trigger(stored, firstInWindow, landsBefore: null, [], missed: null), null, [], threshold);
+            }
+
+            var due = DueInstants.Scan(schedule, zone, start, now, threshold, maxRunAll);
 
             IReadOnlyList<DateTimeOffset> instants = stored.MisfirePolicy switch
             {
@@ -215,7 +226,7 @@ internal sealed class RecurringTrigger(
 
     private void LogMiss(RecurringJobRecord stored, TriggerPlan plan, MissedInstants missed, RecurringJobWriteResult result)
     {
-        var (due, instants, threshold) = (plan.Due, plan.Instants, plan.Threshold);
+        var (due, instants, threshold) = (plan.Due!, plan.Instants, plan.Threshold);
         var next = plan.Write.Replacement?.NextRunAt;
         switch (stored.MisfirePolicy)
         {
@@ -252,5 +263,6 @@ internal sealed class RecurringTrigger(
         }
     }
 
-    private sealed record TriggerPlan(RecurringJobWrite Write, DueInstants Due, IReadOnlyList<DateTimeOffset> Instants, TimeSpan Threshold);
+    // Due is null for a write that only moves the next run into the validity window.
+    private sealed record TriggerPlan(RecurringJobWrite Write, DueInstants? Due, IReadOnlyList<DateTimeOffset> Instants, TimeSpan Threshold);
 }

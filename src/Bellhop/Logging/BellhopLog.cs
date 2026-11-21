@@ -985,7 +985,8 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 2173, EventName = "RecurringConfigurationRefused", Level = LogLevel.Warning,
         Message = "Bellhop did not apply the changed recurring jobs of configuration section Bellhop:RecurringJobs, and keeps " +
-            "every one it declared before, unchanged, until the configuration changes again: {Problems}")]
+            "every one it declared before, unchanged. It tries again at each scheduler pass, and logs again only when the " +
+            "problems change: {Problems}")]
     public static partial void RecurringConfigurationRefused(ILogger logger, string problems);
 
     [LoggerMessage(EventId = 2174, EventName = "RecurringDeclarationNotApplied", Level = LogLevel.Warning,
