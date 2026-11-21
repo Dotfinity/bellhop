@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace Bellhop.Http;
@@ -56,7 +57,9 @@ internal static class HttpJobMasking
             }
 
             using var output = new MemoryStream();
-            using (var writer = new Utf8JsonWriter(output))
+            // Relaxed, so a JSON body reads as written rather than with " for each quote: the dashboard writes this
+            // text as a JSON string value, which escapes it again for its own context.
+            using (var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
             {
                 writer.WriteStartObject();
                 foreach (var property in root.EnumerateObject())
