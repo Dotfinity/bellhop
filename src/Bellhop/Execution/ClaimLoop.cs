@@ -71,8 +71,8 @@ internal sealed class ClaimLoop(
     private readonly object _gate = new();
     private readonly Dictionary<Task, JobRun> _executions = [];
     private IJobStore? _store;
-    private CancellationTokenSource? _stopping;
-    private CancellationTokenSource? _handingBack;
+    private StopSignal? _stopping;
+    private StopSignal? _handingBack;
     private SemaphoreSlim? _slots;
     private CancellationWatch? _watch;
     private Task? _watching;
@@ -111,8 +111,8 @@ internal sealed class ClaimLoop(
         var claim = new JobClaim(node.Id, queues, names, options.Value.LeaseDuration);
         _store = store;
         _slots = new SemaphoreSlim(limit, limit);
-        _stopping = new CancellationTokenSource();
-        _handingBack = new CancellationTokenSource();
+        _stopping = new StopSignal();
+        _handingBack = new StopSignal();
         var slots = _slots;
         var stopping = _stopping.Token;
         var handingBack = _handingBack.Token;
@@ -131,7 +131,7 @@ internal sealed class ClaimLoop(
     /// </summary>
     public async Task StopClaimingAsync(CancellationToken ct)
     {
-        if (_loop is not { } loop || _stopping is not { } stopping)
+        if (Volatile.Read(ref _loop) is not { } loop || Volatile.Read(ref _stopping) is not { } stopping)
         {
             return;
         }
@@ -141,7 +141,7 @@ internal sealed class ClaimLoop(
             _stopRequestedAt ??= time.GetTimestamp();
         }
 
-        await stopping.CancelAsync().ConfigureAwait(false);
+        await stopping.SignalAsync().ConfigureAwait(false);
         try
         {
             await loop.WaitAsync(ct).ConfigureAwait(false);
@@ -165,7 +165,7 @@ internal sealed class ClaimLoop(
     public async Task DrainAsync(CancellationToken ct)
     {
         await StopClaimingAsync(ct).ConfigureAwait(false);
-        if (_store is not { } store || _stopping is not { } stopping)
+        if (Volatile.Read(ref _loop) is not { } loop || _store is not { } store || Volatile.Read(ref _stopping) is not { } stopping)
         {
             return;
         }
@@ -203,7 +203,7 @@ internal sealed class ClaimLoop(
         }
 
         // Disposed only when nothing is left that could still use them: no run, and no claim still waiting for its answer.
-        if (_loop is { IsCompleted: false })
+        if (!loop.IsCompleted)
         {
             return;
         }
@@ -211,7 +211,7 @@ internal sealed class ClaimLoop(
         if (_handingBack is { } watchStop)
         {
             // No job is left to signal.
-            await watchStop.CancelAsync().ConfigureAwait(false);
+            await watchStop.SignalAsync().ConfigureAwait(false);
         }
 
         try
@@ -224,10 +224,15 @@ internal sealed class ClaimLoop(
             return;
         }
 
+        // Only the first drain to get here disposes them, so another that ends at the same time never uses them disposed.
+        if (Interlocked.CompareExchange(ref _loop, null, loop) != loop)
+        {
+            return;
+        }
+
         stopping.Dispose();
         _handingBack?.Dispose();
         _slots?.Dispose();
-        _loop = null;
         _watching = null;
         _watch = null;
         _stopping = null;
@@ -238,11 +243,11 @@ internal sealed class ClaimLoop(
         _draining = false;
     }
 
-    /// <summary>Ends a loop the host disposes without stopping it first.</summary>
+    /// <summary>Ends a loop the host disposes without stopping it first, or while a stop is still running.</summary>
     public void Dispose()
     {
-        _stopping?.Cancel();
-        _handingBack?.Cancel();
+        Volatile.Read(ref _stopping)?.Dispose();
+        Volatile.Read(ref _handingBack)?.Dispose();
     }
 
     private static List<KeyValuePair<Task, JobRun>> StillRunning(KeyValuePair<Task, JobRun>[] running) =>
@@ -277,7 +282,7 @@ internal sealed class ClaimLoop(
     {
         if (_handingBack is { } handingBack)
         {
-            await handingBack.CancelAsync().ConfigureAwait(false);
+            await handingBack.SignalAsync().ConfigureAwait(false);
         }
 
         var signalled = runs.Select(r => r.Value.Timeout.SignalShutdownAsync()).ToArray();

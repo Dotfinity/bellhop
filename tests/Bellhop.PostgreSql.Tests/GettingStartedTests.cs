@@ -2,6 +2,7 @@ extern alias GettingStarted;
 
 using System.Net;
 using Bellhop.Docs.Tests.TestSupport;
+using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
@@ -120,6 +121,27 @@ public sealed class GettingStartedTests(PostgresServer server) : IAsyncLifetime
         using var response = await http.SendAsync(request, Ct);
 
         response.StatusCode.Should().Be(expected);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-27")]
+    [Trait("Req", "REQ-29")]
+    public async Task DisposingTheApplication_StopsItsNodeWithoutThrowing_ThoughItsOwnRunStopsTheHostToo()
+    {
+        // The page's app.Run() stops the host beside WebApplicationFactory's stop, and whichever returns first disposes
+        // the services. The two stops race, so ten applications in a row give the race its chances; Bellhop.Tests'
+        // ShutdownOrderTests make each order happen for certain.
+        for (var i = 0; i < 10; i++)
+        {
+            var app = new GettingStartedApplication(Db.ConnectionString, _email);
+            app.StartServer();
+            var node = app.Services.GetServices<IHostedService>().OfType<BellhopHostedService>().Single();
+
+            var dispose = async () => await app.DisposeAsync();
+
+            await dispose.Should().NotThrowAsync();
+            node.State.Should().Be(NodeState.Stopped);
+        }
     }
 
     private Task<bool> SchemaExistsAsync() =>

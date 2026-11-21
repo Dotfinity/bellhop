@@ -36,7 +36,7 @@ internal sealed class PromotionDuty(
 
     public static readonly TimeSpan RepeatedWarningInterval = FailureStreak.RepeatedWarningInterval;
 
-    private CancellationTokenSource? _stopping;
+    private StopSignal? _stopping;
     private Task? _loop;
 
     /// <summary>Whether the duty is running, or not started yet: false once its loop has ended or faulted.</summary>
@@ -50,31 +50,37 @@ internal sealed class PromotionDuty(
             return;
         }
 
-        _stopping = new CancellationTokenSource();
-        var stopping = _stopping.Token;
-        _loop = Task.Run(() => RunAsync(store, stopping), CancellationToken.None);
+        var stopping = _stopping = new StopSignal();
+        _loop = Task.Run(() => RunAsync(store, stopping.Token), CancellationToken.None);
     }
 
-    /// <summary>Stops the duty and waits for the pass in progress, if any, to end.</summary>
+    /// <summary>
+    /// Stops the duty and waits for the pass in progress, if any, to end. A second stop, made while the first is still
+    /// waiting, waits for the same pass.
+    /// </summary>
     public async Task StopAsync(CancellationToken ct)
     {
-        if (_loop is null || _stopping is null)
+        if (Volatile.Read(ref _loop) is not { } loop || Volatile.Read(ref _stopping) is not { } stopping)
         {
             return;
         }
 
-        await _stopping.CancelAsync().ConfigureAwait(false);
-        await _loop.WaitAsync(ct).ConfigureAwait(false);
-        _stopping.Dispose();
-        _loop = null;
-        _stopping = null;
+        await stopping.SignalAsync().ConfigureAwait(false);
+        await loop.WaitAsync(ct).ConfigureAwait(false);
+        Ended(loop, stopping);
     }
 
-    /// <summary>Ends a duty the host disposes without stopping it first.</summary>
-    public void Dispose()
+    /// <summary>Ends a duty the host disposes without stopping it first, or while a stop is still running.</summary>
+    public void Dispose() => Volatile.Read(ref _stopping)?.Dispose();
+
+    // Only the first stop to see the loop end clears it, so a later start runs a new loop.
+    private void Ended(Task loop, StopSignal stopping)
     {
-        _stopping?.Cancel();
-        _stopping?.Dispose();
+        if (Interlocked.CompareExchange(ref _loop, null, loop) == loop)
+        {
+            Interlocked.CompareExchange(ref _stopping, null, stopping);
+            stopping.Dispose();
+        }
     }
 
     private async Task RunAsync(IJobStore store, CancellationToken stopping)

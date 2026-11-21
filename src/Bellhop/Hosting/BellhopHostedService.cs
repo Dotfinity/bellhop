@@ -59,9 +59,9 @@ internal sealed class BellhopHostedService(
 
     private const int MaxListedRecurringJobs = 10;
 
-    private readonly CancellationTokenSource _stopping = new();
+    private readonly StopSignal _stopping = new();
     private int _state;
-    private int _stopRequested;
+    private Task? _stop;
     private BellhopWorker? _worker;
     private Task? _background;
 
@@ -107,21 +107,52 @@ internal sealed class BellhopHostedService(
     /// <summary>
     /// Stops the node. One still starting gives up and stops without starting its worker. A running one stops claiming,
     /// becomes Draining, gives the jobs it runs ShutdownTimeout to finish, hands back those still running, and stops.
+    /// A stop made while another is under way waits for that one to end.
     /// </summary>
     /// <param name="cancellationToken">
     /// The host's shutdown limit. When it runs out before ShutdownTimeout has passed, the jobs still running are handed
-    /// back at once.
+    /// back at once. A second stop's limit only ends its own wait.
     /// </param>
     public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (Interlocked.CompareExchange(ref _stop, stop.Task, null) is { } underWay)
+        {
+            // Returning early would let this stop's host dispose the node while the first stop still drains it.
+            await underWay.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            await StopNodeAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            // A stop that found the node not yet running stopped nothing, so a later stop still has its work to do.
+            if (State is NodeState.NotStarted or NodeState.Starting)
+            {
+                _ = Interlocked.CompareExchange(ref _stop, null, stop.Task);
+            }
+
+            // The first stop reports its own failure; a second one only waits for it to end.
+            stop.SetResult();
+        }
+    }
+
+    /// <summary>Ends a background start the host disposes without stopping it first.</summary>
+    public void Dispose() => _stopping.Dispose();
+
+    private async Task StopNodeAsync(CancellationToken cancellationToken)
     {
         // A node still trying to reach the store gives up first, so it never starts a worker after the host has stopped.
         if (_background is { } background)
         {
-            await _stopping.CancelAsync().ConfigureAwait(false);
+            await _stopping.SignalAsync().ConfigureAwait(false);
             await background.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        if (State != NodeState.Running || Interlocked.Exchange(ref _stopRequested, 1) == 1)
+        if (State != NodeState.Running)
         {
             // Also after a start that failed once the worker had started; stopping a stopped worker does nothing.
             if (_worker is not null)
@@ -153,13 +184,6 @@ internal sealed class BellhopHostedService(
             Volatile.Write(ref _state, (int)NodeState.Stopped);
             BellhopLog.NodeStopped(logger);
         }
-    }
-
-    /// <summary>Ends a background start the host disposes without stopping it first.</summary>
-    public void Dispose()
-    {
-        _stopping.Cancel();
-        _stopping.Dispose();
     }
 
     /// <summary>
