@@ -1,6 +1,7 @@
 using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
 namespace Bellhop.PostgreSql.Tests;
@@ -253,6 +254,118 @@ public sealed class BulkCreateStoreTests(PostgresServer server)
             {
                 await store.DisposeAsync();
             }
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "INV-102")]
+    [Trait("Req", "INV-100")]
+    [Trait("Req", "REQ-150")]
+    [Trait("Req", "TECH-44")]
+    public async Task ConcurrentBulkCallsSharingKeysInOppositeOrders_AllSucceed_AndLeaveOneHolderPerKey()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        var stores = new List<PostgreSqlJobStore>();
+        for (var i = 0; i < 6; i++)
+        {
+            stores.Add(await db.CreateMigratedStoreAsync());
+        }
+
+        try
+        {
+            for (var round = 0; round < 20; round++)
+            {
+                string[] keys = [$"a-{round}", $"b-{round}", $"c-{round}", $"d-{round}"];
+                using var barrier = new Barrier(stores.Count);
+                var calls = await Task.WhenAll(stores.Select((store, n) => Task.Run(
+                    async () =>
+                    {
+                        // Half the calls name the keys in one order, half in the other, the order that deadlocks two
+                        // writers that lock as they go.
+                        var ordered = n % 2 == 0 ? keys : [.. keys.Reverse()];
+                        var jobs = ordered.Select((key, index) => new NewJob("PlainJob", Owned(round, n, index), "default", uniqueKey: key)).ToList();
+                        barrier.SignalAndWait(Ct);
+                        return (Keys: ordered, Creations: await store.CreateJobsAsync(jobs, $"node-{n}", Ct));
+                    },
+                    Ct)));
+
+                foreach (var key in keys)
+                {
+                    (await PostgresJobs.ActiveHoldersAsync(db, key)).Should().Be(1, $"round {round}: one holder of {key}");
+                    var answers = calls.Select(c => c.Creations[Array.IndexOf(c.Keys, key)]).ToList();
+                    answers.Should().ContainSingle(c => c.Outcome == JobCreationOutcome.Created, $"round {round}: one call created {key}");
+                    answers.Select(c => c.JobId).Distinct().Should().ContainSingle($"round {round}: every call names the one holder of {key}");
+                }
+            }
+        }
+        finally
+        {
+            foreach (var store in stores)
+            {
+                await store.DisposeAsync();
+            }
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-44")]
+    [Trait("Req", "INV-102")]
+    public async Task AnIdTheTableAlreadyHas_FailsTheCallAtOnce_AsTheStoresFailure_NotAsAKeyThatKeptChanging()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        await store.CreateJobsAsync([.. Enumerable.Range(0, 20).Select(n => new NewJob("PlainJob", Owned(0, 0, n), "default"))], "client", Ct);
+
+        // The identity sequence set back by hand, so every id the next calls draw is one a job already has.
+        await db.ExecuteAsync("SELECT setval(pg_get_serial_sequence('bellhop.jobs', 'id'), 1, false)");
+
+        var thrown = (await FluentActions.Awaiting(() => store.CreateJobsAsync([new NewJob("PlainJob", Owned(1, 0, 0), "default")], "client", Ct))
+            .Should().ThrowAsync<PostgresException>()).Which;
+
+        (thrown.SqlState, thrown.ConstraintName).Should().Be((PostgresErrorCodes.UniqueViolation, "jobs_pkey"));
+        (await db.ScalarAsync<long>("SELECT last_value FROM bellhop.jobs_id_seq")).Should().Be(1, "the statement ran once, drawing one id");
+        (await CountOf(db)()).Should().Be(20);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-44")]
+    [Trait("Req", "INV-102")]
+    public async Task ARoleWithThePrivilegesTheProductionPageLists_EnqueuesInBulk_AndRunsTheJobs()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using (var migrating = await db.CreateMigratedStoreAsync())
+        {
+            await migrating.GetSchemaAsync(Ct);
+        }
+
+        var role = $"bulkrole_{Guid.NewGuid():N}"[..24];
+        await db.ExecuteAsync(
+            $"""
+            CREATE ROLE {role} LOGIN PASSWORD '{SecretScan.CanaryPassword}';
+            GRANT CONNECT ON DATABASE {db.Name} TO {role};
+            GRANT USAGE ON SCHEMA bellhop TO {role};
+            GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA bellhop TO {role};
+            GRANT USAGE ON ALL SEQUENCES IN SCHEMA bellhop TO {role};
+            """);
+        try
+        {
+            await using var store = new PostgreSqlJobStore(
+                StatementStatistics.ConnectionStringOf(db, role), new PostgreSqlStoreOptions(), NullLoggerFactory.Instance);
+            var creations = await store.CreateJobsAsync(
+                [new NewJob("PlainJob", Owned(0, 0, 0), "default"), new NewJob("PlainJob", Owned(0, 0, 1), "default", uniqueKey: Key)], "client", Ct);
+            (await store.CreateJobAsync(new NewJob("PlainJob", Owned(0, 0, 2), "default"), "client", Ct)).Outcome.Should().Be(JobCreationOutcome.Created);
+
+            foreach (var _ in Enumerable.Range(0, 3))
+            {
+                var claimed = (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["PlainJob"], TimeSpan.FromMinutes(1)), Ct))!;
+                (await store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+            }
+
+            (await store.GetJobAsync(creations[1].JobId, Ct))!.State.Should().Be(JobState.Succeeded);
+        }
+        finally
+        {
+            await StatementStatistics.DropRoleAsync(db, role);
         }
     }
 

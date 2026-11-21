@@ -95,8 +95,10 @@ public interface IJobClient
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The call reaches the store once, whatever its size, and the store writes all of its jobs in one atomic step: no
-    /// reader or worker sees some of them without the rest, and jobs of equal priority are claimed in the call's order.
+    /// The call reaches the store once, however many jobs it has, and the store writes all of them in one atomic step: no
+    /// reader or worker sees some of them without the rest, and jobs of equal priority are claimed in the call's order. A
+    /// store may limit how large one call can be (PostgreSQL takes at most 1 GB of payloads in one statement); a call past
+    /// its limit fails whole and stores nothing, so split very large sets of jobs into several calls.
     /// A call that fails because the store failed or did not answer may still have stored all of the jobs, never only
     /// some; calling again can create them twice unless they have unique keys.
     /// </para>

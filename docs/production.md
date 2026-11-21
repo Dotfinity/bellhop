@@ -69,6 +69,7 @@ Every page holds a Server-Sent Events stream open for live updates, one connecti
 
 - Bellhop keeps its tables in a schema of its own, `bellhop` by default (`UsePostgres(connectionString, options => options.Schema = "jobs")` changes it), and nothing outside it.
 - While `Bellhop:AutoMigrate` is on, its default, the first node to start creates or upgrades the schema, under a lock so that nodes starting together migrate it once. To have a DBA apply changes instead, turn it off and give them the script from `BellhopSchema.GetScript(BellhopSchema.Postgres, fromVersion)`.
+- With `Bellhop:AutoMigrate` off, the nodes' role needs no more than `USAGE` on the schema, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on its tables, and `USAGE` on its sequences, which give jobs their ids, enqueue order and lease tokens. Migrating needs the right to create objects in the schema as well.
 - The connection string comes from configuration, never from code: user secrets while you develop, your host's secret store or environment variables in production. Bellhop never logs it.
 - Bellhop's SQL uses nothing newer than PostgreSQL 12. The test suite runs against PostgreSQL 18 by default.
 - Leave the database's `default_transaction_isolation` at `read committed`, PostgreSQL's default. A continuation is resolved by a second statement in its parent's write, which must see a continuation added while that write waited; under `repeatable read` it would not, and the continuation would keep awaiting.

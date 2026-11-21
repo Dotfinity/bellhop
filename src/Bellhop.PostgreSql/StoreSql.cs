@@ -149,8 +149,10 @@ internal sealed class StoreSql
         // Error policy has a holder, nothing is written and every row names the first such job and its holder. A create
         // of a key that this statement could not see yet fails the whole statement on the unique index, and the caller
         // runs it again. Ids and enqueue orders are drawn in the call's order, so both follow it whatever order the rows
-        // are written or returned in. Each job's retry delays are its slice of one flat array; the slice's colon is spaced,
-        // as Npgsql would read ":retry_to" as a parameter.
+        // are written or returned in. Holders are locked, and keyed rows inserted, in key order (after the rows without a
+        // key, which wait on nothing), so two calls sharing keys take their locks in one order and do not deadlock each
+        // other. Each job's retry delays are its slice of one flat array; the slice's colon is spaced, as Npgsql would read
+        // ":retry_to" as a parameter.
         CreateJobs = $"""
             WITH input AS (
                 SELECT *
@@ -160,10 +162,13 @@ internal sealed class StoreSql
                     WITH ORDINALITY AS i(name, queue, priority, payload, max_attempts, retry_from, retry_to, timeout_ticks,
                         parent_id, trace_parent, trace_state, unique_key, rejects_duplicate, concurrency_key, rate_limit_key,
                         long_running, ord)
+            ), ids AS (
+                SELECT pg_get_serial_sequence('{s}.jobs', 'id')::regclass AS sequence
             ), holder AS (
                 SELECT j.id, j.unique_key
                 FROM {s}.jobs AS j
                 WHERE j.unique_key = ANY(@unique_keys) AND j.state IN ({active})
+                ORDER BY j.unique_key
                 FOR UPDATE
             ), held AS (
                 SELECT i.ord, i.rejects_duplicate, holder.id AS holder_id
@@ -172,7 +177,7 @@ internal sealed class StoreSql
             ), refused AS (
                 SELECT ord, holder_id FROM held WHERE rejects_duplicate ORDER BY ord LIMIT 1
             ), planned AS (
-                SELECT i.*, nextval(pg_get_serial_sequence('{s}.jobs', 'id')) AS id, {nextEnqueueOrder} AS enqueue_order
+                SELECT i.*, nextval((SELECT sequence FROM ids)) AS id, {nextEnqueueOrder} AS enqueue_order
                 FROM input AS i
                 WHERE NOT EXISTS (SELECT 1 FROM refused) AND NOT EXISTS (SELECT 1 FROM held WHERE held.ord = i.ord)
                 ORDER BY i.ord
@@ -185,6 +190,7 @@ internal sealed class StoreSql
                     max_attempts, (@retry_delay_ticks::bigint[])[retry_from : retry_to], timeout_ticks, parent_id, trace_parent,
                     trace_state, unique_key, concurrency_key, rate_limit_key, long_running
                 FROM planned
+                ORDER BY unique_key COLLATE "C" NULLS FIRST, id
                 RETURNING id
             ), recorded AS (
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)

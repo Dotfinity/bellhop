@@ -51,8 +51,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private const int IdLength = 19;
 
     // A statement that loses a race on the unique index to a write it could not see is run again; after this many, the
-    // key is changing faster than the store can decide, and the call fails.
+    // key is changing faster than the store can decide, and the call fails. The count is per call, so a bulk call of many
+    // contended keys shares it among them.
     private const int MaxKeyAttempts = 10;
+
+    // The unique index over the active jobs' keys (migration 3): only a violation of it is a lost race worth running again.
+    private const string UniqueKeyIndex = "jobs_unique_key";
 
     private readonly NpgsqlDataSource _dataSource;
     private readonly NpgsqlDataSource _migrationDataSource;
@@ -303,10 +307,11 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One statement, with no transaction around it, decides and writes the whole call, whatever its size: each column
-    /// is one array parameter, so a call never nears PostgreSQL's limit on parameters. When the statement loses to a
-    /// create of a key it could not see yet, the unique index fails all of it, and it runs again and then finds that job
-    /// as the holder.
+    /// One statement, with no transaction around it, decides and writes the whole call: each column is one array
+    /// parameter, so a call never nears PostgreSQL's limit on the number of parameters. One parameter holds at most 1 GB,
+    /// so a call whose payloads add up to more fails whole, storing nothing. When the statement loses to a create of a key
+    /// it could not see yet, the unique index fails all of it, and it runs again and then finds that job as the holder; so
+    /// does a statement PostgreSQL rolls back as a deadlock's victim.
     /// </remarks>
     public async Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct)
     {
@@ -375,9 +380,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                         reader.IsDBNull(3) ? (long?)null : reader.GetInt64(3)),
                     ct).ConfigureAwait(false);
             }
-            catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
+            catch (PostgresException exception) when (IsLostKeyRace(exception))
             {
-                // The key's holder committed after this statement's snapshot; the next run sees it.
+                // The key's holder committed after this statement's snapshot, or a call sharing keys was given the locks
+                // first and PostgreSQL rolled this one back; the next run sees the holder.
                 continue;
             }
 
@@ -884,7 +890,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                     ? new JobRequeue(job, previous, JobRequeueOutcome.KeyHeld, ToJobId(holderId))
                     : new JobRequeue(job, previous, JobRequeueOutcome.StateRefused);
             }
-            catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.UniqueViolation)
+            catch (PostgresException exception) when (IsUniqueKeyViolation(exception))
             {
                 // The key's holder committed after this statement's snapshot; the next run sees it.
             }
@@ -2152,6 +2158,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                 nameof(transaction));
         }
     }
+
+    private static bool IsUniqueKeyViolation(PostgresException exception) =>
+        exception.SqlState == PostgresErrorCodes.UniqueViolation && exception.ConstraintName == UniqueKeyIndex;
+
+    private static bool IsLostKeyRace(PostgresException exception) =>
+        IsUniqueKeyViolation(exception) || exception.SqlState == PostgresErrorCodes.DeadlockDetected;
 
     private static InvalidOperationException KeyKeptChanging() =>
         new("The PostgreSQL store could not decide on a unique key: the job holding it changed on every attempt. Nothing " +

@@ -1469,7 +1469,8 @@ public interface IJobStore : IJobIndex
     /// one atomic step against every other call, as in <see cref="CreateJobAsync"/>.
     /// </para>
     /// <para>
-    /// One call is one round-trip to the store, whatever its size: a store must not split it into several writes. A call
+    /// One call is one round-trip to the store, however many jobs it has: a store must not split it into several writes.
+    /// A store that cannot take a call of that size fails it whole, storing nothing. A call
     /// whose outcome is unknown, such as one that timed out, may have stored all of its jobs, never only some; repeating
     /// it can store them twice unless they have unique keys.
     /// </para>

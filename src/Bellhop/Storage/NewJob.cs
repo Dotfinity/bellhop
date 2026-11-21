@@ -243,8 +243,8 @@ public sealed class NewJob
                 if (!keys.TryAdd(key, index))
                 {
                     throw new ArgumentException(
-                        $"The jobs at indexes {keys[key]} and {index} have the same unique key, and one call can create only " +
-                        "one job per key; nothing was stored.",
+                        $"The jobs at indexes {keys[key]} and {index} have the same unique key, so nothing was stored. One " +
+                        "call can create only one job per unique key.",
                         parameterName);
                 }
             }

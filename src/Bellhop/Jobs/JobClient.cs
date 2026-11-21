@@ -453,7 +453,6 @@ internal sealed class JobClient(
         try
         {
             // Every job is prepared before the store is asked, so a job that cannot be stored stores none.
-            Dictionary<string, int>? keyIndexes = null;
             foreach (var job in jobs)
             {
                 var index = prepared.Count;
@@ -467,13 +466,6 @@ internal sealed class JobClient(
                     transactionRefusal: "A bulk enqueue cannot be made inside the application's database transaction in this version of Bellhop",
                     ct)
                     .ConfigureAwait(false));
-                if (prepared[index].Request.UniqueKey is { } key && !(keyIndexes ??= new(StringComparer.Ordinal)).TryAdd(key, index))
-                {
-                    throw new ArgumentException(
-                        $"The jobs at indexes {keyIndexes[key]} and {index} have the same unique key, so nothing was stored. " +
-                        "One call can create only one job per unique key.",
-                        nameof(options));
-                }
             }
 
             if (prepared.Count == 0)
@@ -485,6 +477,9 @@ internal sealed class JobClient(
 
             var store = prepared[0].Store;
             var requests = prepared.ConvertAll(job => job.Request);
+
+            // The store's own rule, checked here too, so the caller's mistake is thrown before the store is reached.
+            NewJob.RequireBulkEnqueue(requests, nameof(jobs));
             IReadOnlyList<JobCreation> creations;
             try
             {
