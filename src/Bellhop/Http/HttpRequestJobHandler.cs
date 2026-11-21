@@ -81,7 +81,8 @@ internal sealed class HttpRequestJobHandler(
         var sendsBody = job.Body is not null;
         for (var redirects = 0; ; redirects++)
         {
-            if (await guard.CheckAsync(url, ct).ConfigureAwait(false) is { } refusal)
+            // The registration's own hosts first, as they need no resolution; the allowlist must permit the host too.
+            if ((clients.Value.Check(job.ClientName, url) ?? await guard.CheckAsync(url, ct).ConfigureAwait(false)) is { } refusal)
             {
                 BellhopLog.OutboundRequestRefused(logger, ctx.JobId, ctx.JobName, refusal.Rule, refusal.Host);
                 throw refusal.ToException();

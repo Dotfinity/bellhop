@@ -186,7 +186,8 @@ public sealed class BellhopBuilder
     /// </summary>
     /// <remarks>
     /// Requests go only to hosts on <see cref="BellhopOptions.DestinationAllowlist"/>, which is empty by default. A job
-    /// that needs credentials references a registration of its own, opted in with <c>UseForBellhopHttpJobs()</c>.
+    /// that needs credentials references a registration of its own, opted in with <c>UseForBellhopHttpJobs(hosts)</c>
+    /// listing the hosts the credentials are for.
     /// </remarks>
     /// <returns>This builder.</returns>
     public BellhopBuilder AddHttpJobs()

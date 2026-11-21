@@ -10,7 +10,7 @@ public static class BellhopHttpClientBuilderExtensions
     /// <summary>
     /// Lets HTTP jobs send through this named registration, referenced by its name in
     /// <see cref="HttpRequestJob.ClientName"/>. Put the credentials and other secrets a job needs here, in a delegating
-    /// handler or the default request headers, never in the job's payload. Calling it again changes nothing.
+    /// handler or the default request headers, never in the job's payload.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -33,11 +33,22 @@ public static class BellhopHttpClientBuilderExtensions
     /// </para>
     /// </remarks>
     /// <param name="builder">The named registration, from <c>services.AddHttpClient(name)</c>.</param>
+    /// <param name="hosts">
+    /// The hosts jobs may send to through this registration, in the syntax of
+    /// <see cref="BellhopOptions.DestinationAllowlist"/>, which must permit them too. A job whose URL host, or a followed
+    /// redirect's, none of them covers is refused before anything is sent to it. None, the default, lets jobs send through
+    /// the registration to any host the allowlist permits, so a registration that carries credentials should list its
+    /// hosts: a job's payload chooses its URL and its registration separately. Calling it again for the registration adds
+    /// its hosts to the earlier ones.
+    /// </param>
     /// <returns>The builder.</returns>
-    /// <exception cref="ArgumentException">The builder configures every client rather than a named registration.</exception>
-    public static IHttpClientBuilder UseForBellhopHttpJobs(this IHttpClientBuilder builder)
+    /// <exception cref="ArgumentException">
+    /// The builder configures every client rather than a named registration, or a host entry is not valid.
+    /// </exception>
+    public static IHttpClientBuilder UseForBellhopHttpJobs(this IHttpClientBuilder builder, params string[] hosts)
     {
         ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(hosts);
 
         // ConfigureHttpClientDefaults hands out a builder without a name, which no job could reference.
         if (builder.Name is null)
@@ -47,7 +58,7 @@ public static class BellhopHttpClientBuilderExtensions
                 nameof(builder));
         }
 
-        HttpJobClients.OptIn(builder.Services, builder.Name);
+        HttpJobClients.OptIn(builder.Services, builder.Name, hosts);
         return builder.RedactLoggedHeaders(static _ => true);
     }
 }

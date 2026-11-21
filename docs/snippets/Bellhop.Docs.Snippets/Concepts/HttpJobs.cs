@@ -22,10 +22,10 @@ public static class HttpJobs
             .AddHttpJobs()
             .Configure(options => options.DestinationAllowlist = ["api.partner.example", "*.hooks.example.com"]));
 
-        // Credentials live on the registration, never in a job's payload.
+        // Credentials live on the registration, never in a job's payload, and go only to the hosts it lists.
         builder.Services.AddHttpClient("partner")
             .ConfigureHttpClient(client => client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey))
-            .UseForBellhopHttpJobs();
+            .UseForBellhopHttpJobs("api.partner.example");
         #endregion
     }
 
