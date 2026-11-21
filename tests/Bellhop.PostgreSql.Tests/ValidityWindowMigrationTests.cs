@@ -24,9 +24,9 @@ public sealed class ValidityWindowMigrationTests(PostgresServer server)
         await WriteVersionThreeRecurringJobAsync(db);
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(4);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(4, 5);
 
-        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(4);
+        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var columns = await db.ColumnTypesAsync();
         (columns["recurring_jobs.active_from"], columns["recurring_jobs.active_until"]).Should().Be(("timestamp with time zone", "timestamp with time zone"));
         var read = (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Subject;

@@ -65,6 +65,7 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\QueryStore.cs" Link="Shared\QueryStore.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\QueryJobsChecks.cs" Link="Shared\QueryJobsChecks.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RecurringDefinitionStoreChecks.cs" Link="Shared\RecurringDefinitionStoreChecks.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\NotificationStoreChecks.cs" Link="Shared\NotificationStoreChecks.cs" />
     <Compile Include="..\Bellhop.Dashboard.Tests\EventStream.cs" Link="Shared\EventStream.cs" />
     <Compile Include="..\Bellhop.Dashboard.Tests\JobsApi.cs" Link="Shared\JobsApi.cs" />
     <Compile Include="..\Bellhop.Dashboard.Tests\JobsApiChecks.cs" Link="Shared\JobsApiChecks.cs" />

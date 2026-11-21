@@ -59,7 +59,7 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 1007, EventName = "NothingRegistered", Level = LogLevel.Warning,
         Message = "Bellhop will do nothing on this node: none of the client, the worker and the alerts is registered, and " +
-            "the dashboard is not mapped. Call AddClient or AddWorker in AddBellhop, or remove AddBellhop.")]
+            "the dashboard is not mapped. Call AddClient, AddWorker or AddAlerts in AddBellhop, or remove AddBellhop.")]
     public static partial void NothingRegistered(ILogger logger);
 
     [LoggerMessage(EventId = 1008, EventName = "SchemaMigrated", Level = LogLevel.Information,
@@ -172,6 +172,56 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 1034, EventName = "QueueDepthReadRecovered", Level = LogLevel.Information,
         Message = "Bellhop reads the queue depths again, after {FailedReads} failed reads in a row.")]
     public static partial void QueueDepthReadRecovered(ILogger logger, int failedReads);
+
+    [LoggerMessage(EventId = 1035, EventName = "NotificationLeaseTaken", Level = LogLevel.Information,
+        Message = "This node took the notification lease, so it is the node that evaluates the {RuleCount} notification rules " +
+            "and writes their deliveries. The lease lasts {LeaseDuration} and the node renews it every {Interval} while it runs.")]
+    public static partial void NotificationLeaseTaken(ILogger logger, TimeSpan leaseDuration, TimeSpan interval, int ruleCount);
+
+    [LoggerMessage(EventId = 1036, EventName = "NotificationLeaseLost", Level = LogLevel.Warning,
+        Message = "This node no longer holds the notification lease: the store no longer accepts its lease, which expired " +
+            "first, for example during a long pause, and another node may have taken it. The node evaluates no notification " +
+            "rule until it takes the lease again, once it is free.")]
+    public static partial void NotificationLeaseLost(ILogger logger);
+
+    [LoggerMessage(EventId = 1037, EventName = "NotificationLeaseReleased", Level = LogLevel.Information,
+        Message = "This node released the notification lease {Reason}, so another node with the alerts registration can take it at once.")]
+    public static partial void NotificationLeaseReleased(ILogger logger, string reason);
+
+    [LoggerMessage(EventId = 1038, EventName = "NotificationCheckFailed", Level = LogLevel.Warning,
+        Message = "Bellhop's notification check failed on this node (failed in a row: {FailedPasses}); it tries again every " +
+            "{Interval}. A check that cannot renew or take the notification lease evaluates no rule, and once the lease " +
+            "expires another node with the alerts registration can take it. While the failures last, they are logged at " +
+            "Debug as NotificationCheckStillFailing, and here again once a minute.")]
+    public static partial void NotificationCheckFailed(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 1039, EventName = "NotificationCheckStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop's notification check still failed on this node (failed in a row: {FailedPasses}); it tries again in {Interval}.")]
+    public static partial void NotificationCheckStillFailing(ILogger logger, int failedPasses, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 1040, EventName = "NotificationCheckRecovered", Level = LogLevel.Information,
+        Message = "Bellhop's notification check works again on this node, after {FailedPasses} failed checks in a row.")]
+    public static partial void NotificationCheckRecovered(ILogger logger, int failedPasses);
+
+    [LoggerMessage(EventId = 1041, EventName = "NotificationRulesEvaluated", Level = LogLevel.Debug,
+        Message = "Bellhop evaluated the {RuleCount} notification rules on this node, which holds the notification lease.")]
+    public static partial void NotificationRulesEvaluated(ILogger logger, int ruleCount);
+
+    [LoggerMessage(EventId = 1042, EventName = "NotificationRulesApplied", Level = LogLevel.Information,
+        Message = "Bellhop applied the changed notification rules of configuration section Bellhop:Notifications:Rules without " +
+            "a restart. Added: {Added}; changed: {Changed}; removed: {Removed}.")]
+    public static partial void NotificationRulesApplied(ILogger logger, string added, string changed, string removed);
+
+    [LoggerMessage(EventId = 1043, EventName = "NotificationRulesRefused", Level = LogLevel.Warning,
+        Message = "Bellhop did not apply the changed notification rules of configuration section Bellhop:Notifications:Rules, " +
+            "and keeps evaluating every rule as it was. It tries again at each notification check, and logs again only " +
+            "when the problems change: {Problems}")]
+    public static partial void NotificationRulesRefused(ILogger logger, string problems);
+
+    [LoggerMessage(EventId = 1044, EventName = "NotificationLeaseReleaseFailed", Level = LogLevel.Warning,
+        Message = "This node could not release the notification lease as it stopped. The lease ends by itself at {ExpiresAt}, " +
+            "by the store's clock, and another node with the alerts registration can take it then.")]
+    public static partial void NotificationLeaseReleaseFailed(ILogger logger, DateTimeOffset expiresAt, Exception exception);
 
     [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
         Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +

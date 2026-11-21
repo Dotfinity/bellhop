@@ -2,6 +2,7 @@ using System.Reflection;
 using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
+using Bellhop.Notifications;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
@@ -14,9 +15,10 @@ public sealed class HostRegistrationTests
     {
         Client,
         Worker,
+        Alerts,
     }
 
-    /// <summary>Every sequence of AddClient and AddWorker up to three calls long, the empty one included.</summary>
+    /// <summary>Every sequence of AddClient, AddWorker and AddAlerts up to three calls long, the empty one included.</summary>
     public static TheoryData<Registration[]> Combinations()
     {
         var data = new TheoryData<Registration[]>();
@@ -24,7 +26,7 @@ public sealed class HostRegistrationTests
         for (var length = 1; length <= 3; length++)
         {
             sequences = sequences
-                .SelectMany(s => new[] { s.Append(Registration.Client).ToArray(), s.Append(Registration.Worker).ToArray() })
+                .SelectMany(s => Enum.GetValues<Registration>().Select(call => s.Append(call).ToArray()))
                 .ToList();
             foreach (var sequence in sequences)
             {
@@ -40,22 +42,30 @@ public sealed class HostRegistrationTests
     [Trait("Req", "REQ-52")]
     [Trait("Req", "TECH-11")]
     [Trait("Req", "TECH-128")]
+    [Trait("Req", "TECH-129")]
     [MemberData(nameof(Combinations))]
-    public async Task EveryCombination_BuildsAndStarts_WithTheClientAndWorkerExactlyAsRegistered(Registration[] calls)
+    public async Task EveryCombination_BuildsAndStarts_WithTheClientWorkerAndAlertsExactlyAsRegistered(Registration[] calls)
     {
         using var host = HostingTesting.Build(bellhop =>
         {
             foreach (var call in calls)
             {
-                _ = call == Registration.Client ? bellhop.AddClient() : bellhop.AddWorker();
+                _ = call switch
+                {
+                    Registration.Client => bellhop.AddClient(),
+                    Registration.Worker => bellhop.AddWorker(),
+                    _ => bellhop.AddAlerts(),
+                };
             }
         });
 
         await host.StartAsync(TestContext.Current.CancellationToken);
 
         var hasWorker = calls.Contains(Registration.Worker);
-        (host.Services.GetService<IJobClient>() is not null).Should().Be(calls.Length > 0, "the client is there exactly when AddClient or AddWorker was called");
+        var hasClient = hasWorker || calls.Contains(Registration.Client);
+        (host.Services.GetService<IJobClient>() is not null).Should().Be(hasClient, "the client is there exactly when AddClient or AddWorker was called");
         (host.Services.GetService<BellhopWorker>() is not null).Should().Be(hasWorker, "the worker is registered exactly when AddWorker was called");
+        (host.Services.GetService<NotificationDuty>() is not null).Should().Be(calls.Contains(Registration.Alerts), "the alerts are registered exactly when AddAlerts was called");
         host.WorkerIsRunning().Should().Be(hasWorker);
         host.Node().Store.Should().NotBeNull("the node started");
 

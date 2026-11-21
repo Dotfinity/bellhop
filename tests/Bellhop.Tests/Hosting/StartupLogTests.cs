@@ -1,4 +1,5 @@
 using Bellhop.Hosting;
+using Bellhop.Notifications;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
@@ -131,9 +132,15 @@ public sealed class StartupLogTests
     [Trait("Req", "REQ-54")]
     [InlineData("client")]
     [InlineData("worker")]
-    public async Task ClientOrWorkerRegistered_DoesNotWarnThatBellhopDoesNothing(string registered)
+    [InlineData("alerts")]
+    public async Task ClientWorkerOrAlertsRegistered_DoesNotWarnThatBellhopDoesNothing(string registered)
     {
-        using var node = TestNode.Create(bellhop => _ = registered == "client" ? bellhop.AddClient() : bellhop.AddWorker());
+        using var node = TestNode.Create(bellhop => _ = registered switch
+        {
+            "client" => bellhop.AddClient(),
+            "worker" => bellhop.AddWorker(),
+            _ => bellhop.AddAlerts(),
+        });
 
         await node.StartAsync();
 
@@ -174,6 +181,24 @@ public sealed class StartupLogTests
             "  Dashboard: not mapped");
         node.Order.IndexOf("log NodeRunning").Should().BeGreaterThan(node.Order.IndexOf("log WorkerStarted"));
         node.IsRunning.Should().BeTrue();
+        await node.StopAsync();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-19")]
+    [Trait("Req", "TECH-129")]
+    public async Task WorkerNodeWithTheAlerts_SummaryNamesTheAlertsAndTheirRuleCount()
+    {
+        using var node = TestNode.Create(bellhop => bellhop
+            .AddWorker()
+            .AddAlerts(alerts => alerts
+                .AddRule(new NotificationRule { Name = "dead-letters", Trigger = NotificationTrigger.DeadLettered, Channel = "ops" })
+                .AddRule(new NotificationRule { Name = "nodes", Trigger = NotificationTrigger.NodeLost, Channel = "ops" })));
+
+        await node.StartAsync();
+
+        node.Logged("NodeRunning").Should().ContainSingle().Which.Message.Should()
+            .Contain("  Registered: client yes, worker yes, alerts yes (2 notification rules), dashboard no\n");
         await node.StopAsync();
     }
 

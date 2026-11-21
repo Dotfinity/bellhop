@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Nodes;
+using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 
@@ -1095,4 +1096,130 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct);
+
+    /// <summary>
+    /// Takes the notification lease for <paramref name="node"/>, when no unexpired one is held: with a new token, until
+    /// the store's time plus <paramref name="leaseDuration"/>. Reads the store's clock once. Changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The lease is held up to and including its expiry, so it can be taken once the store's time has passed it. The check
+    /// and the take are one atomic step against every other take, renewal, release and lease-checked write, so at no
+    /// instant of the store's clock do two takes hold an unexpired lease. A store never issues the same token twice, also
+    /// across job leases, so a token identifies one take.
+    /// </para>
+    /// <para>
+    /// A node that already holds the lease gets null like any other: it renews under its token instead. A call whose
+    /// outcome is unknown may have taken a lease no node uses; it then expires.
+    /// </para>
+    /// </remarks>
+    /// <param name="node">The id of the node taking it.</param>
+    /// <param name="leaseDuration">How long the lease lasts from now without a renewal, by the store's clock.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The lease taken; null, with nothing changed, while an unexpired lease is held.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="leaseDuration"/> is not positive.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct);
+
+    /// <summary>
+    /// Renews the notification lease held under the given token while it is unexpired: it then ends at the store's time
+    /// plus <paramref name="leaseDuration"/>, or stays where it was if that is later. Reads the store's clock once.
+    /// </summary>
+    /// <remarks>
+    /// A lease that has expired is not renewed, even while no other node has taken it: its holder takes it again, with a
+    /// new token, so a write prepared under the old one can never land.
+    /// </remarks>
+    /// <param name="leaseToken">The token of the take being renewed.</param>
+    /// <param name="leaseDuration">How long the lease lasts from now, by the store's clock.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>When the lease now ends, by the store's clock; null, with nothing changed, when it is not held unexpired under the token.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="leaseDuration"/> is not positive.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct);
+
+    /// <summary>
+    /// Ends the notification lease held under the given token, expired or not, so another node can take it at once.
+    /// Changes nothing else.
+    /// </summary>
+    /// <param name="leaseToken">The token of the take being released.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the lease was released; false, with nothing changed, when it is not held under the token.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct);
+
+    /// <summary>Reads the notification lease while it is unexpired, by the store's clock. Changes nothing.</summary>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The lease; null when none is held, or the one held has expired.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<NotificationLease?> GetNotificationLeaseAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Records <paramref name="rules"/> as the notification rules published by the node that holds the notification
+    /// lease under the given token, at the store's time, in place of every rule published before. Checks the lease in
+    /// the same atomic step as the write: while the lease is not held unexpired under the token, nothing changes.
+    /// </summary>
+    /// <param name="leaseToken">The token of the lease the publishing node holds.</param>
+    /// <param name="rules">The rules it evaluates; none when it evaluates none.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the rules were recorded; false, with nothing changed, when the lease is not held under the token.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="leaseToken"/>, <paramref name="rules"/> or one of them is null.</exception>
+    /// <exception cref="ArgumentException">A rule is not valid, or two share a name, ignoring case.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> PublishNotificationRulesAsync(string leaseToken, IReadOnlyList<PublishedNotificationRule> rules, CancellationToken ct);
+
+    /// <summary>Reads the notification rules last published, from one consistent state. Changes nothing.</summary>
+    /// <remarks>They stay recorded when their node's lease ends, until a node that takes it publishes its own.</remarks>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The rules, with the node that published them and when; null when no rules were ever published.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Creates a notification delivery with no attempts, created and written at the store's time by the node that holds
+    /// the notification lease under the given token. Checks the lease in the same atomic step as the write: while the
+    /// lease is not held unexpired under the token, nothing changes.
+    /// </summary>
+    /// <param name="leaseToken">The token of the lease the writing node holds.</param>
+    /// <param name="delivery">The delivery to create.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The delivery as created, with its id; null, with nothing changed, when the lease is not held under the token.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="delivery"/>, its rule or subject, or <paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The rule or subject is not text a store keeps, or the state is neither pending nor suppressed.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct);
+
+    /// <summary>
+    /// Writes the state and attempts of a <see cref="NotificationDeliveryState.Pending"/> delivery, at the store's time,
+    /// as written by the node that holds the notification lease under the given token. Checks the lease and that the
+    /// delivery is still pending in the same atomic step as the write: otherwise nothing changes.
+    /// </summary>
+    /// <param name="leaseToken">The token of the lease the writing node holds.</param>
+    /// <param name="update">The change.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The delivery as written; null, with nothing changed, when the lease is not held under the token, or the delivery is
+    /// unknown or no longer pending.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="update"/> or <paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="ArgumentException">The new state is suppressed or not defined, or the attempts are negative.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the notification deliveries with an id greater than <paramref name="after"/>, in ascending id order, which is
+    /// the order they were created in. Changes nothing.
+    /// </summary>
+    /// <param name="after">The id after which to read; 0 for the first.</param>
+    /// <param name="maxCount">The most deliveries to read, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The deliveries; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="after"/> is negative, or <paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct);
 }

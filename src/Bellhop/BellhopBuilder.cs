@@ -4,6 +4,7 @@ using Bellhop.Execution;
 using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
+using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
@@ -15,7 +16,7 @@ using Microsoft.Extensions.Options;
 namespace Bellhop;
 
 /// <summary>
-/// Configures Bellhop inside <c>AddBellhop</c>: the store, the options, the client, the worker and the jobs.
+/// Configures Bellhop inside <c>AddBellhop</c>: the store, the options, the client, the worker, the alerts and the jobs.
 /// Registering does no I/O; the store is first used when the host starts.
 /// </summary>
 /// <remarks>
@@ -145,6 +146,33 @@ public sealed class BellhopBuilder
         }
 
         return AddClient();
+    }
+
+    /// <summary>
+    /// Registers the alerts: the notification rules and the duty that evaluates them, apart from the client and the
+    /// worker, so a node that only does alerts, or a web node, keeps alerting while no worker runs. Rules are defined in
+    /// <paramref name="configure"/> and in configuration section <c>Bellhop:Notifications:Rules</c>; a rule defined in
+    /// both is the code's, as a whole. Calling it again adds to the same alerts' rules.
+    /// </summary>
+    /// <remarks>
+    /// Among the running nodes with the alerts registration and rules, one at a time holds the store's notification
+    /// lease, for LeaseDuration and renewed every LeaseDuration / 3, and only that node evaluates the rules, so one node
+    /// notifies for the whole deployment. A node without the registration reads no rule and evaluates none.
+    /// </remarks>
+    /// <param name="configure">Defines notification rules in code, or null for configuration only.</param>
+    /// <returns>This builder.</returns>
+    public BellhopBuilder AddAlerts(Action<BellhopAlertsBuilder>? configure = null)
+    {
+        if (!_registration.HasAlerts)
+        {
+            _registration.HasAlerts = true;
+            KeyedConfigurationSource<NotificationRulesConfiguration>.Register(Services, NotificationRulesConfiguration.SectionPath);
+            Services.TryAddSingleton<NotificationRules>();
+            Services.TryAddSingleton<NotificationDuty>();
+        }
+
+        configure?.Invoke(new BellhopAlertsBuilder(_registration));
+        return this;
     }
 
     /// <summary>

@@ -25,7 +25,7 @@ public sealed class SchemaUpgradeTests(PostgresServer server)
         await WriteVersionTwoRowsAsync(db);
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(3, 4);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(3, 4, 5);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var jobs = await PostgresJobs.AllAsync(db, store);
@@ -41,8 +41,8 @@ public sealed class SchemaUpgradeTests(PostgresServer server)
 
         var before = await db.SnapshotAsync();
         (await store.MigrateAsync(Ct)).Should().BeEmpty();
-        await db.ExecuteAsync($"BEGIN;\n{EmbeddedMigrations.All[2].Render("bellhop")}\n{EmbeddedMigrations.All[3].Render("bellhop")}\nCOMMIT;");
-        SchemaSnapshot.Diff(await db.SnapshotAsync(), before).Should().BeEmpty("migrations 3 and 4 applied again leave the schema unchanged");
+        await db.ExecuteAsync($"BEGIN;\n{EmbeddedMigrations.All[2].Render("bellhop")}\n{EmbeddedMigrations.All[3].Render("bellhop")}\n{EmbeddedMigrations.All[4].Render("bellhop")}\nCOMMIT;");
+        SchemaSnapshot.Diff(await db.SnapshotAsync(), before).Should().BeEmpty("migrations 3 to 5 applied again leave the schema unchanged");
     }
 
     [Fact]

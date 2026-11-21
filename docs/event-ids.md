@@ -4,7 +4,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 
 | Range | Package | Events |
 |---|---|---|
-| 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads |
+| 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules |
 | 2000–2199 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000–4999 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
@@ -26,7 +26,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 1004 | NodeRunning | Information | Bellhop node running.   Store: {Store}, schema version {SchemaVersion} (expected {ExpectedSchemaVersion})   Registered: {Registered}   Worker: {Worker}   Jobs: {JobCount} registered   Recurring: {Recurring}   Dashboard: {Dashboard} |
 | 1005 | InMemoryStoreInUse | Warning | Bellhop is using the in-memory store, because no store is configured, in the {Environment} environment. Its jobs are lost when the process stops and no other process sees them. Configure a store for anything but development. |
 | 1006 | RecurringJobsWithoutWorker | Warning | This node declares {Count} recurring jobs ({RecurringJobs}) but has no worker, so it will not create, update or keep those recurring jobs alive. Declare them on the worker nodes, or call AddWorker on this node. |
-| 1007 | NothingRegistered | Warning | Bellhop will do nothing on this node: none of the client, the worker and the alerts is registered, and the dashboard is not mapped. Call AddClient or AddWorker in AddBellhop, or remove AddBellhop. |
+| 1007 | NothingRegistered | Warning | Bellhop will do nothing on this node: none of the client, the worker and the alerts is registered, and the dashboard is not mapped. Call AddClient, AddWorker or AddAlerts in AddBellhop, or remove AddBellhop. |
 | 1008 | SchemaMigrated | Information | Bellhop migrated the store's schema from version {FromVersion} to version {ToVersion}: {Migrations}. |
 | 1009 | StoppingApplication | Critical | Bellhop is stopping the application: the node failed to start after the host's start had completed, because the store could not be reached at first. A failed start fails the host's start; the NodeStartFailed entry before this one gives the reason. |
 | 1010 | WorkerStarted | Information | Bellhop worker started on queues {Queues} with concurrency {Concurrency}. |
@@ -51,6 +51,16 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 1032 | QueueDepthReadFailed | Warning | Bellhop could not read the queue depths from the store for the bellhop.queue.depth gauge (failed reads in a row: {FailedReads}); the gauge reports the depths it read last, and the next collection tries again. While the failures last, they are logged at Debug as QueueDepthReadStillFailing, and here again once a minute. |
 | 1033 | QueueDepthReadStillFailing | Debug | Bellhop still could not read the queue depths from the store (failed reads in a row: {FailedReads}). |
 | 1034 | QueueDepthReadRecovered | Information | Bellhop reads the queue depths again, after {FailedReads} failed reads in a row. |
+| 1035 | NotificationLeaseTaken | Information | This node took the notification lease, so it is the node that evaluates the {RuleCount} notification rules and writes their deliveries. The lease lasts {LeaseDuration} and the node renews it every {Interval} while it runs. |
+| 1036 | NotificationLeaseLost | Warning | This node no longer holds the notification lease: the store no longer accepts its lease, which expired first, for example during a long pause, and another node may have taken it. The node evaluates no notification rule until it takes the lease again, once it is free. |
+| 1037 | NotificationLeaseReleased | Information | This node released the notification lease {Reason}, so another node with the alerts registration can take it at once. |
+| 1038 | NotificationCheckFailed | Warning | Bellhop's notification check failed on this node (failed in a row: {FailedPasses}); it tries again every {Interval}. A check that cannot renew or take the notification lease evaluates no rule, and once the lease expires another node with the alerts registration can take it. While the failures last, they are logged at Debug as NotificationCheckStillFailing, and here again once a minute. |
+| 1039 | NotificationCheckStillFailing | Debug | Bellhop's notification check still failed on this node (failed in a row: {FailedPasses}); it tries again in {Interval}. |
+| 1040 | NotificationCheckRecovered | Information | Bellhop's notification check works again on this node, after {FailedPasses} failed checks in a row. |
+| 1041 | NotificationRulesEvaluated | Debug | Bellhop evaluated the {RuleCount} notification rules on this node, which holds the notification lease. |
+| 1042 | NotificationRulesApplied | Information | Bellhop applied the changed notification rules of configuration section Bellhop:Notifications:Rules without a restart. Added: {Added}; changed: {Changed}; removed: {Removed}. |
+| 1043 | NotificationRulesRefused | Warning | Bellhop did not apply the changed notification rules of configuration section Bellhop:Notifications:Rules, and keeps evaluating every rule as it was. It tries again at each notification check, and logs again only when the problems change: {Problems} |
+| 1044 | NotificationLeaseReleaseFailed | Warning | This node could not release the notification lease as it stopped. The lease ends by itself at {ExpiresAt}, by the store's clock, and another node with the alerts registration can take it then. |
 | 2000 | PayloadAboveSoftLimit | Warning | The payload of job {JobId} ("{JobName}") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job. |
 | 2001 | JobCreationFailed | Error | Bellhop could not create a job "{JobName}" in queue "{Queue}". The failure is thrown to the caller. When the store failed or did not answer, the job may still have been stored, and calling again can create a second one. |
 | 2002 | JobReadFailed | Error | Bellhop could not read job {JobId} from the store. The failure is thrown to the caller. |

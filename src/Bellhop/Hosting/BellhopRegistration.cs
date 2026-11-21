@@ -1,4 +1,5 @@
 using Bellhop.Jobs;
+using Bellhop.Notifications;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -32,6 +33,11 @@ internal sealed class BellhopRegistration
     public bool HasClient { get; set; }
 
     public bool HasWorker { get; set; }
+
+    public bool HasAlerts { get; set; }
+
+    /// <summary>The notification rules defined in code, in the order they were added.</summary>
+    public List<NotificationRule> NotificationRules { get; } = [];
 
     /// <summary>
     /// Whether the worker's services and startup steps are registered for a caller that drives them itself, a test

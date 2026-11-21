@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Nodes;
+using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
@@ -194,6 +195,30 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
         Record<IReadOnlyList<JobSummary>>(nameof(QueryJobsAsync));
+
+    public Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
+        Record<NotificationLease?>(nameof(TakeNotificationLeaseAsync));
+
+    public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
+        Record<DateTimeOffset?>(nameof(RenewNotificationLeaseAsync));
+
+    public Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct) => Record<bool>(nameof(ReleaseNotificationLeaseAsync));
+
+    public Task<NotificationLease?> GetNotificationLeaseAsync(CancellationToken ct) => Record<NotificationLease?>(nameof(GetNotificationLeaseAsync));
+
+    public Task<bool> PublishNotificationRulesAsync(string leaseToken, IReadOnlyList<PublishedNotificationRule> rules, CancellationToken ct) =>
+        Record<bool>(nameof(PublishNotificationRulesAsync));
+
+    public Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct) => Record<NotificationRuleSet?>(nameof(GetNotificationRulesAsync));
+
+    public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct) =>
+        Record<NotificationDelivery?>(nameof(CreateNotificationDeliveryAsync));
+
+    public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
+        Record<NotificationDelivery?>(nameof(UpdateNotificationDeliveryAsync));
+
+    public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
+        Record<IReadOnlyList<NotificationDelivery>>(nameof(GetNotificationDeliveriesAsync));
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Record<bool>(nameof(AddAsync));
 

@@ -71,3 +71,53 @@ Every page holds a Server-Sent Events stream open for live updates, one connecti
 - While `Bellhop:AutoMigrate` is on, its default, the first node to start creates or upgrades the schema, under a lock so that nodes starting together migrate it once. To have a DBA apply changes instead, turn it off and give them the script from `BellhopSchema.GetScript(BellhopSchema.Postgres, fromVersion)`.
 - The connection string comes from configuration, never from code: user secrets while you develop, your host's secret store or environment variables in production. Bellhop never logs it.
 - Bellhop's SQL uses nothing newer than PostgreSQL 12. The test suite runs against PostgreSQL 18 by default.
+
+## Alerts
+
+Notification rules are evaluated on nodes with the alerts registration, `AddAlerts`. It is separate from the client and the worker, so it can sit on a web node, on a worker node or on a node of its own, and a node-lost alert still fires when the last worker is down. A node without it reads no rule and evaluates none. A web node that enqueues jobs and alerts:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/Alerts.cs#alerts-registration -->
+```csharp
+bellhop.AddClient().AddAlerts(alerts => alerts.AddRule(new NotificationRule
+{
+    Name = "backlog",
+    Trigger = NotificationTrigger.QueueDepth,
+    Threshold = 500,
+    Channel = "ops-pager",
+    Cooldown = TimeSpan.FromMinutes(30),
+}));
+```
+
+Rules can also be defined in configuration section `Bellhop:Notifications:Rules`, one entry per rule, named by its key:
+
+```json
+{
+  "Bellhop": {
+    "Notifications": {
+      "Rules": {
+        "dead-letters": {
+          "Trigger": "DeadLettered",
+          "Channel": "ops-mail"
+        },
+        "backlog": {
+          "Trigger": "QueueDepth",
+          "Threshold": "100",
+          "Channel": "ops-mail"
+        }
+      }
+    }
+  }
+}
+```
+
+- `Trigger` and `Channel` are required. `Template` and `Cooldown`, 10 minutes by default, are optional. Durations are written as `[d.]hh:mm:ss`, such as `00:30:00`.
+- Each trigger reads its own settings, and a rule sets exactly those: `Threshold` for `RepeatedFailures` (the attempt number), `FailureRate` (a fraction below 1, with its `Window`) and `QueueDepth`; `Tolerance` for `RecurringLate` and `ThrottleStarved`; nothing more for `DeadLettered` and `NodeLost`. A setting the trigger does not read, or one Bellhop does not read at all, is an error.
+- Rule names ignore case. A rule defined both in code and in configuration is the code's, as a whole: in the example, `backlog` notifies `ops-pager` above 500, not `ops-mail` above 100.
+- Rules are not secret: every dashboard viewer sees their settings, templates included. Keep credentials out of them.
+- The section is read through `IOptionsMonitor`, so a reload applies at the next check. A reload with an invalid rule is not applied at all and is logged as `NotificationRulesRefused` (event 1043); at start, an invalid rule fails the start.
+
+Among the running nodes with the alerts registration and at least one rule, one holds the store's notification lease, for `LeaseDuration` and renewed every `LeaseDuration / 3`, and only that node evaluates the rules and writes their deliveries. The store checks the lease in the same write as each delivery, so a node that paused past its lease and resumes writes nothing. A stopping node releases the lease and another takes it at its next check; a crashed one's lease is taken once it has expired. The holder publishes its rules to the store, and the dashboard's Notifications page lists them, with the node that holds the lease, or a warning when none does: then no rule is evaluated anywhere.
+
+On PostgreSQL the notification tables come with schema version 5. A node that runs on version 4, with `Bellhop:AutoMigrate` off during a rolling deploy, starts, but its notification checks fail and log `NotificationCheckFailed` (event 1038) until the migration is applied; then it takes the lease without a restart.
+
+Proved by `NotificationDutyTests.OfSeveralAlertsNodes_OneTakesTheLease_AndRenewsItEveryHeartbeatInterval_WhileNoOtherTakesIt`, `NotificationDutyTests.AHolderThatPausesPastTheLease_LosesItToAnotherNode_OnlyOnceLeaseDurationHasPassedSinceItsLastRenewal_AndItsPreparedWriteFails`, `NotificationDutyTests.ANodeWithoutTheAlertsRegistration_RunsNoNotificationCheck_WithOrWithoutTheWorker_WhileAnAlertsNodeBesideItDoes`, `NotificationLeaseStoreTests.NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLease` and `AlertsTests.TheSnippetAndTheConfigurationOnThePage_LoadBothRules_TheCodesBacklogReplacingTheConfigurations`.

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text.Json;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
+using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
@@ -52,6 +53,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private readonly NpgsqlDataSource _migrationDataSource;
     private readonly string _schema;
     private readonly StoreSql _sql;
+    private readonly PostgreSqlAlertsStore _alerts;
     private readonly long _controlsKey;
     private readonly long _limitsKey;
     private readonly ILogger _logger;
@@ -99,6 +101,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         // returned to the pool needs no DISCARD ALL, which would be one more statement for every call.
         _dataSource = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(connectionString) { NoResetOnClose = true });
         _migrationDataSource = NpgsqlDataSource.Create(unpooled);
+        _alerts = new PostgreSqlAlertsStore(_dataSource, _schema);
         _listenDataSource = NpgsqlDataSource.Create(listening);
         _listener = new WorkListener(_listenDataSource, _schema, _logger);
     }
@@ -1218,6 +1221,40 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(p, "size", NpgsqlDbType.Integer, page.Size);
         return await ReadAllAsync(command, ReadSummary, ct).ConfigureAwait(false);
     }
+
+    /// <inheritdoc/>
+    public Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
+        _alerts.TakeLeaseAsync(node, leaseDuration, ct);
+
+    /// <inheritdoc/>
+    public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
+        _alerts.RenewLeaseAsync(leaseToken, leaseDuration, ct);
+
+    /// <inheritdoc/>
+    public Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct) =>
+        _alerts.ReleaseLeaseAsync(leaseToken, ct);
+
+    /// <inheritdoc/>
+    public Task<NotificationLease?> GetNotificationLeaseAsync(CancellationToken ct) => _alerts.GetLeaseAsync(ct);
+
+    /// <inheritdoc/>
+    public Task<bool> PublishNotificationRulesAsync(string leaseToken, IReadOnlyList<PublishedNotificationRule> rules, CancellationToken ct) =>
+        _alerts.PublishRulesAsync(leaseToken, rules, ct);
+
+    /// <inheritdoc/>
+    public Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct) => _alerts.GetRulesAsync(ct);
+
+    /// <inheritdoc/>
+    public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct) =>
+        _alerts.CreateDeliveryAsync(leaseToken, delivery, ct);
+
+    /// <inheritdoc/>
+    public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
+        _alerts.UpdateDeliveryAsync(leaseToken, update, ct);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
+        _alerts.GetDeliveriesAsync(after, maxCount, ct);
 
     /// <inheritdoc/>
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)

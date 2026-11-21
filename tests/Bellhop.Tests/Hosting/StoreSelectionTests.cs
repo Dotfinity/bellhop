@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
+using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
@@ -343,6 +344,30 @@ internal sealed class DisposableJobStore : IJobStore, IDisposable
 
     public Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<JobSummary>>([]);
+
+    public Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
+        Task.FromResult<NotificationLease?>(null);
+
+    public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
+        Task.FromResult<DateTimeOffset?>(null);
+
+    public Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct) => Task.FromResult(false);
+
+    public Task<NotificationLease?> GetNotificationLeaseAsync(CancellationToken ct) => Task.FromResult<NotificationLease?>(null);
+
+    public Task<bool> PublishNotificationRulesAsync(string leaseToken, IReadOnlyList<PublishedNotificationRule> rules, CancellationToken ct) =>
+        Task.FromResult(false);
+
+    public Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct) => Task.FromResult<NotificationRuleSet?>(null);
+
+    public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct) =>
+        Task.FromResult<NotificationDelivery?>(null);
+
+    public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
+        Task.FromResult<NotificationDelivery?>(null);
+
+    public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<NotificationDelivery>>([]);
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 

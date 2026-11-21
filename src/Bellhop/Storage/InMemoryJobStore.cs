@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
+using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using WaitingJob = (int Priority, long Order, Bellhop.Jobs.JobId Id);
@@ -106,6 +107,12 @@ public sealed class InMemoryJobStore : IJobStore
     // Every recorded miss of every recurring job name, by id.
     private readonly SortedList<long, RecurringMiss> _misses = [];
 
+    // Every notification delivery by id.
+    private readonly SortedList<long, NotificationDelivery> _deliveries = [];
+
+    private NotificationLease? _notificationLease;
+    private NotificationRuleSet? _notificationRules;
+    private long _lastDeliveryId;
     private long _lastId;
     private long _lastOccurrenceId;
     private long _lastMissId;
@@ -1249,6 +1256,176 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <inheritdoc/>
+    public Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
+    {
+        JobTransition.RequireNode(node, nameof(node));
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            if (HeldNotificationLease(now) is not null)
+            {
+                return Task.FromResult<NotificationLease?>(null);
+            }
+
+            var token = (++_lastLeaseToken).ToString("D19", CultureInfo.InvariantCulture);
+            _notificationLease = new NotificationLease(token, node, Later(now, leaseDuration));
+            return Task.FromResult<NotificationLease?>(_notificationLease);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            if (HeldNotificationLease(now, leaseToken) is not { } held)
+            {
+                return Task.FromResult<DateTimeOffset?>(null);
+            }
+
+            var renewed = Later(now, leaseDuration);
+            _notificationLease = held with { ExpiresAt = renewed > held.ExpiresAt ? renewed : held.ExpiresAt };
+            return Task.FromResult<DateTimeOffset?>(_notificationLease.ExpiresAt);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (!string.Equals(_notificationLease?.Token, leaseToken, StringComparison.Ordinal))
+            {
+                return Task.FromResult(false);
+            }
+
+            _notificationLease = null;
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<NotificationLease?> GetNotificationLeaseAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult(HeldNotificationLease(Now()));
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> PublishNotificationRulesAsync(string leaseToken, IReadOnlyList<PublishedNotificationRule> rules, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        PublishedNotificationRule.ValidateAll(rules, nameof(rules));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            if (HeldNotificationLease(now, leaseToken) is not { } held)
+            {
+                return Task.FromResult(false);
+            }
+
+            _notificationRules = new NotificationRuleSet(held.Node, now, [.. rules.OrderBy(r => r.Rule.Name, StringComparer.Ordinal)]);
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult(_notificationRules);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct)
+    {
+        NewNotificationDelivery.Validate(delivery, nameof(delivery));
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            if (HeldNotificationLease(now, leaseToken) is not { } held)
+            {
+                return Task.FromResult<NotificationDelivery?>(null);
+            }
+
+            var created = new NotificationDelivery
+            {
+                Id = ++_lastDeliveryId,
+                Rule = delivery.Rule,
+                Subject = delivery.Subject,
+                State = delivery.State,
+                IsTest = delivery.IsTest,
+                IsDigest = delivery.IsDigest,
+                CreatedAt = now,
+                UpdatedAt = now,
+                Node = held.Node,
+            };
+            _deliveries.Add(created.Id, created);
+            return Task.FromResult<NotificationDelivery?>(created);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct)
+    {
+        NotificationDeliveryUpdate.Validate(update, nameof(update));
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            if (HeldNotificationLease(now, leaseToken) is not { } held
+                || _deliveries.GetValueOrDefault(update.Id) is not { State: NotificationDeliveryState.Pending } pending)
+            {
+                return Task.FromResult<NotificationDelivery?>(null);
+            }
+
+            var written = pending with { State = update.State, Attempts = update.Attempts, UpdatedAt = now, Node = held.Node };
+            _deliveries[written.Id] = written;
+            return Task.FromResult<NotificationDelivery?>(written);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(after);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult<IReadOnlyList<NotificationDelivery>>(
+                [.. _deliveries.Values.Where(d => d.Id > after).Take(maxCount)]);
+        }
+    }
+
     /// <summary>Every stored job, in the order the jobs were created, for the test harness's assertions.</summary>
     internal IReadOnlyList<JobInfo> ListJobs()
     {
@@ -1662,6 +1839,12 @@ public sealed class InMemoryJobStore : IJobStore
 
         return job.ToInfo();
     }
+
+    /// <summary>The notification lease while it is unexpired at <paramref name="now"/>, and held under the token when one is given.</summary>
+    private NotificationLease? HeldNotificationLease(DateTimeOffset now, string? leaseToken = null) =>
+        _notificationLease is { } lease && lease.ExpiresAt >= now && (leaseToken is null || string.Equals(lease.Token, leaseToken, StringComparison.Ordinal))
+            ? lease
+            : null;
 
     private static DateTimeOffset Later(DateTimeOffset now, TimeSpan duration, string what = "the lease duration") =>
         duration > DateTimeOffset.MaxValue - now

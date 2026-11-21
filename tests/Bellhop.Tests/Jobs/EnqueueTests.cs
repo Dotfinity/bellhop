@@ -3,6 +3,7 @@ using System.Reflection;
 using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
+using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Serialization;
@@ -807,6 +808,30 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
             _inner.QueryJobsAsync(query, page, ct);
+
+        public Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
+            _inner.TakeNotificationLeaseAsync(node, leaseDuration, ct);
+
+        public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
+            _inner.RenewNotificationLeaseAsync(leaseToken, leaseDuration, ct);
+
+        public Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct) => _inner.ReleaseNotificationLeaseAsync(leaseToken, ct);
+
+        public Task<NotificationLease?> GetNotificationLeaseAsync(CancellationToken ct) => _inner.GetNotificationLeaseAsync(ct);
+
+        public Task<bool> PublishNotificationRulesAsync(string leaseToken, IReadOnlyList<PublishedNotificationRule> rules, CancellationToken ct) =>
+            _inner.PublishNotificationRulesAsync(leaseToken, rules, ct);
+
+        public Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct) => _inner.GetNotificationRulesAsync(ct);
+
+        public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct) =>
+            _inner.CreateNotificationDeliveryAsync(leaseToken, delivery, ct);
+
+        public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
+            _inner.UpdateNotificationDeliveryAsync(leaseToken, update, ct);
+
+        public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
+            _inner.GetNotificationDeliveriesAsync(after, maxCount, ct);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => _inner.AddAsync(jobId, index, value, ct);
 

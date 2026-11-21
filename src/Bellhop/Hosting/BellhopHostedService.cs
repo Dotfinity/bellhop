@@ -1,6 +1,7 @@
 using System.Globalization;
 using Bellhop.Logging;
 using Bellhop.Nodes;
+using Bellhop.Notifications;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
@@ -63,6 +64,7 @@ internal sealed class BellhopHostedService(
     private int _state;
     private Task? _stop;
     private BellhopWorker? _worker;
+    private NotificationDuty? _alerts;
     private Task? _background;
 
     /// <summary>The store the node works against, once it has connected.</summary>
@@ -154,10 +156,20 @@ internal sealed class BellhopHostedService(
 
         if (State != NodeState.Running)
         {
-            // Also after a start that failed once the worker had started; stopping a stopped worker does nothing.
-            if (_worker is not null)
+            // Also after a start that failed once the worker or the alerts had started; stopping a stopped one does nothing.
+            try
             {
-                await _worker.StopAsync(cancellationToken).ConfigureAwait(false);
+                if (_alerts is not null)
+                {
+                    await _alerts.StopAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                if (_worker is not null)
+                {
+                    await _worker.StopAsync(cancellationToken).ConfigureAwait(false);
+                }
             }
 
             return;
@@ -172,11 +184,23 @@ internal sealed class BellhopHostedService(
                 await _worker.StopClaimingAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            Volatile.Write(ref _state, (int)NodeState.Draining);
-            BellhopLog.NodeDraining(logger, options.Value.ShutdownTimeout);
-            if (_worker is not null)
+            // Notification checks run only on a running node, so they stop, and the lease is let go, before it drains. A
+            // stop of the alerts that fails, or runs out of time, still lets the worker drain.
+            try
             {
-                await _worker.StopAsync(cancellationToken).ConfigureAwait(false);
+                if (_alerts is not null)
+                {
+                    await _alerts.StopAsync(cancellationToken).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref _state, (int)NodeState.Draining);
+                BellhopLog.NodeDraining(logger, options.Value.ShutdownTimeout);
+                if (_worker is not null)
+                {
+                    await _worker.StopAsync(cancellationToken).ConfigureAwait(false);
+                }
             }
         }
         finally
@@ -302,14 +326,17 @@ internal sealed class BellhopHostedService(
         // Described before the store is touched: describing can fail (a custom schedule's ToString), and a node that
         // fails must not have migrated or reconciled first.
         var worker = registration.HasWorker ? services.GetRequiredService<BellhopWorker>() : null;
-        var summary = Describe(worker, dashboards.Count > 0);
+
+        // Describing reads the rules, which checks them, so a configured rule that is not valid fails the start here.
+        var alerts = registration.HasAlerts ? services.GetRequiredService<NotificationDuty>() : null;
+        var summary = Describe(worker, alerts, dashboards.Count > 0);
 
         await RunStepsAsync(steps, NodeStartupStage.NeedsNoStore, null, ct).ConfigureAwait(false);
         var dashboardText = await CheckDashboardsAsync(dashboards, ct).ConfigureAwait(false);
 
         var store = services.GetRequiredService<IJobStore>();
         Store = store;
-        return new Startup(steps, dashboards, worker, summary, dashboardText, store, new FailureStreak(time));
+        return new Startup(steps, dashboards, worker, alerts, summary, dashboardText, store, new FailureStreak(time));
     }
 
     /// <summary>
@@ -319,7 +346,7 @@ internal sealed class BellhopHostedService(
     /// <returns>The schema the node runs on, or null when the store could not be reached, which is logged.</returns>
     private async Task<StoreSchema?> TryUseStoreAsync(Startup startup, CancellationToken ct)
     {
-        var (steps, _, _, _, _, store, failures) = startup;
+        var (steps, _, _, _, _, _, store, failures) = startup;
         StoreSchema? read;
         try
         {
@@ -435,7 +462,7 @@ internal sealed class BellhopHostedService(
     /// <summary>Marks the node running and starts the worker, once every step that uses the store has passed.</summary>
     private async Task RunAsync(Startup startup, StoreSchema schema, CancellationToken ct)
     {
-        var (_, dashboards, worker, summary, dashboardText, store, _) = startup;
+        var (_, dashboards, worker, alerts, summary, dashboardText, store, _) = startup;
 
         // A start cancelled meanwhile, such as one that waited for the migration lock, never becomes running.
         ct.ThrowIfCancellationRequested();
@@ -451,6 +478,12 @@ internal sealed class BellhopHostedService(
         {
             _worker = worker;
             await worker.StartAsync(store, ct).ConfigureAwait(false);
+        }
+
+        if (alerts is not null)
+        {
+            _alerts = alerts;
+            alerts.Start(store);
         }
 
         BellhopLog.NodeRunning(
@@ -550,7 +583,7 @@ internal sealed class BellhopHostedService(
             BellhopLog.RecurringJobsWithoutWorker(logger, recurring.Count, ListRecurringNames(recurring));
         }
 
-        if (!registration.HasClient && !registration.HasWorker && !hasDashboard)
+        if (!registration.HasClient && !registration.HasWorker && !registration.HasAlerts && !hasDashboard)
         {
             BellhopLog.NothingRegistered(logger);
         }
@@ -561,10 +594,11 @@ internal sealed class BellhopHostedService(
     /// store is added by its type name alone when the summary is logged: its ToString or connection details may hold a
     /// secret.
     /// </summary>
-    private NodeSummary Describe(BellhopWorker? worker, bool hasDashboard)
+    private NodeSummary Describe(BellhopWorker? worker, NotificationDuty? alerts, bool hasDashboard)
     {
+        var alertsText = alerts is null ? "no" : $"yes ({Count(alerts.Rules.Count, "notification rule")})";
         var registered =
-            $"client {YesNo(registration.HasClient)}, worker {YesNo(registration.HasWorker)}, alerts no, dashboard {YesNo(hasDashboard)}";
+            $"client {YesNo(registration.HasClient)}, worker {YesNo(registration.HasWorker)}, alerts {alertsText}, dashboard {YesNo(hasDashboard)}";
 
         var workerText = "not registered";
         if (worker is not null)
@@ -605,6 +639,9 @@ internal sealed class BellhopHostedService(
 
     private static string YesNo(bool value) => value ? "yes" : "no";
 
+    private static string Count(int count, string what) =>
+        $"{count.ToString(CultureInfo.InvariantCulture)} {what}{(count == 1 ? string.Empty : "s")}";
+
     private sealed record NodeSummary(
         string Registered,
         string Worker,
@@ -616,6 +653,7 @@ internal sealed class BellhopHostedService(
         List<INodeStartupStep> Steps,
         IReadOnlyList<IMappedDashboard> Dashboards,
         BellhopWorker? Worker,
+        NotificationDuty? Alerts,
         NodeSummary Summary,
         string DashboardText,
         IJobStore Store,

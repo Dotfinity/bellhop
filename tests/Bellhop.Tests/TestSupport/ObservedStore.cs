@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
+using Bellhop.Notifications;
 using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
@@ -45,6 +46,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _jobCountReads;
     private int _nodeReads;
     private int _jobReads;
+    private int _notificationLeaseCalls;
     private Exception? _schemaFailure;
 
     public IJobStore Inner => inner;
@@ -972,6 +974,70 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         var jobs = await inner.QueryJobsAsync(query, page, ct);
         return ChangeSummaries is { } change ? change(jobs) : jobs;
     }
+
+    /// <summary>When set, every notification lease call, publication and delivery write throws it.</summary>
+    public Exception? NotificationFailure { get; set; }
+
+    /// <summary>The notification lease takes and renewals that reached this store, failed ones included.</summary>
+    public int NotificationLeaseCalls => Volatile.Read(ref _notificationLeaseCalls);
+
+    /// <summary>When set, a lease take reaches the inner store and then throws, as a take whose answer was lost does.</summary>
+    public bool LoseNotificationTakeAnswers { get; set; }
+
+    /// <summary>When set, every publication of the rules throws it, before it reaches the inner store.</summary>
+    public Exception? PublishFailure { get; set; }
+
+    /// <summary>When set, every publication of the rules is refused, as the store refuses one whose lease has gone.</summary>
+    public bool RefuseNotificationPublications { get; set; }
+
+    /// <summary>When set, every lease release waits for it, or for its call's cancellation, before it reaches the inner store.</summary>
+    public Task? HoldNotificationReleases { get; set; }
+
+    public async Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _notificationLeaseCalls);
+        if (NotificationFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        var taken = await inner.TakeNotificationLeaseAsync(node, leaseDuration, ct);
+        return LoseNotificationTakeAnswers ? throw new TimeoutException("The take's answer was lost.") : taken;
+    }
+
+    public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _notificationLeaseCalls);
+        return NotificationFailure is { } failure ? Task.FromException<DateTimeOffset?>(failure) : inner.RenewNotificationLeaseAsync(leaseToken, leaseDuration, ct);
+    }
+
+    public async Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct)
+    {
+        if (HoldNotificationReleases is { } hold)
+        {
+            await hold.WaitAsync(ct);
+        }
+
+        return NotificationFailure is { } failure ? throw failure : await inner.ReleaseNotificationLeaseAsync(leaseToken, ct);
+    }
+
+    public Task<NotificationLease?> GetNotificationLeaseAsync(CancellationToken ct) => inner.GetNotificationLeaseAsync(ct);
+
+    public Task<bool> PublishNotificationRulesAsync(string leaseToken, IReadOnlyList<PublishedNotificationRule> rules, CancellationToken ct) =>
+        (NotificationFailure ?? PublishFailure) is { } failure
+            ? Task.FromException<bool>(failure)
+            : RefuseNotificationPublications ? Task.FromResult(false) : inner.PublishNotificationRulesAsync(leaseToken, rules, ct);
+
+    public Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct) => inner.GetNotificationRulesAsync(ct);
+
+    public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct) =>
+        NotificationFailure is { } failure ? Task.FromException<NotificationDelivery?>(failure) : inner.CreateNotificationDeliveryAsync(leaseToken, delivery, ct);
+
+    public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
+        NotificationFailure is { } failure ? Task.FromException<NotificationDelivery?>(failure) : inner.UpdateNotificationDeliveryAsync(leaseToken, update, ct);
+
+    public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
+        inner.GetNotificationDeliveriesAsync(after, maxCount, ct);
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

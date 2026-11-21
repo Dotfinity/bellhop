@@ -17,6 +17,7 @@ internal static class EmbeddedMigrations
         new(2, "adds jobs' cancellation requests, and the claims' lease tokens and detached handlers to the transitions", Load("0002-cancellation.sql")),
         new(3, "adds jobs' unique keys with their unique index, and recurring occurrences, outcomes and missed-instant records", Load("0003-unique-keys-and-occurrences.sql")),
         new(4, "adds recurring jobs' validity windows", Load("0004-validity-windows.sql")),
+        new(5, "adds the notification lease, the published notification rules and notification deliveries", Load("0005-notifications.sql")),
     ];
 
     public static int ExpectedVersion => All[^1].Version;
