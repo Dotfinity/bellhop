@@ -605,7 +605,7 @@ internal sealed class BellhopHostedService(
         {
             workerText = registration.IsDrivenByCaller
                 ? "driven by a test harness, which runs every job in its own calls; no loop runs"
-                : $"queues {string.Join(", ", worker.Queues)}; concurrency {worker.DescribeConcurrency()}";
+                : $"queues {worker.DescribeQueues()}; concurrency {worker.DescribeConcurrency()}";
         }
 
         var recurring = DeclaredRecurringJobs();

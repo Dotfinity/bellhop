@@ -48,6 +48,48 @@ internal sealed class BellhopWorkerOptionsValidator : IValidateOptions<BellhopWo
             failures.Add($"{Section}:{nameof(BellhopWorkerOptions.LongRunningLimit)} is {options.LongRunningLimit}; it must be at least 1. Remove it for no separate limit.");
         }
 
+        ValidateQueueWeights(options, failures);
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+
+    private static void ValidateQueueWeights(BellhopWorkerOptions options, List<string> failures)
+    {
+        const string Weights = $"{Section}:{nameof(BellhopWorkerOptions.QueueWeights)}";
+        if (options.QueueWeights is null)
+        {
+            failures.Add($"{Weights} is null. Give a weight for each queue, or an empty set for strict queue order.");
+            return;
+        }
+
+        if (options.QueueWeights.Count == 0 || options.Queues is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<string> queues = options.Queues.Count == 0 ? [BellhopWorkerOptions.DefaultQueue] : options.Queues;
+        foreach (var queue in queues.Distinct(StringComparer.Ordinal))
+        {
+            if (NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is not null)
+            {
+                continue;
+            }
+
+            if (!options.QueueWeights.TryGetValue(queue, out var weight))
+            {
+                failures.Add($"{Weights} has no weight for queue \"{queue}\"; with weights, give every queue the worker drains one of at least 1, or remove {Weights} for strict queue order.");
+            }
+            else if (weight < 1)
+            {
+                failures.Add($"{Weights}:{queue} is {weight}; a queue's weight must be at least 1. Remove the queue from {Section}:{nameof(BellhopWorkerOptions.Queues)} to stop draining it.");
+            }
+        }
+
+        var listed = queues.ToHashSet(StringComparer.Ordinal);
+        foreach (var queue in options.QueueWeights.Keys.Where(q => !listed.Contains(q)).Order(StringComparer.Ordinal))
+        {
+            // Not quoted when it is no valid queue name: it may hold control characters.
+            var named = NewJob.FindIdentifierProblem(queue, NewJob.MaxQueueLength) is null ? $"\"{queue}\"" : "a queue name that is not valid";
+            failures.Add($"{Weights} gives a weight to {named}, which the worker does not drain; give weights only to the queues in {Section}:{nameof(BellhopWorkerOptions.Queues)}.");
+        }
     }
 }

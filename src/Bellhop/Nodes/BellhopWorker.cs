@@ -37,6 +37,13 @@ internal sealed class BellhopWorker(
             ? configured.ToString(CultureInfo.InvariantCulture)
             : $"{DefaultConcurrency.ToString(CultureInfo.InvariantCulture)} (2 × {Environment.ProcessorCount.ToString(CultureInfo.InvariantCulture)} processors)";
 
+    /// <summary>How the start entry shows the queues: in order, each with its weight under weighted round-robin.</summary>
+    public string DescribeQueues() =>
+        Options.QueueWeights.Count == 0
+            ? string.Join(", ", Queues)
+            : string.Join(", ", Queues.Select(queue => string.Create(
+                CultureInfo.InvariantCulture, $"{queue} (weight {Options.QueueWeights.GetValueOrDefault(queue)})")));
+
     public bool IsRunning => Volatile.Read(ref _running) == 1;
 
     /// <summary>Whether the worker has started and none of its loops has ended or faulted since.</summary>
@@ -56,8 +63,8 @@ internal sealed class BellhopWorker(
             heartbeat.Start(store);
             cleanup.Start(store);
             triggers.Start(store);
-            claims.Start(store, Queues, ConcurrencyLimit, Options.LongRunningLimit);
-            var queues = string.Join(", ", Queues);
+            claims.Start(store, Queues, ConcurrencyLimit, Options.QueueWeights, Options.LongRunningLimit);
+            var queues = DescribeQueues();
             var concurrency = DescribeConcurrency();
             BellhopLog.WorkerStarted(logger, queues, concurrency);
         }

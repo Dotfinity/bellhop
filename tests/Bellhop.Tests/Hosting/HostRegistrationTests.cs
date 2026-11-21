@@ -220,7 +220,11 @@ public sealed class HostRegistrationTests
         typeof(BellhopOptions).GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Should().NotContain(p => workerSettings.Any(s => p.Name.Contains(s, StringComparison.OrdinalIgnoreCase)));
         typeof(BellhopWorkerOptions).GetProperties(BindingFlags.Public | BindingFlags.Instance).Select(p => p.Name)
-            .Should().BeEquivalentTo(nameof(BellhopWorkerOptions.Queues), nameof(BellhopWorkerOptions.Concurrency), nameof(BellhopWorkerOptions.LongRunningLimit));
+            .Should().BeEquivalentTo(
+                nameof(BellhopWorkerOptions.Queues),
+                nameof(BellhopWorkerOptions.Concurrency),
+                nameof(BellhopWorkerOptions.LongRunningLimit),
+                nameof(BellhopWorkerOptions.QueueWeights));
     }
 
     [Fact]

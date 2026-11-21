@@ -111,8 +111,8 @@ public sealed class OptionsBindingTests
 
             foreach (var (property, section, defaults) in BoundOptions())
             {
-                var inConfiguration = random.Chance() ? RandomValue(property, random) : null;
-                var inCode = random.Chance() ? RandomValue(property, random) : null;
+                var inConfiguration = random.Chance() ? RandomValue(property, random, expected) : null;
+                var inCode = random.Chance() ? RandomValue(property, random, expected) : null;
                 if (inConfiguration is not null)
                 {
                     foreach (var (key, text) in ConfigurationEntries($"{section}:{property.Name}", inConfiguration))
@@ -278,8 +278,10 @@ public sealed class OptionsBindingTests
         }
     }
 
-    private static object RandomValue(PropertyInfo property, Random random) => property.PropertyType switch
+    private static object RandomValue(PropertyInfo property, Random random, Dictionary<PropertyInfo, object?> expected) => property.PropertyType switch
     {
+        // The worker fails to start unless the weights name exactly the queues it drains, which are decided before them.
+        _ when property.Name == nameof(BellhopWorkerOptions.QueueWeights) => WeightsFor(expected, random),
         // The soft limit must not exceed the hard one, so each keeps to its own side of the other's default.
         _ when property.Name == nameof(BellhopOptions.PayloadSoftLimit) => (long)random.Next(1, (64 * 1024) + 1),
         _ when property.Name == nameof(BellhopOptions.PayloadHardLimit) => (long)random.Next(64 * 1024, (4 * 1024 * 1024) + 1),
@@ -295,8 +297,16 @@ public sealed class OptionsBindingTests
         var type => throw new InvalidOperationException($"No value generator for {type}; add one for the new option."),
     };
 
+    private static Dictionary<string, int> WeightsFor(Dictionary<PropertyInfo, object?> expected, Random random)
+    {
+        var queues = (IReadOnlyList<string>)expected.Single(e => e.Key.Name == nameof(BellhopWorkerOptions.Queues)).Value!;
+        return (queues.Count == 0 ? [BellhopWorkerOptions.DefaultQueue] : queues)
+            .ToDictionary(queue => queue, _ => random.Next(1, 10), StringComparer.Ordinal);
+    }
+
     private static IEnumerable<(string Key, string Text)> ConfigurationEntries(string key, object value) => value switch
     {
+        IReadOnlyDictionary<string, int> weights => weights.Select(w => ($"{key}:{w.Key}", w.Value.ToString(CultureInfo.InvariantCulture))),
         TimeSpan duration => [(key, duration.ToString("c", CultureInfo.InvariantCulture))],
         int number => [(key, number.ToString(CultureInfo.InvariantCulture))],
         long number => [(key, number.ToString(CultureInfo.InvariantCulture))],

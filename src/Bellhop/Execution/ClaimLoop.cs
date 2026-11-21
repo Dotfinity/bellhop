@@ -92,9 +92,11 @@ internal sealed class ClaimLoop(
 
     /// <summary>
     /// Starts claiming from <paramref name="queues"/>, at most <paramref name="limit"/> jobs at once and at most
-    /// <paramref name="longRunningLimit"/> LongRunning ones. A node with no job it could run starts nothing.
+    /// <paramref name="longRunningLimit"/> LongRunning ones, in strict order, or by weighted round-robin when
+    /// <paramref name="queueWeights"/> has any. A node with no job it could run starts nothing.
     /// </summary>
-    public void Start(IJobStore store, IReadOnlyList<string> queues, int limit, int? longRunningLimit)
+    public void Start(
+        IJobStore store, IReadOnlyList<string> queues, int limit, IReadOnlyDictionary<string, int> queueWeights, int? longRunningLimit)
     {
         ArgumentNullException.ThrowIfNull(store);
         if (_loop is not null)
@@ -110,6 +112,7 @@ internal sealed class ClaimLoop(
         }
 
         var claim = new JobClaim(node.Id, queues, names, options.Value.LeaseDuration, longRunningLimit);
+        var order = queueWeights.Count == 0 ? null : new WeightedQueueOrder(queues, queueWeights);
         _store = store;
         _slots = new SemaphoreSlim(limit, limit);
         _stopping = new StopSignal();
@@ -122,7 +125,7 @@ internal sealed class ClaimLoop(
 
         // Until the jobs are handed back: a draining node still signals the handlers of the jobs it runs.
         _watching = Task.Run(() => watch.RunAsync(RunningJobs, handingBack), CancellationToken.None);
-        _loop = Task.Run(() => RunAsync(store, claim, slots, stopping, handingBack), CancellationToken.None);
+        _loop = Task.Run(() => RunAsync(store, claim, order, slots, stopping, handingBack), CancellationToken.None);
     }
 
     /// <summary>
@@ -472,7 +475,8 @@ internal sealed class ClaimLoop(
         }
     }
 
-    private async Task RunAsync(IJobStore store, JobClaim claim, SemaphoreSlim slots, CancellationToken stopping, CancellationToken handingBack)
+    private async Task RunAsync(
+        IJobStore store, JobClaim claim, WeightedQueueOrder? order, SemaphoreSlim slots, CancellationToken stopping, CancellationToken handingBack)
     {
         var interval = options.Value.PollInterval;
         var failures = new FailureStreak(time);
@@ -490,7 +494,12 @@ internal sealed class ClaimLoop(
             ClaimedJob? claimed = null;
             try
             {
-                claimed = await store.ClaimJobAsync(claim, stopping).ConfigureAwait(false);
+                claimed = await store.ClaimJobAsync(order is null ? claim : claim.InQueueOrder(order.Next()), stopping).ConfigureAwait(false);
+                if (claimed is not null)
+                {
+                    order?.Claimed(claimed.Job.Queue);
+                }
+
                 health.Claims.PassSucceeded();
                 if (failures.Succeeded() is > 0 and var failedPasses)
                 {

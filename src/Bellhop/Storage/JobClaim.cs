@@ -43,6 +43,14 @@ public sealed class JobClaim
         LongRunningLimit = longRunningLimit;
     }
 
+    private JobClaim(JobClaim claim, string[] queues)
+    {
+        Node = claim.Node;
+        Queues = queues;
+        Names = claim.Names;
+        LeaseDuration = claim.LeaseDuration;
+        LongRunningLimit = claim.LongRunningLimit;
+    }
 
     /// <summary>Gets the id of the claiming node.</summary>
     public string Node { get; }
@@ -62,6 +70,12 @@ public sealed class JobClaim
     /// when the node has no separate limit.
     /// </summary>
     public int? LongRunningLimit { get; }
+
+    /// <summary>
+    /// The same claim with its queues in another order, for a worker that orders them anew for each claim. Only the
+    /// caller checks that the queues are the claim's own.
+    /// </summary>
+    internal JobClaim InQueueOrder(IReadOnlyList<string> queues) => new(this, [.. queues]);
 
     private static IEnumerable<string> Require(IEnumerable<string> values, int maxLength, string what, string parameterName)
     {
