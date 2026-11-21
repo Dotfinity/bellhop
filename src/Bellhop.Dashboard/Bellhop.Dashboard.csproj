@@ -6,6 +6,8 @@
     <Description>The Bellhop dashboard and its JSON API, mounted on ASP.NET Core endpoint routing with app.MapBellhopDashboard("/path") and protected by the host's authorization.</Description>
     <IsTrimmable>true</IsTrimmable>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <!-- The front end's sources and npm packages are not part of the .NET build. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);ui/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -18,6 +20,9 @@
 
   <ItemGroup>
     <EmbeddedResource Include="openapi.json" LogicalName="Bellhop.Dashboard.openapi.json" />
+    <!-- The front end, built from ui/ and committed (see CONTRIBUTING.md); each file is served at its path under dist/. -->
+    <EmbeddedResource Include="ui/dist/*.*" LogicalName="Bellhop.Dashboard.ui/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="ui/dist/assets/*.*" LogicalName="Bellhop.Dashboard.ui/assets/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

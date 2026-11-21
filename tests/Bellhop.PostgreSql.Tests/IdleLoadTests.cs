@@ -28,7 +28,7 @@ public sealed class IdleLoadTests(PostgresServer server)
     public async Task AnIdleWorkerNode_PollsTheStoreAtMostOncePerPollInterval(int nodeCount, int pollSeconds)
     {
         await using var db = await server.CreateDatabaseAsync();
-        await RequireStatementStatisticsAsync(db);
+        await StatementStatistics.RequireAsync(db);
         await using (var migrating = await db.CreateMigratedStoreAsync())
         {
             await migrating.GetSchemaAsync(Ct);
@@ -52,9 +52,8 @@ public sealed class IdleLoadTests(PostgresServer server)
 
             foreach (var role in roles)
             {
-                await Polling.UntilAsync(async () => (await StatementsAsync(db, role)).Where(s => IsPoll(s.Query)).Sum(s => s.Calls) >= 2, $"{role} is idle and polling");
-                await db.ExecuteAsync(
-                    $"SELECT pg_stat_statements_reset((SELECT oid FROM pg_roles WHERE rolname = '{role}'), (SELECT oid FROM pg_database WHERE datname = current_database()), 0)");
+                await Polling.UntilAsync(async () => (await StatementStatistics.OfRoleAsync(db, role)).Where(s => IsPoll(s.Query)).Sum(s => s.Calls) >= 2, $"{role} is idle and polling");
+                await StatementStatistics.ResetAsync(db, role);
             }
 
             var window = Stopwatch.StartNew();
@@ -62,7 +61,7 @@ public sealed class IdleLoadTests(PostgresServer server)
             var counts = new List<IReadOnlyList<(string Query, long Calls)>>();
             foreach (var role in roles)
             {
-                counts.Add(await StatementsAsync(db, role));
+                counts.Add(await StatementStatistics.OfRoleAsync(db, role));
             }
 
             var elapsed = window.Elapsed;
@@ -111,39 +110,5 @@ public sealed class IdleLoadTests(PostgresServer server)
     {
         var line = string.Join(' ', query.Split((char[])['\r', '\n', ' '], StringSplitOptions.RemoveEmptyEntries));
         return line.Length > 140 ? line[..140] + "..." : line;
-    }
-
-    private static async Task RequireStatementStatisticsAsync(TestDatabase db)
-    {
-        var loaded = await db.ScalarAsync<string>("SELECT current_setting('shared_preload_libraries')");
-        if (!loaded.Contains("pg_stat_statements", StringComparison.Ordinal))
-        {
-            Assert.Skip(
-                $"The server does not load pg_stat_statements (shared_preload_libraries is \"{loaded}\"), so the idle load cannot be counted. " +
-                $"Unset {PostgresServer.ConnectionVariable} to let the suite start its own server, or add the library to the configured one.");
-        }
-
-        await db.ExecuteAsync("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
-    }
-
-    private static async Task<IReadOnlyList<(string Query, long Calls)>> StatementsAsync(TestDatabase db, string role)
-    {
-        await using var connection = await db.OpenAsync();
-        await using var command = new NpgsqlCommand(
-            """
-            SELECT s.query, s.calls FROM pg_stat_statements AS s
-            WHERE s.userid = (SELECT oid FROM pg_roles WHERE rolname = $1)
-              AND s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
-            """,
-            connection);
-        command.Parameters.AddWithValue(role);
-        var statements = new List<(string, long)>();
-        await using var reader = await command.ExecuteReaderAsync(Ct);
-        while (await reader.ReadAsync(Ct))
-        {
-            statements.Add((reader.GetString(0), reader.GetInt64(1)));
-        }
-
-        return statements;
     }
 }

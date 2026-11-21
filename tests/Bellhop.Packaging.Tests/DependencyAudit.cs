@@ -120,6 +120,13 @@ public static class DependencyAudit
             .DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
             .Select(p => $"TECH-36 TECH-48: {packageId} depends on {p.Id} {p.Version}; the SQL stores use plain ADO.NET, without EF Core or Dapper.");
 
+    /// <summary>The dashboard's live updates are Server-Sent Events: no package may bring in SignalR, client or server.</summary>
+    public static IEnumerable<string> SignalRViolations(string packageId, RuntimeDependencies dependencies) =>
+        dependencies.Packages
+            .Where(p => p.Id.Contains("SignalR", StringComparison.OrdinalIgnoreCase))
+            .DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(p => $"TECH-89: {packageId} depends on {p.Id} {p.Version}; the dashboard's live updates use Server-Sent Events, not SignalR.");
+
     public static Func<string, string, string?> AuthorsFromPackageFolders(string assetsJson)
     {
         using var document = JsonDocument.Parse(assetsJson);

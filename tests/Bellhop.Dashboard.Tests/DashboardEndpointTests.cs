@@ -1,6 +1,8 @@
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
+using Bellhop.Nodes;
+using Bellhop.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -47,7 +49,7 @@ public sealed class DashboardEndpointTests
         {
             a.MapGet("/control", () => "ok").RequireAuthorization(TestAuth.StaffPolicy);
             return a.MapBellhopDashboard(TestApp.Path).RequireAuthorization(TestAuth.StaffPolicy);
-        });
+        }, recordingStore: false);
         await app.StartAsync();
 
         foreach (var principal in new[] { Principal.Anonymous, Other, Staff })
@@ -55,7 +57,9 @@ public sealed class DashboardEndpointTests
             var control = (await app.GetAsync("/control", principal)).StatusCode;
             foreach (var endpoint in DashboardAccessTests.Classify(app.DashboardEndpoints()))
             {
-                (await app.SendAsync(endpoint.Method, endpoint.Path, principal)).StatusCode.Should().Be(control, $"{principal} -> {endpoint.Path}");
+                // Disposed, so the event stream ends.
+                using var response = await app.SendAsync(endpoint.Method, endpoint.Path, principal);
+                response.StatusCode.Should().Be(control, $"{principal} -> {endpoint.Path}");
             }
         }
     }
@@ -151,26 +155,63 @@ public sealed class DashboardEndpointTests
 
     [Fact]
     [Trait("Req", "TECH-92")]
+    [Trait("Req", "TECH-89")]
     public async Task EveryDocumentedRead_AnswersWithTheDocumentedProperties()
     {
-        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path));
+        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), recordingStore: false);
         await app.StartAsync();
+
+        // A node record, so the nested node objects are checked too.
+        await app.App.Services.GetRequiredService<IJobStore>().RecordHeartbeatAsync(new NodeHeartbeat("worker-1", []), TestContext.Current.CancellationToken);
         var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
         var schemas = document.GetProperty("components").GetProperty("schemas");
 
         foreach (var path in document.GetProperty("paths").EnumerateObject())
         {
-            var schemaRef = path.Value.GetProperty("get").GetProperty("responses").GetProperty("200")
-                .GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString()!;
-            var schema = schemas.GetProperty(schemaRef.Split('/')[^1]);
-            var documented = schema.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToList();
+            var content = path.Value.GetProperty("get").GetProperty("responses").GetProperty("200").GetProperty("content");
+            var mediaType = content.EnumerateObject().Should().ContainSingle(path.Name).Subject;
+            if (mediaType.Name == EventStream.ContentType)
+            {
+                // The stream's events carry the Overview, so their data answers with its properties.
+                await using var stream = await app.OpenStreamAsync("/jobs/api" + path.Name);
+                ShouldMatch(await stream.NextOverviewAsync(), schemas.GetProperty("Overview"), schemas, path.Name + " overview event");
+                continue;
+            }
 
+            mediaType.Name.Should().Be("application/json", path.Name);
             var response = await Json.ReadAsync(await app.GetAsync("/jobs/api" + path.Name));
-
-            response.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(documented, path.Name);
-            schema.GetProperty("required").EnumerateArray().Select(r => r.GetString()).Should().BeEquivalentTo(documented, path.Name);
+            ShouldMatch(response, Resolve(mediaType.Value.GetProperty("schema"), schemas), schemas, path.Name);
         }
     }
+
+    /// <summary>
+    /// The value has exactly the documented properties, all required, and so does every object nested in it whose
+    /// schema the document names.
+    /// </summary>
+    private static void ShouldMatch(JsonElement value, JsonElement schema, JsonElement schemas, string at)
+    {
+        if (schema.TryGetProperty("properties", out var properties))
+        {
+            value.ValueKind.Should().Be(JsonValueKind.Object, at);
+            var documented = properties.EnumerateObject().Select(p => p.Name).ToList();
+            value.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(documented, at);
+            schema.GetProperty("required").EnumerateArray().Select(r => r.GetString()).Should().BeEquivalentTo(documented, at);
+            foreach (var property in properties.EnumerateObject())
+            {
+                ShouldMatch(value.GetProperty(property.Name), Resolve(property.Value, schemas), schemas, $"{at}.{property.Name}");
+            }
+        }
+        else if (schema.TryGetProperty("items", out var items) && value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in value.EnumerateArray())
+            {
+                ShouldMatch(item, Resolve(items, schemas), schemas, $"{at}[]");
+            }
+        }
+    }
+
+    private static JsonElement Resolve(JsonElement schema, JsonElement schemas) =>
+        schema.TryGetProperty("$ref", out var reference) ? schemas.GetProperty(reference.GetString()!.Split('/')[^1]) : schema;
 
     [Fact]
     [Trait("Req", "TECH-92")]

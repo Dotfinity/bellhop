@@ -1,7 +1,12 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Bellhop.Storage;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Bellhop.Dashboard;
 
@@ -20,6 +25,21 @@ internal static class DashboardApi
         var endpoints = dashboard.Endpoints;
         endpoints.Map(HttpMethods.Get, Prefix + "/access", DashboardPermission.View, WriteAccessAsync);
         endpoints.Map(HttpMethods.Get, DocumentRoute, DashboardPermission.View, context => WriteDocumentAsync(context, dashboard.Path));
+
+        var services = dashboard.Services;
+        var time = services.GetRequiredService<TimeProvider>();
+        var stopping = services.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None;
+        var overview = new DashboardOverview(
+            dashboard.Path,
+            services.GetRequiredService<NodeStore>(),
+            time,
+            services.GetRequiredService<IOptions<BellhopOptions>>(),
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(MappedDashboard.LogCategory),
+            stopping);
+        var events = new DashboardEvents(overview, time, stopping);
+        endpoints.Map(HttpMethods.Get, Prefix + "/overview", DashboardPermission.View, overview.WriteAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/events", DashboardPermission.View, events.StreamAsync);
+        DashboardAssets.Map(endpoints);
     }
 
     /// <summary>The embedded OpenAPI document, as written in the package.</summary>

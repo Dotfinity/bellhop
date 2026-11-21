@@ -111,6 +111,18 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
             .Should().BeEmpty();
 
     [Fact]
+    [Trait("Req", "TECH-89")]
+    public void NoPackage_DependsOnSignalR_AndTheDashboardsNuspecNamesNone()
+    {
+        Repository.PackableProjects
+            .SelectMany(p => DependencyAudit.SignalRViolations(Path.GetFileNameWithoutExtension(p), RuntimeDependenciesOf(p)))
+            .Should().BeEmpty();
+
+        var dashboard = Packages.Should().ContainSingle(p => p.Id == "Bellhop.Dashboard").Subject;
+        dashboard.Dependencies.Select(d => d.Id).Should().NotContain(id => id.Contains("SignalR", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     [Trait("Req", "TECH-37")]
     [Trait("Req", "TECH-124")]
     public void PostgreSqlStore_ShipsAsBellhopPostgreSql_OnNpgsqlAndTheCore()

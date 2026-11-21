@@ -42,6 +42,70 @@
           }
         }
       }
+    },
+    "/overview": {
+      "get": {
+        "operationId": "getOverview",
+        "summary": "Job counts by state, the last minute's throughput and failures, the worker nodes, and whether a worker is running",
+        "description": "Read from the store at most once per PollInterval, however many requests ask; within that time every request gets the same answer.",
+        "responses": {
+          "200": {
+            "description": "The overview.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Overview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "description": "The Bellhop node has not finished starting, or the store could not be read.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/events": {
+      "get": {
+        "operationId": "getEvents",
+        "summary": "Live updates, as a Server-Sent Events stream",
+        "description": "A text/event-stream that stays open. It starts with a comment, sends an event named overview whose data is the Overview as one line of JSON as soon as it can read it, and again each time it changes, checked once per PollInterval. Comment lines keep the stream from looking idle at least every 15 seconds. While the store cannot be read it sends nothing new. It ends when the host stops. A client that receives no event should poll GET /overview instead, as the dashboard's own pages do.",
+        "responses": {
+          "200": {
+            "description": "The stream.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "Server-Sent Events; each overview event's data is an Overview."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/NotStarted"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -78,6 +142,173 @@
           "readOnly": {
             "type": "boolean",
             "description": "Whether the dashboard refuses every operate action, whatever the permission."
+          }
+        }
+      },
+      "Overview": {
+        "type": "object",
+        "description": "What the dashboard's overview page shows, as the store reported it at one time.",
+        "additionalProperties": false,
+        "required": [
+          "counts",
+          "recent",
+          "nodes",
+          "worker"
+        ],
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/JobCountsByState"
+          },
+          "recent": {
+            "$ref": "#/components/schemas/RecentOutcomes"
+          },
+          "nodes": {
+            "type": "array",
+            "description": "Every worker node the store has a record of, alive or lost, ordered by id. Nodes without the worker send no heartbeat, so they are not listed.",
+            "items": {
+              "$ref": "#/components/schemas/WorkerNode"
+            }
+          },
+          "worker": {
+            "$ref": "#/components/schemas/WorkerStatus"
+          }
+        }
+      },
+      "JobCountsByState": {
+        "type": "object",
+        "description": "How many jobs the store holds in each state; every state is present.",
+        "additionalProperties": false,
+        "required": [
+          "scheduled",
+          "enqueued",
+          "processing",
+          "succeeded",
+          "failed",
+          "deadLettered",
+          "cancelled",
+          "awaiting",
+          "unroutable"
+        ],
+        "properties": {
+          "scheduled": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many jobs are scheduled."
+          },
+          "enqueued": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many jobs are enqueued."
+          },
+          "processing": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many jobs are processing."
+          },
+          "succeeded": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many jobs are succeeded."
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many jobs are failed and wait for a retry."
+          },
+          "deadLettered": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many jobs are dead-lettered."
+          },
+          "cancelled": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many jobs are cancelled."
+          },
+          "awaiting": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many jobs are awaiting."
+          },
+          "unroutable": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many jobs are unroutable."
+          }
+        }
+      },
+      "RecentOutcomes": {
+        "type": "object",
+        "description": "What finished in the last minute, by the store's clock.",
+        "additionalProperties": false,
+        "required": [
+          "seconds",
+          "succeeded",
+          "failedAttempts"
+        ],
+        "properties": {
+          "seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How far back from the store's current time the counts reach, in seconds: 60."
+          },
+          "succeeded": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Throughput: how many jobs succeeded in that time."
+          },
+          "failedAttempts": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Failures: how many attempts failed in that time, whether the job was retried, dead-lettered or its run was lost with its lease; attempts given back at shutdown and cancellations are not failures. Jobs removed by retention no longer count."
+          }
+        }
+      },
+      "WorkerNode": {
+        "type": "object",
+        "description": "A worker node as the store records it.",
+        "additionalProperties": false,
+        "required": [
+          "node",
+          "alive",
+          "lastHeartbeatAt"
+        ],
+        "properties": {
+          "node": {
+            "type": "string",
+            "description": "The node's id."
+          },
+          "alive": {
+            "type": "boolean",
+            "description": "Whether its last heartbeat is within NodeLostAfter of the store's current time; at exactly NodeLostAfter it is lost."
+          },
+          "lastHeartbeatAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the store recorded its last heartbeat, in UTC by the store's clock."
+          }
+        }
+      },
+      "WorkerStatus": {
+        "type": "object",
+        "description": "Whether a worker is running.",
+        "additionalProperties": false,
+        "required": [
+          "running",
+          "lastSeenAt"
+        ],
+        "properties": {
+          "running": {
+            "type": "boolean",
+            "description": "Whether any node with the worker registered sent a heartbeat within NodeLostAfter. While it is false, enqueued and scheduled jobs will not run, and every dashboard page shows a banner saying so."
+          },
+          "lastSeenAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The latest heartbeat of any worker node, in UTC by the store's clock; null when no worker has ever connected to this store."
           }
         }
       },

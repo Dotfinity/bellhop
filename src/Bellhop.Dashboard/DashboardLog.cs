@@ -31,4 +31,18 @@ internal static partial class DashboardLog
             "read, though never operate. Add RequireAuthorization or RequirePermissionPolicies to the dashboard to choose who " +
             "can view and operate it.")]
     public static partial void ProtectedOnlyByFallbackPolicy(ILogger logger, string path);
+
+    [LoggerMessage(EventId = 3005, EventName = "DashboardOverviewReadFailed", Level = LogLevel.Warning,
+        Message = "The Bellhop dashboard at {Path} could not read the overview from the store (failed reads in a row: " +
+            "{FailedReads}); open pages keep what they showed and the next update tries again. While the failures last, " +
+            "they are logged at Debug as DashboardOverviewReadStillFailing, and here again once a minute.")]
+    public static partial void OverviewReadFailed(ILogger logger, string path, int failedReads, Exception exception);
+
+    [LoggerMessage(EventId = 3006, EventName = "DashboardOverviewReadStillFailing", Level = LogLevel.Debug,
+        Message = "The Bellhop dashboard at {Path} still could not read the overview from the store (failed reads in a row: {FailedReads}).")]
+    public static partial void OverviewReadStillFailing(ILogger logger, string path, int failedReads, Exception exception);
+
+    [LoggerMessage(EventId = 3007, EventName = "DashboardOverviewReadRecovered", Level = LogLevel.Information,
+        Message = "The Bellhop dashboard at {Path} reads the overview from the store again, after {FailedReads} failed reads in a row.")]
+    public static partial void OverviewReadRecovered(ILogger logger, string path, int failedReads);
 }

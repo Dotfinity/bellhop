@@ -24,6 +24,18 @@ Every package under `src/` is a first-party package, and the gate holds each one
 - It does not depend on a distributed-lock library. Coordination lives in the job store.
 - The core package `Bellhop` depends only on the BCL and `Microsoft.Extensions.*`, never on ASP.NET Core or Entity Framework Core, and builds without trim warnings.
 
+## Changing the dashboard's front end
+
+The dashboard's pages are a React app in `src/Bellhop.Dashboard/ui`, built with Vite, Tailwind CSS, shadcn/ui and Magic UI. The shadcn/ui and Magic UI components are copied into `ui/src/components`, never referenced as packages. The built files in `ui/dist` are committed and embedded in the package, so the .NET build and the gate need no Node.js. After you change anything under `ui/`, rebuild with Node.js 20.19 or later and commit `ui/dist` and `ui/dist.sha256` with the change:
+
+```bash
+cd src/Bellhop.Dashboard/ui
+npm ci
+npm run build
+```
+
+The gate fails while `ui/dist.sha256` does not match the sources. Pin every npm package to an exact version, with a permissive licence. Only the free, MIT-licensed Magic UI components may be used, never Magic UI Pro. Pages load nothing from another origin, use only relative URLs, and run no inline script.
+
 ## Issues
 
 Issues are triaged on a best-effort basis. Please don't report security problems in issues; follow [SECURITY.md](SECURITY.md).

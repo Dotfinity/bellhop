@@ -16,6 +16,8 @@ namespace Bellhop.Dashboard;
 /// </summary>
 internal sealed class MappedDashboard : IMappedDashboard
 {
+    public const string LogCategory = "Bellhop.Dashboard";
+
     private const string AnonymousName = "anonymous";
     private const string UnnamedName = "unnamed";
 
@@ -32,7 +34,7 @@ internal sealed class MappedDashboard : IMappedDashboard
     {
         Path = path;
         _services = services;
-        _logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Bellhop.Dashboard");
+        _logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(LogCategory);
         Endpoints = new DashboardEndpointDataSource(path, Guard);
     }
 
@@ -40,6 +42,9 @@ internal sealed class MappedDashboard : IMappedDashboard
     public string Path { get; }
 
     public DashboardEndpointDataSource Endpoints { get; }
+
+    /// <summary>The application's services.</summary>
+    public IServiceProvider Services => _services;
 
     public void SetReadOnly() => Configure(() => _readOnly = true);
 

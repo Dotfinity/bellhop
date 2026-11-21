@@ -40,6 +40,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _waitingStartCalls;
     private int _cleanupCalls;
     private int _workWaits;
+    private int _jobCountReads;
+    private int _nodeReads;
     private Exception? _schemaFailure;
 
     public IJobStore Inner => inner;
@@ -682,7 +684,14 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct) =>
         DeleteFailure is { } failure ? Task.FromException<JobInfo?>(failure) : inner.DeleteJobAsync(jobId, ct);
 
-    public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => inner.GetNodesAsync(ct);
+    /// <summary>The node-record reads that reached this store.</summary>
+    public int NodeReads => Volatile.Read(ref _nodeReads);
+
+    public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct)
+    {
+        Interlocked.Increment(ref _nodeReads);
+        return inner.GetNodesAsync(ct);
+    }
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => inner.GetSchedulingLagAsync(ct);
 
@@ -853,7 +862,30 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return WaitForWork is { } wait ? wait(ct) : inner.WaitForWorkAsync(ct);
     }
 
-    public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct) => inner.GetJobCountsAsync(window, ct);
+    /// <summary>The job-count reads that reached this store, failed ones included.</summary>
+    public int JobCountReads => Volatile.Read(ref _jobCountReads);
+
+    /// <summary>When set, every job-count read throws it.</summary>
+    public Exception? JobCountsFailure { get; set; }
+
+    /// <summary>When set, every job-count read waits for it before it reaches the inner store.</summary>
+    public Task? HoldJobCounts { get; set; }
+
+    public async Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _jobCountReads);
+        if (HoldJobCounts is { } hold)
+        {
+            await hold.WaitAsync(ct);
+        }
+
+        if (JobCountsFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        return await inner.GetJobCountsAsync(window, ct);
+    }
 
     public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => inner.AddAsync(jobId, index, value, ct);
 

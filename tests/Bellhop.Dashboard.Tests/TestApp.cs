@@ -12,8 +12,8 @@ namespace Bellhop.Dashboard.Tests;
 
 /// <summary>
 /// A web application in an in-process test server, built the way the core's test hosts are: only the configuration a
-/// test adds besides the canary secrets, every log entry and every response scanned for them, and Bellhop's events
-/// and the recording store's calls in one ordered list.
+/// test adds besides the canary secrets, every log entry and every response scanned for them (an event stream by the
+/// <see cref="EventStream"/> that reads it), and Bellhop's events and the recording store's calls in one ordered list.
 /// </summary>
 internal sealed class TestApp : IAsyncDisposable
 {
@@ -138,10 +138,15 @@ internal sealed class TestApp : IAsyncDisposable
             request.Headers.Host = host;
         }
 
-        return Client.SendAsync(request, TestContext.Current.CancellationToken);
+        // Headers first: an event stream never ends, so its body is read by the test, never here.
+        return Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
     }
 
     public Task<HttpResponseMessage> GetAsync(string path, Principal? principal = null) => SendAsync(HttpMethod.Get, path, principal);
+
+    /// <summary>Opens the dashboard's event stream and checks it is one.</summary>
+    public async Task<EventStream> OpenStreamAsync(string path = Path + "/api/events", Principal? principal = null) =>
+        await EventStream.FromAsync(await SendAsync(HttpMethod.Get, path, principal), path);
 
     /// <summary>Every endpoint the dashboards of this app map, as the host serves them.</summary>
     public IReadOnlyList<RouteEndpoint> DashboardEndpoints() =>
@@ -162,9 +167,16 @@ internal sealed class TestApp : IAsyncDisposable
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var response = await base.SendAsync(request, cancellationToken);
+            SecretScan.Scan(response.Headers.ToString(), $"The headers of the response to {request.Method} {request.RequestUri}");
+
+            // A stream stays open, so it is not read to its end here: the test scans what it reads (EventStream).
+            if (response.Content.Headers.ContentType?.MediaType == EventStream.ContentType)
+            {
+                return response;
+            }
+
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             SecretScan.Scan(body, $"The dashboard's response to {request.Method} {request.RequestUri}");
-            SecretScan.Scan(response.Headers.ToString(), $"The headers of the response to {request.Method} {request.RequestUri}");
             return response;
         }
     }

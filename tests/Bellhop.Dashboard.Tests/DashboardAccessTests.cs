@@ -58,7 +58,9 @@ public sealed class DashboardAccessTests
             foreach (var endpoint in endpoints)
             {
                 var before = await app.WrittenAsync();
-                var response = await app.SendAsync(endpoint.Method, endpoint.Path, principal);
+
+                // Disposed, so a stream the endpoint opened ends rather than staying open for the rest of the run.
+                using var response = await app.SendAsync(endpoint.Method, endpoint.Path, principal);
                 var written = await app.WrittenAsync() - before;
                 var status = (int)response.StatusCode;
                 var served = status is >= 200 and < 300;
