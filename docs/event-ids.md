@@ -5,7 +5,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 | Range | Package | Events |
 |---|---|---|
 | 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules |
-| 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue |
+| 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000–4999 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
 
@@ -208,7 +208,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2173 | RecurringConfigurationRefused | Warning | Bellhop did not apply the changed recurring jobs of configuration section Bellhop:RecurringJobs, and keeps every one it declared before, unchanged. It tries again at each scheduler pass, and logs again only when the problems change: {Problems} |
 | 2174 | RecurringDeclarationNotApplied | Warning | This node declares the recurring job "{RecurringJobName}" in {Origin}, but the store has a recurring job of that name with origin {StoredOrigin}, so this node leaves it as it is. To move the job to {Origin}, remove its declaration from {StoredOrigin}; once the stored job is orphaned, remove it, and a node that declares it in {Origin} creates it again. |
 | 2190 | ContinuationEnqueued | Debug | Continuation {JobId} ("{JobName}") of job {ParentId} was enqueued, as its parent's outcome released it. |
-| 2191 | ContinuationCancelled | Information | Continuation {JobId} ("{JobName}") of job {ParentId} was cancelled with its parent's outcome, and its history records why: its parent succeeded and its condition is OnFailure, or its parent, or a job further up the chain, was cancelled. It does not run, and requeuing the parent does not bring it back. |
+| 2191 | ContinuationCancelled | Information | Continuation {JobId} ("{JobName}") of job {ParentId} was cancelled with its parent's outcome, and its history records why: its parent succeeded and its condition is OnFailure, or its parent, or a job further up the chain, was cancelled, deleted or removed by retention. It does not run, and requeuing the parent does not bring it back. |
 | 2192 | ContinuationAdded | Debug | Continuation {JobId} ("{JobName}") was added to job {ParentId} with condition {Condition}, and stored {State}. |
 | 2193 | ChainCreated | Debug | A chain of {StepCount} steps was stored, {CreatedCount} of them new jobs, starting with job {FirstJobId}. |
 | 2200 | JobsCreationFailed | Error | Bellhop could not create the {Count} jobs of a bulk enqueue. The failure is thrown to the caller. When the store failed or did not answer, the jobs may still have been stored, all of them and never only some, and calling again can create them twice unless they have unique keys. |
@@ -219,6 +219,12 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2212 | ThrottleUnchanged | Debug | Throttle key "{Key}" already had {Setting}; nothing changed. |
 | 2213 | ThrottleChangeFailed | Error | Bellhop could not {Action}. The failure is thrown to the caller. When the store failed or did not answer, the change may still have been made; calling again is safe. |
 | 2220 | JobCreatedInTransaction | Debug | Job {JobId} ("{JobName}") was created in queue "{Queue}" inside the application's database transaction; it exists only once that transaction commits, and no OnEnqueued event is raised for it. |
+| 2230 | BatchCreated | Debug | Batch {BatchId} ("{BatchName}") was stored {State} with {CreatedCount} of its {MemberCount} member jobs created new and {ContinuationCount} batch continuations. |
+| 2231 | BatchStateChanged | Information | Batch {BatchId} ("{BatchName}") is now {State}: every member it was created with has finished, and it is Succeeded when every one succeeded, Completed otherwise. The batch continuations this releases were enqueued. |
+| 2232 | BatchContinuationEnqueued | Debug | Batch continuation {JobId} ("{JobName}") of batch {BatchId} was enqueued, as its batch's outcome released it. |
+| 2233 | BatchContinuationCancelled | Information | Batch continuation {JobId} ("{JobName}") of batch {BatchId} was cancelled because retention removed its batch while it still awaited it. It does not run. |
+| 2234 | BatchRemoved | Information | Batch {BatchId} ("{BatchName}"), {State}, was removed by retention cleanup on node {Node} with its {MemberCount} stored members, each past its state's retention. |
+| 2235 | BatchReadFailed | Error | Bellhop could not read batch {BatchId} from the store. The failure is thrown to the caller. |
 
 ### Bellhop.Dashboard
 

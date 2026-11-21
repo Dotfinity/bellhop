@@ -119,4 +119,29 @@ public enum JobTransitionReason
     /// parent was dead-lettered or, for a parent already dead-lettered, when it was added.
     /// </summary>
     ParentDeadLettered = 20,
+
+    /// <summary>
+    /// The job is a continuation that was awaiting its parent, and the parent was deleted, removed by retention, or removed
+    /// together with its batch, so it was cancelled: nothing it waits for is left to release it.
+    /// </summary>
+    ParentRemoved = 21,
+
+    /// <summary>
+    /// The job is an OnBatchSucceeded or OnBatchCompleted continuation and its batch succeeded, every member having
+    /// succeeded, so it was enqueued: when the batch succeeded or, for a batch none of whose members was created, when the
+    /// batch was created.
+    /// </summary>
+    BatchSucceeded = 22,
+
+    /// <summary>
+    /// The job is an OnBatchCompleted continuation and its batch completed, every member having finished and at least one
+    /// not succeeded, so it was enqueued.
+    /// </summary>
+    BatchCompleted = 23,
+
+    /// <summary>
+    /// The job is a batch continuation that was awaiting its batch, and the batch was removed by retention, so it was
+    /// cancelled: an OnBatchSucceeded continuation of a batch that stayed completed.
+    /// </summary>
+    BatchRemoved = 24,
 }

@@ -232,8 +232,8 @@ public sealed class ContinuationRaceTests(PostgresServer server)
                     start.Wait(Ct);
                     Thread.SpinWait(spins[3]);
                     return byRetention
-                        ? (await nodeA.RemoveExpiredJobsAsync(day, day, day, 100, Ct)).Select(j => j.Id).ToList()
-                        : [(await nodeA.DeleteJobAsync(parent, Ct))!.Id];
+                        ? (await nodeA.RemoveExpiredJobsAsync(day, day, day, 100, "cleaner", Ct)).Jobs.Select(j => j.Id).ToList()
+                        : [(await nodeA.DeleteJobAsync(parent, "operator", Ct))!.Job.Id];
                 },
                 Ct);
             start.Set();
@@ -243,7 +243,7 @@ public sealed class ContinuationRaceTests(PostgresServer server)
             {
                 // The retention pass skipped the parent while an add held it; the next pass removes it.
                 byRetention.Should().BeTrue($"round {round}: a delete waits for the add");
-                (await nodeA.RemoveExpiredJobsAsync(day, day, day, 100, Ct)).Select(j => j.Id).Should().Contain(parent);
+                (await nodeA.RemoveExpiredJobsAsync(day, day, day, 100, "cleaner", Ct)).Jobs.Select(j => j.Id).Should().Contain(parent);
             }
 
             (await nodeA.GetJobAsync(parent, Ct)).Should().BeNull($"round {round}");

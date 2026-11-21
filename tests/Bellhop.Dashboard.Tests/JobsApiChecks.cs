@@ -300,7 +300,7 @@ internal static class JobsApiChecks
             var removed = random.Pick(created);
             if ((await api.Store.GetJobAsync(removed, Ct))!.State != JobState.Processing)
             {
-                (await api.Store.DeleteJobAsync(removed, Ct)).Should().NotBeNull();
+                (await api.Store.DeleteJobAsync(removed, "operator", Ct)).Should().NotBeNull();
             }
         }
 
@@ -534,7 +534,7 @@ internal static class JobsApiChecks
     public static async Task AnUnknownMalformedOrDeletedId_Is404WithTheSameDetailAsync(JobsApi api)
     {
         var deleted = await api.Jobs.CreateAsync(JobState.Succeeded);
-        (await api.Store.DeleteJobAsync(deleted, Ct)).Should().NotBeNull();
+        (await api.Store.DeleteJobAsync(deleted, "operator", Ct)).Should().NotBeNull();
         var kept = await api.Jobs.CreateAsync();
 
         foreach (var (id, what) in new[]

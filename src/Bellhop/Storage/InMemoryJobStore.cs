@@ -25,7 +25,7 @@ namespace Bellhop.Storage;
 /// ids and lease tokens included. Nothing depends on hash order, random numbers or the real clock.
 /// </para>
 /// <para>
-/// Job ids and lease tokens are per-instance counters written as 19 digits. Index queries page ids in ordinal order,
+/// Job ids, batch ids and lease tokens are per-instance counters written as 19 digits. Index queries page ids in ordinal order,
 /// which is the order the jobs were created in. Of the optional <see cref="StoreCapabilities"/> it reports only
 /// <see cref="StoreCapabilities.ResultStorage"/>.
 /// </para>
@@ -105,8 +105,9 @@ public sealed class InMemoryJobStore : IJobStore
     // The recurring jobs with a waiting occurrence: exactly the ones a waiting start can move.
     private readonly SortedSet<string> _waitingNames = new(StringComparer.Ordinal);
 
-    // Batches written by tests until batches exist: whether each has succeeded. Members name their batch.
-    private readonly Dictionary<string, bool> _batchSucceeded = new(StringComparer.Ordinal);
+    // Every stored batch by id, each with its stored members and its batch continuations, so a member's write moves its
+    // batch without a scan of the jobs.
+    private readonly Dictionary<string, StoredBatch> _batches = new(StringComparer.Ordinal);
 
     // The outcome last recorded for each recurring job name, written by the occurrences themselves.
     private readonly Dictionary<string, RecurringJobOutcome> _lastOutcomes = new(StringComparer.Ordinal);
@@ -129,6 +130,7 @@ public sealed class InMemoryJobStore : IJobStore
     private NotificationRuleSet? _notificationRules;
     private long _lastDeliveryId;
     private long _lastId;
+    private long _lastBatchId;
     private long _lastOccurrenceId;
     private long _lastMissId;
     private long _lastLeaseToken;
@@ -435,7 +437,7 @@ public sealed class InMemoryJobStore : IJobStore
             job.LeaseToken = null;
             job.LeaseExpiresAt = null;
             job.Record(JobState.Processing, JobState.Succeeded, now, node, JobTransitionReason.Succeeded);
-            return Task.FromResult<ResolvedContinuations?>(ResolveContinuations(job, now, node));
+            return Task.FromResult<ResolvedContinuations?>(Finished(job, now, node));
         }
     }
 
@@ -492,7 +494,7 @@ public sealed class InMemoryJobStore : IJobStore
 
             job.Record(JobState.Processing, state, now, node, reason, failure);
             return Task.FromResult<ResolvedContinuations?>(
-                state == JobState.DeadLettered ? ResolveContinuations(job, now, node) : ResolvedContinuations.None);
+                state == JobState.DeadLettered ? Finished(job, now, node) : ResolvedContinuations.None);
         }
     }
 
@@ -528,7 +530,7 @@ public sealed class InMemoryJobStore : IJobStore
                 .ToList();
 
             var recovered = new List<JobInfo>(expired.Count);
-            List<JobInfo>? continuations = null;
+            var resolution = new Resolution();
             foreach (var job in expired)
             {
                 var state = job.Attempt >= job.MaxAttempts ? JobState.DeadLettered
@@ -547,12 +549,12 @@ public sealed class InMemoryJobStore : IJobStore
                 recovered.Add(job.ToInfo());
                 if (state != JobState.Enqueued)
                 {
-                    ResolveContinuations(job, now, node, ref continuations);
+                    ResolveContinuations(job, now, node, resolution);
+                    MoveBatchOf(job, now, node, resolution);
                 }
             }
 
-            return Task.FromResult(new LeaseRecovery(
-                recovered, continuations is null ? ResolvedContinuations.None : new ResolvedContinuations(continuations)));
+            return Task.FromResult(new LeaseRecovery(recovered, resolution.ToResult()));
         }
     }
 
@@ -640,7 +642,7 @@ public sealed class InMemoryJobStore : IJobStore
             job.LeaseToken = null;
             job.LeaseExpiresAt = null;
             job.Record(JobState.Processing, JobState.Cancelled, now, node, JobTransitionReason.Cancelled, failure);
-            return Task.FromResult<ResolvedContinuations?>(ResolveContinuations(job, now, node));
+            return Task.FromResult<ResolvedContinuations?>(Finished(job, now, node));
         }
     }
 
@@ -757,25 +759,33 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct)
+    public Task<JobDeletion?> DeleteJobAsync(JobId jobId, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
+        JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
         lock (_gate)
         {
             if (_jobs.GetValueOrDefault(jobId) is not { } job)
             {
-                return Task.FromResult<JobInfo?>(null);
+                return Task.FromResult<JobDeletion?>(null);
             }
 
             var found = job.ToInfo();
-            if (job.State != JobState.Processing)
+            if (job.State == JobState.Processing)
             {
-                Remove([job]);
+                return Task.FromResult<JobDeletion?>(new JobDeletion(found));
             }
 
-            return Task.FromResult<JobInfo?>(found);
+            var now = Now();
+            var resolution = new Resolution();
+            CancelOrphans(job, now, node, resolution);
+            Remove([job]);
+
+            // After the removal, which takes the member out of its batch: a deleted member counts as finished and not succeeded.
+            MoveBatchOf(job, now, node, resolution);
+            return Task.FromResult<JobDeletion?>(new JobDeletion(found, resolution.ToResult()));
         }
     }
 
@@ -1104,33 +1114,33 @@ public sealed class InMemoryJobStore : IJobStore
 
     /// <inheritdoc/>
     /// <remarks>This store scans its jobs for each call, and removes the expired ones in ascending id order.</remarks>
-    public Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
-        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct)
+    public Task<JobRemoval> RemoveExpiredJobsAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(succeededRetention, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(cancelledRetention, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(deadLetteredRetention, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
         lock (_gate)
         {
             var now = Now();
             var expired = _jobs.Values
-                .Where(job => job.State switch
-                    {
-                        JobState.Succeeded => now - job.EnteredStateAt > succeededRetention,
-                        JobState.Cancelled => now - job.EnteredStateAt > cancelledRetention,
-                        JobState.DeadLettered => now - job.EnteredStateAt > deadLetteredRetention,
-                        _ => false,
-                    }
-                    && !(job.BatchId is { } batch && !_batchSucceeded[batch]))
+                .Where(job => HasExpired(job, now, succeededRetention, cancelledRetention, deadLetteredRetention) && !IsHeldByBatch(job))
                 .OrderBy(job => job.Id, ByValue)
                 .Take(maxCount)
                 .ToList();
             var removed = expired.ConvertAll(job => job.ToInfo());
+            var resolution = new Resolution();
+            foreach (var job in expired)
+            {
+                CancelOrphans(job, now, node, resolution);
+            }
+
             Remove(expired);
-            return Task.FromResult<IReadOnlyList<JobInfo>>(removed);
+            return Task.FromResult(new JobRemoval(removed, resolution.ToResult()));
         }
     }
 
@@ -1675,6 +1685,187 @@ public sealed class InMemoryJobStore : IJobStore
             "inside a database transaction on it, and nothing was stored.");
     }
 
+    /// <inheritdoc/>
+    public Task<BatchCreation> CreateBatchAsync(NewBatch batch, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        JobTransition.RequireNode(node, nameof(node));
+        if (batch.Members.Count == 0)
+        {
+            throw new ArgumentException("A batch has at least one member.", nameof(batch));
+        }
+
+        foreach (var member in batch.Members)
+        {
+            ContinuationRules.RequireNoTime(member, nameof(batch));
+        }
+
+        foreach (var continuation in batch.Continuations)
+        {
+            ContinuationRules.RequireBatchCondition(continuation.Condition, nameof(batch));
+            ContinuationRules.RequireNoTime(continuation.Job, nameof(batch));
+            if (continuation.Job.ParentId is not null)
+            {
+                throw new ArgumentException("A batch continuation continues its batch, not a job, so it has no parent id.", nameof(batch));
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            // Every job is decided before anything is written, so a refused one leaves the store as it was. The ids the
+            // stored jobs will take are known, as nothing else takes one under the lock.
+            var planned = new List<(NewJob Job, JobId Id, ContinuationCondition? Condition)>();
+            var keysInBatch = new Dictionary<string, JobId>(StringComparer.Ordinal);
+            var members = new List<JobCreation>(batch.Members.Count);
+            var continuations = new List<JobCreation>(batch.Continuations.Count);
+
+            // Null when the job is planned; otherwise whether its key's holder ends the call under the Error policy.
+            bool? Duplicate(NewJob job, List<JobCreation> creations)
+            {
+                var holder = job.UniqueKey is not { } key ? null
+                    : keysInBatch.TryGetValue(key, out var earlier) ? earlier
+                    : FindKeyHolder(key)?.Id;
+                if (holder is null)
+                {
+                    return null;
+                }
+
+                creations.Add(new JobCreation(holder, JobCreationOutcome.Duplicate));
+                return job.DuplicatePolicy == DuplicatePolicy.Error;
+            }
+
+            JobId Plan(NewJob job, ContinuationCondition? condition)
+            {
+                var id = IdOf(_lastId + planned.Count + 1);
+                planned.Add((job, id, condition));
+                if (job.UniqueKey is { } taken)
+                {
+                    keysInBatch[taken] = id;
+                }
+
+                return id;
+            }
+
+            foreach (var member in batch.Members)
+            {
+                switch (Duplicate(member, members))
+                {
+                    case true:
+                        return Task.FromResult(new BatchCreation(null, null, members, continuations));
+                    case null:
+                        members.Add(new JobCreation(Plan(member, condition: null), JobCreationOutcome.Created, JobState.Enqueued));
+                        break;
+                }
+            }
+
+            var memberCount = planned.Count;
+            var state = BatchRules.StateAtCreation(memberCount);
+            foreach (var continuation in batch.Continuations)
+            {
+                switch (Duplicate(continuation.Job, continuations))
+                {
+                    case true:
+                        return Task.FromResult(new BatchCreation(null, null, members, continuations));
+                    case null:
+                        var released = BatchRules.Release(state, continuation.Condition) is not null;
+                        continuations.Add(new JobCreation(
+                            Plan(continuation.Job, continuation.Condition), JobCreationOutcome.Created,
+                            released ? JobState.Enqueued : JobState.Awaiting));
+                        break;
+                }
+            }
+
+            var now = Now();
+            var stored = new StoredBatch(Digits(++_lastBatchId), batch.Name, memberCount, now) { State = state };
+            _batches.Add(stored.Id, stored);
+            foreach (var (job, id, condition) in planned)
+            {
+                var (jobState, reason) = condition is not { } given ? (JobState.Enqueued, JobTransitionReason.Created)
+                    : BatchRules.Release(state, given) is { } release ? (JobState.Enqueued, release)
+                    : (JobState.Awaiting, JobTransitionReason.Created);
+                var created = Insert(job, jobState, now, scheduledAt: null, retryAt: null, condition, batchId: stored.Id);
+                if (created.Id != id)
+                {
+                    throw new InvalidOperationException(
+                        $"The in-memory store gave a batch job the id {created.Id}, not the {id} it decided the batch with.");
+                }
+
+                created.Record(null, jobState, now, node, reason);
+                if (condition is null)
+                {
+                    stored.Members.Add(created);
+                }
+                else if (jobState == JobState.Awaiting)
+                {
+                    stored.Continuations.Add(created);
+                }
+            }
+
+            return Task.FromResult(new BatchCreation(stored.Id, state, members, continuations));
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(batchId);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            return Task.FromResult(_batches.GetValueOrDefault(batchId)?.ToInfo());
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>This store scans its batches for each call.</remarks>
+    public Task<IReadOnlyList<BatchRemoval>> RemoveExpiredBatchesAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(succeededRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(cancelledRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(deadLetteredRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            var now = Now();
+            var finished = _batches.Values
+                .Where(batch => batch.State != BatchState.Open)
+                .OrderBy(batch => batch.Id, StringComparer.Ordinal)
+                .ToList();
+            var removals = new List<BatchRemoval>();
+            var membersRemoved = 0;
+            foreach (var batch in finished)
+            {
+                if (removals.Count == maxCount)
+                {
+                    break;
+                }
+
+                if (!batch.Members.TrueForAll(member => HasExpired(member, now, succeededRetention, cancelledRetention, deadLetteredRetention)))
+                {
+                    continue;
+                }
+
+                if (removals.Count > 0 && membersRemoved + batch.Members.Count > maxCount)
+                {
+                    break;
+                }
+
+                var removal = RemoveBatch(batch, now, node);
+                removals.Add(removal);
+                membersRemoved += removal.Members.Count;
+            }
+
+            return Task.FromResult<IReadOnlyList<BatchRemoval>>(removals);
+        }
+    }
+
     /// <summary>Every stored job, in the order the jobs were created, for the test harness's assertions.</summary>
     internal IReadOnlyList<JobInfo> ListJobs()
     {
@@ -1739,11 +1930,18 @@ public sealed class InMemoryJobStore : IJobStore
     /// Scheduled and failed jobs become due at <paramref name="scheduledAt"/> and <paramref name="retryAt"/>. A job in
     /// an active state holds its unique key, as a created one does. With a <paramref name="condition"/>, the job is a
     /// continuation of the job its <see cref="NewJob.ParentId"/> names, in whatever state is given, and that job's outcome
-    /// resolves it while it awaits; the parent need not be stored. No transition is recorded.
+    /// resolves it while it awaits; the parent need not be stored. With a <paramref name="batchId"/>, the job belongs to that
+    /// stored batch: with no condition it is a member, counted in the batch's member count; with a batch condition, and no
+    /// parent id, it is a batch continuation, which the batch's moves resolve while it awaits. The batch is not moved. No
+    /// transition is recorded.
     /// </summary>
-    /// <exception cref="ArgumentException"><paramref name="condition"/> is given for a job with no parent id.</exception>
+    /// <exception cref="ArgumentException">
+    /// A job condition is given for a job with no parent id, a batch condition without a batch id or for a job with a parent
+    /// id, or a batch id with a job condition.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// The job would be active with a unique key that an active job already holds, a state no store may reach.
+    /// The job would be active with a unique key that an active job already holds, a state no store may reach; or no
+    /// stored batch has <paramref name="batchId"/>.
     /// </exception>
     internal JobId InsertForTest(
         NewJob job,
@@ -1753,12 +1951,16 @@ public sealed class InMemoryJobStore : IJobStore
         int attempt = 0,
         string? leaseToken = null,
         IReadOnlyDictionary<string, string>? parameters = null,
-        ContinuationCondition? condition = null)
+        ContinuationCondition? condition = null,
+        string? batchId = null)
     {
         var copied = parameters is null ? null : CopyParameters(parameters, nameof(parameters));
-        if (condition is not null && job.ParentId is null)
+        var batchCondition = condition is { } given && ContinuationRules.IsBatchCondition(given);
+        if (batchCondition ? batchId is null || job.ParentId is not null : condition is not null && (job.ParentId is null || batchId is not null))
         {
-            throw new ArgumentException("A continuation needs the parent id of the job it continues.", nameof(condition));
+            throw new ArgumentException(
+                "A continuation needs the parent id of the job it continues and no batch id, and a batch continuation a batch id and no parent id.",
+                nameof(condition));
         }
 
         lock (_gate)
@@ -1769,13 +1971,28 @@ public sealed class InMemoryJobStore : IJobStore
                     $"The active job {holder.Id} already holds the job's unique key, so a second active job cannot hold it.");
             }
 
-            var stored = Insert(job, state, Now(), scheduledAt?.ToUniversalTime(), retryAt?.ToUniversalTime(), condition);
+            StoredBatch? batch = null;
+            if (batchId is not null && !_batches.TryGetValue(batchId, out batch))
+            {
+                throw new InvalidOperationException($"The store has no batch {batchId} to put the job in.");
+            }
+
+            var stored = Insert(job, state, Now(), scheduledAt?.ToUniversalTime(), retryAt?.ToUniversalTime(), condition, batchId: batchId);
             stored.Attempt = attempt;
             stored.LeaseToken = leaseToken;
             stored.Parameters = copied ?? stored.Parameters;
             if (condition is not null && job.ParentId is { } parentId)
             {
                 AddContinuation(parentId, stored);
+            }
+            else if (batch is not null && condition is null)
+            {
+                batch.Members.Add(stored);
+                batch.MemberCount++;
+            }
+            else if (batch is not null)
+            {
+                batch.Continuations.Add(stored);
             }
 
             return stored.Id;
@@ -1784,7 +2001,8 @@ public sealed class InMemoryJobStore : IJobStore
 
     /// <summary>
     /// Removes a job directly, in any state, Processing included, with everything <see cref="DeleteJobAsync"/> removes,
-    /// for tests that need a job that is no longer stored while a run still holds it. No transition is recorded.
+    /// for tests that need a job that is no longer stored while a run still holds it. No transition is recorded: its
+    /// continuations and its batch are left as they are.
     /// </summary>
     /// <returns>True when the job was stored.</returns>
     internal bool RemoveForTest(JobId jobId)
@@ -1817,30 +2035,6 @@ public sealed class InMemoryJobStore : IJobStore
 
             job.LogLines.Add(line);
             return true;
-        }
-    }
-
-    /// <summary>
-    /// Writes a batch record with its member jobs directly, for tests of retention until batches exist: retention never
-    /// removes a member of a batch that has not succeeded (one that is open or completed), and removes a member of a
-    /// succeeded batch as any other job. Calling it again for a batch sets its state anew and adds the members given.
-    /// </summary>
-    /// <exception cref="InvalidOperationException">A member is not stored, or is already a member of another batch.</exception>
-    internal void SetBatchForTest(string batchId, bool succeeded, IReadOnlyList<JobId> members)
-    {
-        ArgumentNullException.ThrowIfNull(batchId);
-        ArgumentNullException.ThrowIfNull(members);
-        lock (_gate)
-        {
-            var jobs = members.Select(id => _jobs.GetValueOrDefault(id)
-                ?? throw new InvalidOperationException($"The store has no job {id} to make a member of batch {batchId}.")).ToList();
-            if (jobs.Find(job => job.BatchId is { } other && other != batchId) is { } elsewhere)
-            {
-                throw new InvalidOperationException($"Job {elsewhere.Id} is already a member of batch {elsewhere.BatchId}.");
-            }
-
-            _batchSucceeded[batchId] = succeeded;
-            jobs.ForEach(job => job.BatchId = batchId);
         }
     }
 
@@ -2074,7 +2268,8 @@ public sealed class InMemoryJobStore : IJobStore
 
     /// <summary>
     /// Cancels a job as <see cref="CancelJobAsync"/> does: at once unless it is processing, when its cancellation is
-    /// requested instead; a finished job is left as it is. A job cancelled at once takes its awaiting continuations with it.
+    /// requested instead; a finished job is left as it is. A job cancelled at once takes its awaiting continuations with it,
+    /// and moves its batch when it is a member.
     /// </summary>
     private JobCancellation Cancel(StoredJob job, DateTimeOffset now, string node, JobTransitionReason reason)
     {
@@ -2092,7 +2287,7 @@ public sealed class InMemoryJobStore : IJobStore
                 job.State = JobState.Cancelled;
                 job.RetryAt = null;
                 job.Record(previous, JobState.Cancelled, now, node, reason);
-                continuations = ResolveContinuations(job, now, node);
+                continuations = Finished(job, now, node);
                 break;
             default:
                 changed = false;
@@ -2103,22 +2298,23 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <summary>
-    /// Resolves the awaiting continuations of a job that has just succeeded, been dead-lettered or been cancelled, in
-    /// the caller's write, by the rules of <see cref="IJobStore"/>'s remarks; a continuation cancelled takes its own
-    /// awaiting continuations with it, all the way down.
+    /// What the caller's write resolves for a job that has just succeeded, been dead-lettered or been cancelled: its
+    /// awaiting continuations, and its batch when it is a member, by the rules of <see cref="IJobStore"/>'s remarks.
     /// </summary>
-    private ResolvedContinuations ResolveContinuations(StoredJob parent, DateTimeOffset now, string node)
+    private ResolvedContinuations Finished(StoredJob job, DateTimeOffset now, string node)
     {
-        List<JobInfo>? resolved = null;
-        ResolveContinuations(parent, now, node, ref resolved);
-        return resolved is null ? ResolvedContinuations.None : new ResolvedContinuations(resolved);
+        var resolution = new Resolution();
+        ResolveContinuations(job, now, node, resolution);
+        MoveBatchOf(job, now, node, resolution);
+        return resolution.ToResult();
     }
 
     /// <summary>
-    /// Resolves as <see cref="ResolveContinuations(StoredJob, DateTimeOffset, string)"/> does, adding each continuation it
-    /// moved to <paramref name="resolved"/>, created on the first, so a write that moves several parents lists them all.
+    /// Resolves the awaiting continuations of a job that has just succeeded, been dead-lettered or been cancelled, in
+    /// the caller's write, adding each one it moved to <paramref name="resolution"/>; a continuation cancelled takes its
+    /// own awaiting continuations with it, all the way down.
     /// </summary>
-    private void ResolveContinuations(StoredJob parent, DateTimeOffset now, string node, ref List<JobInfo>? resolved)
+    private void ResolveContinuations(StoredJob parent, DateTimeOffset now, string node, Resolution resolution)
     {
         // Breadth first, with no recursion, so a long chain cannot exhaust the stack; each level follows the one above.
         Queue<StoredJob>? cancelled = null;
@@ -2137,14 +2333,14 @@ public sealed class InMemoryJobStore : IJobStore
                         continue;
                     }
 
-                    if (ContinuationRules.Resolve(next.State, condition) is not { } resolution)
+                    if (ContinuationRules.Resolve(next.State, condition) is not { } outcome)
                     {
                         children[kept++] = child;
                         continue;
                     }
 
-                    child.State = resolution.State;
-                    if (resolution.State == JobState.Enqueued)
+                    child.State = outcome.State;
+                    if (outcome.State == JobState.Enqueued)
                     {
                         Enqueue(child, now);
                     }
@@ -2153,8 +2349,8 @@ public sealed class InMemoryJobStore : IJobStore
                         (cancelled ??= new Queue<StoredJob>()).Enqueue(child);
                     }
 
-                    child.Record(JobState.Awaiting, resolution.State, now, node, resolution.Reason);
-                    (resolved ??= []).Add(child.ToInfo());
+                    child.Record(JobState.Awaiting, outcome.State, now, node, outcome.Reason);
+                    resolution.Add(child);
                 }
 
                 children.RemoveRange(kept, children.Count - kept);
@@ -2173,6 +2369,148 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <summary>
+    /// Cancels the awaiting continuations of a job the caller's write is about to remove, with reason ParentRemoved, and
+    /// those below them with ParentCancelled, so none is left awaiting a parent that is gone. Drops the job's entry of the
+    /// continuations index.
+    /// </summary>
+    private void CancelOrphans(StoredJob parent, DateTimeOffset now, string node, Resolution resolution)
+    {
+        if (!_continuations.Remove(parent.Id, out var children))
+        {
+            return;
+        }
+
+        foreach (var child in children)
+        {
+            if (child.State == JobState.Awaiting)
+            {
+                CancelAwaiting(child, JobTransitionReason.ParentRemoved, now, node, resolution);
+            }
+        }
+    }
+
+    /// <summary>Cancels an awaiting continuation with the reason, and every awaiting continuation below it with ParentCancelled.</summary>
+    private void CancelAwaiting(StoredJob continuation, JobTransitionReason reason, DateTimeOffset now, string node, Resolution resolution)
+    {
+        continuation.State = JobState.Cancelled;
+        continuation.Record(JobState.Awaiting, JobState.Cancelled, now, node, reason);
+        resolution.Add(continuation);
+        ResolveContinuations(continuation, now, node, resolution);
+    }
+
+    /// <summary>Moves the batch the job is a member of, when it is one and the batch is stored, after the caller's write moved or removed it.</summary>
+    private void MoveBatchOf(StoredJob job, DateTimeOffset now, string node, Resolution resolution)
+    {
+        if (BatchRules.IsMember(job.BatchId, job.Condition) && _batches.TryGetValue(job.BatchId!, out var batch))
+        {
+            MoveBatch(batch, now, node, resolution);
+        }
+    }
+
+    /// <summary>
+    /// Moves the batch by its stored members, as <see cref="BatchRules.Evaluate"/> decides, and enqueues the awaiting batch
+    /// continuations its new state releases; does nothing when it stays.
+    /// </summary>
+    private void MoveBatch(StoredBatch batch, DateTimeOffset now, string node, Resolution resolution)
+    {
+        int succeeded = 0, unfinished = 0;
+        foreach (var member in batch.Members)
+        {
+            if (member.State == JobState.Succeeded)
+            {
+                succeeded++;
+            }
+            else if (BatchRules.IsUnfinished(member.State))
+            {
+                unfinished++;
+            }
+        }
+
+        if (BatchRules.Evaluate(batch.State, batch.MemberCount, succeeded, unfinished) is not { } next)
+        {
+            return;
+        }
+
+        batch.State = next;
+
+        // Kept in place, as the continuations index is: only the continuations that still await stay in the list.
+        var continuations = batch.Continuations;
+        var kept = 0;
+        for (var i = 0; i < continuations.Count; i++)
+        {
+            var continuation = continuations[i];
+            if (continuation is not { State: JobState.Awaiting, Condition: { } condition })
+            {
+                continue;
+            }
+
+            if (BatchRules.Release(next, condition) is not { } reason)
+            {
+                continuations[kept++] = continuation;
+                continue;
+            }
+
+            continuation.State = JobState.Enqueued;
+            Enqueue(continuation, now);
+            continuation.Record(JobState.Awaiting, JobState.Enqueued, now, node, reason);
+            resolution.Add(continuation);
+        }
+
+        continuations.RemoveRange(kept, continuations.Count - kept);
+        resolution.Add(batch.ToInfo());
+    }
+
+    /// <summary>
+    /// Removes the batch with its stored members, each as <see cref="DeleteJobAsync"/> removes a job, and cancels the
+    /// awaiting continuations of those members with ParentRemoved and its own awaiting batch continuations with
+    /// BatchRemoved, in the caller's write.
+    /// </summary>
+    private BatchRemoval RemoveBatch(StoredBatch batch, DateTimeOffset now, string node)
+    {
+        var found = batch.ToInfo();
+        var members = batch.Members.ConvertAll(member => member.ToInfo());
+        var resolution = new Resolution();
+
+        // First, so the removal of its members leaves its lists as they are.
+        _batches.Remove(batch.Id);
+        foreach (var member in batch.Members)
+        {
+            CancelOrphans(member, now, node, resolution);
+        }
+
+        foreach (var continuation in batch.Continuations)
+        {
+            if (continuation.State == JobState.Awaiting)
+            {
+                CancelAwaiting(continuation, JobTransitionReason.BatchRemoved, now, node, resolution);
+            }
+        }
+
+        Remove(batch.Members);
+        return new BatchRemoval(found, members, resolution.ToResult());
+    }
+
+    /// <summary>
+    /// Whether a member of a batch that is open or completed, which retention keeps so the batch can still complete or
+    /// succeed. A job whose batch is no longer stored is a member of nothing.
+    /// </summary>
+    private bool IsHeldByBatch(StoredJob job) =>
+        BatchRules.IsMember(job.BatchId, job.Condition) &&
+        _batches.TryGetValue(job.BatchId!, out var batch) &&
+        batch.State != BatchState.Succeeded;
+
+    /// <summary>Whether the job has been succeeded, cancelled or dead-lettered for longer than that state's retention.</summary>
+    private static bool HasExpired(
+        StoredJob job, DateTimeOffset now, TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention) =>
+        job.State switch
+        {
+            JobState.Succeeded => now - job.EnteredStateAt > succeededRetention,
+            JobState.Cancelled => now - job.EnteredStateAt > cancelledRetention,
+            JobState.DeadLettered => now - job.EnteredStateAt > deadLetteredRetention,
+            _ => false,
+        };
+
     /// <summary>Puts a continuation in its parent's entry of the continuations index.</summary>
     private void AddContinuation(JobId parentId, StoredJob continuation)
     {
@@ -2185,7 +2523,9 @@ public sealed class InMemoryJobStore : IJobStore
         children.Add(continuation);
     }
 
-    private static JobId IdOf(long value) => new(value.ToString("D19", CultureInfo.InvariantCulture));
+    private static JobId IdOf(long value) => new(Digits(value));
+
+    private static string Digits(long value) => value.ToString("D19", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// Whether an occurrence holds back a later one: it waits, or its job is unfinished. A job no longer stored, or
@@ -2297,7 +2637,8 @@ public sealed class InMemoryJobStore : IJobStore
 
     /// <summary>
     /// Stores the job with a new id. A continuation is given its <paramref name="condition"/> and, for a chain step, the
-    /// <paramref name="parentId"/> the store chose in place of the request's.
+    /// <paramref name="parentId"/> the store chose in place of the request's; a batch's job is given its
+    /// <paramref name="batchId"/>.
     /// </summary>
     private StoredJob Insert(
         NewJob job,
@@ -2306,7 +2647,8 @@ public sealed class InMemoryJobStore : IJobStore
         DateTimeOffset? scheduledAt,
         DateTimeOffset? retryAt,
         ContinuationCondition? condition = null,
-        JobId? parentId = null)
+        JobId? parentId = null,
+        string? batchId = null)
     {
         var id = IdOf(++_lastId);
         var stored = new StoredJob(id, job, now)
@@ -2316,6 +2658,7 @@ public sealed class InMemoryJobStore : IJobStore
             RetryAt = retryAt,
             ParentId = parentId ?? job.ParentId,
             Condition = condition,
+            BatchId = batchId,
         };
         _jobs.Add(id, stored);
         if (job.UniqueKey is { } key && HoldsKey(state))
@@ -2381,8 +2724,9 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <summary>
-    /// Removes the jobs with everything they hold: their history, parameters, log lines and batch membership go with
-    /// their records, and their index entries, their places in their states' sets and their unique keys are taken here.
+    /// Removes the jobs with everything they hold: their history, parameters and log lines go with their records, and
+    /// their index entries, their places in their states' sets, their unique keys and their places in their batches are
+    /// taken here. The caller cancels their awaiting continuations first.
     /// </summary>
     private void Remove(IReadOnlyCollection<StoredJob> removed)
     {
@@ -2401,12 +2745,16 @@ public sealed class InMemoryJobStore : IJobStore
 
             RemoveFromQueues(job);
 
-            // A removed parent's continuations are left as they are, so its entry goes with it.
             _continuations.Remove(job.Id);
             if (job is { Condition: not null, ParentId: { } parentId } && _continuations.TryGetValue(parentId, out var siblings) &&
                 siblings.Remove(job) && siblings.Count == 0)
             {
                 _continuations.Remove(parentId);
+            }
+
+            if (job.BatchId is { } batchId && _batches.TryGetValue(batchId, out var batch))
+            {
+                (job.Condition is null ? batch.Members : batch.Continuations).Remove(job);
             }
         }
 
@@ -2672,8 +3020,8 @@ public sealed class InMemoryJobStore : IJobStore
 
         public List<string> LogLines { get; } = [];
 
-        /// <summary>The batch the job is a member of, written by a test; null for none.</summary>
-        public string? BatchId { get; set; }
+        /// <summary>The batch the job is a member of or, for a batch continuation, the batch it continues; null for none.</summary>
+        public string? BatchId { get; init; }
 
         /// <summary>The index in <see cref="History"/> of the Claimed transition each lease token started.</summary>
         public Dictionary<string, int> ClaimsByToken { get; } = new(StringComparer.Ordinal);
@@ -2727,10 +3075,48 @@ public sealed class InMemoryJobStore : IJobStore
             CancellationRequested = CancellationRequested,
             ParentId = ParentId,
             ContinuationCondition = Condition,
+            BatchId = BatchId,
             TraceParent = job.TraceParent,
             TraceState = job.TraceState,
             Parameters = Parameters,
         };
+    }
+
+    /// <summary>A batch as the store holds it; only code under the store's lock touches it.</summary>
+    private sealed class StoredBatch(string id, string name, int memberCount, DateTimeOffset createdAt)
+    {
+        public string Id { get; } = id;
+
+        public string Name { get; } = name;
+
+        public DateTimeOffset CreatedAt { get; } = createdAt;
+
+        /// <summary>How many members it was created with; only a test's insert adds to it.</summary>
+        public int MemberCount { get; set; } = memberCount;
+
+        public BatchState State { get; set; }
+
+        /// <summary>Its members that are still stored, in id order.</summary>
+        public List<StoredJob> Members { get; } = [];
+
+        /// <summary>Its batch continuations; one that no longer awaits may be dropped, as the continuations index drops them.</summary>
+        public List<StoredJob> Continuations { get; } = [];
+
+        public BatchInfo ToInfo() => new() { Id = Id, Name = Name, State = State, CreatedAt = CreatedAt, MemberCount = MemberCount };
+    }
+
+    /// <summary>What one write resolved, gathered as it goes, so a write that moves several jobs or batches lists them all.</summary>
+    private sealed class Resolution
+    {
+        private List<JobInfo>? _jobs;
+        private List<BatchInfo>? _batches;
+
+        public void Add(StoredJob continuation) => (_jobs ??= []).Add(continuation.ToInfo());
+
+        public void Add(BatchInfo batch) => (_batches ??= []).Add(batch);
+
+        public ResolvedContinuations ToResult() =>
+            _jobs is null && _batches is null ? ResolvedContinuations.None : new ResolvedContinuations(_jobs ?? [], _batches);
     }
 
     /// <summary>

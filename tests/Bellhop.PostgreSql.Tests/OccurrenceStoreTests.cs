@@ -130,7 +130,7 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         var occurrences = new PostgresOccurrences(db, store);
         var earlier = await occurrences.StartedAsync(Name, OverlapPolicy.Skip, JobState.DeadLettered);
-        (await store.DeleteJobAsync(earlier, Ct)).Should().NotBeNull();
+        (await store.DeleteJobAsync(earlier, "operator", Ct)).Should().NotBeNull();
 
         var decision = await occurrences.CreateAsync(Name, OverlapPolicy.Skip);
 

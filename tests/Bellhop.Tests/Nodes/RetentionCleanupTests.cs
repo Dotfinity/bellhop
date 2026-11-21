@@ -3,6 +3,7 @@ using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Storage;
+using Bellhop.Tests.Events;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -227,6 +228,29 @@ public sealed class RetentionCleanupTests
             .Should().Equal("BareJob", "BareJob", "BareJob");
         var ran = node.Logged("RetentionCleanupRan").Should().ContainSingle().Which;
         (ran.Value("Succeeded"), ran.Value("Cancelled"), ran.Value("DeadLettered"), ran.Value("Batches")).Should().Be((5, 3, 40, 1));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-188")]
+    [Trait("Req", "REQ-145")]
+    [Trait("Req", "REQ-169")]
+    public async Task ContinuationsOfADeadLetterRemovedByRetention_AreCancelled_AndReportedOnTheCleaningNode()
+    {
+        var (store, storeClock) = NewStore();
+        var parent = await DeadLetters.CreateAsync(store);
+        var c = (await store.CreateContinuationAsync(new NewJob("PlainJob", "{}", "later", parentId: parent), ContinuationCondition.OnSuccess, "client", Ct))!.JobId;
+        var below = (await store.CreateContinuationAsync(new NewJob("BareJob", "{}", "later", parentId: c), ContinuationCondition.OnFailure, "client", Ct))!.JobId;
+        storeClock.Now = T.AddDays(31);
+        var events = new EventLog();
+        await using var node = await StartAsync(store, configure: b => b.AddObserver<RecordingObserver>(events));
+
+        await RunCleanupAsync(node);
+
+        Stored(store, parent).Should().BeFalse();
+        (store.Job(c).State, store.History(c)[^1].Reason, store.History(c)[^1].Node).Should().Be((JobState.Cancelled, JobTransitionReason.ParentRemoved, node.Id));
+        (store.Job(below).State, store.History(below)[^1].Reason).Should().Be((JobState.Cancelled, JobTransitionReason.ParentCancelled));
+        node.Logged("ContinuationCancelled").Select(e => (e.Value("JobId"), e.Value("ParentId"))).Should().Equal((c, parent), (below, c));
+        events.All.Where(e => e.Event == "OnCancelled").Select(e => (e.Job.JobId, e.Job.Node)).Should().Equal((c, node.Id), (below, node.Id));
     }
 
     [Fact]
@@ -513,13 +537,13 @@ public sealed class RetentionCleanupTests
         left.GetValueOrDefault("retention").Should().BeGreaterThan(5, "the runs must often remove dead letters by retention");
     }
 
-    private static (InMemoryJobStore Store, ManualClock Clock) NewStore()
+    internal static (InMemoryJobStore Store, ManualClock Clock) NewStore()
     {
         var clock = new ManualClock(T);
         return (new InMemoryJobStore(clock), clock);
     }
 
-    private static Task<JobNode> StartAsync(
+    internal static Task<JobNode> StartAsync(
         IJobStore store,
         Action<BellhopBuilder>? configure = null,
         IDictionary<string, string?>? configuration = null,
@@ -538,7 +562,7 @@ public sealed class RetentionCleanupTests
             recordTimers: recordTimers);
 
     /// <summary>A PollInterval unlike the batch pause, so the timers a test counts are the cleanup's own.</summary>
-    private static void OtherPollInterval(BellhopBuilder bellhop) => bellhop.Configure(o => o.PollInterval = TimeSpan.FromSeconds(7));
+    internal static void OtherPollInterval(BellhopBuilder bellhop) => bellhop.Configure(o => o.PollInterval = TimeSpan.FromSeconds(7));
 
     /// <summary>A succeeded, a cancelled and a dead-lettered job, each finished at the store's current time.</summary>
     private static async Task<Dictionary<JobState, JobId>> FinishedOfEachStateAsync(InMemoryJobStore store)
@@ -552,7 +576,7 @@ public sealed class RetentionCleanupTests
         return jobs;
     }
 
-    private static bool Stored(InMemoryJobStore store, JobId id) => store.GetJobAsync(id, CancellationToken.None).GetAwaiter().GetResult() is not null;
+    internal static bool Stored(InMemoryJobStore store, JobId id) => store.GetJobAsync(id, CancellationToken.None).GetAwaiter().GetResult() is not null;
 
     /// <summary>
     /// Moves each node's clock on until two more cleanup runs of each have ended, so at least one whole run began after
@@ -560,7 +584,7 @@ public sealed class RetentionCleanupTests
     /// moves once per wait the duty starts, for the next run or between batches, the one in progress included, and only
     /// while the node still has a run to go, so no run starts after this returns.
     /// </summary>
-    private static Task RunCleanupAsync(params JobNode[] nodes)
+    internal static Task RunCleanupAsync(params JobNode[] nodes)
     {
         static int RunsEnded(JobNode node) => node.Timers!.StartsOf(RetentionCleanupDuty.Interval).Count;
         static int Waits(JobNode node) => RunsEnded(node) + node.Timers!.StartsOf(RetentionCleanupDuty.BatchPause).Count;

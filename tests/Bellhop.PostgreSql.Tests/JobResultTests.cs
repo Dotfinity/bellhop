@@ -48,7 +48,7 @@ public sealed class JobResultTests(PostgresServer server)
                 """));
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(8);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(8, 9);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var columns = await db.ColumnTypesAsync();

@@ -43,7 +43,7 @@ internal static class QueryJobsChecks
             ids.Add(await s.CreateAsync());
         }
 
-        (await s.Store.DeleteJobAsync(ids[3], Ct)).Should().NotBeNull();
+        (await s.Store.DeleteJobAsync(ids[3], "operator", Ct)).Should().NotBeNull();
         JobId[] kept = [ids[5], ids[4], ids[2], ids[1], ids[0]];
 
         (await ReadAsync(s, ids[4])).Should().Equal([ids[2], ids[1], ids[0]], "the cursor itself is not on the page");
@@ -158,7 +158,7 @@ internal static class QueryJobsChecks
         var tagged = await s.CreateAsync();
         var deleted = await s.CreateAsync(JobState.Succeeded);
         await s.Store.AddAsync(tagged, IJobIndex.TagIndex, "t", Ct);
-        (await s.Store.DeleteJobAsync(deleted, Ct)).Should().NotBeNull();
+        (await s.Store.DeleteJobAsync(deleted, "operator", Ct)).Should().NotBeNull();
         foreach (var id in new[] { deleted, new JobId("nosuchjob"), new JobId("0000000000000099999") })
         {
             (await s.Store.AddAsync(id, IJobIndex.TagIndex, "t", Ct)).Should().BeTrue();
@@ -341,7 +341,7 @@ internal static class QueryJobsChecks
             var removed = random.Pick(created);
             if ((await s.Store.GetJobAsync(removed, Ct))!.State != JobState.Processing)
             {
-                (await s.Store.DeleteJobAsync(removed, Ct)).Should().NotBeNull();
+                (await s.Store.DeleteJobAsync(removed, "operator", Ct)).Should().NotBeNull();
             }
         }
 

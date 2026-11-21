@@ -6,8 +6,8 @@ namespace Bellhop.Tests.Jobs;
 /// <summary>
 /// Random runs of continuations and chains mixed with every way a job's state changes, checked after each step against
 /// the rules of <c>specs/model/jobs/Jobs_Flow.tla</c>: no continuation awaits a parent whose outcome decided it
-/// (Inv_AwaitingOnlyWhenNoRule), each one moved by its parent was moved by the outcome its reason names, an OnSuccess one
-/// only by a success, and none is released twice.
+/// (Inv_AwaitingOnlyWhenNoRule) nor one that is no longer stored (Inv_NoAwaitingOnRemoved), each one moved by its parent
+/// was moved by the outcome its reason names, an OnSuccess one only by a success, and none is released twice.
 /// </summary>
 public sealed class ContinuationPropertyTests
 {
@@ -40,6 +40,7 @@ public sealed class ContinuationPropertyTests
     [Trait("Req", "REQ-176")]
     [Trait("Req", "INV-138")]
     [Trait("Req", "REQ-143")]
+    [Trait("Req", "REQ-188")]
     public async Task AfterEveryStepOfARandomRun_NoContinuationAwaitsAParentWhoseOutcomeDecidedIt_AndEachMoveFollowsItsParentsOutcome()
     {
         var seen = new Dictionary<JobTransitionReason, int>();
@@ -57,6 +58,7 @@ public sealed class ContinuationPropertyTests
         foreach (var reason in new[]
         {
             JobTransitionReason.ParentSucceeded, JobTransitionReason.ParentDeadLettered, JobTransitionReason.ConditionNotMet, JobTransitionReason.ParentCancelled,
+            JobTransitionReason.ParentRemoved,
         })
         {
             seen.GetValueOrDefault(reason).Should().BeGreaterThan(20, "the runs resolve continuations with reason {0} often enough to test it", reason);
@@ -147,15 +149,29 @@ public sealed class ContinuationPropertyTests
                     foreach (var moved in history.Skip(_checked.GetValueOrDefault(job.Id)))
                     {
                         CheckMove(what, job, condition, parent, moved, seen);
+                        moved.Reason.Should().NotBe(JobTransitionReason.ParentRemoved, "after {0}, job {1}'s parent is still stored", what, job.Id);
                     }
                 }
                 else
                 {
-                    // Deleting or removing a parent moves nothing, so a job without one gained no move a parent makes.
-                    history.Skip(_checked.GetValueOrDefault(job.Id)).Should().NotContain(
+                    // Deleting or removing a parent cancels its awaiting continuations in that step, with ParentRemoved, and
+                    // a job without a stored parent gains no other move a parent makes.
+                    if (job is { ContinuationCondition: not null, ParentId: { } gone })
+                    {
+                        job.State.Should().NotBe(JobState.Awaiting, "after {0}, continuation {1} awaits parent {2}, which is no longer stored", what, job.Id, gone);
+                    }
+
+                    var moves = history.Skip(_checked.GetValueOrDefault(job.Id)).ToList();
+                    moves.Should().NotContain(
                         t => t.Reason == JobTransitionReason.ParentSucceeded || t.Reason == JobTransitionReason.ParentDeadLettered
                             || t.Reason == JobTransitionReason.ConditionNotMet || t.Reason == JobTransitionReason.ParentCancelled,
                         "after {0}, job {1} has no stored parent to move it", what, job.Id);
+                    foreach (var removed in moves.Where(t => t.Reason == JobTransitionReason.ParentRemoved))
+                    {
+                        (removed.From, removed.To).Should().Be((JobState.Awaiting, JobState.Cancelled), "after {0}", what);
+                        what.Should().BeOneOf(["retention", "delete"], "only a delete or a retention pass removes a parent");
+                        seen[JobTransitionReason.ParentRemoved] = seen.GetValueOrDefault(JobTransitionReason.ParentRemoved) + 1;
+                    }
                 }
 
                 _checked[job.Id] = history.Count;
@@ -265,12 +281,12 @@ public sealed class ContinuationPropertyTests
                     await Store.PromoteDueJobsAsync(100, "promoter", Ct);
                     return "promote";
                 case 2:
-                    await Store.RemoveExpiredJobsAsync(Retention, Retention, Retention, 100, Ct);
+                    await Store.RemoveExpiredJobsAsync(Retention, Retention, Retention, 100, "cleaner", Ct);
                     return "retention";
                 default:
                     if (Pick(null) is { } delete)
                     {
-                        await Store.DeleteJobAsync(delete, Ct);
+                        await Store.DeleteJobAsync(delete, "operator", Ct);
                     }
 
                     return "delete";

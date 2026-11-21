@@ -106,6 +106,14 @@ public sealed class JobInfo
     public ContinuationCondition? ContinuationCondition { get; init; }
 
     /// <summary>
+    /// Gets the id of the batch the job is a member of (<see cref="IJobClient.CreateBatchAsync"/>) or, for a batch
+    /// continuation, whose <see cref="ContinuationCondition"/> is <see cref="Jobs.ContinuationCondition.OnBatchSucceeded"/>
+    /// or <see cref="Jobs.ContinuationCondition.OnBatchCompleted"/>, of the batch it continues; null for any other job. A
+    /// batch continuation keeps the id after its batch is removed.
+    /// </summary>
+    public string? BatchId { get; init; }
+
+    /// <summary>
     /// Gets the W3C Trace Context <c>traceparent</c> the job carries, such as
     /// <c>00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01</c>; null when it carries no trace context.
     /// </summary>

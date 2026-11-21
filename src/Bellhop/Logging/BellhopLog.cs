@@ -1053,7 +1053,7 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2191, EventName = "ContinuationCancelled", Level = LogLevel.Information,
         Message = "Continuation {JobId} (\"{JobName}\") of job {ParentId} was cancelled with its parent's outcome, and its " +
             "history records why: its parent succeeded and its condition is OnFailure, or its parent, or a job further up " +
-            "the chain, was cancelled. It does not run, and requeuing the parent does not bring it back.")]
+            "the chain, was cancelled, deleted or removed by retention. It does not run, and requeuing the parent does not bring it back.")]
     public static partial void ContinuationCancelled(ILogger logger, JobId jobId, string jobName, JobId? parentId);
 
     [LoggerMessage(EventId = 2192, EventName = "ContinuationAdded", Level = LogLevel.Debug,
@@ -1104,4 +1104,33 @@ internal static partial class BellhopLog
         Message = "Job {JobId} (\"{JobName}\") was created in queue \"{Queue}\" inside the application's database transaction; " +
             "it exists only once that transaction commits, and no OnEnqueued event is raised for it.")]
     public static partial void JobCreatedInTransaction(ILogger logger, JobId jobId, string jobName, string queue);
+
+    [LoggerMessage(EventId = 2230, EventName = "BatchCreated", Level = LogLevel.Debug,
+        Message = "Batch {BatchId} (\"{BatchName}\") was stored {State} with {CreatedCount} of its {MemberCount} member jobs " +
+            "created new and {ContinuationCount} batch continuations.")]
+    public static partial void BatchCreated(
+        ILogger logger, string batchId, string batchName, int createdCount, int memberCount, int continuationCount, BatchState state);
+
+    [LoggerMessage(EventId = 2231, EventName = "BatchStateChanged", Level = LogLevel.Information,
+        Message = "Batch {BatchId} (\"{BatchName}\") is now {State}: every member it was created with has finished, and it is " +
+            "Succeeded when every one succeeded, Completed otherwise. The batch continuations this releases were enqueued.")]
+    public static partial void BatchStateChanged(ILogger logger, string batchId, string batchName, BatchState state);
+
+    [LoggerMessage(EventId = 2232, EventName = "BatchContinuationEnqueued", Level = LogLevel.Debug,
+        Message = "Batch continuation {JobId} (\"{JobName}\") of batch {BatchId} was enqueued, as its batch's outcome released it.")]
+    public static partial void BatchContinuationEnqueued(ILogger logger, JobId jobId, string jobName, string batchId);
+
+    [LoggerMessage(EventId = 2233, EventName = "BatchContinuationCancelled", Level = LogLevel.Information,
+        Message = "Batch continuation {JobId} (\"{JobName}\") of batch {BatchId} was cancelled because retention removed its " +
+            "batch while it still awaited it. It does not run.")]
+    public static partial void BatchContinuationCancelled(ILogger logger, JobId jobId, string jobName, string batchId);
+
+    [LoggerMessage(EventId = 2234, EventName = "BatchRemoved", Level = LogLevel.Information,
+        Message = "Batch {BatchId} (\"{BatchName}\"), {State}, was removed by retention cleanup on node {Node} with its " +
+            "{MemberCount} stored members, each past its state's retention.")]
+    public static partial void BatchRemoved(ILogger logger, string batchId, string batchName, BatchState state, int memberCount, string node);
+
+    [LoggerMessage(EventId = 2235, EventName = "BatchReadFailed", Level = LogLevel.Error,
+        Message = "Bellhop could not read batch {BatchId} from the store. The failure is thrown to the caller.")]
+    public static partial void BatchReadFailed(ILogger logger, string batchId, Exception exception);
 }

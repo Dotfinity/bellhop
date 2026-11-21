@@ -33,7 +33,7 @@ public sealed class DeleteStoreTests
         store.AddLogLineForTest(bystander, "the bystander ran");
         var before = store.Job(id);
 
-        var found = await store.DeleteJobAsync(id, Ct);
+        var found = (await store.DeleteJobAsync(id, "operator", Ct))?.Job;
 
         found.Should().BeEquivalentTo(before, "the call answers the job as it found it");
         (await store.GetJobAsync(id, Ct)).Should().BeNull();
@@ -43,7 +43,7 @@ public sealed class DeleteStoreTests
         (await store.CountAsync("correlation", "order-7", Ct)).Should().Be(0, "every index entry of the job goes with it");
         (await store.GetJobAsync(bystander, Ct)).Should().NotBeNull();
         store.GetLogLinesForTest(bystander).Should().Equal("the bystander ran");
-        (await store.DeleteJobAsync(id, Ct)).Should().BeNull("repeating the delete finds no job");
+        (await store.DeleteJobAsync(id, "operator", Ct)).Should().BeNull("repeating the delete finds no job");
     }
 
     [Theory]
@@ -56,7 +56,7 @@ public sealed class DeleteStoreTests
         var (store, clock) = NewStore();
         var (id, _) = await InStateAsync(store, clock, state);
 
-        await store.DeleteJobAsync(id, Ct);
+        await store.DeleteJobAsync(id, "operator", Ct);
         var created = await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", uniqueKey: Key), "client", Ct);
 
         created.Outcome.Should().Be(JobCreationOutcome.Created);
@@ -75,7 +75,7 @@ public sealed class DeleteStoreTests
         var (store, clock) = NewStore();
         var (id, _) = await InStateAsync(store, clock, state);
 
-        await store.DeleteJobAsync(id, Ct);
+        await store.DeleteJobAsync(id, "operator", Ct);
         clock.Now = JobNode.Start.AddDays(2);
 
         (await store.PromoteDueJobsAsync(100, "node-a", Ct)).Should().BeEmpty("nothing is left to promote");
@@ -91,7 +91,7 @@ public sealed class DeleteStoreTests
         var (store, clock) = NewStore();
         var (id, _) = await InStateAsync(store, clock, JobState.Unroutable);
 
-        await store.DeleteJobAsync(id, Ct);
+        await store.DeleteJobAsync(id, "operator", Ct);
 
         (await store.ReturnUnroutableJobsAsync(new NodeHeartbeat("node-b", ["PlainJob"]), 100, Ct)).Should().BeEmpty();
         (await store.GetJobAsync(id, Ct)).Should().BeNull();
@@ -113,7 +113,7 @@ public sealed class DeleteStoreTests
         var before = store.Job(id);
         var history = store.History(id);
 
-        var found = await store.DeleteJobAsync(id, Ct);
+        var found = (await store.DeleteJobAsync(id, "operator", Ct))?.Job;
 
         found!.State.Should().Be(JobState.Processing, "the caller reads the refusal from the state");
         found.Should().BeEquivalentTo(before);
@@ -134,10 +134,10 @@ public sealed class DeleteStoreTests
         var (store, _) = NewStore();
         var (id, token) = await DeadLetters.ClaimedAsync(store, DeadLetters.Plain());
         await store.CancelJobAsync(id, "operator", Ct);
-        (await store.DeleteJobAsync(id, Ct))!.State.Should().Be(JobState.Processing);
+        (await store.DeleteJobAsync(id, "operator", Ct))!.Job.State.Should().Be(JobState.Processing);
 
         await store.MarkJobCancelledAsync(id, token, DeadLetters.Node, null, null, Ct);
-        var found = await store.DeleteJobAsync(id, Ct);
+        var found = (await store.DeleteJobAsync(id, "operator", Ct))?.Job;
 
         found!.State.Should().Be(JobState.Cancelled);
         (await store.GetJobAsync(id, Ct)).Should().BeNull();
@@ -153,9 +153,9 @@ public sealed class DeleteStoreTests
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        (await store.DeleteJobAsync(new JobId("no-such-job"), Ct)).Should().BeNull();
-        await FluentActions.Awaiting(() => store.DeleteJobAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.DeleteJobAsync(id, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        (await store.DeleteJobAsync(new JobId("no-such-job"), "operator", Ct)).Should().BeNull();
+        await FluentActions.Awaiting(() => store.DeleteJobAsync(null!, "operator", Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.DeleteJobAsync(id, "operator", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
         (await store.GetJobAsync(id, Ct)).Should().NotBeNull();
     }
@@ -186,19 +186,19 @@ public sealed class DeleteStoreTests
                 {
                     start.SignalAndWait(Ct);
                     Thread.SpinWait(deleteSpin);
-                    return store.DeleteJobAsync(id, Ct);
+                    return store.DeleteJobAsync(id, "operator", Ct);
                 },
                 Ct);
             var (claimed, found) = (await claim, await delete);
 
             if (claimed is null)
             {
-                found!.State.Should().Be(JobState.Enqueued, $"round {round}: the delete came first");
+                found!.Job.State.Should().Be(JobState.Enqueued, $"round {round}: the delete came first");
                 (await store.GetJobAsync(id, Ct)).Should().BeNull($"round {round}");
             }
             else
             {
-                (claimed.Job.Id, found!.State).Should().Be((id, JobState.Processing), $"round {round}: a claimed job is never removed");
+                (claimed.Job.Id, found!.Job.State).Should().Be((id, JobState.Processing), $"round {round}: a claimed job is never removed");
                 store.Job(id).State.Should().Be(JobState.Processing, $"round {round}");
                 (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull($"round {round}");
             }
@@ -274,7 +274,7 @@ public sealed class DeleteStoreTests
                         if (Pick() is { } target)
                         {
                             var before = store.Job(target.Id);
-                            var found = await store.DeleteJobAsync(target.Id, Ct);
+                            var found = (await store.DeleteJobAsync(target.Id, "operator", Ct))?.Job;
                             found!.State.Should().Be(before.State);
                             deletes[before.State] = deletes.GetValueOrDefault(before.State) + 1;
                             if (before.State == JobState.Processing)

@@ -70,6 +70,15 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct) =>
         throw new NotSupportedException("The recording store keeps no jobs.");
 
+    public Task<BatchCreation> CreateBatchAsync(NewBatch batch, string node, CancellationToken ct) =>
+        throw new NotSupportedException("The recording store keeps no jobs.");
+
+    public Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct) => Task.FromResult<BatchInfo?>(null);
+
+    public Task<IReadOnlyList<BatchRemoval>> RemoveExpiredBatchesAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<BatchRemoval>>([]);
+
     public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => Task.FromResult<JobInfo?>(null);
 
     public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
@@ -141,8 +150,8 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct) =>
         Record<IReadOnlyList<JobId>>(nameof(QueryDeadLetteredJobsAsync));
 
-    public Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct) =>
-        Record<JobInfo?>(nameof(DeleteJobAsync));
+    public Task<JobDeletion?> DeleteJobAsync(JobId jobId, string node, CancellationToken ct) =>
+        Record<JobDeletion?>(nameof(DeleteJobAsync));
 
     public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => Record<IReadOnlyList<NodeRecord>>(nameof(GetNodesAsync));
 
@@ -165,11 +174,11 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
         Record<IReadOnlyList<RecurringOccurrence>>(nameof(GetOccurrencesAsync));
 
-    public Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
-        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct)
+    public Task<JobRemoval> RemoveExpiredJobsAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct)
     {
         _recorder.Write($"store {nameof(RemoveExpiredJobsAsync)}");
-        return Task.FromResult<IReadOnlyList<JobInfo>>([]);
+        return Task.FromResult(JobRemoval.None);
     }
 
     public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>

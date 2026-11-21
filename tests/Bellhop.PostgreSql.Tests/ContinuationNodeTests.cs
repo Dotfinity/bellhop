@@ -1,7 +1,6 @@
 using Bellhop.Events;
 using Bellhop.Jobs;
 using Bellhop.Storage;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Bellhop.PostgreSql.Tests;
 
@@ -25,7 +24,7 @@ public sealed class ContinuationNodeTests(PostgresServer server)
     [Trait("Req", "TECH-37")]
     public async Task Scn108_AnOnFailureContinuation_IsEnqueued_WhenItsParentIsDeadLettered()
     {
-        await using var nodes = await Nodes.CreateAsync(server);
+        await using var nodes = await ContinuationNodes.CreateAsync(server);
         var p = (await nodes.Client.Client.EnqueueAsync(new ContinuationStepJob("p", FailTimes: 1), OneAttempt, Ct)).JobId;
         var c = (await nodes.Client.Client.ContinueWithAsync(p, new ContinuationStepJob("c"), ContinuationCondition.OnFailure, InElsewhere, Ct)).JobId;
         (await nodes.JobAsync(c)).State.Should().Be(JobState.Awaiting);
@@ -46,7 +45,7 @@ public sealed class ContinuationNodeTests(PostgresServer server)
     [Trait("Req", "TECH-37")]
     public async Task Scn109_AnOnSuccessContinuation_IsNeverEnqueued_WhenItsParentIsDeadLettered()
     {
-        await using var nodes = await Nodes.CreateAsync(server);
+        await using var nodes = await ContinuationNodes.CreateAsync(server);
         var p = (await nodes.Client.Client.EnqueueAsync(new ContinuationStepJob("p", FailTimes: 1), OneAttempt, Ct)).JobId;
         var c = (await nodes.Client.Client.ContinueWithAsync(p, new ContinuationStepJob("c"), ContinuationCondition.OnSuccess, ct: Ct)).JobId;
 
@@ -67,7 +66,7 @@ public sealed class ContinuationNodeTests(PostgresServer server)
     [Trait("Req", "TECH-37")]
     public async Task Scn118_CancellingAScheduledParent_CancelsItsOnCompletionContinuation_WhichIsNeverEnqueued()
     {
-        await using var nodes = await Nodes.CreateAsync(server);
+        await using var nodes = await ContinuationNodes.CreateAsync(server);
         var p = (await nodes.Client.Client.ScheduleAsync(new ContinuationStepJob("p"), TimeSpan.FromDays(1), ct: Ct)).JobId;
         var c = (await nodes.Client.Client.ContinueWithAsync(p, new ContinuationStepJob("c"), ContinuationCondition.OnCompletion, ct: Ct)).JobId;
         (await nodes.JobAsync(c)).State.Should().Be(JobState.Awaiting);
@@ -87,7 +86,7 @@ public sealed class ContinuationNodeTests(PostgresServer server)
     [Trait("Req", "TECH-37")]
     public async Task Scn121_RequeuingADeadLetteredChainStep_RevivesTheChain_WithoutTheOperatorTouchingTheNextStep()
     {
-        await using var nodes = await Nodes.CreateAsync(server);
+        await using var nodes = await ContinuationNodes.CreateAsync(server);
         var steps = await nodes.Client.Client.ChainAsync(
             [new ChainStep(new ContinuationStepJob("import", FailTimes: 1), OneAttempt), new ChainStep(new ContinuationStepJob("report"), InElsewhere)],
             Ct);
@@ -115,11 +114,11 @@ public sealed class ContinuationNodeTests(PostgresServer server)
     [Trait("Req", "TECH-37")]
     public async Task Scn123_AContinuationOfAParentRemovedByRetention_IsRefused_NamingTheParent_AndNothingIsStored()
     {
-        await using var nodes = await Nodes.CreateAsync(server);
+        await using var nodes = await ContinuationNodes.CreateAsync(server);
         var j1 = await PostgresJobs.InStateAsync(nodes.Db, nodes.Reader, JobState.Succeeded);
         await nodes.Db.ExecuteAsync($"UPDATE bellhop.job_transitions SET at = at - interval '8 days' WHERE job_id = {PostgresJobs.Number(j1)}");
         var week = TimeSpan.FromDays(7);
-        (await nodes.Reader.RemoveExpiredJobsAsync(week, week, week, 100, Ct)).Select(j => j.Id).Should().Equal(j1);
+        (await nodes.Reader.RemoveExpiredJobsAsync(week, week, week, 100, "cleaner", Ct)).Jobs.Select(j => j.Id).Should().Equal(j1);
 
         var add = () => nodes.Client.Client.ContinueWithAsync(j1, new ContinuationStepJob("c"), ContinuationCondition.OnSuccess, ct: Ct);
 
@@ -137,7 +136,7 @@ public sealed class ContinuationNodeTests(PostgresServer server)
     [Trait("Req", "TECH-37")]
     public async Task AParentsSuccessOnTheWorkerNode_RaisesOnCancelledForItsOnFailureContinuation_OnThatNodeOnly_Once_AfterTheCommit()
     {
-        await using var nodes = await Nodes.CreateAsync(server);
+        await using var nodes = await ContinuationNodes.CreateAsync(server);
         var p = (await nodes.Client.Client.EnqueueAsync(new ContinuationStepJob("p"), ct: Ct)).JobId;
         var notMet = (await nodes.Client.Client.ContinueWithAsync(p, new ContinuationStepJob("not-met"), ContinuationCondition.OnFailure, ct: Ct)).JobId;
         var below = (await nodes.Client.Client.ContinueWithAsync(notMet, new ContinuationStepJob("below"), ContinuationCondition.OnSuccess, ct: Ct)).JobId;
@@ -159,90 +158,5 @@ public sealed class ContinuationNodeTests(PostgresServer server)
         order.IndexOf(("OnCancelled", notMet)).Should().BeGreaterThan(order.IndexOf(("OnSucceeded", p)), "the parent's own event comes first");
         order.IndexOf(("OnCancelled", below)).Should().BeGreaterThan(order.IndexOf(("OnCancelled", notMet)));
         nodes.ClientEvents.All.Should().NotContain(e => e.Event == "OnCancelled", "the client node made no transition of the parent");
-    }
-
-    /// <summary>
-    /// A client node on one store, and a worker node, started on demand, on another; both register the step job and record
-    /// their events, and a third store reads what they wrote.
-    /// </summary>
-    private sealed class Nodes : IAsyncDisposable
-    {
-        private readonly PostgreSqlJobStore _clientStore;
-        private readonly PostgreSqlJobStore _workerStore;
-        private readonly DateTimeOffset _now;
-        private JobNode? _worker;
-
-        private Nodes(TestDatabase db, PostgreSqlJobStore clientStore, PostgreSqlJobStore workerStore, PostgreSqlJobStore reader, DateTimeOffset now)
-        {
-            Db = db;
-            _clientStore = clientStore;
-            _workerStore = workerStore;
-            Reader = reader;
-            _now = now;
-            ClientEvents = new CommittedEventLog(reader);
-            WorkerEvents = new CommittedEventLog(reader);
-        }
-
-        public TestDatabase Db { get; }
-
-        public PostgreSqlJobStore Reader { get; }
-
-        public ContinuationRuns Runs { get; } = new();
-
-        public CommittedEventLog ClientEvents { get; }
-
-        public CommittedEventLog WorkerEvents { get; }
-
-        public JobNode Client { get; private set; } = null!;
-
-        public static async Task<Nodes> CreateAsync(PostgresServer server)
-        {
-            var db = await server.CreateDatabaseAsync();
-            var nodes = new Nodes(db, await db.CreateMigratedStoreAsync(), db.CreateStore(), db.CreateStore(), await db.NowAsync());
-            nodes.Client = await JobNode.StartAsync(nodes._clientStore, configure: nodes.Jobs(nodes.ClientEvents), clock: nodes._now);
-            return nodes;
-        }
-
-        public async Task<JobNode> StartWorkerAsync()
-        {
-            _worker = await JobNode.StartAsync(_workerStore, worker: true, configure: Jobs(WorkerEvents), clock: _now);
-            return _worker;
-        }
-
-        /// <summary>Moves the worker's clock on by its PollInterval until the condition holds.</summary>
-        public Task RunUntilAsync(Func<Task<bool>> condition, string what) =>
-            Polling.UntilAsync(
-                async () =>
-                {
-                    _worker!.Clock.Advance(_worker.PollInterval);
-                    return await condition();
-                },
-                what);
-
-        public async Task<JobInfo> JobAsync(JobId id) => (await Reader.GetJobAsync(id, Ct))!;
-
-        public async Task<IReadOnlyList<JobTransition>> HistoryAsync(JobId id) => (await Reader.GetJobHistoryAsync(id, Ct))!;
-
-        public async ValueTask DisposeAsync()
-        {
-            if (_worker is not null)
-            {
-                await _worker.DisposeAsync();
-            }
-
-            await Client.DisposeAsync();
-            await _workerStore.DisposeAsync();
-            await _clientStore.DisposeAsync();
-            await Reader.DisposeAsync();
-            await Db.DisposeAsync();
-        }
-
-        private Action<BellhopBuilder> Jobs(CommittedEventLog events) => bellhop =>
-        {
-            bellhop.Services.AddSingleton(Runs);
-            bellhop.Services.AddSingleton(events);
-            bellhop.Services.AddSingleton<IJobEvents, CommittedEventRecorder>();
-            bellhop.AddJob<ContinuationStepJob, ContinuationStepJobHandler>();
-        };
     }
 }

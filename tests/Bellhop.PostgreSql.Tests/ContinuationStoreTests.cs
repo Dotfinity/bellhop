@@ -186,9 +186,10 @@ public sealed class ContinuationStoreTests(PostgresServer server)
     [Fact]
     [Trait("Req", "REQ-145")]
     [Trait("Req", "REQ-144")]
+    [Trait("Req", "REQ-188")]
     [Trait("Req", "TECH-37")]
-    public Task DeletingOrRemovingAFinishedParent_LeavesItsContinuationsAsTheyAre() =>
-        RunAsync(DeletingOrRemovingAFinishedParent_LeavesItsContinuationsAsTheyAreAsync);
+    public Task DeletingOrRemovingAFinishedParent_CancelsItsAwaitingContinuations_AndLeavesTheOthers() =>
+        RunAsync(DeletingOrRemovingAFinishedParent_CancelsItsAwaitingContinuations_AndLeavesTheOthersAsync);
 
     [Fact]
     [Trait("Req", "REQ-144")]
@@ -217,8 +218,9 @@ public sealed class ContinuationStoreTests(PostgresServer server)
     [Fact]
     [Trait("Req", "REQ-145")]
     [Trait("Req", "REQ-175")]
+    [Trait("Req", "REQ-188")]
     [Trait("Req", "TECH-37")]
-    public async Task Retention_RemovesTheFinishedParentsAndContinuations_InBatches_AndLeavesTheActiveContinuations()
+    public async Task Retention_RemovesTheFinishedParentsAndContinuations_InBatches_KeepsTheEnqueuedOnes_AndCancelsTheAwaitingOnes()
     {
         await using var s = await PostgresContinuationStore.CreateAsync(server);
         var succeeded = await s.CreateAsync(JobState.Succeeded);
@@ -236,7 +238,7 @@ public sealed class ContinuationStoreTests(PostgresServer server)
 
         var day = TimeSpan.FromDays(1);
         var removed = new List<JobId>();
-        while (await s.Store.RemoveExpiredJobsAsync(day, day, day, 2, Ct) is { Count: > 0 } batch)
+        while (await s.Store.RemoveExpiredJobsAsync(day, day, day, 2, "cleaner", Ct) is { Jobs: { Count: > 0 } batch })
         {
             batch.Count.Should().BeLessThanOrEqualTo(2);
             removed.AddRange(batch.Select(j => j.Id));
@@ -247,8 +249,9 @@ public sealed class ContinuationStoreTests(PostgresServer server)
         (await s.Db.ScalarAsync<long>($"SELECT count(*) FROM bellhop.job_transitions WHERE job_id IN ({numbers})")).Should().Be(0, "their history goes with them");
         var left = await PostgresJobs.AllAsync(s.Db, (PostgreSqlJobStore)s.Store);
         left.Select(j => (j.Id, j.State, j.ParentId)).Should().BeEquivalentTo(
-            [(released, JobState.Enqueued, (JobId?)succeeded), (waiting, JobState.Awaiting, (JobId?)deadLettered)],
-            "an active continuation is kept, with the id of the parent that is gone");
+            [(released, JobState.Enqueued, (JobId?)succeeded), (waiting, JobState.Cancelled, (JobId?)deadLettered)],
+            "an active continuation is kept, with the id of the parent that is gone, and one awaiting that parent is cancelled with it");
+        (await s.HistoryAsync(waiting))[^1].Reason.Should().Be(JobTransitionReason.ParentRemoved);
     }
 
     private async Task RunAsync(Func<ContinuationStore, Task> check)

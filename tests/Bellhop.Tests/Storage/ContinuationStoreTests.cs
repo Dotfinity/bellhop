@@ -168,8 +168,8 @@ public sealed class ContinuationStoreTests
     [Fact]
     [Trait("Req", "REQ-145")]
     [Trait("Req", "REQ-144")]
-    public Task DeletingOrRemovingAFinishedParent_LeavesItsContinuationsAsTheyAre() =>
-        DeletingOrRemovingAFinishedParent_LeavesItsContinuationsAsTheyAreAsync(new MemoryContinuationStore());
+    public Task DeletingOrRemovingAFinishedParent_CancelsItsAwaitingContinuations_AndLeavesTheOthers() =>
+        DeletingOrRemovingAFinishedParent_CancelsItsAwaitingContinuations_AndLeavesTheOthersAsync(new MemoryContinuationStore());
 
     [Fact]
     [Trait("Req", "REQ-144")]

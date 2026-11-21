@@ -157,7 +157,7 @@ internal sealed class JobExecutor(
             job.Queue,
             JobContext.EmptyTags,
             job.ParentId,
-            batchId: null,
+            job.BatchId,
             correlationId: null,
             new JobParameters(serializer, ReadStoredParameters(job)),
             traceContext,

@@ -162,7 +162,7 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
         var id = await occurrences.StartedAsync(Name, OverlapPolicy.Skip, JobState.DeadLettered);
         var before = await store.GetLastOutcomeAsync(Name, Ct);
 
-        (await store.DeleteJobAsync(id, Ct)).Should().NotBeNull();
+        (await store.DeleteJobAsync(id, "operator", Ct)).Should().NotBeNull();
         (await store.ReplaceRecurringAsync((await occurrences.RecurringAsync(Name))!, null, Ct)).Should().BeTrue();
         await occurrences.StoreRecurringAsync(Name);
 

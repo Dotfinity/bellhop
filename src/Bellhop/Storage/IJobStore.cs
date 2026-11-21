@@ -38,8 +38,25 @@ namespace Bellhop.Storage;
 /// parent can be requeued and succeed; when its parent is cancelled, it is cancelled with reason
 /// <see cref="JobTransitionReason.ParentCancelled"/>, whatever its condition. A cancelled continuation's own awaiting
 /// continuations are cancelled in that same step, with reason ParentCancelled, all the way down. A continuation that no
-/// longer awaits is never moved by its parent again, so a requeued parent releases nothing a second time. Deleting a parent
-/// or removing it by retention leaves its continuations as they are.
+/// longer awaits is never moved by its parent again, so a requeued parent releases nothing a second time. When a parent is
+/// deleted (<see cref="DeleteJobAsync"/>) or removed by retention (<see cref="RemoveExpiredJobsAsync"/>, or with its batch
+/// by <see cref="RemoveExpiredBatchesAsync"/>), its awaiting continuations are cancelled in that step with reason
+/// <see cref="JobTransitionReason.ParentRemoved"/>, and those below them with reason ParentCancelled.
+/// </para>
+/// <para>
+/// A batch (<see cref="CreateBatchAsync"/>) is moved in the same atomic step as every write that makes one of its members
+/// succeeded, dead-lettered or cancelled, or deletes one. A member is a job whose <see cref="JobInfo.BatchId"/> is set and
+/// whose <see cref="JobInfo.ContinuationCondition"/> is null; a batch continuation carries its batch's id with the
+/// condition <see cref="ContinuationCondition.OnBatchSucceeded"/> or <see cref="ContinuationCondition.OnBatchCompleted"/>,
+/// and no parent id. While the batch is <see cref="BatchState.Open"/>, once no stored member is unfinished, it becomes
+/// <see cref="BatchState.Succeeded"/> when every member it was created with has succeeded, and
+/// <see cref="BatchState.Completed"/> otherwise: a deleted member counts as finished and not succeeded. A completed batch
+/// becomes succeeded once every member it was created with has succeeded, after requeues; succeeded is final. When the
+/// batch succeeds, every awaiting batch continuation is enqueued with reason <see cref="JobTransitionReason.BatchSucceeded"/>;
+/// when it completes, every awaiting OnBatchCompleted one is enqueued with reason
+/// <see cref="JobTransitionReason.BatchCompleted"/>, and an OnBatchSucceeded one keeps awaiting. A batch continuation that
+/// no longer awaits is never moved by its batch again. The write reports the batches it moved and the continuations they
+/// released in its <see cref="ResolvedContinuations"/>.
 /// </para>
 /// </remarks>
 public interface IJobStore : IJobIndex
@@ -570,8 +587,11 @@ public interface IJobStore : IJobIndex
     /// <summary>
     /// Deletes a job for an application or operator, in any state but <see cref="JobState.Processing"/>: the job is
     /// removed with its history, its parameters, its captured logs and its entries in the secondary index
-    /// (<see cref="IJobIndex"/>), and a unique key it held is free. Changes nothing else and records no transition, since
-    /// nothing of the job is left to hold one.
+    /// (<see cref="IJobIndex"/>), and a unique key it held is free. Records no transition for the job, since nothing of it
+    /// is left to hold one. In the same step its awaiting continuations are cancelled, with reason
+    /// <see cref="JobTransitionReason.ParentRemoved"/> and those below them with reason ParentCancelled, and, for a member,
+    /// its batch is moved as the interface's remarks say. Reads the store's clock once for those transitions and changes
+    /// nothing else.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -586,14 +606,16 @@ public interface IJobStore : IJobIndex
     /// </para>
     /// </remarks>
     /// <param name="jobId">The job's id.</param>
+    /// <param name="node">The id of the node that deletes it, recorded on the transitions of the continuations it cancels.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>
-    /// The job as the call found it, which was removed unless its state is <see cref="JobState.Processing"/>; null when
-    /// the store has no job with that id.
+    /// The job as the call found it, which was removed unless its state is <see cref="JobState.Processing"/>, and what the
+    /// removal resolved; null when the store has no job with that id.
     /// </returns>
-    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct);
+    Task<JobDeletion?> DeleteJobAsync(JobId jobId, string node, CancellationToken ct);
 
     /// <summary>
     /// Pauses or resumes a queue for every node sharing the store: no job is claimed from a paused queue. Changes nothing
@@ -856,13 +878,17 @@ public interface IJobStore : IJobIndex
     /// <see cref="JobState.Succeeded"/>, <see cref="JobState.Cancelled"/> or <see cref="JobState.DeadLettered"/> job that
     /// has been in that state for longer than the retention given for it. Each is removed as <see cref="DeleteJobAsync"/>
     /// removes a job, with its history, its parameters, its captured logs and its entries in the secondary index, and no
-    /// transition is recorded. Reads the store's clock once and changes nothing else.
+    /// transition is recorded for it; in the same step its awaiting continuations are cancelled, with reason
+    /// <see cref="JobTransitionReason.ParentRemoved"/> and those below them with reason ParentCancelled. Reads the store's
+    /// clock once and changes nothing else.
     /// </summary>
     /// <remarks>
     /// <para>
     /// A job has been in its state since its latest transition, as its history records it, so a job requeued and
-    /// finished again counts from when it finished last; both times are the store's. A member of a batch that has not
-    /// succeeded is never removed, so the batch can still complete or succeed. A job in any other state is never removed,
+    /// finished again counts from when it finished last; both times are the store's. A member of a batch that is
+    /// <see cref="BatchState.Open"/> or <see cref="BatchState.Completed"/> is never removed here, so the batch can still
+    /// complete or succeed; <see cref="RemoveExpiredBatchesAsync"/> removes it with its batch. A batch continuation is no
+    /// member, and a job whose batch is no longer stored is a member of nothing. A job in any other state is never removed,
     /// however old it is.
     /// </para>
     /// <para>
@@ -876,17 +902,20 @@ public interface IJobStore : IJobIndex
     /// <param name="cancelledRetention">How long a cancelled job is kept; positive.</param>
     /// <param name="deadLetteredRetention">How long a dead-lettered job is kept; positive.</param>
     /// <param name="maxCount">The most jobs to remove, at least 1.</param>
+    /// <param name="node">The id of the node that removes them, recorded on the transitions of the continuations it cancels.</param>
     /// <param name="ct">Cancels the call.</param>
     /// <returns>
-    /// The jobs this call removed, as it found them; fewer than <paramref name="maxCount"/>, possibly none, when no more
-    /// had expired.
+    /// The jobs this call removed, as it found them, fewer than <paramref name="maxCount"/>, possibly none, when no more
+    /// had expired; and the continuations their removal cancelled.
     /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// A retention is not positive, or <paramref name="maxCount"/> is less than 1.
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
-        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct);
+    Task<JobRemoval> RemoveExpiredJobsAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct);
 
     /// <summary>Reads the outcome last recorded for the recurring job with the given name. Changes nothing.</summary>
     /// <remarks>
@@ -1284,7 +1313,7 @@ public interface IJobStore : IJobIndex
     /// The read of the parent and the write are one atomic step against every member that changes or removes the parent,
     /// on any node: a continuation is never left awaiting behind a parent that has succeeded or been cancelled, nor behind
     /// a dead-lettered one when its condition is OnFailure or OnCompletion, and a parent deleted or removed by retention
-    /// before the step is not found. A parent removed after it leaves the continuation as it is.
+    /// before the step is not found. A parent removed after it cancels the continuation, as the interface's remarks say.
     /// </para>
     /// <para>
     /// The job keeps the request's parent id, traceparent, tracestate, max attempts, retry delays and timeout as
@@ -1542,4 +1571,108 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct);
+
+    /// <summary>
+    /// Stores a batch in one atomic step: the batch with a new id, its member jobs <see cref="JobState.Enqueued"/> with the
+    /// batch's id, and its batch continuations <see cref="JobState.Awaiting"/> with the batch's id, the condition given and
+    /// no parent id. Either all of it is stored or none of it. Reads the store's clock once and changes nothing but the new
+    /// batch and jobs, each of whose histories it starts with one transition from no state, reason
+    /// <see cref="JobTransitionReason.Created"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// No reader sees part of a batch, and no worker claims a member before the batch and all its jobs are stored. The
+    /// batch is stored <see cref="BatchState.Open"/>, counting as its members the jobs created as members. A call whose
+    /// outcome is unknown may have stored the whole batch; repeating it can store a second one unless its jobs have
+    /// unique keys.
+    /// </para>
+    /// <para>
+    /// Each job's unique key is decided as by <see cref="CreateJobAsync"/>, members first and then continuations, each in
+    /// order, against the active jobs and the batch's earlier jobs. When a job's key is held and its policy is
+    /// <see cref="DuplicatePolicy.Error"/>, nothing at all is stored. Under any other policy that job is not created and is
+    /// no member, and the batch waits only for the members it created; no job of a batch has a time to reschedule. When no
+    /// member is created, the batch is stored <see cref="BatchState.Succeeded"/> and its continuations
+    /// <see cref="JobState.Enqueued"/>, each with one transition from no state, reason
+    /// <see cref="JobTransitionReason.BatchSucceeded"/>.
+    /// </para>
+    /// <para>
+    /// Every job keeps the request's parent id (a member's is the job whose execution creates the batch; a continuation
+    /// has none), traceparent, tracestate, max attempts, retry delays, timeout and unique key as
+    /// <see cref="CreateJobAsync"/> does.
+    /// </para>
+    /// </remarks>
+    /// <param name="batch">The batch: its name, at least one member, and its continuations.</param>
+    /// <param name="node">The id of the node that creates it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// Once the batch is stored, its id and state, and one creation for each member and each continuation, in order:
+    /// <see cref="JobCreationOutcome.Created"/> with the state it was stored in, or <see cref="JobCreationOutcome.Duplicate"/>
+    /// with the id of the job that holds its key. When a job under DuplicatePolicy.Error found its key held, the batch id
+    /// and state are null, and the lists end at that job, members first, whose creation is Duplicate with the holder's id;
+    /// nothing was stored, so no id of an earlier Created entry names a job.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="batch"/> or <paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="node"/> is not a valid node id; <paramref name="batch"/> has no member; or a member or continuation
+    /// has a time or a delay, or a continuation has a parent id.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A continuation's condition is not <see cref="ContinuationCondition.OnBatchSucceeded"/> or
+    /// <see cref="ContinuationCondition.OnBatchCompleted"/>.
+    /// </exception>
+    /// <exception cref="NotSupportedException">The store cannot keep something a job asks for; nothing was stored.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<BatchCreation> CreateBatchAsync(NewBatch batch, string node, CancellationToken ct);
+
+    /// <summary>Reads a batch. Changes nothing.</summary>
+    /// <param name="batchId">The batch's id.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The batch as it is now; null when the store has no batch with that id, also once it was removed.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="batchId"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct);
+
+    /// <summary>
+    /// Removes finished batches with their stored members: a <see cref="BatchState.Completed"/> or
+    /// <see cref="BatchState.Succeeded"/> batch every one of whose stored members has been
+    /// <see cref="JobState.Succeeded"/>, <see cref="JobState.Cancelled"/> or <see cref="JobState.DeadLettered"/> for longer
+    /// than the retention given for that state, measured as <see cref="RemoveExpiredJobsAsync"/> measures it; a batch with
+    /// no stored member left qualifies. Each batch is removed in one atomic step with those members, each as
+    /// <see cref="DeleteJobAsync"/> removes a job, however many it has. Reads the store's clock once.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An open batch is never removed. A member deleted or removed before is skipped, and a member requeued keeps its
+    /// batch until it has finished again and its retention has passed since. Batch continuations are no members and are
+    /// never removed with their batch; one that is enqueued or finished keeps its batch id.
+    /// </para>
+    /// <para>
+    /// In the same step as a batch's removal, the awaiting continuations of its removed members are cancelled with reason
+    /// <see cref="JobTransitionReason.ParentRemoved"/>, its awaiting batch continuations with reason
+    /// <see cref="JobTransitionReason.BatchRemoved"/>, and those below either with reason ParentCancelled.
+    /// </para>
+    /// <para>
+    /// Batches are removed whole, lowest id first, while the members removed stay within <paramref name="maxCount"/> and
+    /// no more than maxCount batches are removed; a call removes at least one batch when one qualifies, however many
+    /// members it has. A store may leave for a later call a batch that another write is changing at that moment, such as
+    /// one whose member is being requeued, and then goes on to the next batches that qualify. Callers on any number of
+    /// nodes at once remove each batch exactly once. A call that fails or is cancelled after it started may have removed
+    /// some batches, and calling again removes the rest.
+    /// </para>
+    /// </remarks>
+    /// <param name="succeededRetention">How long a succeeded member is kept; positive.</param>
+    /// <param name="cancelledRetention">How long a cancelled member is kept; positive.</param>
+    /// <param name="deadLetteredRetention">How long a dead-lettered member is kept; positive.</param>
+    /// <param name="maxCount">The most members, and the most batches, one call removes, at least 1.</param>
+    /// <param name="node">The id of the node that removes them, recorded on the transitions of the continuations it cancels.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The batches this call removed, lowest id first, each with its members and what its removal cancelled; possibly none.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A retention is not positive, or <paramref name="maxCount"/> is less than 1.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<BatchRemoval>> RemoveExpiredBatchesAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct);
 }

@@ -87,7 +87,7 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var holder = await PostgresJobs.InStateAsync(db, store, JobState.Enqueued, Key);
-        (await store.DeleteJobAsync(holder, Ct)).Should().NotBeNull();
+        (await store.DeleteJobAsync(holder, "operator", Ct)).Should().NotBeNull();
 
         var creation = await store.CreateJobAsync(Keyed(), "client", Ct);
 

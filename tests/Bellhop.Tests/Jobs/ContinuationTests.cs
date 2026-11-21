@@ -92,7 +92,7 @@ public sealed class ContinuationTests
         var j1 = await MemoryJobs.InStateAsync(store, JobState.Succeeded, by => clock.Now += by);
         clock.Now += TimeSpan.FromDays(8);
         var week = TimeSpan.FromDays(7);
-        (await store.RemoveExpiredJobsAsync(week, week, week, 100, Ct)).Select(j => j.Id).Should().Equal(j1);
+        (await store.RemoveExpiredJobsAsync(week, week, week, 100, "cleaner", Ct)).Jobs.Select(j => j.Id).Should().Equal(j1);
         var before = store.JobCount();
 
         var add = () => node.Client.ContinueWithAsync(j1, new StepJob("c"), ContinuationCondition.OnSuccess, ct: Ct);

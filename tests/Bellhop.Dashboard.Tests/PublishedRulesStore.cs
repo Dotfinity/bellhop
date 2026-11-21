@@ -92,8 +92,8 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
     public Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct) =>
         inner.QueryDeadLetteredJobsAsync(query, page, ct);
 
-    public Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct) =>
-        inner.DeleteJobAsync(jobId, ct);
+    public Task<JobDeletion?> DeleteJobAsync(JobId jobId, string node, CancellationToken ct) =>
+        inner.DeleteJobAsync(jobId, node, ct);
 
     public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => inner.GetNodesAsync(ct);
 
@@ -112,9 +112,9 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
     public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
         inner.GetOccurrencesAsync(recurringJobName, ct);
 
-    public Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
-        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct) =>
-        inner.RemoveExpiredJobsAsync(succeededRetention, cancelledRetention, deadLetteredRetention, maxCount, ct);
+    public Task<JobRemoval> RemoveExpiredJobsAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>
+        inner.RemoveExpiredJobsAsync(succeededRetention, cancelledRetention, deadLetteredRetention, maxCount, node, ct);
 
     public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
         inner.GetLastOutcomeAsync(recurringJobName, ct);
@@ -196,4 +196,13 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
 
     public Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct) =>
         inner.CreateChainAsync(steps, node, ct);
+
+    public Task<BatchCreation> CreateBatchAsync(NewBatch batch, string node, CancellationToken ct) =>
+        inner.CreateBatchAsync(batch, node, ct);
+
+    public Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct) => inner.GetBatchAsync(batchId, ct);
+
+    public Task<IReadOnlyList<BatchRemoval>> RemoveExpiredBatchesAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>
+        inner.RemoveExpiredBatchesAsync(succeededRetention, cancelledRetention, deadLetteredRetention, maxCount, node, ct);
 }

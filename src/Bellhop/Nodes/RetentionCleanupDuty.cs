@@ -1,3 +1,4 @@
+using Bellhop.Events;
 using Bellhop.Jobs;
 using Bellhop.Logging;
 using Bellhop.Storage;
@@ -9,9 +10,10 @@ namespace Bellhop.Nodes;
 
 /// <summary>
 /// The background duty that removes succeeded, cancelled and dead-lettered jobs once their state's retention has
-/// passed, with their history, parameters, captured logs and tags, and the records of missed recurring instants once
-/// RetentionDeadLettered has passed since they were written, so the store stays bounded. Only the worker runs it, so a
-/// node without AddWorker removes nothing.
+/// passed, with their history, parameters, captured logs and tags; finished batches once every member still stored is
+/// past its retention, with those members; and the records of missed recurring instants once RetentionDeadLettered has
+/// passed since they were written, so the store stays bounded. Only the worker runs it, so a node without AddWorker
+/// removes nothing.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -26,9 +28,12 @@ namespace Bellhop.Nodes;
 /// stopping takes effect between batches.
 /// </para>
 /// <para>
-/// Each dead letter removed is logged at Information with its id and name, each other job at Debug, and each run that
-/// removed jobs, also one that failed or was stopped part-way, once at Information with the counts. A failed run is a warning with the failed runs in a row; runs are a
-/// minute apart, so an outage does not flood the log.
+/// Batches are removed after the jobs, whole, with as many members per store call as jobs, and a pause of
+/// <see cref="BatchPause"/> after every call that removed one, until a call removes none. Each dead letter removed, alone or with its batch, is logged at Information with its id and name, each
+/// other job at Debug, each batch at Information, and each run that removed jobs, also one that failed or was stopped
+/// part-way, once at Information with the counts. The continuations a removal cancelled are reported as their parent's
+/// outcome reports them. A failed run is a warning with the failed runs in a row; runs are a minute apart, so an outage
+/// does not flood the log.
 /// </para>
 /// </remarks>
 internal sealed class RetentionCleanupDuty(
@@ -36,6 +41,7 @@ internal sealed class RetentionCleanupDuty(
     BellhopMetrics metrics,
     NodeIdentity node,
     TimeProvider time,
+    ContinuationReporter continuations,
     ILogger<RetentionCleanupDuty> logger) : IDisposable
 {
     /// <summary>The most jobs one store call removes: CleanupBatchSize.</summary>
@@ -142,7 +148,8 @@ internal sealed class RetentionCleanupDuty(
         var settings = options.Value;
         try
         {
-            await RemoveBatchesAsync(store, settings, stopping).ConfigureAwait(false);
+            await RemoveExpiredJobsAsync(store, settings, stopping).ConfigureAwait(false);
+            await RemoveExpiredBatchesAsync(store, settings, stopping).ConfigureAwait(false);
         }
         finally
         {
@@ -185,33 +192,73 @@ internal sealed class RetentionCleanupDuty(
         }
     }
 
-    private async Task RemoveBatchesAsync(IJobStore store, BellhopOptions settings, CancellationToken stopping)
+    private async Task RemoveExpiredJobsAsync(IJobStore store, BellhopOptions settings, CancellationToken stopping)
     {
         while (true)
         {
             // Not cancelled by stopping: once the store has removed jobs, the node must learn which, to log them, and no
             // later run sees them again.
-            var removed = await store.RemoveExpiredJobsAsync(
-                    settings.RetentionSucceeded, settings.RetentionCancelled, settings.RetentionDeadLettered, BatchSize, CancellationToken.None)
+            var removal = await store.RemoveExpiredJobsAsync(
+                    settings.RetentionSucceeded, settings.RetentionCancelled, settings.RetentionDeadLettered, BatchSize, node.Id,
+                    CancellationToken.None)
                 .ConfigureAwait(false)
                 ?? throw new InvalidOperationException(
-                    $"The store {store.GetType().FullName} returned no list from RemoveExpiredJobsAsync; it must return the jobs it removed.");
+                    $"The store {store.GetType().FullName} returned no answer from RemoveExpiredJobsAsync; it must return the jobs it removed.");
             _batches++;
+            var removed = removal.Jobs;
             var unfinished = removed.Where(job => !Log(job, settings)).ToList();
-            if (unfinished.Count > 0)
-            {
-                throw new InvalidOperationException(
-                    $"The store {store.GetType().FullName} removed jobs that were not finished from RemoveExpiredJobsAsync: " +
-                    string.Join(", ", unfinished.Select(job => $"{job.Id} ({job.State})")) +
-                    ". It must remove only succeeded, cancelled and dead-lettered jobs.");
-            }
-
+            await continuations.ReportAsync(removal.Continuations, stopping).ConfigureAwait(false);
+            ThrowIfUnfinished(store, nameof(IJobStore.RemoveExpiredJobsAsync), unfinished);
             if (removed.Count < BatchSize)
             {
                 break;
             }
 
             await Task.Delay(BatchPause, time, stopping).ConfigureAwait(false);
+        }
+    }
+
+    private async Task RemoveExpiredBatchesAsync(IJobStore store, BellhopOptions settings, CancellationToken stopping)
+    {
+        while (true)
+        {
+            // Not cancelled by stopping, as for the jobs.
+            var removals = await store.RemoveExpiredBatchesAsync(
+                    settings.RetentionSucceeded, settings.RetentionCancelled, settings.RetentionDeadLettered, BatchSize, node.Id,
+                    CancellationToken.None)
+                .ConfigureAwait(false)
+                ?? throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} returned no list from RemoveExpiredBatchesAsync; it must return the batches it removed.");
+            if (removals.Count == 0)
+            {
+                break;
+            }
+
+            _batches++;
+            var unfinished = new List<JobInfo>();
+            foreach (var removal in removals)
+            {
+                unfinished.AddRange(removal.Members.Where(job => !Log(job, settings)));
+                BellhopLog.BatchRemoved(logger, removal.Batch.Id, removal.Batch.Name, removal.Batch.State, removal.Members.Count, node.Id);
+                await continuations.ReportAsync(removal.Continuations, stopping).ConfigureAwait(false);
+            }
+
+            ThrowIfUnfinished(store, nameof(IJobStore.RemoveExpiredBatchesAsync), unfinished);
+
+            // After every call that removed something, full or not: a call stops at a batch that does not fit, so one
+            // that is not full does not mean the backlog is done, and only an empty call ends the run.
+            await Task.Delay(BatchPause, time, stopping).ConfigureAwait(false);
+        }
+    }
+
+    private static void ThrowIfUnfinished(IJobStore store, string member, List<JobInfo> unfinished)
+    {
+        if (unfinished.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"The store {store.GetType().FullName} removed jobs that were not finished from {member}: " +
+                string.Join(", ", unfinished.Select(job => $"{job.Id} ({job.State})")) +
+                ". It must remove only succeeded, cancelled and dead-lettered jobs.");
         }
     }
 

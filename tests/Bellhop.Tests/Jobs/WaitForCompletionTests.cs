@@ -403,7 +403,7 @@ public sealed class WaitForCompletionTests
         var id = (await waiter.Store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
 
         var wait = waiter.Node.Client.WaitForCompletionAsync(id, Hour, Ct);
-        await waiter.RunNextWaitAsync(wait, async () => (await waiter.Store.DeleteJobAsync(id, Ct)).Should().NotBeNull());
+        await waiter.RunNextWaitAsync(wait, async () => (await waiter.Store.DeleteJobAsync(id, "operator", Ct)).Should().NotBeNull());
 
         (await wait.WaitAsync(Stuck, Ct)).Should().BeNull();
         waiter.Elapsed.Should().Be(Poll);

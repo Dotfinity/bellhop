@@ -24,7 +24,8 @@ namespace Bellhop.Jobs;
 /// </para>
 /// <para>
 /// A job created while an execution runs, by its handler, its middleware or code they await, records that job as its
-/// parent, unless it is a continuation, whose parent is the job it continues, and carries over the trace context its
+/// parent, unless it is a continuation, whose parent is the job it continues, or a batch continuation, which has none, and
+/// carries over the trace context its
 /// <see cref="JobContext"/> exposes. Once the job is stored, every
 /// registered <see cref="IJobEvents"/> hears of it through OnEnqueued before the call returns, except for a job created
 /// in the application's transaction (<see cref="EnqueueOptions.Transaction"/>), which raises none: Bellhop cannot see
@@ -381,9 +382,17 @@ public interface IJobClient
     /// job's id and name.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// A processing job is refused: cancel it first with <see cref="CancelAsync"/>, and delete it once it has left
     /// processing. Deleting is one atomic step in the store, so a job deleted before a worker claims it never runs, and
     /// one claimed first is refused. Calling again is safe: it then finds no job.
+    /// </para>
+    /// <para>
+    /// In that step every continuation awaiting the job is cancelled, and theirs, all the way down, so none waits for a job
+    /// that is gone; each raises <see cref="IJobEvents.OnCancelled"/> on this node after the call's own log. Deleting a
+    /// member of a batch counts as a member that finished without succeeding: once every other member has finished, the
+    /// batch is completed, and its OnBatchCompleted continuations are enqueued.
+    /// </para>
     /// </remarks>
     /// <param name="jobId">The job's id.</param>
     /// <param name="ct">Cancels the call.</param>
@@ -507,4 +516,84 @@ public interface IJobClient
     /// <exception cref="JobPayloadTooLargeException">A step's serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<EnqueueResult>> ChainAsync(IReadOnlyList<ChainStep> steps, CancellationToken ct = default);
+
+    /// <summary>
+    /// Creates a named batch in one atomic step in the store: its jobs are enqueued as its members, and its batch
+    /// continuations are stored awaiting the batch's outcome. Either the whole batch is stored or none of it, and no
+    /// worker claims a member before every job of the batch is stored. A batch is complete once created: no job can be
+    /// added to it later, and no continuation either.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The batch is <see cref="BatchState.Open"/> until every member has finished. It is then
+    /// <see cref="BatchState.Succeeded"/> when every member succeeded, and <see cref="BatchState.Completed"/> when one was
+    /// dead-lettered, cancelled or deleted; a completed batch becomes succeeded once its other members are requeued and
+    /// succeed, and a succeeded batch never moves again. When the batch succeeds, every awaiting continuation is enqueued;
+    /// when it completes, every OnBatchCompleted continuation is enqueued, and an OnBatchSucceeded one keeps awaiting,
+    /// since the batch can still succeed; an operator can cancel it. Each continuation is enqueued at most once.
+    /// </para>
+    /// <para>
+    /// Each job's settings come from its options as for <see cref="EnqueueAsync{TJob}"/>. A job of the batch has no time,
+    /// so <see cref="DuplicatePolicy.ReplaceSchedule"/> behaves as <see cref="DuplicatePolicy.Ignore"/>. A job whose unique
+    /// key an active job holds, the batch's earlier jobs included, makes the call fail with
+    /// <see cref="DuplicateJobException"/> under <see cref="DuplicatePolicy.Error"/>, storing nothing. Under any other
+    /// policy that job is not created and is no member: its result is the holder's id with
+    /// <see cref="EnqueueResult.WasDuplicate"/> set, and the batch waits only for the members it created. When no member is
+    /// created, the batch is stored succeeded, and its continuations enqueued, at once.
+    /// </para>
+    /// <para>
+    /// A member's parent is the running job when a handler creates the batch; a batch continuation has no parent, since it
+    /// continues the batch. Every job carries the running job's trace context, and a member's
+    /// <see cref="JobContext.BatchId"/> gives the batch's id. Every registered <see cref="IJobEvents"/> hears of each job
+    /// created through OnEnqueued; a continuation enqueued later by the batch's outcome raises none. Under Inline execution
+    /// the call stores the batch without running its members.
+    /// </para>
+    /// <para>
+    /// Retention keeps the members of an open or completed batch. Once the batch is completed or succeeded and every member
+    /// still stored has been finished for longer than its state's retention, the batch is removed with those members, and
+    /// its continuations that still await it are cancelled.
+    /// </para>
+    /// </remarks>
+    /// <param name="name">
+    /// The batch's name, a label other batches may share: 1 to <see cref="BatchInfo.MaxNameLength"/> characters with no
+    /// control character and no white space at either end.
+    /// </param>
+    /// <param name="jobs">The member jobs, at least one.</param>
+    /// <param name="continuations">
+    /// The batch continuations, each <see cref="ContinuationCondition.OnBatchSucceeded"/> or
+    /// <see cref="ContinuationCondition.OnBatchCompleted"/>; null or empty for none.
+    /// </param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The batch's id, and one result for each job and each continuation, in order.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/>, <paramref name="jobs"/>, a job or a continuation is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A continuation's condition is not OnBatchSucceeded or OnBatchCompleted; nothing was stored.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="name"/> is not a valid batch name, <paramref name="jobs"/> is empty, or a job's queue, unique key or
+    /// duplicate policy is not valid as for <see cref="EnqueueAsync{TJob}"/>; nothing was stored.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">A job type is not registered, or the node is not running.</exception>
+    /// <exception cref="DuplicateJobException">
+    /// An active job holds a job's unique key and that job's duplicate policy is <see cref="DuplicatePolicy.Error"/>;
+    /// nothing was created or changed.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// A job's options set a setting this version does not support, or a transaction, or a unique key on a store that
+    /// cannot keep one; nothing was stored.
+    /// </exception>
+    /// <exception cref="JobPayloadException">The serializer could not write a job.</exception>
+    /// <exception cref="JobPayloadTooLargeException">A serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>; nothing was stored.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<BatchResult> CreateBatchAsync(
+        string name, IReadOnlyList<BatchJob> jobs, IReadOnlyList<BatchContinuation>? continuations = null, CancellationToken ct = default);
+
+    /// <summary>Reads a batch: its name, state, members' count and creation time.</summary>
+    /// <param name="batchId">The batch's id, as <see cref="CreateBatchAsync"/> returned it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The batch as it is now, or null when no batch has that id, also once retention has removed it.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="batchId"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">The node is not running.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct = default);
 }

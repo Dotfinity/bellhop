@@ -26,7 +26,7 @@ public sealed class SchemaUpgradeTests(PostgresServer server)
         await WriteVersionTwoRowsAsync(db);
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(3, 4, 5, 6, 7, 8);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(3, 4, 5, 6, 7, 8, 9);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var jobs = await PostgresJobs.AllAsync(db, store);

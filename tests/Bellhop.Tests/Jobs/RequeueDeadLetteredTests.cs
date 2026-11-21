@@ -148,7 +148,7 @@ public sealed class RequeueDeadLetteredTests
         {
             if (id == ids[1])
             {
-                store.DeleteJobAsync(id, Ct).GetAwaiter().GetResult();
+                store.DeleteJobAsync(id, "operator", Ct).GetAwaiter().GetResult();
             }
         };
 

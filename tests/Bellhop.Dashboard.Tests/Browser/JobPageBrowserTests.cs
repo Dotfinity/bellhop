@@ -128,7 +128,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
     {
         await using var host = await BrowserHost.StartAsync();
         var deleted = await host.InStateAsync(JobState.Succeeded);
-        (await host.Store.DeleteJobAsync(deleted, Ct)).Should().NotBeNull();
+        (await host.Store.DeleteJobAsync(deleted, "operator", Ct)).Should().NotBeNull();
         await using var context = await browser.NewContextAsync();
         var reads = new ConcurrentQueue<string>();
         context.Request += (_, request) =>

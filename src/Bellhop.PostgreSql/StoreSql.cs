@@ -16,7 +16,10 @@ namespace Bellhop.PostgreSql;
 internal sealed class StoreSql
 {
     /// <summary>How many columns a job is read from: see <see cref="JobColumns"/>.</summary>
-    public const int JobColumnCount = 27;
+    public const int JobColumnCount = 28;
+
+    /// <summary>How many columns a batch is read from, ahead of anything else in the row: see <see cref="BatchColumns"/>.</summary>
+    public const int BatchColumnCount = 5;
 
     /// <summary>The latest time .NET represents, at PostgreSQL's microsecond precision.</summary>
     public const string MaxTime = "'9999-12-31 23:59:59.999999+00'::timestamptz";
@@ -984,16 +987,32 @@ internal sealed class StoreSql
 
         CountIndex = $"SELECT count(*) FROM {s}.job_index WHERE index_name = @index_name AND value = @value";
 
+        var awaiting = Number(JobState.Awaiting);
+        var batchConditions = string.Join(", ", Number(ContinuationCondition.OnBatchSucceeded), Number(ContinuationCondition.OnBatchCompleted));
+        var batchOpen = Number(BatchState.Open);
+        var batchSucceeded = Number(BatchState.Succeeded);
+        var batchCompleted = Number(BatchState.Completed);
+
         // A job has been in its state since its latest transition, or since its creation when it has none.
-        var expired = $"""
-            j.state IN ({finished})
+        string Expired(string alias) => $"""
+            {alias}.state IN ({finished})
                 AND coalesce(
-                    (SELECT t.at FROM {s}.job_transitions AS t WHERE t.job_id = j.id ORDER BY t.id DESC LIMIT 1),
-                    j.created_at)
-                < now() - CASE j.state
+                    (SELECT t.at FROM {s}.job_transitions AS t WHERE t.job_id = {alias}.id ORDER BY t.id DESC LIMIT 1),
+                    {alias}.created_at)
+                < now() - CASE {alias}.state
                     WHEN {succeeded} THEN @succeeded_retention
                     WHEN {cancelled} THEN @cancelled_retention
                     ELSE @dead_lettered_retention END
+            """;
+
+        // A member of a batch that is open or completed is kept, so the batch can still complete or succeed; removing
+        // the batch takes it (RemoveBatches). A batch continuation is no member, and a job whose batch is gone is a
+        // member of nothing. A scalar subquery behind CASE, so each member costs one probe of the batches' key: an EXISTS
+        // here is planned as a hashed subplan that reads every batch.
+        var expired = $"""
+            {Expired("j")}
+                AND CASE WHEN j.batch_id IS NULL OR j.continuation_condition IS NOT NULL THEN true
+                    ELSE coalesce((SELECT b.state = {batchSucceeded} FROM {s}.batches AS b WHERE b.id = j.batch_id), true) END
             """;
 
         // Locks the expired jobs, skipping those another session holds, so nodes cleaning up at once never take the same
@@ -1022,7 +1041,6 @@ internal sealed class StoreSql
             SELECT * FROM removed ORDER BY id
             """;
 
-        var awaiting = Number(JobState.Awaiting);
         var onSuccess = Number(ContinuationCondition.OnSuccess);
         var onFailure = Number(ContinuationCondition.OnFailure);
 
@@ -1107,7 +1125,8 @@ internal sealed class StoreSql
 
         // Stores a job with no time in the state its caller decided, a continuation's from its parent's, unless an active
         // job holds its key. One row always: the job created, or the holder. With neither, a create of the key that this
-        // statement could not see yet won the unique index, and the caller runs the statement again.
+        // statement could not see yet won the unique index, and the caller runs the statement again. An earlier job of
+        // the caller's transaction, such as an earlier member of a batch, is seen as a holder too.
         CreateStoredJob = $"""
             WITH holder AS (
                 SELECT j.id
@@ -1117,12 +1136,12 @@ internal sealed class StoreSql
             ), job AS (
                 INSERT INTO {s}.jobs (name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
                     max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key, continuation_condition,
-                    concurrency_key, rate_limit_key, long_running)
+                    concurrency_key, rate_limit_key, long_running, batch_id)
                 SELECT @name, @queue, @priority, @state, @payload, now(),
                     CASE WHEN @state = {enqueued} THEN now() END,
                     CASE WHEN @state = {enqueued} THEN {nextEnqueueOrder} END,
                     @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @unique_key, @condition,
-                    @concurrency_key, @rate_limit_key, @long_running
+                    @concurrency_key, @rate_limit_key, @long_running, @batch_id
                 WHERE NOT EXISTS (SELECT 1 FROM holder)
                 ON CONFLICT DO NOTHING
                 RETURNING id, state
@@ -1150,6 +1169,242 @@ internal sealed class StoreSql
         DeleteThrottleStarts = $"DELETE FROM {s}.throttle_starts WHERE key = @key";
 
         GetThrottles = $"SELECT key, concurrency_key_max, rate_limit, window_ticks, sliding FROM {s}.throttles";
+
+        // Stored open with no member yet: its members, written next in the same transaction, carry its id, and
+        // SetBatchMembers records how many were created and the state that leaves.
+        InsertBatch = $"INSERT INTO {s}.batches (name, state, member_count, created_at) VALUES (@name, {batchOpen}, 0, now()) RETURNING id";
+
+        SetBatchMembers = $"UPDATE {s}.batches SET state = @state, member_count = @member_count WHERE id = @id";
+
+        GetBatch = $"SELECT {BatchColumns("b")} FROM {s}.batches AS b WHERE b.id = @id";
+
+        // The ids of the batches of the members @ids names that are finished, by the statement's snapshot; and the
+        // batches @batch_ids names, for a member whose row is gone. An array, so each batch is one probe of its key
+        // rather than a join the planner may walk the batches' key for.
+        var memberBatches = $"""
+            ARRAY(SELECT j.batch_id FROM {s}.jobs AS j
+                WHERE j.id = ANY(@ids) AND j.batch_id IS NOT NULL AND j.continuation_condition IS NULL AND j.state IN ({finished}))
+            """;
+        const string GivenBatches = "@batch_ids";
+
+        // Locks the batches a member's write may move, in id order, before MoveBatches decides: so two members finishing
+        // at once on two nodes take turns, and the second decides on a snapshot that holds the first's commit. A
+        // succeeded batch is final and not locked. Run after the write that moved the member, and after the resolution
+        // of its continuations, which keeps the order every write takes its locks in: the member, its continuations,
+        // its batch, the batch's continuations.
+        string LockBatches(string targets) => $"""
+            SELECT b.id FROM {s}.batches AS b
+            WHERE b.id = ANY({targets}) AND b.state <> {batchSucceeded}
+            ORDER BY b.id
+            FOR UPDATE OF b
+            """;
+
+        // Moves each batch by its stored members, as BatchRules.Evaluate decides, and enqueues the awaiting batch
+        // continuations its new state releases, as BatchRules.Release decides. It runs after LockBatches, so its own
+        // snapshot holds every member write committed before the lock was granted. A batch with an unfinished member,
+        // the usual case, costs one probe of the members' index by state; one with a dead-lettered or cancelled member,
+        // a second; only a batch none of whose stored members is either has its succeeded members counted, to tell a
+        // deleted member. The update moves a batch only from the state it was decided from. One row per batch moved,
+        // with each continuation it released, or nulls for none.
+        string MoveBatches(string targets) => $"""
+            WITH decided AS MATERIALIZED (
+                SELECT b.id, b.state AS from_state,
+                    CASE
+                        WHEN EXISTS (
+                            SELECT 1 FROM {s}.jobs AS m
+                            WHERE m.batch_id = b.id AND m.continuation_condition IS NULL AND m.state IN ({active}))
+                            THEN NULL
+                        WHEN EXISTS (
+                            SELECT 1 FROM {s}.jobs AS m
+                            WHERE m.batch_id = b.id AND m.continuation_condition IS NULL AND m.state IN ({deadLettered}, {cancelled}))
+                            THEN CASE WHEN b.state = {batchOpen} THEN {batchCompleted} END
+                        WHEN (
+                            SELECT count(*) FROM {s}.jobs AS m
+                            WHERE m.batch_id = b.id AND m.continuation_condition IS NULL AND m.state = {succeeded}) = b.member_count
+                            THEN {batchSucceeded}
+                        WHEN b.state = {batchOpen} THEN {batchCompleted}
+                    END AS to_state
+                FROM {s}.batches AS b
+                WHERE b.id = ANY({targets}) AND b.state <> {batchSucceeded}
+            ), moved AS (
+                UPDATE {s}.batches AS b
+                SET state = d.to_state
+                FROM decided AS d
+                WHERE b.id = d.id AND d.to_state IS NOT NULL AND b.state = d.from_state
+                RETURNING {BatchColumns("b")}
+            ), released AS (
+                UPDATE {s}.jobs AS c
+                SET state = {enqueued}, enqueued_at = now(), enqueue_order = {nextEnqueueOrder}
+                FROM moved
+                WHERE c.batch_id = moved.id AND c.state = {awaiting} AND c.continuation_condition IN ({batchConditions})
+                    AND (moved.state = {batchSucceeded} OR c.continuation_condition = {Number(ContinuationCondition.OnBatchCompleted)})
+                RETURNING {JobColumns("c")},
+                    CASE WHEN moved.state = {batchSucceeded} THEN {Number(JobTransitionReason.BatchSucceeded)}
+                        ELSE {Number(JobTransitionReason.BatchCompleted)} END AS reason
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+                SELECT id, {awaiting}, {enqueued}, now(), @node, reason FROM released
+            )
+            SELECT {BatchColumns("moved")}, released.*,
+                CASE WHEN released.id IS NOT NULL THEN pg_notify(@channel, '')::text END AS notified
+            FROM moved
+            LEFT JOIN released ON released.batch_id = moved.id
+            ORDER BY moved.id, released.id
+            """;
+
+        LockMemberBatches = LockBatches(memberBatches);
+        MoveMemberBatches = MoveBatches(memberBatches);
+        LockGivenBatches = LockBatches(GivenBatches);
+        MoveGivenBatches = MoveBatches(GivenBatches);
+
+        // Cancels the awaiting continuations of the jobs @parent_ids names and of the batches @batch_ids names that are no
+        // longer stored, run after the write that removed them in the same transaction; one still stored, such as a
+        // processing job a delete left, keeps its continuations. A job's continuations get reason ParentRemoved and a
+        // batch's BatchRemoved; those below them go with them, with ParentCancelled, all the way down, as
+        // ResolveContinuations cancels. The removing write locked every root first (a removed job, or for a batch its
+        // awaiting continuations), and an add locks the root of its chain, so this snapshot holds every continuation
+        // added before. The continuations are locked root first, as there. Each row carries the job or batch whose
+        // removal reached it. The indexes of awaiting continuations are probed once per removed job or batch, and once
+        // per continuation cancelled below: the removed ones go in as an array, and the step down is a lateral subquery
+        // that OFFSET 0 keeps the planner from turning into a join, which it plans as a walk of the whole index. Whether
+        // a job or batch is gone is a scalar subquery, one key probe each: a NOT EXISTS is planned as an anti-join that
+        // reads the whole table.
+        CancelOrphanedContinuations = $"""
+            WITH RECURSIVE roots AS (
+                SELECT c.id, {Number(JobTransitionReason.ParentRemoved)} AS reason, c.parent_id::bigint AS root_job, NULL::bigint AS root_batch
+                FROM {s}.jobs AS c
+                WHERE c.parent_id = ANY(ARRAY(
+                        SELECT lpad(r.parent::text, 19, '0') FROM unnest(@parent_ids) AS r(parent)
+                        WHERE (SELECT p.id FROM {s}.jobs AS p WHERE p.id = r.parent) IS NULL))
+                    AND c.state = {awaiting} AND c.continuation_condition IS NOT NULL
+                UNION ALL
+                SELECT c.id, {Number(JobTransitionReason.BatchRemoved)}, NULL::bigint, c.batch_id
+                FROM {s}.jobs AS c
+                WHERE c.batch_id = ANY(ARRAY(
+                        SELECT r.batch FROM unnest(@batch_ids) AS r(batch)
+                        WHERE (SELECT b.id FROM {s}.batches AS b WHERE b.id = r.batch) IS NULL))
+                    AND c.state = {awaiting} AND c.continuation_condition IN ({batchConditions})
+            ), cancelled AS (
+                SELECT id, reason, root_job, root_batch, 1 AS depth FROM roots
+                UNION ALL
+                SELECT c.id, {Number(JobTransitionReason.ParentCancelled)}, r.root_job, r.root_batch, r.depth + 1
+                FROM cancelled AS r
+                CROSS JOIN LATERAL (
+                    SELECT c.id FROM {s}.jobs AS c
+                    WHERE c.parent_id = lpad(r.id::text, 19, '0') AND c.state = {awaiting} AND c.continuation_condition IS NOT NULL
+                    OFFSET 0) AS c
+            ), locked AS (
+                SELECT j.id
+                FROM {s}.jobs AS j
+                JOIN cancelled AS r ON r.id = j.id
+                WHERE j.state = {awaiting}
+                ORDER BY r.depth, j.id
+                FOR UPDATE OF j
+            ), moved AS (
+                UPDATE {s}.jobs AS j
+                SET state = {cancelled}
+                FROM cancelled AS r
+                JOIN locked AS l ON l.id = r.id
+                WHERE j.id = r.id AND j.state = {awaiting}
+                RETURNING {JobColumns("j")}, r.reason, r.depth, r.root_job, r.root_batch
+            ), recorded AS (
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
+                SELECT id, {awaiting}, {cancelled}, now(), @node, reason FROM moved
+            )
+            SELECT * FROM moved ORDER BY depth, id
+            """;
+
+        // Picks the batches removal takes next and locks them with their stored members, skipping any row another
+        // session holds: removal locks a batch before its members, the reverse of every other write, so it never waits
+        // for one. A batch qualifies when it is no longer open, is not one of @skipped, and every stored member has been
+        // finished for longer than its state's retention, by this snapshot; RemoveBatches decides again once the rows are
+        // locked. Of those, lowest id first, whole batches are taken while their members stay within @max_count, the
+        // first however many it has, and only those are locked. One row per batch taken: how many members it has by this
+        // snapshot, whether its row was locked, and the members locked; a batch whose row or one of whose members was
+        // skipped, or deleted since, cannot be removed now, and the caller picks again without it.
+        LockRemovableBatches = $"""
+            WITH candidate AS (
+                SELECT b.id
+                FROM {s}.batches AS b
+                WHERE b.state <> {batchOpen} AND b.id <> ALL(@skipped)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM {s}.jobs AS m
+                        WHERE m.batch_id = b.id AND m.continuation_condition IS NULL AND NOT ({Expired("m")}))
+                ORDER BY b.id
+                LIMIT @max_count
+            ), counted AS MATERIALIZED (
+                SELECT c.id,
+                    (SELECT count(*) FROM {s}.jobs AS m WHERE m.batch_id = c.id AND m.continuation_condition IS NULL) AS stored
+                FROM candidate AS c
+            ), taken AS (
+                SELECT r.id, r.stored
+                FROM (
+                    SELECT id, stored, row_number() OVER (ORDER BY id) AS position, sum(stored) OVER (ORDER BY id) AS running
+                    FROM counted
+                ) AS r
+                WHERE r.position = 1 OR r.running <= @max_count
+            ), locked AS (
+                SELECT b.id
+                FROM {s}.batches AS b
+                WHERE b.id = ANY(ARRAY(SELECT id FROM taken)) AND b.state <> {batchOpen}
+                ORDER BY b.id
+                FOR UPDATE OF b SKIP LOCKED
+            ), members AS (
+                SELECT m.id, m.batch_id
+                FROM {s}.jobs AS m
+                JOIN locked AS l ON m.batch_id = l.id
+                WHERE m.continuation_condition IS NULL
+                ORDER BY m.id
+                FOR UPDATE OF m SKIP LOCKED
+            )
+            SELECT t.id, t.stored, l.id IS NOT NULL, array_remove(array_agg(members.id ORDER BY members.id), NULL)
+            FROM taken AS t
+            LEFT JOIN locked AS l ON l.id = t.id
+            LEFT JOIN members ON members.batch_id = t.id
+            GROUP BY t.id, t.stored, l.id
+            ORDER BY t.id
+            """;
+
+        // Locks the awaiting continuations of the batches about to be removed, so an add below one of them either has
+        // committed before CancelOrphanedContinuations takes its snapshot, or waits for the removal.
+        LockBatchContinuations = $"""
+            SELECT c.id FROM {s}.jobs AS c
+            WHERE c.batch_id = ANY(@batch_ids) AND c.state = {awaiting} AND c.continuation_condition IN ({batchConditions})
+            ORDER BY c.id
+            FOR UPDATE OF c
+            """;
+
+        // Removes the batches @batch_ids names that still qualify by this snapshot, taken once every row is locked, so a
+        // member requeued meanwhile keeps its batch; each with its stored members, their history by its foreign key and
+        // their index entries. Every stored member is locked: LockRemovableBatches locked all a batch had, and a batch
+        // gains none. One row per batch removed with each member removed with it, or nulls for none.
+        RemoveBatches = $"""
+            WITH removable AS (
+                SELECT {BatchColumns("b")}
+                FROM {s}.batches AS b
+                WHERE b.id = ANY(@batch_ids) AND b.state <> {batchOpen}
+                    AND NOT EXISTS (
+                        SELECT 1 FROM {s}.jobs AS m
+                        WHERE m.batch_id = b.id AND m.continuation_condition IS NULL AND NOT ({Expired("m")}))
+            ), removed_batches AS (
+                DELETE FROM {s}.batches AS b
+                USING removable AS r
+                WHERE b.id = r.id
+            ), removed AS (
+                DELETE FROM {s}.jobs AS j
+                USING removable AS r
+                WHERE j.batch_id = r.id AND j.continuation_condition IS NULL
+                RETURNING {JobColumns("j")}
+            ), unindexed AS (
+                DELETE FROM {s}.job_index AS x
+                USING removed
+                WHERE x.job_id = lpad(removed.id::text, 19, '0')
+            )
+            SELECT {BatchColumns("r")}, removed.*
+            FROM removable AS r
+            LEFT JOIN removed ON removed.batch_id = r.id
+            ORDER BY r.id, removed.id
+            """;
     }
 
     /// <summary>The table that holds the schema version, for a check that it exists.</summary>
@@ -1320,6 +1575,41 @@ internal sealed class StoreSql
     /// <summary>Every throttle key's settings, in no order.</summary>
     public string GetThrottles { get; }
 
+    /// <summary>Stores a new batch, open and with no member counted yet, in the caller's transaction.</summary>
+    public string InsertBatch { get; }
+
+    /// <summary>Records how many members a new batch was created with and the state that leaves it in.</summary>
+    public string SetBatchMembers { get; }
+
+    public string GetBatch { get; }
+
+    /// <summary>Locks the batches of the finished members <c>@ids</c> names, for <see cref="MoveMemberBatches"/>.</summary>
+    public string LockMemberBatches { get; }
+
+    /// <summary>Moves the batches of the finished members <c>@ids</c> names, after <see cref="LockMemberBatches"/>.</summary>
+    public string MoveMemberBatches { get; }
+
+    /// <summary>Locks the batches <c>@batch_ids</c> names, for <see cref="MoveGivenBatches"/>.</summary>
+    public string LockGivenBatches { get; }
+
+    /// <summary>Moves the batches <c>@batch_ids</c> names, after <see cref="LockGivenBatches"/>.</summary>
+    public string MoveGivenBatches { get; }
+
+    /// <summary>
+    /// Cancels the awaiting continuations of the removed jobs <c>@parent_ids</c> and removed batches <c>@batch_ids</c>
+    /// name, run after the removal in the same transaction.
+    /// </summary>
+    public string CancelOrphanedContinuations { get; }
+
+    /// <summary>Locks the batches retention removes next, with their stored members, for <see cref="RemoveBatches"/>.</summary>
+    public string LockRemovableBatches { get; }
+
+    /// <summary>Locks the awaiting batch continuations of the batches <c>@batch_ids</c> names.</summary>
+    public string LockBatchContinuations { get; }
+
+    /// <summary>Removes the locked batches that still qualify, with their stored members.</summary>
+    public string RemoveBatches { get; }
+
     /// <summary>
     /// The job columns in the order <see cref="PostgreSqlJobStore"/> reads them, <see cref="JobColumnCount"/> of them;
     /// parameters as JSON text. The occurrence id is there for the statements that record an occurrence's outcome.
@@ -1330,7 +1620,11 @@ internal sealed class StoreSql
         $"{alias}.timeout_ticks, {alias}.lease_owner, {alias}.lease_expires_at, {alias}.parent_id, {alias}.trace_parent, " +
         $"{alias}.trace_state, {alias}.parameters::text AS parameters, {alias}.cancel_requested, {alias}.lease_token, " +
         $"{alias}.unique_key, {alias}.occurrence_id, {alias}.continuation_condition, {alias}.concurrency_key, " +
-        $"{alias}.rate_limit_key, {alias}.long_running";
+        $"{alias}.rate_limit_key, {alias}.long_running, {alias}.batch_id";
+
+    /// <summary>The batch columns in the order <see cref="PostgreSqlJobStore"/> reads them, <see cref="BatchColumnCount"/> of them.</summary>
+    private static string BatchColumns(string alias) =>
+        $"{alias}.id, {alias}.name, {alias}.state, {alias}.member_count, {alias}.created_at";
 
     /// <summary>
     /// The columns of a job's summary in the order <see cref="PostgreSqlJobStore"/> reads them: no payload or parameters,

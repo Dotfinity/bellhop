@@ -125,8 +125,8 @@ public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
         await FluentActions.Awaiting(() => store.QueryDeadLetteredJobsAsync(null!, new JobIndexPage(10), Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(), new JobIndexPage(10), cancelled.Token))
             .Should().ThrowAsync<OperationCanceledException>();
-        await FluentActions.Awaiting(() => store.DeleteJobAsync(null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
-        await FluentActions.Awaiting(() => store.DeleteJobAsync(id, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.DeleteJobAsync(null!, "operator", Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.DeleteJobAsync(id, "operator", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
         (await store.GetJobAsync(id, Ct))!.State.Should().Be(JobState.DeadLettered);
     }
@@ -251,7 +251,7 @@ public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
         await store.AddAsync(bystander, IJobIndex.TagIndex, "team:billing", Ct);
         var before = (await store.GetJobAsync(id, Ct))!;
 
-        var found = await store.DeleteJobAsync(id, Ct);
+        var found = (await store.DeleteJobAsync(id, "operator", Ct))?.Job;
 
         found.Should().BeEquivalentTo(before, "the call answers the job as it found it");
         (await store.GetJobAsync(id, Ct)).Should().BeNull();
@@ -260,7 +260,7 @@ public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
         (await store.QueryAsync(IJobIndex.TagIndex, "team:billing", new JobIndexPage(10), Ct)).Should().Equal(bystander);
         (await store.CountAsync("correlation", "order-7", Ct)).Should().Be(0);
         (await store.GetJobAsync(bystander, Ct)).Should().NotBeNull();
-        (await store.DeleteJobAsync(id, Ct)).Should().BeNull("repeating the delete finds no job");
+        (await store.DeleteJobAsync(id, "operator", Ct)).Should().BeNull("repeating the delete finds no job");
 
         await db.ExecuteAsync("UPDATE bellhop.jobs SET scheduled_at = scheduled_at - interval '2 days', retry_at = retry_at - interval '2 days'");
         (await store.PromoteDueJobsAsync(10, "node-a", Ct)).Should().BeEmpty("nothing is left to promote");
@@ -289,14 +289,14 @@ public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
         var before = (await store.GetJobAsync(id, Ct))!;
         var transitions = (await store.GetJobHistoryAsync(id, Ct))!.Count;
 
-        var found = (await store.DeleteJobAsync(id, Ct))!;
+        var found = (await store.DeleteJobAsync(id, "operator", Ct))!.Job;
 
         found.State.Should().Be(JobState.Processing);
         (await store.GetJobAsync(id, Ct)).Should().BeEquivalentTo(before);
         (await store.GetJobHistoryAsync(id, Ct))!.Should().HaveCount(transitions);
         (await store.CountAsync(IJobIndex.TagIndex, "team:billing", Ct)).Should().Be(1, "the job's index entries stay with it");
         (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull("its handler's outcome is written as usual");
-        (await store.DeleteJobAsync(id, Ct))!.State.Should().Be(JobState.Succeeded, "once it has left processing it is deleted");
+        (await store.DeleteJobAsync(id, "operator", Ct))!.Job.State.Should().Be(JobState.Succeeded, "once it has left processing it is deleted");
         (await store.GetJobAsync(id, Ct)).Should().BeNull();
     }
 
@@ -314,18 +314,18 @@ public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
             using var start = new ManualResetEventSlim();
 
             var claim = Task.Run(() => { start.Wait(Ct); return store.ClaimJobAsync(Claim(), Ct); }, Ct);
-            var delete = Task.Run(() => { start.Wait(Ct); return store.DeleteJobAsync(id, Ct); }, Ct);
+            var delete = Task.Run(() => { start.Wait(Ct); return store.DeleteJobAsync(id, "operator", Ct); }, Ct);
             start.Set();
             var (claimed, found) = (await claim, await delete);
 
             if (claimed is null)
             {
-                found!.State.Should().Be(JobState.Enqueued, $"round {round}");
+                found!.Job.State.Should().Be(JobState.Enqueued, $"round {round}");
                 (await store.GetJobAsync(id, Ct)).Should().BeNull($"round {round}");
             }
             else
             {
-                (claimed.Job.Id, found!.State).Should().Be((id, JobState.Processing), $"round {round}: a claimed job is never removed");
+                (claimed.Job.Id, found!.Job.State).Should().Be((id, JobState.Processing), $"round {round}: a claimed job is never removed");
                 (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-a", null, Ct)).Should().NotBeNull($"round {round}");
             }
         }
@@ -344,10 +344,10 @@ public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
         await using var claim = await claimer.BeginTransactionAsync(Ct);
         await ExecuteAsync(claimer, FormattableString.Invariant($"UPDATE bellhop.jobs SET state = {(int)JobState.Processing}, attempt = 1 WHERE id = {Number(id)}"));
 
-        var delete = Task.Run(() => store.DeleteJobAsync(id, Ct), Ct);
+        var delete = Task.Run(() => store.DeleteJobAsync(id, "operator", Ct), Ct);
         await WaitUntilBlockedAsync(db, "the delete waits for the claim's row lock");
         await claim.CommitAsync(Ct);
-        var found = (await delete)!;
+        var found = (await delete)!.Job;
 
         found.State.Should().Be(JobState.Processing, "the delete decides on the row as the committed claim left it");
         (await store.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Processing);
@@ -366,10 +366,10 @@ public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
         await using var claim = await claimer.BeginTransactionAsync(Ct);
         await ExecuteAsync(claimer, FormattableString.Invariant($"UPDATE bellhop.jobs SET state = {(int)JobState.Processing}, attempt = 1 WHERE id = {Number(id)}"));
 
-        var delete = Task.Run(() => store.DeleteJobAsync(id, Ct), Ct);
+        var delete = Task.Run(() => store.DeleteJobAsync(id, "operator", Ct), Ct);
         await WaitUntilBlockedAsync(db, "the delete waits for the row lock");
         await claim.RollbackAsync(Ct);
-        var found = (await delete)!;
+        var found = (await delete)!.Job;
 
         found.State.Should().Be(JobState.Enqueued);
         (await store.GetJobAsync(id, Ct)).Should().BeNull();

@@ -604,11 +604,14 @@ public sealed class EnqueueTests
         var publicTypes = typeof(IJobClient).Assembly.GetExportedTypes();
         var statics = publicTypes.SelectMany(t => t.GetMembers(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)).ToList();
 
-        string[] scheduling = ["Enqueue", "Schedule", "Continue", "Chain"];
+        string[] scheduling = ["Enqueue", "Schedule", "Continue", "Chain", "Batch"];
         statics.OfType<MethodInfo>().Where(m => scheduling.Any(word => m.Name.Contains(word, StringComparison.Ordinal)))
-            .Should().BeEmpty("scheduling, continuations and chains included, goes through the injected IJobClient");
-        typeof(IJobClient).GetMethods().Where(m => m.Name is "ContinueWithAsync" or "ChainAsync").Select(m => (m.Name, m.IsStatic))
-            .Should().BeEquivalentTo([("ContinueWithAsync", false), ("ChainAsync", false)], "both are ordinary methods of the client");
+            .Should().BeEmpty("scheduling, continuations, chains and batches included, goes through the injected IJobClient");
+        typeof(IJobClient).GetMethods().Where(m => m.Name is "ContinueWithAsync" or "ChainAsync" or "CreateBatchAsync" or "GetBatchAsync")
+            .Select(m => (m.Name, m.IsStatic))
+            .Should().BeEquivalentTo(
+                [("ContinueWithAsync", false), ("ChainAsync", false), ("CreateBatchAsync", false), ("GetBatchAsync", false)],
+                "each is an ordinary method of the client");
         statics.Where(m => m switch
             {
                 PropertyInfo p => p.PropertyType == typeof(IJobClient),
@@ -711,6 +714,26 @@ public sealed class EnqueueTests
 
             return results;
         }
+
+        public async Task<BatchResult> CreateBatchAsync(
+            string name, IReadOnlyList<BatchJob> jobs, IReadOnlyList<BatchContinuation>? continuations = null, CancellationToken ct = default)
+        {
+            var members = new List<EnqueueResult>(jobs.Count);
+            foreach (var job in jobs)
+            {
+                members.Add(await EnqueueAsync(job.Job, job.Options, ct));
+            }
+
+            var released = new List<EnqueueResult>();
+            foreach (var continuation in continuations ?? [])
+            {
+                released.Add(await EnqueueAsync(continuation.Job, continuation.Options, ct));
+            }
+
+            return new BatchResult($"fake-batch-{name}", members, released);
+        }
+
+        public Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct = default) => Task.FromResult<BatchInfo?>(null);
     }
 
     private sealed class ThrowingSerializer : IJobSerializer
@@ -742,6 +765,15 @@ public sealed class EnqueueTests
 
         public Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct) =>
             _inner.CreateChainAsync(steps, node, ct);
+
+        public Task<BatchCreation> CreateBatchAsync(NewBatch batch, string node, CancellationToken ct) =>
+            _inner.CreateBatchAsync(batch, node, ct);
+
+        public Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct) => _inner.GetBatchAsync(batchId, ct);
+
+        public Task<IReadOnlyList<BatchRemoval>> RemoveExpiredBatchesAsync(
+            TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>
+            _inner.RemoveExpiredBatchesAsync(succeededRetention, cancelledRetention, deadLetteredRetention, maxCount, node, ct);
 
         public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => _inner.GetJobAsync(jobId, ct);
 
@@ -804,8 +836,8 @@ public sealed class EnqueueTests
         public Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct) =>
             _inner.QueryDeadLetteredJobsAsync(query, page, ct);
 
-        public Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct) =>
-            _inner.DeleteJobAsync(jobId, ct);
+        public Task<JobDeletion?> DeleteJobAsync(JobId jobId, string node, CancellationToken ct) =>
+            _inner.DeleteJobAsync(jobId, node, ct);
 
         public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) => _inner.GetNodesAsync(ct);
 
@@ -824,9 +856,9 @@ public sealed class EnqueueTests
         public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
             _inner.GetOccurrencesAsync(recurringJobName, ct);
 
-        public Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
-            TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct) =>
-            _inner.RemoveExpiredJobsAsync(succeededRetention, cancelledRetention, deadLetteredRetention, maxCount, ct);
+        public Task<JobRemoval> RemoveExpiredJobsAsync(
+            TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>
+            _inner.RemoveExpiredJobsAsync(succeededRetention, cancelledRetention, deadLetteredRetention, maxCount, node, ct);
 
         public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
             _inner.GetLastOutcomeAsync(recurringJobName, ct);

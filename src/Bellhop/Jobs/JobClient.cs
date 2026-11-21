@@ -340,10 +340,10 @@ internal sealed class JobClient(
     {
         ArgumentNullException.ThrowIfNull(jobId);
         var store = node.Get();
-        JobInfo? job;
+        JobDeletion? deletion;
         try
         {
-            job = await store.DeleteJobAsync(jobId, ct).ConfigureAwait(false);
+            deletion = await store.DeleteJobAsync(jobId, identity.Id, ct).ConfigureAwait(false);
         }
         catch (Exception exception) when (!IsCallersCancellation(exception, ct))
         {
@@ -351,7 +351,7 @@ internal sealed class JobClient(
             throw;
         }
 
-        if (job is null)
+        if (deletion is not { Job: var job })
         {
             return false;
         }
@@ -365,7 +365,231 @@ internal sealed class JobClient(
         }
 
         BellhopLog.JobDeleted(logger, job.Id, job.Name, job.State, identity.Id);
+        await continuations.ReportAsync(deletion.Continuations, ct).ConfigureAwait(false);
         return true;
+    }
+
+    public async Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(batchId);
+        var store = node.Get();
+        try
+        {
+            return await store.GetBatchAsync(batchId, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!IsCallersCancellation(exception, ct))
+        {
+            BellhopLog.BatchReadFailed(logger, batchId, exception);
+            throw;
+        }
+    }
+
+    public async Task<BatchResult> CreateBatchAsync(
+        string name, IReadOnlyList<BatchJob> jobs, IReadOnlyList<BatchContinuation>? continuations = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(jobs);
+        if (NewJob.FindIdentifierProblem(name, BatchInfo.MaxNameLength) is { } problem)
+        {
+            throw new ArgumentException(
+                $"The batch name is not valid, so nothing was stored. {problem} A batch name is 1 to {BatchInfo.MaxNameLength} " +
+                "characters, with no control character and no white space at either end.",
+                nameof(name));
+        }
+
+        if (jobs.Count == 0)
+        {
+            throw new ArgumentException("A batch has at least one job, so nothing was stored.", nameof(jobs));
+        }
+
+        for (var i = 0; i < jobs.Count; i++)
+        {
+            if (jobs[i] is null)
+            {
+                throw new ArgumentNullException(nameof(jobs), $"Job {i} of the batch is null, so nothing was stored.");
+            }
+        }
+
+        continuations ??= [];
+        for (var i = 0; i < continuations.Count; i++)
+        {
+            if (continuations[i] is not { } continuation)
+            {
+                throw new ArgumentNullException(nameof(continuations), $"Continuation {i} of the batch is null, so nothing was stored.");
+            }
+
+            if (!ContinuationRules.IsBatchCondition(continuation.Condition))
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(continuations),
+                    continuation.Condition,
+                    $"The condition of continuation {i} is not {nameof(ContinuationCondition.OnBatchSucceeded)} or " +
+                    $"{nameof(ContinuationCondition.OnBatchCompleted)}, so nothing was stored.");
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        // Read before any await, as for an enqueue: each member is the running job's child, and every job of the batch
+        // carries its trace context, while a batch continuation continues the batch and has no parent.
+        var execution = running.JobContext;
+        const string transactionRefusal = "A batch cannot be created inside the application's database transaction in this version of Bellhop";
+        var members = new List<PreparedJob>(jobs.Count);
+        var batchContinuations = new List<PreparedJob>(continuations.Count);
+        BatchResult result;
+        BatchState state;
+        try
+        {
+            // Every job is prepared before the store is asked, so a job that cannot be stored stores none.
+            foreach (var job in jobs)
+            {
+                members.Add(await PrepareAsync(
+                    job.Job, job.Job.GetType(), job.Options, at: null, delay: null, execution?.JobId, execution, TelemetryNames.Enqueue,
+                    transactionRefusal, ct).ConfigureAwait(false));
+            }
+
+            foreach (var continuation in continuations)
+            {
+                batchContinuations.Add(await PrepareAsync(
+                    continuation.Job, continuation.Job.GetType(), continuation.Options, at: null, delay: null, parentId: null, execution,
+                    TelemetryNames.Enqueue, transactionRefusal, ct).ConfigureAwait(false));
+            }
+
+            var (store, first) = (members[0].Store, members[0].Request);
+            var request = new NewBatch(
+                name,
+                members.ConvertAll(job => job.Request),
+                batchContinuations.Select((job, i) => new NewBatchContinuation(job.Request, continuations[i].Condition)).ToList());
+            var creation = await CallStoreAsync(
+                async () => await store.CreateBatchAsync(request, identity.Id, ct).ConfigureAwait(false) ?? throw StoreBreach(
+                    store, "returned no answer from CreateBatchAsync; it must return the batch it stored, or the entry it was refused at"),
+                first.Name,
+                first.Queue,
+                ct,
+                isRejection: static exception => exception is NotSupportedException)
+                .ConfigureAwait(false);
+
+            (result, state) = await ReadBatchAsync(members, batchContinuations, continuations, creation, ct).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            members.ForEach(job => BellhopTracing.Failed(job.Producer, exception));
+            batchContinuations.ForEach(job => BellhopTracing.Failed(job.Producer, exception));
+            throw;
+        }
+        finally
+        {
+            members.ForEach(job => tracing.End(job.Producer));
+            batchContinuations.ForEach(job => tracing.End(job.Producer));
+        }
+
+        var createdCount = result.Jobs.Count(job => !job.WasDuplicate);
+        BellhopLog.BatchCreated(logger, result.BatchId, name, createdCount, jobs.Count, continuations.Count, state);
+        return result;
+    }
+
+    /// <summary>
+    /// Reads the store's answer to a batch and reports each job it created. A job refused under
+    /// <see cref="DuplicatePolicy.Error"/> ends the answer, and the call, with nothing stored.
+    /// </summary>
+    /// <returns>What the call returns, and the state the batch was stored in.</returns>
+    private async Task<(BatchResult Result, BatchState State)> ReadBatchAsync(
+        List<PreparedJob> members,
+        List<PreparedJob> continuations,
+        IReadOnlyList<BatchContinuation> given,
+        BatchCreation creation,
+        CancellationToken ct)
+    {
+        var store = members[0].Store;
+        var (memberCreations, continuationCreations) = (creation.Members, creation.Continuations);
+
+        // Members first, then continuations, as the store decides them.
+        var prepared = members.Concat(continuations).ToList();
+        var creations = memberCreations.Concat(continuationCreations).ToList();
+        if (creations.Exists(created => created is null))
+        {
+            throw StoreBreach(store, "returned a creation list that holds no creation for a job");
+        }
+
+        var refusedAt = -1;
+        for (var i = 0; i < creations.Count && i < prepared.Count; i++)
+        {
+            if (creations[i].Outcome == JobCreationOutcome.Duplicate && prepared[i].Request.DuplicatePolicy == DuplicatePolicy.Error)
+            {
+                refusedAt = i;
+                break;
+            }
+        }
+
+        var shapeKept = refusedAt >= 0
+            ? creation.BatchId is null && creations.Count == refusedAt + 1 &&
+              memberCreations.Count == Math.Min(refusedAt + 1, members.Count)
+            : creation.BatchId is not null && memberCreations.Count == members.Count && continuationCreations.Count == continuations.Count;
+        if (!shapeKept)
+        {
+            throw StoreBreach(
+                store,
+                $"answered a batch of {members.Count} jobs and {continuations.Count} continuations with batch id " +
+                $"{creation.BatchId ?? "none"}, {memberCreations.Count} member creations and {continuationCreations.Count} " +
+                "continuation creations; it must store the batch and return one creation for each job, or store nothing and end at " +
+                $"the job refused under {nameof(DuplicatePolicy)}.{nameof(DuplicatePolicy.Error)}");
+        }
+
+        if (refusedAt >= 0)
+        {
+            prepared[refusedAt].Producer?.SetTag(TelemetryNames.MessageId, creations[refusedAt].JobId.Value);
+
+            // Throws DuplicateJobException, after the check that the job has a unique key at all.
+            ResolveDuplicate(prepared[refusedAt], creations[refusedAt], hasTime: false);
+        }
+
+        var results = new List<EnqueueResult>(prepared.Count);
+        for (var i = 0; i < prepared.Count; i++)
+        {
+            var (job, created) = (prepared[i], creations[i]);
+            job.Producer?.SetTag(TelemetryNames.MessageId, created.JobId.Value);
+            results.Add(ResolveDuplicate(job, created, hasTime: false) ?? new EnqueueResult(created.JobId, WasDuplicate: false));
+        }
+
+        var memberResults = results.Take(members.Count).ToList();
+        var state = BatchRules.StateAtCreation(memberResults.Count(job => !job.WasDuplicate));
+        if (creation.State != state)
+        {
+            throw StoreBreach(
+                store,
+                $"reported batch {creation.BatchId} as stored {creation.State?.ToString() ?? "in no state"} with " +
+                $"{memberResults.Count(job => !job.WasDuplicate)} members created; it must store it {state}");
+        }
+
+        for (var i = 0; i < prepared.Count; i++)
+        {
+            if (results[i].WasDuplicate)
+            {
+                continue;
+            }
+
+            var expected = i < members.Count || BatchRules.Release(state, given[i - members.Count].Condition) is not null
+                ? JobState.Enqueued
+                : JobState.Awaiting;
+            if (creations[i].State != expected)
+            {
+                throw StoreBreach(
+                    store,
+                    $"reported {(i < members.Count ? "member" : "continuation")} job {creations[i].JobId} of batch {creation.BatchId} as " +
+                    $"stored {creations[i].State?.ToString() ?? "in no state"}; it must store it {expected}");
+            }
+        }
+
+        // Only once the whole answer is known to keep the contract, so no event names a job the store did not keep.
+        for (var i = 0; i < prepared.Count; i++)
+        {
+            if (!results[i].WasDuplicate)
+            {
+                await CreatedAsync(prepared[i], results[i].JobId, inApplicationTransaction: false, ct).ConfigureAwait(false);
+            }
+        }
+
+        return (new BatchResult(creation.BatchId!, memberResults, results.Skip(members.Count).ToList()), state);
     }
 
     private async Task<EnqueueResult> CreateAsync(object job, Type declaredType, EnqueueOptions? options, DateTimeOffset? at, TimeSpan? delay, CancellationToken ct)
@@ -729,7 +953,7 @@ internal sealed class JobClient(
         {
             if (creations[i] is not { } creation)
             {
-                throw ChainBreach(store, $"returned no creation for step {i}");
+                throw StoreBreach(store, $"returned no creation for step {i}");
             }
 
             if (creation.Outcome == JobCreationOutcome.Duplicate && prepared[i].Request.DuplicatePolicy == DuplicatePolicy.Error)
@@ -741,7 +965,7 @@ internal sealed class JobClient(
 
         if (refusedAt >= 0 ? refusedAt != creations.Count - 1 : creations.Count != prepared.Count)
         {
-            throw ChainBreach(
+            throw StoreBreach(
                 store,
                 $"returned {creations.Count} creations for a chain of {prepared.Count} steps; it must return one for each step, or " +
                 $"end at a step refused under {nameof(DuplicatePolicy)}.{nameof(DuplicatePolicy.Error)}");
@@ -768,7 +992,7 @@ internal sealed class JobClient(
 
             if (creation.State is not (JobState.Enqueued or JobState.Awaiting))
             {
-                throw ChainBreach(
+                throw StoreBreach(
                     store,
                     $"reported step {i}, job {creation.JobId}, as stored {creation.State?.ToString() ?? "in no state"}; it must " +
                     $"report the state it stored the step in: {nameof(JobState.Enqueued)} or {nameof(JobState.Awaiting)}");
@@ -789,7 +1013,7 @@ internal sealed class JobClient(
         return results;
     }
 
-    private static InvalidOperationException ChainBreach(IJobStore store, string what) =>
+    private static InvalidOperationException StoreBreach(IJobStore store, string what) =>
         new($"The store {store.GetType().FullName} {what}.");
 
     /// <summary>

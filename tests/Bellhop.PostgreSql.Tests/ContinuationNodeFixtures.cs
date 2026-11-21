@@ -11,20 +11,28 @@ public sealed record ContinuationStepJob(string Label, int FailTimes = 0) : IJob
 public sealed class ContinuationStepJobHandler(ContinuationRuns runs) : IJobHandler<ContinuationStepJob>
 {
     public Task HandleAsync(ContinuationStepJob job, JobContext ctx, CancellationToken ct) =>
-        runs.Ran(job.Label) <= job.FailTimes
+        runs.Ran(job.Label, ctx.BatchId) <= job.FailTimes
             ? Task.FromException(new InvalidOperationException($"step {job.Label} fails"))
             : Task.CompletedTask;
 }
 
-/// <summary>How often each step job ran, by label. One per test, shared by its nodes.</summary>
+/// <summary>How often each step job ran, by label, and the batch id its last run was given. One per test, shared by its nodes.</summary>
 public sealed class ContinuationRuns
 {
     private readonly ConcurrentDictionary<string, int> _runs = new();
+    private readonly ConcurrentDictionary<string, string?> _batches = new();
 
     public int Of(string label) => _runs.GetValueOrDefault(label);
 
+    /// <summary>The batch id the label's last run had in its context; null for none, or when it never ran.</summary>
+    public string? BatchOf(string label) => _batches.GetValueOrDefault(label);
+
     /// <returns>How many times the label has run, this run included.</returns>
-    public int Ran(string label) => _runs.AddOrUpdate(label, 1, (_, runs) => runs + 1);
+    public int Ran(string label, string? batchId = null)
+    {
+        _batches[label] = batchId;
+        return _runs.AddOrUpdate(label, 1, (_, runs) => runs + 1);
+    }
 }
 
 /// <summary>

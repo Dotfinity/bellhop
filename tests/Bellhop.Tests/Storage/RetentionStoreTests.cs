@@ -84,12 +84,13 @@ public sealed class RetentionStoreTests
 
         clock.Now += TimeSpan.FromDays(1) + TimeSpan.FromSeconds(1);
         var oneDay = TimeSpan.FromDays(1);
-        var removed = await store.RemoveExpiredJobsAsync(
+        var removed = (await store.RemoveExpiredJobsAsync(
             state == JobState.Succeeded ? oneDay : Week,
             state == JobState.Cancelled ? oneDay : Week,
             state == JobState.DeadLettered ? oneDay : Month,
             500,
-            Ct);
+            "cleaner",
+            Ct)).Jobs;
 
         removed.Select(j => j.Id).Should().Equal(jobs[state]);
         jobs.Where(pair => pair.Key != state).Should().OnlyContain(pair => store.Job(pair.Value).State == pair.Key);
@@ -106,7 +107,7 @@ public sealed class RetentionStoreTests
         var before = store.Job(id);
 
         clock.Now += TimeSpan.FromDays(3650);
-        (await store.RemoveExpiredJobsAsync(TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), 500, Ct)).Should().BeEmpty();
+        (await store.RemoveExpiredJobsAsync(TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), TimeSpan.FromTicks(1), 500, "cleaner", Ct)).Jobs.Should().BeEmpty();
 
         store.Job(id).Should().BeEquivalentTo(before);
     }
@@ -140,10 +141,17 @@ public sealed class RetentionStoreTests
     public async Task ExpiredMemberOfABatch_IsKeptUnlessTheBatchSucceeded(string batchState, bool succeeded)
     {
         var (store, clock) = NewStore();
-        var member = await DeadLetters.FinishedAsync(store, JobState.DeadLettered);
-        var other = await DeadLetters.FinishedAsync(store, JobState.Succeeded);
+
+        // An open batch keeps a third member waiting; its members are in a queue of their own, so no other claim takes one.
+        var batch = await store.CreateBatchAsync(
+            new NewBatch("batch", [.. Enumerable.Range(0, batchState == "Open" ? 3 : 2).Select(_ => new NewJob("PlainJob", "{}", "batch"))], []),
+            "client",
+            Ct);
+        var (member, other) = (batch.Members[0].JobId, batch.Members[1].JobId);
+        await ClaimAndEndAsync(store, member, succeeded ? JobState.Succeeded : JobState.DeadLettered);
+        await ClaimAndEndAsync(store, other, JobState.Succeeded);
         var loner = await DeadLetters.FinishedAsync(store, JobState.Succeeded);
-        store.SetBatchForTest("batch-1", succeeded, [member, other]);
+        (await store.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(Enum.Parse<BatchState>(batchState));
         clock.Now += Month + TimeSpan.FromDays(1);
 
         var removed = (await RemoveAsync(store)).Select(j => j.Id).ToList();
@@ -156,10 +164,22 @@ public sealed class RetentionStoreTests
         {
             removed.Should().Equal([loner], $"a batch that is {batchState} keeps its members so it can still complete or succeed");
             store.Job(member).State.Should().Be(JobState.DeadLettered);
-            store.SetBatchForTest("batch-1", succeeded: true, []);
-            (await RemoveAsync(store)).Select(j => j.Id).Should().BeEquivalentTo([member, other], "once the batch has succeeded its members go");
+            (await store.RequeueJobAsync(member, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
+            var finishing = batch.Members.Skip(2).Select(creation => creation.JobId).Append(member).ToList();
+            foreach (var id in finishing)
+            {
+                await ClaimAndEndAsync(store, id, JobState.Succeeded);
+            }
+
+            (await store.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(BatchState.Succeeded);
+            clock.Now += Week + TimeSpan.FromDays(1);
+            (await RemoveAsync(store)).Select(j => j.Id).Should().BeEquivalentTo(
+                finishing.Append(other), "once the batch has succeeded its members go");
         }
     }
+
+    private static async Task ClaimAndEndAsync(InMemoryJobStore store, JobId id, JobState state) =>
+        await EndAsync(store, (await store.ClaimJobByIdAsync(id, DeadLetters.Node, DeadLetters.Lease, Ct))!, state);
 
     [Fact]
     [Trait("Req", "REQ-145")]
@@ -172,14 +192,14 @@ public sealed class RetentionStoreTests
             .ToList();
         clock.Now += Week + TimeSpan.FromSeconds(1);
 
-        var first = await store.RemoveExpiredJobsAsync(Week, Week, Month, 3, Ct);
-        var second = await store.RemoveExpiredJobsAsync(Week, Week, Month, 3, Ct);
-        var third = await store.RemoveExpiredJobsAsync(Week, Week, Month, 3, Ct);
+        var first = (await store.RemoveExpiredJobsAsync(Week, Week, Month, 3, "cleaner", Ct)).Jobs;
+        var second = (await store.RemoveExpiredJobsAsync(Week, Week, Month, 3, "cleaner", Ct)).Jobs;
+        var third = (await store.RemoveExpiredJobsAsync(Week, Week, Month, 3, "cleaner", Ct)).Jobs;
 
         first.Select(j => j.Id).Should().Equal(ids.Take(3));
         second.Select(j => j.Id).Should().Equal(ids.Skip(3).Take(3));
         third.Select(j => j.Id).Should().Equal(ids.Skip(6), "fewer than the most, when no more had expired");
-        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 3, Ct)).Should().BeEmpty();
+        (await store.RemoveExpiredJobsAsync(Week, Week, Month, 3, "cleaner", Ct)).Jobs.Should().BeEmpty();
     }
 
     [Fact]
@@ -193,11 +213,11 @@ public sealed class RetentionStoreTests
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 
-        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(TimeSpan.Zero, Week, Month, 1, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, -Week, Month, 1, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, Week, TimeSpan.Zero, 1, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, Week, Month, 0, Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
-        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, Week, Month, 1, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(TimeSpan.Zero, Week, Month, 1, "cleaner", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, -Week, Month, 1, "cleaner", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, Week, TimeSpan.Zero, 1, "cleaner", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, Week, Month, 0, "cleaner", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.RemoveExpiredJobsAsync(Week, Week, Month, 1, "cleaner", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
 
         store.Job(id).State.Should().Be(JobState.Succeeded, "a refused or cancelled call removes nothing");
     }
@@ -279,7 +299,7 @@ public sealed class RetentionStoreTests
             async () =>
             {
                 var mine = new List<JobId>();
-                while (await store.RemoveExpiredJobsAsync(Week, Week, Month, 7, Ct) is { Count: > 0 } batch)
+                while (await store.RemoveExpiredJobsAsync(Week, Week, Month, 7, "cleaner", Ct) is { Jobs: { Count: > 0 } batch })
                 {
                     mine.AddRange(batch.Select(j => j.Id));
                 }
@@ -341,8 +361,8 @@ public sealed class RetentionStoreTests
         for (var step = 0; step < 60; step++)
         {
             clock.Now += TimeSpan.FromDays(1);
-            await store.RemoveExpiredJobsAsync(Week, Week, Month, 3, Ct);
-            if (step % 5 == 0 && ids.Except(deleted).ToList() is [var target, ..] && await store.DeleteJobAsync(target, Ct) is not null)
+            await store.RemoveExpiredJobsAsync(Week, Week, Month, 3, "cleaner", Ct);
+            if (step % 5 == 0 && ids.Except(deleted).ToList() is [var target, ..] && await store.DeleteJobAsync(target, "operator", Ct) is not null)
             {
                 deleted.Add(target);
             }
@@ -408,7 +428,7 @@ public sealed class RetentionStoreTests
 
                         break;
                     case 4 when Pick() is { } target:
-                        await store.DeleteJobAsync(target.Id, Ct);
+                        await store.DeleteJobAsync(target.Id, "operator", Ct);
                         gone.Add(target.Id);
                         removedBy["delete"] = removedBy.GetValueOrDefault("delete") + 1;
                         break;
@@ -464,7 +484,7 @@ public sealed class RetentionStoreTests
         return (new InMemoryJobStore(clock), clock);
     }
 
-    private static Task<IReadOnlyList<JobInfo>> RemoveAsync(InMemoryJobStore store) => store.RemoveExpiredJobsAsync(Week, Week, Month, 500, Ct);
+    private static async Task<IReadOnlyList<JobInfo>> RemoveAsync(InMemoryJobStore store) => (await store.RemoveExpiredJobsAsync(Week, Week, Month, 500, "cleaner", Ct)).Jobs;
 
     private static TimeSpan RetentionOf(JobState state) => state == JobState.DeadLettered ? Month : Week;
 

@@ -170,7 +170,7 @@ public sealed class LastOutcomeStoreTests
         var id = await store.StartedAsync(Name, OverlapPolicy.Skip, JobState.DeadLettered);
         var before = await store.Store.GetLastOutcomeAsync(Name, Ct);
 
-        (await store.Store.DeleteJobAsync(id, Ct)).Should().NotBeNull();
+        (await store.Store.DeleteJobAsync(id, "operator", Ct)).Should().NotBeNull();
 
         (await store.Store.GetLastOutcomeAsync(Name, Ct)).Should().Be(before);
     }

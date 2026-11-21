@@ -546,9 +546,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One round trip: the mark and the resolution of the job's continuations are two statements of one batch, so one
-    /// implicit transaction. For a job with no continuation the resolution is one probe of the index of awaiting
-    /// continuations.
+    /// One round trip: the mark, the resolution of the job's continuations, and the lock and move of its batch are four
+    /// statements of one batch, so one implicit transaction. For a job with no continuation the resolution is one probe
+    /// of the index of awaiting continuations, and for a job that is no member the batch's two statements are a probe of
+    /// its row each; a member of a batch with unfinished members costs a probe of the members' index more.
     /// </remarks>
     public Task<ResolvedContinuations?> MarkJobSucceededAsync(
         JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
@@ -616,7 +617,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         batch.BatchCommands.Add(mark);
-        batch.BatchCommands.Add(ResolveCommand(id, node));
+        AddResolution(batch, [id], node);
 
         await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
         var marked = await reader.ReadAsync(ct).ConfigureAwait(false);
@@ -673,7 +674,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(p, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, keys);
         Add(p, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, values);
         batch.BatchCommands.Add(mark);
-        batch.BatchCommands.Add(ResolveCommand(id, node));
+        AddResolution(batch, [id], node);
 
         await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
         await reader.ReadAsync(ct).ConfigureAwait(false);
@@ -707,8 +708,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One transaction: the move, then the resolution of the continuations of the jobs it dead-lettered or cancelled. A
-    /// job whose row another session holds, such as one getting a continuation, is skipped and left for a later call.
+    /// One transaction: the move, then the resolution of the continuations and batches of the jobs it dead-lettered or
+    /// cancelled, in one more round trip. A job whose row another session holds, such as one getting a continuation, is
+    /// skipped and left for a later call.
     /// </remarks>
     public async Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct)
     {
@@ -731,8 +733,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var continuations = ResolvedContinuations.None;
         if (finished.Length > 0)
         {
-            await using var resolve = new NpgsqlCommand(_sql.ResolveContinuations, connection, transaction);
-            AddResolve(resolve.Parameters, finished, node);
+            await using var resolve = new NpgsqlBatch(connection, transaction);
+            AddResolution(resolve, finished, node);
             await using var reader = await resolve.ExecuteReaderAsync(ct).ConfigureAwait(false);
             continuations = await ReadResolvedAsync(reader, ct).ConfigureAwait(false);
         }
@@ -814,7 +816,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(p, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, keys);
         Add(p, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, values);
         batch.BatchCommands.Add(mark);
-        batch.BatchCommands.Add(ResolveCommand(id, node));
+        AddResolution(batch, [id], node);
 
         await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
         var marked = await reader.ReadAsync(ct).ConfigureAwait(false);
@@ -920,21 +922,73 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    /// <remarks>Captured logs are not stored yet, so a job has none to remove.</remarks>
-    public async Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct)
+    /// <remarks>
+    /// One transaction. Its first round trip locks and removes the job and, by a second statement whose snapshot follows
+    /// the lock, cancels the job's awaiting continuations; for a member, a second round trip locks its batch and moves it,
+    /// as a member's finish does, since the batch is known only from the removed row. A call that finds
+    /// no job, or a processing one, rolls back and changes nothing. Captured logs are not stored yet, so a job has none to
+    /// remove.
+    /// </remarks>
+    public async Task<JobDeletion?> DeleteJobAsync(JobId jobId, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
+        JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
         if (!TryParseId(jobId, out var id))
         {
             return null;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.DeleteJob);
-        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
-        Add(command.Parameters, "job_id", NpgsqlDbType.Text, jobId.Value);
-        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadJob(reader, 0) : null;
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        JobInfo found;
+        var cancelled = new List<JobInfo>();
+        await using (var batch = new NpgsqlBatch(connection, transaction))
+        {
+            var delete = new NpgsqlBatchCommand(_sql.DeleteJob);
+            Add(delete.Parameters, "id", NpgsqlDbType.Bigint, id);
+            Add(delete.Parameters, "job_id", NpgsqlDbType.Text, jobId.Value);
+            batch.BatchCommands.Add(delete);
+            batch.BatchCommands.Add(CancelOrphansCommand([id], [], node));
+
+            await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                // Nothing of the job is stored; disposing the transaction undoes whatever the second statement did.
+                return null;
+            }
+
+            found = ReadJob(reader, 0);
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+            cancelled.AddRange((await ReadOrphansAsync(reader, ct).ConfigureAwait(false)).Select(static o => o.Job));
+        }
+
+        if (found.State == JobState.Processing)
+        {
+            // Left as it is, with its continuations: the second statement cancels only those of a job no longer stored.
+            return new JobDeletion(found);
+        }
+
+        IReadOnlyList<BatchInfo> batches = [];
+        if (BatchRules.IsMember(found.BatchId, found.ContinuationCondition) && TryParseBatchId(found.BatchId!, out var batchId))
+        {
+            await using var move = new NpgsqlBatch(connection, transaction);
+            var locks = new NpgsqlBatchCommand(_sql.LockGivenBatches);
+            Add(locks.Parameters, "batch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, new[] { batchId });
+            move.BatchCommands.Add(locks);
+            var moves = new NpgsqlBatchCommand(_sql.MoveGivenBatches);
+            Add(moves.Parameters, "batch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, new[] { batchId });
+            Add(moves.Parameters, "node", NpgsqlDbType.Text, node);
+            AddChannel(moves.Parameters);
+            move.BatchCommands.Add(moves);
+
+            await using var reader = await move.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+            batches = await ReadMovedBatchesAsync(reader, cancelled, ct).ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return new JobDeletion(found, ToResolved(cancelled, batches));
     }
 
     /// <inheritdoc/>
@@ -1242,18 +1296,20 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One transaction of two statements: the first locks the expired jobs with <c>FOR UPDATE SKIP LOCKED</c>, so a job
-    /// another session holds, such as one being requeued, claimed or removed by another node, is left for a later call;
-    /// the second removes those still expired by what is committed once they are locked. The jobs go in ascending id
-    /// order. The schema has no batches and captured logs yet, so no job is held by a batch and none has logs to remove.
+    /// One transaction of three statements: the first locks the expired jobs with <c>FOR UPDATE SKIP LOCKED</c>, so a job
+    /// another session holds, such as one being requeued, claimed or removed by another node, or getting a continuation,
+    /// is left for a later call; the second removes those still expired by what is committed once they are locked, and
+    /// the third, in the same round trip, cancels the awaiting continuations of those removed. The jobs go in ascending
+    /// id order. Captured logs are not stored yet, so none has logs to remove.
     /// </remarks>
-    public async Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
-        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct)
+    public async Task<JobRemoval> RemoveExpiredJobsAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(succeededRetention, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(cancelledRetention, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(deadLetteredRetention, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
         await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
@@ -1266,24 +1322,37 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             locked = await ReadAllAsync(command, static reader => reader.GetInt64(0), ct).ConfigureAwait(false);
         }
 
-        IReadOnlyList<JobInfo> removed = [];
+        var removed = new List<JobInfo>();
+        var cancelled = new List<JobInfo>();
         if (locked.Count > 0)
         {
-            await using var command = new NpgsqlCommand(_sql.RemoveExpiredJobs, connection, transaction);
-            AddRetentions(command.Parameters, succeededRetention, cancelledRetention, deadLetteredRetention);
-            Add(command.Parameters, "ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, locked.ToArray());
-            removed = await ReadAllAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+            var ids = locked.ToArray();
+            await using var batch = new NpgsqlBatch(connection, transaction);
+            var remove = new NpgsqlBatchCommand(_sql.RemoveExpiredJobs);
+            AddRetentions(remove.Parameters, succeededRetention, cancelledRetention, deadLetteredRetention);
+            Add(remove.Parameters, "ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, ids);
+            batch.BatchCommands.Add(remove);
+            batch.BatchCommands.Add(CancelOrphansCommand(ids, [], node));
+
+            await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                removed.Add(ReadJob(reader, 0));
+            }
+
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+            cancelled.AddRange((await ReadOrphansAsync(reader, ct).ConfigureAwait(false)).Select(static o => o.Job));
         }
 
         await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return removed;
+        return new JobRemoval(removed, ToResolved(cancelled));
+    }
 
-        static void AddRetentions(NpgsqlParameterCollection parameters, TimeSpan succeeded, TimeSpan cancelled, TimeSpan deadLettered)
-        {
-            Add(parameters, "succeeded_retention", NpgsqlDbType.Interval, succeeded);
-            Add(parameters, "cancelled_retention", NpgsqlDbType.Interval, cancelled);
-            Add(parameters, "dead_lettered_retention", NpgsqlDbType.Interval, deadLettered);
-        }
+    private static void AddRetentions(NpgsqlParameterCollection parameters, TimeSpan succeeded, TimeSpan cancelled, TimeSpan deadLettered)
+    {
+        Add(parameters, "succeeded_retention", NpgsqlDbType.Interval, succeeded);
+        Add(parameters, "cancelled_retention", NpgsqlDbType.Interval, cancelled);
+        Add(parameters, "dead_lettered_retention", NpgsqlDbType.Interval, deadLettered);
     }
 
     /// <inheritdoc/>
@@ -1695,6 +1764,315 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// One transaction, so no claimer sees a member before the commit, which also delivers the members' notification. The
+    /// batch row is written first, then the members, each by the statement a chain step is stored with, sent together in
+    /// one round trip, then the continuations with the batch's member count and state in another: so four round trips
+    /// with the commit, however many jobs the batch has. Each job's key is decided by the unique index against the
+    /// active jobs, the batch's earlier jobs among them. When a job loses the index to a create it could not see, or the
+    /// transaction deadlocks with another one creating the same keys in another order, the whole batch is rolled back
+    /// and created again, at most a few times.
+    /// </remarks>
+    public async Task<BatchCreation> CreateBatchAsync(NewBatch batch, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        JobTransition.RequireNode(node, nameof(node));
+        if (batch.Members.Count == 0)
+        {
+            throw new ArgumentException("A batch has at least one member.", nameof(batch));
+        }
+
+        foreach (var member in batch.Members)
+        {
+            ContinuationRules.RequireNoTime(member, nameof(batch));
+        }
+
+        foreach (var continuation in batch.Continuations)
+        {
+            ContinuationRules.RequireBatchCondition(continuation.Condition, nameof(batch));
+            ContinuationRules.RequireNoTime(continuation.Job, nameof(batch));
+            if (continuation.Job.ParentId is not null)
+            {
+                throw new ArgumentException("A batch continuation continues its batch, not a job, so it has no parent id.", nameof(batch));
+            }
+        }
+
+        ct.ThrowIfCancellationRequested();
+        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        {
+            try
+            {
+                if (await TryCreateBatchAsync(batch, node, ct).ConfigureAwait(false) is { } creation)
+                {
+                    return creation;
+                }
+            }
+            catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.DeadlockDetected)
+            {
+                // PostgreSQL rolled this batch back so that a writer waiting on its keys could go on; it runs again.
+            }
+        }
+
+        throw KeyKeptChanging();
+    }
+
+    /// <inheritdoc/>
+    public async Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(batchId);
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseBatchId(batchId, out var id))
+        {
+            return null;
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.GetBatch);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadBatch(reader, 0) : null;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// <para>
+    /// One transaction of two round trips and the commit. The first picks the batches that qualify, lowest id first, as
+    /// many as fit, and locks only those and their stored members, with <c>FOR UPDATE SKIP LOCKED</c>: every other write
+    /// locks a member before its batch, so removal, which locks them the other way round, never waits for either. A
+    /// batch whose row or member another session holds, such as one being requeued, is left for a later call: the pick's
+    /// locks are released by rolling back to a savepoint, and the batches after it are picked instead, one more round
+    /// trip each time, at most a few times. The second locks the batches' awaiting batch continuations, then removes each
+    /// batch still qualifying by what is committed once its rows are locked, with its members, and cancels the
+    /// continuations of both, as <see cref="DeleteJobAsync"/> does.
+    /// </para>
+    /// <para>
+    /// The whole call is one transaction, so its batches are removed together, however many members they have.
+    /// </para>
+    /// </remarks>
+    public async Task<IReadOnlyList<BatchRemoval>> RemoveExpiredBatchesAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(succeededRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(cancelledRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(deadLetteredRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        // A batch that cannot be locked whole now is skipped, and the batches after it are picked instead. The locks of
+        // a pick that failed are released by rolling back to the savepoint taken before it, so the call holds only the
+        // rows of the batches it removes.
+        var skipped = new List<long>();
+        List<(long Id, long[] Locked)> taken = [];
+        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        {
+            IReadOnlyList<(long Id, long Stored, bool BatchLocked, long[] Locked)> picked;
+            await using (var batch = new NpgsqlBatch(connection, transaction))
+            {
+                if (attempt > 1)
+                {
+                    batch.BatchCommands.Add(new NpgsqlBatchCommand("ROLLBACK TO SAVEPOINT removal"));
+                }
+
+                batch.BatchCommands.Add(new NpgsqlBatchCommand("SAVEPOINT removal"));
+                var pick = new NpgsqlBatchCommand(_sql.LockRemovableBatches);
+                AddRetentions(pick.Parameters, succeededRetention, cancelledRetention, deadLetteredRetention);
+                Add(pick.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+                Add(pick.Parameters, "skipped", NpgsqlDbType.Array | NpgsqlDbType.Bigint, skipped.ToArray());
+                batch.BatchCommands.Add(pick);
+
+                var rows = new List<(long, long, bool, long[])>();
+                await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+                while (await reader.ReadAsync(ct).ConfigureAwait(false))
+                {
+                    rows.Add((reader.GetInt64(0), reader.GetInt64(1), reader.GetBoolean(2), reader.GetFieldValue<long[]>(3)));
+                }
+
+                picked = rows;
+            }
+
+            // A batch whose row or a member was skipped, or with a member deleted since the snapshot, cannot go whole.
+            taken = [.. picked.Where(static b => b.BatchLocked && b.Locked.Length == b.Stored).Select(static b => (b.Id, b.Locked))];
+            var blocked = picked.Where(static b => !b.BatchLocked || b.Locked.Length != b.Stored).Select(static b => b.Id).ToList();
+            if (blocked.Count == 0 || attempt == MaxKeyAttempts)
+            {
+                // On the last attempt the blocked batches' partial locks stay until the commit; they are few and brief.
+                break;
+            }
+
+            skipped.AddRange(blocked);
+        }
+
+        if (taken.Count == 0)
+        {
+            return [];
+        }
+
+        var batchIds = taken.Select(static b => b.Id).ToArray();
+        var memberIds = taken.SelectMany(static b => b.Locked).ToArray();
+        var removals = new List<(BatchInfo Batch, List<JobInfo> Members, List<JobInfo> Continuations)>();
+        var byId = new Dictionary<long, int>();
+        var batchOfMember = new Dictionary<long, long>();
+        await using (var batch = new NpgsqlBatch(connection, transaction))
+        {
+            var locks = new NpgsqlBatchCommand(_sql.LockBatchContinuations);
+            Add(locks.Parameters, "batch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, batchIds);
+            batch.BatchCommands.Add(locks);
+            var remove = new NpgsqlBatchCommand(_sql.RemoveBatches);
+            Add(remove.Parameters, "batch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, batchIds);
+            AddRetentions(remove.Parameters, succeededRetention, cancelledRetention, deadLetteredRetention);
+            batch.BatchCommands.Add(remove);
+            batch.BatchCommands.Add(CancelOrphansCommand(memberIds, batchIds, node));
+
+            await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+            while (await reader.ReadAsync(ct).ConfigureAwait(false))
+            {
+                var id = reader.GetInt64(0);
+                if (!byId.TryGetValue(id, out var index))
+                {
+                    index = removals.Count;
+                    byId.Add(id, index);
+                    removals.Add((ReadBatch(reader, 0), [], []));
+                }
+
+                if (!reader.IsDBNull(StoreSql.BatchColumnCount))
+                {
+                    var member = ReadJob(reader, StoreSql.BatchColumnCount);
+                    removals[index].Members.Add(member);
+                    batchOfMember.Add(ToId(member.Id), id);
+                }
+            }
+
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+            foreach (var (job, rootJob, rootBatch) in await ReadOrphansAsync(reader, ct).ConfigureAwait(false))
+            {
+                var root = rootBatch ?? batchOfMember[rootJob!.Value];
+                removals[byId[root]].Continuations.Add(job);
+            }
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return removals.ConvertAll(r => new BatchRemoval(r.Batch, r.Members, ToResolved(r.Continuations)));
+    }
+
+    /// <summary>
+    /// Stores the batch in one transaction of its own and commits it; returns what it did, with nothing stored when a
+    /// job under <see cref="DuplicatePolicy.Error"/> found its key held, or null, with nothing stored, when a job lost the
+    /// unique index to a create it could not see.
+    /// </summary>
+    private async Task<BatchCreation?> TryCreateBatchAsync(NewBatch batch, string node, CancellationToken ct)
+    {
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        long batchId;
+        await using (var insert = new NpgsqlCommand(_sql.InsertBatch, connection, transaction))
+        {
+            Add(insert.Parameters, "name", NpgsqlDbType.Text, batch.Name);
+            batchId = await ReadSingleAsync(insert, static reader => reader.GetInt64(0), ct).ConfigureAwait(false);
+        }
+
+        var members = new List<JobCreation>(batch.Members.Count);
+        var planned = batch.Members.Select(static m => (Job: m, State: JobState.Enqueued, Reason: JobTransitionReason.Created, Condition: (ContinuationCondition?)null));
+        if (await StoreBatchJobsAsync(connection, transaction, planned, batchId, node, members, finish: null, ct).ConfigureAwait(false) is not { } membersStored)
+        {
+            return null;
+        }
+
+        if (!membersStored)
+        {
+            return new BatchCreation(null, null, members, []);
+        }
+
+        var memberCount = members.Count(static c => c.Outcome == JobCreationOutcome.Created);
+        var state = BatchRules.StateAtCreation(memberCount);
+        var continuations = new List<JobCreation>(batch.Continuations.Count);
+        var plannedContinuations = batch.Continuations.Select(c => BatchRules.Release(state, c.Condition) is { } reason
+            ? (c.Job, State: JobState.Enqueued, Reason: reason, Condition: (ContinuationCondition?)c.Condition)
+            : (c.Job, State: JobState.Awaiting, Reason: JobTransitionReason.Created, Condition: (ContinuationCondition?)c.Condition));
+        var finish = new NpgsqlBatchCommand(_sql.SetBatchMembers);
+        Add(finish.Parameters, "id", NpgsqlDbType.Bigint, batchId);
+        Add(finish.Parameters, "state", NpgsqlDbType.Integer, (int)state);
+        Add(finish.Parameters, "member_count", NpgsqlDbType.Integer, memberCount);
+        if (await StoreBatchJobsAsync(connection, transaction, plannedContinuations, batchId, node, continuations, finish, ct).ConfigureAwait(false) is not { } continuationsStored)
+        {
+            return null;
+        }
+
+        if (!continuationsStored)
+        {
+            return new BatchCreation(null, null, members, continuations);
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return new BatchCreation(ToBatchId(batchId), state, members, continuations);
+    }
+
+    /// <summary>
+    /// Stores jobs of a batch in the caller's transaction, all in one round trip, each in the state planned for it, and
+    /// adds one creation per job decided to <paramref name="creations"/>, then runs <paramref name="finish"/> in the same
+    /// round trip. Returns true when every job was decided; false when a job under <see cref="DuplicatePolicy.Error"/>
+    /// found its key held, its creation being the last added; null when a job lost the unique index to a create it could
+    /// not see, so the batch must be created again. The caller rolls back on anything but true.
+    /// </summary>
+    private async Task<bool?> StoreBatchJobsAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        IEnumerable<(NewJob Job, JobState State, JobTransitionReason Reason, ContinuationCondition? Condition)> jobs,
+        long batchId,
+        string node,
+        List<JobCreation> creations,
+        NpgsqlBatchCommand? finish,
+        CancellationToken ct)
+    {
+        var planned = jobs.ToList();
+        await using var batch = new NpgsqlBatch(connection, transaction);
+        foreach (var (job, state, reason, condition) in planned)
+        {
+            var command = new NpgsqlBatchCommand(_sql.CreateStoredJob);
+            AddStoredJob(command.Parameters, job, state, reason, condition, job.ParentId?.Value, batchId, node);
+            batch.BatchCommands.Add(command);
+        }
+
+        if (finish is not null)
+        {
+            batch.BatchCommands.Add(finish);
+        }
+
+        if (batch.BatchCommands.Count == 0)
+        {
+            return true;
+        }
+
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        foreach (var (job, state, _, _) in planned)
+        {
+            await reader.ReadAsync(ct).ConfigureAwait(false);
+            switch (ReadStoredJob(reader))
+            {
+                case null:
+                    return null;
+                case { IsCreated: true } created:
+                    creations.Add(new JobCreation(ToJobId(created.Id), JobCreationOutcome.Created, state));
+                    break;
+                case { } holder:
+                    creations.Add(new JobCreation(ToJobId(holder.Id), JobCreationOutcome.Duplicate));
+                    if (job.DuplicatePolicy == DuplicatePolicy.Error)
+                    {
+                        return false;
+                    }
+
+                    break;
+            }
+
+            await reader.NextResultAsync(ct).ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
+    /// <inheritdoc/>
     public async Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -2001,6 +2379,17 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ConcurrencyKey = ReadText(reader, first + 24),
         RateLimitKey = ReadText(reader, first + 25),
         IsLongRunning = reader.GetBoolean(first + 26),
+        BatchId = reader.IsDBNull(first + 27) ? null : ToBatchId(reader.GetInt64(first + 27)),
+    };
+
+    /// <summary>Reads a batch from the columns <see cref="StoreSql"/> lists for one, starting at <paramref name="first"/>.</summary>
+    private static BatchInfo ReadBatch(NpgsqlDataReader reader, int first) => new()
+    {
+        Id = ToBatchId(reader.GetInt64(first)),
+        Name = reader.GetString(first + 1),
+        State = (BatchState)reader.GetInt32(first + 2),
+        MemberCount = reader.GetInt32(first + 3),
+        CreatedAt = reader.GetFieldValue<DateTimeOffset>(first + 4),
     };
 
     /// <summary>Reads a job's summary from the columns <see cref="StoreSql.QueryJobs"/> selects.</summary>
@@ -2282,7 +2671,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(cancel.Parameters, "reason", NpgsqlDbType.Integer, (int)reason);
         Add(cancel.Parameters, "only_state", NpgsqlDbType.Integer, (int?)onlyState);
         batch.BatchCommands.Add(cancel);
-        batch.BatchCommands.Add(ResolveCommand(id, node));
+        AddResolution(batch, [id], node);
 
         await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
         if (!await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -2295,31 +2684,114 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         return new JobCancellation(job, previous, changed, await ReadResolvedAsync(reader, ct).ConfigureAwait(false));
     }
 
-    /// <summary>The statement that resolves the awaiting continuations of a job, for the batch of the write that finishes it.</summary>
-    private NpgsqlBatchCommand ResolveCommand(long parentId, string node)
+    /// <summary>
+    /// Adds to the batch of a write that finishes jobs the statements that resolve what their outcome decides: their
+    /// awaiting continuations (<see cref="StoreSql.ResolveContinuations"/>), then, for members, their batches
+    /// (<see cref="AddMemberBatchMoves"/>). <see cref="ReadResolvedAsync"/> reads their results.
+    /// </summary>
+    private void AddResolution(NpgsqlBatch batch, long[] jobIds, string node)
     {
-        var command = new NpgsqlBatchCommand(_sql.ResolveContinuations);
-        AddResolve(command.Parameters, [parentId], node);
+        var resolve = new NpgsqlBatchCommand(_sql.ResolveContinuations);
+        Add(resolve.Parameters, "ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, jobIds);
+        Add(resolve.Parameters, "node", NpgsqlDbType.Text, node);
+        AddChannel(resolve.Parameters);
+        batch.BatchCommands.Add(resolve);
+        AddMemberBatchMoves(batch, jobIds, node);
+    }
+
+    /// <summary>
+    /// Adds to a finishing write's batch, after its resolution, the two statements that move the batches of the members
+    /// <paramref name="memberIds"/> names: <see cref="StoreSql.LockMemberBatches"/>, then <see cref="StoreSql.MoveMemberBatches"/>,
+    /// whose snapshot is taken once the locks are held. For a job that is no member, each is one probe of its row.
+    /// </summary>
+    private void AddMemberBatchMoves(NpgsqlBatch batch, long[] memberIds, string node)
+    {
+        var locks = new NpgsqlBatchCommand(_sql.LockMemberBatches);
+        Add(locks.Parameters, "ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, memberIds);
+        batch.BatchCommands.Add(locks);
+        var move = new NpgsqlBatchCommand(_sql.MoveMemberBatches);
+        Add(move.Parameters, "ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, memberIds);
+        Add(move.Parameters, "node", NpgsqlDbType.Text, node);
+        AddChannel(move.Parameters);
+        batch.BatchCommands.Add(move);
+    }
+
+    /// <summary>
+    /// Reads the results of <see cref="StoreSql.ResolveContinuations"/> and of the two statements
+    /// <see cref="AddMemberBatchMoves"/> adds after it, from the reader's current result on.
+    /// </summary>
+    private static async Task<ResolvedContinuations> ReadResolvedAsync(NpgsqlDataReader reader, CancellationToken ct)
+    {
+        var jobs = new List<JobInfo>();
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            jobs.Add(ReadJob(reader, 0));
+        }
+
+        // The locks' result holds only the ids of the batches locked.
+        await reader.NextResultAsync(ct).ConfigureAwait(false);
+        await reader.NextResultAsync(ct).ConfigureAwait(false);
+        var batches = await ReadMovedBatchesAsync(reader, jobs, ct).ConfigureAwait(false);
+        return jobs.Count == 0 && batches.Count == 0 ? ResolvedContinuations.None : new ResolvedContinuations(jobs, batches);
+    }
+
+    /// <summary>
+    /// Reads the batches <see cref="StoreSql.MoveMemberBatches"/> or <see cref="StoreSql.MoveGivenBatches"/> moved, from the
+    /// reader's current result, and adds the continuations they released to <paramref name="released"/>.
+    /// </summary>
+    private static async Task<IReadOnlyList<BatchInfo>> ReadMovedBatchesAsync(NpgsqlDataReader reader, List<JobInfo> released, CancellationToken ct)
+    {
+        var batches = new List<BatchInfo>();
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            var batch = ReadBatch(reader, 0);
+            if (batches.Count == 0 || batches[^1].Id != batch.Id)
+            {
+                batches.Add(batch);
+            }
+
+            if (!reader.IsDBNull(StoreSql.BatchColumnCount))
+            {
+                released.Add(ReadJob(reader, StoreSql.BatchColumnCount));
+            }
+        }
+
+        return batches;
+    }
+
+    /// <summary>The statement that cancels the awaiting continuations of removed jobs and batches, for the removing write's transaction.</summary>
+    private NpgsqlBatchCommand CancelOrphansCommand(long[] parentIds, long[] batchIds, string node)
+    {
+        var command = new NpgsqlBatchCommand(_sql.CancelOrphanedContinuations);
+        Add(command.Parameters, "parent_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, parentIds);
+        Add(command.Parameters, "batch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, batchIds);
+        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
         return command;
     }
 
-    private void AddResolve(NpgsqlParameterCollection parameters, long[] parentIds, string node)
+    /// <summary>
+    /// Reads the continuations <see cref="StoreSql.CancelOrphanedContinuations"/> cancelled, each with the store id of the
+    /// removed job or batch whose removal reached it, from the reader's current result.
+    /// </summary>
+    private static async Task<IReadOnlyList<(JobInfo Job, long? RootJob, long? RootBatch)>> ReadOrphansAsync(NpgsqlDataReader reader, CancellationToken ct)
     {
-        Add(parameters, "ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, parentIds);
-        Add(parameters, "node", NpgsqlDbType.Text, node);
-        AddChannel(parameters);
-    }
-
-    /// <summary>Reads the continuations <see cref="StoreSql.ResolveContinuations"/> moved, from the reader's current result.</summary>
-    private static async Task<ResolvedContinuations> ReadResolvedAsync(NpgsqlDataReader reader, CancellationToken ct)
-    {
-        List<JobInfo>? jobs = null;
+        var rootJob = StoreSql.JobColumnCount + 2;
+        var orphans = new List<(JobInfo, long?, long?)>();
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            (jobs ??= []).Add(ReadJob(reader, 0));
+            orphans.Add((
+                ReadJob(reader, 0),
+                reader.IsDBNull(rootJob) ? null : reader.GetInt64(rootJob),
+                reader.IsDBNull(rootJob + 1) ? null : reader.GetInt64(rootJob + 1)));
         }
 
-        return jobs is null ? ResolvedContinuations.None : new ResolvedContinuations(jobs);
+        return orphans;
+    }
+
+    private static ResolvedContinuations ToResolved(IEnumerable<JobInfo> jobs, IReadOnlyList<BatchInfo>? batches = null)
+    {
+        var list = jobs.ToList();
+        return list.Count == 0 && batches is not { Count: > 0 } ? ResolvedContinuations.None : new ResolvedContinuations(list, batches);
     }
 
     /// <summary>
@@ -2415,36 +2887,56 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
         {
             await using var command = new NpgsqlCommand(_sql.CreateStoredJob, connection, transaction);
-            var p = command.Parameters;
-            Add(p, "name", NpgsqlDbType.Text, job.Name);
-            Add(p, "queue", NpgsqlDbType.Text, job.Queue);
-            Add(p, "priority", NpgsqlDbType.Integer, job.Priority);
-            Add(p, "payload", NpgsqlDbType.Text, job.Payload);
-            Add(p, "max_attempts", NpgsqlDbType.Integer, job.MaxAttempts);
-            Add(p, "retry_delay_ticks", NpgsqlDbType.Array | NpgsqlDbType.Bigint, job.RetryDelays.Select(static d => d.Ticks).ToArray());
-            Add(p, "timeout_ticks", NpgsqlDbType.Bigint, job.Timeout.Ticks);
-            Add(p, "parent_id", NpgsqlDbType.Text, parentId);
-            Add(p, "trace_parent", NpgsqlDbType.Text, job.TraceParent);
-            Add(p, "trace_state", NpgsqlDbType.Text, job.TraceState);
-            Add(p, "unique_key", NpgsqlDbType.Text, job.UniqueKey);
-            AddThrottleKeys(p, job);
-            Add(p, "state", NpgsqlDbType.Integer, (int)state);
-            Add(p, "reason", NpgsqlDbType.Integer, (int)reason);
-            Add(p, "condition", NpgsqlDbType.Integer, (int?)condition);
-            Add(p, "node", NpgsqlDbType.Text, node);
-            AddChannel(p);
-            var (created, holder) = await ReadSingleAsync(
-                command,
-                static reader => (reader.IsDBNull(0) ? (long?)null : reader.GetInt64(0), reader.IsDBNull(1) ? (long?)null : reader.GetInt64(1)),
-                ct).ConfigureAwait(false);
-            if ((created ?? holder) is { } id)
+            AddStoredJob(command.Parameters, job, state, reason, condition, parentId, batchId: null, node);
+            var stored = await ReadSingleAsync(command, ReadStoredJob, ct).ConfigureAwait(false);
+            if (stored is { } decided)
             {
-                return new StoredJob(id, IsCreated: created is not null);
+                return decided;
             }
         }
 
         throw KeyKeptChanging();
     }
+
+    /// <summary>The parameters of <see cref="StoreSql.CreateStoredJob"/>.</summary>
+    private void AddStoredJob(
+        NpgsqlParameterCollection p,
+        NewJob job,
+        JobState state,
+        JobTransitionReason reason,
+        ContinuationCondition? condition,
+        string? parentId,
+        long? batchId,
+        string node)
+    {
+        Add(p, "name", NpgsqlDbType.Text, job.Name);
+        Add(p, "queue", NpgsqlDbType.Text, job.Queue);
+        Add(p, "priority", NpgsqlDbType.Integer, job.Priority);
+        Add(p, "payload", NpgsqlDbType.Text, job.Payload);
+        Add(p, "max_attempts", NpgsqlDbType.Integer, job.MaxAttempts);
+        Add(p, "retry_delay_ticks", NpgsqlDbType.Array | NpgsqlDbType.Bigint, job.RetryDelays.Select(static d => d.Ticks).ToArray());
+        Add(p, "timeout_ticks", NpgsqlDbType.Bigint, job.Timeout.Ticks);
+        Add(p, "parent_id", NpgsqlDbType.Text, parentId);
+        Add(p, "trace_parent", NpgsqlDbType.Text, job.TraceParent);
+        Add(p, "trace_state", NpgsqlDbType.Text, job.TraceState);
+        Add(p, "unique_key", NpgsqlDbType.Text, job.UniqueKey);
+        AddThrottleKeys(p, job);
+        Add(p, "state", NpgsqlDbType.Integer, (int)state);
+        Add(p, "reason", NpgsqlDbType.Integer, (int)reason);
+        Add(p, "condition", NpgsqlDbType.Integer, (int?)condition);
+        Add(p, "batch_id", NpgsqlDbType.Bigint, batchId);
+        Add(p, "node", NpgsqlDbType.Text, node);
+        AddChannel(p);
+    }
+
+    /// <summary>
+    /// Reads the row of <see cref="StoreSql.CreateStoredJob"/>: the job created, or the holder of its key; null when the
+    /// statement lost the unique index to a create it could not see, and must run again.
+    /// </summary>
+    private static StoredJob? ReadStoredJob(NpgsqlDataReader reader) =>
+        !reader.IsDBNull(0) ? new StoredJob(reader.GetInt64(0), IsCreated: true)
+        : !reader.IsDBNull(1) ? new StoredJob(reader.GetInt64(1), IsCreated: false)
+        : null;
 
     private async Task LockOccurrencesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string name, CancellationToken ct)
     {
@@ -2776,6 +3268,15 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     private static JobId ToJobId(long id) => new(id.ToString("D19", CultureInfo.InvariantCulture));
+
+    /// <summary>A batch's id as this store presents it: the identity value as 19 digits, as a job's.</summary>
+    private static string ToBatchId(long id) => id.ToString("D19", CultureInfo.InvariantCulture);
+
+    private static bool TryParseBatchId(string batchId, out long id)
+    {
+        id = 0;
+        return batchId.Length == IdLength && long.TryParse(batchId, NumberStyles.None, CultureInfo.InvariantCulture, out id);
+    }
 
     /// <summary>The store id of a job this store read: its ids are always 19 digits.</summary>
     private static long ToId(JobId jobId) =>

@@ -154,12 +154,12 @@ internal static class ResultStoreChecks
         (await s.Store.MarkJobSucceededWithResultAsync(deleted, deletedClaim.LeaseToken, "runner", null, StoredResult.Of(SumJson), Ct)).Should().NotBeNull();
         (await s.Store.MarkJobSucceededWithResultAsync(expired, expiredClaim.LeaseToken, "runner", null, StoredResult.Of(SumJson), Ct)).Should().NotBeNull();
 
-        (await s.Store.DeleteJobAsync(deleted, Ct)).Should().NotBeNull();
+        (await s.Store.DeleteJobAsync(deleted, "operator", Ct)).Should().NotBeNull();
         await s.AgeAsync(expired, retention * 2);
         (await s.Store.MarkJobSucceededWithResultAsync(kept, keptClaim.LeaseToken, "runner", null, StoredResult.Of(MultiByteJson), Ct)).Should().NotBeNull();
-        var removed = await s.Store.RemoveExpiredJobsAsync(retention, retention, retention, 100, Ct);
+        var removed = await s.Store.RemoveExpiredJobsAsync(retention, retention, retention, 100, "cleaner", Ct);
 
-        removed.Select(j => j.Id).Should().Contain(expired).And.NotContain(kept);
+        removed.Jobs.Select(j => j.Id).Should().Contain(expired).And.NotContain(kept);
         (await s.Store.GetJobResultAsync(deleted, Ct)).Should().BeNull("the result went with its deleted job");
         (await s.Store.GetJobResultAsync(expired, Ct)).Should().BeNull("the result went with its job at retention");
         (await s.Store.GetJobResultAsync(kept, Ct)).Should().Be(StoredResult.Of(MultiByteJson));

@@ -44,6 +44,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _cancellationReads;
     private int _waitingStartCalls;
     private int _cleanupCalls;
+    private int _batchCleanupCalls;
     private int _workWaits;
     private int _jobCountReads;
     private int _nodeReads;
@@ -255,7 +256,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// </summary>
     public bool CreatesInTransactionThroughInner { get; init; }
 
-    /// <summary>Thrown by CreateJobAsync, CreateJobInTransactionAsync, CreateContinuationAsync and CreateChainAsync instead of storing anything.</summary>
+    /// <summary>Thrown by CreateJobAsync, CreateJobInTransactionAsync, CreateContinuationAsync, CreateChainAsync and CreateBatchAsync instead of storing anything.</summary>
     public Exception? CreateFailure { get; set; }
 
     /// <summary>Thrown by GetJobAsync, GetJobHistoryAsync and QueryJobsAsync.</summary>
@@ -282,7 +283,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by PromoteDueJobsAsync instead of promoting.</summary>
     public Exception? PromoteFailure { get; set; }
 
-    /// <summary>Awaited by CreateJobAsync, CreateJobInTransactionAsync, CreateContinuationAsync and CreateChainAsync before they store anything.</summary>
+    /// <summary>Awaited by CreateJobAsync, CreateJobInTransactionAsync, CreateContinuationAsync, CreateChainAsync and CreateBatchAsync before they store anything.</summary>
     public Task? HoldCreation { get; set; }
 
     /// <summary>Replaces the inner store's answer to CreateJobAsync, as a store that breaks the contract would.</summary>
@@ -443,6 +444,47 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     {
         await BeforeCreatingAsync(ct);
         return await inner.CreateChainAsync(steps, node, ct);
+    }
+
+    /// <summary>Replaces the inner store's answer to CreateBatchAsync, as a store that breaks the contract would.</summary>
+    public Func<BatchCreation, BatchCreation>? ChangeBatchCreation { get; set; }
+
+    public async Task<BatchCreation> CreateBatchAsync(NewBatch batch, string node, CancellationToken ct)
+    {
+        await BeforeCreatingAsync(ct);
+        var creation = await inner.CreateBatchAsync(batch, node, ct);
+        return ChangeBatchCreation is { } change ? change(creation) : creation;
+    }
+
+    /// <summary>Thrown by GetBatchAsync instead of reading the batch.</summary>
+    public Exception? BatchReadFailure { get; set; }
+
+    public Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct) =>
+        BatchReadFailure is { } failure ? Task.FromException<BatchInfo?>(failure) : inner.GetBatchAsync(batchId, ct);
+
+    /// <summary>The RemoveExpiredBatchesAsync calls that have answered or thrown.</summary>
+    public int BatchCleanupCalls => Volatile.Read(ref _batchCleanupCalls);
+
+    /// <summary>Called before each RemoveExpiredBatchesAsync reaches the inner store, with the max count it was given.</summary>
+    public Action<int>? BeforeBatchCleanup { get; set; }
+
+    /// <summary>What each RemoveExpiredBatchesAsync call that answered removed, in order.</summary>
+    public ConcurrentQueue<IReadOnlyList<BatchRemoval>> BatchCleanups { get; } = new();
+
+    public async Task<IReadOnlyList<BatchRemoval>> RemoveExpiredBatchesAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct)
+    {
+        try
+        {
+            BeforeBatchCleanup?.Invoke(maxCount);
+            var removals = await inner.RemoveExpiredBatchesAsync(succeededRetention, cancelledRetention, deadLetteredRetention, maxCount, node, ct);
+            BatchCleanups.Enqueue(removals);
+            return removals;
+        }
+        finally
+        {
+            Interlocked.Increment(ref _batchCleanupCalls);
+        }
     }
 
     private async Task BeforeCreatingAsync(CancellationToken ct)
@@ -835,8 +877,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return CorruptDeadLetterPage is { } corrupt ? corrupt(ids) : ids;
     }
 
-    public Task<JobInfo?> DeleteJobAsync(JobId jobId, CancellationToken ct) =>
-        DeleteFailure is { } failure ? Task.FromException<JobInfo?>(failure) : inner.DeleteJobAsync(jobId, ct);
+    public Task<JobDeletion?> DeleteJobAsync(JobId jobId, string node, CancellationToken ct) =>
+        DeleteFailure is { } failure ? Task.FromException<JobDeletion?>(failure) : inner.DeleteJobAsync(jobId, node, ct);
 
     /// <summary>The node-record reads that reached this store.</summary>
     public int NodeReads => Volatile.Read(ref _nodeReads);
@@ -945,15 +987,15 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>What each RemoveExpiredJobsAsync call that answered removed, in order.</summary>
     public ConcurrentQueue<IReadOnlyList<JobInfo>> CleanupBatches { get; } = new();
 
-    public async Task<IReadOnlyList<JobInfo>> RemoveExpiredJobsAsync(
-        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, CancellationToken ct)
+    public async Task<JobRemoval> RemoveExpiredJobsAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct)
     {
         try
         {
             BeforeCleanup?.Invoke();
-            var removed = await inner.RemoveExpiredJobsAsync(succeededRetention, cancelledRetention, deadLetteredRetention, maxCount, ct);
-            CleanupBatches.Enqueue(removed);
-            return CorruptCleanupBatch is { } corrupt ? corrupt(removed) : removed;
+            var removal = await inner.RemoveExpiredJobsAsync(succeededRetention, cancelledRetention, deadLetteredRetention, maxCount, node, ct);
+            CleanupBatches.Enqueue(removal.Jobs);
+            return CorruptCleanupBatch is { } corrupt ? new JobRemoval(corrupt(removal.Jobs), removal.Continuations) : removal;
         }
         finally
         {

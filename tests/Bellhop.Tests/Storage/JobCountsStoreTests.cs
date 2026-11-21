@@ -208,7 +208,7 @@ public sealed class JobCountsStoreTests
         IJobStore store = new InMemoryJobStore(clock);
         var id = await InStateAsync((InMemoryJobStore)store, clock, JobState.Succeeded);
 
-        (await store.DeleteJobAsync(id, Ct)).Should().NotBeNull();
+        (await store.DeleteJobAsync(id, "operator", Ct)).Should().NotBeNull();
         var counts = await store.GetJobCountsAsync(Window, Ct);
 
         (counts.ByState[JobState.Succeeded], counts.Succeeded).Should().Be((0L, 0L));

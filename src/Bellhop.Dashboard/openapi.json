@@ -1091,7 +1091,11 @@
           "conditionNotMet",
           "parentCancelled",
           "parentSucceeded",
-          "parentDeadLettered"
+          "parentDeadLettered",
+          "parentRemoved",
+          "batchSucceeded",
+          "batchCompleted",
+          "batchRemoved"
         ]
       },
       "JobId": {

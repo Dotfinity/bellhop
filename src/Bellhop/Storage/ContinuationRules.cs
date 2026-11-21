@@ -27,6 +27,20 @@ internal static class ContinuationRules
     public static bool IsJobCondition(ContinuationCondition condition) =>
         condition is ContinuationCondition.OnSuccess or ContinuationCondition.OnFailure or ContinuationCondition.OnCompletion;
 
+    /// <summary>Whether the condition is one a batch's outcome decides, checked by name as <see cref="IsJobCondition"/> is.</summary>
+    public static bool IsBatchCondition(ContinuationCondition condition) =>
+        condition is ContinuationCondition.OnBatchSucceeded or ContinuationCondition.OnBatchCompleted;
+
+    /// <summary>Requires one of the two conditions a batch's outcome can decide.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">It is another value.</exception>
+    public static void RequireBatchCondition(ContinuationCondition condition, string paramName)
+    {
+        if (!IsBatchCondition(condition))
+        {
+            throw new ArgumentOutOfRangeException(paramName, condition, "The condition is not OnBatchSucceeded or OnBatchCompleted.");
+        }
+    }
+
     /// <summary>Requires one of the three conditions a single parent's outcome can decide.</summary>
     /// <exception cref="ArgumentOutOfRangeException">It is another value.</exception>
     public static void RequireJobCondition(ContinuationCondition condition, string paramName)
@@ -37,14 +51,18 @@ internal static class ContinuationRules
         }
     }
 
-    /// <summary>Requires a continuation or chain step to have no time and no delay: it runs when its parent's outcome releases it.</summary>
+    /// <summary>
+    /// Requires a continuation, chain step or batch member to have no time and no delay: it runs when its parent's or its
+    /// batch's outcome releases it, or, for a member, at once.
+    /// </summary>
     /// <exception cref="ArgumentException">It has one.</exception>
     public static void RequireNoTime(NewJob job, string paramName)
     {
         if (job.ScheduledAt is not null || job.Delay is not null)
         {
             throw new ArgumentException(
-                "A continuation or a chain step has no time and no delay: its parent's outcome, or its place in the chain, decides when it runs.",
+                "A continuation, a chain step or a batch member has no time and no delay: its parent's or its batch's outcome, its " +
+                "place in the chain, or its batch's creation decides when it runs.",
                 paramName);
         }
     }

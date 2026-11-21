@@ -82,7 +82,10 @@ public sealed class JobContext
     /// <summary>Gets the id of the job whose execution created this one; null for a job created outside any execution.</summary>
     public JobId? ParentId { get; }
 
-    /// <summary>Gets the id of the batch the job belongs to; null in this version, which has no batches.</summary>
+    /// <summary>
+    /// Gets the id of the batch the job is a member of, or that it continues as a batch continuation
+    /// (<see cref="IJobClient.CreateBatchAsync"/>); null for any other job.
+    /// </summary>
     public string? BatchId { get; }
 
     /// <summary>Gets the job's correlation id; null in this version, which stores none.</summary>

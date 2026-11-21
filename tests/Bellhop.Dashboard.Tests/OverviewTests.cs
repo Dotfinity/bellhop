@@ -275,7 +275,7 @@ public sealed class OverviewTests
                 (await store.RequeueJobAsync(job.Id, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
                 return $"requeue {job.Id}";
             default:
-                (await store.DeleteJobAsync(job.Id, Ct)).Should().NotBeNull();
+                (await store.DeleteJobAsync(job.Id, "operator", Ct)).Should().NotBeNull();
                 return $"delete {job.Id}";
         }
     }

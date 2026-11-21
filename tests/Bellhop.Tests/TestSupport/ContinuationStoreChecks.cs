@@ -387,14 +387,14 @@ internal static class ContinuationStoreChecks
                 break;
             case MissingParent.Deleted:
                 var deleted = await s.CreateAsync(JobState.DeadLettered);
-                (await s.Store.DeleteJobAsync(deleted, Ct)).Should().NotBeNull();
+                (await s.Store.DeleteJobAsync(deleted, "operator", Ct)).Should().NotBeNull();
                 missing = [deleted];
                 break;
             default:
                 var removed = await s.CreateAsync(JobState.Succeeded);
                 await s.AgeAsync(removed, TimeSpan.FromDays(2));
                 var day = TimeSpan.FromDays(1);
-                (await s.Store.RemoveExpiredJobsAsync(day, day, day, 100, Ct)).Select(j => j.Id).Should().Contain(removed);
+                (await s.Store.RemoveExpiredJobsAsync(day, day, day, 100, "cleaner", Ct)).Jobs.Select(j => j.Id).Should().Contain(removed);
                 missing = [removed];
                 break;
         }
@@ -543,22 +543,23 @@ internal static class ContinuationStoreChecks
         (await s.HistoryAsync(enqueued)).Should().HaveCount(2);
     }
 
-    public static async Task DeletingOrRemovingAFinishedParent_LeavesItsContinuationsAsTheyAreAsync(ContinuationStore s)
+    public static async Task DeletingOrRemovingAFinishedParent_CancelsItsAwaitingContinuations_AndLeavesTheOthersAsync(ContinuationStore s)
     {
         var deadLettered = await s.CreateAsync(JobState.DeadLettered);
         var awaiting = await s.AddAwaitingAsync(deadLettered, ContinuationCondition.OnSuccess);
         var succeeded = await s.CreateAsync(JobState.Succeeded);
         var enqueued = (await s.AddAsync(succeeded, ContinuationCondition.OnCompletion))!.JobId;
 
-        (await s.Store.DeleteJobAsync(deadLettered, Ct)).Should().NotBeNull();
+        (await s.Store.DeleteJobAsync(deadLettered, "operator", Ct)).Should().NotBeNull();
+        var orphan = await s.JobAsync(awaiting);
+        (orphan.State, orphan.ParentId).Should().Be((JobState.Cancelled, (JobId?)deadLettered), "nothing is left to release it");
+        (await s.HistoryAsync(awaiting))[^1].Reason.Should().Be(JobTransitionReason.ParentRemoved);
+
         await s.AgeAsync(succeeded, TimeSpan.FromDays(2));
         var day = TimeSpan.FromDays(1);
-        (await s.Store.RemoveExpiredJobsAsync(day, day, day, 100, Ct)).Select(j => j.Id).Should().Contain(succeeded);
+        (await s.Store.RemoveExpiredJobsAsync(day, day, day, 100, "cleaner", Ct)).Jobs.Select(j => j.Id).Should().Contain(succeeded);
 
-        var leftAwaiting = await s.JobAsync(awaiting);
-        (leftAwaiting.State, leftAwaiting.ParentId).Should().Be((JobState.Awaiting, (JobId?)deadLettered), "cancelling it is a later story's");
         (await s.JobAsync(enqueued)).State.Should().Be(JobState.Enqueued);
-        (await s.HistoryAsync(awaiting)).Should().ContainSingle();
         (await s.HistoryAsync(enqueued)).Should().ContainSingle();
     }
 
@@ -567,7 +568,7 @@ internal static class ContinuationStoreChecks
         var (parent, claim) = await s.ProcessingAsync();
         var deleted = await s.AddAwaitingAsync(parent, ContinuationCondition.OnSuccess);
         var kept = await s.AddAwaitingAsync(parent, ContinuationCondition.OnSuccess);
-        (await s.Store.DeleteJobAsync(deleted, Ct)).Should().NotBeNull();
+        (await s.Store.DeleteJobAsync(deleted, "operator", Ct)).Should().NotBeNull();
 
         var resolved = await s.Store.MarkJobSucceededAsync(parent, claim.LeaseToken, "runner", null, Ct);
 
