@@ -43,6 +43,8 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\QueryStore.cs" Link="Shared\QueryStore.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\MemoryQueryStore.cs" Link="Shared\MemoryQueryStore.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RecurringWrites.cs" Link="Shared\RecurringWrites.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\RecordingHttpHandler.cs" Link="Shared\RecordingHttpHandler.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\RecordedRequest.cs" Link="Shared\RecordedRequest.cs" />
   </ItemGroup>
 
 </Project>

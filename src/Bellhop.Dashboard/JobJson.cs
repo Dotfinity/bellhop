@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Bellhop.Http;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 
@@ -34,8 +35,9 @@ internal static class JobJson
         WriteSummaryProperties(writer, Summarize(job));
         writer.WriteBoolean("cancellationRequested", job.CancellationRequested);
 
-        // A string, never raw JSON, so a payload that is not valid JSON cannot break the response.
-        writer.WriteString("payload", job.Payload);
+        // A string, never raw JSON, so a payload that is not valid JSON cannot break the response. An HTTP job's is masked
+        // by its job name, not its registration, which a dashboard-only node may not have.
+        writer.WriteString("payload", job.Name == HttpRequestJob.JobName ? HttpJobMasking.MaskPayload(job.Payload) : job.Payload);
 
         writer.WriteStartArray("parameters");
         foreach (var parameter in job.Parameters.OrderBy(p => p.Key, StringComparer.Ordinal))

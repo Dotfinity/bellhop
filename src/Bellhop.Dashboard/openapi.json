@@ -1293,7 +1293,7 @@
           },
           "payload": {
             "type": "string",
-            "description": "The serialized job as stored, as a string: normally a JSON document, never parsed by the server."
+            "description": "The serialized job as stored, as a string: normally a JSON document, never parsed by the server, except an HTTP job's (job name Bellhop.HttpRequest), whose sensitive and credential header values are masked as ***, or which is replaced by a notice when it cannot be read to mask them."
           },
           "parameters": {
             "type": "array",
