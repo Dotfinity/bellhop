@@ -177,6 +177,94 @@ public sealed class DeclaredRecurringJobTests
         applied.NextRunAt.Should().Be(At(2026, 11, 11, 2), "03:00 in Berlin, never left at an instant of the old zone");
     }
 
+    [Fact]
+    [Trait("Req", "INV-202")]
+    [Trait("Req", "REQ-204")]
+    public void Hash_OfADefinitionWithoutAWindow_IsTheHashEarlierReleasesComputed()
+    {
+        // Computed by the release before validity windows, so its nodes and this release's agree on every job without one.
+        Code().DefinitionHash.Should().Be("e53c09ce429f73dd71220ed0a834026afb96d961d0d39d42fc9c851722870bf6");
+        Code(
+            schedule: Cron.Daily(3),
+            options: new RecurringJobOptions
+            {
+                TimeMode = TimeMode.Local,
+                TimeZone = "Europe/Berlin",
+                MisfirePolicy = MisfirePolicy.Skip,
+                OverlapPolicy = OverlapPolicy.Queue,
+                OrphanPolicy = OrphanPolicy.Delete,
+                AllowRuntimeOverride = true,
+            },
+            payload: "{\"To\":\"ops\"}").DefinitionHash.Should().Be("5c1d2392d8d9faebc6fa4df38eb1cdbe146db8f63d7320876f828b80449f0a14");
+    }
+
+    public static TheoryData<string, DateTimeOffset?, DateTimeOffset?> Windows => new()
+    {
+        { "a start", NineThirty, null },
+        { "an end", null, NineThirty },
+        { "both bounds", NineThirty, NineThirty.AddDays(1) },
+    };
+
+    [Theory]
+    [Trait("Req", "INV-202")]
+    [Trait("Req", "REQ-204")]
+    [MemberData(nameof(Windows))]
+    public void Hash_OfADefinitionWithAWindow_DiffersFromTheSameWithoutIt_AndFromAnotherWindow(string window, DateTimeOffset? from, DateTimeOffset? until)
+    {
+        var windowed = Code(options: new RecurringJobOptions { ActiveFrom = from, ActiveUntil = until });
+
+        windowed.DefinitionHash.Should().NotBe(Code().DefinitionHash, $"{window} is part of the definition");
+        Code(options: new RecurringJobOptions { ActiveFrom = from?.AddSeconds(-1), ActiveUntil = until?.AddSeconds(1) }).DefinitionHash
+            .Should().NotBe(windowed.DefinitionHash, "another window is another definition");
+        if (from is null || until is null)
+        {
+            Code(options: new RecurringJobOptions { ActiveFrom = until, ActiveUntil = from }).DefinitionHash
+                .Should().NotBe(windowed.DefinitionHash, "a start is not an end");
+        }
+        Code(options: new RecurringJobOptions { ActiveFrom = from?.ToOffset(TimeSpan.FromHours(3)), ActiveUntil = until?.ToOffset(TimeSpan.FromHours(-4)) })
+            .DefinitionHash.Should().Be(windowed.DefinitionHash, "the bounds are instants, whatever offset writes them");
+    }
+
+    [Theory]
+    [Trait("Req", "INV-202")]
+    [Trait("Req", "REQ-203")]
+    [InlineData(10, 12, 10)]
+    [InlineData(9, 12, 10)]
+    [InlineData(null, 12, 10)]
+    [InlineData(null, 9, null)]
+    [InlineData(11, null, 11)]
+    public void Create_WithAWindow_KeepsIt_AndNextRunsAtTheFirstInstantInTheWindowAfterNow(int? fromHour, int? untilHour, int? nextHour)
+    {
+        var from = fromHour is { } f ? At(2026, 11, 10, f) : (DateTimeOffset?)null;
+        var until = untilHour is { } u ? At(2026, 11, 10, u) : (DateTimeOffset?)null;
+        var job = Code(options: new RecurringJobOptions { ActiveFrom = from, ActiveUntil = until });
+
+        var created = job.Create(NineThirty);
+
+        (created.ActiveFrom, created.ActiveUntil).Should().Be((from, until));
+        created.NextRunAt.Should().Be(nextHour is { } n ? At(2026, 11, 10, n) : null, "nothing before the window, or after it, is an occurrence");
+        created.State.Should().Be(RecurringJobState.Active, "a job whose window has ended stays Active, never due");
+    }
+
+    [Theory]
+    [Trait("Req", "INV-202")]
+    [Trait("Req", "REQ-227")]
+    [InlineData(RecurringJobState.Active)]
+    [InlineData(RecurringJobState.Paused)]
+    public void ApplyTo_AChangedWindowAlone_CountsAsAScheduleChange_AndNextRunsInTheNewWindowAfterNow(RecurringJobState state)
+    {
+        var stored = Code().Create(At(2026, 11, 10, 9)) with { State = state };
+        stored.NextRunAt.Should().Be(At(2026, 11, 10, 10));
+
+        var later = Code(options: new RecurringJobOptions { ActiveFrom = At(2026, 11, 12, 6) }).ApplyTo(stored, NineThirty);
+        var ended = Code(options: new RecurringJobOptions { ActiveUntil = At(2026, 11, 10, 9) }).ApplyTo(stored, NineThirty);
+        var same = Code(options: new RecurringJobOptions { ActiveFrom = At(2026, 11, 12, 6) }).ApplyTo(later with { NextRunAt = At(2026, 11, 20) }, NineThirty);
+
+        (later.NextRunAt, later.ActiveFrom, later.State).Should().Be((At(2026, 11, 12, 6), At(2026, 11, 12, 6), state));
+        ended.NextRunAt.Should().BeNull("the new window ended before now");
+        same.NextRunAt.Should().Be(At(2026, 11, 20), "an unchanged window leaves nextRunAt as stored");
+    }
+
     private static DeclaredRecurringJob Code(ISchedule? schedule = null, RecurringJobOptions? options = null, string? payload = null)
     {
         options ??= new RecurringJobOptions();

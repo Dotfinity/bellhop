@@ -59,6 +59,27 @@ public sealed class DashboardOperateTests
 
     [Fact]
     [Trait("Req", "REQ-310")]
+    [Trait("Req", "REQ-211")]
+    [Trait("Req", "INV-209")]
+    public Task Edit_OfAConfigurationJob_IsStoredWhenMarkedAllowRuntimeOverride_And409DefinedInConfigurationWhenNot_StoringNothing() =>
+        MemoryOperateApi.RunAsync(OperateApiChecks.Edit_OfAConfigurationJob_IsStoredWhenMarkedAllowRuntimeOverride_And409DefinedInConfigurationWhenNot_StoringNothingAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-310")]
+    [Trait("Req", "REQ-211")]
+    [Trait("Req", "INV-209")]
+    [Trait("Req", "REQ-226")]
+    public Task PauseResumeAndTrigger_OfAConfigurationJobNotMarkedAllowRuntimeOverride_AreAllowed() =>
+        MemoryOperateApi.RunAsync(OperateApiChecks.PauseResumeAndTrigger_OfAConfigurationJobNotMarkedAllowRuntimeOverride_AreAllowedAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-310")]
+    [Trait("Req", "INV-209")]
+    public Task TheRecurringList_ShowsAConfigurationJobAsEditable_OnlyWhenMarkedAllowRuntimeOverrideAndNotOrphaned() =>
+        MemoryOperateApi.RunAsync(OperateApiChecks.TheList_ShowsAConfigurationJobAsEditable_OnlyWhenMarkedAllowRuntimeOverrideAndNotOrphanedAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-310")]
     [Trait("Req", "REQ-209")]
     public Task Edit_WithAnInvalidScheduleOrZone_Is400SayingWhatIsWrong_AndStoresNothing() =>
         MemoryOperateApi.RunAsync(OperateApiChecks.Edit_WithAnInvalidScheduleOrZone_Is400SayingWhatIsWrong_AndStoresNothingAsync);

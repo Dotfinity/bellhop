@@ -5,11 +5,15 @@ namespace Bellhop.Tests.Scheduling;
 
 /// <summary>
 /// The writers of one worker node, made by <see cref="Release.Writers"/>, as the test calls them: its manager, the trigger's
-/// passes and the reconciler's, on the store it was made for.
+/// passes and the reconciler's, on the store it was made for, with what the node declares.
 /// </summary>
-internal sealed class RecurringWriters(IJobStore store, IRecurringJobManager manager, RecurringTrigger trigger, RecurringReconciler reconciler)
+internal sealed class RecurringWriters(
+    IJobStore store, IRecurringJobManager manager, RecurringTrigger trigger, RecurringReconciler reconciler, DeclaredRecurringJobs declared)
 {
     public IRecurringJobManager Manager => manager;
+
+    /// <summary>The recurring jobs the node declares, in code and in configuration as last applied.</summary>
+    public DeclaredRecurringJobs Declared => declared;
 
     public RecurringTrigger Trigger => trigger;
 
@@ -27,6 +31,9 @@ internal sealed class RecurringWriters(IJobStore store, IRecurringJobManager man
             }
         }
     }
+
+    /// <summary>What the node's start reconciles: it creates or updates each job it declares.</summary>
+    public Task StartAsync(CancellationToken ct) => reconciler.ReconcileAtStartAsync(store, ct);
 
     /// <summary>
     /// A scheduler pass of the node's reconciler and the next one, which reads again and decides anew what a write of

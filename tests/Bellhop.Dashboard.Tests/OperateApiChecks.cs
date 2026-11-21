@@ -288,6 +288,60 @@ internal static class OperateApiChecks
         await snapshot.ShouldBeUnchangedAsync(api.Store, "a rejected edit stores nothing");
     }
 
+    public static async Task Edit_OfAConfigurationJob_IsStoredWhenMarkedAllowRuntimeOverride_And409DefinedInConfigurationWhenNot_StoringNothingAsync(OperateApi api)
+    {
+        var overridable = await AddStoredAsync(api, Configured("config-overridable", allowOverride: true));
+        await AddStoredAsync(api, Configured("config-fixed", allowOverride: false));
+
+        (await api.ChangedAsync("recurring/edit", Body(("name", "config-overridable"), ("schedule", "0 4 * * *"), ("timeMode", "utc")))).Should().BeTrue();
+
+        var edited = await StoredAsync(api, "config-overridable");
+        edited.Should().BeEquivalentTo(overridable with { Schedule = "0 4 * * *" }, o => o.Excluding(j => j.Version).Excluding(j => j.NextRunAt),
+            "its origin, hash, AllowRuntimeOverride, payload and policies belong to its entry and are kept, so the edit lasts until the entry changes");
+
+        var snapshot = await StoreSnapshot.TakeAsync(api.Store);
+        var refused = await api.RefusedAsync(
+            "recurring/edit", Body(("name", "config-fixed"), ("schedule", "0 4 * * *"), ("timeMode", "utc")), HttpStatusCode.Conflict);
+        refused.Should().Contain("defined in configuration and not marked AllowRuntimeOverride", "the page shows why (REQ-211, INV-209)");
+        await snapshot.ShouldBeUnchangedAsync(api.Store, "a rejected edit stores nothing");
+    }
+
+    public static async Task PauseResumeAndTrigger_OfAConfigurationJobNotMarkedAllowRuntimeOverride_AreAllowedAsync(OperateApi api)
+    {
+        await AddStoredAsync(api, Configured("config-fixed", allowOverride: false));
+
+        (await api.ChangedAsync("recurring/pause", Body(("name", "config-fixed")))).Should().BeTrue();
+        (await StoredAsync(api, "config-fixed")).State.Should().Be(RecurringJobState.Paused);
+        (await api.ChangedAsync("recurring/resume", Body(("name", "config-fixed")))).Should().BeTrue();
+        (await StoredAsync(api, "config-fixed")).State.Should().Be(RecurringJobState.Active);
+        (await api.ActAsync("recurring/trigger", Body(("name", "config-fixed")))).GetProperty("occurrence").ValueKind.Should().Be(JsonValueKind.Object);
+
+        (await api.Store.GetOccurrencesAsync("config-fixed", Ct)).Should().ContainSingle("trigger now is allowed (REQ-211's notes)");
+        (await StoredAsync(api, "config-fixed")).Origin.Should().Be(RecurringJobOrigin.Configuration);
+    }
+
+    public static async Task TheList_ShowsAConfigurationJobAsEditable_OnlyWhenMarkedAllowRuntimeOverrideAndNotOrphanedAsync(OperateApi api)
+    {
+        await AddStoredAsync(api, Configured("config-overridable", allowOverride: true));
+        await AddStoredAsync(api, Configured("config-fixed", allowOverride: false));
+        await AddStoredAsync(api, Configured("config-orphaned", allowOverride: true) with
+        {
+            State = RecurringJobState.Orphaned,
+            StateBeforeOrphan = RecurringJobState.Active,
+        });
+
+        var listed = await api.RecurringListAsync();
+
+        listed.Select(j => j.Job.GetProperty("origin").GetString()).Should().AllBe("configuration");
+        Editable(listed, "config-overridable").Should().BeTrue("a configuration job marked AllowRuntimeOverride can be edited, as a code job can");
+        Editable(listed, "config-fixed").Should().BeFalse();
+        Editable(listed, "config-orphaned").Should().BeFalse("an orphaned job cannot");
+    }
+
+    /// <summary>A configuration-defined job of the welcome job, Active, as a node with its entry stores it.</summary>
+    public static RecurringJobRecord Configured(string name, bool allowOverride) =>
+        Code(name, "0 3 * * *", At(2026, 12, 1, 3), allowOverride) with { Origin = RecurringJobOrigin.Configuration, DefinitionHash = "configuration:entry-1" };
+
     /// <summary>A schedule, time mode and zone an edit cannot use, and what the answer must say is wrong.</summary>
     public static readonly (string Schedule, string TimeMode, string? TimeZone, string Problem)[] InvalidSchedules =
     [

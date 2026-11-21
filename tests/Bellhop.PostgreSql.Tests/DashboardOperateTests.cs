@@ -67,6 +67,30 @@ public sealed class DashboardOperateTests(PostgresServer server)
 
     [Fact]
     [Trait("Req", "REQ-310")]
+    [Trait("Req", "REQ-211")]
+    [Trait("Req", "INV-209")]
+    [Trait("Req", "TECH-37")]
+    public Task Edit_OfAConfigurationJob_IsStoredWhenMarkedAllowRuntimeOverride_And409DefinedInConfigurationWhenNot_StoringNothing() =>
+        RunAsync(OperateApiChecks.Edit_OfAConfigurationJob_IsStoredWhenMarkedAllowRuntimeOverride_And409DefinedInConfigurationWhenNot_StoringNothingAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-310")]
+    [Trait("Req", "REQ-211")]
+    [Trait("Req", "INV-209")]
+    [Trait("Req", "REQ-226")]
+    [Trait("Req", "TECH-37")]
+    public Task PauseResumeAndTrigger_OfAConfigurationJobNotMarkedAllowRuntimeOverride_AreAllowed() =>
+        RunAsync(OperateApiChecks.PauseResumeAndTrigger_OfAConfigurationJobNotMarkedAllowRuntimeOverride_AreAllowedAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-310")]
+    [Trait("Req", "INV-209")]
+    [Trait("Req", "TECH-37")]
+    public Task TheRecurringList_ShowsAConfigurationJobAsEditable_OnlyWhenMarkedAllowRuntimeOverrideAndNotOrphaned() =>
+        RunAsync(OperateApiChecks.TheList_ShowsAConfigurationJobAsEditable_OnlyWhenMarkedAllowRuntimeOverrideAndNotOrphanedAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-310")]
     [Trait("Req", "REQ-209")]
     [Trait("Req", "TECH-37")]
     public Task Edit_WithAnInvalidScheduleOrZone_Is400SayingWhatIsWrong_AndStoresNothing() =>
