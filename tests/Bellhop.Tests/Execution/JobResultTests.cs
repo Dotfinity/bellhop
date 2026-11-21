@@ -296,7 +296,13 @@ public sealed class JobResultTests
         var warning = node.Logged("JobResultNotSerialized").Should().ContainSingle().Which;
         (warning.EventId.Id, warning.Level, warning.Value("JobId"), warning.Value("JobName")).Should().Be(
             (2202, LogLevel.Warning, (object?)id, (object?)"UnwritableResultJob"));
-        warning.Exception.Should().NotBeNull();
+        warning.Exception.Should().BeNull("the exception's message quotes the result");
+        warning.Message.Should().Contain("System.InvalidOperationException from System.FormatException", "the failure is described by its types");
+        node.Logs.Entries.Should().NotContain(
+            e => e.Message.Contains(UnwritableResult.Content) ||
+                (e.Exception != null && e.Exception.ToString().Contains(UnwritableResult.Content)) ||
+                (e.State != null && e.State.Values.Any(v => v != null && v.ToString()!.Contains(UnwritableResult.Content))),
+            "no log line, value or exception carries the result's content");
         node.Logged("JobResultDroppedForSize").Should().BeEmpty();
         await FluentActions.Awaiting(() => node.Client.GetResultAsync<UnwritableResult>(id, Ct))
             .Should().ThrowAsync<InvalidOperationException>().WithMessage("*succeeded but stored no result*");

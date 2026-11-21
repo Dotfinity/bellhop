@@ -133,7 +133,8 @@ internal sealed class JobExecutor(
         }
         catch (Exception exception)
         {
-            BellhopLog.JobResultNotSerialized(logger, job.Id, job.Name, exception);
+            // Described, not attached: the serializer's message can quote the result, which is application data.
+            BellhopLog.JobResultNotSerialized(logger, job.Id, job.Name, JobPayloads.Describe(exception));
             return null;
         }
     }

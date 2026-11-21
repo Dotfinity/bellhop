@@ -16,11 +16,16 @@ public sealed record ResultPoint(int X, int Y);
 /// <summary>A job whose result no serializer can write.</summary>
 public sealed record UnwritableResultJob : IJob<UnwritableResult>;
 
+/// <summary>A result whose serialization fails with its own content in the exception's message and its inner one's.</summary>
 public sealed class UnwritableResult
 {
-    private readonly string _why = "the result cannot be read";
+    /// <summary>Application data the result carries, which no log may show.</summary>
+    public const string Content = "iban DE89370400440532013000";
 
-    public int Value => throw new InvalidOperationException(_why);
+    private readonly string _content = Content;
+
+    public int Value => throw new InvalidOperationException(
+        $"cannot write {_content}", new FormatException($"bad value {_content}"));
 }
 
 /// <summary>A job that fails its first <paramref name="FailingAttempts"/> attempts, then returns its text and attempt.</summary>

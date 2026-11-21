@@ -1078,9 +1078,9 @@ internal static partial class BellhopLog
     public static partial void JobResultDroppedForSize(ILogger logger, JobId jobId, string jobName, long size, long limit);
 
     [LoggerMessage(EventId = 2202, EventName = "JobResultNotSerialized", Level = LogLevel.Warning,
-        Message = "The serializer could not write the result of job {JobId} (\"{JobName}\"), so no result is stored. The job still " +
-            "succeeds: its work was done, and running it again would do it twice.")]
-    public static partial void JobResultNotSerialized(ILogger logger, JobId jobId, string jobName, Exception exception);
+        Message = "The serializer could not write the result of job {JobId} (\"{JobName}\"), so no result is stored: {Failure}. " +
+            "The job still succeeds: its work was done, and running it again would do it twice.")]
+    public static partial void JobResultNotSerialized(ILogger logger, JobId jobId, string jobName, string failure);
 
     [LoggerMessage(EventId = 2210, EventName = "ConcurrencyKeyMaxSet", Level = LogLevel.Information,
         Message = "Concurrency key \"{Key}\" now has Max {Max}: at most that many of its jobs process at once across all " +
