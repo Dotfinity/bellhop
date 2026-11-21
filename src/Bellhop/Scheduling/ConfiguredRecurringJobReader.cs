@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
@@ -28,7 +29,7 @@ internal static class ConfiguredRecurringJobReader
     public const string ScheduleKey = "Schedule";
     public const string PayloadKey = "Payload";
 
-    private static readonly string[] Keys =
+    private static readonly ImmutableArray<string> Keys =
     [
         JobKey,
         ScheduleKey,
