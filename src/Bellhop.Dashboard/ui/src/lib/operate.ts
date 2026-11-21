@@ -1,4 +1,4 @@
-import type { Access, TimeMode } from "@/lib/api";
+import type { Access, NotificationDelivery, TimeMode } from "@/lib/api";
 
 // Operate actions. Each is a POST with a JSON body: the server refuses any other content type, which also keeps
 // HTML forms on other sites from sending one. Names and queues travel in the body, never in the URL, since they may
@@ -156,4 +156,13 @@ export function pauseQueue(queue: string): Promise<Changed> {
 
 export function resumeQueue(queue: string): Promise<Changed> {
   return post<Changed>("api/queues/resume", { queue });
+}
+
+export interface NotificationTestRequested {
+  // Pending: the node that holds the notification lease sends it.
+  delivery: NotificationDelivery;
+}
+
+export function sendNotificationTest(rule: string): Promise<NotificationTestRequested> {
+  return post<NotificationTestRequested>("api/notifications/test", { rule });
 }

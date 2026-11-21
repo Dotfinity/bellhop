@@ -819,11 +819,11 @@
     "/notifications": {
       "get": {
         "operationId": "getNotifications",
-        "summary": "The notification lease's holder and the notification rules it last published",
-        "description": "Which node holds the store's notification lease, the one node with the alerts registration (AddAlerts) that evaluates the rules, and the rules a holder last published to the store, as it evaluates them: the rules of the alerts node, not of the node serving the dashboard. The store is read for each request.",
+        "summary": "The notification lease's holder, the notification rules it last published and the latest deliveries",
+        "description": "Which node holds the store's notification lease, the one node with the alerts registration (AddAlerts) that evaluates the rules and sends the deliveries, the rules a holder last published to the store, as it evaluates them (the rules of the alerts node, not of the node serving the dashboard), and the latest deliveries: the 50 newest of any state and the 50 newest failed ones. The store is read for each request.",
         "responses": {
           "200": {
-            "description": "The lease's holder and the published rules; either is null when there is none.",
+            "description": "The lease's holder, the published rules and the latest deliveries; the holder and the rules are null when there are none.",
             "content": {
               "application/json": {
                 "schema": {
@@ -843,6 +843,77 @@
           },
           "503": {
             "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/notifications/test": {
+      "post": {
+        "operationId": "sendNotificationTest",
+        "summary": "Request a test delivery for a notification rule",
+        "description": "Creates a pending test delivery, with subject test, for the notification rule of this name that the lease holder published, outside the rule's cooldowns. The node that holds the notification lease sends it through the rule's channel; while no node holds the lease it stays pending. While a test delivery for the rule is pending, the request creates no other and answers with that one, so it is safe to send twice. It needs only the store: the serving node needs neither the client, the worker nor the alerts registration.",
+        "requestBody": {
+          "required": true,
+          "description": "The notification rule.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationRuleName"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The pending test delivery, created by this request or already pending; the lease holder sends it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationTestRequested"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "404": {
+            "description": "No published notification rule has this name, so no test was requested. The detail never quotes the name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store does not support this action, so nothing was changed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "500": {
+            "$ref": "#/components/responses/ActionAnswerFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
           }
         }
       }
@@ -1875,11 +1946,13 @@
       },
       "Notifications": {
         "type": "object",
-        "description": "The notification lease's holder and the rules a holder published.",
+        "description": "The notification lease's holder, the rules a holder published and the latest deliveries.",
         "additionalProperties": false,
         "required": [
           "lease",
-          "published"
+          "published",
+          "deliveries",
+          "failed"
         ],
         "properties": {
           "lease": {
@@ -1903,6 +1976,138 @@
                 "type": "null"
               }
             ]
+          },
+          "deliveries": {
+            "type": "array",
+            "maxItems": 50,
+            "description": "The 50 newest deliveries of any state, newest first (by id); empty when none are stored.",
+            "items": {
+              "$ref": "#/components/schemas/NotificationDelivery"
+            }
+          },
+          "failed": {
+            "type": "array",
+            "maxItems": 50,
+            "description": "The 50 newest failed deliveries, newest first (by id), so a failure stays listed after newer deliveries push it out of deliveries; empty when none failed.",
+            "items": {
+              "$ref": "#/components/schemas/NotificationDelivery"
+            }
+          }
+        }
+      },
+      "NotificationDelivery": {
+        "type": "object",
+        "description": "A notification delivery: one notification for one rule and subject, and how sending it went. It never holds the channel's URL.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "rule",
+          "subject",
+          "state",
+          "isTest",
+          "isDigest",
+          "attempts",
+          "createdAt",
+          "updatedAt",
+          "nextAttemptAt",
+          "lastError",
+          "node"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Its id, given by the store: greater than every id the store gave before. A channel's receiver can dedupe by it."
+          },
+          "rule": {
+            "type": "string",
+            "description": "The name of the rule it is for."
+          },
+          "subject": {
+            "type": "string",
+            "description": "What it is about, such as a job name or a queue; test for a test delivery."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "sent",
+              "suppressed",
+              "failed",
+              "unknown"
+            ],
+            "description": "pending until its channel accepts it (sent) or every attempt failed (failed); suppressed when a cooldown or the rule's cap held it back, so it is never sent; unknown for a state that a newer node wrote and this dashboard has no name for."
+          },
+          "isTest": {
+            "type": "boolean",
+            "description": "Whether it was requested with send test."
+          },
+          "isDigest": {
+            "type": "boolean",
+            "description": "Whether it is a digest of several notifications."
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The attempts made to send it, at most NotificationMaxAttempts."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was created, in UTC by the store's clock."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was last written, in UTC by the store's clock."
+          },
+          "nextAttemptAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a pending delivery is next due to be attempted, in UTC by the store's clock; null once it is no longer pending."
+          },
+          "lastError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why its last failed attempt failed, as Bellhop worded it, naming at most the channel's host; null while no attempt has failed."
+          },
+          "node": {
+            "type": "string",
+            "description": "The id of the node that last wrote it, which held the notification lease when it did; for a test delivery no node has attempted yet, the node whose dashboard requested it."
+          }
+        }
+      },
+      "NotificationRuleName": {
+        "type": "object",
+        "description": "The notification rule an action is for.",
+        "additionalProperties": false,
+        "required": [
+          "rule"
+        ],
+        "properties": {
+          "rule": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The rule's name as the lease holder published it, matched exactly and case-sensitively."
+          }
+        }
+      },
+      "NotificationTestRequested": {
+        "type": "object",
+        "description": "The test delivery a send test request asked for.",
+        "additionalProperties": false,
+        "required": [
+          "delivery"
+        ],
+        "properties": {
+          "delivery": {
+            "$ref": "#/components/schemas/NotificationDelivery"
           }
         }
       },
@@ -2278,7 +2483,7 @@
         }
       },
       "ActionUnavailable": {
-        "description": "The Bellhop node has not finished starting or is not running; it registers neither the client nor the worker (AddClient() or AddWorker()), which actions need; the registered IRecurringJobManager is not Bellhop's own, so a schedule cannot be edited through it; the host is stopping; or the store failed, in which case the action may or may not have been made. The detail says which, and never carries the store's error.",
+        "description": "The Bellhop node has not finished starting or is not running; it registers neither the client nor the worker (AddClient() or AddWorker()), which every action but a notification test needs; the registered IRecurringJobManager is not Bellhop's own, so a schedule cannot be edited through it; the host is stopping; or the store failed, in which case the action may or may not have been made. The detail says which, and never carries the store's error.",
         "content": {
           "application/problem+json": {
             "schema": {

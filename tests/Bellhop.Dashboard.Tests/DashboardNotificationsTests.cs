@@ -137,7 +137,7 @@ public sealed class DashboardNotificationsTests
 
         notifications.GetProperty("lease").ValueKind.Should().Be(JsonValueKind.Null);
         notifications.GetProperty("published").ValueKind.Should().Be(JsonValueKind.Null);
-        notifications.EnumerateObject().Select(p => p.Name).Should().Equal(["lease", "published"]);
+        notifications.EnumerateObject().Select(p => p.Name).Should().Equal(["lease", "published", "deliveries", "failed"]);
     }
 
     [Fact]

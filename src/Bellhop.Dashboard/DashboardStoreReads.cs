@@ -65,7 +65,7 @@ internal sealed class DashboardStoreReads(string path, NodeStore node, TimeProvi
     /// Answers with the JSON <paramref name="write"/> produces, or 500 when it throws, as it does for a value from a
     /// third-party store or a newer node that this dashboard has no name for.
     /// </summary>
-    public async Task RespondAsync(HttpContext context, Action<Utf8JsonWriter> write)
+    public async Task RespondAsync(HttpContext context, Action<Utf8JsonWriter> write, int statusCode = StatusCodes.Status200OK)
     {
         ReadOnlyMemory<byte> json;
         try
@@ -79,7 +79,7 @@ internal sealed class DashboardStoreReads(string path, NodeStore node, TimeProvi
             return;
         }
 
-        await DashboardResponses.JsonAsync(context, json).ConfigureAwait(false);
+        await DashboardResponses.JsonAsync(context, json, statusCode).ConfigureAwait(false);
     }
 
     /// <exception cref="StoreUnavailableException">The store could not be read; the failure is logged.</exception>

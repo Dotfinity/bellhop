@@ -87,7 +87,7 @@ public sealed class DashboardActionsTests
                 ? await PostAsync(app, path, JsonBody(body), Operator)
                 : await PostAsync(app, path, JsonBody(body), Operator, ("Sec-Fetch-Site", site));
 
-            status.Should().Be(HttpStatusCode.OK, "{0} answered {1}", path, text);
+            status.Should().Be(DashboardAccessTests.Performed(path), "{0} answered {1}", path, text);
         }
     }
 
@@ -150,7 +150,7 @@ public sealed class DashboardActionsTests
             var content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));
             content.Headers.TryAddWithoutValidation("Content-Type", mediaType);
 
-            (await PostAsync(app, path, content, Operator)).Status.Should().Be(HttpStatusCode.OK, path);
+            (await PostAsync(app, path, content, Operator)).Status.Should().Be(DashboardAccessTests.Performed(path), path);
         }
     }
 
@@ -191,8 +191,8 @@ public sealed class DashboardActionsTests
         await snapshot.ShouldBeUnchangedAsync(app.Memory, "a body too large is not read, so nothing changes");
         foreach (var (path, body) in bodies)
         {
-            (await PostAsync(app, path, JsonBody(Padded(body, 16 * 1024)), Operator)).Status.Should().Be(HttpStatusCode.OK, path);
-            (await PostAsync(app, path, Chunked(Padded(body, 16 * 1024)), Operator)).Status.Should().Be(HttpStatusCode.OK, path);
+            (await PostAsync(app, path, JsonBody(Padded(body, 16 * 1024)), Operator)).Status.Should().Be(DashboardAccessTests.Performed(path), path);
+            (await PostAsync(app, path, Chunked(Padded(body, 16 * 1024)), Operator)).Status.Should().Be(DashboardAccessTests.Performed(path), path);
         }
     }
 
@@ -266,7 +266,10 @@ public sealed class DashboardActionsTests
     public async Task OnANodeWithNeitherTheClientNorTheWorker_EveryActionIs503SayingSo_WhileTheReadsAnswer200()
     {
         await using var app = await StartAsync(_ => { });
-        var bodies = await DashboardAccessTests.SampleBodiesAsync(app.App);
+
+        // A notification test needs only the store, so it is served here.
+        var bodies = (await DashboardAccessTests.SampleBodiesAsync(app.App))
+            .Where(b => !b.Key.EndsWith(DashboardAccessTests.NotificationTest, StringComparison.Ordinal)).ToList();
         var snapshot = await StoreSnapshot.TakeAsync(app.Memory);
 
         foreach (var (path, body) in bodies)
@@ -495,7 +498,7 @@ public sealed class DashboardActionsTests
 
         foreach (var (path, body) in bodies)
         {
-            await ShouldBeDocumentedAsync(path, JsonBody(body), Operator, HttpStatusCode.OK);
+            await ShouldBeDocumentedAsync(path, JsonBody(body), Operator, DashboardAccessTests.Performed(path));
             await ShouldBeDocumentedAsync(path, JsonBody("[]"), Operator, HttpStatusCode.BadRequest);
             await ShouldBeDocumentedAsync(path, JsonBody(body), Principal.Anonymous, HttpStatusCode.Unauthorized);
             await ShouldBeDocumentedAsync(path, JsonBody(body), OperateApi.Viewer, HttpStatusCode.Forbidden);
@@ -518,12 +521,13 @@ public sealed class DashboardActionsTests
         app.Store.RecurringReadFailure = new InvalidOperationException("The store is down.");
         app.Store.DeadLetterQueryFailure = new InvalidOperationException("The store is down.");
         app.Store.ControlFailure = new InvalidOperationException("The store is down.");
-        foreach (var (path, body) in bodies)
+        // None of these failures reaches a notification test, which reads and writes nothing else.
+        foreach (var (path, body) in bodies.Where(b => !b.Key.EndsWith(DashboardAccessTests.NotificationTest, StringComparison.Ordinal)))
         {
             await ShouldBeDocumentedAsync(path, JsonBody(body), Operator, HttpStatusCode.ServiceUnavailable);
         }
 
-        answered.Select(a => a.Status).Distinct().Should().HaveCount(9, "every status the actions answer is in the run");
+        answered.Select(a => a.Status).Distinct().Should().HaveCount(10, "every status the actions answer is in the run");
 
         async Task ShouldBeDocumentedAsync(string path, HttpContent content, Principal principal, HttpStatusCode status)
         {
@@ -536,7 +540,7 @@ public sealed class DashboardActionsTests
             var responses = document.GetProperty("paths").GetProperty(path[(Path + "/api").Length..]).GetProperty("post").GetProperty("responses");
             responses.TryGetProperty(((int)status).ToString(CultureInfo.InvariantCulture), out _)
                 .Should().BeTrue("{0} documents the {1} it answers", path, (int)status);
-            if (status is HttpStatusCode.OK or HttpStatusCode.Unauthorized)
+            if (status is HttpStatusCode.OK or HttpStatusCode.Accepted or HttpStatusCode.Unauthorized)
             {
                 return;
             }

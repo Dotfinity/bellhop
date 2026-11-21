@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Bellhop.Jobs;
+using Bellhop.Notifications;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Authorization;
@@ -402,7 +403,7 @@ public sealed class DashboardAccessTests
             }
 
             classified.Add(new ClassifiedEndpoint(
-                new HttpMethod(method), path, needs.Permission, body, probe ? StatusCodes.Status204NoContent : StatusCodes.Status200OK));
+                new HttpMethod(method), path, needs.Permission, body, probe ? StatusCodes.Status204NoContent : (int)Performed(path)));
         }
 
         return classified;
@@ -448,6 +449,16 @@ public sealed class DashboardAccessTests
         (await store.AddRecurringJobAsync(OperateApiChecks.Runtime("sample-recurring", "0 * * * *", now.AddHours(1)), ct)).Should().BeTrue();
         await OperateApiChecks.DeadLetterAsync(store, "sample-letter", "default");
         await store.CreateJobAsync(new NewJob("sample", "{}", "sample-queue"), "sample-node", ct);
+        var lease = await store.TakeNotificationLeaseAsync("sample-node", TimeSpan.FromMinutes(1), ct);
+        lease.Should().NotBeNull("no other node holds the notification lease");
+        (await store.PublishNotificationRulesAsync(
+            lease!.Token,
+            [new PublishedNotificationRule(
+                new NotificationRule { Name = "sample-rule", Trigger = NotificationTrigger.DeadLettered, Channel = "sample-channel" },
+                NotificationRuleOrigin.Code,
+                OverridesConfiguration: false)],
+            ct)).Should().BeTrue("the sample node holds the lease");
+        (await store.ReleaseNotificationLeaseAsync(lease.Token, ct)).Should().BeTrue();
         var name = OperateApiChecks.Body(("name", "sample-recurring"));
         var queue = OperateApiChecks.Body(("queue", "sample-queue"));
         return new Dictionary<string, string>(StringComparer.Ordinal)
@@ -459,8 +470,16 @@ public sealed class DashboardAccessTests
             [path + "/api/dead-letters/requeue"] = OperateApiChecks.Body(("name", "sample-letter")),
             [path + "/api/queues/pause"] = queue,
             [path + "/api/queues/resume"] = queue,
+            [path + NotificationTest] = OperateApiChecks.Body(("rule", "sample-rule")),
         };
     }
+
+    /// <summary>The action that only asks the lease holder to send, so it answers 202 and needs neither client nor worker.</summary>
+    internal const string NotificationTest = "/api/notifications/test";
+
+    /// <summary>What an action of the sample bodies answers when it is performed.</summary>
+    internal static HttpStatusCode Performed(string path) =>
+        path.EndsWith(NotificationTest, StringComparison.Ordinal) ? HttpStatusCode.Accepted : HttpStatusCode.OK;
 
     /// <summary>What a node needs for the sample bodies' actions to be performed: the client, and the recurring job's type.</summary>
     internal static void SampleRegistrations(BellhopBuilder bellhop) =>

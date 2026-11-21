@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
 using Bellhop.Nodes;
+using Bellhop.Notifications;
 using Bellhop.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -61,7 +63,7 @@ public sealed class DashboardEndpointTests
             {
                 // Disposed, so the event stream ends.
                 using var response = await app.SendAsync(endpoint.Method, endpoint.Path, principal, body: endpoint.Body);
-                response.StatusCode.Should().Be(control, $"{principal} -> {endpoint.Path}");
+                response.StatusCode.Should().Be(control == HttpStatusCode.OK ? (HttpStatusCode)endpoint.Success : control, $"{principal} -> {endpoint.Path}");
             }
         }
     }
@@ -199,6 +201,7 @@ public sealed class DashboardEndpointTests
     [Fact]
     [Trait("Req", "TECH-92")]
     [Trait("Req", "TECH-89")]
+    [Trait("Req", "REQ-415")]
     public async Task EveryDocumentedRead_AnswersWithTheDocumentedProperties()
     {
         await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), recordingStore: false);
@@ -209,6 +212,15 @@ public sealed class DashboardEndpointTests
 
         // A job with a failed attempt and a child, whose detail fills every nested object.
         var routeValues = await DashboardAccessTests.SampleRouteValuesAsync(app);
+
+        // A pending and a failed delivery, so both lists of the notifications hold deliveries, with and without a due time and an error.
+        var store = app.App.Services.GetRequiredService<IJobStore>();
+        await NotificationSeed.AsHolderAsync(store, async token =>
+        {
+            await NotificationSeed.CreateAsync(store, token, "dead-letters", "job-1");
+            var failed = await NotificationSeed.CreateAsync(store, token, "dead-letters", "job-2", isTest: true);
+            return await NotificationSeed.WriteAsync(store, token, failed.Id, NotificationDeliveryState.Failed, 5, "The channel answered 503.");
+        });
         var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
         var schemas = document.GetProperty("components").GetProperty("schemas");
 
@@ -270,7 +282,7 @@ public sealed class DashboardEndpointTests
         // Every action, served and refused.
         foreach (var (path, body) in bodies)
         {
-            foreach (var (sent, status) in new[] { (body, HttpStatusCode.OK), ("[]", HttpStatusCode.BadRequest) })
+            foreach (var (sent, status) in new[] { (body, DashboardAccessTests.Performed(path)), ("[]", HttpStatusCode.BadRequest) })
             {
                 using var response = await app.SendAsync(HttpMethod.Post, path, body: sent);
 
@@ -310,8 +322,9 @@ public sealed class DashboardEndpointTests
             var full = documented.ToDictionary(p => p, p => sample.GetValueOrDefault(p));
             using (var response = await app.SendAsync(HttpMethod.Post, path, body: JsonSerializer.Serialize(full)))
             {
-                var json = await Json.ReadAsync(response);
-                ShouldMatch(json, Resolve(operation.GetProperty("responses").GetProperty("200").GetProperty("content")
+                var performed = DashboardAccessTests.Performed(path);
+                var json = await Json.ReadAsync(response, performed);
+                ShouldMatch(json, Resolve(operation.GetProperty("responses").GetProperty(((int)performed).ToString(CultureInfo.InvariantCulture)).GetProperty("content")
                     .GetProperty("application/json").GetProperty("schema"), schemas), schemas, path);
             }
 

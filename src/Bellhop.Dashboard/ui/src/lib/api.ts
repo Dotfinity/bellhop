@@ -299,11 +299,39 @@ export interface NotificationLease {
   expiresAt: string;
 }
 
+export type NotificationDeliveryState =
+  | "pending"
+  | "sent"
+  | "suppressed"
+  | "failed"
+  // A state a newer node wrote that this dashboard has no name for.
+  | "unknown";
+
+export interface NotificationDelivery {
+  id: number;
+  rule: string;
+  subject: string;
+  state: NotificationDeliveryState;
+  isTest: boolean;
+  isDigest: boolean;
+  attempts: number;
+  createdAt: string;
+  updatedAt: string;
+  // Null unless pending.
+  nextAttemptAt: string | null;
+  // Why the last failed attempt failed, naming at most the channel's host; null while none failed.
+  lastError: string | null;
+  node: string;
+}
+
 export interface Notifications {
   // Null while no node holds an unexpired lease, so no rule is evaluated.
   lease: NotificationLease | null;
   // The rules a lease holder last published; null when none ever were.
   published: { node: string; at: string; rules: NotificationRule[] } | null;
+  // The newest deliveries of any state, and the newest failed ones, newest first; at most 50 each.
+  deliveries: NotificationDelivery[];
+  failed: NotificationDelivery[];
 }
 
 export const notificationsUrl = "api/notifications";

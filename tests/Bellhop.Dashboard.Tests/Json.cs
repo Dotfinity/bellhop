@@ -5,9 +5,9 @@ namespace Bellhop.Dashboard.Tests;
 
 internal static class Json
 {
-    public static async Task<JsonElement> ReadAsync(HttpResponseMessage response)
+    public static async Task<JsonElement> ReadAsync(HttpResponseMessage response, HttpStatusCode status = HttpStatusCode.OK)
     {
-        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        response.StatusCode.Should().Be(status, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         return document.RootElement.Clone();
     }

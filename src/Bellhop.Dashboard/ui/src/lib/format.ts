@@ -275,3 +275,15 @@ export function formatDuration(text: string): string {
 
   return words.join(" ");
 }
+
+const deliveryStateLabels: Record<string, string> = {
+  pending: "Pending",
+  sent: "Sent",
+  suppressed: "Suppressed",
+  failed: "Failed",
+  unknown: "Unknown to this dashboard (written by a newer version)",
+};
+
+export function deliveryStateLabel(state: string): string {
+  return deliveryStateLabels[state] ?? state;
+}

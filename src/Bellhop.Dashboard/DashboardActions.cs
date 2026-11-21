@@ -160,7 +160,7 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
         }
 
         DashboardLog.ActionPerformed(logger, principal, action, target, result.Logged);
-        await reads.RespondAsync(context, result.Write).ConfigureAwait(false);
+        await reads.RespondAsync(context, result.Write, result.StatusCode).ConfigureAwait(false);
     }
 
     private Task RejectAsync(HttpContext context, string principal, string action, string target, string kind, int statusCode, string detail)
