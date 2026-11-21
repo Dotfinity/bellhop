@@ -80,7 +80,8 @@ internal sealed class HttpJobNode : IAsyncDisposable
                 }
 
                 b.Services.Replace(ServiceDescriptor.Singleton<IHostResolver>(resolver));
-                b.Services.AddHttpClient(Recorded).ConfigurePrimaryHttpMessageHandler(() => transport).UseForBellhopHttpJobs();
+                // The opt-in removes the factory's logging; added back, it shows the opt-in's header redaction still holds.
+                b.Services.AddHttpClient(Recorded).ConfigurePrimaryHttpMessageHandler(() => transport).UseForBellhopHttpJobs().AddDefaultLogger();
                 if (recordDefaultClient)
                 {
                     b.Services.AddHttpClient(HttpRequestJob.DefaultClientName).ConfigurePrimaryHttpMessageHandler(() => transport);

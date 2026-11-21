@@ -147,7 +147,7 @@ public sealed class ChannelSecretTests
     [Trait("Req", "TECH-113")]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ARegistrationOfTheApplicationsOwn_KeepsTheFactorysLoggingOfThePath_UnlessItRemovesIt_WhileBellhopsOwnEventsNeverNameIt(bool removeLoggers)
+    public async Task ARegistrationOfTheApplicationsOwn_HasTheFactorysLoggingOfThePathRemovedByTheOptIn_UnlessALoggerIsAddedBack_WhileBellhopsOwnEventsNeverNameIt(bool addLoggerBack)
     {
         await using var server = LocalHttpServer.Start(e => e.RespondAsync(200));
         await using var harness = await ChannelHarness.StartAsync(
@@ -156,23 +156,23 @@ public sealed class ChannelSecretTests
             ["127.0.0.1"],
             configure: b =>
             {
-                var registration = b.Services.AddHttpClient("app-hooks").UseForBellhopHttpJobs();
-                if (removeLoggers)
+                var registration = b.Services.AddHttpClient("app-hooks").AddDefaultLogger().UseForBellhopHttpJobs();
+                if (addLoggerBack)
                 {
-                    registration.RemoveAllLoggers();
+                    registration.AddDefaultLogger();
                 }
             });
 
         (await harness.AttemptAsync((await harness.RequestTestAsync("alerts")).Id)).State.Should().Be(NotificationDeliveryState.Sent);
 
         var factoryLogs = harness.Node.Logs.Entries.Where(e => e.Category.StartsWith("System.Net.Http.HttpClient.app-hooks.", StringComparison.Ordinal)).ToList();
-        if (removeLoggers)
+        if (addLoggerBack)
         {
-            factoryLogs.Should().BeEmpty();
+            factoryLogs.Should().Contain(e => e.Message.Contains($"/services/T000/B000/{Canary}", StringComparison.Ordinal), "a logger added after the opt-in is the application's choice");
         }
         else
         {
-            factoryLogs.Should().Contain(e => e.Message.Contains($"/services/T000/B000/{Canary}", StringComparison.Ordinal), "the documented reason to remove that logging");
+            factoryLogs.Should().BeEmpty("the opt-in removes the factory's logging, the logger added before it included");
         }
 
         ExpectNoCanaryLogged(harness.Node, e => !e.Category.StartsWith("System.Net.Http.HttpClient.", StringComparison.Ordinal));

@@ -30,11 +30,10 @@ public static class BellhopHttpClientBuilderExtensions
     /// holds, so a name that resolves to a private address only when the connection is made is not caught.
     /// </para>
     /// <para>
-    /// Microsoft.Extensions.Http's own logging of this registration writes no header value, but it writes each request's
-    /// URL with its path at Information: on a registration a webhook channel sends through, whose URL's path is a secret,
-    /// remove that logging with <c>RemoveAllLoggers()</c>, as the <see cref="HttpRequestJob.DefaultClientName"/>
-    /// registration does. A primary handler that keeps cookies (the default one does) shares them among all the jobs that
-    /// use the registration.
+    /// It removes Microsoft.Extensions.Http's own logging of the registration (<c>RemoveAllLoggers()</c>), the loggers
+    /// added before it included, because that logging writes each request's URL with its path, which for a webhook
+    /// channel is a secret. A logger added after it logs again, with every header value redacted. A primary handler that
+    /// keeps cookies (the default one does) shares them among all the jobs that use the registration.
     /// </para>
     /// </remarks>
     /// <param name="builder">The named registration, from <c>services.AddHttpClient(name)</c>.</param>
@@ -64,6 +63,9 @@ public static class BellhopHttpClientBuilderExtensions
         }
 
         HttpJobClients.OptIn(builder.Services, builder.Name, hosts);
-        return builder.RedactLoggedHeaders(static _ => true);
+
+        // That logging writes each request's URL with its path, which for a webhook channel is the secret; Bellhop logs
+        // its own events, naming the host only. Headers stay redacted for a logger the application adds back later.
+        return builder.RedactLoggedHeaders(static _ => true).RemoveAllLoggers();
     }
 }

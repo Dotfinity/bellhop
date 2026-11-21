@@ -230,11 +230,7 @@ public sealed class BellhopBuilder
         Services.TryAddSingleton<OutboundHttp>();
         Services.AddHttpClient(HttpRequestJob.DefaultClientName)
             .ConfigurePrimaryHttpMessageHandler(static () => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
-            .UseForBellhopHttpJobs()
-
-            // That logging writes each request's URL with its path, which is a webhook URL's secret; Bellhop logs its
-            // own events, naming the host only.
-            .RemoveAllLoggers();
+            .UseForBellhopHttpJobs();
     }
 
     /// <summary>

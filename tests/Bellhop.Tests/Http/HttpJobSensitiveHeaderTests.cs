@@ -61,7 +61,8 @@ public sealed class HttpJobSensitiveHeaderTests
             .AddHttpClient("unredacted")
             .ConfigurePrimaryHttpMessageHandler(() => transport)
             .RedactLoggedHeaders(_ => false)
-            .UseForBellhopHttpJobs());
+            .UseForBellhopHttpJobs()
+            .AddDefaultLogger());
 
         await node.RunAsync(Marked("unredacted"), JobState.Succeeded);
 
