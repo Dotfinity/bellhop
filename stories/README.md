@@ -69,7 +69,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 35 | [ST-035 Write the getting-started, concepts and recipe docs with compiled snippets](completed/m1-core-preview/035-docs-core-preview.md) | m1-core-preview | M1 | ST-028, ST-034 | 23 | done (2026-11-21) |
 | 36 | [ST-036 Measure idle cost, memory, recurring scale and static state](completed/m1-core-preview/036-core-qualities.md) | m1-core-preview | M1 | ST-030 | 20 | done (2026-11-21) |
 | 37 | [ST-037 Accept M1: run the core preview end to end on real infrastructure](completed/m1-core-preview/037-m1-acceptance.md) | m1-core-preview | M1 | ST-035, ST-036 | 24 | done (2026-11-21) |
-| 38 | [ST-038 Continue jobs after their parent, and chain them](m2-1-0/038-continuations-and-chains.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | not started |
+| 38 | [ST-038 Continue jobs after their parent, and chain them](completed/m2-1-0/038-continuations-and-chains.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | done (2026-11-21) |
 | 39 | [ST-039 Group jobs into batches with batch continuations](m2-1-0/039-batches.md) | m2-1-0 | M2 | ST-038 | 26 | not started |
 | 40 | [ST-040 Enqueue in bulk, store job results and wait for completion](m2-1-0/040-bulk-results-and-waiting.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | not started |
 | 41 | [ST-041 Enqueue inside the application's database transaction](m2-1-0/041-transactional-enqueue.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | not started |

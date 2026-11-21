@@ -281,4 +281,196 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: done (2026-11-21)
+
+### What was built
+
+- **Client** (`IJobClient`, TECH-19):
+  - `ContinueWithAsync<TJob>(JobId parentId, TJob job, ContinuationCondition condition, EnqueueOptions? options = null, ct)` returns an `EnqueueResult`.
+  - `ChainAsync(IReadOnlyList<ChainStep> steps, ct)` returns one `EnqueueResult` per step, in order.
+  - New types:
+    - `ContinuationCondition`: OnSuccess 0, OnFailure 1, OnCompletion 2.
+    - `ChainStep(object job, EnqueueOptions? options)`.
+    - `ParentJobNotFoundException`, which derives from InvalidOperationException.
+  - `JobInfo.ContinuationCondition`.
+  - `CreateAsync`'s per-job work moved into `PrepareAsync`, which all three create paths share.
+- **Store contract:** a continuation is resolved in the same atomic step as its parent's outcome (jobs A-10), on both stores, by every member that makes a job succeeded, dead-lettered or cancelled. A cancel goes down every awaiting continuation below the cancelled job. The rules are written once, in `ContinuationRules` (internal), and used by both stores and the client. PostgreSQL's SQL encodes the same table.
+- **Events (REQ-169):**
+  - `ContinuationReporter` logs each continuation a write resolved, and raises OnCancelled for each one it cancelled. It runs on the node that made the parent's transition, after the parent's own event, on every finishing path: success, dead-letter, run cancelled, operator cancel and lease recovery.
+- **In-memory store:**
+  - Keeps an index of awaiting continuations by parent, so a success costs one dictionary lookup.
+  - The cascade walks breadth first, without recursion, and lists parents before their continuations.
+  - `InsertForTest` takes a `condition`.
+- **PostgreSQL store:**
+  - The resolve statement goes in the same `NpgsqlBatch`, and so the same implicit transaction, as the parent's write, so the success path is still one round trip. Its fresh snapshot is taken after the parent row is locked.
+  - Adding a continuation locks the parent and its awaiting ancestors `FOR SHARE`, root first. Any write that could cascade into the new row then waits for the add to commit, and so sees it.
+  - A chain is one explicit transaction.
+  - Lease recovery and its resolution share one explicit transaction.
+- **Dashboard:** the four new reasons have JSON names (conditionNotMet, parentCancelled, parentSucceeded, parentDeadLettered), in `JobTransitionReasonText` and `openapi.json`. Without them the dashboard would throw on such a job. The UI shows the raw name, since `reasonLabel` falls back to it; it has no friendly label yet.
+- **Docs:** a "Continuations and chains" section in `docs/concepts.md`, with a compiled snippet and the tests it cites. `docs/production.md` gains two PostgreSQL rules: upgrade every node first, and keep READ COMMITTED.
+
+### Decisions and trade-offs
+
+- **Open question 1 (REQ-173, INV-116): a continuation cancelled because its parent was cancelled records the new reason `ParentCancelled` (18).**
+  - It applies directly and down a chain, and also to the continuations below one cancelled with `ConditionNotMet` (17, REQ-174).
+  - Two more reasons record a release: `ParentSucceeded` (19) and `ParentDeadLettered` (20). A continuation's history therefore always says why it moved.
+  - Alternative rejected: reusing `Cancelled`. It would make a cascade look like an operator cancel, which REQ-174's notes rule out for ConditionNotMet; the same reasoning holds here.
+  - A continuation resolved at creation (REQ-175) records one transition from no state with the resolving reason. An awaiting one records `Created`. One transition, rather than Created followed by the move, keeps one write per creation; the reason still shows that it was resolved at once.
+- **Open question 2 (REQ-176, REQ-150): a chain step that is ignored as a duplicate is not created; its result is the holder's id with WasDuplicate, and the next step continues the holder instead.**
+  - The rest of the chain then waits for the work the key stands for, in order.
+  - This applies to Ignore, and to ReplaceSchedule, which behaves as Ignore because a chain step has no time.
+  - Alternatives rejected:
+    - Dropping the whole chain loses the later steps the caller asked for.
+    - Creating the later steps continuing nothing breaks the chain's order.
+  - Under Error the call fails and stores no step (REQ-152's notes).
+  - Keys are checked against active jobs and against the chain's own earlier steps.
+- **Open question 3 (TECH-19, INV-138): the public API.**
+  - **ContinueWithAsync's condition** is a required parameter, with no default, so the condition is always explicit.
+  - **Batch-level conditions:** the client and both stores accept exactly OnSuccess, OnFailure and OnCompletion, checked by name rather than `Enum.IsDefined`. So any batch value ST-039 adds is refused by ContinueWithAsync with ArgumentOutOfRangeException. ST-039 can extend `ContinuationCondition` (3 and up) or add its own type; CreateBatchAsync takes batch continuations either way.
+  - **ChainAsync:**
+    - It takes `ChainStep`s, so each step has its own options (key, queue, retries) and its own job type.
+    - It returns one result per step.
+    - An empty list throws ArgumentException.
+    - A one-step chain is an enqueue.
+  - **INV-138:** `ParentJobNotFoundException` (InvalidOperationException, like DuplicateJobException), with `ParentId`, and a message that names the id. It covers an id that never existed, a deleted parent and a retention-removed parent. It is a caller's mistake, so it gets no JobCreationFailed log. The store answers null.
+- **Parents (ST-010's open question 6):**
+  - A continuation's parent is the job it continues, also when a handler adds it.
+  - A chain's first step has the running job as parent; each later step has the step before it.
+  - All of them carry the running job's trace context.
+- **Events (REQ-169), building on ST-010's decision that OnEnqueued means "a job was created":**
+  - Every continuation and chain step raises OnEnqueued once, at creation, whatever state it was stored in. A release from Awaiting raises none, as a promotion raises none.
+  - A cancelled continuation raises OnCancelled on the node that made the parent's transition, after the parent's event. One stored cancelled raises OnEnqueued, then OnCancelled.
+- **Store contract changes (M2 is pre-1.0):**
+  - `MarkJobSucceededAsync`, `MarkJobFailedAsync` and `MarkJobCancelledAsync` return `ResolvedContinuations?`, null where they returned false.
+  - `RecoverExpiredLeasesAsync` returns `LeaseRecovery`. It is still the list of moved jobs, plus `Continuations`.
+  - `JobCancellation` gains `Continuations`, and `JobCreation` an optional `State`.
+  - Trade-off: about 200 test call sites changed mechanically (`BeTrue` became `NotBeNull`). The alternative was a parallel set of continuation-aware members, which would have meant two ways to finish a job. A cheap read after every finish was not possible, because the hot path does not know whether a job has continuations.
+- **Inline execution:** ChainAsync runs its first step inline, as an enqueue's job runs (REQ-146). ContinueWithAsync never runs inline, and continuations released by an outcome are left enqueued. Running them inline is ST-043 (INV-132, and its open question 2).
+- **Migration numbering:**
+  - Version 4 on the first base, renumbered 5 after ST-047 landed and 6 after ST-049 landed (`0006-continuations.sql`). The file name and the version agree in every commit.
+  - ST-049's `NotificationMigrationTests.AnAlertsNodeOnTheSchemaBefore_…` test built schema 4 and expected a node to run "one version back". Once a later migration exists, schema 4 is two back and the node refuses to start, so that scenario can no longer happen. It is now `AnAlertsNodeOnTheSchemaOneVersionBack_WithAutoMigrateOff_RunsAndTakesTheLease_AndKeepsItOnceTheMigrationIsApplied`. ST-049's Notes still cite the old name.
+
+### IJobStore, schema, enum values and log ids
+
+- **IJobStore:** two members appended after ST-049's nine: `CreateContinuationAsync` and `CreateChainAsync`, taking it from 55 to 57 (61 with IJobIndex's four). Four existing members changed their return types (above).
+  - Implemented in both stores and every double: ObservedStore, RecordingJobStore, `EnqueueTests.NullIdStore`, SchemaStartupTests, StoreSelectionTests, NoWorkerDashboardTests' ClaimCountingStore, ST-049's PublishedRulesStore and `BuildTooling.Sample/Recording.cs`. JobStoreContractTests needed nothing.
+- **PostgreSQL migration 6** (`0006-continuations.sql`): a nullable `continuation_condition integer` column, and a partial index `jobs_awaiting_continuations (parent_id) WHERE state = 7 AND continuation_condition IS NOT NULL`. It is additive and idempotent.
+- **JobTransitionReason:** 17 ConditionNotMet, 18 ParentCancelled, 19 ParentSucceeded, 20 ParentDeadLettered.
+- **ContinuationCondition:** 0 OnSuccess, 1 OnFailure, 2 OnCompletion.
+- **Log ids** (core job range):
+  - 2190 ContinuationEnqueued (Debug)
+  - 2191 ContinuationCancelled (Information)
+  - 2192 ContinuationAdded (Debug)
+  - 2193 ChainCreated (Debug)
+  - No dashboard log id is used.
+
+### Review changes (2026-11-21)
+
+- **Test writer: lease recovery raised a cascaded continuation's OnCancelled in its own tracked task**, unordered with the parent's. The continuations' task now waits for the pass's parent raises. Regression test: `ContinuationEventsTests.ContinuationsOfAParentCancelledByLeaseRecovery_RaiseOnCancelled_OnTheRecoveringNode_AfterTheParentsOnCancelled`.
+- **Medium, code review: a PostgreSQL chain step could be committed in a state the client rejects.**
+  - The cause was a duplicate holder that finished between the step's snapshot and the lock on it. The holder's latest state then made the next step Cancelled or Enqueued, and the client threw its contract error after the commit.
+  - A holder found finished once locked now makes the chain roll back and be decided again. On the retry the key is free and the step is created.
+  - Regression test: `ContinuationRaceTests.AChainStepWhoseKeysHolderFinishesBeforeTheChainLocksIt_IsCreated_AndTheNextStepContinuesIt` (4 cases; all fail without the fix).
+- **Medium, code review: nodes of the previous release don't resolve continuations.** The migration's comment wrongly claimed this was safe. The comment is corrected, and `docs/production.md` now says to upgrade every node before using continuations (finding 1 below).
+- **Low, code review: two cascades through one chain could deadlock.** The cascade's UPDATE locked rows in plan order. The resolve statement now locks the continuations `FOR UPDATE` root first (`ORDER BY depth, id`), as adds do. Regression test: `ContinuationRaceTests.ACancelOfAChainsRoot_RacingACancelOfAnAwaitingMiddleStepOnAnotherNode_CancelsEachStepOnce_WithoutADeadlock` (chains of 3, 5 and 8, 20 rounds each). It was not run without the fix, so it is not shown to deadlock there.
+- **Low, code review: documentation.**
+  - `IJobClient.CancelAsync` now states the cascade.
+  - `IJobEvents.OnCancelled` states that a write whose answer was lost reports no cascaded cancels.
+  - `StoreSql` and `docs/production.md` state that READ COMMITTED is required.
+  - The `ContinuationCondition` remark was reworded.
+- **Low, code review:**
+  - The in-memory chain now checks that each stored step got the id it was decided with, so drift fails loudly.
+  - The race tests' reader loops always read at least once.
+- **Refactor during delivery:** the resolution table, the condition check and the no-time check were duplicated between the stores and the client. They now live in `ContinuationRules`, once.
+- **Security review: no findings.**
+  - Every new SQL value is a bound parameter; only the configured schema and enum constants are interpolated.
+  - NOTIFY carries an empty payload.
+  - The new logs and exceptions carry ids, names and enums, never payloads or unique keys.
+  - No authorization surface changed.
+
+### What was verified
+
+- **Gates:**
+  - Gate 1, on the feature commit: 4225 tests, 4199 passed, 0 failed, 26 skipped.
+  - Gate 2, with the tests: 4482 tests, 4456 passed, 0 failed, 26 skipped.
+  - Gates on the rebased tip (de3ae30 base), run while other stories' gates loaded the machine:
+    - Gate 3 (`artifacts/gate-3.log`): 4659 tests, 4624 passed, 9 failed, 26 skipped. All nine failed after about 38 s waiting, in unrelated areas. Bellhop.Tests rerun alone on that build: 2941 of 2941 passed (`artifacts/gate-3-rerun-bellhop-tests.log`).
+    - Gate 4 (`artifacts/gate-4.log`): 4659 tests, 4630 passed, 3 failed, 26 skipped. `LeaseRecoveryTests.HealthyJobRunningForTenLeases…` and `RetryTests.NothingConfigured…` timed out waiting (about 30 s); both passed in five runs alone. `UnroutableTests.FailingReturn_LeavesTheNodeAlive_IsWarnedAbout…` fails every time it runs alone, on main de3ae30 too, so it predates this branch (finding 6).
+    - Gate 5 (`artifacts/gate-5.log`), the final gate on the tip with no code change since: 4659 tests, 4633 passed, 0 failed, 26 skipped; gate passed.
+  - Acceptance subset (`BELLHOP_ACCEPTANCE=1`, against gate 4's packages, absolute `BELLHOP_PACKAGES_DIR`): 25 of 25 passed, in 3m 05s. Log: `artifacts/acceptance-st038.log`.
+- **Shared store checks:** `ContinuationStoreChecks`, 21 checks, run on both stores by `ContinuationStoreTests`: 106 cases in memory and 98 on PostgreSQL. They cover:
+  - The REQ-170..REQ-175 table: six unfinished parent states × each condition; and 13 outcomes × 3 conditions. The outcomes are success; dead-letter by AttemptsExhausted, RetryDeclined, PermanentFailure, Timeout and recovery at the last attempt; cancel from each non-processing state; MarkJobCancelled; recovery with a request.
+  - Each case checks the state, reason, node and time, and the reported resolution.
+  - Retries, interrupted attempts and stale runs resolve nothing.
+  - Cascades down chains and trees, in order: 5,000 steps in memory, 300 on PostgreSQL.
+  - The chain's shape.
+  - INV-138: never existed, deleted, removed by retention.
+  - Keys under each policy, and within one chain.
+  - A requeued parent releases nothing twice, and a cancelled continuation stays cancelled after its parent is requeued.
+  - Delete and retention leave continuations as they are (REQ-188 is ST-039's).
+- **Client and nodes, in memory:**
+  - SCN-108, 109, 118, 121 and 123, one test each.
+  - `JobContext.ParentId` of a released continuation.
+  - Handler-created continuations and chains (parent and trace).
+  - Event order on every finishing path.
+  - LIV-102's bounded checks: retries with the fake clock, an Unroutable parent over 30 days, a Failed parent with no worker over 365 days. Each still awaits and is resolved by an operator cancel.
+  - The inline chain.
+  - The TECH-19 static-entry-point check now also covers Continue/Chain.
+- **Property** (`ContinuationPropertyTests`, 40 seeds × 150 steps): after every random add, chain, outcome, cancel, requeue, delete and retention pass:
+  - no continuation awaits a parent whose outcome decides it;
+  - every move's reason matches its parent's state;
+  - OnSuccess is released only by a success;
+  - no continuation moves from Awaiting to Enqueued twice.
+- **PostgreSQL, two stores on one database** (`ContinuationRaceTests`):
+  - Adds of each condition racing success, MarkJobFailed, recovery, operator cancel and MarkJobCancelled.
+  - Adds to a middle chain step racing a cancel of the root.
+  - Adds racing delete and retention: every call either returned null and stored nothing, or stored with its parent.
+  - Chains under two claiming nodes and a reader: never claimed or read in part.
+  - A chain whose session is cut before commit stores no step, cut before any step and after earlier steps were written.
+  - Both orders happen in every race; the split is logged, not asserted.
+  - Stability: 5 runs in a row.
+  - A mutation run without the add's `FOR SHARE` lock made 6 of the 12 race tests fail.
+- **PostgreSQL, nodes** (`ContinuationNodeTests`): the five scenarios on real nodes; and REQ-169 on two nodes, where OnCancelled is raised once, on the worker only, after the commit (a read from another session inside the observer sees the job cancelled).
+- **Plan** (`ContinuationPlanTests`): at 100k rows, resolving a job with no continuations is primary-key and partial-index probes only (6 buffers, 0.3 ms).
+- **Mutations, in memory:** cancelling OnSuccess on dead-letter failed 16 tests; removing the cascade failed 10.
+
+### Assumed
+
+- Deleting a parent, or removing it by retention, leaves its continuations awaiting until ST-039 (REQ-188), as the story says. The property test does not check those continuations.
+- ConditionNotMet is recorded only on the OnFailure continuation itself; the continuations below it are cancelled with ParentCancelled.
+- A continuation added to a parent that is processing awaits it, like any unfinished parent. The parent's run decides it.
+- Under Inline execution, the steps a chain's first step releases stay enqueued until ST-043.
+
+### Questions for the owner
+
+1. Confirm the three open-question answers into the specs with refiner-requirements:
+   - ParentCancelled and the two release reasons (REQ-173, INV-116);
+   - "the next step continues the holder" (REQ-150's notes, REQ-176);
+   - the API shapes and ParentJobNotFoundException (TECH-19, INV-138);
+   - and ST-010's parent rule, into REQ-170's notes.
+2. Is "OnEnqueued once at creation, none at release" the reading REQ-169 means for continuations? The story's test list says "one event per enqueued … continuation … on the node that made the parent's transition", which could also mean an event at release.
+
+### Findings for the owner
+
+1. **Rolling upgrades.** A node of the previous release, running on schema 6, finishes and cancels jobs without resolving their continuations, which then await until an operator cancels them. The docs say to upgrade every node first.
+   - A robust fix is a sweep on new nodes that resolves awaiting continuations of already finished parents. The resolve statement is idempotent and the partial index can drive it.
+   - Separately, and as with migration 3, a new node accepted "one version back" (schema 5, AutoMigrate off) fails every job read, because its job columns include `continuation_condition`. `StoreSchema.IsAccepted`'s "or the one before it" does not hold for a migration that adds a job column.
+2. **Recurring cascades raise no events.** Continuations cascaded from a superseded or CancelPrevious occurrence job are cancelled in the store but raise no OnCancelled and no log. `src/Bellhop/Scheduling/RecurringOccurrences.cs` belongs to another story and was not edited. The fix is a loop over `cancellation.Continuations` calling `ContinuationReporter`.
+3. **Lost answers.** When the answer to a parent's finishing write is lost and the retry finds the write already made, the continuations it cancelled raise no OnCancelled. This is documented on `IJobEvents.OnCancelled`, and is at-most-once like every event.
+4. **Recovery's idle pass** on PostgreSQL is now 2 round trips (the statement with BEGIN, then COMMIT) instead of 1, because its resolution must share the move's transaction. The idle-load tests pass.
+5. **Gaps for later stories:**
+   - The dashboard UI has no friendly labels for the four reasons; it shows their JSON names. `JobSummary` and the dashboard JSON do not carry the condition; ST-069 draws the graph.
+   - A race not covered by tests: an awaiting continuation deleted while its parent's resolve runs is skipped, but its own awaiting children, already in the resolve's snapshot, are cancelled with ParentCancelled. That is ST-039's area (REQ-188).
+
+6. **A test on main that fails when run alone:** `UnroutableTests.FailingReturn_LeavesTheNodeAlive_IsWarnedAbout_AndTheJobComesBackOnceItRecovers` finds `UnroutableReturnFailed` logged twice. It fails every run on de3ae30 and on this branch when filtered to itself, and passes in most full runs. It is in HeartbeatDuty's area; this story did not touch it.
+
+### Where to look hardest
+
+- `src/Bellhop.PostgreSql/StoreSql.cs`: `ResolveContinuations` (the `locked` CTE, the CASE table, the recursive cascade, NOTIFY) and `LockContinuationParent` (root-first FOR SHARE).
+- `src/Bellhop.PostgreSql/PostgreSqlJobStore.cs`:
+  - `TryCreateChainAsync` (the holder path and its retry);
+  - the batches in the Mark* members and `CancelAsync` (statement 2's snapshot is what makes concurrent adds visible);
+  - `RecoverExpiredLeasesAsync`'s transaction.
+- `src/Bellhop/Storage/InMemoryJobStore.cs`: `ResolveContinuations`, `CreateChainAsync` (predicted ids, duplicates), and the continuations index in `Remove`.
+- `src/Bellhop/Jobs/JobClient.cs`: `ChainAsync`'s answer checks, and when events are raised.
+- `src/Bellhop/Execution/ClaimLoop.cs`: `RecordAsync` now carries the resolution through its retries.
