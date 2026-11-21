@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The build-time checks of jobs, handlers, payloads and [Recurring] schedules. Not a package of its own: the core
+    package carries the assembly in analyzers/dotnet/cs. netstandard2.0, because that is what compilers load.
+  -->
+  <PropertyGroup>
+    <TargetFrameworks>netstandard2.0</TargetFrameworks>
+    <RootNamespace>Bellhop.Analyzers</RootNamespace>
+    <IsPackable>false</IsPackable>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+  </PropertyGroup>
+
+  <!-- The compiler supplies its own copy at build time, so nothing of it may travel with the assembly. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- The runtime's own schedule grammar, compiled in, so a literal the build accepts is one the start accepts. -->
+  <ItemGroup>
+    <Compile Include="..\Bellhop\Scheduling\ScheduleSyntax.cs" Link="Scheduling\ScheduleSyntax.cs" />
+    <Compile Include="..\Bellhop\Scheduling\CronFields.cs" Link="Scheduling\CronFields.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
+    <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
+  </ItemGroup>
+
+</Project>

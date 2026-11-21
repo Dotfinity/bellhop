@@ -14,8 +14,9 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
+  <!-- An application that installs only this package gets the core's analyzers too: NuGet keeps them back by default. -->
   <ItemGroup>
-    <ProjectReference Include="..\Bellhop\Bellhop.csproj" />
+    <ProjectReference Include="..\Bellhop\Bellhop.csproj" PrivateAssets="contentfiles;build" />
   </ItemGroup>
 
   <ItemGroup>

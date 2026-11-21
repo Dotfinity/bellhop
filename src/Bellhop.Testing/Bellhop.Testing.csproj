@@ -13,6 +13,7 @@
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
   </ItemGroup>
 
+  <!-- Unlike the store and dashboard packages, it keeps the core's analyzers back: test projects declare fixture jobs. -->
   <ItemGroup>
     <ProjectReference Include="..\Bellhop\Bellhop.csproj" />
   </ItemGroup>

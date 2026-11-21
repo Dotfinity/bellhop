@@ -26,10 +26,12 @@ public sealed partial class EventIdCatalogueTests
         ("Bellhop.PostgreSql", 4000, 4999),
     ];
 
-    // Every project under src/ is a package, named after its project file.
+    // Every project under src/ is a package, named after its project file, but one that ships inside another package
+    // (the analyzers, which log nothing) and opts out with IsPackable=false.
     private static readonly string[] Packages =
         [.. Directory.GetFiles(Path.Combine(Repository.Root, "src"), "*.csproj", SearchOption.AllDirectories)
             .Where(path => !Path.GetRelativePath(Repository.Root, path).Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj" or "node_modules"))
+            .Where(path => !File.ReadAllText(path).Contains("<IsPackable>false</IsPackable>", StringComparison.OrdinalIgnoreCase))
             .Select(Path.GetFileNameWithoutExtension)
             .OfType<string>()
             .Order(StringComparer.Ordinal)];
