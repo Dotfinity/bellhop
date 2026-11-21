@@ -86,6 +86,20 @@ Bellhop cannot see the commit, so a job created this way raises no `OnEnqueued` 
 
 Proved by `TransactionalEnqueueStoreTests.AJobCreatedInTheTransaction_IsInvisible_AndUnclaimable_AndUnannounced_UntilTheApplicationCommits`, `TransactionalEnqueueStoreTests.ATransactionOnAnotherDatabase_IsRefused_NothingIsWrittenToEither_AndTheTransactionStaysUsable`, `TransactionalEnqueueNodeTests.Scn113_AJobEnqueuedInATransactionThatRollsBack_IsNeverClaimed_WhileTheWorkerRunsTheJobsAfterIt`, `ApplicationTransactionTests.AJobCreatedInTheTransaction_RaisesNoOnEnqueued_IsNotCounted_AndIsLoggedAsCreatedInTheTransaction`, `ApplicationTransactionTests.AContinuationOrChainWithATransaction_IsRejected_OnAStoreThatHasTheCapability_AndNothingIsStored`, `BellhopDbContextExtensionsTests.AnEntityAndAJobSavedInTheContextsTransaction_AreUnclaimedWhileItIsOpen_AndBothStoredAndTheJobRun_OnceItCommits` and `BellhopDbContextExtensionsTests.AContextWithNoCurrentTransaction_IsRejected_AndNothingIsStored`.
 
+## Throttles
+
+Throttles hold a job back at claim time, on every node at once, without failing it. A held-back job stays enqueued with its attempt number unchanged, and the worker claims the next job it is allowed to run, so it never stalls the queue.
+
+- **Concurrency keys.** A job with a concurrency key, from `[Concurrency("smtp")]`, `.Concurrency("smtp")` in `AddJob` or `EnqueueOptions.ConcurrencyKey`, runs only while fewer jobs with that key are processing, across all nodes, than the key's Max. A key has a Max of 1, a mutex, until an operator sets another with `IThrottleManager.SetConcurrencyKeyMaxAsync`. A key such as `tenant:{TenantId}` is a template, filled from the job's property of that name when it is enqueued; an enqueue whose job lacks the property, or has it null, fails and stores nothing.
+- **Rate limits.** A job with a rate-limit key, from `[RateLimit("mail-api")]` or `.RateLimit("mail-api")`, starts only while fewer than N jobs with that key have started in the current window, across all nodes. `IThrottleManager.SetRateLimitAsync` sets N and the window, fixed (aligned to the store's clock) or sliding. Every start counts, retries and recovered runs included.
+- **LongRunning.** A job marked `[LongRunning]` or `.LongRunning()` counts against the worker's `LongRunningLimit` as well as its concurrency, so long jobs cannot take every slot of a node.
+
+A Max or a rate limit lives in the store, so it holds for the whole cluster, applies to the next claim on every node without a redeploy, and survives restarts. Lowering one stops no running job: the next claim with the key waits until the jobs already running fall below it. A job counts towards its key while it is processing, until its run ends or its expired lease is recovered.
+
+By default a worker drains its queues in strict order. Give it `QueueWeights` to claim from them in proportion to their weights instead; a queue with nothing to claim gives its turns to the others.
+
+Proved by `ConcurrencyKeyTests.TwoJobsWithAMutexKey_OnTwoFreeWorkers_RunOneAfterTheOther`, `ConcurrencyKeyTests.AMaxLoweredBelowTwoHoldersOnTwoNodes_StopsNeither_AndAdmitsNoClaimUntilNoneHoldsTheKey`, `RateLimitClaimTests.NStartsInAFixedWindow_StopEveryNodesStarts_UntilTheNextWindowOnTheStoresClock`, `LongRunningTests.ANodesLongRunningLimitBelowItsConcurrency_RunsAtMostThatMany_AndItsOtherSlotsClaimOtherJobs` and `WeightedQueueTests.AWeightedWorker_ClaimsEachQueueInProportionToItsWeight_FromLaterQueuesWhileEarlierOnesHaveJobs`.
+
 ## Retries
 
 A job has 5 attempts by default, the first included. After a handler throws, the job waits 10 seconds, 1 minute, 5 minutes and 30 minutes before its next attempts, each wait varied by up to 20%, and is dead-lettered after its last. Throw `PermanentJobFailureException` to dead-letter it at once. Failures, timeouts and recovered runs all use up the same attempts. Set `MaxAttempts` and `RetryDelays` per call, with `ConfigureJob`, with `[Retry]` or globally.
