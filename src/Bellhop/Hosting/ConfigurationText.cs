@@ -6,13 +6,16 @@ namespace Bellhop.Hosting;
 /// <summary>Reads and quotes the text values of configuration entries, for the readers of keyed sections.</summary>
 internal static class ConfigurationText
 {
-    /// <summary>Quotes a value from configuration, with each control character written as an escape, so a problem's message never carries one into a log.</summary>
+    /// <summary>
+    /// Quotes a value from configuration, with each control, format (such as a bidirectional override) and line or
+    /// paragraph separator character written as an escape, so a problem's message never carries one into a log.
+    /// </summary>
     public static string Quote(string value)
     {
         var quoted = new StringBuilder(value.Length + 2).Append('"');
         foreach (var c in value)
         {
-            if (char.IsControl(c))
+            if (char.IsControl(c) || char.GetUnicodeCategory(c) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
             {
                 quoted.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:x4}");
             }
