@@ -7,7 +7,8 @@ namespace Bellhop.Http;
 /// <summary>
 /// The addresses the private-address rule refuses: every one that is not globally reachable, so private networks,
 /// loopback, link-local (the cloud metadata address 169.254.169.254 among them), carrier-grade NAT, multicast and
-/// reserved ranges, and an IPv6 address that embeds such an IPv4 address.
+/// reserved ranges, the local-use NAT64 prefix 64:ff9b:1::/48 and the discard-only prefix 100::/64, and an IPv6 address
+/// that embeds such an IPv4 address.
 /// </summary>
 internal static class PrivateAddresses
 {
@@ -36,6 +37,12 @@ internal static class PrivateAddresses
 
         // Teredo tunnels to an address that cannot be judged from the outer one.
         Block.Parse("2001::/32"),
+
+        // Local-use NAT64 translates within one network, by a mapping that cannot be judged from outside it.
+        Block.Parse("64:ff9b:1::/48"),
+
+        // Discard-only: never routed beyond the network that drops it.
+        Block.Parse("100::/64"),
     ];
 
     // These carry an IPv4 address, which decides: ::/96 is IPv4-compatible (:: and ::1 included), 64:ff9b::/96 NAT64.

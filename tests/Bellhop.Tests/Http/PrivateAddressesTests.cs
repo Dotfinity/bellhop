@@ -5,7 +5,8 @@ namespace Bellhop.Tests.Http;
 
 /// <summary>
 /// The addresses the private-address rule refuses: every block's first and last address are in it, the addresses just
-/// outside are not, and an IPv6 address that carries an IPv4 one (mapped, compatible, NAT64, 6to4) is judged by it.
+/// outside are not, and an IPv6 address that carries an IPv4 one (mapped, compatible, well-known NAT64, 6to4) is judged
+/// by it; the local-use NAT64 and discard-only prefixes are private whatever they carry.
 /// </summary>
 public sealed class PrivateAddressesTests
 {
@@ -36,6 +37,14 @@ public sealed class PrivateAddressesTests
 
         // NAT64 64:ff9b::/96.
         { "64:ff9b::a00:5", true }, { "64:ff9b::7f00:1", true }, { "64:ff9b::a9fe:a9fe", true }, { "64:ff9b::808:808", false },
+
+        // Local-use NAT64 64:ff9b:1::/48, whatever it carries.
+        { "64:ff9b:0:ffff:ffff:ffff:ffff:ffff", false }, { "64:ff9b:1::", true }, { "64:ff9b:1::a00:1", true }, { "64:ff9b:1::808:808", true },
+        { "64:ff9b:1:ffff::1", true }, { "64:ff9b:1:ffff:ffff:ffff:ffff:ffff", true }, { "64:ff9b:2::", false },
+
+        // Discard-only 100::/64.
+        { "ff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false }, { "100::", true }, { "100::1", true }, { "100::ffff:ffff:ffff:ffff", true },
+        { "100:0:0:1::", false }, { "100:0:0:1::1", false },
 
         // 6to4 2002::/16, the IPv4 address in bits 16 to 47.
         { "2002:7f00:1::", true }, { "2002:a00:5::1", true }, { "2002:808:808::1", false },
