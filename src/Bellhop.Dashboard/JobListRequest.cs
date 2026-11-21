@@ -20,21 +20,6 @@ internal sealed record JobListRequest(JobQuery Query, JobId? After, int Limit)
     public static readonly ImmutableArray<string> Parameters =
         ["state", "name", "queue", "tag", "correlationId", "parent", "from", "before", "after", "limit"];
 
-    // A time must say its offset: one without would be read in the server's time zone, which the caller cannot see.
-    private static readonly ImmutableArray<string> OffsetTimeFormats =
-    [
-        "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFzzz",
-        "yyyy-MM-dd'T'HH:mm:sszzz",
-        "yyyy-MM-dd'T'HH:mmzzz",
-    ];
-
-    private static readonly ImmutableArray<string> UtcTimeFormats =
-    [
-        "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'",
-        "yyyy-MM-dd'T'HH:mm:ss'Z'",
-        "yyyy-MM-dd'T'HH:mm'Z'",
-    ];
-
     /// <summary>
     /// Reads the query string. Parameter names are compared ordinally; each is given at most once; an empty value is
     /// taken as not given.
@@ -183,27 +168,12 @@ internal sealed record JobListRequest(JobQuery Query, JobId? After, int Limit)
             return null;
         }
 
-        if (TryParseTime(text, OffsetTimeFormats, DateTimeStyles.None, out var parsed)
-            || TryParseTime(text, UtcTimeFormats, DateTimeStyles.AssumeUniversal, out parsed))
+        if (IsoTimeText.TryParse(text, out var parsed))
         {
             at = parsed;
             return null;
         }
 
         return $"The query parameter {parameter} is not an ISO 8601 date and time with its offset or Z, such as 2026-11-21T09:50:00Z; a + in an offset is sent as %2B, such as 2026-11-21T10:50:00%2B01:00.";
-    }
-
-    private static bool TryParseTime(string text, ImmutableArray<string> formats, DateTimeStyles styles, out DateTimeOffset parsed)
-    {
-        foreach (var format in formats)
-        {
-            if (DateTimeOffset.TryParseExact(text, format, CultureInfo.InvariantCulture, styles, out parsed))
-            {
-                return true;
-            }
-        }
-
-        parsed = default;
-        return false;
     }
 }
