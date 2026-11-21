@@ -53,6 +53,10 @@ public sealed class TwoInstanceTests(PostgresServer server)
             (await Client(a).GetAsync(jobB, Ct))?.Name.Should().NotBe("instance-b-job", "A's store holds none of B's jobs, whatever its ids");
             (await Client(b).GetAsync(jobA, Ct))?.Name.Should().NotBe("instance-a-job", "B's store holds none of A's jobs, whatever its ids");
             (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs WHERE name = 'instance-a-job'")).Should().Be(0);
+            await FluentActions.Awaiting(() => Client(a).EnqueueAsync(new InstanceBJob(9), ct: Ct))
+                .Should().ThrowAsync<InvalidOperationException>("A registered only its own job type");
+            await FluentActions.Awaiting(() => Client(b).EnqueueAsync(new InstanceAJob(9), ct: Ct))
+                .Should().ThrowAsync<InvalidOperationException>("B registered only its own job type");
             (await Manager(a).ListAsync(Ct)).Select(j => j.Name).Should().Equal("a-nightly");
             (await Manager(b).ListAsync(Ct)).Select(j => j.Name).Should().Equal("b-nightly");
             clockA.StartsOf(PollA).Should().NotBeEmpty("A waits its own PollInterval");
@@ -80,10 +84,16 @@ public sealed class TwoInstanceTests(PostgresServer server)
         }
         finally
         {
-            await a.StopAsync(CancellationToken.None);
-            a.Dispose();
-            await b.StopAsync(CancellationToken.None);
-            b.Dispose();
+            try
+            {
+                await a.StopAsync(CancellationToken.None);
+                a.Dispose();
+            }
+            finally
+            {
+                await b.StopAsync(CancellationToken.None);
+                b.Dispose();
+            }
         }
     }
 

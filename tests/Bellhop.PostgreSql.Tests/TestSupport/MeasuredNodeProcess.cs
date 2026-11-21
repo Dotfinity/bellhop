@@ -8,8 +8,9 @@ namespace Bellhop.PostgreSql.Tests.TestSupport;
 
 /// <summary>
 /// The worker node of tests/Bellhop.MeasuredNode, in a process of its own, so a measurement of its CPU or memory counts
-/// that one node and nothing of the test process. It talks over one line of stdin and stdout per command; everything
-/// it writes is captured, and disposing it fails the test if that output holds the suite's canary password.
+/// that one node and nothing of the test process. It talks over one line of stdin and stdout per command, each answer
+/// starting with its command; everything it writes is captured, and a clean stop fails the test if that output holds
+/// the suite's canary password.
 /// </summary>
 /// <remarks>Not thread-safe: one command at a time.</remarks>
 internal sealed class MeasuredNodeProcess : IAsyncDisposable
@@ -19,12 +20,17 @@ internal sealed class MeasuredNodeProcess : IAsyncDisposable
     /// <summary>The owner's reference machine has 2 vCPUs, so the runtime sizes its thread pool and GC as it would there.</summary>
     public const int ReferenceProcessorCount = 2;
 
+    private const string ProcessorCountVariable = "DOTNET_PROCESSOR_COUNT";
+
+    // Configuration the test process inherited would otherwise reach the node's host, or change its runtime.
+    private static readonly string[] InheritedPrefixes = ["Bellhop__", "Logging__", "DOTNET_", "ASPNETCORE_"];
+
     private static readonly TimeSpan StartTimeout = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(60);
 
     private readonly Process _process;
-    private readonly Channel<string> _answers = System.Threading.Channels.Channel.CreateUnbounded<string>();
+    private readonly Channel<string> _lines = System.Threading.Channels.Channel.CreateUnbounded<string>();
     private readonly ConcurrentQueue<string> _output = new();
 
     private MeasuredNodeProcess(Process process)
@@ -49,6 +55,8 @@ internal sealed class MeasuredNodeProcess : IAsyncDisposable
         }
     }
 
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
     /// <summary>Starts the node on the database <paramref name="connectionString"/> names and waits until it is ready.</summary>
     /// <param name="arguments">Options on the command line, such as <c>--Bellhop:Worker:Concurrency=10</c>.</param>
     public static async Task<MeasuredNodeProcess> StartAsync(string connectionString, params string[] arguments)
@@ -67,19 +75,33 @@ internal sealed class MeasuredNodeProcess : IAsyncDisposable
             start.ArgumentList.Add(argument);
         }
 
-        start.Environment[ConnectionVariable] = connectionString;
-        start.Environment["DOTNET_PROCESSOR_COUNT"] = ReferenceProcessorCount.ToString(CultureInfo.InvariantCulture);
+        foreach (var inherited in start.Environment.Keys.Where(k => InheritedPrefixes.Any(p => k.StartsWith(p, StringComparison.OrdinalIgnoreCase))).ToList())
+        {
+            start.Environment.Remove(inherited);
+        }
 
-        var node = new MeasuredNodeProcess(new Process { StartInfo = start });
-        node._process.OutputDataReceived += (_, e) => node.Received(e.Data, answer: true);
-        node._process.ErrorDataReceived += (_, e) => node.Received(e.Data, answer: false);
-        node._process.Start();
-        node._process.BeginOutputReadLine();
-        node._process.BeginErrorReadLine();
+        start.Environment[ConnectionVariable] = connectionString;
+        start.Environment[ProcessorCountVariable] = ReferenceProcessorCount.ToString(CultureInfo.InvariantCulture);
+
+        var process = new Process { StartInfo = start };
+        var node = new MeasuredNodeProcess(process);
+        process.OutputDataReceived += (_, e) => node.Received(e.Data, stdout: true);
+        process.ErrorDataReceived += (_, e) => node.Received(e.Data, stdout: false);
         try
         {
-            var ready = await node.NextAnswerAsync(StartTimeout, "start");
-            ready.Should().Be("ready", "the node prints ready once its host has started; it wrote:\n{0}", node.Describe());
+            process.Start();
+        }
+        catch
+        {
+            process.Dispose();
+            throw;
+        }
+
+        try
+        {
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            await node.AnswerAsync("ready", StartTimeout);
         }
         catch
         {
@@ -100,32 +122,52 @@ internal sealed class MeasuredNodeProcess : IAsyncDisposable
         return (long.Parse(parts[0], CultureInfo.InvariantCulture), long.Parse(parts[1], CultureInfo.InvariantCulture));
     }
 
-    /// <summary>Stops the node's host and waits for the process to exit, killing it if it does not in time.</summary>
+    /// <summary>
+    /// Stops the node's host and waits for the process to exit, killing it if it does not in time, then fails the test if
+    /// anything the process wrote holds the canary password.
+    /// </summary>
     /// <returns>The process's exit code; -1 when it had to be killed.</returns>
     public async Task<int> StopAsync()
     {
         if (!_process.HasExited)
         {
             await _process.StandardInput.WriteLineAsync("stop");
-            await _process.StandardInput.FlushAsync(TestContext.Current.CancellationToken);
+            await _process.StandardInput.FlushAsync(Ct);
         }
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(StopTimeout);
+        int exitCode;
         try
         {
             await _process.WaitForExitAsync(timeout.Token);
+            exitCode = _process.ExitCode;
         }
         catch (OperationCanceledException)
         {
             _process.Kill(entireProcessTree: true);
             await _process.WaitForExitAsync(CancellationToken.None);
-            return -1;
+            if (Ct.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            exitCode = -1;
         }
 
-        return _process.ExitCode;
+        // The output is complete once the process has exited and its readers have drained it.
+        _process.WaitForExit();
+        AssertNoSecretsLeaked();
+        return exitCode;
     }
 
+    /// <summary>Fails the test if anything the process wrote so far holds the suite's canary password.</summary>
+    public void AssertNoSecretsLeaked() =>
+        _output.Should().NotContain(
+            line => line.Contains(SecretScan.CanaryPassword, StringComparison.Ordinal),
+            "the measured node must never write its connection string's password");
+
+    /// <summary>Kills the process if it is still running; it never fails, so it cannot hide a failure already thrown.</summary>
     public async ValueTask DisposeAsync()
     {
         try
@@ -136,57 +178,70 @@ internal sealed class MeasuredNodeProcess : IAsyncDisposable
                 await _process.WaitForExitAsync(CancellationToken.None);
             }
         }
+        catch (InvalidOperationException)
+        {
+            // Not started, or already gone.
+        }
         finally
         {
             _process.Dispose();
         }
-
-        _output.Should().NotContain(
-            line => line.Contains(SecretScan.CanaryPassword, StringComparison.Ordinal),
-            "the measured node must never write its connection string's password");
     }
 
-    private void Received(string? line, bool answer)
+    private void Received(string? line, bool stdout)
     {
         if (line is null)
         {
-            if (answer)
+            if (stdout)
             {
-                _answers.Writer.TryComplete();
+                _lines.Writer.TryComplete();
             }
 
             return;
         }
 
-        _output.Enqueue(answer ? line : "stderr: " + line);
-        if (answer)
+        _output.Enqueue(stdout ? line : "stderr: " + line);
+        if (stdout)
         {
-            _answers.Writer.TryWrite(line);
+            _lines.Writer.TryWrite(line);
         }
     }
 
     private async Task<string> AskAsync(string command)
     {
         await _process.StandardInput.WriteLineAsync(command);
-        await _process.StandardInput.FlushAsync(TestContext.Current.CancellationToken);
-        return await NextAnswerAsync(AnswerTimeout, command);
+        await _process.StandardInput.FlushAsync(Ct);
+        return await AnswerAsync(command, AnswerTimeout);
     }
 
-    private async Task<string> NextAnswerAsync(TimeSpan timeout, string what)
+    /// <summary>The value of the next line that answers <paramref name="command"/>; any other line, such as a late answer, is skipped.</summary>
+    private async Task<string> AnswerAsync(string command, TimeSpan timeout)
     {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         limit.CancelAfter(timeout);
         try
         {
-            return await _answers.Reader.ReadAsync(limit.Token);
+            while (true)
+            {
+                var line = await _lines.Reader.ReadAsync(limit.Token);
+                if (line == command)
+                {
+                    return "";
+                }
+
+                if (line.StartsWith(command + " ", StringComparison.Ordinal))
+                {
+                    return line[(command.Length + 1)..];
+                }
+            }
         }
-        catch (OperationCanceledException) when (!TestContext.Current.CancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (!Ct.IsCancellationRequested)
         {
-            throw new TimeoutException($"The measured node did not answer {what} within {timeout}. It wrote:\n{Describe()}");
+            throw new TimeoutException($"The measured node did not answer {command} within {timeout}. It wrote:\n{Describe()}");
         }
         catch (ChannelClosedException)
         {
-            throw new InvalidOperationException($"The measured node exited before it answered {what}. It wrote:\n{Describe()}");
+            throw new InvalidOperationException($"The measured node exited before it answered {command}. It wrote:\n{Describe()}");
         }
     }
 

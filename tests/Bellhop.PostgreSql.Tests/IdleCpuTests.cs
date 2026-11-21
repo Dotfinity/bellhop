@@ -63,14 +63,14 @@ public sealed class IdleCpuTests(PostgresServer server)
                 async () => (await StatementStatistics.ReadAsync(db, role)).Where(s => StatementStatistics.IsPoll(s.Query)).Sum(s => s.Calls) >= 2,
                 "the node is idle and polling",
                 TimeSpan.FromSeconds(60));
-            await StatementStatistics.ResetAsync(db, role);
+            var evictions = await StatementStatistics.ResetAsync(db, role);
 
             var cpuBefore = node.TotalProcessorTime;
             var clock = Stopwatch.StartNew();
             await Task.Delay(window, Ct);
             var cpu = node.TotalProcessorTime - cpuBefore;
             var elapsed = clock.Elapsed;
-            var statements = await StatementStatistics.ReadAsync(db, role);
+            var statements = await StatementStatistics.ReadAsync(db, role, evictions);
             var exitCode = await node.StopAsync();
 
             var share = cpu / elapsed;

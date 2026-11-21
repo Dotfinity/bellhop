@@ -60,6 +60,13 @@ public sealed class TestDatabase : IAsyncDisposable
         await command.ExecuteNonQueryAsync(Ct);
     }
 
+    /// <summary>Runs clean-up SQL, which must run also once the test has been cancelled.</summary>
+    public async Task CleanUpAsync(string sql)
+    {
+        await using var command = _dataSource.CreateCommand(sql);
+        await command.ExecuteNonQueryAsync(CancellationToken.None);
+    }
+
     public async Task<T> ScalarAsync<T>(string sql)
     {
         await using var command = _dataSource.CreateCommand(sql);

@@ -36,11 +36,22 @@ internal static partial class StatementStatistics
         return true;
     }
 
-    /// <summary>Creates a login role named from <paramref name="prefix"/>, with the suite's canary as its password.</summary>
+    /// <summary>
+    /// Creates a login role named from <paramref name="prefix"/>, with the suite's canary as its password and only the
+    /// privileges a node needs on a schema that is already migrated: to read and write its tables and use its sequences.
+    /// Roles belong to the cluster and outlive the database, so the caller drops it with <see cref="DropRoleAsync"/>.
+    /// </summary>
     public static async Task<string> CreateLoginRoleAsync(TestDatabase db, string prefix)
     {
         var role = $"{prefix}_{Guid.NewGuid():N}"[..24];
-        await db.ExecuteAsync($"CREATE ROLE {role} LOGIN SUPERUSER PASSWORD '{SecretScan.CanaryPassword}'");
+        await db.ExecuteAsync(
+            $"""
+            CREATE ROLE {role} LOGIN PASSWORD '{SecretScan.CanaryPassword}';
+            GRANT CONNECT ON DATABASE {db.Name} TO {role};
+            GRANT USAGE ON SCHEMA bellhop TO {role};
+            GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA bellhop TO {role};
+            GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA bellhop TO {role};
+            """);
         return role;
     }
 
@@ -48,30 +59,60 @@ internal static partial class StatementStatistics
     public static string ConnectionStringOf(TestDatabase db, string role) =>
         new NpgsqlConnectionStringBuilder(db.ConnectionString) { Username = role, Password = SecretScan.CanaryPassword }.ConnectionString;
 
-    public static Task DropRoleAsync(TestDatabase db, string role) => db.ExecuteAsync($"DROP ROLE IF EXISTS {role}");
+    /// <summary>Revokes the role's privileges and drops it, also when the test was cancelled.</summary>
+    public static Task DropRoleAsync(TestDatabase db, string role) =>
+        db.CleanUpAsync(
+            $"""
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT FROM pg_roles WHERE rolname = '{role}') THEN
+                    DROP OWNED BY {role};
+                    DROP ROLE {role};
+                END IF;
+            END
+            $$
+            """);
 
     /// <summary>Forgets what <paramref name="role"/> ran in the database, so the next read counts from now.</summary>
-    public static Task ResetAsync(TestDatabase db, string role) =>
-        db.ExecuteAsync(
+    /// <returns>How many times the server had evicted entries, to pass to <see cref="ReadAsync"/>.</returns>
+    public static async Task<long> ResetAsync(TestDatabase db, string role)
+    {
+        await db.ExecuteAsync(
             $"SELECT pg_stat_statements_reset((SELECT oid FROM pg_roles WHERE rolname = '{role}'), (SELECT oid FROM pg_database WHERE datname = current_database()), 0)");
+        return await EvictionsAsync(db);
+    }
 
     /// <summary>Every statement <paramref name="role"/> ran in the database since the last reset, with its calls and total execution time.</summary>
-    public static async Task<IReadOnlyList<(string Query, long Calls, double TotalMilliseconds)>> ReadAsync(TestDatabase db, string role)
+    /// <param name="evictionsAtReset">
+    /// What <see cref="ResetAsync"/> returned; when given, the read fails the test if the server has evicted entries
+    /// since, as it then may have dropped some of the role's and the counts would be short.
+    /// </param>
+    public static async Task<IReadOnlyList<(string Query, long Calls, double TotalMilliseconds)>> ReadAsync(
+        TestDatabase db, string role, long? evictionsAtReset = null)
     {
-        await using var connection = await db.OpenAsync();
-        await using var command = new NpgsqlCommand(
+        var statements = new List<(string, long, double)>();
+        await using (var connection = await db.OpenAsync())
+        await using (var command = new NpgsqlCommand(
             """
             SELECT s.query, s.calls, s.total_exec_time FROM pg_stat_statements AS s
             WHERE s.userid = (SELECT oid FROM pg_roles WHERE rolname = $1)
               AND s.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
             """,
-            connection);
-        command.Parameters.AddWithValue(role);
-        var statements = new List<(string, long, double)>();
-        await using var reader = await command.ExecuteReaderAsync(Ct);
-        while (await reader.ReadAsync(Ct))
+            connection))
         {
-            statements.Add((reader.GetString(0), reader.GetInt64(1), reader.GetDouble(2)));
+            command.Parameters.AddWithValue(role);
+            await using var reader = await command.ExecuteReaderAsync(Ct);
+            while (await reader.ReadAsync(Ct))
+            {
+                statements.Add((reader.GetString(0), reader.GetInt64(1), reader.GetDouble(2)));
+            }
+        }
+
+        if (evictionsAtReset is { } before && await EvictionsAsync(db) is var after && after != before)
+        {
+            Assert.Fail(
+                $"pg_stat_statements evicted entries while the test counted (dealloc went from {before} to {after}), so the counts may be short. " +
+                "Raise pg_stat_statements.max on the server.");
         }
 
         return statements;
@@ -96,6 +137,8 @@ internal static partial class StatementStatistics
         var line = string.Join(' ', query.Split((char[])['\r', '\n', ' '], StringSplitOptions.RemoveEmptyEntries));
         return line.Length > 140 ? line[..140] + "..." : line;
     }
+
+    private static Task<long> EvictionsAsync(TestDatabase db) => db.ScalarAsync<long>("SELECT dealloc FROM pg_stat_statements_info");
 
     private static string Blank(string sql) =>
         string.Join(' ', Constant().Replace(sql, "?").Split((char[])['\r', '\n', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries));

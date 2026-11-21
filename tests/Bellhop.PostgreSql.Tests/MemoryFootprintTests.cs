@@ -43,14 +43,21 @@ public sealed class MemoryFootprintTests(PostgresServer server)
         var history = await RunAsync("history: 10 enqueued + 999,990 succeeded", enqueued: InFlight, succeeded: 1_000_000 - InFlight);
         var backlog = await RunAsync("backlog: 1,000,000 enqueued", enqueued: 1_000_000, succeeded: 0);
 
+        var sessions = FormattableString.Invariant(
+            $"server sessions of the node: baseline {baseline.Sessions}, history {history.Sessions}, backlog {backlog.Sessions}");
+        if (baseline.Sessions != history.Sessions || baseline.Sessions != backlog.Sessions)
+        {
+            sessions += "; they differ, and each pooled connection holds about 35 KB of the heap";
+        }
+
         Report(FormattableString.Invariant(
-            $"History - baseline: {Kb(history - baseline)}; backlog - baseline: {Kb(backlog - baseline)}; tolerance {Kb(Tolerance)}."));
-        history.Should().BeLessThanOrEqualTo(baseline + Tolerance, "finished jobs within retention take no memory in the node");
-        backlog.Should().BeLessThanOrEqualTo(baseline + Tolerance, "enqueued jobs waiting in the store take no memory in the node");
+            $"History - baseline: {Kb(history.Heap - baseline.Heap)}; backlog - baseline: {Kb(backlog.Heap - baseline.Heap)}; tolerance {Kb(Tolerance)}; {sessions}."));
+        history.Heap.Should().BeLessThanOrEqualTo(baseline.Heap + Tolerance, $"finished jobs within retention take no memory in the node ({sessions})");
+        backlog.Heap.Should().BeLessThanOrEqualTo(baseline.Heap + Tolerance, $"enqueued jobs waiting in the store take no memory in the node ({sessions})");
     }
 
-    /// <returns>The median of the node's heap samples, in bytes.</returns>
-    private async Task<long> RunAsync(string shape, int enqueued, int succeeded)
+    /// <returns>The median of the node's heap samples, in bytes, and the node's sessions at the server when they were taken.</returns>
+    private async Task<(long Heap, long Sessions)> RunAsync(string shape, int enqueued, int succeeded)
     {
         await using var db = await server.CreateDatabaseAsync();
         var statistics = await StatementStatistics.IsAvailableAsync(db);
@@ -110,7 +117,7 @@ public sealed class MemoryFootprintTests(PostgresServer server)
 
             running.Should().Be(InFlight, "the node held its jobs for the whole run");
             exitCode.Should().Be(0, "the node stops cleanly when asked");
-            return median;
+            return (median, sessions);
         }
         finally
         {

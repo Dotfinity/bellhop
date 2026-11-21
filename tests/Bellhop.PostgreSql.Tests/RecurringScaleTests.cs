@@ -2,6 +2,7 @@ using System.Globalization;
 using Bellhop.Scheduling;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 
 namespace Bellhop.PostgreSql.Tests;
@@ -89,38 +90,26 @@ public sealed class RecurringScaleTests(PostgresServer server)
         try
         {
             await using var store = StoreOf(db, role);
-            await using var node = await StartIdleAsync(db, store);
-            await StatementStatistics.ResetAsync(db, role);
+            var (node, trigger) = await StartIdleAsync(db, store);
+            await using var disposing = node;
+            var evictions = await StatementStatistics.ResetAsync(db, role);
             var dueBefore = node.Store.DueReads;
             var fullBefore = node.Store.RecurringReads;
 
-            await RunPassesAsync([node], Passes);
-            var counted = await SettledAsync(db, role, node.Store.DueReads - dueBefore);
-
-            Report($"{Passes}+ trigger passes over {Definitions} definitions: the node read the due jobs {node.Store.DueReads - dueBefore} times, the server ran:");
-            ReportRecurringStatements(counted);
-            var due = Calls(counted, Sql.GetDueRecurringJobs);
-            due.Should().Be(node.Store.DueReads - dueBefore, "each due read is one statement at the server");
-            due.Should().BeGreaterThanOrEqualTo(Passes);
-            Calls(counted, Sql.GetRecurringJobs).Should().Be(0, "a trigger pass never reads every definition");
-            (node.Store.RecurringReads - fullBefore).Should().Be(0);
-
-            // Not a poll: each heartbeat's reconciliation pass reads every definition. Reported, as its cost grows with them.
-            await StatementStatistics.ResetAsync(db, role);
-            var heartbeatsBefore = node.Store.SweepCalls;
-            fullBefore = node.Store.RecurringReads;
-            for (var pass = 0; pass < 2; pass++)
+            for (var pass = 0; pass < Passes; pass++)
             {
-                var sweeps = node.Store.SweepCalls;
-                var reads = node.Store.RecurringReads;
-                await Eventually.Async(() => node.Store.SweepCalls > sweeps, "the node began a heartbeat pass", () => node.Clock.Advance(node.HeartbeatInterval));
-                await Eventually.Async(() => node.Store.RecurringReads > reads, "the heartbeat pass reconciled", timeout: TimeSpan.FromSeconds(120));
+                await RunPassAsync(node, trigger);
             }
 
-            var heartbeat = await SettledFullReadsAsync(db, role, () => node.Store.RecurringReads - fullBefore);
-            Report(FormattableString.Invariant(
-                $"{node.Store.SweepCalls - heartbeatsBefore} heartbeat passes (every {node.HeartbeatInterval}): the node read every definition {node.Store.RecurringReads - fullBefore} times;"));
-            ReportRecurringStatements(heartbeat);
+            var reads = node.Store.DueReads - dueBefore;
+            var counted = await SettledAsync(db, role, evictions, () => reads);
+
+            Report($"{Passes} trigger passes over {Definitions} definitions: the node read the due jobs {reads} times, the server ran:");
+            ReportRecurringStatements(counted);
+            reads.Should().Be(Passes, "each pass reads the due jobs once");
+            Calls(counted, Sql.GetDueRecurringJobs).Should().Be(Passes, "each due read is one statement at the server");
+            Calls(counted, Sql.GetRecurringJobs).Should().Be(0, "a trigger pass never reads every definition");
+            (node.Store.RecurringReads - fullBefore).Should().Be(0);
         }
         finally
         {
@@ -145,25 +134,34 @@ public sealed class RecurringScaleTests(PostgresServer server)
         {
             await using var storeA = StoreOf(db, roles[0]);
             await using var storeB = StoreOf(db, roles[1]);
-            await using var a = await StartIdleAsync(db, storeA);
-            await using var b = await StartIdleAsync(db, storeB);
-            JobNode[] nodes = [a, b];
+            var a = await StartIdleAsync(db, storeA);
+            await using var disposingA = a.Node;
+            var b = await StartIdleAsync(db, storeB);
+            await using var disposingB = b.Node;
+            (JobNode Node, TriggerWaitClock Trigger)[] nodes = [a, b];
+            var evictions = new List<long>();
             foreach (var role in roles)
             {
-                await StatementStatistics.ResetAsync(db, role);
+                evictions.Add(await StatementStatistics.ResetAsync(db, role));
             }
 
-            var before = nodes.Select(n => n.Store.DueReads).ToArray();
-            await RunPassesAsync(nodes, Passes);
+            var before = nodes.Select(n => n.Node.Store.DueReads).ToArray();
+            for (var pass = 0; pass < Passes; pass++)
+            {
+                foreach (var (node, trigger) in nodes)
+                {
+                    await RunPassAsync(node, trigger);
+                }
+            }
 
             for (var i = 0; i < nodes.Length; i++)
             {
-                var reads = nodes[i].Store.DueReads - before[i];
-                var counted = await SettledAsync(db, roles[i], reads);
+                var reads = nodes[i].Node.Store.DueReads - before[i];
+                var counted = await SettledAsync(db, roles[i], evictions[i], () => reads);
                 Report($"Node {i + 1} of 2 read the due jobs {reads} times; the server ran:");
                 ReportRecurringStatements(counted);
-                Calls(counted, Sql.GetDueRecurringJobs).Should().Be(reads, $"each due read of node {i + 1} is one statement at the server");
-                reads.Should().BeGreaterThanOrEqualTo(Passes);
+                reads.Should().Be(Passes, $"each pass of node {i + 1} reads the due jobs once");
+                Calls(counted, Sql.GetDueRecurringJobs).Should().Be(Passes, $"each due read of node {i + 1} is one statement at the server");
             }
         }
         finally
@@ -192,16 +190,15 @@ public sealed class RecurringScaleTests(PostgresServer server)
         try
         {
             await using var store = StoreOf(db, role);
-            await using var node = await StartIdleAsync(db, store);
+            var (node, trigger) = await StartIdleAsync(db, store);
+            await using var disposing = node;
             await MakeDueAsync(db);
-            await StatementStatistics.ResetAsync(db, role);
+            var evictions = await StatementStatistics.ResetAsync(db, role);
             var before = node.Store.DueReads;
 
-            await Eventually.Async(() => node.Store.DueReads > before, "the node ran a trigger pass", () => node.Clock.Advance(node.PollInterval));
-            await Polling.UntilAsync(
-                async () => await db.ScalarAsync<long>(DueNamesWhere("next_run_at > now()")) == Due,
-                $"the pass triggered the {Due} due definitions");
-            var counted = await SettledAsync(db, role, node.Store.DueReads - before);
+            // The duty waits again only once the pass has ended, its writes done and with no read again at once.
+            await RunPassAsync(node, trigger);
+            var counted = await SettledAsync(db, role, evictions, () => node.Store.DueReads - before);
 
             Report($"One pass with {Due} of {Definitions} definitions due; the server ran:");
             ReportRecurringStatements(counted);
@@ -272,79 +269,67 @@ public sealed class RecurringScaleTests(PostgresServer server)
         new(StatementStatistics.ConnectionStringOf(db, role), new PostgreSqlStoreOptions(), NullLoggerFactory.Instance);
 
     /// <summary>
-    /// A worker node that claims nothing, started and settled: its start-up reads and first heartbeat pass are done and
-    /// its trigger duty waits for its clock, so nothing it counts is in flight until the test moves the clock.
+    /// A heartbeat runs the reconciliation pass, which reads every definition. With an hour's lease and node loss the next
+    /// one is 20 minutes away, far past the few PollIntervals a test moves the clock.
     /// </summary>
-    private static async Task<JobNode> StartIdleAsync(TestDatabase db, PostgreSqlJobStore store)
+    private static Dictionary<string, string?> NoHeartbeatInTheWindow() => new()
     {
-        var node = await JobNode.StartAsync(store, worker: true, claims: false, clock: await db.NowAsync());
-        await Eventually.Async(
-            () => node.Store.DueReads >= 1 && node.Store.SweepCalls >= 1 && node.Store.RecurringReads >= 3,
-            "the node ran its start-up reads, a heartbeat pass and a trigger pass",
-            timeout: TimeSpan.FromSeconds(60));
-        return node;
-    }
+        ["Bellhop:LeaseDuration"] = "01:00:00",
+        ["Bellhop:NodeLostAfter"] = "01:00:00",
+    };
 
-    /// <summary>Moves each node's clock on, by its PollInterval, until each has read the due jobs <paramref name="passes"/> more times.</summary>
-    private static Task RunPassesAsync(IReadOnlyList<JobNode> nodes, int passes)
+    /// <summary>
+    /// A worker node that claims nothing, started and settled: its start-up reads, its first heartbeat pass and its first
+    /// trigger pass are done, and the trigger duty waits for the clock, so nothing it counts is in flight until the test
+    /// moves the clock.
+    /// </summary>
+    private static async Task<(JobNode Node, TriggerWaitClock Trigger)> StartIdleAsync(TestDatabase db, PostgreSqlJobStore store)
     {
-        var before = nodes.Select(n => n.Store.DueReads).ToArray();
-        return Eventually.Async(
-            () => nodes.Select((n, i) => n.Store.DueReads >= before[i] + passes).All(done => done),
-            $"every node ran {passes} more trigger passes",
-            () =>
-            {
-                for (var i = 0; i < nodes.Count; i++)
-                {
-                    if (nodes[i].Store.DueReads < before[i] + passes)
-                    {
-                        nodes[i].Clock.Advance(nodes[i].PollInterval);
-                    }
-                }
-            });
+        var time = new FakeTimeProvider(await db.NowAsync());
+        var trigger = new TriggerWaitClock(time);
+        var node = await JobNode.StartAsync(
+            store,
+            worker: true,
+            claims: false,
+            configuration: NoHeartbeatInTheWindow(),
+            nodeClock: time,
+            configure: bellhop => bellhop.Services.AddSingleton<TimeProvider>(trigger));
+        try
+        {
+            await Eventually.Async(
+                () => trigger.Waits >= 1 && node.Store.SweepCalls >= 1 && node.Store.RecurringReads >= 3,
+                "the node ran its start-up reads, a heartbeat pass and a trigger pass",
+                timeout: TimeSpan.FromSeconds(60));
+        }
+        catch
+        {
+            await node.DisposeAsync();
+            throw;
+        }
+
+        return (node, trigger);
     }
 
     /// <summary>
-    /// The role's statements once the server has counted as many due statements as the node made due reads: a pass the
-    /// last clock move started may still be running when the node's count is read.
+    /// Moves the node's clock on by one PollInterval, which ends the trigger duty's wait, and waits until the pass that
+    /// starts has ended and the duty waits again: exactly one pass.
     /// </summary>
-    private static async Task<IReadOnlyList<(string Query, long Calls, double TotalMilliseconds)>> SettledAsync(TestDatabase db, string role, int dueReads)
+    private static async Task RunPassAsync(JobNode node, TriggerWaitClock trigger)
     {
-        IReadOnlyList<(string Query, long Calls, double TotalMilliseconds)> counted = [];
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
-        do
-        {
-            counted = await StatementStatistics.ReadAsync(db, role);
-            if (Calls(counted, Sql.GetDueRecurringJobs) == dueReads)
-            {
-                break;
-            }
-
-            await Task.Delay(50, Ct);
-        }
-        while (DateTime.UtcNow < deadline);
-
-        return counted;
+        var waits = trigger.Waits;
+        node.Clock.Advance(node.PollInterval);
+        await Eventually.Async(() => trigger.Waits > waits, "the trigger pass ended and the duty waits again", timeout: TimeSpan.FromSeconds(60));
     }
 
-    private static async Task<IReadOnlyList<(string Query, long Calls, double TotalMilliseconds)>> SettledFullReadsAsync(
-        TestDatabase db, string role, Func<int> fullReads)
+    /// <summary>The role's statements once the server has counted as many due statements as the node made due reads.</summary>
+    private static async Task<IReadOnlyList<(string Query, long Calls, double TotalMilliseconds)>> SettledAsync(
+        TestDatabase db, string role, long evictions, Func<int> dueReads)
     {
-        IReadOnlyList<(string Query, long Calls, double TotalMilliseconds)> counted = [];
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
-        do
-        {
-            counted = await StatementStatistics.ReadAsync(db, role);
-            if (Calls(counted, Sql.GetRecurringJobs) == fullReads())
-            {
-                break;
-            }
-
-            await Task.Delay(50, Ct);
-        }
-        while (DateTime.UtcNow < deadline);
-
-        return counted;
+        await Polling.UntilAsync(
+            async () => Calls(await StatementStatistics.ReadAsync(db, role, evictions), Sql.GetDueRecurringJobs) == dueReads(),
+            "the server counted as many due statements as the node made due reads",
+            TimeSpan.FromSeconds(15));
+        return await StatementStatistics.ReadAsync(db, role, evictions);
     }
 
     private static long Calls(IReadOnlyList<(string Query, long Calls, double TotalMilliseconds)> statements, string sql) =>

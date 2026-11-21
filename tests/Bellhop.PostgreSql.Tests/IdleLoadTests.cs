@@ -36,6 +36,7 @@ public sealed class IdleLoadTests(PostgresServer server)
         var pollInterval = TimeSpan.FromSeconds(pollSeconds);
         var roles = new List<string>();
         var hosts = new List<IHost>();
+        var evictions = new List<long>();
         try
         {
             for (var n = 0; n < nodeCount; n++)
@@ -55,15 +56,15 @@ public sealed class IdleLoadTests(PostgresServer server)
                 await Polling.UntilAsync(
                     async () => (await StatementStatistics.ReadAsync(db, role)).Where(s => StatementStatistics.IsPoll(s.Query)).Sum(s => s.Calls) >= 2,
                     $"{role} is idle and polling");
-                await StatementStatistics.ResetAsync(db, role);
+                evictions.Add(await StatementStatistics.ResetAsync(db, role));
             }
 
             var window = Stopwatch.StartNew();
             await Task.Delay(pollInterval * PollIntervalsInTheWindow, Ct);
             var counts = new List<IReadOnlyList<(string Query, long Calls, double TotalMilliseconds)>>();
-            foreach (var role in roles)
+            for (var n = 0; n < roles.Count; n++)
             {
-                counts.Add(await StatementStatistics.ReadAsync(db, role));
+                counts.Add(await StatementStatistics.ReadAsync(db, roles[n], evictions[n]));
             }
 
             var elapsed = window.Elapsed;

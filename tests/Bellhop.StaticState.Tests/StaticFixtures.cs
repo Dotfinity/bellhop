@@ -102,6 +102,23 @@ internal static class StaticFixtures
         internal static readonly List<T> Items = [];
     }
 
+    /// <summary>Pointers, which the scan must judge by their type and never read through.</summary>
+    internal static unsafe class Pointers
+    {
+        internal static readonly int* Address = null;
+        internal static readonly delegate*<int> Function = &Zero;
+        internal static readonly Box Holder = new();
+
+        private static int Zero() => 0;
+
+        internal sealed class Box
+        {
+            internal readonly int* Address;
+
+            public Box() => Address = null;
+        }
+    }
+
     internal static class OneOffender
     {
         internal const string Ignored = "constant";

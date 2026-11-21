@@ -45,6 +45,12 @@ public static class StaticStateScan
             return "not readonly";
         }
 
+        // Whatever it points at can change, and reading through it could recurse without end.
+        if (IsPointer(field.FieldType))
+        {
+            return "pointer";
+        }
+
         if (field.DeclaringType!.ContainsGenericParameters)
         {
             return IsImmutableType(field.FieldType)
@@ -124,6 +130,11 @@ public static class StaticStateScan
             return null;
         }
 
+        if (value is Pointer)
+        {
+            return "pointer";
+        }
+
         if (value is Task || type == typeof(ValueTask) || IsGeneric(type, typeof(ValueTask<>)))
         {
             return "Task";
@@ -195,6 +206,11 @@ public static class StaticStateScan
                     return $"field {declaring.Name}.{field.Name} of the value is not readonly";
                 }
 
+                if (IsPointer(field.FieldType))
+                {
+                    return $"field {declaring.Name}.{field.Name} of the value: pointer";
+                }
+
                 if (JudgeValue(field.GetValue(value), visited) is { } reason)
                 {
                     return $"field {declaring.Name}.{field.Name} of the value: {reason}";
@@ -225,6 +241,8 @@ public static class StaticStateScan
 
         return false;
     }
+
+    private static bool IsPointer(Type type) => type.IsPointer || type.IsFunctionPointer || type.IsUnmanagedFunctionPointer;
 
     private static bool IsGeneric(Type type, Type definition) => type.IsGenericType && type.GetGenericTypeDefinition() == definition;
 }

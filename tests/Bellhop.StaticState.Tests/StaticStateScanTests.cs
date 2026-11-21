@@ -104,6 +104,18 @@ public sealed class StaticStateScanTests
         StaticStateScan.Judge(Field(generic, nameof(StaticFixtures.Generic<int>.Items))).Should().Be("List`1 on an open generic type, whose value cannot be read");
     }
 
+    [Theory]
+    [InlineData("Address", "pointer")]
+    [InlineData("Function", "pointer")]
+    [InlineData("Holder", "field Box.Address of the value: pointer")]
+    [Trait("Req", "NFR-53")]
+    public void Judge_APointerField_IsSharedState_AndIsNotReadThrough(string fieldName, string reason)
+    {
+        var field = Field(typeof(StaticFixtures.Pointers), fieldName);
+
+        StaticStateScan.Judge(field).Should().Be(reason);
+    }
+
     [Fact]
     [Trait("Req", "NFR-53")]
     public void Scan_ReportsEachOffender_WithItsAssemblyTypeFieldAndReason_AndSkipsConstants()

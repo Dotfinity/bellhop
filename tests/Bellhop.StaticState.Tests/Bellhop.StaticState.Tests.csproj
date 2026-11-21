@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <RootNamespace>Bellhop.StaticState.Tests</RootNamespace>
+    <!-- For the pointer fixtures the scan's rule is proved on. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <!-- Every package under src/, so the scan reads each one's statics; the scan fails for a package missing here. -->

@@ -8,8 +8,10 @@ namespace Bellhop.PostgreSql.Tests;
 /// The plan of the read every occurrence decision makes, of a name's waiting occurrences and its started ones whose job
 /// is active, at volume. Occurrences are never removed, so one name's history grows for as long as it runs, while the
 /// active jobs of all names are few or many. Each plan runs in a transaction that is rolled back, since the statement
-/// locks the jobs it finds.
+/// locks the jobs it finds. Seeding hundreds of thousands of rows loads the server, so the class runs with the
+/// measurements.
 /// </summary>
+[Collection(Measurements.Name)]
 public sealed class OccurrenceVolumeTests(PostgresServer server)
 {
     private const string Hot = "tenant-00042/report";

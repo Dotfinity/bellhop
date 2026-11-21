@@ -27,12 +27,12 @@ public sealed class DashboardIdleLoadTests(PostgresServer server)
             await migrating.GetSchemaAsync(Ct);
         }
 
-        var mappedRole = await CreateRoleAsync(db);
-        var unmappedRole = await CreateRoleAsync(db);
+        var mappedRole = await StatementStatistics.CreateLoginRoleAsync(db, "dash");
+        var unmappedRole = await StatementStatistics.CreateLoginRoleAsync(db, "dash");
         try
         {
-            await using var mapped = await DashboardHost.StartAsync(As(db, mappedRole), bellhop: b => b.AddClient(), pollInterval: PollInterval);
-            await using var unmapped = await DashboardHost.StartAsync(As(db, unmappedRole), mapped: false, bellhop: b => b.AddClient(), pollInterval: PollInterval);
+            await using var mapped = await DashboardHost.StartAsync(StatementStatistics.ConnectionStringOf(db, mappedRole), bellhop: b => b.AddClient(), pollInterval: PollInterval);
+            await using var unmapped = await DashboardHost.StartAsync(StatementStatistics.ConnectionStringOf(db, unmappedRole), mapped: false, bellhop: b => b.AddClient(), pollInterval: PollInterval);
             await StatementStatistics.ResetAsync(db, mappedRole);
             await StatementStatistics.ResetAsync(db, unmappedRole);
 
@@ -59,20 +59,10 @@ public sealed class DashboardIdleLoadTests(PostgresServer server)
         finally
         {
             NpgsqlConnection.ClearAllPools();
-            await db.ExecuteAsync($"DROP ROLE IF EXISTS {mappedRole}");
-            await db.ExecuteAsync($"DROP ROLE IF EXISTS {unmappedRole}");
+            await StatementStatistics.DropRoleAsync(db, mappedRole);
+            await StatementStatistics.DropRoleAsync(db, unmappedRole);
         }
     }
-
-    private static async Task<string> CreateRoleAsync(TestDatabase db)
-    {
-        var role = $"dash_{Guid.NewGuid():N}"[..24];
-        await db.ExecuteAsync($"CREATE ROLE {role} LOGIN SUPERUSER PASSWORD '{SecretScan.CanaryPassword}'");
-        return role;
-    }
-
-    private static string As(TestDatabase db, string role) =>
-        new NpgsqlConnectionStringBuilder(db.ConnectionString) { Username = role, Password = SecretScan.CanaryPassword }.ConnectionString;
 
     /// <summary>The overview's two statements as <paramref name="role"/> ran them: the job counts, and the node records.</summary>
     private static async Task<(long Counts, long Nodes)> DashboardQueriesAsync(TestDatabase db, string role)
