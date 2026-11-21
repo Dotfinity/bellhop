@@ -367,7 +367,15 @@ Status: done (2026-11-21)
 
 ### What was verified
 
-GATE_PLACEHOLDER
+- **Final gate** (`bash eng/gate.sh` on the committed tree at 04d1b3f, rebased on main at 7014c44): 6664 tests, 6635 passed, 26 skipped (the opt-in runs), 3 failed. Log: `artifacts/gate-2.log`.
+  - `HttpJobSensitiveHeaderTests.ASensitiveHeadersValue_AppearsInNoLogLine_…`: it read the logs before the worker had logged JobDeadLettered, which comes after the store write the run waits for. It passed 5 of 5 alone, and is now steadied in a `test:` commit of its own (28cccfb).
+  - `NotificationDutyTests.AReloadOfTheConfiguredRules_…`: 5 evaluations where 4 were expected, under load. It passed 5 of 5 alone, and 31 of 31 with its class (`artifacts/rerun-2-core.log`, `artifacts/rerun-2-duty.log`). See the flakes below.
+  - `IdleLoadTests.AnIdleWorkerNode_PollsTheStoreAtMostOncePerPollInterval(nodeCount: 1, pollSeconds: 1)`, a known flake: 3 of 3 alone (`artifacts/rerun-2-idleload.log`).
+- **First gate** (the feature, before the review fixes): 6662 tests, 1 failed, the same IdleLoad case, which passed 3 of 3 alone. Logs: `artifacts/gate-1.log`, `artifacts/rerun-1-idleload.log`.
+- **Acceptance** (`BELLHOP_ACCEPTANCE=1`, against the final gate's packages): 25 of 25 passed in 3m 32s. Log: `artifacts/acceptance-st050.log`.
+- **Per-commit builds:** every commit was built on its own (`git rebase main --exec "dotnet build Bellhop.slnx …"`), and each one built. Log: `artifacts/per-commit-build.log`.
+- **Repeated runs:** the test writers ran the notification namespace (389 tests) several times in a row with no failure, and the PostgreSQL sending tests three times.
+- **Mutation checks:** the store writer's mutations were each caught: in memory, the due boundary, ignoring the pending test, dropping the LastError fallback, a case-insensitive rule match, and Sent/Failed moving the due time; on PostgreSQL, dropping `FOR UPDATE` and defeating the partial index. Without the sender fix, its regression test times out. Without the logging fix, the registration test sees the factory's log of the path.
 
 ### Assumed
 
@@ -394,7 +402,9 @@ GATE_PLACEHOLDER
 - **`notification_deliveries` retention** is still ST-051's. This story adds rows with every test and every alert.
 - **Retry delays on PostgreSQL:** this story passes its delay as microseconds, because Npgsql sends a day-long interval as days, which PostgreSQL adds in the session's time zone (23 or 25 hours across a DST change). The store's other interval parameters (job retry delays, leases) have the same exposure for durations of a day or more.
 - **Agent memory:** the agents wrote lesson files under `E:/Projects/bellhop/.claude/agent-memory/`, outside the worktree.
-- FLAKES_PLACEHOLDER
+- **Flakes under load:**
+  - `NotificationDutyTests.AReloadOfTheConfiguredRules_…` evaluated once more than it counts. Its pacing helper counts the duty's 20 s timers through `TimerRecordingClock`, which records a timer before creating it. The sender's loop adds work on the thread pool, which may widen that window. It did not reproduce alone. Making `TimerRecordingClock` record after `CreateTimer`, as `WaitRecordingClock` does, is the likely fix; it was not made here, because the cause was not shown.
+  - Seed 13 of the known `NotificationDutyTests` flake was not reproduced either (15 runs).
 
 ### Where to look hardest
 
