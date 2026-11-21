@@ -58,12 +58,13 @@ public sealed class InMemoryJobStore : IJobStore
             return byTime != 0 ? byTime : string.CompareOrdinal(x.Name, y.Name);
         });
 
-    /// <summary>Never completes: what a wait for work on this store waits for.</summary>
-    private static readonly Task NoNotification = new TaskCompletionSource().Task;
-
     private const int SchemaVersion = 1;
 
     private readonly object _gate = new();
+
+    /// <summary>Never completes: what a wait for work on this store waits for.</summary>
+    private readonly Task _noNotification = new TaskCompletionSource().Task;
+
     private readonly TimeProvider _timeProvider;
     private readonly Dictionary<(string Index, string Value), SortedSet<JobId>> _index = [];
     private readonly Dictionary<JobId, StoredJob> _jobs = [];
@@ -1169,7 +1170,7 @@ public sealed class InMemoryJobStore : IJobStore
 
     /// <inheritdoc/>
     /// <remarks>This store pushes no notifications, so the wait ends only when <paramref name="ct"/> is cancelled.</remarks>
-    public Task WaitForWorkAsync(CancellationToken ct) => NoNotification.WaitAsync(ct);
+    public Task WaitForWorkAsync(CancellationToken ct) => _noNotification.WaitAsync(ct);
 
     /// <inheritdoc/>
     public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct)

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Numerics;
 
@@ -30,10 +31,10 @@ public sealed class CronSchedule : ISchedule
     // TimeZoneInfo's limit on an offset, so an instant whose local time is a given one lies within this of it.
     private const long MaxOffsetTicks = 14 * TimeSpan.TicksPerHour;
 
-    private static readonly CronField Seconds = new("second", 0, 59, null);
-    private static readonly CronField Minutes = new("minute", 0, 59, null);
-    private static readonly CronField Hours = new("hour", 0, 23, null);
-    private static readonly CronField DaysOfMonth = new("day-of-month", 1, 31, null);
+    private static readonly CronField Seconds = new("second", 0, 59, []);
+    private static readonly CronField Minutes = new("minute", 0, 59, []);
+    private static readonly CronField Hours = new("hour", 0, 23, []);
+    private static readonly CronField DaysOfMonth = new("day-of-month", 1, 31, []);
     private static readonly CronField Months = new(
         "month", 1, 12, ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]);
 
@@ -41,7 +42,7 @@ public sealed class CronSchedule : ISchedule
     private static readonly CronField DaysOfWeek = new(
         "day-of-week", 0, 7, ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"]);
 
-    private static readonly int[] DaysInMonth = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    private static ReadOnlySpan<int> DaysInMonth => [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
     private readonly ulong _seconds;
     private readonly ulong _minutes;
@@ -377,16 +378,13 @@ public sealed class CronSchedule : ISchedule
             return number;
         }
 
-        if (field.Names is { } names)
+        var index = field.Names.IndexOf(text, 0, field.Names.Length, StringComparer.OrdinalIgnoreCase);
+        if (index >= 0)
         {
-            var index = Array.FindIndex(names, name => string.Equals(name, text, StringComparison.OrdinalIgnoreCase));
-            if (index >= 0)
-            {
-                return field.Min + index;
-            }
+            return field.Min + index;
         }
 
-        var allowed = field.Names is null ? "a number" : "a number or a name such as " + field.Names[1];
+        var allowed = field.Names.IsEmpty ? "a number" : "a number or a name such as " + field.Names[1];
         throw Invalid(expression, $"the {field.Name} field has \"{text}\" where {allowed} is expected");
     }
 
@@ -400,5 +398,6 @@ public sealed class CronSchedule : ISchedule
     private static FormatException Invalid(string expression, string problem) =>
         new($"The cron expression \"{expression}\" is not valid: {problem}.");
 
-    private sealed record CronField(string Name, int Min, int Max, string[]? Names);
+    // Names stand for the values from Min on; a field with none takes numbers only.
+    private sealed record CronField(string Name, int Min, int Max, ImmutableArray<string> Names);
 }

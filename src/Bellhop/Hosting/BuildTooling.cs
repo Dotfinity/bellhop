@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Reflection;
 
 namespace Bellhop.Hosting;
@@ -9,10 +10,10 @@ namespace Bellhop.Hosting;
 /// </summary>
 internal sealed class BuildTooling(string? entryAssemblyName)
 {
-    private static readonly string[] Tools = ["GetDocument.Insider", "ef"];
+    private static readonly FrozenSet<string> Tools = FrozenSet.Create(StringComparer.Ordinal, "GetDocument.Insider", "ef");
 
     public static BuildTooling FromEntryAssembly() => new(Assembly.GetEntryAssembly()?.GetName().Name);
 
     /// <summary>The tool this process is, or null when it is not one.</summary>
-    public string? Tool { get; } = Array.Find(Tools, tool => string.Equals(tool, entryAssemblyName, StringComparison.Ordinal));
+    public string? Tool { get; } = entryAssemblyName is not null && Tools.Contains(entryAssemblyName) ? entryAssemblyName : null;
 }

@@ -133,7 +133,7 @@ public sealed class BellhopTestHarness : IAsyncDisposable
 
         var collection = new ServiceCollection();
         collection.AddSingleton<TimeProvider>(time);
-        collection.AddSingleton(RetryJitter.None);
+        collection.AddSingleton(RetryJitter.CreateNone());
 
         // One id for every harness, so histories read the same on every run; harnesses share no store.
         collection.AddSingleton(new NodeIdentity("bellhop-test-harness", 0, Guid.Empty));

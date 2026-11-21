@@ -361,7 +361,7 @@ public sealed class BellhopBuilder
     private void AddExecution()
     {
         Services.TryAddSingleton<JobExecutor>();
-        Services.TryAddSingleton(RetryJitter.Random);
+        Services.TryAddSingleton(_ => RetryJitter.CreateRandom());
         Services.TryAddSingleton<RetryDecider>();
         Services.TryAddSingleton<IRetryPolicy, DefaultRetryPolicy>();
         Services.TryAddSingleton<InlineRunner>();
