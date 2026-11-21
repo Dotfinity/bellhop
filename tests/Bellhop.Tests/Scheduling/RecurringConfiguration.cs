@@ -1,3 +1,4 @@
+using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
 using Bellhop.Serialization;
@@ -80,7 +81,7 @@ internal static class RecurringConfiguration
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var read = new RecurringJobsConfiguration();
-        new RecurringJobsConfigurationSource(configuration).Configure(read);
+        new KeyedConfigurationSource<RecurringJobsConfiguration>(configuration, RecurringJobsConfiguration.SectionPath).Configure(read);
         return read;
     }
 

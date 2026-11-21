@@ -1,0 +1,45 @@
+using System.Globalization;
+using System.Text;
+
+namespace Bellhop.Hosting;
+
+/// <summary>Reads and quotes the text values of configuration entries, for the readers of keyed sections.</summary>
+internal static class ConfigurationText
+{
+    /// <summary>Quotes a value from configuration, with each control character written as an escape, so a problem's message never carries one into a log.</summary>
+    public static string Quote(string value)
+    {
+        var quoted = new StringBuilder(value.Length + 2).Append('"');
+        foreach (var c in value)
+        {
+            if (char.IsControl(c))
+            {
+                quoted.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:x4}");
+            }
+            else
+            {
+                quoted.Append(c);
+            }
+        }
+
+        return quoted.Append('"').ToString();
+    }
+
+    /// <summary>
+    /// Reads an enum member by its name, ignoring case. Never a number, which would bind any value, defined or not, and
+    /// says nothing to whoever reads the entry; nor a comma-separated list, which Enum.TryParse reads as a combination.
+    /// </summary>
+    public static bool TryReadEnumName<TEnum>(string text, out TEnum value)
+        where TEnum : struct, Enum
+    {
+        var trimmed = text.Trim();
+        if (Enum.GetNames<TEnum>().FirstOrDefault(n => string.Equals(n, trimmed, StringComparison.OrdinalIgnoreCase)) is { } name)
+        {
+            value = Enum.Parse<TEnum>(name);
+            return true;
+        }
+
+        value = default;
+        return false;
+    }
+}

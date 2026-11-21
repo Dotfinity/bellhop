@@ -66,7 +66,9 @@ public static class BellhopServiceCollectionExtensions
         services.TryAddSingleton<JobEventDispatcher>();
         services.TryAddSingleton<HealthSignals>();
         services.TryAddSingleton<DeclaredRecurringJobs>();
-        AddRecurringJobsConfiguration(services);
+
+        // Read through IOptionsMonitor, so a reload applies; BellhopOptions themselves are read once, at start.
+        KeyedConfigurationSource<RecurringJobsConfiguration>.Register(services, RecurringJobsConfiguration.SectionPath);
         services.TryAddSingleton<RecurringOccurrences>();
         services.TryAddSingleton<RecurringMissReports>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringDefinitionCheck>());
@@ -86,15 +88,5 @@ public static class BellhopServiceCollectionExtensions
 
         services.AddHostedService<BellhopHostedService>();
         return registration;
-    }
-
-    // The recurring jobs of Bellhop:RecurringJobs are read through IOptionsMonitor, which needs the change token source
-    // to see a reload; BellhopOptions themselves are read once, at start.
-    private static void AddRecurringJobsConfiguration(IServiceCollection services)
-    {
-        services.AddOptions<RecurringJobsConfiguration>();
-        services.AddSingleton(provider => new RecurringJobsConfigurationSource(provider.GetService<IConfiguration>()));
-        services.AddSingleton<IConfigureOptions<RecurringJobsConfiguration>>(provider => provider.GetRequiredService<RecurringJobsConfigurationSource>());
-        services.AddSingleton<IOptionsChangeTokenSource<RecurringJobsConfiguration>>(provider => provider.GetRequiredService<RecurringJobsConfigurationSource>());
     }
 }

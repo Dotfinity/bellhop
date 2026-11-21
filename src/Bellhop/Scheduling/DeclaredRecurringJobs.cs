@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
+using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Serialization;
 using Bellhop.Storage;
@@ -180,7 +181,7 @@ internal sealed class DeclaredRecurringJobs : IDisposable
             else if (code.ContainsKey(job.Name))
             {
                 problems.Add(
-                    $"The recurring job {ConfiguredRecurringJobReader.Quote(job.Name)} is declared both in code and in configuration " +
+                    $"The recurring job {ConfigurationText.Quote(job.Name)} is declared both in code and in configuration " +
                     $"section {RecurringJobsConfiguration.SectionPath}; a name is declared in one of them only, so remove the other.");
             }
             else

@@ -1,7 +1,7 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Text;
+using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Serialization;
 using Bellhop.Storage;
@@ -53,7 +53,7 @@ internal static class ConfiguredRecurringJobReader
     /// <param name="job">The job, when the entry is valid.</param>
     /// <param name="problem">The problem, a sentence that names the job, when it is not.</param>
     public static bool TryBuild(
-        RecurringJobEntry entry,
+        ConfigurationEntry entry,
         JobRegistry jobs,
         JobPayloads payloads,
         [NotNullWhen(true)] out DeclaredRecurringJob? job,
@@ -61,31 +61,12 @@ internal static class ConfiguredRecurringJobReader
     {
         job = null;
         problem = FindProblem(entry, jobs, payloads, ref job) is { } found
-            ? $"The recurring job {Quote(entry.Name)} in configuration section {RecurringJobsConfiguration.SectionPath} {found}"
+            ? $"The recurring job {ConfigurationText.Quote(entry.Name)} in configuration section {RecurringJobsConfiguration.SectionPath} {found}"
             : null;
         return problem is null;
     }
 
-    /// <summary>Quotes a value from configuration, with each control character written as an escape.</summary>
-    public static string Quote(string value)
-    {
-        var quoted = new StringBuilder(value.Length + 2).Append('"');
-        foreach (var c in value)
-        {
-            if (char.IsControl(c))
-            {
-                quoted.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:x4}");
-            }
-            else
-            {
-                quoted.Append(c);
-            }
-        }
-
-        return quoted.Append('"').ToString();
-    }
-
-    private static string? FindProblem(RecurringJobEntry entry, JobRegistry jobs, JobPayloads payloads, ref DeclaredRecurringJob? job)
+    private static string? FindProblem(ConfigurationEntry entry, JobRegistry jobs, JobPayloads payloads, ref DeclaredRecurringJob? job)
     {
         var settings = entry.Settings;
         if (NewJob.FindIdentifierProblem(entry.Name, NewJob.MaxNameLength) is { } nameProblem)
@@ -95,7 +76,7 @@ internal static class ConfiguredRecurringJobReader
 
         if (settings.Keys.FirstOrDefault(key => !Keys.Contains(key, StringComparer.OrdinalIgnoreCase)) is { } unknown)
         {
-            return $"has the setting {Quote(unknown)}, which Bellhop does not read. The settings of an entry are single values: " +
+            return $"has the setting {ConfigurationText.Quote(unknown)}, which Bellhop does not read. The settings of an entry are single values: " +
                 $"{string.Join(", ", Keys)}; the {PayloadKey} is the JSON text of the job.";
         }
 
@@ -106,7 +87,7 @@ internal static class ConfiguredRecurringJobReader
 
         if (!jobs.TryResolve(jobName, out var registration))
         {
-            return $"has the {JobKey} {Quote(jobName)}, which is not the job name or alias of a job type registered on this node.";
+            return $"has the {JobKey} {ConfigurationText.Quote(jobName)}, which is not the job name or alias of a job type registered on this node.";
         }
 
         if (!settings.TryGetValue(ScheduleKey, out var scheduleText))
@@ -119,7 +100,7 @@ internal static class ConfiguredRecurringJobReader
         {
             if (settings.TryGetValue(key, out var text) && text.Any(char.IsControl))
             {
-                return $"has the {key} {Quote(text)}, which holds a control character.";
+                return $"has the {key} {ConfigurationText.Quote(text)}, which holds a control character.";
             }
         }
 
@@ -200,7 +181,6 @@ internal static class ConfiguredRecurringJobReader
         return null;
     }
 
-    // By name only: a number would bind any value, defined or not, and says nothing to whoever reads the entry.
     private static TEnum ReadEnum<TEnum>(IReadOnlyDictionary<string, string> settings, string key, TEnum fallback, ref string? problem)
         where TEnum : struct, Enum
     {
@@ -209,14 +189,12 @@ internal static class ConfiguredRecurringJobReader
             return fallback;
         }
 
-        // Matched against the names, since Enum.TryParse also reads a comma-separated list of names as their combination.
-        var trimmed = text.Trim();
-        if (Enum.GetNames<TEnum>().FirstOrDefault(n => string.Equals(n, trimmed, StringComparison.OrdinalIgnoreCase)) is { } name)
+        if (ConfigurationText.TryReadEnumName<TEnum>(text, out var value))
         {
-            return Enum.Parse<TEnum>(name);
+            return value;
         }
 
-        problem = $"has the {key} {Quote(text)}, which is not one of {string.Join(", ", Enum.GetNames<TEnum>())}.";
+        problem = $"has the {key} {ConfigurationText.Quote(text)}, which is not one of {string.Join(", ", Enum.GetNames<TEnum>())}.";
         return fallback;
     }
 
@@ -232,7 +210,7 @@ internal static class ConfiguredRecurringJobReader
             return value;
         }
 
-        problem = $"has the {key} {Quote(text)}, which is not a whole number.";
+        problem = $"has the {key} {ConfigurationText.Quote(text)}, which is not a whole number.";
         return fallback;
     }
 
@@ -248,7 +226,7 @@ internal static class ConfiguredRecurringJobReader
             return value;
         }
 
-        problem = $"has the {key} {Quote(text)}, which is not true or false.";
+        problem = $"has the {key} {ConfigurationText.Quote(text)}, which is not true or false.";
         return false;
     }
 
@@ -267,7 +245,7 @@ internal static class ConfiguredRecurringJobReader
             return instant;
         }
 
-        problem = $"has the {key} {Quote(text)}, which is not an instant with its offset, such as 2026-12-01T00:00:00Z or " +
+        problem = $"has the {key} {ConfigurationText.Quote(text)}, which is not an instant with its offset, such as 2026-12-01T00:00:00Z or " +
             "2026-12-01T00:00:00+01:00.";
         return null;
     }

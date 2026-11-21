@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Bellhop.Hosting;
 using Bellhop.Logging;
 using Bellhop.Nodes;
 using Bellhop.Storage;
@@ -137,7 +138,7 @@ internal sealed class RecurringReconciler(
                 .Where(name => stored.GetValueOrDefault(name) is { Origin: RecurringJobOrigin.Runtime })
                 .Order(StringComparer.Ordinal)
                 .Select(name =>
-                    $"The recurring job {ConfiguredRecurringJobReader.Quote(name)} in configuration has the name of a recurring job " +
+                    $"The recurring job {ConfigurationText.Quote(name)} in configuration has the name of a recurring job " +
                     "already defined at runtime. Rename the entry, or remove the runtime-defined job with IRecurringJobManager.RemoveAsync.")];
         }
 
@@ -177,7 +178,7 @@ internal sealed class RecurringReconciler(
 
     private static string Names(IEnumerable<string> names)
     {
-        var quoted = string.Join(", ", names.Select(ConfiguredRecurringJobReader.Quote));
+        var quoted = string.Join(", ", names.Select(ConfigurationText.Quote));
         return quoted.Length == 0 ? "none" : quoted;
     }
 
