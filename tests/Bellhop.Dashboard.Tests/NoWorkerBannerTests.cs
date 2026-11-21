@@ -124,17 +124,20 @@ public sealed class NoWorkerBannerTests
     [Trait("Req", "TECH-12")]
     public async Task OverGeneratedHeartbeatsStopsAndClockMoves_RunningIsExactlyWhetherAHeartbeatIsWithinNodeLostAfter()
     {
-        TimeSpan[] advances =
-        [
-            TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(2),
-            NodeLostAfter - TimeSpan.FromSeconds(1), NodeLostAfter, NodeLostAfter + TimeSpan.FromSeconds(1),
-        ];
         string[] workers = ["worker-a", "worker-b", "worker-c"];
         var exactlyAtTheEdge = 0;
 
         await RandomCases.ForAllAsync(Cases, async random =>
         {
             await using var app = await OverviewApp.StartAsync();
+
+            // Every step is at least PollInterval, so no read is answered from the cache; some land exactly on the edge.
+            var poll = app.PollInterval;
+            TimeSpan[] advances =
+            [
+                poll, poll * 30, poll * 60, poll * 120, NodeLostAfter - poll, NodeLostAfter, NodeLostAfter + poll,
+            ];
+            advances.Should().OnlyContain(a => a >= poll);
             var sending = workers.ToHashSet(StringComparer.Ordinal);
             var heartbeats = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
             var steps = new List<string>();
@@ -226,16 +229,18 @@ public sealed class NoWorkerBannerTests
     [Trait("Req", "NFR-41")]
     public async Task OnAnOpenStream_TheConditionComesUpWhenTheHeartbeatAgesPastNodeLostAfter_AndGoesWhenAWorkerReturns()
     {
-        await using var app = await OverviewApp.StartAsync();
+        // Shorter than a stream's lifetime, so the whole change is seen on one open response.
+        var nodeLostAfter = TimeSpan.FromMinutes(1);
+        await using var app = await OverviewApp.StartAsync(options: o => o.NodeLostAfter = nodeLostAfter);
         await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("worker-1", []), Ct);
         var seen = app.Clock.GetUtcNow();
         await using var stream = await app.OpenStreamAsync();
         Worker(await stream.NextOverviewAsync()).Should().Be(new WorkerStatus(true, seen));
 
-        var lost = await app.RunUntilNextOverviewAsync(stream, TimeSpan.FromSeconds(10));
+        var lost = await app.RunUntilNextOverviewAsync(stream, TimeSpan.FromSeconds(1));
 
         Worker(lost).Should().Be(new WorkerStatus(false, seen));
-        (app.Clock.GetUtcNow() - seen).Should().BeGreaterThanOrEqualTo(NodeLostAfter);
+        (app.Clock.GetUtcNow() - seen).Should().BeGreaterThanOrEqualTo(nodeLostAfter);
 
         await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("worker-1", []), Ct);
         var back = app.Clock.GetUtcNow();

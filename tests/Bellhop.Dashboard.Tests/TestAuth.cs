@@ -19,6 +19,9 @@ internal static class TestAuth
     public const string ClaimType = "perm";
     public const string NameClaimTypeHeader = "X-Test-Name-Claim";
 
+    /// <summary>When the ticket the scheme issues expires, in its properties, as a cookie or token scheme sets it.</summary>
+    public const string ExpiresHeader = "X-Test-Expires";
+
     /// <summary>A second scheme, which policies name to judge only the principal it authenticates.</summary>
     public const string StrongScheme = "Strong";
     public const string StrongUserHeader = "X-Strong-User";
@@ -72,7 +75,13 @@ internal static class TestAuth
                 .Split(',', StringSplitOptions.RemoveEmptyEntries)
                 .Select(c => new Claim(ClaimType, c)));
             var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, Scheme.Name));
-            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, Scheme.Name)));
+            var properties = new AuthenticationProperties();
+            if (!strong && Request.Headers[ExpiresHeader].ToString() is { Length: > 0 } expires)
+            {
+                properties.ExpiresUtc = DateTimeOffset.Parse(expires, System.Globalization.CultureInfo.InvariantCulture);
+            }
+
+            return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, properties, Scheme.Name)));
         }
     }
 }

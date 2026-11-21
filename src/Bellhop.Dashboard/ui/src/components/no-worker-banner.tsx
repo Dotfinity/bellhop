@@ -11,7 +11,7 @@ export function noWorkerDetail(worker: WorkerStatus): string {
     : `The last worker was seen at ${formatUtc(worker.lastSeenAt)}.`;
 }
 
-// REQ-341: on every page while no node with the worker registered sent a heartbeat within NodeLostAfter.
+// Shown on every page while no node with the worker registered sent a heartbeat within NodeLostAfter.
 export function NoWorkerBanner({ worker }: { worker: WorkerStatus }) {
   if (worker.running) {
     return null;

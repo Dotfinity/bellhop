@@ -11,11 +11,11 @@ namespace Bellhop.Dashboard;
 
 /// <summary>
 /// The overview the JSON API and the live updates serve: job counts by state, the last minute's successes and failed
-/// attempts, the worker nodes, and whether a worker is running (REQ-307, REQ-341).
+/// attempts, the worker nodes, and whether a worker is running.
 /// </summary>
 /// <remarks>
 /// The store is read only for a request, never in the background, so a dashboard nobody views adds no store load
-/// (NFR-11). However many pages and streams are open, one read serves them all for a PollInterval.
+/// for it. However many pages and streams are open, one read serves them all for a PollInterval.
 /// </remarks>
 internal sealed class DashboardOverview(
     string path, NodeStore node, TimeProvider time, IOptions<BellhopOptions> options, ILogger logger, CancellationToken stopping)
@@ -27,7 +27,7 @@ internal sealed class DashboardOverview(
     private readonly Lock _gate = new();
     private readonly FailureStreak _failures = new(time);
     private Snapshot? _last;
-    private FailedRead? _failed;
+    private long? _failedAt;
     private Task<byte[]>? _reading;
 
     public TimeSpan PollInterval => options.Value.PollInterval;
@@ -48,9 +48,10 @@ internal sealed class DashboardOverview(
             }
 
             // A failed read answers for a PollInterval too, so an outage does not turn every request into a read.
-            if (_failed is { } failed && time.GetElapsedTime(failed.At) < PollInterval)
+            // Its own faulted task is handed out, so the exception is captured once however many requests rethrow it.
+            if (_failedAt is { } failedAt && time.GetElapsedTime(failedAt) < PollInterval && _reading is { IsFaulted: true } failed)
             {
-                return Task.FromException<byte[]>(failed.Exception);
+                return failed.WaitAsync(ct);
             }
 
             if (_reading is not { IsCompleted: false })
@@ -60,6 +61,13 @@ internal sealed class DashboardOverview(
                 {
                     _reading = Task.Run(ReadAsync, CancellationToken.None);
                 }
+
+                // Every waiter may have gone by the time a read fails; its exception is observed here all the same.
+                _reading.ContinueWith(
+                    static read => _ = read.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
             }
 
             reading = _reading;
@@ -96,13 +104,12 @@ internal sealed class DashboardOverview(
                 DashboardLog.OverviewReadStillFailing(logger, _display, _failures.Count, exception);
             }
 
-            var unavailable = new StoreUnavailableException("The store could not be read.", exception);
             lock (_gate)
             {
-                _failed = new FailedRead(unavailable, time.GetTimestamp());
+                _failedAt = time.GetTimestamp();
             }
 
-            throw unavailable;
+            throw new StoreUnavailableException("The store could not be read.", exception);
         }
 
         if (_failures.Succeeded() is > 0 and var failedReads)
@@ -113,7 +120,7 @@ internal sealed class DashboardOverview(
         lock (_gate)
         {
             _last = new Snapshot(overview, time.GetTimestamp());
-            _failed = null;
+            _failedAt = null;
         }
 
         return overview;
@@ -201,6 +208,4 @@ internal sealed class DashboardOverview(
     }
 
     private sealed record Snapshot(byte[] Json, long ReadAt);
-
-    private sealed record FailedRead(StoreUnavailableException Exception, long At);
 }

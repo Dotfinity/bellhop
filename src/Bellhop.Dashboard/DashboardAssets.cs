@@ -5,7 +5,7 @@ using Microsoft.Net.Http.Headers;
 namespace Bellhop.Dashboard;
 
 /// <summary>
-/// The front end's built files, embedded in the package (TECH-91) and served under the dashboard path with no static-file
+/// The front end's built files, embedded in the package and served under the dashboard path with no static-file
 /// set-up of the host's own. Each file is its own literal route, so no request path can name anything else.
 /// </summary>
 internal static class DashboardAssets
@@ -52,7 +52,7 @@ internal static class DashboardAssets
         var path = (context.Request.PathBase + context.Request.Path).Value ?? string.Empty;
         if (path.Length > 0 && !path.EndsWith('/'))
         {
-            // Relative to the request, so it holds whatever path base or proxy prefix is in front (NFR-47): the
+            // Relative to the request, so it holds whatever path base or proxy prefix is in front: the
             // page's relative asset and API URLs resolve under the dashboard only with the slash.
             var segment = path[(path.LastIndexOf('/') + 1)..];
             context.Response.StatusCode = StatusCodes.Status302Found;

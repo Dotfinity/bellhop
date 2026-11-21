@@ -1,4 +1,5 @@
 * text=auto
 *.sh text eol=lf
-# The dashboard's built front end is embedded byte for byte, so a checkout on any OS packs the same files.
+# The dashboard's front end builds and is embedded byte for byte, so a checkout on any OS packs the same files.
+src/Bellhop.Dashboard/ui/** text eol=lf
 src/Bellhop.Dashboard/ui/dist/** -text

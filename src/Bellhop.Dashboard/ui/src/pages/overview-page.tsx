@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { jobStates, type Overview } from "@/lib/api";
 import { formatCount, formatUtc, stateLabel } from "@/lib/format";
 
-// REQ-307: job counts by state, throughput, failures and worker nodes, as the store last reported them.
+// Job counts by state, throughput, failures and worker nodes, as the store last reported them.
 export function OverviewPage({ overview }: { overview: Overview | null }) {
   return (
     <>

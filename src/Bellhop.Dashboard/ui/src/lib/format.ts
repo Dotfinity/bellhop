@@ -14,7 +14,7 @@ export function stateLabel(state: string): string {
   return stateLabels[state] ?? state;
 }
 
-// In UTC and saying so: dates in the browser's time zone come with REQ-331.
+// In UTC and saying so: showing dates in the browser's time zone is a later change.
 export function formatUtc(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {

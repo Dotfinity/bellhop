@@ -107,22 +107,32 @@ internal sealed class EventStream : IAsyncDisposable
         return ValueTask.CompletedTask;
     }
 
-    /// <summary>One Server-Sent Events message: a comment when <see cref="Comment"/> is set, else an event.</summary>
-    public sealed record Message(string? Event, string? Data, string? Comment)
+    /// <summary>
+    /// One Server-Sent Events message: a comment when <see cref="Comment"/> is set, else an event; with the reconnection
+    /// time a retry field set, in milliseconds.
+    /// </summary>
+    public sealed record Message(string? Event, string? Data, string? Comment, int? Retry = null)
     {
         public bool IsComment => Comment is not null;
 
+        /// <summary>
+        /// One block, as an EventSource reads it: an event only when it has a data field. A block of comments and other
+        /// fields, such as retry, dispatches no event, so it is read as a comment.
+        /// </summary>
         public static Message Parse(IReadOnlyList<string> lines)
         {
-            if (lines.All(l => l.StartsWith(':')))
-            {
-                return new Message(null, null, string.Join('\n', lines.Select(l => l[1..].TrimStart())));
-            }
-
             string? name = null;
             var data = new List<string>();
-            foreach (var line in lines.Where(l => !l.StartsWith(':')))
+            var comments = new List<string>();
+            int? retry = null;
+            foreach (var line in lines)
             {
+                if (line.StartsWith(':'))
+                {
+                    comments.Add(line[1..].TrimStart());
+                    continue;
+                }
+
                 var colon = line.IndexOf(':', StringComparison.Ordinal);
                 var field = colon < 0 ? line : line[..colon];
                 var value = colon < 0 ? "" : line[(colon + 1)..];
@@ -135,10 +145,15 @@ internal sealed class EventStream : IAsyncDisposable
                     case "data":
                         data.Add(value);
                         break;
+                    case "retry" when int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var milliseconds):
+                        retry = milliseconds;
+                        break;
                 }
             }
 
-            return new Message(name ?? "message", string.Join('\n', data), null);
+            return data.Count > 0
+                ? new Message(name ?? "message", string.Join('\n', data), null, retry)
+                : new Message(null, null, string.Join('\n', comments), retry);
         }
     }
 }

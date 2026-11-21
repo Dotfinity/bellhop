@@ -1,5 +1,5 @@
 // The JSON API's overview, as openapi.json in the package describes it. Every URL is relative to the page, so the
-// dashboard works under any path base and behind a proxy (NFR-47).
+// dashboard works under any path base and behind a proxy.
 
 export const jobStates = [
   "scheduled",
@@ -52,6 +52,11 @@ export async function fetchOverview(signal?: AbortSignal): Promise<Overview> {
   const response = await fetch(overviewUrl, { headers: { Accept: "application/json" }, cache: "no-store", signal });
   if (!response.ok) {
     throw new ApiError(response.status);
+  }
+
+  // A host whose sign-in expired may redirect to its login page, which answers 200 with HTML.
+  if (!(response.headers.get("content-type") ?? "").startsWith("application/json")) {
+    throw new ApiError(401);
   }
 
   return (await response.json()) as Overview;

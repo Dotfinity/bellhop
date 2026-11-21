@@ -2,7 +2,7 @@ using Bellhop.Jobs;
 
 namespace Bellhop.Dashboard;
 
-/// <summary>Each job state's name in the JSON API, a contract (TECH-92): camel case, written without reflection.</summary>
+/// <summary>Each job state's name in the JSON API, a contract: camel case, written without reflection.</summary>
 internal static class JobStateText
 {
     public static string ToText(JobState state) => state switch

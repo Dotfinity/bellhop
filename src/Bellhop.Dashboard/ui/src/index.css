@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* The theme is a class on <html> (NFR-48): "dark", or none for light; system follows prefers-color-scheme in theme.ts. */
+/* The theme is a class on <html>: "dark", or none for light; system follows prefers-color-scheme in theme.ts. */
 @custom-variant dark (&:is(.dark *));
 
 /* shadcn/ui's new-york theme, neutral base colour. */
@@ -97,7 +97,7 @@
   }
 }
 
-/* No animation or transition at all when the operator asks for reduced motion (NFR-50, TECH-93's notes). */
+/* No animation or transition at all when the operator asks for reduced motion, Magic UI's included. */
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,

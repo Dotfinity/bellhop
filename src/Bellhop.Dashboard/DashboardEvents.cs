@@ -1,27 +1,40 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 
 namespace Bellhop.Dashboard;
 
 /// <summary>
-/// <c>GET {path}/api/events</c>: the live updates, a Server-Sent Events stream (TECH-89). It sends the overview as
-/// soon as it opens, and again each time it changes, checked once per PollInterval.
+/// <c>GET {path}/api/events</c>: the live updates, a Server-Sent Events stream. It sends the overview as soon as it
+/// can read it, and again each time it changes, checked once per PollInterval.
 /// </summary>
 /// <remarks>
-/// The stream reads the store only while it is open, through the overview's shared read. It ends when the client
-/// goes, or when the host stops so the stream does not hold up its shutdown.
+/// <para>
+/// The stream reads the store only while it is open, through the overview's shared read. It ends when the client goes,
+/// when the host stops, so the stream does not hold up its shutdown, and after <see cref="MaxLifetime"/>.
+/// </para>
+/// <para>
+/// The access check runs once, when the stream opens, so a stream must not outlive the grant it was opened with: a
+/// viewer who signs out, whose sign-in expires or whose role is removed would otherwise keep receiving the overview.
+/// It ends after <see cref="MaxLifetime"/>, or when the request's authentication ticket expires if that is sooner, and
+/// the browser's EventSource reconnects through the check again.
+/// </para>
 /// </remarks>
 internal sealed class DashboardEvents(DashboardOverview overview, TimeProvider time, CancellationToken stopping)
 {
     public const string ContentType = "text/event-stream";
 
+    /// <summary>The longest a stream stays open before its client has to reconnect, and pass the access check again.</summary>
+    public static readonly TimeSpan MaxLifetime = TimeSpan.FromMinutes(5);
+
     /// <summary>
-    /// The longest the stream stays silent: a comment then keeps proxies from closing it as idle, and shows the server
-    /// a client that went without closing its connection.
+    /// The longest the stream stays silent, even while a store read hangs: a comment then keeps proxies from closing it
+    /// as idle, and shows the server a client that went without closing its connection.
     /// </summary>
     public static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
 
-    private static readonly byte[] Opened = ": open\n\n"u8.ToArray();
+    // The retry field asks the browser to reconnect 2 s after the stream ends, rather than after its own default.
+    private static readonly byte[] Opened = ": open\nretry: 2000\n\n"u8.ToArray();
     private static readonly byte[] KeepAlive = ": keep-alive\n\n"u8.ToArray();
     private static readonly byte[] OverviewEvent = "event: overview\ndata: "u8.ToArray();
     private static readonly byte[] EventEnd = "\n\n"u8.ToArray();
@@ -36,8 +49,8 @@ internal sealed class DashboardEvents(DashboardOverview overview, TimeProvider t
         response.Headers["X-Accel-Buffering"] = "no";
         context.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
 
-        using var ending = CancellationTokenSource.CreateLinkedTokenSource(
-            context.RequestAborted, stopping);
+        using var expiry = new CancellationTokenSource(Lifetime(context), time);
+        using var ending = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping, expiry.Token);
         var ct = ending.Token;
         try
         {
@@ -46,16 +59,7 @@ internal sealed class DashboardEvents(DashboardOverview overview, TimeProvider t
             var lastWrite = time.GetTimestamp();
             while (true)
             {
-                byte[]? current = null;
-                try
-                {
-                    current = await overview.GetAsync(ct).ConfigureAwait(false);
-                }
-                catch (StoreUnavailableException)
-                {
-                    // Logged by the overview; the page keeps what it showed, and the next check tries again.
-                }
-
+                var current = await TryReadAsync(KeepAliveInterval - time.GetElapsedTime(lastWrite), ct).ConfigureAwait(false);
                 if (current is not null && (sent is null || !current.AsSpan().SequenceEqual(sent)))
                 {
                     await WriteAsync(response, [OverviewEvent, current, EventEnd], ct).ConfigureAwait(false);
@@ -68,16 +72,52 @@ internal sealed class DashboardEvents(DashboardOverview overview, TimeProvider t
                     lastWrite = time.GetTimestamp();
                 }
 
-                await Task.Delay(overview.PollInterval, time, ct).ConfigureAwait(false);
+                var untilKeepAlive = KeepAliveInterval - time.GetElapsedTime(lastWrite);
+                var wait = overview.PollInterval < untilKeepAlive ? overview.PollInterval : untilKeepAlive;
+                if (wait > TimeSpan.Zero)
+                {
+                    await Task.Delay(wait, time, ct).ConfigureAwait(false);
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // The client went or the host is stopping: the stream simply ends.
+            // The client went, the host is stopping, or the stream reached its lifetime: the stream simply ends.
         }
-        catch (IOException) when (context.RequestAborted.IsCancellationRequested)
+        catch (IOException)
         {
-            // A write to a client that already went.
+            // A write to a client that went: nothing is left to tell it.
+        }
+    }
+
+    private TimeSpan Lifetime(HttpContext context)
+    {
+        var expires = context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties?.ExpiresUtc;
+        if (expires is null)
+        {
+            return MaxLifetime;
+        }
+
+        var untilExpiry = expires.Value - time.GetUtcNow();
+        return untilExpiry <= TimeSpan.Zero ? TimeSpan.Zero : untilExpiry < MaxLifetime ? untilExpiry : MaxLifetime;
+    }
+
+    /// <summary>The overview, or null when the store cannot be read or the read takes longer than <paramref name="timeout"/>.</summary>
+    private async Task<byte[]?> TryReadAsync(TimeSpan timeout, CancellationToken ct)
+    {
+        try
+        {
+            // The shared read carries on for the other requests when this one stops waiting for it.
+            return await overview.GetAsync(ct).WaitAsync(timeout > TimeSpan.Zero ? timeout : TimeSpan.Zero, time, ct).ConfigureAwait(false);
+        }
+        catch (StoreUnavailableException)
+        {
+            // Logged by the overview; the page keeps what it showed, and the next check tries again.
+            return null;
+        }
+        catch (TimeoutException)
+        {
+            return null;
         }
     }
 

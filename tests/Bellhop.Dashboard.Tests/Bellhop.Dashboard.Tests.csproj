@@ -33,6 +33,7 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RandomCases.cs" Link="Shared\RandomCases.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\MemoryJobs.cs" Link="Shared\MemoryJobs.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\WaitRecordingClock.cs" Link="Shared\WaitRecordingClock.cs" />
   </ItemGroup>
 
 </Project>

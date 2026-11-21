@@ -1,7 +1,6 @@
 using System.Net;
 using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
 
 namespace Bellhop.Dashboard.Tests;
 
@@ -33,7 +32,8 @@ public sealed class IdleLoadTests
 
         mapped.Store.JobCountReads.Should().Be(0, "no dashboard page or stream is open");
         unmapped.Store.JobCountReads.Should().Be(0);
-        mapped.Store.NodeReads.Should().Be(unmapped.Store.NodeReads, "the dashboard adds no node read of its own");
+        mapped.Store.NodeReads.Should().Be(0, "the dashboard adds no node read of its own, and nothing else on these nodes reads them");
+        unmapped.Store.NodeReads.Should().Be(0);
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public sealed class IdleLoadTests
     [Trait("Req", "REQ-315")]
     public async Task AnOpenStream_ReadsTheStore_AndOnceTheServerSeesItClosed_NothingDoes(string close)
     {
-        var requests = new InFlight();
+        var requests = new InFlightRequests();
         await using var app = await OverviewApp.StartAsync(b => b.AddClient(), pipeline: a => a.Use(requests.CountAsync));
         var stream = await app.OpenStreamAsync();
         await stream.NextOverviewAsync();
@@ -97,34 +97,6 @@ public sealed class IdleLoadTests
             }
 
             await Task.Delay(1, TestContext.Current.CancellationToken);
-        }
-    }
-
-    /// <summary>The requests the host is serving, counted by a middleware in front of the dashboard, and the last stream's.</summary>
-    private sealed class InFlight
-    {
-        private int _count;
-
-        public int Count => Volatile.Read(ref _count);
-
-        public HttpContext? Stream { get; private set; }
-
-        public async Task CountAsync(HttpContext context, RequestDelegate next)
-        {
-            if (context.Request.Path.Value!.EndsWith("/api/events", StringComparison.Ordinal))
-            {
-                Stream = context;
-            }
-
-            Interlocked.Increment(ref _count);
-            try
-            {
-                await next(context);
-            }
-            finally
-            {
-                Interlocked.Decrement(ref _count);
-            }
         }
     }
 }
