@@ -15,7 +15,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 39 | [ST-039 Group jobs into batches with batch continuations](039-batches.md) | ST-038 | 26 | not started |
 | 40 | [ST-040 Enqueue in bulk, store job results and wait for completion](040-bulk-results-and-waiting.md) | ST-030, ST-037 | 25 | not started |
 | 41 | [ST-041 Enqueue inside the application's database transaction](../completed/m2-1-0/041-transactional-enqueue.md) | ST-030, ST-037 | 25 | done (2026-11-21) |
-| 42 | [ST-042 Throttle claims with concurrency keys, rate limits, LongRunning limits and weighted queues](042-throttling.md) | ST-030, ST-037 | 25 | not started |
+| 42 | [ST-042 Throttle claims with concurrency keys, rate limits, LongRunning limits and weighted queues](../completed/m2-1-0/042-throttling.md) | ST-030, ST-037 | 25 | done (2026-11-21) |
 | 43 | [ST-043 Run continuations, unique keys and concurrency keys inline](043-inline-continuations-and-keys.md) | ST-038, ST-042, ST-039 | 27 | not started |
 | 44 | [ST-044 Tag jobs and carry correlation ids](044-tags-and-correlation.md) | ST-038, ST-033, ST-039, ST-043 | 28 | not started |
 | 45 | [ST-045 Capture job logs and progress, and mask sensitive values](045-log-capture-and-progress.md) | ST-044 | 29 | not started |
