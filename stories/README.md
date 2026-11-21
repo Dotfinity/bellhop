@@ -124,6 +124,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 90 | [ST-090 Accept M3: run 1.x end to end, including Tier 2 servers](m3-1-x/090-m3-acceptance.md) | m3-1-x | M3 | ST-078, ST-079, ST-080, ST-081, ST-083, ST-084, ST-085, ST-086, ST-087, ST-088, ST-089 | 45 | not started |
 | 91 | [ST-091 Log a node that found the schema migrated as found, not as a migration from version 0 to 0](m1-core-preview/091-migration-wait-log.md) | m1-core-preview | M1 | ST-016, ST-029 | 13 | not started |
 | 92 | [ST-092 Make the getting-started page completable from `dotnet new web`](m1-core-preview/092-getting-started-from-new-web.md) | m1-core-preview | M1 | ST-035 | 24 | not started |
+| 93 | [ST-093 Stop a node that the host stops twice, or disposes while it stops, without an ObjectDisposedException](completed/m1-core-preview/093-node-shutdown-dispose-race.md) | m1-core-preview | M1 | ST-035 | 24 | done (2026-11-21) |
 <!-- refiner-stories:end order -->
 
 ## Deferred
