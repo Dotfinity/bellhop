@@ -48,7 +48,7 @@ public sealed partial class MinimalSetupTests(DemoApps apps)
             cluster.Rows.JobsAsync,
             rows => rows.Any(j => j is { Name: Welcome, State: JobState.Succeeded }) && rows.Any(j => j.Name == FollowUp),
             "the welcome email has run and the follow-up is stored");
-        await web.WaitForLogAsync(l => l.Message == $"Sent the welcome email of user {user}.", "sends the welcome email");
+        await web.WaitForLogAsync(l => l.Message == $"Sending the welcome email to user {user}.", "sends the welcome email");
 
         // Delayed: stored three days out by the store's clock.
         var followUp = jobs.Single(j => j.Name == FollowUp);

@@ -30,9 +30,11 @@ builder.Services.AddBellhop(bellhop =>
     bellhop.AddWorker();                    // run jobs in this process; also provides IJobClient
 });
 builder.Services.AddAuthorization(options => options.AddPolicy("Admins", policy => policy.RequireRole("Admins")));
+builder.Services.AddApplicationServices();  // your application's own, in Application/ApplicationSetup.cs
 
 var app = builder.Build();
 app.MapBellhopDashboard("/jobs").RequireAuthorization("Admins");
+app.MapApplicationEndpoints();
 app.Run();
 ```
 
@@ -52,7 +54,7 @@ public sealed class SendWelcomeEmailHandler(IEmailSender email) : IJobHandler<Se
 }
 ```
 
-Then `await jobs.EnqueueAsync(new SendWelcomeEmail(user.Id));` from any class that takes `IJobClient`. The [getting-started page](docs/getting-started.md) walks through it.
+Then `await jobs.EnqueueAsync(new SendWelcomeEmail(user.Id));` from any class that takes `IJobClient`. The [getting-started page](docs/getting-started.md) walks through it. `AddApplicationServices` and `MapApplicationEndpoints` are the sample application's own email service, sign-up and sign-in, which that page shows too.
 
 A job is a plain record with a stable name. The handler is an ordinary class built by dependency injection. No expression trees, no magic strings, and nothing breaks when you rename a class.
 

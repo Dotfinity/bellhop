@@ -50,4 +50,6 @@ public sealed class RecordingEmailSender : IEmailSender
         _welcomed.Add(userId);
         return Task.CompletedTask;
     }
+
+    public Task SendFollowUpAsync(Guid userId, CancellationToken ct) => Task.CompletedTask;
 }

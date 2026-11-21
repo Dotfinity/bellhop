@@ -18,9 +18,11 @@ builder.Services.AddBellhop(bellhop =>
     bellhop.AddWorker();                    // run jobs in this process; also provides IJobClient
 });
 builder.Services.AddAuthorization(options => options.AddPolicy("Admins", policy => policy.RequireRole("Admins")));
+builder.Services.AddApplicationServices();  // your application's own, in Application/ApplicationSetup.cs
 
 var app = builder.Build();
 app.MapBellhopDashboard("/jobs").RequireAuthorization("Admins");
+app.MapApplicationEndpoints();
 app.Run();
 ```
 
@@ -40,7 +42,7 @@ public sealed class SendWelcomeEmailHandler(IEmailSender email) : IJobHandler<Se
 }
 ```
 
-Then `await jobs.EnqueueAsync(new SendWelcomeEmail(user.Id));` from any class that takes `IJobClient`. The [getting-started page](https://github.com/Dotfinity/bellhop/blob/main/docs/getting-started.md) walks through it.
+Then `await jobs.EnqueueAsync(new SendWelcomeEmail(user.Id));` from any class that takes `IJobClient`. The [getting-started page](https://github.com/Dotfinity/bellhop/blob/main/docs/getting-started.md) walks through it. `AddApplicationServices` and `MapApplicationEndpoints` are the sample application's own email service, sign-up and sign-in, which that page shows too.
 
 - Source, issues and documentation: <https://github.com/Dotfinity/bellhop>
 - Licence: [MIT](https://github.com/Dotfinity/bellhop/blob/main/LICENSE), for every package and every future version

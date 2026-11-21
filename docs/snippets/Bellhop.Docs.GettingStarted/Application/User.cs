@@ -1,2 +1,2 @@
-/// <summary>Stands for the application's own user.</summary>
+// Application/User.cs
 public sealed record User(Guid Id);

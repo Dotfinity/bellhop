@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
-  <!-- The getting-started page's application. Program.cs and the files under Jobs/ are shown on the page whole. -->
+  <!-- The getting-started page's application. The page shows every file whole, as the file a reader creates, except
+       SplitProcesses.cs, whose region it shows. -->
   <PropertyGroup>
     <RootNamespace>Bellhop.Docs.GettingStarted</RootNamespace>
     <!-- The page's types are in the global namespace, as the five-minute path shows them. -->
