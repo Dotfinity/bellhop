@@ -46,6 +46,6 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 33 | [ST-033 Browse jobs on the jobs list and job detail pages](033-dashboard-jobs.md) | ST-032 | 21 | not started |
 | 34 | [ST-034 Operate recurring jobs, dead letters and queues from the dashboard](034-dashboard-operate.md) | ST-033 | 22 | not started |
 | 35 | [ST-035 Write the getting-started, concepts and recipe docs with compiled snippets](035-docs-core-preview.md) | ST-028, ST-034 | 23 | not started |
-| 36 | [ST-036 Measure idle cost, memory, recurring scale and static state](036-core-qualities.md) | ST-030 | 20 | not started |
+| 36 | [ST-036 Measure idle cost, memory, recurring scale and static state](../completed/m1-core-preview/036-core-qualities.md) | ST-030 | 20 | done (2026-11-21) |
 | 37 | [ST-037 Accept M1: run the core preview end to end on real infrastructure](037-m1-acceptance.md) | ST-035, ST-036 | 24 | not started |
 <!-- refiner-stories:end stories -->

@@ -94,7 +94,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in review
+Status: done (2026-11-21)
 
 ### Decisions and trade-offs
 
@@ -105,7 +105,7 @@ Status: in review
 - **Open question 4 (NFR-14): "multi-tenant" is many tenants' definitions in one store, as M1 has no namespaces.** The 100,000 definitions are 25,000 tenants with 4 each (`tenant-04217/report`, `/sync`, `/digest`, `/cleanup`), NextRunAt spread from an hour out. Whether namespaces (ST-046) cost one query per poll in all or one per namespace is ST-046's to decide; listed below.
 - **NFR-14: a poll is one pass of the trigger duty.** A pass reads at most `RecurringTrigger.BatchSize` (1,000) due jobs; one that finds a full batch, or loses a write, reads again at once (up to 10 passes), which is how a backlog of due jobs catches up. The measurement keeps fewer than 1,000 due, so each pass is one poll. Each node's due statements at the server equal its own passes exactly, for one node and for each of two nodes on their own login roles; with 100 due, the pass's one statement finds all 100 and each is triggered.
 - **Open question 5 (NFR-53): what counts as a mutable static.** `tests/Bellhop.StaticState.Tests` reads every static field of every assembly under `src/` (it fails when a package is added without a reference to it) and judges the value it holds. A field is mutable unless it is a constant, or readonly with a deeply immutable value: primitives, enums, strings, dates and times, runtime reflection objects, `SearchValues`, delegates whose targets are immutable, empty arrays, read-only wrappers and immutable or frozen collections of immutable elements, and objects whose fields are all readonly and immutable in turn. Arrays with elements, `Task`, `AsyncLocal`, `ThreadLocal`, `[ThreadStatic]`, `Random`, pointers, `ActivitySource` and `Meter` count as mutable, so all three cases the question names count, and none is in the code: the job context accessor's AsyncLocal is per instance, the meter comes from the host's `IMeterFactory`, and the ActivitySource is per instance. Not judged: the C# compiler's lambda and method-group caches and `<PrivateImplementationDetails>`, and the fields the logging and configuration-binder source generators emit (cached formatters and key sets, built once from constants, the same in every instance), matched by those two generators' exact names; a test fails if either stops marking its fields. A read-only wrapper is judged by its elements, so a wrapper over a list something else still holds would pass; none in `src/` is. A field holding a plain lock object passes; the state it guards would not.
-- **The scan found eight mutable statics in the core, fixed in their own commit** (`fix: hold no mutable static state in the core`): three arrays with elements (cron's days in month, the time zone areas, the build tools), the cron fields' name arrays, the in-memory store's never-completing `Task` (one for every store in the process, collecting their continuations), and the retry jitter, one static instance registered in every container. Each is now immutable or per instance. The jitter still draws on `Random.Shared`, the runtime's thread-safe generator, which nothing in Bellhop seeds; each container gets its own `RetryJitter`.
+- **The scan found eight mutable statics in the core, and six in the dashboard once ST-032 was merged, fixed in their own commits (the dashboard's under Review changes)** (`fix: hold no mutable static state in the core`): three arrays with elements (cron's days in month, the time zone areas, the build tools), the cron fields' name arrays, the in-memory store's never-completing `Task` (one for every store in the process, collecting their continuations), and the retry jitter, one static instance registered in every container. Each is now immutable or per instance. The jitter still draws on `Random.Shared`, the runtime's thread-safe generator, which nothing in Bellhop seeds; each container gets its own `RetryJitter`.
 - **NFR-53's two instances**: one host on the in-memory store with a 1 s PollInterval and one on PostgreSQL with 3 s, each with its own job type, recurring job and recording clock. Each runs only its own jobs, refuses the other's job type, lists only its own recurring job and waits only its own PollInterval, and the PostgreSQL one keeps running and healthy after the other stops. Two harnesses driven at the same time, their drains made to overlap, each run and see only their own 100 jobs.
 - **ST-030's strict reading of NFR-10 is not taken up.** Over the 10-minute window an idle node ran 5.4 statements per PollInterval, one of them the poll for work, and used 0.32% of one core; the server spent 0.15 ms per second on it. So the background duties' statements (promotion, lease recovery, the due recurring jobs, waiting occurrences, and less often heartbeat, sweep and cleanup) leave an idle node indistinguishable from an idle host by NFR-12's measure, at a third of its bound, and do not need the redesign (combining them, or waking them by notification) the strict reading would take. NFR-10 keeps ST-030's reading: the poll for work is one lightweight statement per PollInterval. A spec update is listed below.
 - **The plan of the due query at 100,000 definitions** is a Limit over an Index Scan of `recurring_jobs_next_run` with `next_run_at <= now()` as its index condition: 3 buffers with none due, 6 with 100 due, and the same as a generic plan, on PostgreSQL 16, 17 and 18. The test asserts no Seq Scan, the index and its range condition, the rows, and at most 10 buffers.
@@ -124,9 +124,9 @@ On the machine of this delivery (Windows 11, 24 cores, the node limited to 2 pro
 | NFR-12, idle CPU over 10 minutes | 0.323% of one core (1,938 ms in 600.0 s) | ≤ 1% |
 | NFR-12 spin guard, 30 s | 1.7% to 2.2% | ≤ 10% |
 | Idle node's statements per PollInterval in that window | 5.44, of which 0.99 polls | – |
-| NFR-13, GC heap, 1,000 stored | 1,536 to 1,607 KB (3 runs) | – |
-| NFR-13, 999,990 Succeeded more | −41 to +72 KB against its baseline | ≤ +256 KB |
-| NFR-13, 1,000,000 Enqueued | −52 to +38 KB against its baseline | ≤ +256 KB |
+| NFR-13, GC heap, 1,000 stored | about 1.5 to 1.6 MB (6 runs) | – |
+| NFR-13, 999,990 Succeeded more | −44 to +72 KB against its baseline | ≤ +256 KB |
+| NFR-13, 1,000,000 Enqueued | −54 to +67 KB against its baseline | ≤ +256 KB |
 | NFR-13, working set | 59 to 61 MB in every run | – |
 | NFR-14, due statements per pass, per node | exactly 1 | 1 |
 | NFR-14, due query buffers, none / 100 due | 3 / 6 | ≤ 10 |
@@ -152,3 +152,35 @@ Seeding 1,000,000 jobs takes 2 to 5 s.
 
 - The reference machine's 2 vCPU are emulated for the runtime with `DOTNET_PROCESSOR_COUNT=2`, not for CPU speed. The 10-minute result is from a faster CPU than a standard runner; at a third of the bound it leaves room for one about three times slower. Not run on a 2-vCPU runner.
 - `OccurrenceVolumeTests` carries TECH-45 (the trigger's write and its storage), as no item states the cost of an overlap decision.
+
+### Review changes
+
+From the dotnet-code-reviewer pass (no high findings); each fix has its tests, in `fix: make ST-036's measurements exact and leave nothing behind`.
+
+- **M1, a heartbeat could fall in the recurring-scale window** and its reconciliation, which reads every definition, fail the "no full read" check. The measured nodes run with LeaseDuration and NodeLostAfter at an hour, so the heartbeat comes every 20 minutes.
+- **M2, "one due read per pass" was not tied to the passes.** The test now moves the clock one PollInterval and waits for the trigger duty's next wait (`TriggerWaitClock`) before moving it again: exactly one pass per move. Each node's reads and its due statements at the server are then exactly 5; with 100 due, the pass is asserted to have ended before its single statement is counted.
+- **M3 and M7, which test is the NFR-12 measure, and the Notes:** recorded above.
+- **M4, superuser login roles with the canary password could outlive a cancelled test.** Measured nodes now connect as login roles with only what a node needs on the migrated schema (CONNECT, USAGE, table and sequence rights), dropped with `DROP OWNED BY` and `DROP ROLE` through `TestDatabase.CleanUpAsync`, which does not take the test's token. `DashboardIdleLoadTests` uses the same helpers.
+- **M5, pg_stat_statements eviction could undercount silently.** A count fails, naming the cause, when the server's `dealloc` changed since its reset.
+- **M6, the memory runs' connection counts** are in the output and in both assertions' messages.
+- **L1 to L7:** the reporting-only heartbeat block is gone; waits poll a live count; a node whose start times out is disposed; the measured node's answers name their command, it gets none of the test's Bellhop, logging, DOTNET or ASP.NET variables, a cancelled stop rethrows, and the leaked-secret check runs on a clean stop only, so it never hides another failure; the scan treats pointer fields as shared state instead of reading through them; each instance refuses the other's job type and both are stopped whatever fails; the occurrence volumes run in the serial collection.
+- **The rebase onto ST-032 brought six dashboard statics** the scan flags: the content-type dictionary, the Lazy of the embedded assets (arrays with elements, once per process) and the event stream's four byte arrays. Fixed in `fix: hold no mutable static state in the dashboard`, before the scan's commit: a frozen dictionary, immutable arrays, and each mapped dashboard reads its assets when it is mapped, the moment the Lazy was first read before. `Bellhop.Dashboard.Tests` passed 189/189 on it.
+- Not changed: L8, a shorter `IndexOf` overload in the cron lookup (style).
+- Security review: nothing at confidence 8 or more. The production changes are behaviour-preserving refactors, the helper process takes its connection string from the environment and never prints it, and the test SQL interpolates only names and constants the tests generate.
+
+### What was verified
+
+- `bash eng/gate.sh` before the rebase and the review: "Passed! total: 3064, failed: 0, succeeded: 3063, skipped: 1", in 3m 23s of test time (the skip is the opt-in 10-minute measurement).
+- `bash eng/gate.sh` on the final tree: "Passed! total: 3246, failed: 0, succeeded: 3245, skipped: 1", test step 3m 28s, "== gate passed", 216 s wall clock for the whole gate. The PostgreSQL project is the test step: 3m 28s, against about 40 s before this story (ST-030's runs); every other project finished within 27 s.
+- With the review fixes, the PostgreSQL project passed twice (466 total, 465 passed, 1 skipped, 3m 22s and 3m 37s), and each changed class three times; `Bellhop.StaticState.Tests` 46/46; `Bellhop.Dashboard.Tests` 189/189 with the dashboard fix; `Bellhop.Tests` 2331/2331 and `Bellhop.Testing.Tests` 44/44 with the core fix.
+- The 10-minute NFR-12 measurement ran once, on the machine above. Not run on a 2-vCPU runner.
+- The scan failed with each of the 14 statics before its fix and passes after. Not checked: that each review fix's test fails with the fix reverted.
+
+### Where to look hardest
+
+- `tests/Bellhop.StaticState.Tests/StaticStateScan.cs`: the rule, its exemptions (compiler caches, two named source generators) and what it trusts (immutable and frozen collections, read-only wrappers by their elements).
+- `tests/Bellhop.PostgreSql.Tests/TestSupport/MeasuredNodeProcess.cs`: the child process's protocol, teardown and environment.
+- `TriggerWaitClock`: it recognises the trigger duty's wait by the stack that creates the timer, which ties the test to the duty's class name.
+- The 256 KB memory tolerance against the pool's connection count (about 35 KB each).
+- The gate's cost: the serial measurements make the PostgreSQL project the gate's longest step.
+- `DashboardAssets.Map` now reads the embedded files for each mapped dashboard instead of once per process.
