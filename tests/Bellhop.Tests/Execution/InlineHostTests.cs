@@ -92,6 +92,29 @@ public sealed class InlineHostTests
         node.Store.Job(id).State.Should().Be(JobState.Processing, "the job is left to its lease");
     }
 
+    [Fact]
+    [Trait("Req", "REQ-146")]
+    [Trait("Req", "REQ-176")]
+    [Trait("Req", "REQ-175")]
+    public async Task UnderInlineExecution_AChainRunsItsFirstStepInTheCall_AndLeavesTheStepItReleasesEnqueued_AndAContinuationIsStoredWithoutRunning()
+    {
+        var log = new InlineLog();
+        await using var node = await StartInlineAsync(new ObservedStore(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start))), log);
+
+        var steps = await node.Client.ChainAsync([new ChainStep(new InlineJob(Fail: false)), new ChainStep(new InlineJob(Fail: false))], Ct);
+        var ofTheFirst = await node.Client.ContinueWithAsync(steps[0].JobId, new InlineJob(Fail: false), ContinuationCondition.OnCompletion, ct: Ct);
+        var ofTheSecond = await node.Client.ContinueWithAsync(steps[1].JobId, new InlineJob(Fail: false), ContinuationCondition.OnSuccess, ct: Ct);
+
+        log.Events.Where(e => e.JobId == steps[0].JobId).Select(e => e.Event).Should().Equal("enqueued", "started", "handled", "succeeded");
+        node.Store.Job(steps[1].JobId).State.Should().Be(JobState.Enqueued, "the first step's success released it");
+        node.Store.History(steps[1].JobId)[^1].Reason.Should().Be(JobTransitionReason.ParentSucceeded);
+        (node.Store.Job(ofTheFirst.JobId).State, node.Store.Job(ofTheSecond.JobId).State).Should().Be((JobState.Enqueued, JobState.Awaiting));
+        foreach (var id in new[] { steps[1].JobId, ofTheFirst.JobId, ofTheSecond.JobId })
+        {
+            log.Events.Where(e => e.JobId == id).Select(e => e.Event).Should().Equal(["enqueued"], "job {0} was stored, not run", id);
+        }
+    }
+
     public sealed record InlineJob(bool Fail) : IJob;
 
     public sealed class InlineJobHandler(InlineLog log) : IJobHandler<InlineJob>

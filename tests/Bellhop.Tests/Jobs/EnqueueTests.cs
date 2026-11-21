@@ -603,8 +603,11 @@ public sealed class EnqueueTests
         var publicTypes = typeof(IJobClient).Assembly.GetExportedTypes();
         var statics = publicTypes.SelectMany(t => t.GetMembers(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)).ToList();
 
-        statics.OfType<MethodInfo>().Where(m => m.Name.Contains("Enqueue", StringComparison.Ordinal) || m.Name.Contains("Schedule", StringComparison.Ordinal))
-            .Should().BeEmpty("scheduling goes through the injected IJobClient");
+        string[] scheduling = ["Enqueue", "Schedule", "Continue", "Chain"];
+        statics.OfType<MethodInfo>().Where(m => scheduling.Any(word => m.Name.Contains(word, StringComparison.Ordinal)))
+            .Should().BeEmpty("scheduling, continuations and chains included, goes through the injected IJobClient");
+        typeof(IJobClient).GetMethods().Where(m => m.Name is "ContinueWithAsync" or "ChainAsync").Select(m => (m.Name, m.IsStatic))
+            .Should().BeEquivalentTo([("ContinueWithAsync", false), ("ChainAsync", false)], "both are ordinary methods of the client");
         statics.Where(m => m switch
             {
                 PropertyInfo p => p.PropertyType == typeof(IJobClient),
