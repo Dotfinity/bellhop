@@ -2,6 +2,7 @@ using System.Net;
 using Bellhop.Http;
 using Bellhop.Jobs;
 using Bellhop.Storage;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Bellhop.Tests.Http;
@@ -10,7 +11,7 @@ namespace Bellhop.Tests.Http;
 /// The value of a header an HTTP job marks sensitive appears in no log line written while the job is enqueued, run,
 /// retried and dead-lettered, Microsoft.Extensions.Http's own request logging at Trace included; and the stored response,
 /// as a result or a failed attempt's, masks the response headers the job marks and always Set-Cookie. The value is one
-/// of the suite's canary secrets, so the NFR-41 scan of every test host's log looks for it too.
+/// of the suite's canary secrets, so the secret scan of every test host's log looks for it too.
 /// </summary>
 public sealed class HttpJobSensitiveHeaderTests
 {
@@ -47,6 +48,25 @@ public sealed class HttpJobSensitiveHeaderTests
         node.Node.Logged("JobDeadLettered").Should().ContainSingle();
         entries.Should().NotContain(e => Leaks(e), "no log line holds the sensitive value");
         node.Job(id).Attempt.Should().Be(3);
+    }
+
+    [Fact]
+    [Trait("Req", "INV-405")]
+    public async Task ARegistrationThatTurnedRedactionOffBeforeOptingIn_StillLogsNoHeaderValue()
+    {
+        var transport = new RecordingHttpHandler();
+        await using var node = await HttpJobNode.StartAsync(["api.example.com"], transport: transport, configure: b => b.Services
+            .AddHttpClient("unredacted")
+            .ConfigurePrimaryHttpMessageHandler(() => transport)
+            .RedactLoggedHeaders(_ => false)
+            .UseForBellhopHttpJobs());
+
+        await node.RunAsync(Marked("unredacted"), JobState.Succeeded);
+
+        transport.Requests.Should().ContainSingle().Which.Header("X-Api-Key").Should().Be(Canary);
+        var client = node.Node.Logs.Entries.Where(e => e.Category.StartsWith("System.Net.Http.HttpClient.unredacted.", StringComparison.Ordinal)).ToList();
+        client.Should().Contain(e => e.Level == LogLevel.Trace && e.Message.Contains("X-Trace: *", StringComparison.Ordinal), "the opt-in's redaction, of every header, wins");
+        node.Node.Logs.Entries.Should().NotContain(e => Leaks(e));
     }
 
     [Fact]

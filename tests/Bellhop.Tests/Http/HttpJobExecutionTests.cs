@@ -164,7 +164,8 @@ public sealed class HttpJobExecutionTests
     public async Task ARefusedConnection_FailsTheAttempt_WithNothingKept()
     {
         await using var node = await StartAsync();
-        var url = new Uri($"http://127.0.0.1:{LocalHttpServer.ClosedPort()}/");
+        using var closed = ClosedPort.Reserve();
+        var url = new Uri($"http://127.0.0.1:{closed.Port}/");
 
         var id = await node.RunAsync(new HttpRequestJob { Url = url, Timeout = TimeSpan.FromDays(1) }, JobState.Failed, TwoAttempts);
 
@@ -186,7 +187,7 @@ public sealed class HttpJobExecutionTests
         var id = await node.RunAsync(new HttpRequestJob { Url = server.Url(scheme: "https"), Timeout = TimeSpan.FromDays(1) }, JobState.Failed, TwoAttempts);
 
         AssertTransportFailure(node, id);
-        node.LastTransition(id).Failure!.StackTrace.Should().Contain("SSL", "the handshake is what failed");
+        node.LastTransition(id).Failure!.Message.Should().Contain("SSL connection could not be established", "the handshake is what failed");
         server.Connections.Should().BeGreaterThan(0);
     }
 

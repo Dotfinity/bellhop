@@ -120,7 +120,8 @@ public sealed class HttpJobTests(PostgresServer server)
         await using var database = db;
         await using var storeScope = store;
         await using var nodeScope = node;
-        var url = failure == "refused connection" ? new Uri($"http://127.0.0.1:{LocalHttpServer.ClosedPort()}/") : tls.Url(scheme: "https");
+        using var closed = ClosedPort.Reserve();
+        var url = failure == "refused connection" ? new Uri($"http://127.0.0.1:{closed.Port}/") : tls.Url(scheme: "https");
 
         var id = await node.RunAsync(new HttpRequestJob { Url = url, Timeout = TimeSpan.FromDays(1) }, JobState.Failed, TwoAttempts);
 

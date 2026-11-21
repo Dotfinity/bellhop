@@ -54,16 +54,6 @@ internal sealed class LocalHttpServer : IAsyncDisposable
     /// <summary>Starts a server that hands each connection's raw stream to <paramref name="raw"/>, before any HTTP.</summary>
     public static LocalHttpServer StartRaw(Func<Stream, CancellationToken, Task> raw) => new(Listen(), null, raw);
 
-    /// <summary>A port nothing listens on, so a connection to it is refused.</summary>
-    public static int ClosedPort()
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        return port;
-    }
-
     public Uri Url(string pathAndQuery = "/", string host = "127.0.0.1", string scheme = "http") =>
         new(string.Create(CultureInfo.InvariantCulture, $"{scheme}://{host}:{Port}{pathAndQuery}"));
 
