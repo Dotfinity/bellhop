@@ -72,7 +72,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 38 | [ST-038 Continue jobs after their parent, and chain them](completed/m2-1-0/038-continuations-and-chains.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | done (2026-11-21) |
 | 39 | [ST-039 Group jobs into batches with batch continuations](m2-1-0/039-batches.md) | m2-1-0 | M2 | ST-038 | 26 | not started |
 | 40 | [ST-040 Enqueue in bulk, store job results and wait for completion](m2-1-0/040-bulk-results-and-waiting.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | not started |
-| 41 | [ST-041 Enqueue inside the application's database transaction](m2-1-0/041-transactional-enqueue.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | not started |
+| 41 | [ST-041 Enqueue inside the application's database transaction](completed/m2-1-0/041-transactional-enqueue.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | done (2026-11-21) |
 | 42 | [ST-042 Throttle claims with concurrency keys, rate limits, LongRunning limits and weighted queues](m2-1-0/042-throttling.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | not started |
 | 43 | [ST-043 Run continuations, unique keys and concurrency keys inline](m2-1-0/043-inline-continuations-and-keys.md) | m2-1-0 | M2 | ST-038, ST-042, ST-039 | 27 | not started |
 | 44 | [ST-044 Tag jobs and carry correlation ids](m2-1-0/044-tags-and-correlation.md) | m2-1-0 | M2 | ST-038, ST-033, ST-039, ST-043 | 28 | not started |
