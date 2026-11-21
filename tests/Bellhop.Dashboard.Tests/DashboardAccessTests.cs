@@ -1,6 +1,7 @@
 using System.Net;
 using Bellhop.Jobs;
 using Bellhop.Storage;
+using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
@@ -17,6 +18,8 @@ namespace Bellhop.Dashboard.Tests;
 public sealed class DashboardAccessTests
 {
     private const int PrincipalsPerSetup = 40;
+
+    private static readonly (string Index, string Value) ProbeEntry = (Probes.Index, Probes.Value);
 
     public static TheoryData<string, bool> Setups()
     {
@@ -46,15 +49,19 @@ public sealed class DashboardAccessTests
         {
             var dashboard = setup.Map(a.MapBellhopDashboard(TestApp.Path)).WithOperateProbe();
             return readOnly ? dashboard.ReadOnly() : dashboard;
-        }, recordingStore: false);
+        }, SampleRegistrations, recordingStore: false);
         await app.StartAsync();
 
         var routeValues = await SampleRouteValuesAsync(app);
-        var endpoints = Classify(app.DashboardEndpoints(), routeValues);
+        var bodies = await SampleBodiesAsync(app);
+        var endpoints = Classify(app.DashboardEndpoints(), routeValues, bodies);
         endpoints.Should().Contain(e => e.Needs == DashboardPermission.Operate).And.Contain(e => e.Needs == DashboardPermission.View);
         endpoints.Select(e => e.Path).Should().Contain(
             [TestApp.Path + "/api/jobs", $"{TestApp.Path}/api/jobs/{routeValues[DashboardJobs.IdParameter]}"],
             "the jobs list and a stored job's detail are in the run");
+        endpoints.Select(e => e.Path).Should().Contain(bodies.Keys, "every action of the recurring, dead letters and queues pages is in the run");
+        var store = app.App.Services.GetRequiredService<IJobStore>();
+        var snapshot = await StoreSnapshot.TakeAsync(store, ProbeEntry);
 
         // Seeded, so a failure repeats.
         var random = new Random((Array.IndexOf(Setup.All, setup) * 2) + (readOnly ? 1 : 0));
@@ -63,16 +70,15 @@ public sealed class DashboardAccessTests
             var level = setup.Level(principal);
             foreach (var endpoint in endpoints)
             {
-                var before = await app.WrittenAsync();
-
                 // Disposed, so a stream the endpoint opened ends rather than staying open for the rest of the run.
-                using var response = await app.SendAsync(endpoint.Method, endpoint.Path, principal);
-                var written = await app.WrittenAsync() - before;
+                using var response = await app.SendAsync(endpoint.Method, endpoint.Path, principal, body: endpoint.Body);
+                var after = await StoreSnapshot.TakeAsync(store, ProbeEntry);
                 var status = (int)response.StatusCode;
                 var served = status is >= 200 and < 300;
                 var because = $"{setup.Name}{(readOnly ? " read-only" : "")}: {principal} -> {endpoint.Method} {endpoint.Path} answered {status}";
+                var expected = setup.Expected(principal, endpoint.Needs, readOnly);
 
-                status.Should().Be(setup.Expected(principal, endpoint.Needs, readOnly), because);
+                status.Should().Be(expected == Setup.Served ? endpoint.Success : expected, because);
 
                 // INV-301: served only with the permission it needs, and an operate action changes the store only then.
                 if (served)
@@ -80,7 +86,16 @@ public sealed class DashboardAccessTests
                     ((int)level).Should().BeGreaterThanOrEqualTo((int)endpoint.Needs, because);
                 }
 
-                written.Should().Be(served && endpoint.Needs == DashboardPermission.Operate ? 1 : 0, because);
+                if (!served || endpoint.Needs == DashboardPermission.View)
+                {
+                    after.Lines.Should().Equal(snapshot.Lines, $"{because}: the store reads back as before");
+                }
+                else if (endpoint.Body is null)
+                {
+                    after.Lines.Should().NotEqual(snapshot.Lines, $"{because}: the probe writes an index entry");
+                }
+
+                snapshot = after;
 
                 // INV-300: an authenticated request without the permission is forbidden, never challenged.
                 if (principal.IsAuthenticated && level < endpoint.Needs)
@@ -303,14 +318,17 @@ public sealed class DashboardAccessTests
     }
 
     /// <summary>
-    /// Every endpoint the dashboard maps, with what it needs, and its path with each route parameter replaced by its
-    /// sample value. An endpoint without a classification, or with a route parameter that has no sample value, fails
-    /// the run, so endpoints added later cannot skip it.
+    /// Every endpoint the dashboard maps, with what it needs, its path with each route parameter replaced by its sample
+    /// value, and an action's sample body. An endpoint without a classification, with a route parameter that has no
+    /// sample value, or an action without a sample body when <paramref name="bodies"/> are given, fails the run, so
+    /// endpoints added later cannot skip it.
     /// </summary>
-    internal static List<(HttpMethod Method, string Path, DashboardPermission Needs)> Classify(
-        IReadOnlyList<RouteEndpoint> endpoints, IReadOnlyDictionary<string, string>? routeValues = null)
+    internal static List<ClassifiedEndpoint> Classify(
+        IReadOnlyList<RouteEndpoint> endpoints,
+        IReadOnlyDictionary<string, string>? routeValues = null,
+        IReadOnlyDictionary<string, string>? bodies = null)
     {
-        var classified = new List<(HttpMethod, string, DashboardPermission)>();
+        var classified = new List<ClassifiedEndpoint>();
         foreach (var endpoint in endpoints)
         {
             var needs = endpoint.Metadata.GetMetadata<DashboardEndpointNeeds>();
@@ -326,7 +344,15 @@ public sealed class DashboardAccessTests
             }
 
             var method = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Should().ContainSingle().Subject;
-            classified.Add((new HttpMethod(method), path, needs.Permission));
+            string? body = null;
+            var probe = path.EndsWith(Probes.OperateRoute, StringComparison.Ordinal);
+            if (bodies is not null && needs.Permission == DashboardPermission.Operate && !probe)
+            {
+                bodies.TryGetValue(path, out body).Should().BeTrue($"{endpoint.DisplayName} is an action; give the run a sample body it performs with");
+            }
+
+            classified.Add(new ClassifiedEndpoint(
+                new HttpMethod(method), path, needs.Permission, body, probe ? StatusCodes.Status204NoContent : StatusCodes.Status200OK));
         }
 
         return classified;
@@ -358,6 +384,42 @@ public sealed class DashboardAccessTests
         failed.Should().BeTrue("the sample job is claimed");
         return new Dictionary<string, string> { [DashboardJobs.IdParameter] = parent.Value };
     }
+
+    /// <summary>
+    /// Stores a recurring job, a dead letter and a job in a queue, and gives each action of the recurring, dead letters
+    /// and queues pages, by its path, a body it performs with for an operator, again and again. The app's node needs
+    /// <see cref="SampleRegistrations"/>.
+    /// </summary>
+    internal static async Task<IReadOnlyDictionary<string, string>> SampleBodiesAsync(TestApp app, string path = TestApp.Path)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var store = app.App.Services.GetRequiredService<IJobStore>();
+        var now = await store.GetUtcNowAsync(ct);
+        (await store.AddRecurringJobAsync(OperateApiChecks.Runtime("sample-recurring", "0 * * * *", now.AddHours(1)), ct)).Should().BeTrue();
+        await OperateApiChecks.DeadLetterAsync(store, "sample-letter", "default");
+        await store.CreateJobAsync(new NewJob("sample", "{}", "sample-queue"), "sample-node", ct);
+        var name = OperateApiChecks.Body(("name", "sample-recurring"));
+        var queue = OperateApiChecks.Body(("queue", "sample-queue"));
+        return new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [path + "/api/recurring/trigger"] = name,
+            [path + "/api/recurring/pause"] = name,
+            [path + "/api/recurring/resume"] = name,
+            [path + "/api/recurring/edit"] = OperateApiChecks.Body(("name", "sample-recurring"), ("schedule", "0 4 * * *"), ("timeMode", "utc")),
+            [path + "/api/dead-letters/requeue"] = OperateApiChecks.Body(("name", "sample-letter")),
+            [path + "/api/queues/pause"] = queue,
+            [path + "/api/queues/resume"] = queue,
+        };
+    }
+
+    /// <summary>What a node needs for the sample bodies' actions to be performed: the client, and the recurring job's type.</summary>
+    internal static void SampleRegistrations(BellhopBuilder bellhop) =>
+        bellhop.AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>();
+
+    /// <summary>An endpoint as the runs request it.</summary>
+    /// <param name="Body">The action's sample body; null for a read, or for the probe, which takes an empty object.</param>
+    /// <param name="Success">What it answers when served.</param>
+    internal sealed record ClassifiedEndpoint(HttpMethod Method, string Path, DashboardPermission Needs, string? Body, int Success);
 
     private static IEnumerable<Principal> Principals(Random random)
     {
@@ -401,6 +463,9 @@ public sealed class DashboardAccessTests
                 d => d.AllowAnonymous().RequireAuthorization(TestAuth.AnyonePolicy), Requirement.Anyone, AllowAnonymous: true),
         ];
 
+        /// <summary>What <see cref="Expected"/> gives for a request the endpoint serves, whatever it then answers.</summary>
+        public const int Served = 0;
+
         public bool OpenInDevelopment => Requirement == Requirement.None && Environment == "Development";
 
         private DashboardPermission AnonymousGrant =>
@@ -438,7 +503,7 @@ public sealed class DashboardAccessTests
 
             if (Level(principal) >= needs)
             {
-                return needs == DashboardPermission.Operate ? StatusCodes.Status204NoContent : StatusCodes.Status200OK;
+                return Served;
             }
 
             // Where signing in could grant the permission, the scheme answers, as on any endpoint.

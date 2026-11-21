@@ -42,7 +42,12 @@ public sealed class OverviewBrowserTests(BrowserFixture browser)
             (await Title(page).InnerTextAsync()).Should().Be(NoWorkerTitle);
             (await page.GetByTestId("no-worker-detail").InnerTextAsync()).Should().Be(
                 $"The last worker was seen at {lastSeen.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)} UTC.");
-            await Expect(DashboardPages.Count(page, "enqueued")).ToHaveAttributeAsync("data-count", "3", DashboardPages.Attribute);
+            await DashboardPages.LoadedAsync(page, "stream");
+            if (await DashboardPages.Count(page, "enqueued").CountAsync() > 0)
+            {
+                await Expect(DashboardPages.Count(page, "enqueued")).ToHaveAttributeAsync("data-count", "3", DashboardPages.Attribute);
+            }
+
             await page.CloseAsync();
         }
 

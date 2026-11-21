@@ -5,9 +5,12 @@ import { TextLink } from "@/components/text-link";
 import { useLiveOverview } from "@/lib/live";
 import { refreshKey } from "@/lib/refreshed";
 import { navHref, parseRoute, type Route } from "@/lib/routes";
+import { DeadLettersPage } from "@/pages/dead-letters-page";
 import { JobPage } from "@/pages/job-page";
 import { JobsPage } from "@/pages/jobs-page";
 import { OverviewPage } from "@/pages/overview-page";
+import { QueuesPage } from "@/pages/queues-page";
+import { RecurringPage } from "@/pages/recurring-page";
 import "./index.css";
 
 // Only fragments that start with "#/" name a page; any other is an anchor within the page shown.
@@ -23,6 +26,12 @@ function title(route: Route): string {
       return "Jobs · Bellhop";
     case "job":
       return `Job ${route.id} · Bellhop`;
+    case "recurring":
+      return "Recurring jobs · Bellhop";
+    case "deadLetters":
+      return "Dead letters · Bellhop";
+    case "queues":
+      return "Queues · Bellhop";
     default:
       return "Page not found · Bellhop";
   }
@@ -71,6 +80,12 @@ function App() {
         <JobsPage overview={live.overview} filters={route.filters} refresh={refresh} />
       ) : route.page === "job" ? (
         <JobPage key={route.id} id={route.id} refresh={refresh} />
+      ) : route.page === "recurring" ? (
+        <RecurringPage refresh={refresh} />
+      ) : route.page === "deadLetters" ? (
+        <DeadLettersPage overview={live.overview} filters={route.filters} refresh={refresh} />
+      ) : route.page === "queues" ? (
+        <QueuesPage refresh={refresh} />
       ) : (
         <>
           <h1 className="text-2xl font-semibold tracking-tight">Page not found</h1>

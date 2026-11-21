@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Bellhop.Jobs;
+using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,17 +39,29 @@ internal static class DashboardApi
             services.GetRequiredService<ILoggerFactory>().CreateLogger(MappedDashboard.LogCategory),
             stopping);
         var events = new DashboardEvents(overview, time, stopping);
-        var reads = new DashboardStoreReads(
-            dashboard.Path,
-            services.GetRequiredService<NodeStore>(),
-            time,
-            services.GetRequiredService<ILoggerFactory>().CreateLogger(MappedDashboard.LogCategory),
-            stopping);
-        var jobs = new DashboardJobs(reads, services.GetRequiredService<JobRegistry>());
+        var node = services.GetRequiredService<NodeStore>();
+        var registry = services.GetRequiredService<JobRegistry>();
+        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(MappedDashboard.LogCategory);
+        var reads = new DashboardStoreReads(dashboard.Path, node, time, logger, stopping);
+        var actions = new DashboardActions(reads, node, services, logger);
+        var jobs = new DashboardJobs(reads, registry);
+        var recurring = new DashboardRecurring(
+            dashboard.Path, reads, actions, services.GetRequiredService<CodeRecurringJobs>(), registry, logger);
+        var deadLetters = new DashboardDeadLetters(actions);
+        var queues = new DashboardQueues(reads, actions);
         endpoints.Map(HttpMethods.Get, Prefix + "/overview", DashboardPermission.View, overview.WriteAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/events", DashboardPermission.View, events.StreamAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/jobs", DashboardPermission.View, jobs.WriteListAsync);
         endpoints.Map(HttpMethods.Get, $"{Prefix}/jobs/{{{DashboardJobs.IdParameter}}}", DashboardPermission.View, jobs.WriteJobAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/recurring", DashboardPermission.View, recurring.WriteListAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/recurring/trigger", DashboardPermission.Operate, recurring.TriggerAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/recurring/pause", DashboardPermission.Operate, recurring.PauseAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/recurring/resume", DashboardPermission.Operate, recurring.ResumeAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/recurring/edit", DashboardPermission.Operate, recurring.EditAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/dead-letters/requeue", DashboardPermission.Operate, deadLetters.RequeueAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/queues", DashboardPermission.View, queues.WriteListAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/queues/pause", DashboardPermission.Operate, queues.PauseAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/queues/resume", DashboardPermission.Operate, queues.ResumeAsync);
         DashboardAssets.Map(endpoints);
     }
 

@@ -1,0 +1,159 @@
+import type { Access, TimeMode } from "@/lib/api";
+
+// Operate actions. Each is a POST with a JSON body: the server refuses any other content type, which also keeps
+// HTML forms on other sites from sending one. Names and queues travel in the body, never in the URL, since they may
+// hold "/", "%" or spaces.
+
+export function canOperate(access: Access | null): boolean {
+  return access !== null && access.permission === "operate" && !access.readOnly;
+}
+
+// Why the page offers no actions, or null when it does or access is not known yet.
+export function noActionsText(access: Access | null): string | null {
+  if (access === null || canOperate(access)) {
+    return null;
+  }
+
+  return access.readOnly
+    ? "The dashboard is read-only, so it offers no actions."
+    : `Actions need operate permission; this session has ${access.permission} permission.`;
+}
+
+// The text is the server's problem detail where it gave one: it is text, never markup.
+export class ActionError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const unreachableText = "The dashboard's server could not be reached, so the action may or may not have been made.";
+
+function fallbackText(status: number): string {
+  switch (status) {
+    case 400:
+      return "The dashboard's server refused this request.";
+    case 401:
+      return "You are not signed in any more; sign in again and reload the page.";
+    case 403:
+      return "This needs operate permission.";
+    case 404:
+      return "There is nothing stored by this name.";
+    case 409:
+      return "The dashboard refused this action.";
+    case 503:
+      return "The dashboard cannot make this action right now; it may or may not have been made.";
+    default:
+      return `The dashboard's server answered ${status}; the action may or may not have been made.`;
+  }
+}
+
+async function problemDetail(response: Response): Promise<string | null> {
+  if (!(response.headers.get("content-type") ?? "").startsWith("application/problem+json")) {
+    return null;
+  }
+
+  try {
+    const problem = (await response.json()) as { detail?: unknown };
+    return typeof problem.detail === "string" && problem.detail !== "" ? problem.detail : null;
+  } catch {
+    return null;
+  }
+}
+
+async function post<T>(url: string, body: Record<string, unknown>): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch {
+    throw new ActionError(0, unreachableText);
+  }
+
+  if (!response.ok) {
+    throw new ActionError(response.status, (await problemDetail(response)) ?? fallbackText(response.status));
+  }
+
+  // A host whose sign-in expired may redirect to its login page, which answers 200 with HTML.
+  if (!(response.headers.get("content-type") ?? "").startsWith("application/json")) {
+    throw new ActionError(401, "The dashboard's server did not answer as expected; sign in again, reload the page and check whether the action was made.");
+  }
+
+  return (await response.json()) as T;
+}
+
+export function actionErrorText(caught: unknown): string {
+  return caught instanceof ActionError ? caught.message : unreachableText;
+}
+
+export interface Changed {
+  // False when it already was in that state, or already had that definition.
+  changed: boolean;
+}
+
+export type OccurrenceState = "started" | "waiting" | "skipped";
+
+export interface Triggered {
+  occurrence: {
+    id: string;
+    state: OccurrenceState;
+    scheduledFor: string;
+    jobId: string | null;
+    skipReason: string | null;
+  };
+}
+
+export function triggerRecurring(name: string): Promise<Triggered> {
+  return post<Triggered>("api/recurring/trigger", { name });
+}
+
+export function pauseRecurring(name: string): Promise<Changed> {
+  return post<Changed>("api/recurring/pause", { name });
+}
+
+export function resumeRecurring(name: string): Promise<Changed> {
+  return post<Changed>("api/recurring/resume", { name });
+}
+
+export function editRecurring(name: string, schedule: string, timeMode: TimeMode, timeZone: string | null): Promise<Changed> {
+  return post<Changed>("api/recurring/edit", { name, schedule, timeMode, timeZone });
+}
+
+export interface RequeueCriteria {
+  name?: string;
+  queue?: string;
+  tag?: string;
+  deadLetteredFrom?: string;
+  deadLetteredBefore?: string;
+  // Goes on after this job, the next of an earlier run with the same criteria.
+  after?: string;
+}
+
+export interface Requeued {
+  requeued: number;
+  skippedStateChanged: number;
+  skippedKeyHeld: number;
+  // The run stopped at the server's bound, so matching jobs may remain; next is where a further run goes on.
+  more: boolean;
+  next: string | null;
+}
+
+export const maxRequeuedPerRun = 1000;
+
+export function requeueDeadLetters(criteria: RequeueCriteria): Promise<Requeued> {
+  return post<Requeued>("api/dead-letters/requeue", { ...criteria });
+}
+
+export function pauseQueue(queue: string): Promise<Changed> {
+  return post<Changed>("api/queues/pause", { queue });
+}
+
+export function resumeQueue(queue: string): Promise<Changed> {
+  return post<Changed>("api/queues/resume", { queue });
+}

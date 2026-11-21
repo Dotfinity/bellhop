@@ -42,6 +42,12 @@ internal sealed class DashboardEndpointDataSource(string path, Func<EndpointProt
             throw new ArgumentException("A dashboard endpoint needs view or operate.", nameof(needs));
         }
 
+        // A GET can be sent by a link, an image or a prefetch from any page, so a state change is never one.
+        if (needs == DashboardPermission.Operate && (HttpMethods.IsGet(method) || HttpMethods.IsHead(method)))
+        {
+            throw new ArgumentException("An operate endpoint changes state, so it is never mapped on GET or HEAD.", nameof(method));
+        }
+
         Change(() => _routes.Add(new Route(method, route, needs, handler)));
     }
 

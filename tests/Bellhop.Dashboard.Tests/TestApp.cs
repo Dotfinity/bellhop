@@ -129,9 +129,18 @@ internal sealed class TestApp : IAsyncDisposable
 
     public IReadOnlyList<LogEntry> Logged(string eventName) => [.. Logs.Entries.Where(e => e.EventId.Name == eventName)];
 
-    public Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, Principal? principal = null, string? host = null)
+    /// <summary>
+    /// Sends the request; one that is not a GET or HEAD carries <paramref name="body"/>, an empty JSON object when null,
+    /// as an operate action takes only a JSON body.
+    /// </summary>
+    public Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, Principal? principal = null, string? host = null, string? body = null)
     {
         var request = new HttpRequestMessage(method, path);
+        if (method != HttpMethod.Get && method != HttpMethod.Head)
+        {
+            request.Content = new StringContent(body ?? "{}", System.Text.Encoding.UTF8, "application/json");
+        }
+
         principal?.Apply(request);
         if (host is not null)
         {

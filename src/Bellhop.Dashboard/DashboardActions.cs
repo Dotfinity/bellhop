@@ -1,0 +1,171 @@
+using System.Collections.Immutable;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Bellhop.Scheduling;
+using Bellhop.Serialization;
+using Bellhop.Storage;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Bellhop.Dashboard;
+
+/// <summary>
+/// Runs the JSON API's operate actions: reads and checks the body, performs the action on the running node, answers
+/// with what it did or why not, and writes the audit log entry, which never holds a payload.
+/// </summary>
+/// <remarks>
+/// Only the dashboard's own texts and the core's rejections reach the client. A store's exception, which can name the
+/// database, its host or a query, goes only to the log, so the failure answer says just that the action may or may not
+/// have been made.
+/// </remarks>
+internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node, IServiceProvider services, ILogger logger)
+{
+    public const string NeedsClient =
+        "This node registers neither the client nor the worker, so the dashboard cannot perform actions here; call " +
+        "AddClient() or AddWorker() in AddBellhop.";
+
+    public const string Failed = "The action failed; it may or may not have been made. See the server's log.";
+
+    public const string NotSupported = "The store does not support this action, so nothing was changed.";
+
+    public const string UnknownRecurringJob = "No recurring job with this name is stored, so nothing was changed.";
+
+    // Operate needs a principal, so this is only for a request the guard did not name.
+    private const string Unnamed = "unnamed";
+
+    private const string BodyUnreadable = "The request's body could not be read.";
+
+    /// <summary>The service the action needs, which only the client or the worker registers.</summary>
+    /// <exception cref="DashboardActionRefusedException">It is not registered: 503.</exception>
+    public T Require<T>()
+        where T : notnull =>
+        services.GetService<T>() ?? throw new DashboardActionRefusedException(StatusCodes.Status503ServiceUnavailable, "NoClient", NeedsClient);
+
+    /// <summary>A value for the audit log's target, quoted and escaped, since a tag may hold control characters.</summary>
+    public static string Quote(string value) => $"\"{JsonEncodedText.Encode(value, JavaScriptEncoder.UnsafeRelaxedJsonEscaping)}\"";
+
+    /// <summary>Answers <c>POST {path}/api/...</c> for the action <paramref name="action"/>.</summary>
+    /// <param name="context">The request.</param>
+    /// <param name="action">The action's name in the audit log, such as "pause recurring job".</param>
+    /// <param name="properties">The properties its body takes.</param>
+    /// <param name="prepare">Checks the body's values and gives the action, or why the request is refused.</param>
+    public async Task RunAsync(
+        HttpContext context, string action, ImmutableArray<string> properties, Func<IReadOnlyDictionary<string, string>, DashboardAction> prepare)
+    {
+        var access = context.Features.Get<DashboardAccess>()
+            ?? throw new InvalidOperationException("The dashboard's access check did not run for this request.");
+        byte[]? body;
+        try
+        {
+            body = await DashboardRequestBody.ReadAsync(context.Request, context.RequestAborted).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (IOException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (BadHttpRequestException exception)
+        {
+            await DashboardResponses.ProblemAsync(context, exception.StatusCode, BodyUnreadable).ConfigureAwait(false);
+            return;
+        }
+        catch (IOException)
+        {
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status400BadRequest, BodyUnreadable).ConfigureAwait(false);
+            return;
+        }
+
+        if (body is null)
+        {
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status413PayloadTooLarge, DashboardRequestBody.TooLarge).ConfigureAwait(false);
+            return;
+        }
+
+        var problem = DashboardRequestBody.FindProblem(body, properties, out var values);
+        var prepared = problem is null ? prepare(values) : DashboardAction.Refused(problem);
+        if (prepared.Problem is not null || prepared.PerformAsync is null)
+        {
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status400BadRequest, prepared.Problem ?? "The body cannot be used.").ConfigureAwait(false);
+            return;
+        }
+
+        // Quoted like the target: an identity provider may let a user choose a name with line breaks in it.
+        await PerformAsync(context, action, Quote(access.Principal ?? Unnamed), prepared).ConfigureAwait(false);
+    }
+
+    private async Task PerformAsync(HttpContext context, string action, string principal, DashboardAction prepared)
+    {
+        var target = prepared.Target;
+        var perform = prepared.PerformAsync!;
+        var stopping = reads.HostStopping;
+        using var acting = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
+        DashboardActionResult result;
+        try
+        {
+            var store = node.Current ?? throw new DashboardActionRefusedException(
+                StatusCodes.Status503ServiceUnavailable, "NotRunning", DashboardStoreReads.NotRunning);
+            result = await perform(store, acting.Token).ConfigureAwait(false);
+        }
+        catch (DashboardActionRefusedException refused)
+        {
+            await RejectAsync(context, principal, action, target, refused.Kind, refused.StatusCode, refused.Message).ConfigureAwait(false);
+            return;
+        }
+        catch (RecurringJobRejectedException rejected)
+        {
+            // Not found answers with the dashboard's text, which does not echo the name the request sent.
+            var notFound = rejected.Reason == RecurringJobRejection.NotFound;
+            await RejectAsync(
+                context,
+                principal,
+                action,
+                target,
+                rejected.Reason.ToString(),
+                notFound ? StatusCodes.Status404NotFound : StatusCodes.Status409Conflict,
+                notFound ? UnknownRecurringJob : rejected.Message).ConfigureAwait(false);
+            return;
+        }
+        catch (JobPayloadException exception)
+        {
+            await RejectAsync(context, principal, action, target, "Payload", StatusCodes.Status409Conflict, exception.Message).ConfigureAwait(false);
+            return;
+        }
+        catch (NotSupportedException) when (prepared.SingleWrite)
+        {
+            // The store contract makes it a refusal before anything changed.
+            await RejectAsync(context, principal, action, target, "NotSupported", StatusCodes.Status409Conflict, NotSupported).ConfigureAwait(false);
+            return;
+        }
+        catch (OperationCanceledException exception) when (context.RequestAborted.IsCancellationRequested)
+        {
+            // The client went, so nobody is left to answer; the action may have been made in part all the same.
+            DashboardLog.ActionFailed(logger, principal, action, target, exception);
+            return;
+        }
+        catch (OperationCanceledException exception) when (stopping.IsCancellationRequested)
+        {
+            DashboardLog.ActionFailed(logger, principal, action, target, exception);
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status503ServiceUnavailable, DashboardStoreReads.Stopping).ConfigureAwait(false);
+            return;
+        }
+        catch (Exception exception)
+        {
+            DashboardLog.ActionFailed(logger, principal, action, target, exception);
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status503ServiceUnavailable, Failed).ConfigureAwait(false);
+            return;
+        }
+
+        DashboardLog.ActionPerformed(logger, principal, action, target, result.Logged);
+        await reads.RespondAsync(context, result.Write).ConfigureAwait(false);
+    }
+
+    private Task RejectAsync(HttpContext context, string principal, string action, string target, string kind, int statusCode, string detail)
+    {
+        DashboardLog.ActionRejected(logger, principal, action, target, kind);
+        return DashboardResponses.ProblemAsync(context, statusCode, detail);
+    }
+}

@@ -1,4 +1,4 @@
-import { filterQuery, filterValue, isJobId, jobFilterKeys, type JobFilters } from "@/lib/api";
+import { filterQuery, filterValue, isJobId, jobFilterKeys, type JobFilterKey, type JobFilters } from "@/lib/api";
 
 // The dashboard's pages are fragments of one document ("#/jobs?state=failed"), so its relative asset and API URLs
 // resolve the same on every page, under any path base, with no server-side route per page.
@@ -6,7 +6,15 @@ export type Route =
   | { page: "overview" }
   | { page: "jobs"; filters: JobFilters }
   | { page: "job"; id: string }
+  | { page: "recurring" }
+  | { page: "deadLetters"; filters: DeadLetterFilters }
+  | { page: "queues" }
   | { page: "notFound" };
+
+// The dead letters list is the jobs list in state DeadLettered, filtered by these.
+export const deadLetterFilterKeys = ["name", "queue", "tag", "after"] as const;
+
+export type DeadLetterFilters = Partial<Record<(typeof deadLetterFilterKeys)[number], string>>;
 
 export function parseRoute(hash: string): Route {
   const fragment = hash.startsWith("#") ? hash.slice(1) : hash;
@@ -20,24 +28,40 @@ export function parseRoute(hash: string): Route {
     return { page: "overview" };
   }
 
-  if (segments[0] === "jobs" && (segments.length === 1 || (segments.length === 2 && segments[1] === ""))) {
-    const params = new URLSearchParams(query);
-    const filters: JobFilters = {};
-    for (const key of jobFilterKeys) {
-      const value = filterValue(key, params.get(key));
-      if (value) {
-        filters[key] = value;
-      }
-    }
-
-    return { page: "jobs", filters };
+  const single = segments.length === 1 || (segments.length === 2 && segments[1] === "");
+  if (segments[0] === "jobs" && single) {
+    return { page: "jobs", filters: readFilters(query, jobFilterKeys) };
   }
 
   if (segments[0] === "jobs" && segments.length === 2) {
     return { page: "job", id: decode(segments[1]) };
   }
 
+  if (single) {
+    switch (segments[0]) {
+      case "recurring":
+        return { page: "recurring" };
+      case "dead-letters":
+        return { page: "deadLetters", filters: readFilters(query, deadLetterFilterKeys) };
+      case "queues":
+        return { page: "queues" };
+    }
+  }
+
   return { page: "notFound" };
+}
+
+function readFilters(query: string, keys: readonly JobFilterKey[]): JobFilters {
+  const params = new URLSearchParams(query);
+  const filters: JobFilters = {};
+  for (const key of keys) {
+    const value = filterValue(key, params.get(key));
+    if (value) {
+      filters[key] = value;
+    }
+  }
+
+  return filters;
 }
 
 function decode(segment: string): string {
@@ -53,6 +77,11 @@ export function jobsHash(filters: JobFilters = {}): string {
   return query === "" ? "#/jobs" : `#/jobs?${query}`;
 }
 
+export function deadLettersHash(filters: DeadLetterFilters = {}): string {
+  const query = filterQuery(filters);
+  return query === "" ? "#/dead-letters" : `#/dead-letters?${query}`;
+}
+
 // Null for an id that is not one the store gives, so no link is ever built from other text.
 export function jobHash(id: string): string | null {
   return isJobId(id) ? `#/jobs/${encodeURIComponent(id)}` : null;
@@ -66,6 +95,12 @@ export function navHref(route: Route): string | null {
     case "jobs":
     case "job":
       return "#/jobs";
+    case "recurring":
+      return "#/recurring";
+    case "deadLetters":
+      return "#/dead-letters";
+    case "queues":
+      return "#/queues";
     default:
       return null;
   }

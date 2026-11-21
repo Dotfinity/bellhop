@@ -57,6 +57,43 @@ public sealed class HostingSetupBrowserTests(BrowserFixture browser)
     [Theory]
     [MemberData(nameof(Setups))]
     [Trait("Req", "NFR-47")]
+    [Trait("Req", "REQ-312")]
+    public async Task AnActionMadeFromAPage_ReachesTheDashboardThroughTheSetup_AndThePageShowsItsResult(string setup)
+    {
+        await using var hosting = await HostingSetup.StartAsync(setup);
+        await hosting.Host.Store.CreateJobAsync(new Bellhop.Storage.NewJob("PlainJob", "{}", "mail"), "client", TestContext.Current.CancellationToken);
+        await using var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+        var posts = new List<string>();
+        page.Request += (_, request) =>
+        {
+            if (request.Method == "POST")
+            {
+                lock (posts)
+                {
+                    posts.Add(request.Url);
+                }
+            }
+        };
+        await page.GotoAsync(hosting.Entry + "#/queues");
+        var row = page.Locator("tr[data-queue='mail']");
+        await Expect(row).ToHaveAttributeAsync("data-queue-state", "active", DashboardPages.Attribute);
+
+        await row.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Pause mail" }).ClickAsync();
+        await row.GetByRole(AriaRole.Button, new LocatorGetByRoleOptions { Name = "Confirm pause of queue mail" }).ClickAsync();
+
+        await Expect(row.GetByTestId("action-result")).ToHaveTextAsync("Paused.", new LocatorAssertionsToHaveTextOptions { Timeout = DashboardPages.Timeout });
+        await Expect(row).ToHaveAttributeAsync("data-queue-state", "paused", DashboardPages.Attribute);
+        (await hosting.Host.Queues.GetControlsAsync(TestContext.Current.CancellationToken)).Queues.Should().ContainSingle(q => q.Name == "mail" && q.IsPaused);
+        lock (posts)
+        {
+            posts.Should().Equal([hosting.Entry + "api/queues/pause"], "the action is sent under the prefix");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Setups))]
+    [Trait("Req", "NFR-47")]
     [Trait("Req", "REQ-315")]
     [Trait("Req", "TECH-89")]
     public async Task LiveUpdates_ArriveOnTheStream_ThroughTheSetup(string setup)

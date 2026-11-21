@@ -203,3 +203,81 @@ export function fetchJobs(url: string, signal: AbortSignal): Promise<JobListPage
 export function fetchJob(url: string, signal: AbortSignal): Promise<JobDetail> {
   return fetchJson<JobDetail>(url, signal, true);
 }
+
+export type RecurringOrigin = "code" | "configuration" | "runtime";
+
+export type RecurringState = "active" | "paused" | "orphaned";
+
+export type TimeMode = "utc" | "local";
+
+export type RecurringOutcomeKind = "succeeded" | "deadLettered" | "cancelled" | "skipped";
+
+export interface RecurringOutcome {
+  kind: RecurringOutcomeKind;
+  occurrenceId: string;
+  scheduledFor: string;
+  jobId: string | null;
+  skipReason: string | null;
+  at: string;
+}
+
+export interface RecurringJob {
+  name: string;
+  origin: RecurringOrigin;
+  state: RecurringState;
+  jobName: string;
+  schedule: string;
+  timeMode: TimeMode;
+  // "UTC" in UTC mode, else the IANA id.
+  timeZone: string;
+  editable: boolean;
+  nextRunAt: string | null;
+  // In the job's own zone's offset, so they read as the job's wall-clock times.
+  nextRuns: string[];
+  nextRunsProblem: string | null;
+  lastOutcome: RecurringOutcome | null;
+}
+
+export interface RecurringList {
+  jobs: RecurringJob[];
+}
+
+export const recurringUrl = "api/recurring";
+
+export function fetchRecurring(url: string, signal: AbortSignal): Promise<RecurringList> {
+  return fetchJson<RecurringList>(url, signal, false);
+}
+
+export interface QueueStatus {
+  name: string;
+  // The queue's Enqueued jobs, paused and limit-held ones included.
+  depth: number;
+  paused: boolean;
+  concurrencyLimit: number | null;
+}
+
+export interface QueueList {
+  maintenanceOn: boolean;
+  queues: QueueStatus[];
+}
+
+export const queuesUrl = "api/queues";
+
+export function fetchQueues(url: string, signal: AbortSignal): Promise<QueueList> {
+  return fetchJson<QueueList>(url, signal, false);
+}
+
+export type Permission = "none" | "view" | "operate";
+
+export interface Access {
+  principal: string | null;
+  authenticated: boolean;
+  permission: Permission;
+  readOnly: boolean;
+}
+
+export const accessUrl = "api/access";
+
+export function fetchAccess(url: string, signal: AbortSignal): Promise<Access> {
+  return fetchJson<Access>(url, signal, false);
+}

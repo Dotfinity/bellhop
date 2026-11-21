@@ -49,17 +49,18 @@ public sealed class DashboardEndpointTests
         {
             a.MapGet("/control", () => "ok").RequireAuthorization(TestAuth.StaffPolicy);
             return a.MapBellhopDashboard(TestApp.Path).RequireAuthorization(TestAuth.StaffPolicy);
-        }, recordingStore: false);
+        }, DashboardAccessTests.SampleRegistrations, recordingStore: false);
         await app.StartAsync();
         var routeValues = await DashboardAccessTests.SampleRouteValuesAsync(app);
+        var bodies = await DashboardAccessTests.SampleBodiesAsync(app);
 
         foreach (var principal in new[] { Principal.Anonymous, Other, Staff })
         {
             var control = (await app.GetAsync("/control", principal)).StatusCode;
-            foreach (var endpoint in DashboardAccessTests.Classify(app.DashboardEndpoints(), routeValues))
+            foreach (var endpoint in DashboardAccessTests.Classify(app.DashboardEndpoints(), routeValues, bodies))
             {
                 // Disposed, so the event stream ends.
-                using var response = await app.SendAsync(endpoint.Method, endpoint.Path, principal);
+                using var response = await app.SendAsync(endpoint.Method, endpoint.Path, principal, body: endpoint.Body);
                 response.StatusCode.Should().Be(control, $"{principal} -> {endpoint.Path}");
             }
         }
@@ -150,7 +151,9 @@ public sealed class DashboardEndpointTests
         mapped.Should().NotBeEmpty();
         documented.Should().BeEquivalentTo(mapped);
 
-        // Each operation documents exactly its route's parameters, and the jobs list exactly the query parameters it takes.
+        // Each operation documents exactly its route's parameters, and the jobs list exactly the query parameters it
+        // takes; an action takes no parameter, only a required JSON body of exactly the documented properties.
+        var schemas = document.GetProperty("components").GetProperty("schemas");
         foreach (var endpoint in endpoints.Where(e => e.RoutePattern.RawText!.StartsWith("/jobs/api/", StringComparison.Ordinal)))
         {
             var path = endpoint.RoutePattern.RawText!["/jobs/api".Length..];
@@ -159,7 +162,26 @@ public sealed class DashboardEndpointTests
                 continue;
             }
 
-            var operation = item.GetProperty("get");
+            var method = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Single();
+            var operation = item.GetProperty(method.ToLowerInvariant());
+            if (endpoint.Metadata.GetMetadata<DashboardEndpointNeeds>()!.Permission == DashboardPermission.Operate)
+            {
+                method.Should().Be(HttpMethods.Post, path);
+                var requestBody = operation.GetProperty("requestBody");
+                requestBody.GetProperty("required").GetBoolean().Should().BeTrue(path);
+                var content = requestBody.GetProperty("content").EnumerateObject().Should().ContainSingle(path).Subject;
+                content.Name.Should().Be("application/json", path);
+                var schema = Resolve(content.Value.GetProperty("schema"), schemas);
+                schema.GetProperty("type").GetString().Should().Be("object", path);
+                schema.GetProperty("additionalProperties").GetBoolean().Should().BeFalse("{0} refuses a property it does not take", path);
+                schema.GetProperty("required").EnumerateArray().Select(r => r.GetString())
+                    .Should().BeSubsetOf(schema.GetProperty("properties").EnumerateObject().Select(p => p.Name), path);
+            }
+            else
+            {
+                operation.TryGetProperty("requestBody", out _).Should().BeFalse("a read takes no body ({0})", path);
+            }
+
             var parameters = operation.TryGetProperty("parameters", out var listed) ? listed.EnumerateArray().ToList() : [];
             parameters.Where(p => p.GetProperty("in").GetString() == "path").Select(p => p.GetProperty("name").GetString())
                 .Should().BeEquivalentTo(endpoint.RoutePattern.Parameters.Select(p => p.Name), path);
@@ -190,7 +212,7 @@ public sealed class DashboardEndpointTests
         var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
         var schemas = document.GetProperty("components").GetProperty("schemas");
 
-        foreach (var path in document.GetProperty("paths").EnumerateObject())
+        foreach (var path in document.GetProperty("paths").EnumerateObject().Where(p => p.Value.TryGetProperty("get", out _)))
         {
             var content = path.Value.GetProperty("get").GetProperty("responses").GetProperty("200").GetProperty("content");
             var mediaType = content.EnumerateObject().Should().ContainSingle(path.Name).Subject;
@@ -213,16 +235,18 @@ public sealed class DashboardEndpointTests
     [Trait("Req", "TECH-92")]
     public async Task EveryJsonAnswer_AProblemIncluded_TellsTheBrowserNotToSniffItsType()
     {
-        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), recordingStore: false);
+        await using var app = TestApp.Create(
+            "Development", a => a.MapBellhopDashboard(TestApp.Path), DashboardAccessTests.SampleRegistrations, recordingStore: false);
         await app.StartAsync();
         var routeValues = await DashboardAccessTests.SampleRouteValuesAsync(app);
+        var bodies = await DashboardAccessTests.SampleBodiesAsync(app);
         var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
         // The document does not list itself.
         var answered = new List<(string Path, HttpStatusCode Status)>
         {
             ("/openapi.json", HttpStatusCode.OK), ("/jobs?limit=0", HttpStatusCode.BadRequest), ("/jobs/ABC", HttpStatusCode.NotFound),
         };
-        foreach (var path in document.GetProperty("paths").EnumerateObject())
+        foreach (var path in document.GetProperty("paths").EnumerateObject().Where(p => p.Value.TryGetProperty("get", out _)))
         {
             var content = path.Value.GetProperty("get").GetProperty("responses").GetProperty("200").GetProperty("content");
             if (content.TryGetProperty(EventStream.ContentType, out _))
@@ -242,6 +266,75 @@ public sealed class DashboardEndpointTests
             response.StatusCode.Should().Be(status, path);
             (response.Headers.TryGetValues("X-Content-Type-Options", out var sniffing) ? sniffing : []).Should().Equal(["nosniff"], path);
         }
+
+        // Every action, served and refused.
+        foreach (var (path, body) in bodies)
+        {
+            foreach (var (sent, status) in new[] { (body, HttpStatusCode.OK), ("[]", HttpStatusCode.BadRequest) })
+            {
+                using var response = await app.SendAsync(HttpMethod.Post, path, body: sent);
+
+                response.StatusCode.Should().Be(status, path);
+                (response.Headers.TryGetValues("X-Content-Type-Options", out var sniffing) ? sniffing : []).Should().Equal(["nosniff"], path);
+            }
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-92")]
+    [Trait("Req", "REQ-310")]
+    [Trait("Req", "REQ-311")]
+    [Trait("Req", "REQ-312")]
+    public async Task EveryDocumentedAction_TakesExactlyItsDocumentedBody_AndAnswersWithTheDocumentedProperties()
+    {
+        await using var app = TestApp.Create(
+            "Development", a => a.MapBellhopDashboard(TestApp.Path), DashboardAccessTests.SampleRegistrations, recordingStore: false);
+        await app.StartAsync();
+        var bodies = await DashboardAccessTests.SampleBodiesAsync(app);
+        var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
+        var schemas = document.GetProperty("components").GetProperty("schemas");
+        var actions = document.GetProperty("paths").EnumerateObject().Where(p => p.Value.TryGetProperty("post", out _)).ToList();
+        actions.Select(a => "/jobs/api" + a.Name).Should().BeEquivalentTo(bodies.Keys, "every documented action is in the run");
+
+        foreach (var action in actions)
+        {
+            var path = "/jobs/api" + action.Name;
+            var operation = action.Value.GetProperty("post");
+            var request = Resolve(operation.GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema"), schemas);
+            var documented = request.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToList();
+            var required = request.GetProperty("required").EnumerateArray().Select(r => r.GetString()!).ToList();
+            var sample = JsonSerializer.Deserialize<Dictionary<string, string?>>(bodies[path])!;
+            sample.Keys.Should().BeSubsetOf(documented, path);
+
+            // Every documented property is taken, a null one as not given.
+            var full = documented.ToDictionary(p => p, p => sample.GetValueOrDefault(p));
+            using (var response = await app.SendAsync(HttpMethod.Post, path, body: JsonSerializer.Serialize(full)))
+            {
+                var json = await Json.ReadAsync(response);
+                ShouldMatch(json, Resolve(operation.GetProperty("responses").GetProperty("200").GetProperty("content")
+                    .GetProperty("application/json").GetProperty("schema"), schemas), schemas, path);
+            }
+
+            // No other property is.
+            var extra = new Dictionary<string, string?>(sample) { ["undocumented"] = "x" };
+            (await ProblemAsync(app, path, JsonSerializer.Serialize(extra), HttpStatusCode.BadRequest)).Should().Contain("does not take", path);
+
+            // And each required one must be given.
+            foreach (var property in required)
+            {
+                var without = sample.Where(p => p.Key != property).ToDictionary(p => p.Key, p => p.Value);
+                (await ProblemAsync(app, path, JsonSerializer.Serialize(without), HttpStatusCode.BadRequest)).Should().Contain(property, path);
+            }
+        }
+    }
+
+    private static async Task<string> ProblemAsync(TestApp app, string path, string body, HttpStatusCode status)
+    {
+        using var response = await app.SendAsync(HttpMethod.Post, path, body: body);
+        var text = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        response.StatusCode.Should().Be(status, "{0} {1} answered {2}", path, body, text);
+        using var problem = JsonDocument.Parse(text);
+        return problem.RootElement.GetProperty("detail").GetString()!;
     }
 
     /// <summary>

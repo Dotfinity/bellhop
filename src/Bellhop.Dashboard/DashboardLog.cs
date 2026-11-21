@@ -61,8 +61,26 @@ internal static partial class DashboardLog
     public static partial void JobsReadRecovered(ILogger logger, string path, int failedReads);
 
     [LoggerMessage(EventId = 3011, EventName = "DashboardJobsWriteFailed", Level = LogLevel.Error,
-        Message = "The Bellhop dashboard at {Path} could not write a job read's response: the store returned a value this " +
-            "dashboard does not know, such as a job state or transition reason from a newer version. The request was " +
-            "answered 500.")]
+        Message = "The Bellhop dashboard at {Path} could not write its answer to a request: the store returned a value this " +
+            "dashboard does not know, such as a job state, transition reason or occurrence state from a newer version. The " +
+            "request was answered 500. When it was an action, the action was made all the same, and DashboardActionPerformed logged it.")]
     public static partial void JobsWriteFailed(ILogger logger, string path, Exception exception);
+
+    [LoggerMessage(EventId = 3012, EventName = "DashboardActionPerformed", Level = LogLevel.Information,
+        Message = "{Principal} performed the Bellhop dashboard action {Action} on {Target}: {Result}.")]
+    public static partial void ActionPerformed(ILogger logger, string principal, string action, string target, string result);
+
+    [LoggerMessage(EventId = 3013, EventName = "DashboardActionRejected", Level = LogLevel.Information,
+        Message = "The Bellhop dashboard action {Action} of {Principal} on {Target} was refused ({Rejection}); nothing was changed.")]
+    public static partial void ActionRejected(ILogger logger, string principal, string action, string target, string rejection);
+
+    [LoggerMessage(EventId = 3014, EventName = "DashboardActionFailed", Level = LogLevel.Warning,
+        Message = "The Bellhop dashboard action {Action} of {Principal} on {Target} failed, so it may or may not have been " +
+            "made; check its target before running it again.")]
+    public static partial void ActionFailed(ILogger logger, string principal, string action, string target, Exception exception);
+
+    [LoggerMessage(EventId = 3015, EventName = "DashboardNextRunsUnavailable", Level = LogLevel.Debug,
+        Message = "The Bellhop dashboard at {Path} shows no next runs for the recurring job {RecurringJobName}: this node " +
+            "cannot evaluate its stored schedule.")]
+    public static partial void NextRunsUnavailable(ILogger logger, string path, string recurringJobName, Exception exception);
 }

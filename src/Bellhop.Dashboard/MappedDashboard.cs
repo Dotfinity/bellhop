@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Net.Http.Headers;
 
 namespace Bellhop.Dashboard;
 
@@ -20,6 +21,8 @@ internal sealed class MappedDashboard : IMappedDashboard
 
     private const string AnonymousName = "anonymous";
     private const string UnnamedName = "unnamed";
+    private const string SecFetchSite = "Sec-Fetch-Site";
+    private const string JsonMediaType = "application/json";
 
     private readonly IServiceProvider _services;
     private readonly ILogger _logger;
@@ -261,6 +264,13 @@ internal sealed class MappedDashboard : IMappedDashboard
             return;
         }
 
+        if (needs == DashboardPermission.Operate && FindCrossSiteProblem(context.Request) is { } crossSite)
+        {
+            LogRefused(context, crossSite.StatusCode, crossSite.Reason);
+            await DashboardResponses.ProblemAsync(context, crossSite.StatusCode, crossSite.Reason).ConfigureAwait(false);
+            return;
+        }
+
         var identity = context.User.Identities.FirstOrDefault(i => i.IsAuthenticated);
         var principal = identity is not null ? PrincipalName(identity)
             : rules.AnonymousGrant == DashboardPermission.Operate ? AnonymousName
@@ -268,6 +278,26 @@ internal sealed class MappedDashboard : IMappedDashboard
 
         context.Features.Set(new DashboardAccess(permission, principal, identity is not null, settings.ReadOnly));
         await next(context).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Why an operate request may have been sent by another site, which the cookies of a signed-in operator would
+    /// otherwise authorize. The browser sets Sec-Fetch-Site itself, so it holds behind any proxy or path base. A JSON
+    /// body is the rest of the defence: an HTML form cannot send one, and another origin's script can only after a CORS
+    /// preflight the host would have to allow. A script with an API key sends neither header and is not refused.
+    /// </summary>
+    private static (int StatusCode, string Reason)? FindCrossSiteProblem(HttpRequest request)
+    {
+        var site = request.Headers[SecFetchSite];
+        if (site.Count > 0 && !(site.Count == 1 && site[0] is "same-origin" or "none"))
+        {
+            return (StatusCodes.Status403Forbidden, "The dashboard refuses operate actions sent from another site.");
+        }
+
+        return MediaTypeHeaderValue.TryParse(request.ContentType, out var contentType)
+            && contentType.MediaType.Equals(JsonMediaType, StringComparison.OrdinalIgnoreCase)
+                ? null
+                : (StatusCodes.Status415UnsupportedMediaType, "The dashboard's actions take a JSON body: send it with Content-Type: application/json.");
     }
 
     // As DenyAnonymousAuthorizationRequirement decides it: any authenticated identity counts.

@@ -10,8 +10,9 @@ namespace Bellhop.Dashboard.Tests.Browser;
 
 /// <summary>
 /// A reverse proxy for the browser tests: Kestrel on another port of 127.0.0.1 that forwards each request to the host
-/// with HttpClient, the path rewritten as the set-up's proxy does and with its headers added. It streams responses,
-/// flushing after every read, so a Server-Sent Events stream flows through as a non-buffering proxy passes it.
+/// with HttpClient, the path rewritten as the set-up's proxy does and with its headers added, and a request's body with
+/// its content headers. It streams responses, flushing after every read, so a Server-Sent Events stream flows through
+/// as a non-buffering proxy passes it.
 /// </summary>
 internal sealed class ReverseProxy : IAsyncDisposable
 {
@@ -68,9 +69,18 @@ internal sealed class ReverseProxy : IAsyncDisposable
         }
 
         using var request = new HttpRequestMessage(new HttpMethod(context.Request.Method), new Uri(upstream, path + context.Request.QueryString));
+        if (context.Request.ContentLength > 0 || context.Request.Headers.TransferEncoding.Count > 0)
+        {
+            request.Content = new StreamContent(context.Request.Body);
+        }
+
         foreach (var header in context.Request.Headers.Where(h => !NotForwarded.Contains(h.Key)))
         {
-            request.Headers.TryAddWithoutValidation(header.Key, (IEnumerable<string?>)header.Value);
+            // Content-Type and Content-Length belong to the body, which HttpClient keeps apart from the request's headers.
+            if (!request.Headers.TryAddWithoutValidation(header.Key, (IEnumerable<string?>)header.Value))
+            {
+                request.Content?.Headers.TryAddWithoutValidation(header.Key, (IEnumerable<string?>)header.Value);
+            }
         }
 
         addHeaders(context, request);

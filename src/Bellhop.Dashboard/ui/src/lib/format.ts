@@ -169,3 +169,64 @@ export function prettyJson(text: string): string {
 
   return out;
 }
+
+const originLabels: Record<string, string> = {
+  code: "Code",
+  configuration: "Configuration",
+  runtime: "Runtime",
+};
+
+export function originLabel(origin: string): string {
+  return originLabels[origin] ?? origin;
+}
+
+const recurringStateLabels: Record<string, string> = {
+  active: "Active",
+  paused: "Paused",
+  orphaned: "Orphaned",
+};
+
+export function recurringStateLabel(state: string): string {
+  return recurringStateLabels[state] ?? state;
+}
+
+const outcomeKindLabels: Record<string, string> = {
+  succeeded: "Succeeded",
+  deadLettered: "Dead-lettered",
+  cancelled: "Cancelled",
+  skipped: "Skipped",
+};
+
+export function outcomeKindLabel(kind: string): string {
+  return outcomeKindLabels[kind] ?? kind;
+}
+
+// Each completes "skipped because …".
+const skipReasonTexts: Record<string, string> = {
+  overlap: "an earlier occurrence was still waiting or running (overlap policy Skip)",
+  queueFull: "as many occurrences as the overlap policy allows were already waiting",
+  paused: "the job was paused while the occurrence waited",
+  orphaned: "the job was orphaned while the occurrence waited",
+  removed: "the job was removed while the occurrence waited",
+};
+
+export function skipReasonText(reason: string): string {
+  return skipReasonTexts[reason] ?? reason;
+}
+
+// A recurring job's run as the server gives it, in the job's own zone's offset: shown as that wall-clock time with
+// its offset and zone, never converted to the browser's zone.
+export function formatZoned(iso: string, zone: string): string {
+  const parts = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(:\d{2})?(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(iso);
+  if (parts === null) {
+    return `${iso} (${zone})`;
+  }
+
+  const [, date, minutes, seconds, offset] = parts;
+  const time = seconds === undefined || seconds === ":00" ? minutes : minutes + seconds;
+  return `${date} ${time} ${offset === "Z" ? "+00:00" : offset} (${zone})`;
+}
+
+export function plural(count: number, one: string, many: string): string {
+  return count === 1 ? one : many;
+}

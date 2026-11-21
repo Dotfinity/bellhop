@@ -4,6 +4,8 @@ using System.Net;
 using System.Text.Json;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
+using Bellhop.Queues;
+using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
@@ -42,6 +44,7 @@ internal sealed class BrowserHost : IAsyncDisposable
     private readonly WebApplication _app;
     private readonly HttpClient _client;
     private readonly Lazy<Task<JobFamily>> _family;
+    private readonly Lazy<Task<OperatedExamples>> _examples;
     private int _disposed;
 
     private BrowserHost(WebApplication app, JumpingClock clock, InMemoryJobStore store, ConcurrentQueue<string> findings, Uri address, string dashboardPath)
@@ -54,6 +57,7 @@ internal sealed class BrowserHost : IAsyncDisposable
         DashboardPath = dashboardPath;
         _client = new HttpClient { BaseAddress = address };
         _family = new(StoreFamilyAsync);
+        _examples = new(StoreExamplesAsync);
     }
 
     public JumpingClock Clock { get; }
@@ -72,11 +76,19 @@ internal sealed class BrowserHost : IAsyncDisposable
     /// <summary>The dashboard's page, requested from the host directly.</summary>
     public Uri DashboardUrl => new(Address, DashboardPath + "/");
 
+    /// <summary>The node's recurring job manager, which the recurring page's actions go through.</summary>
+    public IRecurringJobManager Recurring => _app.Services.GetRequiredService<IRecurringJobManager>();
+
+    /// <summary>The node's queue manager, which the queues page's actions go through.</summary>
+    public IQueueManager Queues => _app.Services.GetRequiredService<IQueueManager>();
+
     /// <summary>
-    /// Starts the host. <paramref name="front"/> adds what a set-up puts in front of the dashboard (forwarded headers, a
-    /// path base); it runs first in the pipeline.
+    /// Starts the host, whose node has the client and the welcome job's type, so a recurring job of it can be triggered.
+    /// <paramref name="front"/> adds what a set-up puts in front of the dashboard (forwarded headers, a path base); it
+    /// runs first in the pipeline. <paramref name="dashboard"/> configures the mapped dashboard, such as ReadOnly().
     /// </summary>
-    public static async Task<BrowserHost> StartAsync(string dashboardPath = "/jobs", Action<WebApplication>? front = null)
+    public static async Task<BrowserHost> StartAsync(
+        string dashboardPath = "/jobs", Action<WebApplication>? front = null, Action<BellhopDashboardConventionBuilder>? dashboard = null)
     {
         var findings = new ConcurrentQueue<string>();
         var clock = new JumpingClock();
@@ -92,13 +104,14 @@ internal sealed class BrowserHost : IAsyncDisposable
         builder.Logging.AddFilter<SecretScanningLoggerProvider>(null, LogLevel.Trace);
         builder.Services.AddRouting();
         builder.Services.AddSingleton<TimeProvider>(clock);
-        builder.Services.AddBellhop(b => b.UseStore(store).AddClient());
+        builder.Services.AddBellhop(b => b.UseStore(store).AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>());
 
         var app = builder.Build();
         front?.Invoke(app);
         app.Use((context, next) => ServeAsync(context, next, findings));
         app.UseRouting();
-        app.MapBellhopDashboard(dashboardPath);
+        var mapped = app.MapBellhopDashboard(dashboardPath);
+        dashboard?.Invoke(mapped);
         await app.StartAsync(TestContext.Current.CancellationToken);
 
         var address = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
@@ -114,6 +127,12 @@ internal sealed class BrowserHost : IAsyncDisposable
     /// lease expired, two children, and it is enqueued again. Storing it moves the clock on past its lease.
     /// </summary>
     public Task<JobFamily> FamilyAsync() => _family.Value;
+
+    /// <summary>
+    /// What the operate pages show in every page check, stored on the first call: a recurring job in local time with
+    /// its actions, and a dead-lettered job.
+    /// </summary>
+    public Task<OperatedExamples> ExamplesAsync() => _examples.Value;
 
     /// <summary>A heartbeat of a node with the worker, recorded as its worker would.</summary>
     public Task HeartbeatAsync(string node = "worker-1") =>
@@ -166,6 +185,18 @@ internal sealed class BrowserHost : IAsyncDisposable
         }
 
         return new JobFamily(parent, job, children);
+    }
+
+    private async Task<OperatedExamples> StoreExamplesAsync()
+    {
+        const string name = "nightly-report";
+        await Recurring.AddAsync(
+            name,
+            "30 2 * * *",
+            new SendWelcomeEmail("report@example.com"),
+            new RecurringJobOptions { TimeMode = TimeMode.Local, TimeZone = "Europe/Sofia" },
+            TestContext.Current.CancellationToken);
+        return new OperatedExamples(name, await InStateAsync(JobState.DeadLettered));
     }
 
     private static async Task ServeAsync(HttpContext context, RequestDelegate next, ConcurrentQueue<string> findings)

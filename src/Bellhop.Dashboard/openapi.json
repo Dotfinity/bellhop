@@ -304,6 +304,517 @@
           }
         }
       }
+    },
+    "/recurring": {
+      "get": {
+        "operationId": "listRecurringJobs",
+        "summary": "Every recurring job, with its next runs in its own time zone and its last outcome",
+        "description": "Every recurring job of every origin and state, ordered by name, as the store has it now. Each job's next runs are computed on the dashboard's node from its stored schedule, as IRecurringJobManager.GetNextOccurrencesAsync computes them. The store is read for each request.",
+        "responses": {
+          "200": {
+            "description": "The recurring jobs; empty when there are none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringJobList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/ShowFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/recurring/trigger": {
+      "post": {
+        "operationId": "triggerRecurringJob",
+        "summary": "Trigger a recurring job now",
+        "description": "Creates an occurrence of the job at once with its stored payload, decided by its overlap policy as a scheduled one is: started, waiting or skipped. The job's state and next run are not changed. Each request creates another occurrence.",
+        "requestBody": {
+          "required": true,
+          "description": "The recurring job.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecurringJobName"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The occurrence as the store decided it; a skip is an answer, not a failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggeredOccurrence"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "404": {
+            "description": "No recurring job with this name is stored, so nothing was changed. The detail never quotes the name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The job's job type is not registered on the dashboard's node, its job type cannot be read from its stored payload, or the store does not support occurrences, so nothing was changed. The detail says which.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "500": {
+            "$ref": "#/components/responses/ActionAnswerFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
+    },
+    "/recurring/pause": {
+      "post": {
+        "operationId": "pauseRecurringJob",
+        "summary": "Pause a recurring job",
+        "description": "Marks an Active job of any origin Paused: it creates no occurrence until it is resumed, and its waiting occurrences are skipped. Pausing a paused job changes nothing and answers changed false, so the request is safe to send twice.",
+        "requestBody": {
+          "required": true,
+          "description": "The recurring job.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecurringJobName"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the job was paused by this request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionChanged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "404": {
+            "description": "No recurring job with this name is stored, so nothing was changed. The detail never quotes the name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Bellhop refused the action, so nothing was changed: the detail says why, such as a job defined in code and not marked AllowRuntimeOverride, an orphaned job, a job that kept changing under the action, or a store that does not support it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
+    },
+    "/recurring/resume": {
+      "post": {
+        "operationId": "resumeRecurringJob",
+        "summary": "Resume a paused recurring job",
+        "description": "Marks a Paused job Active, next due at its schedule's first occurrence from now. Resuming an active job changes nothing and answers changed false, so the request is safe to send twice.",
+        "requestBody": {
+          "required": true,
+          "description": "The recurring job.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecurringJobName"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the job was resumed by this request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionChanged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "404": {
+            "description": "No recurring job with this name is stored, so nothing was changed. The detail never quotes the name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Bellhop refused the action, so nothing was changed: the detail says why, such as a job defined in code and not marked AllowRuntimeOverride, an orphaned job, a job that kept changing under the action, or a store that does not support it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
+    },
+    "/recurring/edit": {
+      "post": {
+        "operationId": "editRecurringJobSchedule",
+        "summary": "Change a recurring job's schedule, time mode and time zone",
+        "description": "Stores a new schedule, time mode and zone for a job defined at runtime, or defined in code and marked AllowRuntimeOverride; its payload and policies stay as stored. A changed schedule runs from now: its next run is computed again, and what the old schedule left overdue is missed. Sending the job's current schedule changes nothing and answers changed false, so the request is safe to send twice.",
+        "requestBody": {
+          "required": true,
+          "description": "The recurring job and its new schedule.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the edit was stored by this request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionChanged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "404": {
+            "description": "No recurring job with this name is stored, so nothing was changed. The detail never quotes the name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Bellhop refused the action, so nothing was changed: the detail says why, such as a job defined in code and not marked AllowRuntimeOverride, an orphaned job, a job that kept changing under the action, or a store that does not support it.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
+    },
+    "/dead-letters/requeue": {
+      "post": {
+        "operationId": "requeueDeadLetteredJobs",
+        "summary": "Requeue the dead-lettered jobs that match every criterion given",
+        "description": "Enqueues each matching dead-lettered job again in its own atomic step, at attempt zero with its cancellation request cleared. A job whose unique key another active job holds is skipped and stays dead-lettered, as is one that is no longer dead-lettered when its turn comes. Jobs are looked at in ascending id order, and one request looks at no more than 1000 of them. When that bound stops it with matches left, the answer's next is the last id it looked at: send the same criteria with after set to it to go on with the rest, past the jobs it skipped. Ids never change, so a job at or before after that is requeued and dead-lettered again meanwhile is not looked at again until a request starts without after. The list of dead-lettered jobs is GET /jobs?state=deadLettered.",
+        "requestBody": {
+          "required": true,
+          "description": "Which dead-lettered jobs to requeue; at least one criterion.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeadLetterRequeue"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the request did.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeadLetterRequeueResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "409": {
+            "description": "The store does not support this action, so nothing was changed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
+    },
+    "/queues": {
+      "get": {
+        "operationId": "listQueues",
+        "summary": "Every queue with an enqueued job or a setting, with its depth, and the maintenance pause",
+        "description": "Each queue that has an enqueued job, or that is paused or has a concurrency limit, ordered by name, so a paused queue with no jobs is listed. The store is read for each request.",
+        "responses": {
+          "200": {
+            "description": "The queues; empty when no job is enqueued and no queue has a setting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/ShowFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/queues/pause": {
+      "post": {
+        "operationId": "pauseQueue",
+        "summary": "Pause a queue",
+        "description": "Marks the queue paused: no worker node claims a job from it until it is resumed, and its jobs stay enqueued. Pausing a paused queue changes nothing and answers changed false, so the request is safe to send twice.",
+        "requestBody": {
+          "required": true,
+          "description": "The queue.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueueName"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the queue was paused by this request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionChanged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "409": {
+            "description": "The store does not support this action, so nothing was changed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
+    },
+    "/queues/resume": {
+      "post": {
+        "operationId": "resumeQueue",
+        "summary": "Resume a paused queue",
+        "description": "Marks the queue active, so its jobs are claimed again. Resuming an active queue changes nothing and answers changed false, so the request is safe to send twice.",
+        "requestBody": {
+          "required": true,
+          "description": "The queue.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueueName"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the queue was resumed by this request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionChanged"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "409": {
+            "description": "The store does not support this action, so nothing was changed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -967,6 +1478,493 @@
           }
         }
       },
+      "RecurringJobList": {
+        "type": "object",
+        "description": "The recurring jobs.",
+        "additionalProperties": false,
+        "required": [
+          "jobs"
+        ],
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "description": "Every recurring job, ordered by name.",
+            "items": {
+              "$ref": "#/components/schemas/RecurringJob"
+            }
+          }
+        }
+      },
+      "RecurringJob": {
+        "type": "object",
+        "description": "A recurring job as the recurring page shows it.",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "origin",
+          "state",
+          "jobName",
+          "schedule",
+          "timeMode",
+          "timeZone",
+          "editable",
+          "nextRunAt",
+          "nextRuns",
+          "nextRunsProblem",
+          "lastOutcome"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The recurring job's name, its identity."
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "code",
+              "configuration",
+              "runtime"
+            ],
+            "description": "Where the job was defined."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "paused",
+              "orphaned"
+            ],
+            "description": "active creates occurrences on schedule; paused creates none until it is resumed; orphaned is a job defined in code that no running worker node declares."
+          },
+          "jobName": {
+            "type": "string",
+            "description": "The stable name of the job type each occurrence creates."
+          },
+          "schedule": {
+            "type": "string",
+            "description": "The schedule's text: a cron expression, @every and an interval, or the text of an application's own schedule."
+          },
+          "timeMode": {
+            "type": "string",
+            "enum": [
+              "utc",
+              "local"
+            ],
+            "description": "The clock the schedule is evaluated on."
+          },
+          "timeZone": {
+            "type": "string",
+            "description": "The zone the schedule is evaluated in: UTC in utc mode, else the job's IANA time zone id."
+          },
+          "editable": {
+            "type": "boolean",
+            "description": "Whether its schedule can be edited: a job defined at runtime, or in code and marked AllowRuntimeOverride, that is not orphaned."
+          },
+          "nextRunAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the job next falls due, in UTC by the store's clock; null when its schedule has no further occurrence."
+          },
+          "nextRuns": {
+            "type": "array",
+            "description": "Up to 5 next runs, each with the offset of the job's own zone at that instant, so a daylight-saving change shows: an Active job's from its next run, even once that has passed; a paused or orphaned job's from now. Empty when the schedule has none, or nextRunsProblem says why they cannot be computed.",
+            "items": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "nextRunsProblem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the dashboard's node cannot compute the next runs from the stored schedule; null when it can."
+          },
+          "lastOutcome": {
+            "description": "The last outcome of the job's occurrences; null while none is recorded.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RecurringJobOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "RecurringJobOutcome": {
+        "type": "object",
+        "description": "How an occurrence of a recurring job ended.",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "occurrenceId",
+          "scheduledFor",
+          "jobId",
+          "skipReason",
+          "at"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "deadLettered",
+              "cancelled",
+              "skipped"
+            ],
+            "description": "How the occurrence ended: its job succeeded, was dead-lettered or was cancelled, or it was skipped."
+          },
+          "occurrenceId": {
+            "type": "integer",
+            "description": "The occurrence's id."
+          },
+          "scheduledFor": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The instant the occurrence was for, in UTC."
+          },
+          "jobId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The occurrence's job; null for a skipped occurrence, which has none."
+          },
+          "skipReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "overlap",
+              "queueFull",
+              "paused",
+              "orphaned",
+              "removed",
+              null
+            ],
+            "description": "Why the occurrence was skipped; null when it was not."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the outcome was recorded, in UTC by the store's clock."
+          }
+        }
+      },
+      "TriggeredOccurrence": {
+        "type": "object",
+        "description": "What a trigger created.",
+        "additionalProperties": false,
+        "required": [
+          "occurrence"
+        ],
+        "properties": {
+          "occurrence": {
+            "$ref": "#/components/schemas/RecurringOccurrence"
+          }
+        }
+      },
+      "RecurringOccurrence": {
+        "type": "object",
+        "description": "An occurrence of a recurring job, as the store decided it.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "state",
+          "scheduledFor",
+          "jobId",
+          "skipReason"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The occurrence's id."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "started",
+              "waiting",
+              "skipped"
+            ],
+            "description": "started: its job is enqueued; waiting: it waits for earlier occurrences to finish; skipped: it creates no job."
+          },
+          "scheduledFor": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The instant the occurrence is for, in UTC."
+          },
+          "jobId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The occurrence's job once it started; null otherwise."
+          },
+          "skipReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "overlap",
+              "queueFull",
+              "paused",
+              "orphaned",
+              "removed",
+              null
+            ],
+            "description": "Why the occurrence was skipped; null when it was not."
+          }
+        }
+      },
+      "ActionChanged": {
+        "type": "object",
+        "description": "Whether an action that is safe to send twice changed anything.",
+        "additionalProperties": false,
+        "required": [
+          "changed"
+        ],
+        "properties": {
+          "changed": {
+            "type": "boolean",
+            "description": "True when this request made the change; false when it was already so, and nothing was changed."
+          }
+        }
+      },
+      "DeadLetterRequeueResult": {
+        "type": "object",
+        "description": "What a bulk requeue did.",
+        "additionalProperties": false,
+        "required": [
+          "requeued",
+          "skippedStateChanged",
+          "skippedKeyHeld",
+          "more",
+          "next"
+        ],
+        "properties": {
+          "requeued": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many jobs were enqueued again."
+          },
+          "skippedStateChanged": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many matching jobs were skipped because they were no longer dead-lettered when their turn came."
+          },
+          "skippedKeyHeld": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many were skipped because another active job holds their unique key; they stay dead-lettered."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "True when the request stopped at the 1000 jobs it looks at and more jobs match: next is then set."
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last id the request looked at, when it stopped at its bound with matches left: send it as after to go on with the rest. null when no match is left."
+          }
+        }
+      },
+      "QueueList": {
+        "type": "object",
+        "description": "The queues and the maintenance pause.",
+        "additionalProperties": false,
+        "required": [
+          "maintenanceOn",
+          "queues"
+        ],
+        "properties": {
+          "maintenanceOn": {
+            "type": "boolean",
+            "description": "Whether the maintenance pause is on, which stops claims from every queue."
+          },
+          "queues": {
+            "type": "array",
+            "description": "Each queue with an enqueued job or a setting, ordered by name.",
+            "items": {
+              "$ref": "#/components/schemas/Queue"
+            }
+          }
+        }
+      },
+      "Queue": {
+        "type": "object",
+        "description": "A queue as the queues page shows it.",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "depth",
+          "paused",
+          "concurrencyLimit"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The queue's name."
+          },
+          "depth": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many of its jobs are enqueued, waiting to be claimed, those its pause or concurrency limit holds back included: the queue-depth gauge's number."
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "Whether the queue is paused."
+          },
+          "concurrencyLimit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "The most of its jobs that may be processing at once; null for no limit."
+          }
+        }
+      },
+      "RecurringJobName": {
+        "type": "object",
+        "description": "The recurring job an action is for.",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The recurring job's name, matched exactly and case-sensitively."
+          }
+        }
+      },
+      "ScheduleEdit": {
+        "type": "object",
+        "description": "A recurring job's new schedule, time mode and time zone.",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "schedule",
+          "timeMode"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The recurring job's name, matched exactly and case-sensitively."
+          },
+          "schedule": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "A 5- or 6-field cron expression, or @every and a TimeSpan written in full, such as @every 00:15:00 or @every 1.00:00:00."
+          },
+          "timeMode": {
+            "type": "string",
+            "enum": [
+              "utc",
+              "local"
+            ],
+            "description": "utc evaluates the schedule on UTC; local in timeZone, following its daylight-saving changes."
+          },
+          "timeZone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "description": "The IANA time zone id, such as Europe/Berlin, exact and case-sensitive: required in local mode, null or left out in utc mode."
+          }
+        }
+      },
+      "DeadLetterRequeue": {
+        "type": "object",
+        "description": "Which dead-lettered jobs to requeue: those that match every criterion given, and where to start. Give at least one criterion; after is none. A property that is null or left out matches every job.",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The job name, matched exactly and case-sensitively. When it is the name or an alias of a job type registered on the dashboard's node, jobs stored under the name or any of its aliases match."
+          },
+          "queue": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The queue the jobs are in."
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "A tag the jobs carry, matched exactly and case-sensitively."
+          },
+          "deadLetteredFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The earliest time the jobs were dead-lettered, inclusive, by the store's clock: an ISO 8601 date and time with its offset or Z, such as 2026-11-21T09:50:00Z."
+          },
+          "deadLetteredBefore": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The time the jobs were dead-lettered before, exclusive, written as deadLetteredFrom is. It must be later than deadLetteredFrom when both are given."
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-z0-9_-]{1,64}$",
+            "description": "The id to start after: the next of the previous answer, sent with the same criteria. Leave it out, or null, to start at the first matching job. It need not be the id of a stored job."
+          }
+        }
+      },
+      "QueueName": {
+        "type": "object",
+        "description": "The queue an action is for.",
+        "additionalProperties": false,
+        "required": [
+          "queue"
+        ],
+        "properties": {
+          "queue": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The queue's name, matched exactly and case-sensitively."
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "description": "An RFC 9457 problem.",
@@ -1022,6 +2020,66 @@
       },
       "ShowFailed": {
         "description": "The store returned a value this dashboard does not know, such as a job state or transition reason from a newer version, so the job read cannot be shown. The detail points to the server's log, which has the cause.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "OperateForbidden": {
+        "description": "The request lacks operate permission, the dashboard is read-only, or the request was sent from another site: its Sec-Fetch-Site header is neither same-origin nor none. Nothing was changed.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "BodyRefused": {
+        "description": "The body is not a JSON object of the action's properties, has a property the action does not take or a property more than once, lacks a required property, or has a value that is not valid; the detail names the property and why, without quoting the value, except that a schedule or time zone an edit cannot use is explained with the value. Nothing was changed.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "BodyTooLarge": {
+        "description": "The body is larger than 16 KiB. Nothing was changed.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "NotJson": {
+        "description": "The request's Content-Type is not application/json; an action takes only a JSON body. Nothing was changed.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "ActionUnavailable": {
+        "description": "The Bellhop node has not finished starting or is not running; it registers neither the client nor the worker (AddClient() or AddWorker()), which actions need; the registered IRecurringJobManager is not Bellhop's own, so a schedule cannot be edited through it; the host is stopping; or the store failed, in which case the action may or may not have been made. The detail says which, and never carries the store's error.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "ActionAnswerFailed": {
+        "description": "The action was made, but its answer could not be written: the store returned a value this dashboard does not know, such as an occurrence state or skip reason from a newer version. The detail points to the server's log, which records both the action and the cause.",
         "content": {
           "application/problem+json": {
             "schema": {

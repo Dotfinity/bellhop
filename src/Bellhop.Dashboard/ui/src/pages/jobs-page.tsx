@@ -1,21 +1,14 @@
 import type { FormEvent } from "react";
-import { JobLink } from "@/components/job-link";
-import { StateBadge } from "@/components/state-badge";
+import { JobTable } from "@/components/job-table";
 import { TextLink } from "@/components/text-link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { fetchJobs, filterValue, jobStates, jobsUrl, type JobFilterKey, type JobFilters, type JobSummary, type Overview } from "@/lib/api";
-import { formatCount, formatUtc, fromUtcInput, stateLabel, toUtcInput } from "@/lib/format";
+import { fetchJobs, filterValue, jobStates, jobsUrl, type JobFilterKey, type JobFilters, type Overview } from "@/lib/api";
+import { fieldBorder, selectClass } from "@/lib/field-styles";
+import { formatCount, fromUtcInput, stateLabel, toUtcInput } from "@/lib/format";
 import { useRefreshed } from "@/lib/refreshed";
 import { jobsHash } from "@/lib/routes";
 import { cn } from "@/lib/utils";
-
-// The theme's input border is too faint to mark a field's edge at 3:1, so fields here use a darker one.
-const fieldBorder = "border-muted-foreground/70";
-
-const selectClass =
-  "h-9 w-full min-w-0 rounded-md border bg-background px-3 py-1 text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm dark:bg-input/30";
 
 interface JobsPageProps {
   overview: Overview | null;
@@ -174,7 +167,7 @@ function JobResults({ filters, refresh }: { filters: JobFilters; refresh: string
           No job matches these filters.
         </p>
       ) : (
-        <JobTable jobs={data.jobs} />
+        <JobTable jobs={data.jobs} caption="Jobs that match the filters, newest first" />
       )}
       {data !== null && (filters.after !== undefined || data.next !== null) && (
         <div role="group" aria-label="Pages of jobs" className="flex flex-wrap gap-4 text-sm">
@@ -187,43 +180,5 @@ function JobResults({ filters, refresh }: { filters: JobFilters; refresh: string
         </div>
       )}
     </section>
-  );
-}
-
-function JobTable({ jobs }: { jobs: JobSummary[] }) {
-  return (
-    <Table data-testid="jobs-table">
-      <TableCaption className="sr-only">Jobs that match the filters, newest first</TableCaption>
-      <TableHeader>
-        <TableRow>
-          <TableHead scope="col">Id</TableHead>
-          <TableHead scope="col">Name</TableHead>
-          <TableHead scope="col">Queue</TableHead>
-          <TableHead scope="col">State</TableHead>
-          <TableHead scope="col">Attempt</TableHead>
-          <TableHead scope="col">Created</TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {jobs.map((job) => (
-          <TableRow key={job.id} data-job-id={job.id}>
-            <TableCell className="font-mono">
-              <JobLink id={job.id} />
-            </TableCell>
-            <TableCell>{job.name}</TableCell>
-            <TableCell>{job.queue}</TableCell>
-            <TableCell>
-              <StateBadge state={job.state} />
-            </TableCell>
-            <TableCell className="tabular-nums">
-              {job.attempt} / {job.maxAttempts}
-            </TableCell>
-            <TableCell>
-              <time dateTime={job.createdAt}>{formatUtc(job.createdAt)}</time>
-            </TableCell>
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
   );
 }

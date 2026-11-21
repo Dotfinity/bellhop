@@ -36,8 +36,16 @@ internal sealed class DashboardHost : IAsyncDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    /// <param name="map">
+    /// Maps the dashboard in place of the open one at <see cref="Path"/>; the test authentication scheme and its
+    /// policies (<see cref="TestAuth"/>) are then added, with the authentication and authorization middleware.
+    /// </param>
     public static async Task<DashboardHost> StartAsync(
-        string connectionString, bool mapped = true, Action<BellhopBuilder>? bellhop = null, TimeSpan? pollInterval = null)
+        string connectionString,
+        bool mapped = true,
+        Action<BellhopBuilder>? bellhop = null,
+        TimeSpan? pollInterval = null,
+        Action<WebApplication>? map = null)
     {
         var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseTestServer();
@@ -50,6 +58,11 @@ internal sealed class DashboardHost : IAsyncDisposable
         builder.Logging.AddProvider(new SecretScanningLoggerProvider());
         builder.Logging.AddFilter<SecretScanningLoggerProvider>(null, LogLevel.Trace);
         builder.Services.AddRouting();
+        if (map is not null)
+        {
+            TestAuth.Add(builder.Services);
+        }
+
         builder.Services.AddBellhop(b =>
         {
             b.UsePostgres(connectionString);
@@ -60,7 +73,13 @@ internal sealed class DashboardHost : IAsyncDisposable
         var host = new DashboardHost(app);
         app.Use(host.CountAsync);
         app.UseRouting();
-        if (mapped)
+        if (map is not null)
+        {
+            app.UseAuthentication();
+            app.UseAuthorization();
+            map(app);
+        }
+        else if (mapped)
         {
             app.MapBellhopDashboard(Path);
         }

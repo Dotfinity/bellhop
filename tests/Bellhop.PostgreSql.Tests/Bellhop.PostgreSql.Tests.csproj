@@ -60,6 +60,11 @@
     <Compile Include="..\Bellhop.Dashboard.Tests\EventStream.cs" Link="Shared\EventStream.cs" />
     <Compile Include="..\Bellhop.Dashboard.Tests\JobsApi.cs" Link="Shared\JobsApi.cs" />
     <Compile Include="..\Bellhop.Dashboard.Tests\JobsApiChecks.cs" Link="Shared\JobsApiChecks.cs" />
+    <Compile Include="..\Bellhop.Dashboard.Tests\OperateApi.cs" Link="Shared\OperateApi.cs" />
+    <Compile Include="..\Bellhop.Dashboard.Tests\OperateApiChecks.cs" Link="Shared\OperateApiChecks.cs" />
+    <Compile Include="..\Bellhop.Dashboard.Tests\StoreSnapshot.cs" Link="Shared\StoreSnapshot.cs" />
+    <Compile Include="..\Bellhop.Dashboard.Tests\TestAuth.cs" Link="Shared\TestAuth.cs" />
+    <Compile Include="..\Bellhop.Dashboard.Tests\Principal.cs" Link="Shared\Principal.cs" />
   </ItemGroup>
 
 </Project>

@@ -9,6 +9,9 @@ import { useTheme } from "@/lib/theme";
 export const pages = [
   { href: "#/", label: "Overview" },
   { href: "#/jobs", label: "Jobs" },
+  { href: "#/recurring", label: "Recurring" },
+  { href: "#/dead-letters", label: "Dead letters" },
+  { href: "#/queues", label: "Queues" },
 ] as const;
 
 const transportText: Record<Transport, string> = {
@@ -47,7 +50,7 @@ export function Shell({ current, worker, transport, error, children }: ShellProp
       <header className="border-b">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
           <span className="text-lg font-semibold tracking-tight">Bellhop</span>
-          <nav aria-label="Dashboard pages" className="flex flex-1 gap-1">
+          <nav aria-label="Dashboard pages" className="flex flex-1 flex-wrap gap-1">
             {pages.map((page) => (
               <a
                 key={page.href}

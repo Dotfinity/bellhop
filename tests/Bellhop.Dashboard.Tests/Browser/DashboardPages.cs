@@ -17,6 +17,11 @@ internal static partial class DashboardPages
     /// <summary>How long a wait in the browser lasts before the test fails: well past the 2 s polling interval.</summary>
     public const float Timeout = 15_000;
 
+    /// <summary>What each page renders once its own data has arrived; see <see cref="LoadedAsync"/>.</summary>
+    private const string Ready =
+        "[data-state=enqueued] [data-count], [data-testid=job-detail], [data-testid=recurring-list], [data-testid=recurring-empty], " +
+        "[data-testid=dead-letters] [data-testid=jobs-table], [data-testid=dead-letters] [data-testid=jobs-empty]";
+
     public static LocatorAssertionsToBeVisibleOptions Visible { get; } = new() { Timeout = Timeout };
 
     public static LocatorAssertionsToHaveAttributeOptions Attribute { get; } = new() { Timeout = Timeout };
@@ -42,11 +47,13 @@ internal static partial class DashboardPages
     /// <summary>
     /// The pages every dashboard-wide check covers, as absolute URLs: each page the shell's navigation links to from
     /// <paramref name="entry"/>, and the detail page of the host's <see cref="BrowserHost.FamilyAsync"/> job, as its
-    /// row in the jobs list links to it.
+    /// row in the jobs list links to it. The host's <see cref="BrowserHost.ExamplesAsync"/> are stored first, so the
+    /// operate pages are checked with their actions showing.
     /// </summary>
     public static async Task<IReadOnlyList<string>> CheckedAsync(IBrowserContext context, BrowserHost host, Uri entry)
     {
         var family = await host.FamilyAsync();
+        await host.ExamplesAsync();
         var pages = (await DiscoverAsync(context, entry)).ToList();
         var jobs = pages.Should().ContainSingle(url => new Uri(url).Fragment == "#/jobs", "the shell links to the jobs list").Subject;
         var page = await context.NewPageAsync();
@@ -72,11 +79,31 @@ internal static partial class DashboardPages
 
     /// <summary>
     /// Changes what the open page shows, through the store, and returns the wait until the page shows it: on a job's
-    /// detail page that job is claimed, which adds a change to its timeline; on any other page a job is enqueued, which
-    /// its counts show.
+    /// detail page that job is claimed, which adds a change to its timeline; on the dead letters page a job is
+    /// dead-lettered, which its list and count show; on the recurring page a recurring job is added and a job enqueued,
+    /// since the page re-reads when the overview changes and a recurring job alone does not change it; on any other
+    /// page a job is enqueued, which its counts show (on the queues page, the total of the depths).
     /// </summary>
     public static async Task<Func<Task>> ChangeAsync(IPage page, BrowserHost host)
     {
+        if (await DeadLetters(page).CountAsync() > 0)
+        {
+            var dead = await host.InStateAsync(JobState.DeadLettered);
+            return async () =>
+            {
+                await Expect(DeadLetters(page).Locator($"tr[data-job-id='{dead.Value}']")).ToBeVisibleAsync(Visible);
+                await ShowsAsync(page, host.Store, JobState.DeadLettered);
+            };
+        }
+
+        if (await RecurringJobs(page).CountAsync() > 0)
+        {
+            var name = $"live-{Guid.NewGuid():N}";
+            await host.Recurring.AddAsync(name, "0 * * * *", new SendWelcomeEmail("live@example.com"), ct: TestContext.Current.CancellationToken);
+            await host.InStateAsync(JobState.Enqueued);
+            return () => Expect(page.Locator($"[data-recurring='{name}']")).ToBeVisibleAsync(Visible);
+        }
+
         if (await Detail(page).CountAsync() > 0)
         {
             var id = new JobId((await Detail(page).GetAttributeAsync("data-job-id"))!);
@@ -101,11 +128,21 @@ internal static partial class DashboardPages
 
     public static ILocator Banner(IPage page) => page.GetByTestId("no-worker-banner");
 
-    /// <summary>Waits until the shell reports <paramref name="transport"/> and the counts, or a job's detail, have rendered.</summary>
+    /// <summary>The dead letters page's list, which holds its table or the note that no job matches.</summary>
+    public static ILocator DeadLetters(IPage page) => page.GetByTestId("dead-letters");
+
+    /// <summary>The recurring page's list of jobs, or its note that none is stored.</summary>
+    public static ILocator RecurringJobs(IPage page) => page.Locator("[data-testid=recurring-list], [data-testid=recurring-empty]");
+
+    /// <summary>
+    /// Waits until the shell reports <paramref name="transport"/> and the page's own data has rendered: the enqueued
+    /// count of the overview, the jobs list and the queues page, a job's detail, the recurring jobs (or the note that
+    /// there are none), or the dead letters' table (or the note that none matches).
+    /// </summary>
     public static async Task LoadedAsync(IPage page, string transport)
     {
         await Expect(Shell(page)).ToHaveAttributeAsync("data-transport", transport, Attribute);
-        await Expect(page.Locator("[data-state=enqueued] [data-count], [data-testid=job-detail]").First).ToBeVisibleAsync(Visible);
+        await Expect(page.Locator(Ready).First).ToBeVisibleAsync(Visible);
     }
 
     /// <summary>Waits until the page shows the store's own count of <paramref name="state"/>.</summary>

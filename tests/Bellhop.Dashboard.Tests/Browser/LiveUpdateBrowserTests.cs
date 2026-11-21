@@ -70,10 +70,10 @@ public sealed class LiveUpdateBrowserTests(BrowserFixture browser)
 
                 await page.Clock.FastForwardAsync("00:11");
                 await DashboardPages.LoadedAsync(page, "polling");
-                await host.InStateAsync(JobState.Enqueued);
+                var shown = await DashboardPages.ChangeAsync(page, host);
                 await page.Clock.FastForwardAsync("00:02");
 
-                await DashboardPages.ShowsAsync(page, host.Store, JobState.Enqueued);
+                await shown();
                 await page.CloseAsync();
             }
         }
@@ -127,9 +127,9 @@ public sealed class LiveUpdateBrowserTests(BrowserFixture browser)
             await page.GotoAsync(url);
             await DashboardPages.LoadedAsync(page, "stream");
             await reconnected.Task.WaitAsync(TimeSpan.FromMilliseconds(DashboardPages.Timeout), TestContext.Current.CancellationToken);
-            await host.InStateAsync(JobState.Enqueued);
+            var shown = await DashboardPages.ChangeAsync(page, host);
 
-            await DashboardPages.ShowsAsync(page, host.Store, JobState.Enqueued);
+            await shown();
             await Expect(DashboardPages.Shell(page)).ToHaveAttributeAsync("data-transport", "stream");
             polls.Should().BeEmpty("a stream that worked and ended is reconnected, not replaced by polling");
             await page.CloseAsync();
