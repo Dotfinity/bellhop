@@ -86,7 +86,7 @@ internal sealed class Release(params (string Name, ISchedule Schedule, PlainJob?
     {
         var services = new ServiceCollection().BuildServiceProvider();
         var events = new JobEventDispatcher(
-            services, services.GetRequiredService<IServiceScopeFactory>(), new JobContextAccessor(), logs.CreateLogger<JobEventDispatcher>());
+            services, services.GetRequiredService<IServiceScopeFactory>(), new JobContextAccessor(), new JobCompletions(), logs.CreateLogger<JobEventDispatcher>());
         return (new RecurringMissReports(events, identity, logs.CreateLogger<RecurringMissReports>()), events);
     }
 

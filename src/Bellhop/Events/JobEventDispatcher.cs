@@ -8,10 +8,15 @@ namespace Bellhop.Events;
 
 /// <summary>
 /// Calls every registered <see cref="IJobEvents"/> with an event, after the transition's store write committed. It never
-/// throws: an observer that fails is logged with the job's id, or the recurring job's name, and changes nothing.
+/// throws: an observer that fails is logged with the job's id, or the recurring job's name, and changes nothing. A job
+/// that finished also wakes this node's waits for it, observed or not.
 /// </summary>
 internal sealed class JobEventDispatcher(
-    IServiceProvider services, IServiceScopeFactory scopes, JobContextAccessor accessor, ILogger<JobEventDispatcher> logger)
+    IServiceProvider services,
+    IServiceScopeFactory scopes,
+    JobContextAccessor accessor,
+    JobCompletions completions,
+    ILogger<JobEventDispatcher> logger)
 {
     // With no observer registered, a transition costs no scope. A container that cannot tell is asked every time.
     private readonly bool _observed =
@@ -24,22 +29,30 @@ internal sealed class JobEventDispatcher(
         RaiseAsync(jobEvent, nameof(IJobEvents.OnStarted), static (observer, e, ct) => observer.OnStarted(e, ct), ct);
 
     public Task SucceededAsync(JobEvent jobEvent, CancellationToken ct) =>
-        RaiseAsync(jobEvent, nameof(IJobEvents.OnSucceeded), static (observer, e, ct) => observer.OnSucceeded(e, ct), ct);
+        FinishedAsync(jobEvent, nameof(IJobEvents.OnSucceeded), static (observer, e, ct) => observer.OnSucceeded(e, ct), ct);
 
     public Task FailedAsync(JobEvent jobEvent, CancellationToken ct) =>
         RaiseAsync(jobEvent, nameof(IJobEvents.OnFailed), static (observer, e, ct) => observer.OnFailed(e, ct), ct);
 
     public Task DeadLetteredAsync(JobEvent jobEvent, CancellationToken ct) =>
-        RaiseAsync(jobEvent, nameof(IJobEvents.OnDeadLettered), static (observer, e, ct) => observer.OnDeadLettered(e, ct), ct);
+        FinishedAsync(jobEvent, nameof(IJobEvents.OnDeadLettered), static (observer, e, ct) => observer.OnDeadLettered(e, ct), ct);
 
     public Task CancelledAsync(JobEvent jobEvent, CancellationToken ct) =>
-        RaiseAsync(jobEvent, nameof(IJobEvents.OnCancelled), static (observer, e, ct) => observer.OnCancelled(e, ct), ct);
+        FinishedAsync(jobEvent, nameof(IJobEvents.OnCancelled), static (observer, e, ct) => observer.OnCancelled(e, ct), ct);
 
     /// <summary>Raises <see cref="IJobEvents.OnRecurringMissed"/>; an observer that fails is logged with the recurring job's name.</summary>
     public Task RecurringMissedAsync(RecurringMissedEvent missed, CancellationToken ct) =>
         !_observed
             ? Task.CompletedTask
             : RaiseAsync(missed, new Subject(null, missed.RecurringJobName), nameof(IJobEvents.OnRecurringMissed), static (observer, e, ct) => observer.OnRecurringMissed(e, ct), ct);
+
+    // Before the shortcut for a node without observers: the waits are woken either way.
+    private Task FinishedAsync(
+        JobEvent jobEvent, string eventName, Func<IJobEvents, JobEvent, CancellationToken, Task> call, CancellationToken ct)
+    {
+        completions.Signal(jobEvent.JobId);
+        return RaiseAsync(jobEvent, eventName, call, ct);
+    }
 
     private Task RaiseAsync(
         JobEvent jobEvent, string eventName, Func<IJobEvents, JobEvent, CancellationToken, Task> call, CancellationToken ct) =>

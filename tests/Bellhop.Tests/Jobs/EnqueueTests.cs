@@ -685,6 +685,9 @@ public sealed class EnqueueTests
 
         public Task<T?> GetResultAsync<T>(JobId jobId, CancellationToken ct = default) => Task.FromResult<T?>(default);
 
+        public Task<JobInfo?> WaitForCompletionAsync(JobId jobId, TimeSpan timeout, CancellationToken ct = default) =>
+            Task.FromResult<JobInfo?>(null);
+
         public Task<JobState?> CancelAsync(JobId jobId, CancellationToken ct = default) => Task.FromResult<JobState?>(null);
 
         public Task<bool> RequeueAsync(JobId jobId, CancellationToken ct = default) => Task.FromResult(false);

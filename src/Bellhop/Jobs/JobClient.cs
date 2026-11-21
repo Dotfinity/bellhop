@@ -26,6 +26,8 @@ internal sealed class JobClient(
     JobContextAccessor running,
     JobEventDispatcher events,
     ContinuationReporter continuations,
+    JobCompletions completions,
+    TimeProvider time,
     BellhopTracing tracing,
     BellhopMetrics metrics,
     IOptions<BellhopOptions> bellhopOptions,
@@ -76,7 +78,7 @@ internal sealed class JobClient(
             {
                 throw new InvalidOperationException(
                     $"Job {jobId} (\"{job.Name}\") is {job.State}, so it has no result to read: a result is stored when the job " +
-                    "succeeds. Wait for that with WaitForCompletionAsync.");
+                    $"succeeds. Wait for that with {nameof(WaitForCompletionAsync)}.");
             }
 
             // It may have succeeded between the two reads.
@@ -94,6 +96,60 @@ internal sealed class JobClient(
         }
 
         return payloads.ReadResult<T>(jobId, json);
+    }
+
+    public async Task<JobInfo?> WaitForCompletionAsync(JobId jobId, TimeSpan timeout, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        if (timeout < TimeSpan.Zero && timeout != Timeout.InfiniteTimeSpan)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(timeout), timeout, "The timeout must be zero or more, or Timeout.InfiniteTimeSpan to wait until the job finishes.");
+        }
+
+        var store = node.Get();
+        ct.ThrowIfCancellationRequested();
+        var poll = bellhopOptions.Value.PollInterval;
+        var started = time.GetTimestamp();
+
+        // Watched before the first read, so a finish between a read and the wait that follows it still wakes the wait.
+        using var watch = completions.Start(jobId);
+        while (true)
+        {
+            watch.Rearm();
+            var job = await ReadAsync(() => store.GetJobAsync(jobId, ct), jobId, ct).ConfigureAwait(false);
+            if (job is null or { State: JobState.Succeeded or JobState.DeadLettered or JobState.Cancelled })
+            {
+                return job;
+            }
+
+            // Never longer than the poll interval, so no wait nears a timer's limit, however long the timeout.
+            var wait = poll;
+            if (timeout != Timeout.InfiniteTimeSpan)
+            {
+                var remaining = timeout - time.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero)
+                {
+                    return job;
+                }
+
+                wait = remaining < poll ? remaining : poll;
+            }
+
+            await WaitForSignalAsync(watch.Signalled, wait, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Waits until <paramref name="signalled"/> completes or <paramref name="wait"/> passes on the node's clock.</summary>
+    private async Task WaitForSignalAsync(Task signalled, TimeSpan wait, CancellationToken ct)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var delay = Task.Delay(wait, time, stop.Token);
+        await Task.WhenAny(signalled, delay).ConfigureAwait(false);
+
+        // Ends the delay's timer when the signal came first.
+        await stop.CancelAsync().ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
     }
 
     /// <summary>A read for a call about one job, whose failure is logged as GetAsync's is and thrown.</summary>

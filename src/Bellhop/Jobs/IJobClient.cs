@@ -247,7 +247,7 @@ public interface IJobClient
     /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
     /// No result can be read, and the message says why: no job has that id; the job has not succeeded (wait for it with
-    /// WaitForCompletionAsync); its result was larger than <see cref="BellhopOptions.ResultSizeLimit"/> and was dropped; or
+    /// <see cref="WaitForCompletionAsync"/>); its result was larger than <see cref="BellhopOptions.ResultSizeLimit"/> and was dropped; or
     /// it succeeded but stored none, because its type returns none, its result could not be serialized, or it succeeded
     /// before results were stored. Also thrown when the node is not running.
     /// </exception>
@@ -255,6 +255,39 @@ public interface IJobClient
     /// <exception cref="JobPayloadException">The serializer could not read the stored result as <typeparamref name="T"/>.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<T?> GetResultAsync<T>(JobId jobId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Waits for a job to finish: returns as soon as it is succeeded, dead-lettered or cancelled, or when the timeout
+    /// passes, whichever comes first. A failed attempt that will be retried does not end the wait.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A job that finishes on this node ends the wait at once. One that finishes on another node is seen at the next
+    /// read of the store: the wait reads the job every <see cref="BellhopOptions.PollInterval"/>, sooner when the timeout
+    /// is nearer, and once more when it passes. The timeout is measured on the node's <see cref="TimeProvider"/>.
+    /// </para>
+    /// <para>
+    /// Tell a finish from a timeout by the returned job's <see cref="JobInfo.State"/>. On a node that runs jobs inline,
+    /// an enqueued job has finished by the time EnqueueAsync returns, so the wait returns at once.
+    /// </para>
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="timeout">
+    /// How long to wait: zero to read the job once, or <see cref="Timeout.InfiniteTimeSpan"/> to wait until it finishes.
+    /// </param>
+    /// <param name="ct">Cancels the wait.</param>
+    /// <returns>
+    /// The job as read once it is <see cref="JobState.Succeeded"/>, <see cref="JobState.DeadLettered"/> or
+    /// <see cref="JobState.Cancelled"/>; or, when the timeout passed first, as read then, in any other state. Null when no
+    /// job has that id, at the start or because it was deleted while the call waited.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="timeout"/> is negative and not <see cref="Timeout.InfiniteTimeSpan"/>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The node is not running.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobInfo?> WaitForCompletionAsync(JobId jobId, TimeSpan timeout, CancellationToken ct = default);
 
     /// <summary>
     /// Cancels a job. A job that is scheduled, enqueued, awaiting, failed or unroutable is cancelled at once and never
