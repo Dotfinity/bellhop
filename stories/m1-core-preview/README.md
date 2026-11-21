@@ -43,7 +43,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 30 | [ST-030 Run jobs and recurring jobs on PostgreSQL](../completed/m1-core-preview/030-postgres-jobs.md) | ST-029, ST-021, ST-026, ST-027 | 19 | done (2026-11-21) |
 | 31 | [ST-031 Mount the dashboard and protect it](../completed/m1-core-preview/031-dashboard-access.md) | ST-006 | 6 | done (2026-11-10) |
 | 32 | [ST-032 Build the dashboard shell, overview page and live updates](../completed/m1-core-preview/032-dashboard-shell.md) | ST-031, ST-015, ST-030 | 20 | done (2026-11-21) |
-| 33 | [ST-033 Browse jobs on the jobs list and job detail pages](033-dashboard-jobs.md) | ST-032 | 21 | not started |
+| 33 | [ST-033 Browse jobs on the jobs list and job detail pages](../completed/m1-core-preview/033-dashboard-jobs.md) | ST-032 | 21 | done (2026-11-21) |
 | 34 | [ST-034 Operate recurring jobs, dead letters and queues from the dashboard](034-dashboard-operate.md) | ST-033 | 22 | not started |
 | 35 | [ST-035 Write the getting-started, concepts and recipe docs with compiled snippets](035-docs-core-preview.md) | ST-028, ST-034 | 23 | not started |
 | 36 | [ST-036 Measure idle cost, memory, recurring scale and static state](../completed/m1-core-preview/036-core-qualities.md) | ST-030 | 20 | done (2026-11-21) |
