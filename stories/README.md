@@ -66,7 +66,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 32 | [ST-032 Build the dashboard shell, overview page and live updates](completed/m1-core-preview/032-dashboard-shell.md) | m1-core-preview | M1 | ST-031, ST-015, ST-030 | 20 | done (2026-11-21) |
 | 33 | [ST-033 Browse jobs on the jobs list and job detail pages](completed/m1-core-preview/033-dashboard-jobs.md) | m1-core-preview | M1 | ST-032 | 21 | done (2026-11-21) |
 | 34 | [ST-034 Operate recurring jobs, dead letters and queues from the dashboard](completed/m1-core-preview/034-dashboard-operate.md) | m1-core-preview | M1 | ST-033 | 22 | done (2026-11-21) |
-| 35 | [ST-035 Write the getting-started, concepts and recipe docs with compiled snippets](m1-core-preview/035-docs-core-preview.md) | m1-core-preview | M1 | ST-028, ST-034 | 23 | not started |
+| 35 | [ST-035 Write the getting-started, concepts and recipe docs with compiled snippets](completed/m1-core-preview/035-docs-core-preview.md) | m1-core-preview | M1 | ST-028, ST-034 | 23 | done (2026-11-21) |
 | 36 | [ST-036 Measure idle cost, memory, recurring scale and static state](completed/m1-core-preview/036-core-qualities.md) | m1-core-preview | M1 | ST-030 | 20 | done (2026-11-21) |
 | 37 | [ST-037 Accept M1: run the core preview end to end on real infrastructure](m1-core-preview/037-m1-acceptance.md) | m1-core-preview | M1 | ST-035, ST-036 | 24 | not started |
 | 38 | [ST-038 Continue jobs after their parent, and chain them](m2-1-0/038-continuations-and-chains.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | not started |
