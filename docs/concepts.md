@@ -291,3 +291,75 @@ A job in configuration is treated exactly like one in code. It is stored with or
 The section is read through `IOptionsMonitor`, so a reload applies without a restart, before the node's next heartbeat, at most one heartbeat interval later. A reload the store fails to take is applied at a later pass, and one that changes no recurring job, such as another setting's, does nothing. Added and changed entries are stored as a start would store them. An unchanged entry writes nothing, so a runtime edit made under `AllowRuntimeOverride` lasts until the entry itself changes. A reload with an invalid entry is not applied at all: the node keeps every job it declared before and logs `RecurringConfigurationRefused` (event 2173) once, and again only when the problems change. It tries the reload again at every pass, so one refused only because a runtime-defined job holds a name is applied once that job is removed. At start, the same invalid entry fails the start, naming the job.
 
 Proved by `ConfiguredRecurringJobTests.AnEntryAddedWhileTheNodeRuns_IsStoredWithoutARestart_ActiveWithOriginConfiguration_NextDueFromNow`, `ConfiguredRecurringJobTests.AScheduleChangedInConfiguration_TakesTheNewDefinitionAndHash_KeepsActiveOrPaused_AndRunsFromNow_WithNoCatchUp`, `ConfiguredRecurringJobTests.AReloadWithAProblem_ChangesNothing_KeepsThePreviousDeclarations_AndIsReportedOnceWhileItsProblemsStayTheSame`, `ConfiguredRecurringJobTests.AReloadThatTheStoreFailsToRead_IsAppliedAtALaterPass`, `ConfiguredRecurringStartupTests.AnEntryThatIsNotValid_FailsTheStart_NamingTheJobAndTheProblem_AndStoresNothing` and `ConfiguredRecurringDifferentialProperties.AJobDefinedInConfiguration_GoesThroughTheSameStatesDefinitionsAndNextRuns_AsTheSameJobDefinedInCode_OnlyItsOriginDiffers`.
+
+## HTTP jobs
+
+An HTTP job sends one request when it runs, and its response decides the job. Register them with `AddHttpJobs`, list the hosts they may reach, and put credentials on a named HttpClient registration that you opt in with `UseForBellhopHttpJobs`:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/HttpJobs.cs#http-jobs-register -->
+```csharp
+builder.Services.AddBellhop(bellhop => bellhop
+    .AddWorker()
+    .AddHttpJobs()
+    .Configure(options => options.DestinationAllowlist = ["api.partner.example", "*.hooks.example.com"]));
+
+// Credentials live on the registration, never in a job's payload.
+builder.Services.AddHttpClient("partner")
+    .ConfigureHttpClient(client => client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey))
+    .UseForBellhopHttpJobs();
+```
+
+A job is an `HttpRequestJob`, stored under the job name `Bellhop.HttpRequest`:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Concepts/HttpJobs.cs#http-jobs-enqueue -->
+```csharp
+var sync = await jobs.EnqueueAsync(new HttpRequestJob
+{
+    Method = "POST",
+    Url = new Uri("https://api.partner.example/orders/sync"),
+    ClientName = "partner",
+    Body = """{"since": "2026-11-01"}""",
+    ContentType = "application/json",
+    Headers = new Dictionary<string, string> { ["X-Request-Source"] = "bellhop" },
+    AcceptedStatusCodes = [200, 202],
+    SuccessPredicate = new HttpSuccessPredicate { Path = "$.status", EqualTo = "accepted" },
+    Timeout = TimeSpan.FromSeconds(10),
+}, ct: ct);
+```
+
+**The payload.** `Url` is an absolute http or https URL and the only required property. `Method` is GET by default (also HEAD, POST, PUT, PATCH, DELETE and OPTIONS). `Body` is sent as UTF-8, as `text/plain; charset=utf-8` unless `ContentType` says otherwise. `Headers` may not set Host, Content-Length, Transfer-Encoding, Connection, Upgrade or Content-Type. `ClientName` names the registration the request goes through, `Bellhop` by default, which `AddHttpJobs` registers without credentials, redirects or cookies; a name that is not opted in fails the attempt. `Timeout`, 30 seconds by default and at most 1 day, covers the whole exchange, redirects and reading the body included; the HttpClient's own timeout is not used. In JSON the properties are camelCase whatever the serializer's naming policy: `method`, `url`, `headers`, `sensitiveHeaders`, `body`, `contentType`, `clientName`, `timeout`, `acceptedStatusCodes`, `successPredicate` and `responseCaptureLimit`.
+
+**The destination allowlist.** `DestinationAllowlist`, in section `Bellhop`, lists the hosts Bellhop's outbound calls may reach, and is empty by default, so nothing is sent until you add hosts. An entry is a host name, an IP address (IPv6 with or without brackets), or a wildcard `*.example.com`, which covers every subdomain at any depth but not `example.com` itself; it has no scheme, port or path, letter case does not matter, and an internationalized name matches in its punycode form. Each node reads its list at start, and the check is made when the request is sent, so a host removed from the list after a job was enqueued is refused. A refused request is never sent: the job is dead-lettered at once with `OutboundRequestRefusedException`, whose `Rule` names the rule and whose message names the host, and a warning (event 2240, `OutboundRequestRefused`) says the same.
+
+**Private addresses.** A host that only a wildcard entry covers is resolved first, and refused (rule `PrivateAddress`) when any of its addresses is not globally reachable: private networks, loopback, link-local (169.254.169.254, where clouds serve instance credentials, among them), carrier-grade NAT, multicast and reserved ranges, and IPv6 addresses that carry one of those IPv4 addresses. A host that is itself an entry is permitted whatever it resolves to, so list an internal service by its own name. The check is made on the name and its resolution before the request, so a name that resolves to another address when the connection is made (DNS rebinding) is not caught: keep the allowlist narrow, it is the main defence. A name that does not resolve fails the attempt like a refused connection.
+
+**Redirects.** `MaxRedirects` is 0 by default, so a 3xx is the response: it succeeds the job only when the job lists it among its accepted status codes. Raised (to at most 20), a 301, 302, 303, 307 or 308 is followed only to the same scheme, host and port; any other redirect is the response. A 303, and a 301 or 302 after a POST, continue as a GET without the body. Every hop passes the allowlist again and the registration's handlers run for it. `UseForBellhopHttpJobs` turns off the redirects a SocketsHttpHandler or HttpClientHandler would follow itself, so a plain `AddHttpClient(name)` registration keeps these limits.
+
+**Credentials.** A job whose payload sets an Authorization, Proxy-Authorization or Cookie header, in any letter case, or whose URL carries user information, is refused when it is created, with an error that points to named registrations, and nothing is stored. Enqueue, schedule, bulk enqueue, continuations, chains and `IRecurringJobManager` throw an `ArgumentException`; a recurring job declared with `AddRecurring` or in configuration is rejected when it is loaded, so it fails the start, and a configuration reload that holds it is refused (event 2173). A stored job that carries one anyway is dead-lettered without being sent (rule `PayloadCredentials`). Other secrets, such as an X-Api-Key header, are not detected; put them on the registration too.
+
+**Masking.** Name the headers whose values are secret in `SensitiveHeaders`: the dashboard shows the job's payload with their values replaced by `***`, and the stored response masks them too, as it always masks Set-Cookie, Cookie, Authorization and Proxy-Authorization. Microsoft.Extensions.Http's own logging of an opted-in registration writes no header value.
+
+**Results and failures.** A response whose status is accepted (any 2xx when `AcceptedStatusCodes` is empty), and whose body satisfies the success predicate when one is set, succeeds the job, and an `HttpJobResponse` with its status, headers and body is its result: read it with `GetResultAsync<HttpJobResponse>`. The body is cut to `ResponseCaptureLimit`, 64 KiB by default and at most 1 MiB, and `BodyTruncated` says so; the result then meets `ResultSizeLimit` like any other. Any other response fails the attempt with `HttpRequestJobException`, so the retry policy decides between a retry and a dead letter, and the response is kept in the job's `Bellhop.FailedResponse` parameter (`HttpRequestJob.FailedResponseParameter`), replaced by a later failed attempt's. A timeout fails the attempt with `TimeoutException`, and a refused connection, an unknown host or a failed TLS handshake with `HttpRequestException`; neither stores a response.
+
+**Success predicates.** `{"path": "$.status", "equals": "ok"}` holds when the value at the path is the string "ok", or a number, true, false or null written as that text; `{"path": "$.id", "exists": true}` when the path is present, a JSON null included, and `false` when it is absent. A body that is not JSON satisfies neither. The path is `$` followed by `.name`, `['name']` and `[0]` segments only, and is judged on the body as it arrived, up to 1 MiB; a longer body fails the attempt.
+
+**In configuration.** A recurring HTTP job is declared like any other, with the job's JSON as its `Payload`:
+
+```json
+{
+  "Bellhop": {
+    "DestinationAllowlist": [ "status.example.com" ],
+    "RecurringJobs": {
+      "status-ping": {
+        "Job": "Bellhop.HttpRequest",
+        "Schedule": "*/5 * * * *",
+        "Payload": "{\"url\": \"https://status.example.com/ping\", \"successPredicate\": {\"path\": \"$.status\", \"equals\": \"ok\"}}"
+      }
+    }
+  }
+}
+```
+
+A trimmed or Native AOT application adds `HttpRequestJob`, `HttpSuccessPredicate` and `HttpJobResponse` to the JsonSerializerContext its job serializer is built from. A registration whose primary handler keeps cookies, as the default handler of `AddHttpClient(name)` does, shares them among every job that uses it.
+
+Proved by `OutboundRefusalTests.NoAllowlistConfigured_EveryHttpJob_IsDeadLetteredOnItsFirstAttempt_WithoutARequest`, `DestinationGuardTests.AWildcardCoveredName_ResolvingToAPrivateOrLoopbackAddress_IsRefusedByThePrivateAddressRule`, `DestinationGuardTests.AnIPAddress_InAnyFormAUrlWritesIt_IsNeverCoveredByAWildcard`, `DestinationGuardTests.OverRandomHostsAllowlistsResolutionsAndSameHostRedirectChains_EveryRequestSent_GoesToAnAllowedHost`, `RedirectTransportTests.MaxRedirectsThree_ARedirectToAnotherHostOfTheAllowlist_IsNotFollowed_AndIsTheResponse`, `HttpJobCreationTests.AJobWithACredential_IsRejectedOnEveryCreationPathFromCode_PointingToNamedRegistrations_AndNothingIsStored`, `HttpJobCreationTests.ARecurringJobInConfigurationWithACredential_IsRejectedWhenItIsLoaded_FailingTheStart_AndNothingIsStored`, `OutboundRefusalTests.AStoredPayloadThatCarriesCredentials_IsNeverSent_ButDeadLetteredByTheCredentialRule`, `DashboardHttpJobTests.AJobRunRetriedAndDeadLettered_NeverShowsItsSensitiveHeaderValue_OnAnyPageOrApiResponse_ButShowsItsOtherHeaders`, `HttpJobExecutionTests.Scn402_A503ToAJobAccepting200And204_FailsTheAttempt_SchedulesARetry_AndKeepsThe503`, `HttpJobResponseTests.ThePredicate_IsJudgedOnTheBodyAsItArrived_NotOnTheStoredCopyCutToTheLimit` and `HttpJobTimeoutTests.AServerThatDoesNotAnswerWithinTheTimeout_FailsTheAttempt_StoresNoResponse_AndARetryIsScheduled`.
