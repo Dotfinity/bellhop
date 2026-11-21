@@ -18,6 +18,8 @@
 
   <ItemGroup>
     <PackageReference Include="Npgsql" />
+    <PackageReference Include="Microsoft.Playwright" />
+    <PackageReference Include="Deque.AxeCore.Playwright" />
   </ItemGroup>
 
   <!-- For the state and transition reason names of the rows the tests read; the apps themselves use the packages. -->
@@ -25,7 +27,7 @@
     <ProjectReference Include="..\..\src\Bellhop\Bellhop.csproj" />
   </ItemGroup>
 
-  <!-- The packed packages and their dependency audit, as the package checks read them. -->
+  <!-- The packed packages and their dependency audit, as the package checks read them, and the dashboard tests' browser. -->
   <ItemGroup>
     <Compile Include="..\Bellhop.Packaging.Tests\Repository.cs" Link="Shared\Repository.cs" />
     <Compile Include="..\Bellhop.Packaging.Tests\PackedPackages.cs" Link="Shared\PackedPackages.cs" />
@@ -35,6 +37,7 @@
     <Compile Include="..\Bellhop.Packaging.Tests\DependencyAudit.cs" Link="Shared\DependencyAudit.cs" />
     <Compile Include="..\Bellhop.Packaging.Tests\ResolvedPackage.cs" Link="Shared\ResolvedPackage.cs" />
     <Compile Include="..\Bellhop.Packaging.Tests\RuntimeDependencies.cs" Link="Shared\RuntimeDependencies.cs" />
+    <Compile Include="..\Bellhop.Dashboard.Tests\Browser\BrowserFixture.cs" Link="Shared\BrowserFixture.cs" />
   </ItemGroup>
 
   <ItemGroup>

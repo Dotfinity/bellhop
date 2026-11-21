@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using Bellhop.Dashboard.Tests.Browser;
+using Microsoft.Playwright;
 using Npgsql;
 
 namespace Bellhop.Acceptance.Tests.TestSupport;
@@ -84,6 +86,14 @@ internal sealed class AcceptanceCluster : IAsyncDisposable
         var client = new HttpClient { BaseAddress = web.BaseAddress, Timeout = TimeSpan.FromSeconds(30) };
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", AdminToken);
         return client;
+    }
+
+    /// <summary>A browser context that signs in as an Admin: the bearer token goes with every request its pages make.</summary>
+    public Task<IBrowserContext> NewBrowserContextAsync(BrowserFixture browser, BrowserNewContextOptions? options = null)
+    {
+        options ??= new BrowserNewContextOptions();
+        options.ExtraHTTPHeaders = new Dictionary<string, string> { ["Authorization"] = $"Bearer {AdminToken}" };
+        return browser.NewContextAsync(options);
     }
 
     /// <summary>Fails the test if any process of the cluster wrote the database password, or the run's admin token.</summary>
