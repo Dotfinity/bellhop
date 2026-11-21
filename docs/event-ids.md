@@ -225,7 +225,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2233 | BatchContinuationCancelled | Information | Batch continuation {JobId} ("{JobName}") of batch {BatchId} was cancelled because retention removed its batch while it still awaited it. It does not run. |
 | 2234 | BatchRemoved | Information | Batch {BatchId} ("{BatchName}"), {State}, was removed by retention cleanup on node {Node} with its {MemberCount} stored members, each past its state's retention. |
 | 2235 | BatchReadFailed | Error | Bellhop could not read batch {BatchId} from the store. The failure is thrown to the caller. |
-| 2240 | OutboundRequestRefused | Warning | Job {JobId} ("{JobName}") was refused its outbound request to host {Host} by the {Rule} rule, so nothing was sent and the job is dead-lettered without a retry. |
+| 2240 | OutboundRequestRefused | Warning | Job {JobId} ("{JobName}") was refused its outbound request to host {Host} by the {Rule} rule before it was sent, and the job is dead-lettered without a retry. |
 
 ### Bellhop.Dashboard
 

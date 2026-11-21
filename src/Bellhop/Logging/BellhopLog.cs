@@ -1136,7 +1136,7 @@ internal static partial class BellhopLog
     public static partial void BatchReadFailed(ILogger logger, string batchId, Exception exception);
 
     [LoggerMessage(EventId = 2240, EventName = "OutboundRequestRefused", Level = LogLevel.Warning,
-        Message = "Job {JobId} (\"{JobName}\") was refused its outbound request to host {Host} by the {Rule} rule, so nothing was " +
-            "sent and the job is dead-lettered without a retry.")]
+        Message = "Job {JobId} (\"{JobName}\") was refused its outbound request to host {Host} by the {Rule} rule before it was " +
+            "sent, and the job is dead-lettered without a retry.")]
     public static partial void OutboundRequestRefused(ILogger logger, JobId jobId, string jobName, OutboundRule rule, string host);
 }

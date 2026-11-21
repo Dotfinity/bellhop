@@ -15,7 +15,7 @@ namespace Bellhop.Http;
 /// Register it with <see cref="BellhopBuilder.AddHttpJobs"/>; a node without it neither creates nor runs HTTP jobs.
 /// Every request obeys <see cref="BellhopOptions.DestinationAllowlist"/>, the private-address rule and
 /// <see cref="BellhopOptions.MaxRedirects"/>. A destination those rules refuse dead-letters the job at once with
-/// <see cref="OutboundRequestRefusedException"/>, without sending anything.
+/// <see cref="OutboundRequestRefusedException"/>, without sending the refused request.
 /// </para>
 /// <para>
 /// Credentials never come from the payload: a job that sets an Authorization, Proxy-Authorization or Cookie header, or
@@ -100,7 +100,10 @@ public sealed class HttpRequestJob : IJob<HttpJobResponse>
 
     /// <summary>
     /// How long the whole exchange may take, every followed redirect and reading the body included; 30 seconds by
-    /// default, greater than zero and at most 1 day. It governs alone: the HttpClient's own timeout is not used.
+    /// default, greater than zero and at most 1 day. The HttpClient's own timeout is not used, but the job's attempt
+    /// timeout (<see cref="BellhopOptions.DefaultJobTimeout"/>, or the job's own, such as
+    /// <see cref="EnqueueOptions.Timeout"/>) bounds the request too: when it ends first, the attempt ends with reason
+    /// Timeout.
     /// </summary>
     [JsonPropertyName("timeout")]
     public TimeSpan Timeout { get; init; } = DefaultTimeout;

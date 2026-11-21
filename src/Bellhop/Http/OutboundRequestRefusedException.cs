@@ -1,8 +1,9 @@
 namespace Bellhop.Http;
 
 /// <summary>
-/// An outbound request was refused by Bellhop's rules before anything was sent. Its job cannot succeed however often it
-/// is tried, so, as a <see cref="PermanentJobFailureException"/>, it is dead-lettered at once.
+/// An outbound request was refused by Bellhop's rules before it was sent; when it was a redirect's, the requests before
+/// it were sent. Its job cannot succeed however often it is tried, so, as a <see cref="PermanentJobFailureException"/>,
+/// it is dead-lettered at once.
 /// </summary>
 /// <remarks>The message names the rule and the destination host only: never the URL's path or query, a header or the body.</remarks>
 public sealed class OutboundRequestRefusedException : PermanentJobFailureException

@@ -16,11 +16,11 @@ internal sealed record OutboundRefusal(OutboundRule Rule, string Host, string? C
             "with UseForBellhopHttpJobs(hosts), so no request was sent to that host. Send it through a registration for that " +
             "host, or add the host to this registration's hosts.",
         OutboundRule.DestinationAllowlist =>
-            $"The destination host {Host} is not on the destination allowlist ({Option}), so the request was not sent. " +
+            $"The destination host {Host} is not on the destination allowlist ({Option}), so the request was refused before it was sent. " +
             "Add the host, or a wildcard entry such as *.example.com that covers it, to the allowlist.",
         OutboundRule.PrivateAddress =>
             $"The destination host {Host} resolves to a private-network or loopback address, and only a wildcard entry of the " +
-            $"destination allowlist ({Option}) covers it, so the private-address rule refused it and the request was not sent. " +
+            $"destination allowlist ({Option}) covers it, so the private-address rule refused the request before it was sent. " +
             "Add the host itself to the allowlist to permit it.",
         _ => throw new ArgumentOutOfRangeException(nameof(Rule), Rule, "The destination guard refuses by the allowlist and the private-address rule only."),
     });
