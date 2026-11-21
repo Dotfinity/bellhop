@@ -59,4 +59,10 @@ internal static partial class DashboardLog
     [LoggerMessage(EventId = 3010, EventName = "DashboardJobsReadRecovered", Level = LogLevel.Information,
         Message = "The Bellhop dashboard at {Path} reads jobs from the store again, after {FailedReads} failed reads in a row.")]
     public static partial void JobsReadRecovered(ILogger logger, string path, int failedReads);
+
+    [LoggerMessage(EventId = 3011, EventName = "DashboardJobsWriteFailed", Level = LogLevel.Error,
+        Message = "The Bellhop dashboard at {Path} could not write a job read's response: the store returned a value this " +
+            "dashboard does not know, such as a job state or transition reason from a newer version. The request was " +
+            "answered 500.")]
+    public static partial void JobsWriteFailed(ILogger logger, string path, Exception exception);
 }

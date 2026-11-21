@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Storage;
@@ -11,10 +12,11 @@ namespace Bellhop.Dashboard;
 /// dashboard nobody views adds no store load.
 /// </summary>
 /// <remarks>
-/// A store that cannot be read answers 503, and its exception goes only to the log: it can name the database, its
-/// host or a query, which a viewer has no business seeing.
+/// A store that cannot be read answers 503, and a read the dashboard cannot show answers 500. Either exception goes
+/// only to the log: a store's can name the database, its host or a query, which a viewer has no business seeing.
 /// </remarks>
-internal sealed class DashboardJobs(string path, NodeStore node, JobRegistry jobs, TimeProvider time, ILogger logger)
+internal sealed class DashboardJobs(
+    string path, NodeStore node, JobRegistry jobs, TimeProvider time, ILogger logger, CancellationToken stopping)
 {
     public const string IdParameter = "id";
 
@@ -23,6 +25,12 @@ internal sealed class DashboardJobs(string path, NodeStore node, JobRegistry job
 
     /// <summary>The 404 detail, the same whether the id is malformed or names no stored job, so it tells nothing apart.</summary>
     public const string UnknownJob = "No job with this id is stored: it never existed, or it was deleted or removed by retention.";
+
+    /// <summary>The 500 detail.</summary>
+    public const string WriteFailed = "The dashboard could not show what the store returned; see the server's log.";
+
+    /// <summary>The 503 detail while the host shuts down.</summary>
+    public const string Stopping = "The host is stopping.";
 
     private readonly string _display = DashboardPath.Display(path);
     private readonly Lock _gate = new();
@@ -44,7 +52,7 @@ internal sealed class DashboardJobs(string path, NodeStore node, JobRegistry job
             // One more than the page holds, which says whether another page follows.
             var page = new JobIndexPage(request.Limit + 1, request.After);
             var found = await ReadAsync(ct => QueryAsync(store, request.Query, page, ct), ct).ConfigureAwait(false);
-            await DashboardResponses.JsonAsync(context, writer => JobJson.WriteList(writer, found, request.Limit)).ConfigureAwait(false);
+            await RespondAsync(context, writer => JobJson.WriteList(writer, found, request.Limit)).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
 
@@ -71,34 +79,59 @@ internal sealed class DashboardJobs(string path, NodeStore node, JobRegistry job
 
             var children = await ReadAsync(
                 ct => QueryAsync(store, new JobQuery(parentId: id), new JobIndexPage(MaxChildren + 1), ct), ct).ConfigureAwait(false);
-            await DashboardResponses.JsonAsync(context, writer => JobJson.WriteDetail(writer, job, history, children, MaxChildren))
-                .ConfigureAwait(false);
+            await RespondAsync(context, writer => JobJson.WriteDetail(writer, job, history, children, MaxChildren)).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
 
     private static Task NotFoundAsync(HttpContext context) =>
         DashboardResponses.ProblemAsync(context, StatusCodes.Status404NotFound, UnknownJob);
 
-    private static async Task<IReadOnlyList<JobInfo>> QueryAsync(IJobStore store, JobQuery query, JobIndexPage page, CancellationToken ct) =>
+    private static async Task<IReadOnlyList<JobSummary>> QueryAsync(IJobStore store, JobQuery query, JobIndexPage page, CancellationToken ct) =>
         await store.QueryJobsAsync(query, page, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"The store {store.GetType().FullName} returned no list from QueryJobsAsync.");
 
     private async Task ServeAsync(HttpContext context, Func<IJobStore, CancellationToken, Task> serve)
     {
-        var ct = context.RequestAborted;
+        using var reading = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
         try
         {
             var store = node.Current ?? throw new StoreUnavailableException("The Bellhop node is not running.", null);
-            await serve(store, ct).ConfigureAwait(false);
+            await serve(store, reading.Token).ConfigureAwait(false);
         }
         catch (StoreUnavailableException exception)
         {
             await DashboardResponses.ProblemAsync(context, StatusCodes.Status503ServiceUnavailable, exception.Message).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
             // The client went: nobody is left to answer.
         }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+            // Not a store failure, so not logged as one.
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status503ServiceUnavailable, Stopping).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Answers with the JSON <paramref name="write"/> produces, or 500 when it throws, as it does for a value from a
+    /// third-party store or a newer node that this dashboard has no name for.
+    /// </summary>
+    private async Task RespondAsync(HttpContext context, Action<Utf8JsonWriter> write)
+    {
+        ReadOnlyMemory<byte> json;
+        try
+        {
+            json = DashboardResponses.Serialize(write);
+        }
+        catch (Exception exception)
+        {
+            DashboardLog.JobsWriteFailed(logger, _display, exception);
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status500InternalServerError, WriteFailed).ConfigureAwait(false);
+            return;
+        }
+
+        await DashboardResponses.JsonAsync(context, json).ConfigureAwait(false);
     }
 
     /// <exception cref="StoreUnavailableException">The store could not be read; the failure is logged.</exception>

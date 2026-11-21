@@ -11,7 +11,7 @@ namespace Bellhop.Dashboard;
 internal static class JobJson
 {
     /// <summary>The jobs list's page: at most <paramref name="limit"/> jobs, and the cursor of the next page when more were read.</summary>
-    public static void WriteList(Utf8JsonWriter writer, IReadOnlyList<JobInfo> jobs, int limit)
+    public static void WriteList(Utf8JsonWriter writer, IReadOnlyList<JobSummary> jobs, int limit)
     {
         var shown = Math.Min(jobs.Count, limit);
         writer.WriteStartObject();
@@ -28,10 +28,10 @@ internal static class JobJson
 
     /// <summary>A job's detail; <paramref name="children"/> may hold one more than <paramref name="maxChildren"/>, which only says more follow.</summary>
     public static void WriteDetail(
-        Utf8JsonWriter writer, JobInfo job, IReadOnlyList<JobTransition> history, IReadOnlyList<JobInfo> children, int maxChildren)
+        Utf8JsonWriter writer, JobInfo job, IReadOnlyList<JobTransition> history, IReadOnlyList<JobSummary> children, int maxChildren)
     {
         writer.WriteStartObject();
-        WriteSummaryProperties(writer, job);
+        WriteSummaryProperties(writer, Summarize(job));
         writer.WriteBoolean("cancellationRequested", job.CancellationRequested);
 
         // A string, never raw JSON, so a payload that is not valid JSON cannot break the response.
@@ -79,14 +79,29 @@ internal static class JobJson
         writer.WriteEndObject();
     }
 
-    private static void WriteSummary(Utf8JsonWriter writer, JobInfo job)
+    private static void WriteSummary(Utf8JsonWriter writer, JobSummary job)
     {
         writer.WriteStartObject();
         WriteSummaryProperties(writer, job);
         writer.WriteEndObject();
     }
 
-    private static void WriteSummaryProperties(Utf8JsonWriter writer, JobInfo job)
+    private static JobSummary Summarize(JobInfo job) => new()
+    {
+        Id = job.Id,
+        Name = job.Name,
+        State = job.State,
+        Queue = job.Queue,
+        Priority = job.Priority,
+        CreatedAt = job.CreatedAt,
+        ScheduledAt = job.ScheduledAt,
+        RetryAt = job.RetryAt,
+        Attempt = job.Attempt,
+        MaxAttempts = job.MaxAttempts,
+        ParentId = job.ParentId,
+    };
+
+    private static void WriteSummaryProperties(Utf8JsonWriter writer, JobSummary job)
     {
         writer.WriteString("id", job.Id.Value);
         writer.WriteString("name", job.Name);

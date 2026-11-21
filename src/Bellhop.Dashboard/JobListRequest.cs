@@ -190,7 +190,7 @@ internal sealed record JobListRequest(JobQuery Query, JobId? After, int Limit)
             return null;
         }
 
-        return $"The query parameter {parameter} is not an ISO 8601 date and time with its offset or Z, such as 2026-11-21T09:50:00Z.";
+        return $"The query parameter {parameter} is not an ISO 8601 date and time with its offset or Z, such as 2026-11-21T09:50:00Z; a + in an offset is sent as %2B, such as 2026-11-21T10:50:00%2B01:00.";
     }
 
     private static bool TryParseTime(string text, ImmutableArray<string> formats, DateTimeStyles styles, out DateTimeOffset parsed)

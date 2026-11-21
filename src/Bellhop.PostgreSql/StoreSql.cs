@@ -551,7 +551,7 @@ internal sealed class StoreSql
         // One statement, so one snapshot. Of the two cursors at most one is given: @after_id when the cursor is a store id,
         // which lets the primary key bound the scan; @after, the 19-digit text in the "C" collation, for any other.
         QueryJobs = $"""
-            SELECT {JobColumns("j")}
+            SELECT {SummaryColumns("j")}
             FROM {s}.jobs AS j
             WHERE (@after_id IS NULL OR j.id < @after_id)
                 AND (@after IS NULL OR lpad(j.id::text, 19, '0') COLLATE "C" < @after)
@@ -959,6 +959,14 @@ internal sealed class StoreSql
         $"{alias}.timeout_ticks, {alias}.lease_owner, {alias}.lease_expires_at, {alias}.parent_id, {alias}.trace_parent, " +
         $"{alias}.trace_state, {alias}.parameters::text AS parameters, {alias}.cancel_requested, {alias}.lease_token, " +
         $"{alias}.unique_key, {alias}.occurrence_id";
+
+    /// <summary>
+    /// The columns of a job's summary in the order <see cref="PostgreSqlJobStore"/> reads them: no payload or parameters,
+    /// whose size has no bound.
+    /// </summary>
+    private static string SummaryColumns(string alias) =>
+        $"{alias}.id, {alias}.name, {alias}.queue, {alias}.priority, {alias}.state, {alias}.created_at, " +
+        $"{alias}.scheduled_at, {alias}.retry_at, {alias}.attempt, {alias}.max_attempts, {alias}.parent_id";
 
     private static string Number<T>(T value)
         where T : struct, Enum => Convert.ToInt32(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);

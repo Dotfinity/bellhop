@@ -495,8 +495,8 @@ public sealed class SchemaStartupTests
 
         public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
 
-        public Task<IReadOnlyList<JobInfo>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<JobInfo>>([]);
+        public Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<JobSummary>>([]);
 
         public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) => Task.FromResult(false);
 

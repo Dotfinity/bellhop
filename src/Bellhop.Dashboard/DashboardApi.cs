@@ -43,7 +43,8 @@ internal static class DashboardApi
             services.GetRequiredService<NodeStore>(),
             services.GetRequiredService<JobRegistry>(),
             time,
-            services.GetRequiredService<ILoggerFactory>().CreateLogger(MappedDashboard.LogCategory));
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(MappedDashboard.LogCategory),
+            stopping);
         endpoints.Map(HttpMethods.Get, Prefix + "/overview", DashboardPermission.View, overview.WriteAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/events", DashboardPermission.View, events.StreamAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/jobs", DashboardPermission.View, jobs.WriteListAsync);

@@ -179,7 +179,7 @@
             "name": "from",
             "in": "query",
             "required": false,
-            "description": "The earliest time the jobs were created, inclusive, by the store's clock: an ISO 8601 date and time with its offset or Z, such as 2026-11-21T09:50:00Z, with up to seven fractional digits.",
+            "description": "The earliest time the jobs were created, inclusive, by the store's clock: an ISO 8601 date and time with its offset or Z, such as 2026-11-21T09:50:00Z, with up to seven fractional digits. A + in an offset is sent percent-encoded as %2B, such as 2026-11-21T10:50:00%2B01:00, since a bare + in a query is read as a space.",
             "schema": {
               "type": "string",
               "format": "date-time"
@@ -189,7 +189,7 @@
             "name": "before",
             "in": "query",
             "required": false,
-            "description": "The time the jobs were created before, exclusive, by the store's clock, written as from is. It must be later than from when both are given.",
+            "description": "The time the jobs were created before, exclusive, by the store's clock, written as from is, a + in an offset as %2B. It must be later than from when both are given.",
             "schema": {
               "type": "string",
               "format": "date-time"
@@ -244,6 +244,9 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
+          "500": {
+            "$ref": "#/components/responses/ShowFailed"
+          },
           "503": {
             "$ref": "#/components/responses/StoreUnavailable"
           }
@@ -292,6 +295,9 @@
                 }
               }
             }
+          },
+          "500": {
+            "$ref": "#/components/responses/ShowFailed"
           },
           "503": {
             "$ref": "#/components/responses/StoreUnavailable"
@@ -1005,7 +1011,17 @@
         }
       },
       "StoreUnavailable": {
-        "description": "The Bellhop node has not finished starting or is not running, or the store could not be read. The detail says which, and never carries the store's error.",
+        "description": "The Bellhop node has not finished starting or is not running, the host is stopping, or the store could not be read. The detail says which, and never carries the store's error.",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "ShowFailed": {
+        "description": "The store returned a value this dashboard does not know, such as a job state or transition reason from a newer version, so the job read cannot be shown. The detail points to the server's log, which has the cause.",
         "content": {
           "application/problem+json": {
             "schema": {

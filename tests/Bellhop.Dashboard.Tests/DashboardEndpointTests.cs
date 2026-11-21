@@ -209,6 +209,41 @@ public sealed class DashboardEndpointTests
         }
     }
 
+    [Fact]
+    [Trait("Req", "TECH-92")]
+    public async Task EveryJsonAnswer_AProblemIncluded_TellsTheBrowserNotToSniffItsType()
+    {
+        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), recordingStore: false);
+        await app.StartAsync();
+        var routeValues = await DashboardAccessTests.SampleRouteValuesAsync(app);
+        var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
+        // The document does not list itself.
+        var answered = new List<(string Path, HttpStatusCode Status)>
+        {
+            ("/openapi.json", HttpStatusCode.OK), ("/jobs?limit=0", HttpStatusCode.BadRequest), ("/jobs/ABC", HttpStatusCode.NotFound),
+        };
+        foreach (var path in document.GetProperty("paths").EnumerateObject())
+        {
+            var content = path.Value.GetProperty("get").GetProperty("responses").GetProperty("200").GetProperty("content");
+            if (content.TryGetProperty(EventStream.ContentType, out _))
+            {
+                continue;
+            }
+
+            answered.Add((routeValues.Aggregate(path.Name, (p, v) => p.Replace("{" + v.Key + "}", v.Value, StringComparison.Ordinal)), HttpStatusCode.OK));
+        }
+
+        answered.Select(a => a.Path).Should().Contain(
+            ["/jobs", "/jobs/" + routeValues[DashboardJobs.IdParameter], "/overview", "/access", "/openapi.json"], "every JSON read is in the run");
+        foreach (var (path, status) in answered)
+        {
+            using var response = await app.GetAsync("/jobs/api" + path);
+
+            response.StatusCode.Should().Be(status, path);
+            (response.Headers.TryGetValues("X-Content-Type-Options", out var sniffing) ? sniffing : []).Should().Equal(["nosniff"], path);
+        }
+    }
+
     /// <summary>
     /// The value has exactly the documented properties, all required, and so does every object nested in it whose
     /// schema the document names.

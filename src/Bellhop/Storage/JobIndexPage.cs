@@ -15,7 +15,7 @@ public sealed class JobIndexPage
     public const int MaxSize = 1000;
 
     /// <summary>Creates a page request.</summary>
-    /// <param name="size">How many ids to return at most, from 1 to <see cref="MaxSize"/>.</param>
+    /// <param name="size">How many entries, ids or jobs, to return at most, from 1 to <see cref="MaxSize"/>.</param>
     /// <param name="after">The id the page starts after, or null for the first page. It need not be in the index or the id of a stored job.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="size"/> is outside 1 to <see cref="MaxSize"/>.</exception>
     public JobIndexPage(int size, JobId? after = null)
@@ -26,7 +26,7 @@ public sealed class JobIndexPage
         After = after;
     }
 
-    /// <summary>Gets the most ids the page holds.</summary>
+    /// <summary>Gets the most entries the page holds.</summary>
     public int Size { get; }
 
     /// <summary>Gets the id the page starts after, or null for the first page.</summary>

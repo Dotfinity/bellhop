@@ -1215,7 +1215,7 @@ public sealed class InMemoryJobStore : IJobStore
 
     /// <inheritdoc/>
     /// <remarks>This store scans its jobs for each page.</remarks>
-    public Task<IReadOnlyList<JobInfo>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct)
+    public Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(page);
@@ -1229,10 +1229,10 @@ public sealed class InMemoryJobStore : IJobStore
                 : null;
             if ((query.Tag is not null && tagged is null) || (query.CorrelationId is not null && correlated is null))
             {
-                return Task.FromResult<IReadOnlyList<JobInfo>>([]);
+                return Task.FromResult<IReadOnlyList<JobSummary>>([]);
             }
 
-            return Task.FromResult<IReadOnlyList<JobInfo>>(
+            return Task.FromResult<IReadOnlyList<JobSummary>>(
                 _jobs.Values
                     .Where(job => (page.After is not { } after || ByValue.Compare(job.Id, after) < 0)
                         && (query.State is not { } state || job.State == state)
@@ -1244,7 +1244,7 @@ public sealed class InMemoryJobStore : IJobStore
                         && IsInRange(job.CreatedAt, query.CreatedFrom, query.CreatedBefore))
                     .OrderByDescending(job => job.Id, ByValue)
                     .Take(page.Size)
-                    .Select(job => job.ToInfo())
+                    .Select(job => job.ToSummary())
                     .ToList());
         }
     }
@@ -1989,6 +1989,21 @@ public sealed class InMemoryJobStore : IJobStore
             History.Add(new JobTransition { From = from, To = to, At = at, Node = node, Reason = reason, Failure = failure });
             Occurrence?.JobEntered(to, Id, at);
         }
+
+        public JobSummary ToSummary() => new()
+        {
+            Id = Id,
+            Name = Name,
+            State = State,
+            Queue = Queue,
+            Priority = Priority,
+            CreatedAt = CreatedAt,
+            ScheduledAt = ScheduledAt,
+            RetryAt = RetryAt,
+            Attempt = Attempt,
+            MaxAttempts = MaxAttempts,
+            ParentId = ParentId,
+        };
 
         public JobInfo ToInfo() => new()
         {

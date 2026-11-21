@@ -5,6 +5,7 @@ using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Bellhop.Dashboard.Tests;
@@ -12,10 +13,17 @@ namespace Bellhop.Dashboard.Tests;
 /// <summary>
 /// <c>GET {path}/api/jobs</c> and <c>GET {path}/api/jobs/{id}</c> over the in-memory store: each filter and the property
 /// run of the jobs list, each field of the job detail (the checks are shared with the PostgreSQL store's tests, see
-/// <see cref="JobsApiChecks"/>), every refused query, and a store that cannot be read.
+/// <see cref="JobsApiChecks"/>), every refused query, a store that cannot be read, a read this dashboard cannot show, and
+/// a read underway when the host stops.
 /// </summary>
 public sealed class DashboardJobsTests
 {
+    private const string WriteFailed = "The dashboard could not show what the store returned; see the server's log.";
+    private const string Stopping = "The host is stopping.";
+
+    /// <summary>A state no version of Bellhop has, as a newer node or another store could still write.</summary>
+    private const JobState UnknownState = (JobState)99;
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -259,6 +267,117 @@ public sealed class DashboardJobsTests
         app.App.Logged("DashboardJobsReadFailed").Should().BeEmpty("no store read failed");
     }
 
+    /// <summary>Each place a value of the store's can be one this dashboard has no name for.</summary>
+    public static TheoryData<string> UnknownValues => ["a listed job's state", "the job's state", "a transition's reason", "an attempt's detachment", "a child's state"];
+
+    [Theory]
+    [MemberData(nameof(UnknownValues))]
+    [Trait("Req", "REQ-308")]
+    [Trait("Req", "REQ-309")]
+    public async Task AValueTheDashboardHasNoNameFor_Answers500PointingToTheLog_AndIsLoggedOnceAsAnError_NotAsAStoreFailure(string unknown)
+    {
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient());
+        var id = await app.InStateAsync(JobState.Enqueued);
+        await app.Memory.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: id), "client", Ct);
+        var path = "jobs/" + id.Value;
+        switch (unknown)
+        {
+            case "a listed job's state":
+                app.Store.ChangeSummaries = WithUnknownStates;
+                path = "jobs";
+                break;
+            case "the job's state":
+                app.Store.ChangeJob = WithUnknownState;
+                break;
+            case "a transition's reason":
+                app.Store.ChangeHistory = history => [.. history, Transition(JobState.Enqueued, (JobTransitionReason)99, null)];
+                break;
+            case "an attempt's detachment":
+                app.Store.ChangeHistory = history => [.. history, Transition(JobState.Processing, JobTransitionReason.Claimed, (AttemptDetachment)99)];
+                break;
+            default:
+                app.Store.ChangeSummaries = WithUnknownStates;
+                break;
+        }
+
+        (await ProblemAsync(app, path, HttpStatusCode.InternalServerError)).Should().Be(WriteFailed);
+
+        var error = app.App.Logged("DashboardJobsWriteFailed").Should().ContainSingle().Subject;
+        (error.EventId.Id, error.Level).Should().Be((3011, LogLevel.Error));
+        error.Exception.Should().BeOfType<ArgumentOutOfRangeException>("the log carries what could not be written");
+        app.App.Logged("DashboardJobsReadFailed").Should().BeEmpty("the store was read");
+        app.App.Logged("DashboardJobsReadStillFailing").Should().BeEmpty("the store was read");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-308")]
+    [Trait("Req", "REQ-309")]
+    public async Task AReadUnderwayWhenTheHostStartsStopping_Answers503_AndIsNotLoggedAsAStoreFailure()
+    {
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient());
+        var id = await app.InStateAsync(JobState.Enqueued);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.Store.HoldReads = hold.Task;
+        try
+        {
+            var reads = app.Store.JobReads;
+            var list = ProblemAsync(app, "jobs", HttpStatusCode.ServiceUnavailable);
+            var detail = ProblemAsync(app, "jobs/" + id.Value, HttpStatusCode.ServiceUnavailable);
+            await Eventually.Async(() => app.Store.JobReads - reads == 2, "both reads wait in the store");
+
+            app.App.App.Services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+
+            // Bounded, so a read the stopping host does not end fails the test instead of hanging it.
+            (await list.WaitAsync(TimeSpan.FromSeconds(10), Ct)).Should().Be(Stopping);
+            (await detail.WaitAsync(TimeSpan.FromSeconds(10), Ct)).Should().Be(Stopping);
+        }
+        finally
+        {
+            hold.TrySetResult();
+        }
+
+        app.App.Logged("DashboardJobsReadFailed").Should().BeEmpty("a stopping host is no store failure");
+        app.App.Logged("DashboardJobsReadStillFailing").Should().BeEmpty("a stopping host is no store failure");
+        app.App.Logged("DashboardJobsWriteFailed").Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-308")]
+    public async Task AnOffsetSentWithItsPlusAsPercent2B_IsTheSameInstantAsZ_AndABarePlus_Is400SayingToSendPercent2B()
+    {
+        await using var api = await MemoryJobsApi.StartAsync();
+        var from = JobNode.Start.AddHours(1);
+        var justBefore = await api.Jobs.CreateAsync(createdAt: from - TimeSpan.FromMicroseconds(1));
+        var atFrom = await api.Jobs.CreateAsync(createdAt: from);
+        var later = await api.Jobs.CreateAsync(createdAt: from.AddMinutes(1));
+
+        JobsApi.Ids(await api.ListAsync("from=2026-11-10T10:00:00Z")).Should().Equal([later.Value, atFrom.Value]);
+        JobsApi.Ids(await api.ListAsync("from=2026-11-10T11:00:00%2B01:00")).Should().Equal([later.Value, atFrom.Value], "10:00 Z and 11:00 +01:00 are one instant");
+        JobsApi.Ids(await api.ListAsync("before=2026-11-10T11:01:00%2B01:00")).Should().Equal([atFrom.Value, justBefore.Value], "before is exclusive at any offset");
+
+        foreach (var parameter in new[] { "from", "before" })
+        {
+            // A bare + in a query string is a space.
+            var detail = await api.ProblemAsync($"jobs?{parameter}=2026-11-10T11:00:00+01:00", HttpStatusCode.BadRequest);
+
+            detail.Should().Contain(parameter).And.Contain("%2B", "the answer says how to send the +");
+            detail.Should().NotContain("2026-11-10", "the answer never quotes what was sent");
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-92")]
+    public async Task TheTimeParameters_AreDocumentedToSendAPlusInAnOffsetAsPercent2B()
+    {
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient());
+        var document = await Json.ReadAsync(await app.App.GetAsync(TestApp.Path + "/api/openapi.json"));
+        var parameters = document.GetProperty("paths").GetProperty("/jobs").GetProperty("get").GetProperty("parameters").EnumerateArray()
+            .ToDictionary(p => p.GetProperty("name").GetString()!, p => p.GetProperty("description").GetString()!);
+
+        parameters["from"].Should().Contain("%2B");
+        parameters["before"].Should().Contain("%2B");
+    }
+
     [Fact]
     [Trait("Req", "TECH-92")]
     public async Task EachErrorTheJobsOperationsAnswer_IsDocumentedForThem_AsAProblem()
@@ -280,6 +399,14 @@ public sealed class DashboardJobsTests
             await ShouldBeDocumentedAsync(operation, path, status);
         }
 
+        var id = await app.InStateAsync(JobState.Enqueued);
+        app.Store.ChangeSummaries = WithUnknownStates;
+        await ShouldBeDocumentedAsync("/jobs", "jobs", HttpStatusCode.InternalServerError);
+        app.Store.ChangeSummaries = null;
+        app.Store.ChangeJob = WithUnknownState;
+        await ShouldBeDocumentedAsync("/jobs/{id}", "jobs/" + id.Value, HttpStatusCode.InternalServerError);
+        app.Store.ChangeJob = null;
+
         app.Store.ReadFailure = new InvalidOperationException("The store is down.");
         await ShouldBeDocumentedAsync("/jobs", "jobs", HttpStatusCode.ServiceUnavailable);
         await ShouldBeDocumentedAsync("/jobs/{id}", "jobs/0000000000000000001", HttpStatusCode.ServiceUnavailable);
@@ -296,6 +423,24 @@ public sealed class DashboardJobsTests
             body.RootElement.EnumerateObject().Select(p => p.Name).Should().Contain(required, path).And.BeSubsetOf(properties, path);
         }
     }
+
+    private static IReadOnlyList<JobSummary> WithUnknownStates(IReadOnlyList<JobSummary> jobs) =>
+    [
+        .. jobs.Select(j => new JobSummary { Id = j.Id, Name = j.Name, State = UnknownState, Queue = j.Queue, CreatedAt = j.CreatedAt }),
+    ];
+
+    private static JobInfo WithUnknownState(JobInfo job) =>
+        new() { Id = job.Id, Name = job.Name, State = UnknownState, Queue = job.Queue, Payload = job.Payload, CreatedAt = job.CreatedAt };
+
+    private static JobTransition Transition(JobState to, JobTransitionReason reason, AttemptDetachment? detachment) => new()
+    {
+        From = JobState.Enqueued,
+        To = to,
+        At = OverviewApp.Start,
+        Node = "node-a",
+        Reason = reason,
+        Detachment = detachment,
+    };
 
     private static async Task<string> ProblemAsync(OverviewApp app, string relative, HttpStatusCode status)
     {

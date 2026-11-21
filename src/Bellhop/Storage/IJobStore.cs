@@ -1067,8 +1067,8 @@ public interface IJobStore : IJobIndex
     Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct);
 
     /// <summary>
-    /// Reads one page of the jobs that match the query, each as <see cref="GetJobAsync"/> returns it, for the dashboard's
-    /// jobs list. Changes nothing.
+    /// Reads one page of the jobs that match the query, each as a summary, without its payload or parameters; read
+    /// <see cref="GetJobAsync"/> for those. Changes nothing.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -1091,8 +1091,8 @@ public interface IJobStore : IJobIndex
     /// <param name="query">Which jobs match.</param>
     /// <param name="page">Which page to read.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>The page's jobs; fewer than the page size, possibly none, when no more follow.</returns>
+    /// <returns>The page's jobs, each summary as the job was when it was read; fewer than the page size, possibly none, when no more follow.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<JobInfo>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct);
+    Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct);
 }

@@ -5,7 +5,7 @@ import { TextLink } from "@/components/text-link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { fetchJobs, jobStates, jobsUrl, type JobFilters, type JobSummary, type Overview } from "@/lib/api";
+import { fetchJobs, filterValue, jobStates, jobsUrl, type JobFilterKey, type JobFilters, type JobSummary, type Overview } from "@/lib/api";
 import { formatCount, formatUtc, fromUtcInput, stateLabel, toUtcInput } from "@/lib/format";
 import { useRefreshed } from "@/lib/refreshed";
 import { jobsHash } from "@/lib/routes";
@@ -85,7 +85,7 @@ function FilterForm({ filters }: { filters: JobFilters }) {
   const apply = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const text = (key: string) => String(form.get(key) ?? "").trim();
+    const text = (key: JobFilterKey) => filterValue(key, String(form.get(key) ?? "")) ?? "";
     const next: JobFilters = { state: text("state") };
     for (const { key } of textFilters) {
       next[key] = text(key);

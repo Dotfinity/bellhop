@@ -140,10 +140,7 @@ internal sealed class DashboardOverview(
             return;
         }
 
-        context.Response.StatusCode = StatusCodes.Status200OK;
-        context.Response.ContentType = DashboardResponses.JsonContentType;
-        context.Response.Headers.CacheControl = "no-store";
-        await context.Response.Body.WriteAsync(overview, context.RequestAborted).ConfigureAwait(false);
+        await DashboardResponses.JsonAsync(context, overview).ConfigureAwait(false);
     }
 
     /// <summary>

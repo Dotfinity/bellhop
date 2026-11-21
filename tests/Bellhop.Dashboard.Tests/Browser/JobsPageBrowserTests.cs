@@ -1,3 +1,4 @@
+using System.Web;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Microsoft.Playwright;
@@ -60,6 +61,58 @@ public sealed class JobsPageBrowserTests(BrowserFixture browser)
 
         await Expect(page.GetByTestId("jobs-empty")).ToBeVisibleAsync(DashboardPages.Visible);
         await Expect(Rows(page)).ToHaveCountAsync(0);
+        await Expect(page.GetByTestId("jobs-error")).ToHaveCountAsync(0);
+    }
+
+    public static TheoryData<string, string> IndexFilters => new()
+    {
+        { "tag", IJobIndex.TagIndex },
+        { "correlationId", IJobIndex.CorrelationIdIndex },
+    };
+
+    [Theory]
+    [MemberData(nameof(IndexFilters))]
+    [Trait("Req", "REQ-308")]
+    [Trait("Req", "TECH-32")]
+    public async Task AnIndexValueTypedWithSpaces_IsSentAsTyped_WhileANameIsTrimmed(string filter, string index)
+    {
+        await using var host = await BrowserHost.StartAsync();
+        var spaced = await host.InStateAsync(JobState.Enqueued);
+        var bare = await host.InStateAsync(JobState.Enqueued);
+        var ct = TestContext.Current.CancellationToken;
+        await host.Store.AddAsync(spaced, index, " vip ", ct);
+        await host.Store.AddAsync(bare, index, "vip", ct);
+        await using var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+        var requested = new List<string>();
+        page.Request += (_, request) =>
+        {
+            if (request.Url.Contains("/api/jobs?", StringComparison.Ordinal))
+            {
+                lock (requested)
+                {
+                    requested.Add(request.Url);
+                }
+            }
+        };
+        await page.GotoAsync(JobsUrl(host));
+        await Expect(Rows(page)).ToHaveCountAsync(2, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
+
+        await page.Locator("#filter-name").FillAsync("  PlainJob ");
+        await page.Locator("#filter-" + filter).FillAsync(" vip ");
+        await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Apply filters" }).ClickAsync();
+
+        await Expect(Rows(page)).ToHaveCountAsync(1, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
+        await Expect(Rows(page).First).ToHaveAttributeAsync("data-job-id", spaced.Value, DashboardPages.Attribute);
+        string sent;
+        lock (requested)
+        {
+            sent = requested.Last(u => u.Contains(filter + "=", StringComparison.Ordinal));
+        }
+
+        var query = HttpUtility.ParseQueryString(new Uri(sent).Query);
+        query[filter].Should().Be(" vip ", "an index value is filed exactly as it was set, blanks included");
+        query["name"].Should().Be("PlainJob", "a name has no blanks at its ends, so they are trimmed");
         await Expect(page.GetByTestId("jobs-error")).ToHaveCountAsync(0);
     }
 

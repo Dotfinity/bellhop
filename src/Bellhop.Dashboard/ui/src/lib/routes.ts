@@ -1,4 +1,4 @@
-import { filterQuery, isJobId, jobFilterKeys, type JobFilters } from "@/lib/api";
+import { filterQuery, filterValue, isJobId, jobFilterKeys, type JobFilters } from "@/lib/api";
 
 // The dashboard's pages are fragments of one document ("#/jobs?state=failed"), so its relative asset and API URLs
 // resolve the same on every page, under any path base, with no server-side route per page.
@@ -24,7 +24,7 @@ export function parseRoute(hash: string): Route {
     const params = new URLSearchParams(query);
     const filters: JobFilters = {};
     for (const key of jobFilterKeys) {
-      const value = params.get(key)?.trim();
+      const value = filterValue(key, params.get(key));
       if (value) {
         filters[key] = value;
       }

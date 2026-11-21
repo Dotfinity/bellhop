@@ -255,7 +255,7 @@ internal static class QueryJobsChecks
         }
     }
 
-    public static async Task EachJob_IsReadAsGetJobReadsItAsync(QueryStore s)
+    public static async Task EachSummary_HoldsWhatGetJobReadsAsync(QueryStore s)
     {
         var parameters = new Dictionary<string, string> { ["step"] = "2", ["label"] = "\"done\"" };
         var parent = await s.CreateAsync(JobState.Succeeded, parameters: parameters, uniqueKey: "key-1");
@@ -271,15 +271,30 @@ internal static class QueryJobsChecks
         var page = await s.Store.QueryJobsAsync(Any, new JobIndexPage(JobIndexPage.MaxSize), Ct);
 
         page.Should().HaveCount(8);
-        foreach (var job in page)
+        foreach (var summary in page)
         {
-            job.Should().BeEquivalentTo(await s.Store.GetJobAsync(job.Id, Ct), "the list reads {0} whole", job.Id);
+            var job = (await s.Store.GetJobAsync(summary.Id, Ct))!;
+            summary.Should().BeEquivalentTo(
+                new
+                {
+                    job.Id,
+                    job.Name,
+                    job.State,
+                    job.Queue,
+                    job.Priority,
+                    job.CreatedAt,
+                    job.ScheduledAt,
+                    job.RetryAt,
+                    job.Attempt,
+                    job.MaxAttempts,
+                    job.ParentId,
+                },
+                "each summary field of {0} is as GetJobAsync reads it",
+                summary.Id);
         }
 
-        var read = page.ToDictionary(j => j.Id);
-        read[parent].Parameters.Should().BeEquivalentTo(parameters);
-        read[cancelling].CancellationRequested.Should().BeTrue();
-        page.Should().Contain(j => j.ParentId == parent && j.TraceParent == TraceParent && j.TraceState == "congo=t61rcWkgMzE");
+        page.Where(j => j.ParentId == parent).Should().HaveCount(2);
+        page.Should().Contain(j => j.ScheduledAt != null).And.Contain(j => j.RetryAt != null).And.Contain(j => j.Attempt > 0);
     }
 
     public static async Task NullArguments_AndACancelledToken_AreRefusedAsync(QueryStore s)
@@ -373,11 +388,11 @@ internal static class QueryJobsChecks
         (await store.QueryJobsAsync(query, new JobIndexPage(JobIndexPage.MaxSize), Ct)).Select(j => j.Id).ToList();
 
     /// <summary>Every page of the query, each started after the last id of the one before, until one is not full.</summary>
-    private static async Task<List<JobInfo>> ReadAllPagesAsync(IJobStore store, JobQuery query, int size)
+    private static async Task<List<JobSummary>> ReadAllPagesAsync(IJobStore store, JobQuery query, int size)
     {
-        var read = new List<JobInfo>();
+        var read = new List<JobSummary>();
         JobId? after = null;
-        IReadOnlyList<JobInfo> page;
+        IReadOnlyList<JobSummary> page;
         do
         {
             page = await store.QueryJobsAsync(query, new JobIndexPage(size, after), Ct);

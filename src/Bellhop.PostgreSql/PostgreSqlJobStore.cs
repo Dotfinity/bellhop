@@ -1194,7 +1194,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<JobInfo>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct)
+    public async Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(page);
@@ -1216,7 +1216,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(p, "from", NpgsqlDbType.TimestampTz, query.CreatedFrom);
         Add(p, "before", NpgsqlDbType.TimestampTz, query.CreatedBefore);
         Add(p, "size", NpgsqlDbType.Integer, page.Size);
-        return await ReadAllAsync(command, static reader => ReadJob(reader, 0), ct).ConfigureAwait(false);
+        return await ReadAllAsync(command, ReadSummary, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1451,6 +1451,22 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Parameters = ReadParameters(reader.GetString(first + 18)),
         CancellationRequested = reader.GetBoolean(first + 19),
         UniqueKey = ReadText(reader, first + 21),
+    };
+
+    /// <summary>Reads a job's summary from the columns <see cref="StoreSql.QueryJobs"/> selects.</summary>
+    private static JobSummary ReadSummary(NpgsqlDataReader reader) => new()
+    {
+        Id = ToJobId(reader.GetInt64(0)),
+        Name = reader.GetString(1),
+        Queue = reader.GetString(2),
+        Priority = reader.GetInt32(3),
+        State = (JobState)reader.GetInt32(4),
+        CreatedAt = reader.GetFieldValue<DateTimeOffset>(5),
+        ScheduledAt = ReadTime(reader, 6),
+        RetryAt = ReadTime(reader, 7),
+        Attempt = reader.GetInt32(8),
+        MaxAttempts = reader.GetInt32(9),
+        ParentId = ReadText(reader, 10) is { } parentId ? new JobId(parentId) : null,
     };
 
     private static JobTransition ReadTransition(NpgsqlDataReader reader) => new()

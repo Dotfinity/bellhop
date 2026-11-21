@@ -177,11 +177,17 @@ export function jobUrl(id: string): string {
   return `api/jobs/${encodeURIComponent(id)}`;
 }
 
+// A tag or correlation id is filed exactly as it was set, blanks included, so only the other filters are trimmed.
+export function filterValue(key: JobFilterKey, value: string | null | undefined): string | undefined {
+  const kept = key === "tag" || key === "correlationId" ? value : value?.trim();
+  return kept ? kept : undefined;
+}
+
 // Empty filters are left out, in a fixed order so the same filters give the same URL.
 export function filterQuery(filters: JobFilters): string {
   const query = new URLSearchParams();
   for (const key of jobFilterKeys) {
-    const value = filters[key]?.trim();
+    const value = filterValue(key, filters[key]);
     if (value) {
       query.set(key, value);
     }

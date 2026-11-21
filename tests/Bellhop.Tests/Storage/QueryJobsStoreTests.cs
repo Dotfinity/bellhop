@@ -64,7 +64,7 @@ public sealed class QueryJobsStoreTests
 
     [Fact]
     [Trait("Req", "REQ-308")]
-    public Task EachJob_IsReadAsGetJobReadsIt() => RunAsync(QueryJobsChecks.EachJob_IsReadAsGetJobReadsItAsync);
+    public Task EachSummary_HoldsWhatGetJobReads() => RunAsync(QueryJobsChecks.EachSummary_HoldsWhatGetJobReadsAsync);
 
     [Fact]
     [Trait("Req", "REQ-308")]
