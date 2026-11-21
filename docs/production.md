@@ -205,4 +205,4 @@ A delivery is sent at least once. When the outcome of a send cannot be recorded,
 
 The counter `bellhop.notifications.failed` (unit `{delivery}`; `bellhop_notifications_failed_total` in Prometheus) counts the deliveries the node marked failed, tagged with `bellhop.notification.rule` and `bellhop.notification.channel`, the names of the rule and the channel. Alert on it to learn that alerts are not getting through.
 
-'Send test' on the Notifications page creates a test delivery for a rule, which the lease holder sends through the rule's channel like any delivery, outside the rule's cooldowns. A test requested while no node holds the lease stays pending until one does.
+'Send test' on the Notifications page creates a test delivery for a rule, which the lease holder sends through the rule's channel like any delivery, outside the rule's cooldowns. A test requested while no node holds the lease stays pending until one does, however long that takes. Pressing it again while the rule's test is pending, retries included, returns that test rather than creating another, so a test that is waiting out its backoff is not sent sooner.
