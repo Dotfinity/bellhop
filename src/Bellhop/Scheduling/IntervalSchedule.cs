@@ -12,8 +12,6 @@ namespace Bellhop.Scheduling;
 /// </remarks>
 public sealed class IntervalSchedule : ISchedule
 {
-    internal const string Prefix = "@every";
-
     private static readonly long EpochTicks = DateTime.UnixEpoch.Ticks;
 
     internal IntervalSchedule(TimeSpan interval)
@@ -50,11 +48,5 @@ public sealed class IntervalSchedule : ISchedule
 
     /// <summary>Returns the text <see cref="Schedule.Parse(string)"/> reads back, such as <c>@every 01:30:00</c>.</summary>
     /// <returns>The text.</returns>
-    public override string ToString() => $"{Prefix} {Interval.ToString("c", CultureInfo.InvariantCulture)}";
-
-    /// <summary>The reason an interval is refused, or null when it is valid.</summary>
-    internal static string? Validate(TimeSpan interval) =>
-        interval < TimeSpan.FromSeconds(1) ? "an interval must be at least one second"
-        : interval.Ticks % TimeSpan.TicksPerSecond != 0 ? "an interval must be a whole number of seconds"
-        : null;
+    public override string ToString() => $"{ScheduleSyntax.IntervalPrefix} {Interval.ToString("c", CultureInfo.InvariantCulture)}";
 }

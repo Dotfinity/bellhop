@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace Bellhop.Scheduling;
 
 /// <summary>Creates schedules: fixed intervals, and schedules read from their text form.</summary>
@@ -11,7 +9,7 @@ public static class Schedule
     /// <returns>The schedule.</returns>
     public static IntervalSchedule Every(TimeSpan interval)
     {
-        if (IntervalSchedule.Validate(interval) is { } problem)
+        if (ScheduleSyntax.FindIntervalProblem(interval) is { } problem)
         {
             throw new ArgumentOutOfRangeException(nameof(interval), interval, $"The interval {interval} is not valid: {problem}.");
         }
@@ -31,39 +29,8 @@ public static class Schedule
     {
         ArgumentNullException.ThrowIfNull(text);
 
-        var trimmed = text.Trim();
-        if (!trimmed.StartsWith('@'))
-        {
-            return CronSchedule.Parse(trimmed);
-        }
-
-        var parts = trimmed.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 2 || parts[0] != IntervalSchedule.Prefix)
-        {
-            throw new FormatException(
-                $"The schedule \"{text}\" is not valid: a schedule that starts with @ is an interval such as \"{IntervalSchedule.Prefix} 00:15:00\".");
-        }
-
-        if (!TimeSpan.TryParseExact(parts[1], "c", CultureInfo.InvariantCulture, out var interval))
-        {
-            throw new FormatException(
-                $"The schedule \"{text}\" is not valid: \"{parts[1]}\" is not a TimeSpan such as 00:15:00 or 1.00:00:00.");
-        }
-
-        if (IntervalSchedule.Validate(interval) is { } problem)
-        {
-            throw new FormatException($"The schedule \"{text}\" is not valid: {problem}.");
-        }
-
-        // The "c" parser reads a bare number as days and fills in short forms, so "@every 15" would be 15 days.
-        var canonical = interval.ToString("c", CultureInfo.InvariantCulture);
-        if (!string.Equals(canonical, parts[1], StringComparison.Ordinal))
-        {
-            throw new FormatException(
-                $"The schedule \"{text}\" is not valid: \"{parts[1]}\" is not written in full as hh:mm:ss or d.hh:mm:ss: it would read as {canonical}.");
-        }
-
-        return new IntervalSchedule(interval);
+        var cron = ScheduleSyntax.Read(text, out var interval);
+        return cron is null ? new IntervalSchedule(interval) : new CronSchedule(cron);
     }
 
     /// <summary>

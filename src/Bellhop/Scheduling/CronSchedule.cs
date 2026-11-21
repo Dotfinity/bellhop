@@ -1,5 +1,3 @@
-using System.Collections.Immutable;
-using System.Globalization;
 using System.Numerics;
 
 namespace Bellhop.Scheduling;
@@ -31,19 +29,6 @@ public sealed class CronSchedule : ISchedule
     // TimeZoneInfo's limit on an offset, so an instant whose local time is a given one lies within this of it.
     private const long MaxOffsetTicks = 14 * TimeSpan.TicksPerHour;
 
-    private static readonly CronField Seconds = new("second", 0, 59, []);
-    private static readonly CronField Minutes = new("minute", 0, 59, []);
-    private static readonly CronField Hours = new("hour", 0, 23, []);
-    private static readonly CronField DaysOfMonth = new("day-of-month", 1, 31, []);
-    private static readonly CronField Months = new(
-        "month", 1, 12, ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]);
-
-    // 7 is Sunday as well as 0; it is folded into 0 after parsing.
-    private static readonly CronField DaysOfWeek = new(
-        "day-of-week", 0, 7, ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"]);
-
-    private static ReadOnlySpan<int> DaysInMonth => [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-
     private readonly ulong _seconds;
     private readonly ulong _minutes;
     private readonly ulong _hours;
@@ -52,16 +37,16 @@ public sealed class CronSchedule : ISchedule
     private readonly ulong _daysOfWeek;
     private readonly bool _eitherDayField;
 
-    private CronSchedule(string expression, ulong seconds, ulong minutes, ulong hours, ulong daysOfMonth, ulong months, ulong daysOfWeek, bool eitherDayField)
+    internal CronSchedule(CronFields fields)
     {
-        Expression = expression;
-        _seconds = seconds;
-        _minutes = minutes;
-        _hours = hours;
-        _daysOfMonth = daysOfMonth;
-        _months = months;
-        _daysOfWeek = daysOfWeek;
-        _eitherDayField = eitherDayField;
+        Expression = fields.Expression;
+        _seconds = fields.Seconds;
+        _minutes = fields.Minutes;
+        _hours = fields.Hours;
+        _daysOfMonth = fields.DaysOfMonth;
+        _months = fields.Months;
+        _daysOfWeek = fields.DaysOfWeek;
+        _eitherDayField = fields.EitherDayField;
     }
 
     /// <summary>Gets the expression, with its fields separated by single spaces.</summary>
@@ -74,34 +59,7 @@ public sealed class CronSchedule : ISchedule
     public static CronSchedule Parse(string expression)
     {
         ArgumentNullException.ThrowIfNull(expression);
-
-        var fields = expression.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        if (fields.Length is not (5 or 6))
-        {
-            throw Invalid(
-                expression,
-                $"it has {fields.Length} fields; a cron expression has 5 (minute, hour, day of month, month, day of week) or 6 (seconds first)");
-        }
-
-        var offset = fields.Length - 5;
-        var seconds = offset == 1 ? ParseField(expression, fields[0], Seconds) : 1UL;
-        var minutes = ParseField(expression, fields[offset], Minutes);
-        var hours = ParseField(expression, fields[offset + 1], Hours);
-        var daysOfMonth = ParseField(expression, fields[offset + 2], DaysOfMonth);
-        var months = ParseField(expression, fields[offset + 3], Months);
-        var daysOfWeek = ParseField(expression, fields[offset + 4], DaysOfWeek);
-        if ((daysOfWeek & (1UL << 7)) != 0)
-        {
-            daysOfWeek = (daysOfWeek & ~(1UL << 7)) | 1UL;
-        }
-
-        var eitherDayField = !fields[offset + 2].StartsWith('*') && !fields[offset + 4].StartsWith('*');
-        if (!eitherDayField && !AnyDateExists(daysOfMonth, months))
-        {
-            throw Invalid(expression, "it names no date that exists in the months it allows, so it never occurs");
-        }
-
-        return new CronSchedule(string.Join(' ', fields), seconds, minutes, hours, daysOfMonth, months, daysOfWeek, eitherDayField);
+        return new CronSchedule(ScheduleSyntax.ReadCron(expression));
     }
 
     /// <summary>Finds the first occurrence strictly after <paramref name="after"/>.</summary>
@@ -202,7 +160,7 @@ public sealed class CronSchedule : ISchedule
         var lastYear = Math.Min(time.Year + SearchYears, DateTime.MaxValue.Year);
         while (time.Year <= lastYear)
         {
-            if (!Has(_months, time.Month))
+            if (!CronFields.Has(_months, time.Month))
             {
                 if (time.Year == DateTime.MaxValue.Year && time.Month == 12)
                 {
@@ -276,8 +234,8 @@ public sealed class CronSchedule : ISchedule
 
     private bool DayMatches(DateTime date)
     {
-        var dayOfMonth = Has(_daysOfMonth, date.Day);
-        var dayOfWeek = Has(_daysOfWeek, (int)date.DayOfWeek);
+        var dayOfMonth = CronFields.Has(_daysOfMonth, date.Day);
+        var dayOfWeek = CronFields.Has(_daysOfWeek, (int)date.DayOfWeek);
         return _eitherDayField ? dayOfMonth || dayOfWeek : dayOfMonth && dayOfWeek;
     }
 
@@ -293,111 +251,10 @@ public sealed class CronSchedule : ISchedule
         return true;
     }
 
-    private static bool Has(ulong values, int value) => (values & (1UL << value)) != 0;
-
     // The smallest value in the set that is at least the given one, or -1.
     private static int NextValue(ulong values, int from)
     {
         var remaining = values >> from;
         return remaining == 0 ? -1 : from + BitOperations.TrailingZeroCount(remaining);
     }
-
-    private static bool AnyDateExists(ulong daysOfMonth, ulong months)
-    {
-        for (var month = 1; month <= 12; month++)
-        {
-            if (Has(months, month) && (daysOfMonth & ((2UL << DaysInMonth[month]) - 1)) != 0)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static ulong ParseField(string expression, string text, CronField field)
-    {
-        var values = 0UL;
-        foreach (var item in text.Split(','))
-        {
-            var slash = item.IndexOf('/', StringComparison.Ordinal);
-            var range = slash < 0 ? item : item[..slash];
-            var step = 1;
-            if (slash >= 0)
-            {
-                var stepText = item[(slash + 1)..];
-                if (!TryParseNumber(stepText, out step) || step < 1 || step > field.Max)
-                {
-                    throw Invalid(expression, $"the {field.Name} field has the step \"{stepText}\"; a step is a number from 1 to {field.Max}");
-                }
-            }
-
-            int from;
-            int to;
-            if (range == "*")
-            {
-                (from, to) = (field.Min, field.Max);
-            }
-            else
-            {
-                var dash = range.IndexOf('-', StringComparison.Ordinal);
-                if (dash < 0)
-                {
-                    from = ParseValue(expression, range, field);
-                    to = slash < 0 ? from : field.Max;
-                }
-                else
-                {
-                    from = ParseValue(expression, range[..dash], field);
-                    to = ParseValue(expression, range[(dash + 1)..], field);
-                    if (from > to)
-                    {
-                        throw Invalid(expression, $"the {field.Name} field has the range \"{range}\", which runs backwards; ranges do not wrap around");
-                    }
-                }
-            }
-
-            for (var value = from; value <= to; value += step)
-            {
-                values |= 1UL << value;
-            }
-        }
-
-        return values;
-    }
-
-    private static int ParseValue(string expression, string text, CronField field)
-    {
-        if (TryParseNumber(text, out var number))
-        {
-            if (number < field.Min || number > field.Max)
-            {
-                throw Invalid(expression, $"the {field.Name} field has {number}, which is outside {field.Min}-{field.Max}");
-            }
-
-            return number;
-        }
-
-        var index = field.Names.IndexOf(text, 0, field.Names.Length, StringComparer.OrdinalIgnoreCase);
-        if (index >= 0)
-        {
-            return field.Min + index;
-        }
-
-        var allowed = field.Names.IsEmpty ? "a number" : "a number or a name such as " + field.Names[1];
-        throw Invalid(expression, $"the {field.Name} field has \"{text}\" where {allowed} is expected");
-    }
-
-    private static bool TryParseNumber(string text, out int number)
-    {
-        number = 0;
-        return text.Length is > 0 and <= 4 &&
-            int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out number);
-    }
-
-    private static FormatException Invalid(string expression, string problem) =>
-        new($"The cron expression \"{expression}\" is not valid: {problem}.");
-
-    // Names stand for the values from Min on; a field with none takes numbers only.
-    private sealed record CronField(string Name, int Min, int Max, ImmutableArray<string> Names);
 }
