@@ -71,6 +71,8 @@ Every page holds a Server-Sent Events stream open for live updates, one connecti
 - While `Bellhop:AutoMigrate` is on, its default, the first node to start creates or upgrades the schema, under a lock so that nodes starting together migrate it once. To have a DBA apply changes instead, turn it off and give them the script from `BellhopSchema.GetScript(BellhopSchema.Postgres, fromVersion)`.
 - The connection string comes from configuration, never from code: user secrets while you develop, your host's secret store or environment variables in production. Bellhop never logs it.
 - Bellhop's SQL uses nothing newer than PostgreSQL 12. The test suite runs against PostgreSQL 18 by default.
+- Leave the database's `default_transaction_isolation` at `read committed`, PostgreSQL's default. A continuation is resolved by a second statement in its parent's write, which must see a continuation added while that write waited; under `repeatable read` it would not, and the continuation would keep awaiting.
+- Upgrade every node before using continuations or chains (`ContinueWithAsync`, `ChainAsync`). A node of the release before keeps working on the new schema, but when it finishes or cancels a job it does not resolve that job's continuations, which then keep awaiting until an operator cancels them.
 
 ## Alerts
 

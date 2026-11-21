@@ -162,6 +162,8 @@ public interface IJobClient
     /// running it, within that node's PollInterval; the job is then cancelled when the handler throws
     /// OperationCanceledException, or when its run would otherwise end in a retry, a timeout, a shutdown or a lost lease.
     /// A handler that returns normally still makes the job succeeded, and a failure that dead-letters it still does.
+    /// Cancelling a job cancels every continuation awaiting it, and theirs, all the way down; each raises
+    /// <see cref="IJobEvents.OnCancelled"/> on the node that cancelled the job, after the job's own.
     /// </summary>
     /// <remarks>
     /// Cancelling a finished job, or one already cancelled or requested, changes nothing, so calling again is safe. A job

@@ -70,7 +70,8 @@ public interface IJobEvents
     /// Called when a job was cancelled, on the node that cancelled it. A continuation cancelled because of its parent's
     /// outcome, a chain step cancelled with the step before it included, raises it on the node whose write moved the
     /// parent, after the parent's own event; one added behind a parent whose outcome cancels it raises it when it is
-    /// added, after OnEnqueued.
+    /// added, after OnEnqueued. When the store's answer to the parent's write was lost and a retry found the write made,
+    /// the continuations it cancelled raise none, as the store does not report them twice.
     /// </summary>
     /// <param name="jobEvent">The job.</param>
     /// <param name="ct">Cancelled when the call or the worker that cancelled the job stops.</param>
