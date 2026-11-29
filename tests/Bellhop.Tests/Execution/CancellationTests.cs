@@ -340,7 +340,7 @@ public sealed class CancellationTests
                 var attempt = random.Next(1, maxAttempts + 1);
                 var timeout = timesOut ? TimeSpan.FromSeconds(random.Next(60, 120)) : ShutdownTesting.NoTimeout;
                 var id = inner.InsertTimeoutJob(n, behaviour, timeout, maxAttempts, attempt);
-                cases[id] = new Case(n, behaviour, requested, timesOut, attempt, maxAttempts, random.Chance());
+                cases[id] = new Case(n, behaviour, requested, timesOut, attempt, maxAttempts, random.Chance(), timeout);
             }
 
             var log = new TimeoutLog();
@@ -362,6 +362,18 @@ public sealed class CancellationTests
                 await node.RunUntilAsync(
                     () => cases.Where(c => c.Value.Requested).All(c => inner.Job(c.Key).State != JobState.Processing || log.Run(c.Value.Number, c.Value.Attempt).Token.IsCancellationRequested),
                     "the node signalled every requested run");
+
+                // A handler that reacts to its timeout's signal ends in real time. Moving the clock past the grace period
+                // before it has would abandon it, and the timeout would decide its run instead of how the handler ended.
+                foreach (var timeout in cases.Values.Where(c => c.TimesOut).Select(c => c.Timeout).Distinct().Order())
+                {
+                    await node.AdvanceToAsync(JobNode.Start + timeout);
+                    await Eventually.Async(
+                        () => cases.Where(c => c.Value.TimesOut && c.Value.Timeout == timeout && c.Value.Behaviour != TimeoutBehaviour.IgnoresToken)
+                            .All(c => inner.Job(c.Key).State != JobState.Processing),
+                        $"every handler that reacts to its signal ended after its timeout of {timeout}");
+                }
+
                 await node.AdvanceToAsync(JobNode.Start + TimeSpan.FromSeconds(125));
                 await node.RunUntilAsync(
                     () => cases.Where(c => !c.Value.AtShutdown).All(c => inner.Job(c.Key).State != JobState.Processing),
@@ -430,7 +442,8 @@ public sealed class CancellationTests
         new() { ["Bellhop:TimeoutGracePeriod"] = TimeSpan.FromSeconds(seconds).ToString("c", CultureInfo.InvariantCulture) };
 
     /// <summary>One job of the property: how its handler behaves, whether its cancellation is requested and whether it times out.</summary>
-    private sealed record Case(int Number, TimeoutBehaviour Behaviour, bool Requested, bool TimesOut, int Attempt, int MaxAttempts, bool Allows)
+    private sealed record Case(
+        int Number, TimeoutBehaviour Behaviour, bool Requested, bool TimesOut, int Attempt, int MaxAttempts, bool Allows, TimeSpan Timeout)
     {
         private bool Last => Attempt >= MaxAttempts;
 
