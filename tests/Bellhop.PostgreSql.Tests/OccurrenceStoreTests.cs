@@ -39,9 +39,10 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
     public async Task TheFirstOccurrence_StartsUnderEveryPolicy_EnqueuingItsJobInTheSameWrite(OverlapPolicy policy)
     {
         await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
+        await using var migrated = await db.CreateMigratedStoreAsync();
+        var now = await FrozenNow.InstallAsync(db);
+        await using var store = now.CreateStore();
         var occurrences = new PostgresOccurrences(db, store);
-        var earliest = await db.NowAsync();
 
         var decision = await occurrences.CreateAsync(Name, policy, payload: "{\"To\":\"crm\",\"Count\":1}");
 
@@ -49,12 +50,15 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
         (job.Name, job.Payload, job.Queue, job.State, job.UniqueKey).Should().Be(("PlainJob", "{\"To\":\"crm\",\"Count\":1}", Name, JobState.Enqueued, (string?)null));
         (decision.Occurrence.RecurringJobName, decision.Occurrence.State, decision.Occurrence.JobId, decision.Occurrence.SkipReason)
             .Should().Be((Name, RecurringOccurrenceState.Started, (JobId?)job.Id, (RecurringOccurrenceSkipReason?)null));
-        decision.Occurrence.ScheduledFor.Should().BeOnOrAfter(earliest).And.BeOnOrBefore(await db.NowAsync(), "an occurrence without an instant is for the database's now");
+        decision.Occurrence.ScheduledFor.Should().Be(now.At, "an occurrence without an instant is for the database's now");
         decision.Cancellations.Should().BeEmpty();
         (await store.GetJobAsync(job.Id, Ct)).Should().BeEquivalentTo(job, "the decision answers the job as stored");
         var created = (await occurrences.HistoryAsync(job.Id)).Should().ContainSingle().Subject;
         (created.From, created.To, created.Reason, created.Node, created.At).Should().Be(
             ((JobState?)null, JobState.Enqueued, JobTransitionReason.Created, Trigger, decision.Occurrence.ScheduledFor), "one transaction, one now()");
+        (await db.ScalarAsync<bool>(FormattableString.Invariant(
+            $"SELECT (SELECT xmin FROM bellhop.jobs WHERE id = {PostgresJobs.Number(job.Id)}) = (SELECT xmin FROM bellhop.recurring_occurrences WHERE id = {decision.Occurrence.Id})")))
+            .Should().BeTrue("one transaction wrote the occurrence and its job, which the frozen now() alone cannot show");
         (await occurrences.OccurrencesAsync(Name)).Should().Equal(decision.Occurrence);
     }
 

@@ -1,8 +1,5 @@
-using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
-using Microsoft.Extensions.Logging.Abstractions;
-using Npgsql;
 
 namespace Bellhop.PostgreSql.Tests;
 
@@ -24,15 +21,16 @@ public sealed class JobCountsStoreTests(PostgresServer server)
     public async Task EmptyStore_CountsEveryStateAsZero_AtTheDatabasesTime()
     {
         await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
-        var before = await db.NowAsync();
+        await using var migrated = await db.CreateMigratedStoreAsync();
+        var now = await FrozenNow.InstallAsync(db);
+        await using var store = now.CreateStore();
 
         var counts = await store.GetJobCountsAsync(Window, Ct);
 
         counts.ByState.Keys.Should().BeEquivalentTo(Enum.GetValues<JobState>(), "a missing state never stands for none");
         counts.ByState.Values.Should().AllSatisfy(count => count.Should().Be(0));
         (counts.Succeeded, counts.FailedAttempts, counts.Window).Should().Be((0L, 0L, Window));
-        counts.At.Should().BeOnOrAfter(before).And.BeOnOrBefore(await db.NowAsync());
+        counts.At.Should().Be(now.At, "the counts carry the database's now()");
     }
 
     [Fact]
@@ -199,27 +197,18 @@ public sealed class JobCountsStoreTests(PostgresServer server)
         return (id, claimed.LeaseToken);
     }
 
-    /// <summary>
-    /// A store whose sessions see a now() the test sets: a function of the public schema, searched before pg_catalog
-    /// for these sessions only, answers it. The counts read only now(), so the window's edges can be hit exactly.
-    /// </summary>
+    /// <summary>A store whose sessions see a now() the test sets. The counts read only now(), so the window's edges can be hit exactly.</summary>
     private static async Task<FrozenStore> FrozenStoreAsync(TestDatabase db)
     {
-        await db.ExecuteAsync(
-            """
-            CREATE TABLE public.frozen_now (at timestamptz NOT NULL);
-            INSERT INTO public.frozen_now VALUES (pg_catalog.now());
-            CREATE FUNCTION public.now() RETURNS timestamptz LANGUAGE sql STABLE AS 'SELECT at FROM public.frozen_now';
-            """);
-        var connectionString = new NpgsqlConnectionStringBuilder(db.ConnectionString) { SearchPath = "public, pg_catalog" }.ConnectionString;
-        return new FrozenStore(db, new PostgreSqlJobStore(connectionString, new PostgreSqlStoreOptions(), NullLoggerFactory.Instance));
+        var now = await FrozenNow.InstallAsync(db);
+        return new FrozenStore(now, now.CreateStore());
     }
 
-    private sealed class FrozenStore(TestDatabase db, PostgreSqlJobStore store) : IAsyncDisposable
+    private sealed class FrozenStore(FrozenNow now, PostgreSqlJobStore store) : IAsyncDisposable
     {
-        public async Task<JobCounts> CountsAtAsync(DateTimeOffset now)
+        public async Task<JobCounts> CountsAtAsync(DateTimeOffset at)
         {
-            await db.ExecuteAsync(string.Create(CultureInfo.InvariantCulture, $"UPDATE public.frozen_now SET at = '{now.UtcDateTime:yyyy-MM-dd HH:mm:ss.ffffff}+00'"));
+            await now.SetAsync(at);
             return await store.GetJobCountsAsync(Window, Ct);
         }
 

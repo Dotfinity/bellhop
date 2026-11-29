@@ -80,9 +80,10 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         var first = (await NowAsync(db)).AddHours(-2).AddMinutes(-10);
         var read = await AddAsync(store, Hourly("nightly-cleanup", first));
         var missed = new MissedInstants(first, first.AddHours(2), 3, 1, RecurringMissDropReason.MisfirePolicy, catchUpOccurrences: 2);
-        var earliest = await db.NowAsync();
+        var now = await FrozenNow.InstallAsync(db);
+        await using var frozen = now.CreateStore();
 
-        var result = await store.WriteRecurringJobAsync(
+        var result = await frozen.WriteRecurringJobAsync(
             RecurringJobWrite.Trigger(read, first.AddHours(3), first.AddHours(3), [Occurrence(read, first.AddHours(1)), Occurrence(read, first.AddHours(2))], missed),
             Node,
             Ct);
@@ -100,7 +101,7 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
         var miss = result.Miss!;
         (miss.RecurringJobName, miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount, miss.DroppedBy)
             .Should().Be(("nightly-cleanup", first, first.AddHours(2), 3L, 1L, (RecurringMissDropReason?)RecurringMissDropReason.MisfirePolicy));
-        miss.RecordedAt.Should().BeOnOrAfter(earliest).And.BeOnOrBefore(await db.NowAsync());
+        miss.RecordedAt.Should().Be(now.At, "the miss is recorded at the database's now()");
         miss.Occurrences.Should().Equal(result.Occurrences.Select(d => d.Occurrence), "the record says how the write decided each catch-up occurrence");
         (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Which.Should().BeEquivalentTo(miss);
     }

@@ -170,13 +170,13 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
         var holder = await PostgresJobs.InStateAsync(db, store, JobState.Scheduled, Key);
-        var earliest = await db.NowAsync();
+        var now = await FrozenNow.InstallAsync(db);
+        await using var frozen = now.CreateStore();
 
-        var creation = await store.CreateJobAsync(Keyed(DuplicatePolicy.ReplaceSchedule, delay: TimeSpan.FromMinutes(30)), "client", Ct);
+        var creation = await frozen.CreateJobAsync(Keyed(DuplicatePolicy.ReplaceSchedule, delay: TimeSpan.FromMinutes(30)), "client", Ct);
 
-        var latest = await db.NowAsync();
         creation.Outcome.Should().Be(JobCreationOutcome.Rescheduled);
-        (await store.GetJobAsync(holder, Ct))!.ScheduledAt.Should().BeOnOrAfter(earliest.AddMinutes(30)).And.BeOnOrBefore(latest.AddMinutes(30));
+        (await store.GetJobAsync(holder, Ct))!.ScheduledAt.Should().Be(now.At.AddMinutes(30));
     }
 
     [Theory]

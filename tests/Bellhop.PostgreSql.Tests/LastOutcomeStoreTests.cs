@@ -75,8 +75,9 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
             await occurrences.CreateAsync(Name, policy);
         }
 
-        var earliest = await db.NowAsync();
-        var skipped = await occurrences.CreateAsync(Name, policy);
+        var now = await FrozenNow.InstallAsync(db);
+        await using var frozen = now.CreateStore();
+        var skipped = await new PostgresOccurrences(db, frozen).CreateAsync(Name, policy);
 
         var last = (await store.GetLastOutcomeAsync(Name, Ct))!;
         last.Should().Be(new RecurringJobOutcome
@@ -87,7 +88,7 @@ public sealed class LastOutcomeStoreTests(PostgresServer server)
             SkipReason = reason,
             At = last.At,
         });
-        last.At.Should().BeOnOrAfter(earliest).And.BeOnOrBefore(await db.NowAsync());
+        last.At.Should().Be(now.At, "the skip is recorded at the database's now()");
     }
 
     [Theory]

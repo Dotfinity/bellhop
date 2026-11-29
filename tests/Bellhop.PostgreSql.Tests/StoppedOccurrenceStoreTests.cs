@@ -50,9 +50,10 @@ public sealed class StoppedOccurrenceStoreTests(PostgresServer server)
         await SetStateAsync(occurrences, from);
         var waiting = new[] { await occurrences.CreateAsync(Name, OverlapPolicy.Queue, max: 2), await occurrences.CreateAsync(Name, OverlapPolicy.Queue, max: 2) };
         var jobs = await occurrences.JobsAsync();
-        var earliest = await db.NowAsync();
+        var now = await FrozenNow.InstallAsync(db);
+        await using var frozen = now.CreateStore();
 
-        await WriteAsync(occurrences, write);
+        await WriteAsync(new PostgresOccurrences(db, frozen), write);
 
         (await occurrences.OccurrencesAsync(Name)).Skip(1).Select(o => (o.Id, o.State, o.SkipReason, o.JobId)).Should().Equal(
             waiting.Select(w => (w.Occurrence.Id, RecurringOccurrenceState.Skipped, (RecurringOccurrenceSkipReason?)reason, (JobId?)null)));
@@ -61,7 +62,7 @@ public sealed class StoppedOccurrenceStoreTests(PostgresServer server)
         var last = (await store.GetLastOutcomeAsync(Name, Ct))!;
         (last.Kind, last.OccurrenceId, last.ScheduledFor, last.JobId, last.SkipReason).Should().Be(
             (RecurringJobOutcomeKind.Skipped, waiting[1].Occurrence.Id, waiting[1].Occurrence.ScheduledFor, (JobId?)null, (RecurringOccurrenceSkipReason?)reason));
-        last.At.Should().BeOnOrAfter(earliest);
+        last.At.Should().Be(now.At, "the skip is recorded at the database's now()");
         (await occurrences.StartWaitingAsync()).Should().BeEmpty("a skipped occurrence never starts");
     }
 

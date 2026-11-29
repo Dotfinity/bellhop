@@ -20,12 +20,15 @@ public sealed class UnroutableStoreTests(PostgresServer server)
     public async Task Heartbeat_RecordsTheNodesNamesAndRecurringJobs_ReplacingItsEarlierRecord()
     {
         await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
+        await using var migrated = await db.CreateMigratedStoreAsync();
+        var now = await FrozenNow.InstallAsync(db);
+        await using var store = now.CreateStore();
         (await store.GetNodesAsync(Ct)).Should().BeEmpty();
 
         await store.RecordHeartbeatAsync(new NodeHeartbeat("b", ["report.monthly", "old-report"], new Dictionary<string, string> { ["nightly"] = "h1" }), Ct);
         await store.RecordHeartbeatAsync(new NodeHeartbeat("a", []), Ct);
         var first = (await store.GetNodesAsync(Ct)).Single(n => n.Node == "b");
+        await now.SetAsync(now.At.AddSeconds(1));
         await store.RecordHeartbeatAsync(new NodeHeartbeat("b", ["report.monthly"]), Ct);
 
         var nodes = await store.GetNodesAsync(Ct);
@@ -36,7 +39,7 @@ public sealed class UnroutableStoreTests(PostgresServer server)
         first.RecurringJobs.Should().Equal(new Dictionary<string, string> { ["nightly"] = "h1" });
         nodes[1].Names.Should().BeEquivalentTo(["report.monthly"], "a heartbeat replaces what the node's earlier one recorded");
         nodes[1].RecurringJobs.Should().BeEmpty();
-        nodes[1].LastHeartbeatAt.Should().BeOnOrAfter(first.LastHeartbeatAt);
+        (first.LastHeartbeatAt, nodes[1].LastHeartbeatAt).Should().Be((now.At.AddSeconds(-1), now.At), "each heartbeat records the database's now()");
     }
 
     [Fact]
