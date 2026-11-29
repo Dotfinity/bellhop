@@ -39,6 +39,8 @@ public sealed class HttpJobSensitiveHeaderTests
         node.Transport.Respond = (_, _) => Answer(HttpStatusCode.ServiceUnavailable);
 
         var id = await node.RunAsync(Marked(), JobState.DeadLettered, new EnqueueOptions { MaxAttempts = 3, RetryDelays = [TimeSpan.FromSeconds(1)] });
+        // The dead letter is logged after its write commits, so the store shows it before the log does.
+        await node.RunUntilAsync(() => node.Node.Logged("JobDeadLettered").Count > 0, "the dead letter was logged");
 
         node.Transport.Requests.Should().HaveCount(3).And.OnlyContain(r => r.Header("X-Api-Key") == Canary, "the request itself carries the value");
         var entries = node.Node.Logs.Entries.ToList();
