@@ -125,7 +125,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 91 | [ST-091 Log a node that found the schema migrated as found, not as a migration from version 0 to 0](m1-core-preview/091-migration-wait-log.md) | m1-core-preview | M1 | ST-016, ST-029 | 13 | not started |
 | 92 | [ST-092 Make the getting-started page completable from `dotnet new web`](completed/m1-core-preview/092-getting-started-from-new-web.md) | m1-core-preview | M1 | ST-035 | 24 | done (2026-11-21) |
 | 93 | [ST-093 Stop a node that the host stops twice, or disposes while it stops, without an ObjectDisposedException](completed/m1-core-preview/093-node-shutdown-dispose-race.md) | m1-core-preview | M1 | ST-035 | 24 | done (2026-11-21) |
-| 94 | [ST-094 Make the gate pass on a correct tree: fix the tests that fail intermittently](m2-1-0/094-flaky-tests.md) | m2-1-0 | M2 | ST-043 | 28 | in progress |
+| 94 | [ST-094 Make the gate pass on a correct tree: fix the tests that fail intermittently](completed/m2-1-0/094-flaky-tests.md) | m2-1-0 | M2 | ST-043 | 28 | done (2026-11-29) |
 <!-- refiner-stories:end order -->
 
 ## Deferred
