@@ -51,4 +51,5 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 75 | [ST-075 Prove every cleanup and dashboard query is indexed and paged](075-query-plans.md) | ST-055, ST-056, ST-062, ST-068, ST-069, ST-070, ST-071, ST-072 | 40 | not started |
 | 76 | [ST-076 Prepare the 1.0 release: API compatibility, upgrades, changelog and package audit](076-release-1-0.md) | ST-052, ST-053, ST-064, ST-063, ST-065, ST-067, ST-073, ST-074, ST-075 | 41 | not started |
 | 77 | [ST-077 Accept M2: run 1.0 end to end on every store](077-m2-acceptance.md) | ST-076 | 42 | not started |
+| 94 | [ST-094 Make the gate pass on a correct tree: fix the tests that fail intermittently](094-flaky-tests.md) | ST-043 | 28 | in progress |
 <!-- refiner-stories:end stories -->
