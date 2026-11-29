@@ -337,12 +337,15 @@ public sealed class UnroutableTests
         await a.RunHeartbeatsAsync();
         store.Job(j).State.Should().Be(JobState.Unroutable);
 
-        await using var c = JobNode.Create(store, worker: true, claims: false, configure: b => b.AddJob<MonthlyReport, NoopHandler<MonthlyReport>>());
+        var nodeClock = new WaitRecordingClock(JobNode.Start);
+        await using var c = JobNode.Create(
+            store, worker: true, claims: false, configure: b => b.AddJob<MonthlyReport, NoopHandler<MonthlyReport>>(), nodeClock: nodeClock);
         c.Store.ReturnFailure = new TimeoutException("the store did not answer");
         await c.Host.StartAsync(Ct);
+        await Eventually.Async(() => HeartbeatWaits(c, nodeClock) == 1, "c ended its first heartbeat pass");
         storeClock.Now += TimeSpan.FromMinutes(1);
         var sweeps = c.Store.SweepCalls;
-        await c.RunHeartbeatsAsync();
+        await RunHeartbeatPassesAsync(c, nodeClock, passes: 2);
 
         store.Job(j).State.Should().Be(JobState.Unroutable);
         (await ((IJobStore)store).GetNodesAsync(Ct)).Single(r => r.Node == c.Id).LastHeartbeatAt
@@ -358,6 +361,24 @@ public sealed class UnroutableTests
         store.Job(j).State.Should().Be(JobState.Enqueued);
         c.Logged("UnroutableReturnRecovered").Should().ContainSingle();
     }
+
+    /// <summary>
+    /// Lets the heartbeat duty of a node that waits for its next pass end <paramref name="passes"/> more, moving the
+    /// node's clock on by one interval only once the duty waits for it. Moving it while a pass still runs, as
+    /// <see cref="JobNode.RunHeartbeatsAsync()"/> does, lets a slow pass, such as the first in a fresh process, see more
+    /// time pass than the passes it ran.
+    /// </summary>
+    private static async Task RunHeartbeatPassesAsync(JobNode node, WaitRecordingClock clock, int passes)
+    {
+        var ended = HeartbeatWaits(node, clock);
+        for (var pass = 1; pass <= passes; pass++)
+        {
+            clock.Advance(node.HeartbeatInterval);
+            await Eventually.Async(() => HeartbeatWaits(node, clock) >= ended + pass, "the heartbeat duty ended a pass and waits for the next");
+        }
+    }
+
+    private static int HeartbeatWaits(JobNode node, WaitRecordingClock clock) => clock.Waits.Count(w => w == node.HeartbeatInterval);
 
     [Fact]
     [Trait("Req", "SCN-111")]
