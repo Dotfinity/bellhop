@@ -284,6 +284,8 @@ public sealed class RetentionCleanupTests
         await using var node = await JobNode.StartAsync(store, worker: true, clock: T, recordTimers: true);
         var waiting = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
 
+        // A pass that sent its heartbeat before the jump and sweeps after it finds the node lost, and marks the job.
+        await Eventually.Async(() => node.Timers!.StartsOf(node.HeartbeatInterval).Count > 0, "the node ended its first heartbeat pass");
         storeClock.Now = T.AddDays(31);
         await RunCleanupAsync(node);
 
