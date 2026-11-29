@@ -45,13 +45,13 @@ public sealed class WeightedQueueTests
         await cluster.AddWorkerAsync(
             1, ["a", "b", "c"], released: false, worker: o => o.QueueWeights = new Dictionary<string, int> { ["a"] = 2, ["b"] = 1, ["c"] = 1 });
 
-        var paused = await ClaimOneByOneAsync(cluster, queues, 60);
+        var paused = await ClaimOneByOneAsync(cluster, queues, first: 1, count: 60);
         paused.Should().NotContain("b");
         paused.Count(q => q == "a").Should().BeCloseTo(40, 2, "a and c share b's turns 2 to 1");
 
         // The worker's one slot holds the last job claimed, so nothing is claimed until the test lets it.
         await cluster.Queues.ResumeAsync("b", Ct);
-        var resumed = await ClaimOneByOneAsync(cluster, queues, 40);
+        var resumed = await ClaimOneByOneAsync(cluster, queues, first: 61, count: 40);
         resumed.Take(4).Count(q => q == "b").Should().BeLessThanOrEqualTo(2, "b built no credit while it was paused");
         resumed.Count(q => q == "b").Should().BeCloseTo(10, 2);
         resumed.Count(q => q == "a").Should().BeCloseTo(20, 2);
@@ -139,23 +139,25 @@ public sealed class WeightedQueueTests
         store.Job(blocked).State.Should().Be(JobState.Enqueued);
     }
 
-    // Lets a worker of concurrency 1 whose jobs wait for the test claim the next jobs one at a time: each is released
-    // only once the claim after it is wanted, and the last stays running.
-    private static async Task<List<string>> ClaimOneByOneAsync(Cluster cluster, Dictionary<JobId, string> queues, int count)
+    // Lets a worker of concurrency 1 whose jobs wait for the test make its claims first to first + count - 1 one at a
+    // time: each job is released only once the claim after it is wanted, and the last stays running. The claim numbers
+    // are given, not read from the claims so far: the worker makes its first claim as soon as it starts, so a count read
+    // then may or may not include it, and its job may not have started yet.
+    private static async Task<List<string>> ClaimOneByOneAsync(Cluster cluster, Dictionary<JobId, string> queues, int first, int count)
     {
-        var start = cluster.Claims.Count;
-        for (var i = 0; i < count; i++)
+        for (var claim = first; claim < first + count; claim++)
         {
-            if (cluster.Claims.Count > 0 && cluster.Waiting is { Count: > 0 } waiting)
+            if (claim > 1)
             {
-                cluster.Release(waiting.Single());
+                // The job of the claim before, which the last wait saw started.
+                cluster.Release(cluster.Waiting.Single());
             }
 
-            await cluster.RunUntilAsync(
-                () => cluster.Claims.Count == start + i + 1 && cluster.Waiting.Count == 1, $"claim {start + i + 1} was made and its job started");
+            var made = claim;
+            await cluster.RunUntilAsync(() => cluster.Claims.Count == made && cluster.Waiting.Count == 1, $"claim {made} was made and its job started");
         }
 
-        return [.. cluster.Claims.Skip(start).Select(id => queues[id])];
+        return [.. cluster.Claims.Skip(first - 1).Take(count).Select(id => queues[id])];
     }
 
     private static async Task<Dictionary<JobId, string>> EnqueueAsync(Cluster cluster, params (string Queue, int Count)[] jobs)
