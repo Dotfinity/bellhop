@@ -260,7 +260,9 @@ public sealed class ContinuationTests
         var c = (await client.Client.ContinueWithAsync(p, new StepJob("c"), ContinuationCondition.OnSuccess, ct: Ct)).JobId;
 
         await using var worker = await JobNode.StartAsync(store, worker: true, configure: b => b.AddStepJobs(log));
-        await worker.RunUntilAsync(() => store.Job(c).State == JobState.Succeeded, "the continuation ran");
+        // The release is logged after p's success write commits, so c can run on another slot before it is.
+        await worker.RunUntilAsync(
+            () => store.Job(c).State == JobState.Succeeded && worker.Logged("ContinuationEnqueued").Count > 0, "the continuation ran and its release was logged");
 
         var context = log.Of("c").Should().ContainSingle().Subject;
         (context.JobId, context.ParentId).Should().Be((c, (JobId?)p));
@@ -282,7 +284,9 @@ public sealed class ContinuationTests
         var below = (await client.Client.ContinueWithAsync(c, new StepJob("below"), ContinuationCondition.OnCompletion, ct: Ct)).JobId;
 
         await using var worker = await JobNode.StartAsync(store, worker: true, configure: b => b.AddStepJobs(new StepLog()));
-        await worker.RunUntilAsync(() => store.Job(p).State == JobState.Succeeded, "p succeeded");
+        // The cancels are logged after the success write commits, so the store shows p succeeded before they are.
+        await worker.RunUntilAsync(
+            () => store.Job(p).State == JobState.Succeeded && worker.Logged("ContinuationCancelled").Count >= 2, "p succeeded and its cancels were logged");
 
         (store.History(c)[^1].Reason, store.History(below)[^1].Reason).Should().Be((JobTransitionReason.ConditionNotMet, JobTransitionReason.ParentCancelled));
         var cancels = worker.Logged("ContinuationCancelled");
