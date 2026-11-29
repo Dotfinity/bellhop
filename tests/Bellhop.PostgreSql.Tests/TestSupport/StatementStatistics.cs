@@ -84,8 +84,10 @@ internal static partial class StatementStatistics
 
     /// <summary>Every statement <paramref name="role"/> ran in the database since the last reset, with its calls and total execution time.</summary>
     /// <param name="evictionsAtReset">
-    /// What <see cref="ResetAsync"/> returned; when given, the read fails the test if the server has evicted entries
-    /// since, as it then may have dropped some of the role's and the counts would be short.
+    /// What <see cref="ResetAsync"/> returned; when given, the read skips the test if the server has evicted entries
+    /// since, as it then may have dropped some of the role's: the counts may be short, so they prove nothing either way.
+    /// The suite's own server never evicts, as each test's database forgets its entries when it is dropped
+    /// (<see cref="TestDatabase.DisposeAsync"/>); a server other runs share can.
     /// </param>
     public static async Task<IReadOnlyList<(string Query, long Calls, double TotalMilliseconds)>> ReadAsync(
         TestDatabase db, string role, long? evictionsAtReset = null)
@@ -110,9 +112,9 @@ internal static partial class StatementStatistics
 
         if (evictionsAtReset is { } before && await EvictionsAsync(db) is var after && after != before)
         {
-            Assert.Fail(
+            Assert.Skip(
                 $"pg_stat_statements evicted entries while the test counted (dealloc went from {before} to {after}), so the counts may be short. " +
-                "Raise pg_stat_statements.max on the server.");
+                $"Another workload fills the server's pg_stat_statements.max: unset {PostgresServer.ConnectionVariable} to let the suite start its own server, or raise the setting.");
         }
 
         return statements;

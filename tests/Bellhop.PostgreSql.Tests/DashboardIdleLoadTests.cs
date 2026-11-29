@@ -34,12 +34,12 @@ public sealed class DashboardIdleLoadTests(PostgresServer server)
             await using var mapped = await DashboardHost.StartAsync(StatementStatistics.ConnectionStringOf(db, mappedRole), bellhop: b => b.AddClient(), pollInterval: PollInterval);
             await using var unmapped = await DashboardHost.StartAsync(StatementStatistics.ConnectionStringOf(db, unmappedRole), mapped: false, bellhop: b => b.AddClient(), pollInterval: PollInterval);
             await StatementStatistics.ResetAsync(db, mappedRole);
-            await StatementStatistics.ResetAsync(db, unmappedRole);
+            var evictions = await StatementStatistics.ResetAsync(db, unmappedRole);
 
             // Nobody views the dashboard: the window is a measurement on the real clock, as the store's is.
             await Task.Delay(PollInterval * PollIntervalsInTheWindow, Ct);
-            var idle = await DashboardQueriesAsync(db, mappedRole);
-            var baseline = await DashboardQueriesAsync(db, unmappedRole);
+            var idle = await DashboardQueriesAsync(db, mappedRole, evictions);
+            var baseline = await DashboardQueriesAsync(db, unmappedRole, evictions);
 
             idle.Counts.Should().Be(0, "no dashboard page or stream is open");
             idle.Nodes.Should().Be(baseline.Nodes, "the dashboard reads no node records of its own");
@@ -48,21 +48,21 @@ public sealed class DashboardIdleLoadTests(PostgresServer server)
 
             var stream = await mapped.OpenStreamAsync();
             await stream.NextOverviewAsync();
-            await Polling.UntilAsync(async () => (await DashboardQueriesAsync(db, mappedRole)).Counts >= 3, "the open stream reads the store each PollInterval");
+            await Polling.UntilAsync(async () => (await DashboardQueriesAsync(db, mappedRole, evictions)).Counts >= 3, "the open stream reads the store each PollInterval");
 
             await stream.DisposeAsync();
             await Polling.UntilAsync(() => Task.FromResult(mapped.InFlight == 0), "the server sees the stream closed");
             await StatementStatistics.ResetAsync(db, mappedRole);
             await Task.Delay(PollInterval * PollIntervalsInTheWindow, Ct);
 
-            (await DashboardQueriesAsync(db, mappedRole)).Counts.Should().Be(0, "every stream is closed again");
+            (await DashboardQueriesAsync(db, mappedRole, evictions)).Counts.Should().Be(0, "every stream is closed again");
 
             // The jobs list reads the store for its request, and nothing reads it after.
             (await mapped.Client.GetAsync(DashboardHost.Path + "/api/jobs", Ct)).EnsureSuccessStatusCode();
-            await Polling.UntilAsync(async () => (await DashboardQueriesAsync(db, mappedRole)).Jobs == 1, "the list's statement is counted");
+            await Polling.UntilAsync(async () => (await DashboardQueriesAsync(db, mappedRole, evictions)).Jobs == 1, "the list's statement is counted");
             await Task.Delay(PollInterval * PollIntervalsInTheWindow, Ct);
 
-            (await DashboardQueriesAsync(db, mappedRole)).Should().Be((0, 0, 1), "nothing reads the store after the request");
+            (await DashboardQueriesAsync(db, mappedRole, evictions)).Should().Be((0, 0, 1), "nothing reads the store after the request");
         }
         finally
         {
@@ -76,9 +76,9 @@ public sealed class DashboardIdleLoadTests(PostgresServer server)
     /// The dashboard's statements as <paramref name="role"/> ran them: the overview's job counts and node records, and the
     /// jobs list's read, which the job detail's children read too.
     /// </summary>
-    private static async Task<(long Counts, long Nodes, long Jobs)> DashboardQueriesAsync(TestDatabase db, string role)
+    private static async Task<(long Counts, long Nodes, long Jobs)> DashboardQueriesAsync(TestDatabase db, string role, long evictionsAtReset)
     {
-        var statements = await StatementStatistics.ReadAsync(db, role);
+        var statements = await StatementStatistics.ReadAsync(db, role, evictionsAtReset);
         return (
             statements.Where(s => s.Query.Contains("WITH recent AS", StringComparison.Ordinal)).Sum(s => s.Calls),
             statements.Where(s => s.Query.StartsWith("SELECT node, names", StringComparison.Ordinal)).Sum(s => s.Calls),

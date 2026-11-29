@@ -27,6 +27,7 @@ public sealed class PostgresServer : IAsyncLifetime
 
     private string? _container;
     private NpgsqlDataSource? _admin;
+    private bool _tracksStatements;
 
     /// <summary>The connection string of the server's maintenance database, with a user that may create databases.</summary>
     public string ConnectionString { get; private set; } = "";
@@ -50,6 +51,7 @@ public sealed class PostgresServer : IAsyncLifetime
         await WaitUntilReadyAsync(ct);
         await using var command = _admin.CreateCommand("SELECT current_setting('server_version_num')::int / 10000");
         MajorVersion = (int)(await command.ExecuteScalarAsync(ct))!;
+        _tracksStatements = await TrackStatementsAsync(ct);
     }
 
     /// <summary>Creates an empty database for one test; disposing it drops the database.</summary>
@@ -62,7 +64,7 @@ public sealed class PostgresServer : IAsyncLifetime
         }
 
         var connectionString = new NpgsqlConnectionStringBuilder(ConnectionString) { Database = name }.ConnectionString;
-        return new TestDatabase(name, connectionString, _admin);
+        return new TestDatabase(name, connectionString, _admin, _tracksStatements);
     }
 
     public async ValueTask DisposeAsync()
@@ -119,6 +121,24 @@ public sealed class PostgresServer : IAsyncLifetime
             Username = User,
             Password = SecretScan.CanaryPassword,
         }.ConnectionString;
+    }
+
+    // pg_stat_statements keeps a dropped database's entries until it evicts them, and a full run's databases leave far
+    // more than it holds, so the evictions would fail every count. A test's database forgets its entries as it is
+    // dropped, which needs the extension where it is dropped from.
+    private async Task<bool> TrackStatementsAsync(CancellationToken ct)
+    {
+        await using (var loaded = _admin!.CreateCommand("SELECT current_setting('shared_preload_libraries') LIKE '%pg_stat_statements%'"))
+        {
+            if (!(bool)(await loaded.ExecuteScalarAsync(ct))!)
+            {
+                return false;
+            }
+        }
+
+        await using var create = _admin.CreateCommand("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
+        await create.ExecuteNonQueryAsync(ct);
+        return true;
     }
 
     // The image restarts the server once it has initialised the data directory, so a first connection can still fail.

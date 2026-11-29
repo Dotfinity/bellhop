@@ -14,12 +14,14 @@ public sealed class TestDatabase : IAsyncDisposable
 {
     private readonly NpgsqlDataSource _admin;
     private readonly NpgsqlDataSource _dataSource;
+    private readonly bool _forgetsStatements;
 
-    internal TestDatabase(string name, string connectionString, NpgsqlDataSource admin)
+    internal TestDatabase(string name, string connectionString, NpgsqlDataSource admin, bool forgetsStatements)
     {
         Name = name;
         ConnectionString = connectionString;
         _admin = admin;
+        _forgetsStatements = forgetsStatements;
         _dataSource = NpgsqlDataSource.Create(connectionString);
     }
 
@@ -129,10 +131,25 @@ public sealed class TestDatabase : IAsyncDisposable
         (await command.ExecuteScalarAsync(Ct)).Should().Be(true, $"session {pid} is ended");
     }
 
+    /// <summary>Drops the database, and forgets the statements pg_stat_statements counted in it.</summary>
     public async ValueTask DisposeAsync()
     {
         await _dataSource.DisposeAsync();
-        await using var command = _admin.CreateCommand($"DROP DATABASE IF EXISTS {Name} WITH (FORCE)");
-        await command.ExecuteNonQueryAsync(CancellationToken.None);
+        uint? oid;
+        await using (var read = _admin.CreateCommand($"SELECT oid FROM pg_database WHERE datname = '{Name}'"))
+        {
+            oid = (uint?)await read.ExecuteScalarAsync(CancellationToken.None);
+        }
+
+        await using (var drop = _admin.CreateCommand($"DROP DATABASE IF EXISTS {Name} WITH (FORCE)"))
+        {
+            await drop.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+
+        if (_forgetsStatements && oid is { } dropped)
+        {
+            await using var forget = _admin.CreateCommand($"SELECT pg_stat_statements_reset(0, {dropped}, 0)");
+            await forget.ExecuteNonQueryAsync(CancellationToken.None);
+        }
     }
 }
