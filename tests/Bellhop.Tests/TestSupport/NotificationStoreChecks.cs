@@ -350,7 +350,9 @@ internal static class NotificationStoreChecks
 
         // At no instant of the store's clock did two takes hold an unexpired lease: each take began after the last
         // expiry of the take before it, as the take's own statement decided, unless that one was released first.
-        var ordered = takes.OrderBy(t => t.Lease.ExpiresAt).ToList();
+        // Takes are in the order the store issued their tokens, not by expiry: a lease released at the instant it was
+        // taken shares its expiry with the next take, and a database's clock can step back between statements.
+        var ordered = takes.OrderBy(t => long.Parse(t.Lease.Token, CultureInfo.InvariantCulture)).ToList();
         for (var i = 1; i < ordered.Count; i++)
         {
             if (released.ContainsKey(ordered[i - 1].Lease.Token))
