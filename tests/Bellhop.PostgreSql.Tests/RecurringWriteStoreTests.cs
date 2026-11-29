@@ -1,3 +1,4 @@
+using System.Globalization;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
 
@@ -183,16 +184,19 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
                 nodes.Add(await JobNode.StartAsync(store, worker: true, claims: false, clock: now));
             }
 
+            // Daily, so the instant stays the only one due however long the nodes take to start: with one every minute, a
+            // minute passing before the first trigger made it a missed instant, rightly run as the next one's occurrence.
             var instant = new DateTimeOffset(now.UtcTicks - (now.UtcTicks % TimeSpan.TicksPerMinute), TimeSpan.Zero);
-            (await stores[0].AddRecurringJobAsync(Hourly("every-minute", instant) with { Schedule = "* * * * *", OverlapPolicy = OverlapPolicy.Allow }, Ct)).Should().BeTrue();
+            var daily = string.Create(CultureInfo.InvariantCulture, $"{instant.Minute} {instant.Hour} * * *");
+            (await stores[0].AddRecurringJobAsync(Hourly("daily", instant) with { Schedule = daily, OverlapPolicy = OverlapPolicy.Allow }, Ct)).Should().BeTrue();
 
             await JobNode.RunTriggersAsync(nodes);
 
-            var occurrences = await stores[0].GetOccurrencesAsync("every-minute", Ct);
+            var occurrences = await stores[0].GetOccurrencesAsync("daily", Ct);
             occurrences.Select(o => o.ScheduledFor).Should().Contain(instant).And.OnlyHaveUniqueItems("no instant gets a second occurrence, however many nodes trigger");
             occurrences.Should().OnlyContain(o => o.ScheduledFor <= now.AddMinutes(1), "only instants that came while the test ran are due");
             (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(occurrences.Count, "each occurrence enqueued one job");
-            (await stores[0].GetRecurringJobsAsync(Ct)).Single(j => j.Name == "every-minute").NextRunAt.Should().BeAfter(instant);
+            (await stores[0].GetRecurringJobsAsync(Ct)).Single(j => j.Name == "daily").NextRunAt.Should().BeAfter(instant);
         }
         finally
         {
