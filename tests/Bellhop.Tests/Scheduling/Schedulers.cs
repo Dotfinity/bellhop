@@ -62,6 +62,10 @@ internal sealed class Schedulers : IAsyncDisposable
                 }));
         }
 
+        // A worker runs a trigger pass as it starts, on the thread pool: one that read the due jobs late would see a
+        // store clock the test has already moved, and trigger on schedule an instant the test means to be untouched.
+        // Every later pass waits for the test to move the node's clock.
+        await Eventually.Async(() => started.All(n => n.Store.DueReads >= 1), "every node's start-up trigger pass read the due jobs");
         return new Schedulers(storeClock, memory, started, missed);
     }
 
