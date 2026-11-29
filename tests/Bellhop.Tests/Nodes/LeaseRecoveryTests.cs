@@ -377,7 +377,10 @@ public sealed class LeaseRecoveryTests
         storeClock.Now = JobNode.Start + DefaultLease + TimeSpan.FromSeconds(1);
         await using var node = await JobNode.StartAsync(shared, worker: true, claims: false);
 
-        await Eventually.Async(() => ids.All(id => shared.Job(id).State == JobState.Enqueued), "both batches were recovered");
+        // Each pass logs its jobs after the store has moved them, so the store shows the second batch before its log does.
+        await Eventually.Async(
+            () => ids.All(id => shared.Job(id).State == JobState.Enqueued) && node.Logged("JobInterrupted").Count >= ids.Count,
+            "both batches were recovered and logged");
 
         node.Clock.GetUtcNow().Should().Be(JobNode.Start, "the node's clock never moved");
         node.Logged("JobInterrupted").Should().HaveCount(ids.Count);
