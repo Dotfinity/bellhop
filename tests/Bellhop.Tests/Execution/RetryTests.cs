@@ -73,7 +73,9 @@ public sealed class RetryTests
         await using var node = await StartAsync(store, storeClock, b => b.AddRetryJobs(log).AddObserver<FailureObserver>(events));
 
         var id = (await node.Client.EnqueueAsync(new RetryJob(1), ct: Ct)).JobId;
-        await node.RunUntilAsync(() => events.Of(id).Any(e => e.Event == "OnDeadLettered"), "the job was dead-lettered", TimeSpan.FromSeconds(5));
+        // Each attempt's event is awaited only by its own run, and the next attempt can be claimed while it is still being
+        // raised, so the events can arrive out of order: wait for all five, then compare them by attempt.
+        await node.RunUntilAsync(() => events.Of(id).Count >= 5, "every attempt's event was raised", TimeSpan.FromSeconds(5));
 
         log.Attempts.Should().Equal((1, 1, 5), (1, 2, 5), (1, 3, 5), (1, 4, 5), (1, 5, 5));
         var measured = waits.Select(w => w.Wait).ToList();
@@ -100,10 +102,10 @@ public sealed class RetryTests
             ]);
         store.Inner.History(id).Should().AllSatisfy(t => t.Node.Should().Be(node.Id));
 
-        events.Of(id).Select(e => (e.Event, e.Job.Attempt)).Should().Equal(
-            ("OnFailed", 1), ("OnFailed", 2), ("OnFailed", 3), ("OnFailed", 4), ("OnDeadLettered", 5));
+        events.Of(id).Select(e => (e.Event, e.Job.Attempt)).Should().BeEquivalentTo(
+            [("OnFailed", 1), ("OnFailed", 2), ("OnFailed", 3), ("OnFailed", 4), ("OnDeadLettered", 5)]);
         events.States[$"OnDeadLettered {id} 5"].Should().Be((JobState.DeadLettered, 5));
-        events.Of(id)[^1].Job.Exception!.Message.Should().Be("retry job 1 fails at attempt 5");
+        events.Of(id).Single(e => e.Event == "OnDeadLettered").Job.Exception!.Message.Should().Be("retry job 1 fails at attempt 5");
         var deadLettered = node.Logged("JobDeadLettered").Should().ContainSingle().Subject;
         (deadLettered.EventId.Id, deadLettered.Level).Should().Be((2071, LogLevel.Error));
         deadLettered.Message.Should().Contain(id.Value).And.Contain("attempt 5 of 5").And.Contain(nameof(JobTransitionReason.AttemptsExhausted));
