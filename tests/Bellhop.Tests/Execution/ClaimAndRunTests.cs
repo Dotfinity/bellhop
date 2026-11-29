@@ -658,16 +658,23 @@ public sealed class ClaimAndRunTests
                 unexpiredAtClaims.Enqueue(store.Inner.UnexpiredClaimsHeldBy(nodeId, ids, storeClock.GetUtcNow()));
             }
         };
+        // Enqueued before the worker starts, which claims a at once, and the clock stays still until a's first write has
+        // failed: moved while the run had not reached that write, it could end a one-second lease before the write was tried.
+        JobId id, next;
+        await using (var client = await JobNode.StartAsync(store.Inner, configure: b => b.AddWaitJobs(gate)))
+        {
+            id = (await client.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
+            next = (await client.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
+        }
+
+        ids.Enqueue(id);
+        ids.Enqueue(next);
         await using (node)
         {
             await node.Host.StartAsync(Ct);
             try
             {
-                var id = (await node.Client.EnqueueAsync(new PlainJob("a", 1), ct: Ct)).JobId;
-                ids.Enqueue(id);
-                var next = (await node.Client.EnqueueAsync(new WaitJob(1), ct: Ct)).JobId;
-                ids.Enqueue(next);
-
+                await Eventually.Async(() => store.CompletionCalls >= 1, "the first write was tried");
                 await node.RunUntilAsync(() => gate.Running == 1, "the next job was claimed", TimeSpan.FromSeconds(1));
 
                 var abandoned = node.Logged("JobCompletionAbandoned").Should().ContainSingle().Subject;
