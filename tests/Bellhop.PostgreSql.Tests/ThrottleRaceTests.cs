@@ -52,15 +52,35 @@ public sealed class ThrottleRaceTests(PostgresServer server)
         await using var slots = ClaimingSlots.Create(db, nodes: 2, slotsPerNode: 4, seed: max ?? 1);
         await using var monitor = await KeyMonitor.StartAsync(db);
 
+        // Runs of the key wait until a claim has seen the key at its Max, so the slots reach it however slowly a
+        // loaded server claims: left to chance, a run often ends before the next claim of the key commits.
+        var atMax = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finished = await slots.RunAsync(
             Claim,
-            (slot, claimed, ct) => EndAtRandomAsync(db, slot, claimed, ct),
-            async () => await UnfinishedAsync(db) == 0,
+            async (slot, claimed, ct) =>
+            {
+                if (claimed.Job.ConcurrencyKey == Key)
+                {
+                    await atMax.Task.WaitAsync(ct);
+                }
+
+                await EndAtRandomAsync(db, slot, claimed, ct);
+            },
+            async () =>
+            {
+                if (!atMax.Task.IsCompleted && await db.ScalarAsync<bool>(
+                    $"SELECT coalesce(max(holders), 0) >= {max ?? 1} FROM audit.key_claims WHERE key = '{Key}'"))
+                {
+                    atMax.SetResult();
+                }
+
+                return atMax.Task.IsCompleted && await UnfinishedAsync(db) == 0;
+            },
             Timeout,
             ct => MaintainAsync(store, ct),
             monitor.SampleAsync);
 
-        finished.Should().BeTrue("every job ends within the time");
+        finished.Should().BeTrue(atMax.Task.IsCompleted ? "every job ends within the time" : "the key's Max of jobs held it at once within the time");
         var claims = await ThrottleAudit.KeyClaimsAsync(db);
         claims.Where(c => c.Holders > c.Max).Should().BeEmpty("no claim makes more jobs with its key processing than the key's Max");
         claims.Should().HaveCount((int)await ClaimTransitionsAsync(db, "concurrency_key IS NOT NULL"), "the audit saw every claim of a job with a key");

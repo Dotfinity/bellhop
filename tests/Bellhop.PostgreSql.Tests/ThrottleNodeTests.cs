@@ -72,6 +72,14 @@ public sealed class ThrottleNodeTests(PostgresServer server)
             await nodes.All[i % 2].Client.EnqueueAsync(new ChaoticKeyJob(i), options, Ct);
         }
 
+        // The runs hold their slots until a claim has seen the key at its Max, and the clocks stand still so no run times
+        // out meanwhile: a slot claims again as soon as its claim took a job, so the nodes reach the Max however slowly a
+        // loaded server claims. Left to chance, a run often ends before the next claim of the key commits.
+        await Polling.UntilAsync(
+            () => nodes.Db.ScalarAsync<bool>($"SELECT coalesce(max(holders), 0) >= {max ?? 1} FROM audit.key_claims"),
+            "a claim saw the key at its Max");
+        nodes.Runs.LetRunsGoOn();
+
         var lostLeases = 0;
         var random = new Random(max ?? 1);
         await nodes.RunUntilAsync(

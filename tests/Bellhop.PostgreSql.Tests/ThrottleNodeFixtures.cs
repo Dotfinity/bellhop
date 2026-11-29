@@ -5,7 +5,10 @@ namespace Bellhop.PostgreSql.Tests;
 /// <summary>A job whose handler runs until the test lets it end.</summary>
 public sealed record HeldKeyJob(int Number) : IJob;
 
-/// <summary>A job whose handler, in each attempt, succeeds, throws, or runs until it is stopped, chosen by its seed and attempt.</summary>
+/// <summary>
+/// A job whose handler, in each attempt, succeeds, throws, or runs until it is stopped, chosen by its seed and attempt,
+/// once <see cref="KeyedRuns.KeyAtMax"/> lets it.
+/// </summary>
 public sealed record ChaoticKeyJob(int Seed) : IJob;
 
 public sealed class HeldKeyJobHandler(KeyedRuns runs) : IJobHandler<HeldKeyJob>
@@ -31,6 +34,7 @@ public sealed class ChaoticKeyJobHandler(KeyedRuns runs) : IJobHandler<ChaoticKe
         runs.Enter(ctx.JobId);
         try
         {
+            await runs.KeyAtMax.WaitAsync(ct);
             var random = new Random((job.Seed * 31) + ctx.Attempt);
             await Task.Delay(random.Next(0, 4), ct);
             switch (random.Next(100))
@@ -55,6 +59,7 @@ public sealed class ChaoticKeyJobHandler(KeyedRuns runs) : IJobHandler<ChaoticKe
 /// <summary>The handlers of one test running now and at most at once, and the jobs they ran. One per test, shared by its nodes.</summary>
 public sealed class KeyedRuns
 {
+    private readonly TaskCompletionSource _keyAtMax = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _running;
     private int _most;
 
@@ -62,6 +67,9 @@ public sealed class KeyedRuns
     public SemaphoreSlim Release { get; } = new(0);
 
     public System.Collections.Concurrent.ConcurrentQueue<JobId> Started { get; } = new();
+
+    /// <summary>Completes once the test has seen the key at its Max: until then, every run of a ChaoticKeyJob holds its slot.</summary>
+    public Task KeyAtMax => _keyAtMax.Task;
 
     public int Running => Volatile.Read(ref _running);
 
@@ -78,4 +86,6 @@ public sealed class KeyedRuns
     }
 
     public void Leave() => Interlocked.Decrement(ref _running);
+
+    public void LetRunsGoOn() => _keyAtMax.TrySetResult();
 }
