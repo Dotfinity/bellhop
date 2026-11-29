@@ -328,7 +328,7 @@ public sealed class NotificationDutyTests
         await using (node)
         {
             await node.Host.StartAsync(Ct);
-            await RunChecksAsync(node, 1);
+            await Eventually.Async(() => Checks(node, Interval) >= 1, "the node's first notification check was done");
 
             configuration.Reload(new Dictionary<string, string?>
             {
