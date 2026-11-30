@@ -37,6 +37,7 @@ public sealed class AdditiveMigrationTests(PostgresServer server)
         [10] = "2c9223990373163f11fd38af502c07efab53d0fa6ff3ec9fda4e60e148fea484",
         [11] = "317a04871218c0c577fb310f196a81ab0fa0ce678076707c407be2d92b0ccc79",
         [12] = "8f5380ad4a9e4a832c0b61eeb1c0f6c219bf4cd2487a2cfdd4202e65fef0b37a",
+        [13] = "4fafb8723fa8fc5561098ec518d93e1484976fc5b3577c5135f27d24eb1bacad",
     };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -56,7 +57,8 @@ public sealed class AdditiveMigrationTests(PostgresServer server)
             }
 
             var columns = await db.ColumnTypesAsync();
-            violations.AddRange(AdditiveMigrationRules.Violations(migration.Template, columns).Select(v => $"Migration {migration.Version}: {v}"));
+            var uniqueIndexes = AdditiveMigrationRules.UniqueIndexes(EmbeddedMigrations.All.Where(m => m.Version < migration.Version).Select(m => m.Template));
+            violations.AddRange(AdditiveMigrationRules.Violations(migration.Template, columns, uniqueIndexes).Select(v => $"Migration {migration.Version}: {v}"));
         }
 
         violations.Should().BeEmpty("a removal waits for the next major version");
@@ -181,6 +183,56 @@ public sealed class AdditiveMigrationTests(PostgresServer server)
     [InlineData("ALTER TABLE {schema}.jobs ADD COLUMN a_key text NULL;\nALTER TABLE {schema}.jobs ADD COLUMN b_key text NULL;\nCREATE UNIQUE INDEX jobs_ab ON {schema}.jobs (a_key, b_key);")]
     public void Check_AcceptsAMigrationThatOnlyAddsOrWidens(string sql) =>
         AdditiveMigrationRules.Violations(sql, VersionOneColumns).Should().BeEmpty();
+
+    // The unique index the cases below replace, as the migrations before namespaces leave it.
+    private const string ActiveStates = "WHERE unique_key IS NOT NULL AND state IN (0, 1, 2, 4, 7, 8);";
+
+    private const string AddTenant = "ALTER TABLE {schema}.jobs ADD COLUMN IF NOT EXISTS tenant text COLLATE \"C\" NOT NULL DEFAULT 'none';\n";
+
+    private const string DropKey = "DROP INDEX IF EXISTS {schema}.jobs_unique_key;\n";
+
+    [Theory]
+    [Trait("Req", "TECH-127")]
+    [Trait("Req", "TECH-44")]
+    [InlineData(AddTenant + DropKey + "CREATE UNIQUE INDEX IF NOT EXISTS jobs_unique_key ON {schema}.jobs (unique_key, tenant)\n    " + ActiveStates)]
+    [InlineData(AddTenant + "ALTER TABLE {schema}.jobs ADD COLUMN IF NOT EXISTS region text NOT NULL DEFAULT 'eu';\n" + DropKey +
+        "CREATE UNIQUE INDEX jobs_unique_key ON {schema}.jobs (unique_key, tenant, region) " + ActiveStates)]
+    public void Check_AcceptsAUniqueIndexReplacedUnderItsOwnName_OverItsOldColumnsThenNewDefaultedOnes_WithTheSamePredicate(string sql) =>
+        AdditiveMigrationRules.Violations(sql, VersionOneColumns, UniqueIndexesBeforeNamespaces()).Should().BeEmpty();
+
+    [Theory]
+    [Trait("Req", "TECH-127")]
+    [Trait("Req", "TECH-44")]
+    [InlineData("the drop alone", AddTenant + DropKey)]
+    [InlineData("a changed predicate", AddTenant + DropKey + "CREATE UNIQUE INDEX jobs_unique_key ON {schema}.jobs (unique_key, tenant) WHERE unique_key IS NOT NULL AND state IN (0, 1);")]
+    [InlineData("no predicate", AddTenant + DropKey + "CREATE UNIQUE INDEX jobs_unique_key ON {schema}.jobs (unique_key, tenant);")]
+    [InlineData("reordered columns", AddTenant + DropKey + "CREATE UNIQUE INDEX jobs_unique_key ON {schema}.jobs (tenant, unique_key) " + ActiveStates)]
+    [InlineData("the old column removed", AddTenant + DropKey + "CREATE UNIQUE INDEX jobs_unique_key ON {schema}.jobs (tenant) " + ActiveStates)]
+    [InlineData("no new column", DropKey + "CREATE UNIQUE INDEX jobs_unique_key ON {schema}.jobs (unique_key) " + ActiveStates)]
+    [InlineData("an existing column added", DropKey + "CREATE UNIQUE INDEX jobs_unique_key ON {schema}.jobs (unique_key, name) " + ActiveStates)]
+    [InlineData("another name", AddTenant + DropKey + "CREATE UNIQUE INDEX jobs_unique_key_tenant ON {schema}.jobs (unique_key, tenant) " + ActiveStates)]
+    [InlineData("another table", AddTenant + DropKey + "CREATE UNIQUE INDEX jobs_unique_key ON {schema}.batches (unique_key, tenant) " + ActiveStates)]
+    [InlineData("the create before the drop", AddTenant + "CREATE UNIQUE INDEX IF NOT EXISTS jobs_unique_key ON {schema}.jobs (unique_key, tenant) " + ActiveStates + "\n" + DropKey)]
+    [InlineData("a new column without a default, which the release before leaves null so its rows never collide",
+        "ALTER TABLE {schema}.jobs ADD COLUMN IF NOT EXISTS tenant text NULL;\n" + DropKey + "CREATE UNIQUE INDEX jobs_unique_key ON {schema}.jobs (unique_key, tenant) " + ActiveStates)]
+    [InlineData("a drop of another unique index", AddTenant + "DROP INDEX IF EXISTS {schema}.jobs_pkey;\nCREATE UNIQUE INDEX jobs_pkey ON {schema}.jobs (id, tenant);")]
+    public void Check_RefusesAnyOtherReplacementOfAUniqueIndex(string what, string sql) =>
+        AdditiveMigrationRules.Violations(sql, VersionOneColumns, UniqueIndexesBeforeNamespaces()).Should().NotBeEmpty("a replacement with {0} is not the one the check allows", what);
+
+    [Fact]
+    [Trait("Req", "TECH-127")]
+    public void TheNamespacesMigration_IsAcceptedOnlyAsAReplacementOfTheUniqueIndexItKnows()
+    {
+        var migration = EmbeddedMigrations.All.Single(m => m.Version == 13);
+
+        AdditiveMigrationRules.Violations(migration.Template, VersionOneColumns, UniqueIndexesBeforeNamespaces()).Should().BeEmpty();
+        AdditiveMigrationRules.Violations(migration.Template, VersionOneColumns).Should().Contain(
+            v => v.Contains("DROP INDEX", StringComparison.Ordinal), "without the index it replaces, the drop is a removal");
+        UniqueIndexesBeforeNamespaces().Should().ContainKey("jobs_unique_key");
+    }
+
+    private static IReadOnlyDictionary<string, string> UniqueIndexesBeforeNamespaces() =>
+        AdditiveMigrationRules.UniqueIndexes(EmbeddedMigrations.All.Where(m => m.Version < 13).Select(m => m.Template));
 
     private static string RepositoryRoot()
     {

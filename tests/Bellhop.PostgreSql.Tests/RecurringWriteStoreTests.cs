@@ -485,7 +485,8 @@ public sealed class RecurringWriteStoreTests(PostgresServer server)
             await off.ExecuteNonQueryAsync(Ct);
         }
 
-        var sql = new StoreSql("bellhop").GetDueRecurringJobs.Replace("@max_count", "10", StringComparison.Ordinal);
+        var sql = new StoreSql("bellhop").GetDueRecurringJobs
+            .Replace("@max_count", "10", StringComparison.Ordinal).Replace("@namespace", "'default'", StringComparison.Ordinal);
         await using var explain = new Npgsql.NpgsqlCommand($"EXPLAIN {sql}", connection);
         var plan = new List<string>();
         await using (var reader = await explain.ExecuteReaderAsync(Ct))

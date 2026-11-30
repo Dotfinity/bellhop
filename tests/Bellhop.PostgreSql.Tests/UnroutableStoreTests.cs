@@ -126,6 +126,7 @@ public sealed class UnroutableStoreTests(PostgresServer server)
             write.Parameters.Add(new NpgsqlParameter("names", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = new List<string> { "old-report" } });
             write.Parameters.Add(new NpgsqlParameter("recurring_keys", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = Array.Empty<string>() });
             write.Parameters.Add(new NpgsqlParameter("recurring_values", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = Array.Empty<string>() });
+            write.Parameters.Add(new NpgsqlParameter("namespace", NpgsqlDbType.Text) { Value = "default" });
             await write.ExecuteNonQueryAsync(Ct);
         }
 

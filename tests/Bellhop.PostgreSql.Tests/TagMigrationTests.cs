@@ -25,7 +25,7 @@ public sealed class TagMigrationTests(PostgresServer server)
         var (enqueued, succeeded) = await WriteVersionTenAsync(db);
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(11, 12);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(11, 12, 13);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         foreach (var (id, state) in new[] { (enqueued, JobState.Enqueued), (succeeded, JobState.Succeeded) })

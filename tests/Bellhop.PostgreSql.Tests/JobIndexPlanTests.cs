@@ -72,6 +72,7 @@ public sealed class JobIndexPlanTests(PostgresServer server)
         {
             Retention(command.Parameters);
             command.Parameters.AddWithValue("max_count", NpgsqlDbType.Integer, 500);
+            command.Parameters.AddWithValue("namespace", NpgsqlDbType.Text, StoreNamespace.Default);
             await using var reader = await command.ExecuteReaderAsync(Ct);
             while (await reader.ReadAsync(Ct))
             {

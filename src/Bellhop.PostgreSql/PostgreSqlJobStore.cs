@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.Data;
@@ -23,6 +24,14 @@ namespace Bellhop.PostgreSql;
 /// <see cref="MigrateAsync"/> creates and upgrades with the migrations embedded in this assembly.
 /// </summary>
 /// <remarks>
+/// <para>
+/// A store works in the namespace it was created for (<see cref="BellhopOptions.Namespace"/>), which every statement
+/// takes as a parameter: it sees, claims and changes only that namespace's jobs, batches, index entries and recurring
+/// jobs, and judges only its nodes. Another namespace's job id answers as an id never created. Queues, the maintenance
+/// pause, throttles, alerts and the notification channel are the whole schema's. Job ids are unique across the schema,
+/// and so are recurring job names. <see cref="ForNamespace"/> gives a store of another namespace over the same
+/// connections.
+/// </para>
 /// <para>
 /// Every decision about time (due jobs, claims, leases, live nodes) uses the database's clock, <c>now()</c>, so nodes
 /// whose clocks drift still agree. Times are kept at PostgreSQL's precision, microseconds: a time given with finer
@@ -68,6 +77,13 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private readonly ILogger _logger;
     private readonly WorkListener _listener;
     private readonly NpgsqlDataSource _listenDataSource;
+    private readonly string _namespace;
+
+    // The store that created the data sources and the listener, which only it disposes; this store for that one.
+    private readonly PostgreSqlJobStore _owner;
+
+    // The stores of other namespaces over the owner's connections, one per namespace, shared by all of them.
+    private readonly ConcurrentDictionary<string, PostgreSqlJobStore> _namespaces;
     private int _disposed;
 
     // The store's own database, read once and again after a mismatch, which a restart or a failover causes.
@@ -80,17 +96,22 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     // one store may race on it; that only changes which claim statement is sent, never what a claim may take.
     private volatile bool _throttleKeysWaiting;
 
-    /// <summary>Creates the store. Does no I/O: the first call connects.</summary>
+    /// <summary>Creates the store for a namespace. Does no I/O: the first call connects.</summary>
     /// <param name="connectionString">The Npgsql connection string.</param>
     /// <param name="options">The store's options.</param>
     /// <param name="loggerFactory">Creates the store's logger.</param>
-    /// <exception cref="ArgumentException">The connection string is blank or cannot be read.</exception>
+    /// <param name="namespaceName">The namespace the store works in.</param>
+    /// <exception cref="ArgumentException">
+    /// The connection string is blank or cannot be read, or <paramref name="namespaceName"/> is not a valid namespace.
+    /// </exception>
     /// <exception cref="OptionsValidationException">An option is not valid.</exception>
-    public PostgreSqlJobStore(string connectionString, PostgreSqlStoreOptions options, ILoggerFactory loggerFactory)
+    public PostgreSqlJobStore(
+        string connectionString, PostgreSqlStoreOptions options, ILoggerFactory loggerFactory, string namespaceName = StoreNamespace.Default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(loggerFactory);
+        StoreNamespace.Validate(namespaceName, nameof(namespaceName));
         if (!SchemaName.IsValid(options.Schema))
         {
             var value = options.Schema is null ? "null" : $"\"{options.Schema}\"";
@@ -120,13 +141,54 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         _alerts = new PostgreSqlAlertsStore(_dataSource, _schema);
         _listenDataSource = NpgsqlDataSource.Create(listening);
         _listener = new WorkListener(_listenDataSource, _schema, _logger);
+        _namespace = namespaceName;
+        _owner = this;
+        _namespaces = new ConcurrentDictionary<string, PostgreSqlJobStore>(StringComparer.Ordinal);
+    }
+
+    /// <summary>A store of another namespace that shares the owner's statements, connections and listener.</summary>
+    private PostgreSqlJobStore(PostgreSqlJobStore owner, string namespaceName)
+    {
+        _dataSource = owner._dataSource;
+        _migrationDataSource = owner._migrationDataSource;
+        _schema = owner._schema;
+        _sql = owner._sql;
+        _alerts = owner._alerts;
+        _controlsKey = owner._controlsKey;
+        _limitsKey = owner._limitsKey;
+        _logger = owner._logger;
+        _listener = owner._listener;
+        _listenDataSource = owner._listenDataSource;
+        _namespace = namespaceName;
+        _owner = owner;
+        _namespaces = owner._namespaces;
+    }
+
+    /// <summary>
+    /// The store of <paramref name="namespaceName"/> over this store's connections, schema and listener: this store for
+    /// its own namespace, and the same store on every call for another. Does no I/O. The store returned owns nothing:
+    /// disposing it does nothing, and it works until the store this one was created from is disposed.
+    /// </summary>
+    /// <param name="namespaceName">The namespace.</param>
+    /// <exception cref="ArgumentException"><paramref name="namespaceName"/> is not a valid namespace.</exception>
+    internal PostgreSqlJobStore ForNamespace(string namespaceName)
+    {
+        StoreNamespace.Validate(namespaceName, nameof(namespaceName));
+        if (string.Equals(namespaceName, _namespace, StringComparison.Ordinal))
+        {
+            return this;
+        }
+
+        return string.Equals(namespaceName, _owner._namespace, StringComparison.Ordinal)
+            ? _owner
+            : _namespaces.GetOrAdd(namespaceName, static (name, owner) => new PostgreSqlJobStore(owner, name), _owner);
     }
 
     /// <inheritdoc/>
     public async Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var command = _dataSource.CreateCommand("SELECT now()");
+        await using var command = Command("SELECT now()");
         return await ReadSingleAsync(command, static reader => reader.GetFieldValue<DateTimeOffset>(0), ct).ConfigureAwait(false);
     }
 
@@ -147,9 +209,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var script = string.Create(
             CultureInfo.InvariantCulture,
             $"BellhopSchema.GetScript(\"{BellhopSchema.Postgres}\", fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.PostgreSql package");
-        // Every job statement of this release reads or writes the tags and correlation_id columns of migration 0012, so it
-        // cannot run on the version before.
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 12);
+        // Every statement of this release on jobs, batches, the index, recurring jobs or nodes names the namespace column
+        // of migration 0013, so it cannot run on the version before.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 13);
     }
 
     /// <inheritdoc/>
@@ -169,7 +231,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         foreach (var migration in EmbeddedMigrations.After(stored))
         {
             await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
-            await using (var command = new NpgsqlCommand(migration.Render(_schema), connection, transaction))
+            await using (var command = Command(migration.Render(_schema), connection, transaction))
             {
                 // A migration may rewrite large tables: it runs until it ends or ct cancels it.
                 command.CommandTimeout = 0;
@@ -186,12 +248,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <inheritdoc/>
     /// <remarks>
     /// Transactional enqueue, through an Npgsql transaction on the store's own database; notifications, through
-    /// LISTEN/NOTIFY; and results, kept on the job's row.
+    /// LISTEN/NOTIFY; results, kept on the job's row; and namespaces, a column of each row that has one.
     /// </remarks>
     public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult(StoreCapabilities.TransactionalEnqueue | StoreCapabilities.PushNotifications | StoreCapabilities.ResultStorage);
+        return Task.FromResult(
+            StoreCapabilities.TransactionalEnqueue | StoreCapabilities.PushNotifications | StoreCapabilities.ResultStorage |
+            StoreCapabilities.Namespaces);
     }
 
     /// <inheritdoc/>
@@ -204,7 +268,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(job);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
-        return RunCreateJobAsync(job, node, () => _dataSource.CreateCommand(_sql.CreateJob), ct);
+        return RunCreateJobAsync(job, node, () => Command(_sql.CreateJob), ct);
     }
 
     /// <inheritdoc/>
@@ -244,7 +308,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         var connection = OpenConnectionOf(npgsql);
         await RequireStoreDatabaseAsync(connection, npgsql, ct).ConfigureAwait(false);
-        return await RunCreateJobAsync(job, node, () => new NpgsqlCommand(_sql.CreateJobInTransaction, connection, npgsql), ct)
+        return await RunCreateJobAsync(job, node, () => Command(_sql.CreateJobInTransaction, connection, npgsql), ct)
             .ConfigureAwait(false);
     }
 
@@ -350,7 +414,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
         {
-            await using var command = _dataSource.CreateCommand(_sql.CreateJobs);
+            await using var command = Command(_sql.CreateJobs);
             var parameters = command.Parameters;
             Add(parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.Name).ToArray());
             Add(parameters, "queues", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.Queue).ToArray());
@@ -446,7 +510,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return null;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.GetJob);
+        await using var command = Command(_sql.GetJob);
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadJob(reader, 0) : null;
@@ -459,7 +523,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.PromoteDueJobs);
+        await using var command = Command(_sql.PromoteDueJobs);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         Add(command.Parameters, "node", NpgsqlDbType.Text, node);
         AddChannel(command.Parameters);
@@ -486,7 +550,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var names = claim.Names.ToArray();
         if (_idle)
         {
-            await using var probe = _dataSource.CreateCommand(_sql.HasClaimableJob);
+            await using var probe = Command(_sql.HasClaimableJob);
             Add(probe.Parameters, "queues", NpgsqlDbType.Array | NpgsqlDbType.Text, queues);
             Add(probe.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, names);
             if (!await ReadSingleAsync(probe, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false))
@@ -515,7 +579,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     private NpgsqlBatchCommand LimitsCommand(string[] queues, string[] names)
     {
-        var limits = new NpgsqlBatchCommand(_sql.TakeConcurrencyLimitsIfLimited);
+        var limits = BatchCommand(_sql.TakeConcurrencyLimitsIfLimited);
         Add(limits.Parameters, "limits_key", NpgsqlDbType.Bigint, _limitsKey);
         Add(limits.Parameters, "queues", NpgsqlDbType.Array | NpgsqlDbType.Text, queues);
         Add(limits.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, names);
@@ -524,7 +588,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     private NpgsqlBatchCommand TakeCommand(JobClaim claim, string[] queues, string[] names, bool unthrottled)
     {
-        var take = new NpgsqlBatchCommand(unthrottled ? _sql.ClaimUnthrottledJob : _sql.ClaimJob);
+        var take = BatchCommand(unthrottled ? _sql.ClaimUnthrottledJob : _sql.ClaimJob);
         Add(take.Parameters, "queues", NpgsqlDbType.Array | NpgsqlDbType.Text, queues);
         Add(take.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, names);
         Add(take.Parameters, "node", NpgsqlDbType.Text, claim.Node);
@@ -549,7 +613,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return null;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.RenewLease);
+        await using var command = Command(_sql.RenewLease);
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
         Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
         Add(command.Parameters, "lease", NpgsqlDbType.Interval, leaseDuration);
@@ -595,7 +659,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return null;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.GetJobResult);
+        await using var command = Command(_sql.GetJobResult);
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         if (!await reader.ReadAsync(ct).ConfigureAwait(false) || reader.IsDBNull(1))
@@ -620,7 +684,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         await using var batch = _dataSource.CreateBatch();
-        var mark = new NpgsqlBatchCommand(result is null ? _sql.MarkJobSucceeded : _sql.MarkJobSucceededWithResult);
+        var mark = BatchCommand(result is null ? _sql.MarkJobSucceeded : _sql.MarkJobSucceededWithResult);
         Add(mark.Parameters, "id", NpgsqlDbType.Bigint, id);
         Add(mark.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
         Add(mark.Parameters, "node", NpgsqlDbType.Text, node);
@@ -677,7 +741,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         await using var batch = _dataSource.CreateBatch();
-        var mark = new NpgsqlBatchCommand(_sql.MarkJobFailed);
+        var mark = BatchCommand(_sql.MarkJobFailed);
         var p = mark.Parameters;
         Add(p, "id", NpgsqlDbType.Bigint, id);
         Add(p, "lease_token", NpgsqlDbType.Text, leaseToken);
@@ -716,7 +780,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return null;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.GetJobHistory);
+        await using var command = Command(_sql.GetJobHistory);
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
         var history = await ReadAllAsync(command, ReadTransition, ct).ConfigureAwait(false);
         return history.Count == 0 ? null : history;
@@ -737,7 +801,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
         IReadOnlyList<JobInfo> moved;
-        await using (var command = new NpgsqlCommand(_sql.RecoverExpiredLeases, connection, transaction))
+        await using (var command = Command(_sql.RecoverExpiredLeases, connection, transaction))
         {
             Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
             Add(command.Parameters, "node", NpgsqlDbType.Text, node);
@@ -771,7 +835,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return false;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.ReleaseJob);
+        await using var command = Command(_sql.ReleaseJob);
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
         Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
         Add(command.Parameters, "node", NpgsqlDbType.Text, node);
@@ -800,7 +864,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.GetCancellationRequests);
+        await using var command = Command(_sql.GetCancellationRequests);
         Add(command.Parameters, "node", NpgsqlDbType.Text, node);
         return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
     }
@@ -821,7 +885,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         await using var batch = _dataSource.CreateBatch();
-        var mark = new NpgsqlBatchCommand(_sql.MarkJobCancelled);
+        var mark = BatchCommand(_sql.MarkJobCancelled);
         var p = mark.Parameters;
         Add(p, "id", NpgsqlDbType.Bigint, id);
         Add(p, "lease_token", NpgsqlDbType.Text, leaseToken);
@@ -857,7 +921,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return false;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.RecordDetachment);
+        await using var command = Command(_sql.RecordDetachment);
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
         Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
         Add(command.Parameters, "detachment", NpgsqlDbType.Integer, (int)detachment);
@@ -882,7 +946,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
         {
-            await using var command = _dataSource.CreateCommand(_sql.RequeueJob);
+            await using var command = Command(_sql.RequeueJob);
             Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
             Add(command.Parameters, "node", NpgsqlDbType.Text, node);
             Add(command.Parameters, "required_state", NpgsqlDbType.Integer, (int?)requiredState);
@@ -924,7 +988,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(query.Tag is null ? _sql.QueryDeadLetteredJobs : _sql.QueryDeadLetteredJobsByTag);
+        await using var command = Command(query.Tag is null ? _sql.QueryDeadLetteredJobs : _sql.QueryDeadLetteredJobsByTag);
         var p = command.Parameters;
         Add(p, "after", NpgsqlDbType.Text, page.After?.Value);
         Add(p, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, query.Names?.ToArray());
@@ -964,7 +1028,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var cancelled = new List<JobInfo>();
         await using (var batch = new NpgsqlBatch(connection, transaction))
         {
-            var delete = new NpgsqlBatchCommand(_sql.DeleteJob);
+            var delete = BatchCommand(_sql.DeleteJob);
             Add(delete.Parameters, "id", NpgsqlDbType.Bigint, id);
             Add(delete.Parameters, "job_id", NpgsqlDbType.Text, jobId.Value);
             batch.BatchCommands.Add(delete);
@@ -992,10 +1056,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         if (BatchRules.IsMember(found.BatchId, found.ContinuationCondition) && TryParseBatchId(found.BatchId!, out var batchId))
         {
             await using var move = new NpgsqlBatch(connection, transaction);
-            var locks = new NpgsqlBatchCommand(_sql.LockGivenBatches);
+            var locks = BatchCommand(_sql.LockGivenBatches);
             Add(locks.Parameters, "batch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, new[] { batchId });
             move.BatchCommands.Add(locks);
-            var moves = new NpgsqlBatchCommand(_sql.MoveGivenBatches);
+            var moves = BatchCommand(_sql.MoveGivenBatches);
             Add(moves.Parameters, "batch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, new[] { batchId });
             Add(moves.Parameters, "node", NpgsqlDbType.Text, node);
             AddChannel(moves.Parameters);
@@ -1040,7 +1104,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await TakeControlsExclusiveAsync(connection, transaction, ct).ConfigureAwait(false);
 
         int changed;
-        await using (var command = new NpgsqlCommand(_sql.SetMaintenance, connection, transaction))
+        await using (var command = Command(_sql.SetMaintenance, connection, transaction))
         {
             Add(command.Parameters, "maintenance_on", NpgsqlDbType.Boolean, maintenanceOn);
             changed = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -1059,7 +1123,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     public async Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var command = _dataSource.CreateCommand(_sql.GetProcessingControls);
+        await using var command = Command(_sql.GetProcessingControls);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         await reader.ReadAsync(ct).ConfigureAwait(false);
         var maintenanceOn = reader.GetBoolean(0);
@@ -1085,7 +1149,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(heartbeat);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.RecordHeartbeat);
+        await using var command = Command(_sql.RecordHeartbeat);
         Add(command.Parameters, "node", NpgsqlDbType.Text, heartbeat.Node);
         Add(command.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.Names.Order(StringComparer.Ordinal).ToArray());
         Add(command.Parameters, "recurring_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.RecurringJobs.Keys.ToArray());
@@ -1105,7 +1169,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return [];
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.ReturnUnroutableJobs);
+        await using var command = Command(_sql.ReturnUnroutableJobs);
         Add(command.Parameters, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, heartbeat.Names.ToArray());
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         Add(command.Parameters, "node", NpgsqlDbType.Text, heartbeat.Node);
@@ -1130,12 +1194,12 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
         await using var batch = new NpgsqlBatch(connection, transaction);
-        var mark = new NpgsqlBatchCommand(_sql.MarkUnroutableJobs);
+        var mark = BatchCommand(_sql.MarkUnroutableJobs);
         Add(mark.Parameters, "unroutable_after", NpgsqlDbType.Interval, unroutableAfter);
         Add(mark.Parameters, "node_lost_after", NpgsqlDbType.Interval, nodeLostAfter);
         Add(mark.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         Add(mark.Parameters, "node", NpgsqlDbType.Text, node);
-        batch.BatchCommands.Add(new NpgsqlBatchCommand(_sql.LockNodesAgainstHeartbeats));
+        batch.BatchCommands.Add(BatchCommand(_sql.LockNodesAgainstHeartbeats));
         batch.BatchCommands.Add(mark);
 
         var marked = new List<JobInfo>();
@@ -1152,10 +1216,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// The store's namespace's nodes, and every node of a release before namespaces, which records none
+    /// (<see cref="NodeRecord.Namespace"/> null).
+    /// </remarks>
     public async Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var command = _dataSource.CreateCommand(_sql.GetNodes);
+        await using var command = Command(_sql.GetNodes);
         return await ReadAllAsync(
             command,
             static reader =>
@@ -1167,6 +1235,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                     Names = reader.GetFieldValue<string[]>(1).ToFrozenSet(StringComparer.Ordinal),
                     RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
                     LastHeartbeatAt = reader.GetFieldValue<DateTimeOffset>(3),
+                    Namespace = ReadText(reader, 4),
                 };
             },
             ct).ConfigureAwait(false);
@@ -1176,7 +1245,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     public async Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var command = _dataSource.CreateCommand(_sql.GetSchedulingLag);
+        await using var command = Command(_sql.GetSchedulingLag);
         var (now, waitingSince) = await ReadSingleAsync(
             command,
             static reader => (reader.GetFieldValue<DateTimeOffset>(0), reader.IsDBNull(1) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(1)),
@@ -1194,15 +1263,18 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return [];
         }
 
-        await using var command = new NpgsqlCommand(_sql.GetRecurringJobs, connection);
+        await using var command = Command(_sql.GetRecurringJobs, connection);
         return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
     /// <remarks>
     /// One transaction under the name's occurrence lock, so an occurrence left waiting by a trigger that landed after the
-    /// name's removal is skipped in the same step as the add.
+    /// name's removal is skipped in the same step as the add. Recurring job names are unique across the schema: a name
+    /// another namespace holds is refused with an <see cref="InvalidOperationException"/>, read by a second statement that
+    /// sees the holder's commit, which the insert waited for.
     /// </remarks>
+    /// <exception cref="InvalidOperationException">Another namespace holds the recurring job's name.</exception>
     public async Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct)
     {
         RecurringJobRecord.Validate(job, nameof(job));
@@ -1212,10 +1284,23 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
         await LockOccurrencesAsync(connection, transaction, job.Name, ct).ConfigureAwait(false);
         int added;
-        await using (var command = new NpgsqlCommand(_sql.AddRecurringJob, connection, transaction))
+        await using (var command = Command(_sql.AddRecurringJob, connection, transaction))
         {
             AddRecurringJob(command.Parameters, job);
             added = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+
+        if (added == 0)
+        {
+            await using var holder = Command(_sql.RecurringJobNamespace, connection, transaction);
+            Add(holder.Parameters, "name", NpgsqlDbType.Text, job.Name);
+            if (await holder.ExecuteScalarAsync(ct).ConfigureAwait(false) is string held &&
+                !string.Equals(held, _namespace, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"The recurring job \"{job.Name}\" cannot be added: recurring job names are unique across the store, and " +
+                    "another application's namespace holds this one. Give the recurring job another name.");
+            }
         }
 
         if (added == 1)
@@ -1258,7 +1343,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ct.ThrowIfCancellationRequested();
 
         IReadOnlyList<string> names;
-        await using (var command = _dataSource.CreateCommand(_sql.GetNamesWithWaitingOccurrences))
+        await using (var command = Command(_sql.GetNamesWithWaitingOccurrences))
         {
             names = await ReadAllAsync(command, static reader => reader.GetString(0), ct).ConfigureAwait(false);
         }
@@ -1297,7 +1382,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.GetOccurrences);
+        await using var command = Command(_sql.GetOccurrences);
         Add(command.Parameters, "name", NpgsqlDbType.Text, recurringJobName);
         return await ReadAllAsync(
             command,
@@ -1334,7 +1419,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
         IReadOnlyList<long> locked;
-        await using (var command = new NpgsqlCommand(_sql.LockExpiredJobs, connection, transaction))
+        await using (var command = Command(_sql.LockExpiredJobs, connection, transaction))
         {
             AddRetentions(command.Parameters, succeededRetention, cancelledRetention, deadLetteredRetention);
             Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
@@ -1347,7 +1432,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         {
             var ids = locked.ToArray();
             await using var batch = new NpgsqlBatch(connection, transaction);
-            var remove = new NpgsqlBatchCommand(_sql.RemoveExpiredJobs);
+            var remove = BatchCommand(_sql.RemoveExpiredJobs);
             AddRetentions(remove.Parameters, succeededRetention, cancelledRetention, deadLetteredRetention);
             Add(remove.Parameters, "ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, ids);
             batch.BatchCommands.Add(remove);
@@ -1380,7 +1465,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.GetLastOutcome);
+        await using var command = Command(_sql.GetLastOutcome);
         Add(command.Parameters, "name", NpgsqlDbType.Text, recurringJobName);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false)
@@ -1403,7 +1488,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.GetDueRecurringJobs);
+        await using var command = Command(_sql.GetDueRecurringJobs);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
     }
@@ -1434,14 +1519,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
         if (write.IsTrigger)
         {
-            await using var controls = new NpgsqlCommand(_sql.TakeControlsShared, connection, transaction);
+            await using var controls = Command(_sql.TakeControlsShared, connection, transaction);
             Add(controls.Parameters, "controls_key", NpgsqlDbType.Bigint, _controlsKey);
             await controls.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
 
         await LockOccurrencesAsync(connection, transaction, read.Name, ct).ConfigureAwait(false);
         RecurringJobRecord? written = null;
-        await using (var command = new NpgsqlCommand(replacement is null ? _sql.RemoveRecurringJob : _sql.ReplaceRecurringJob, connection, transaction))
+        await using (var command = Command(replacement is null ? _sql.RemoveRecurringJob : _sql.ReplaceRecurringJob, connection, transaction))
         {
             if (replacement is null)
             {
@@ -1498,7 +1583,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.GetMisses);
+        await using var command = Command(_sql.GetMisses);
         Add(command.Parameters, "after", NpgsqlDbType.Bigint, after);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         return await ReadAllAsync(command, ReadMiss, ct).ConfigureAwait(false);
@@ -1512,7 +1597,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.RemoveExpiredMisses);
+        await using var command = Command(_sql.RemoveExpiredMisses);
         Add(command.Parameters, "retention", NpgsqlDbType.Interval, retention);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
         return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
@@ -1537,10 +1622,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return new JobClaimById(JobClaimByIdOutcome.NotEnqueued);
         }
 
-        var limits = new NpgsqlBatchCommand(_sql.TakeConcurrencyLimitsIfLimitedForJob);
+        var limits = BatchCommand(_sql.TakeConcurrencyLimitsIfLimitedForJob);
         Add(limits.Parameters, "limits_key", NpgsqlDbType.Bigint, _limitsKey);
         Add(limits.Parameters, "id", NpgsqlDbType.Bigint, id);
-        var take = new NpgsqlBatchCommand(_sql.ClaimJobById);
+        var take = BatchCommand(_sql.ClaimJobById);
         Add(take.Parameters, "id", NpgsqlDbType.Bigint, id);
         Add(take.Parameters, "node", NpgsqlDbType.Text, node);
         Add(take.Parameters, "lease", NpgsqlDbType.Interval, leaseDuration);
@@ -1552,7 +1637,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     public async Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var command = _dataSource.CreateCommand(_sql.GetQueueDepths);
+        await using var command = Command(_sql.GetQueueDepths);
         var depths = await ReadAllAsync(command, static reader => (Queue: reader.GetString(0), Count: reader.GetInt64(1)), ct).ConfigureAwait(false);
         return depths.ToDictionary(depth => depth.Queue, depth => depth.Count, StringComparer.Ordinal);
     }
@@ -1560,8 +1645,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <inheritdoc/>
     /// <remarks>
     /// The first call opens the store's listening connection, which runs LISTEN on the channel named after the schema;
-    /// a write that makes work available sends NOTIFY on it. While that connection is lost, the call waits for nothing
-    /// but <paramref name="ct"/>, and each later call tries to connect again.
+    /// a write that makes work available sends NOTIFY on it. Every namespace of the schema shares the channel, so a write
+    /// in another namespace wakes the call too, and the claim after it finds nothing. While that connection is lost, the
+    /// call waits for nothing but <paramref name="ct"/>, and each later call tries to connect again.
     /// </remarks>
     public Task WaitForWorkAsync(CancellationToken ct) => _listener.WaitAsync(ct);
 
@@ -1571,7 +1657,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.GetJobCounts);
+        await using var command = Command(_sql.GetJobCounts);
         Add(command.Parameters, "window", NpgsqlDbType.Interval, window);
         var rows = await ReadAllAsync(
             command,
@@ -1603,7 +1689,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(query.Tag is null && query.CorrelationId is null ? _sql.QueryJobs : _sql.QueryJobsByIndex);
+        await using var command = Command(query.Tag is null && query.CorrelationId is null ? _sql.QueryJobs : _sql.QueryJobsByIndex);
         var p = command.Parameters;
         if (query.Tag is null && query.CorrelationId is null)
         {
@@ -1793,7 +1879,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     public async Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var command = _dataSource.CreateCommand(_sql.GetThrottles);
+        await using var command = Command(_sql.GetThrottles);
         var settings = await ReadAllAsync(
             command,
             static reader => new ThrottleSettings
@@ -1872,7 +1958,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return null;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.GetBatch);
+        await using var command = Command(_sql.GetBatch);
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadBatch(reader, 0) : null;
@@ -1918,11 +2004,11 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             {
                 if (attempt > 1)
                 {
-                    batch.BatchCommands.Add(new NpgsqlBatchCommand("ROLLBACK TO SAVEPOINT removal"));
+                    batch.BatchCommands.Add(BatchCommand("ROLLBACK TO SAVEPOINT removal"));
                 }
 
-                batch.BatchCommands.Add(new NpgsqlBatchCommand("SAVEPOINT removal"));
-                var pick = new NpgsqlBatchCommand(_sql.LockRemovableBatches);
+                batch.BatchCommands.Add(BatchCommand("SAVEPOINT removal"));
+                var pick = BatchCommand(_sql.LockRemovableBatches);
                 AddRetentions(pick.Parameters, succeededRetention, cancelledRetention, deadLetteredRetention);
                 Add(pick.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
                 Add(pick.Parameters, "skipped", NpgsqlDbType.Array | NpgsqlDbType.Bigint, skipped.ToArray());
@@ -1962,10 +2048,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var batchOfMember = new Dictionary<long, long>();
         await using (var batch = new NpgsqlBatch(connection, transaction))
         {
-            var locks = new NpgsqlBatchCommand(_sql.LockBatchContinuations);
+            var locks = BatchCommand(_sql.LockBatchContinuations);
             Add(locks.Parameters, "batch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, batchIds);
             batch.BatchCommands.Add(locks);
-            var remove = new NpgsqlBatchCommand(_sql.RemoveBatches);
+            var remove = BatchCommand(_sql.RemoveBatches);
             Add(remove.Parameters, "batch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, batchIds);
             AddRetentions(remove.Parameters, succeededRetention, cancelledRetention, deadLetteredRetention);
             batch.BatchCommands.Add(remove);
@@ -2013,7 +2099,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
         long batchId;
-        await using (var insert = new NpgsqlCommand(_sql.InsertBatch, connection, transaction))
+        await using (var insert = Command(_sql.InsertBatch, connection, transaction))
         {
             Add(insert.Parameters, "name", NpgsqlDbType.Text, batch.Name);
             batchId = await ReadSingleAsync(insert, static reader => reader.GetInt64(0), ct).ConfigureAwait(false);
@@ -2037,7 +2123,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var plannedContinuations = batch.Continuations.Select(c => BatchRules.Release(state, c.Condition) is { } reason
             ? (c.Job, State: JobState.Enqueued, Reason: reason, Condition: (ContinuationCondition?)c.Condition)
             : (c.Job, State: JobState.Awaiting, Reason: JobTransitionReason.Created, Condition: (ContinuationCondition?)c.Condition));
-        var finish = new NpgsqlBatchCommand(_sql.SetBatchMembers);
+        var finish = BatchCommand(_sql.SetBatchMembers);
         Add(finish.Parameters, "id", NpgsqlDbType.Bigint, batchId);
         Add(finish.Parameters, "state", NpgsqlDbType.Integer, (int)state);
         Add(finish.Parameters, "member_count", NpgsqlDbType.Integer, memberCount);
@@ -2076,7 +2162,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var batch = new NpgsqlBatch(connection, transaction);
         foreach (var (job, state, reason, condition) in planned)
         {
-            var command = new NpgsqlBatchCommand(_sql.CreateStoredJob);
+            var command = BatchCommand(_sql.CreateStoredJob);
             // A batch's jobs continue no job: a member keeps the correlation id its client gave, as a batch continuation does.
             AddStoredJob(command.Parameters, job, state, reason, condition, job.ParentId?.Value, continues: null, batchId, node);
             batch.BatchCommands.Add(command);
@@ -2145,7 +2231,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.QueryIndex);
+        await using var command = Command(_sql.QueryIndex);
         Add(command.Parameters, "index_name", NpgsqlDbType.Text, index);
         Add(command.Parameters, "value", NpgsqlDbType.Text, value);
         Add(command.Parameters, "after", NpgsqlDbType.Text, page.After?.Value);
@@ -2159,7 +2245,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.CountIndex);
+        await using var command = Command(_sql.CountIndex);
         Add(command.Parameters, "index_name", NpgsqlDbType.Text, index);
         Add(command.Parameters, "value", NpgsqlDbType.Text, value);
         return await ReadSingleAsync(command, static reader => reader.GetInt64(0), ct).ConfigureAwait(false);
@@ -2168,7 +2254,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <inheritdoc/>
     /// <remarks>
     /// One statement, which locks the job's row before it decides, so adds to one job take turns. The tag is appended to
-    /// the job's tags array and its entry inserted in the secondary index, unless the index already holds it.
+    /// the job's tags array and its entry inserted in the secondary index, unless the index already holds it. Another
+    /// namespace's job is not held by the attempt, as an id never created.
     /// </remarks>
     public async Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct)
     {
@@ -2186,7 +2273,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return false;
         }
 
-        await using var command = _dataSource.CreateCommand(_sql.AddJobTag);
+        await using var command = Command(_sql.AddJobTag);
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
         Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
         Add(command.Parameters, "tag", NpgsqlDbType.Text, tag);
@@ -2205,10 +2292,13 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             $"Job {jobId} already carries {NewJob.MaxTagCount} tags, the most a job carries, so the tag was not added.", nameof(tag));
     }
 
-    /// <summary>Closes the store's connections. Every call after the first does nothing.</summary>
+    /// <summary>
+    /// Closes the store's connections, and with them those of every store <see cref="ForNamespace"/> gave. Every call
+    /// after the first does nothing, and so does every call on a store <see cref="ForNamespace"/> gave.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        if (_owner != this || Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
@@ -2219,10 +2309,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await _listenDataSource.DisposeAsync().ConfigureAwait(false);
     }
 
-    /// <summary>Closes the store's connections. Every call after the first does nothing.</summary>
+    /// <summary>As <see cref="DisposeAsync"/>.</summary>
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        if (_owner != this || Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
@@ -2238,7 +2328,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private async Task TakeMigrationLockAsync(NpgsqlConnection connection, CancellationToken ct)
     {
         var key = AdvisoryLockKey.Migration(_schema);
-        await using (var attempt = new NpgsqlCommand("SELECT pg_try_advisory_lock(@key)", connection))
+        await using (var attempt = Command("SELECT pg_try_advisory_lock(@key)", connection))
         {
             Add(attempt.Parameters, "key", NpgsqlDbType.Bigint, key);
             if (await ReadSingleAsync(attempt, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false))
@@ -2248,7 +2338,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         PostgreSqlLog.MigrationLockWaiting(_logger, _schema);
-        await using var wait = new NpgsqlCommand("SELECT pg_advisory_lock(@key)", connection);
+        await using var wait = Command("SELECT pg_advisory_lock(@key)", connection);
         Add(wait.Parameters, "key", NpgsqlDbType.Bigint, key);
 
         // The wait has no limit of its own: it ends when the holder releases the lock or ends, or ct cancels it.
@@ -2264,21 +2354,21 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             return 0;
         }
 
-        await using var command = new NpgsqlCommand(_sql.StoredVersion, connection);
+        await using var command = Command(_sql.StoredVersion, connection);
         return await ReadSingleAsync(command, static reader => reader.GetInt32(0), ct).ConfigureAwait(false);
     }
 
     // to_regclass answers null for a missing table, so an empty database leaves no error in the server's log.
-    private static async Task<bool> TableExistsAsync(NpgsqlConnection connection, string table, CancellationToken ct)
+    private async Task<bool> TableExistsAsync(NpgsqlConnection connection, string table, CancellationToken ct)
     {
-        await using var command = new NpgsqlCommand("SELECT to_regclass(@table) IS NOT NULL", connection);
+        await using var command = Command("SELECT to_regclass(@table) IS NOT NULL", connection);
         Add(command.Parameters, "table", NpgsqlDbType.Text, table);
         return await ReadSingleAsync(command, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false);
     }
 
     private async Task TakeControlsExclusiveAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
     {
-        await using var command = new NpgsqlCommand(_sql.TakeControlsExclusive, connection, transaction);
+        await using var command = Command(_sql.TakeControlsExclusive, connection, transaction);
         Add(command.Parameters, "controls_key", NpgsqlDbType.Bigint, _controlsKey);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
@@ -2295,7 +2385,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await TakeControlsExclusiveAsync(connection, transaction, ct).ConfigureAwait(false);
 
         QueueSettings? current;
-        await using (var read = new NpgsqlCommand(_sql.GetQueue, connection, transaction))
+        await using (var read = Command(_sql.GetQueue, connection, transaction))
         {
             Add(read.Parameters, "name", NpgsqlDbType.Text, queue);
             await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -2311,7 +2401,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         var keep = isPaused || limit is not null;
-        await using (var write = new NpgsqlCommand(keep ? _sql.UpsertQueue : _sql.DeleteQueue, connection, transaction))
+        await using (var write = Command(keep ? _sql.UpsertQueue : _sql.DeleteQueue, connection, transaction))
         {
             Add(write.Parameters, "name", NpgsqlDbType.Text, queue);
             if (keep)
@@ -2345,7 +2435,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await TakeControlsExclusiveAsync(connection, transaction, ct).ConfigureAwait(false);
 
         ThrottleRow current;
-        await using (var read = new NpgsqlCommand(_sql.GetThrottle, connection, transaction))
+        await using (var read = Command(_sql.GetThrottle, connection, transaction))
         {
             Add(read.Parameters, "key", NpgsqlDbType.Text, key);
             await using var reader = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -2361,7 +2451,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         }
 
         var keep = next.ConcurrencyKeyMax is not null || next.RateLimit is not null;
-        await using (var write = new NpgsqlCommand(keep ? _sql.UpsertThrottle : _sql.DeleteThrottle, connection, transaction))
+        await using (var write = Command(keep ? _sql.UpsertThrottle : _sql.DeleteThrottle, connection, transaction))
         {
             Add(write.Parameters, "key", NpgsqlDbType.Text, key);
             if (keep)
@@ -2377,7 +2467,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         if (current.RateLimit is not null && next.RateLimit is null)
         {
-            await using var forget = new NpgsqlCommand(_sql.DeleteThrottleStarts, connection, transaction);
+            await using var forget = Command(_sql.DeleteThrottleStarts, connection, transaction);
             Add(forget.Parameters, "key", NpgsqlDbType.Text, key);
             await forget.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
@@ -2406,7 +2496,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     private async Task<bool> ChangeIndexAsync(string sql, JobId jobId, string index, string value, CancellationToken ct)
     {
-        await using var command = _dataSource.CreateCommand(sql);
+        await using var command = Command(sql);
         Add(command.Parameters, "index_name", NpgsqlDbType.Text, index);
         Add(command.Parameters, "value", NpgsqlDbType.Text, value);
         Add(command.Parameters, "job_id", NpgsqlDbType.Text, jobId.Value);
@@ -2560,13 +2650,42 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private static void Add(NpgsqlParameterCollection parameters, string name, NpgsqlDbType type, object? value) =>
         parameters.Add(new NpgsqlParameter(name, type) { Value = value ?? DBNull.Value });
 
+    // Every command the store runs is made by one of the three methods below, which give it the store's namespace as
+    // @namespace, so no statement can run without it. A statement that does not name it ignores it.
+
+    /// <summary>A command on a connection of its own from the store's pool, with the store's namespace.</summary>
+    private NpgsqlCommand Command(string sql)
+    {
+        var command = _dataSource.CreateCommand(sql);
+        AddNamespace(command.Parameters);
+        return command;
+    }
+
+    /// <summary>A command on the caller's connection and transaction, with the store's namespace.</summary>
+    private NpgsqlCommand Command(string sql, NpgsqlConnection connection, NpgsqlTransaction? transaction = null)
+    {
+        var command = new NpgsqlCommand(sql, connection, transaction);
+        AddNamespace(command.Parameters);
+        return command;
+    }
+
+    /// <summary>A statement of a batch, with the store's namespace.</summary>
+    private NpgsqlBatchCommand BatchCommand(string sql)
+    {
+        var command = new NpgsqlBatchCommand(sql);
+        AddNamespace(command.Parameters);
+        return command;
+    }
+
+    private void AddNamespace(NpgsqlParameterCollection parameters) => Add(parameters, "namespace", NpgsqlDbType.Text, _namespace);
+
     /// <summary>The channel a statement that makes work available notifies: the schema's name.</summary>
     private void AddChannel(NpgsqlParameterCollection parameters) => Add(parameters, "channel", NpgsqlDbType.Text, _schema);
 
     /// <summary>Notifies the schema's channel when the caller's transaction commits.</summary>
     private async Task NotifyWorkAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
     {
-        await using var command = new NpgsqlCommand(_sql.NotifyWork, connection, transaction);
+        await using var command = Command(_sql.NotifyWork, connection, transaction);
         AddChannel(command.Parameters);
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
@@ -2614,7 +2733,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private async Task RequireStoreDatabaseAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
     {
         DatabaseIdentity theirs;
-        await using (var command = new NpgsqlCommand(StoreSql.ReadDatabaseIdentity, connection, transaction))
+        await using (var command = Command(StoreSql.ReadDatabaseIdentity, connection, transaction))
         {
             theirs = await ReadSingleAsync(command, DatabaseIdentity.Read, ct).ConfigureAwait(false);
         }
@@ -2622,7 +2741,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var ours = _databaseIdentity;
         if (ours is null || ours != theirs)
         {
-            await using var command = _dataSource.CreateCommand(StoreSql.ReadDatabaseIdentity);
+            await using var command = Command(StoreSql.ReadDatabaseIdentity);
             ours = await ReadSingleAsync(command, DatabaseIdentity.Read, ct).ConfigureAwait(false);
             _databaseIdentity = ours;
         }
@@ -2712,7 +2831,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
         await using var batch = new NpgsqlBatch(connection, transaction);
 
-        var controls = new NpgsqlBatchCommand(_sql.TakeControlsShared);
+        var controls = BatchCommand(_sql.TakeControlsShared);
         Add(controls.Parameters, "controls_key", NpgsqlDbType.Bigint, _controlsKey);
         batch.BatchCommands.Add(controls);
         batch.BatchCommands.Add(limits);
@@ -2761,7 +2880,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         NpgsqlConnection connection, NpgsqlTransaction? transaction, long id, string node, JobTransitionReason reason, JobState? onlyState, CancellationToken ct)
     {
         await using var batch = new NpgsqlBatch(connection, transaction);
-        var cancel = new NpgsqlBatchCommand(_sql.CancelJob);
+        var cancel = BatchCommand(_sql.CancelJob);
         Add(cancel.Parameters, "id", NpgsqlDbType.Bigint, id);
         Add(cancel.Parameters, "node", NpgsqlDbType.Text, node);
         Add(cancel.Parameters, "reason", NpgsqlDbType.Integer, (int)reason);
@@ -2787,7 +2906,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// </summary>
     private void AddResolution(NpgsqlBatch batch, long[] jobIds, string node)
     {
-        var resolve = new NpgsqlBatchCommand(_sql.ResolveContinuations);
+        var resolve = BatchCommand(_sql.ResolveContinuations);
         Add(resolve.Parameters, "ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, jobIds);
         Add(resolve.Parameters, "node", NpgsqlDbType.Text, node);
         AddChannel(resolve.Parameters);
@@ -2802,10 +2921,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// </summary>
     private void AddMemberBatchMoves(NpgsqlBatch batch, long[] memberIds, string node)
     {
-        var locks = new NpgsqlBatchCommand(_sql.LockMemberBatches);
+        var locks = BatchCommand(_sql.LockMemberBatches);
         Add(locks.Parameters, "ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, memberIds);
         batch.BatchCommands.Add(locks);
-        var move = new NpgsqlBatchCommand(_sql.MoveMemberBatches);
+        var move = BatchCommand(_sql.MoveMemberBatches);
         Add(move.Parameters, "ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, memberIds);
         Add(move.Parameters, "node", NpgsqlDbType.Text, node);
         AddChannel(move.Parameters);
@@ -2858,7 +2977,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <summary>The statement that cancels the awaiting continuations of removed jobs and batches, for the removing write's transaction.</summary>
     private NpgsqlBatchCommand CancelOrphansCommand(long[] parentIds, long[] batchIds, string node)
     {
-        var command = new NpgsqlBatchCommand(_sql.CancelOrphanedContinuations);
+        var command = BatchCommand(_sql.CancelOrphanedContinuations);
         Add(command.Parameters, "parent_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, parentIds);
         Add(command.Parameters, "batch_ids", NpgsqlDbType.Array | NpgsqlDbType.Bigint, batchIds);
         Add(command.Parameters, "node", NpgsqlDbType.Text, node);
@@ -2959,7 +3078,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// </summary>
     private async Task<JobState?> LockContinuationParentAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, long id, CancellationToken ct)
     {
-        await using var command = new NpgsqlCommand(_sql.LockContinuationParent, connection, transaction);
+        await using var command = Command(_sql.LockContinuationParent, connection, transaction);
         Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
         var locked = await ReadAllAsync(command, static reader => (Depth: reader.GetInt32(0), State: (JobState)reader.GetInt32(1)), ct).ConfigureAwait(false);
         return locked.Count > 0 && locked[^1].Depth == 0 ? locked[^1].State : null;
@@ -2984,7 +3103,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     {
         for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
         {
-            await using var command = new NpgsqlCommand(_sql.CreateStoredJob, connection, transaction);
+            await using var command = Command(_sql.CreateStoredJob, connection, transaction);
             AddStoredJob(command.Parameters, job, state, reason, condition, parentId, continues, batchId: null, node);
             var stored = await ReadSingleAsync(command, ReadStoredJob, ct).ConfigureAwait(false);
             if (stored is { } decided)
@@ -3041,14 +3160,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     private async Task LockOccurrencesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string name, CancellationToken ct)
     {
-        await using var command = new NpgsqlCommand(_sql.TakeOccurrencesLock, connection, transaction);
+        await using var command = Command(_sql.TakeOccurrencesLock, connection, transaction);
         Add(command.Parameters, "occurrences_key", NpgsqlDbType.Bigint, AdvisoryLockKey.Occurrences(_schema, name));
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
     private async Task<bool> RecurringJobExistsAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string name, CancellationToken ct)
     {
-        await using var command = new NpgsqlCommand(_sql.RecurringJobExists, connection, transaction);
+        await using var command = Command(_sql.RecurringJobExists, connection, transaction);
         Add(command.Parameters, "name", NpgsqlDbType.Text, name);
         return await ReadSingleAsync(command, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false);
     }
@@ -3057,7 +3176,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private async Task<IReadOnlyList<OpenOccurrence>> ReadOpenOccurrencesAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, string name, CancellationToken ct)
     {
-        await using var command = new NpgsqlCommand(_sql.GetOpenOccurrences, connection, transaction);
+        await using var command = Command(_sql.GetOpenOccurrences, connection, transaction);
         Add(command.Parameters, "name", NpgsqlDbType.Text, name);
         return await ReadAllAsync(
             command,
@@ -3137,7 +3256,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         DateTimeOffset scheduledFor;
         NewJob job;
-        await using (var command = new NpgsqlCommand(_sql.GetWaitingOccurrenceJob, connection, transaction))
+        await using (var command = Command(_sql.GetWaitingOccurrenceJob, connection, transaction))
         {
             Add(command.Parameters, "occurrence_id", NpgsqlDbType.Bigint, first.Id);
             (scheduledFor, job) = await ReadSingleAsync(
@@ -3183,7 +3302,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         CancellationToken ct)
     {
         JobInfo started;
-        await using (var command = new NpgsqlCommand(_sql.StartOccurrence, connection, transaction))
+        await using (var command = Command(_sql.StartOccurrence, connection, transaction))
         {
             AddOccurrenceJob(command.Parameters, job);
             Add(command.Parameters, "occurrence_id", NpgsqlDbType.Bigint, occurrenceId);
@@ -3216,7 +3335,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         NewJob? job,
         CancellationToken ct)
     {
-        await using var command = new NpgsqlCommand(_sql.InsertOccurrence, connection, transaction);
+        await using var command = Command(_sql.InsertOccurrence, connection, transaction);
         var p = command.Parameters;
         Add(p, "name", NpgsqlDbType.Text, name);
         Add(p, "state", NpgsqlDbType.Integer, (int)state);
@@ -3243,7 +3362,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     private async Task<IReadOnlyList<RecurringOccurrence>> SkipWaitingAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, string name, RecurringOccurrenceSkipReason reason, int maxCount, CancellationToken ct)
     {
-        await using var command = new NpgsqlCommand(_sql.SkipWaitingOccurrences, connection, transaction);
+        await using var command = Command(_sql.SkipWaitingOccurrences, connection, transaction);
         Add(command.Parameters, "name", NpgsqlDbType.Text, name);
         Add(command.Parameters, "skip_reason", NpgsqlDbType.Integer, (int)reason);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
@@ -3263,7 +3382,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         CancellationToken ct)
     {
         var occurrences = decisions.Take(missed.CatchUpOccurrences).Select(static d => d.Occurrence).ToArray();
-        await using var command = new NpgsqlCommand(_sql.InsertMiss, connection, transaction);
+        await using var command = Command(_sql.InsertMiss, connection, transaction);
         var p = command.Parameters;
         Add(p, "name", NpgsqlDbType.Text, name);
         Add(p, "first_missed", NpgsqlDbType.TimestampTz, missed.First);

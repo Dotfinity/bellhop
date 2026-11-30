@@ -43,7 +43,8 @@ public sealed class NotificationTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
 
         (await store.GetCapabilitiesAsync(Ct)).Should().Be(
-            StoreCapabilities.TransactionalEnqueue | StoreCapabilities.PushNotifications | StoreCapabilities.ResultStorage);
+            StoreCapabilities.TransactionalEnqueue | StoreCapabilities.PushNotifications | StoreCapabilities.ResultStorage |
+            StoreCapabilities.Namespaces);
     }
 
     [Theory]

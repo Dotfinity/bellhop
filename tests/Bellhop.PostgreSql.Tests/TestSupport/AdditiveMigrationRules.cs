@@ -9,10 +9,19 @@ namespace Bellhop.PostgreSql.Tests.TestSupport;
 /// one of the few forms it knows to be additive.
 /// </summary>
 /// <remarks>
+/// <para>
 /// It refuses whatever it cannot show is additive: a statement passes only in one of the forms below and only when no
 /// refusal rule matches it. A column's type may change only to the same type or a known widening of the type it has
 /// before the migration (integers to a wider integer, varchar to text), so the check needs the columns' current types.
 /// A statement it refuses needs a new major version, or a change to this check that says why it is safe.
+/// </para>
+/// <para>
+/// One such change: a unique index may be dropped and re-created under its own name in the same migration, over its old
+/// columns in their order followed by columns the migration adds, with the same predicate. Rows the old index accepted
+/// already differ in its old columns, so the new one accepts every one of them: it widens what the table accepts, and
+/// keeping the name keeps a violation of it recognisable to both releases. Any other drop of an index, and any other
+/// unique index over an existing column, is refused as before.
+/// </para>
 /// </remarks>
 public static partial class AdditiveMigrationRules
 {
@@ -48,18 +57,87 @@ public static partial class AdditiveMigrationRules
     /// <summary>
     /// Each statement of <paramref name="sql"/> that breaks the rule, with why. <paramref name="columnTypes"/> holds the
     /// type of every column before the migration, keyed by <c>table.column</c>, as PostgreSQL's <c>format_type</c>
-    /// writes it.
+    /// writes it. <paramref name="uniqueIndexes"/> holds the unique indexes before it, as <see cref="UniqueIndexes"/>
+    /// reads them; without it no unique index can be replaced.
     /// </summary>
-    public static IReadOnlyList<string> Violations(string sql, IReadOnlyDictionary<string, string> columnTypes)
+    public static IReadOnlyList<string> Violations(
+        string sql, IReadOnlyDictionary<string, string> columnTypes, IReadOnlyDictionary<string, string>? uniqueIndexes = null)
     {
         var statements = Statements(sql).ToList();
+        var additions = statements.Select(static s => AddColumn().Match(s)).Where(static m => m.Success).ToList();
         // Only a column that rows of the release before leave null: a default or a generated value would give each of
         // them one, which a unique index over it could refuse.
-        var added = statements.Where(static s => !FilledColumn().IsMatch(s)).Select(static s => AddColumn().Match(s)).Where(static m => m.Success)
-            .Select(static m => $"{TableName(m.Groups["table"].Value)}.{m.Groups["column"].Value}")
-            .ToHashSet(StringComparer.Ordinal);
-        return [.. statements.SelectMany(statement => Problems(statement, columnTypes, added).Select(why => $"\"{statement}\" {why}"))];
+        var added = additions.Where(static m => !FilledColumn().IsMatch(m.Value)).Select(ColumnOf).ToHashSet(StringComparer.Ordinal);
+        // A replaced unique index may only add columns that every row of the release before gets a value in, by a
+        // default: rows left null never collide, so two active holders of one key could be stored.
+        var defaulted = additions.Where(static m => DefaultedColumn().IsMatch(m.Value) && !ComputedColumn().IsMatch(m.Value))
+            .Select(ColumnOf).ToHashSet(StringComparer.Ordinal);
+        var replacements = Replacements(statements, defaulted, uniqueIndexes ?? new Dictionary<string, string>());
+        return [.. statements.Where(statement => !replacements.Contains(statement))
+            .SelectMany(statement => Problems(statement, columnTypes, added).Select(why => $"\"{statement}\" {why}"))];
     }
+
+    /// <summary>
+    /// The unique indexes that the migrations in <paramref name="sql"/>, in order, leave, by name: the statement that
+    /// created each one last, as <see cref="Violations"/> reads statements.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> UniqueIndexes(IEnumerable<string> sql)
+    {
+        var indexes = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var statement in sql.SelectMany(Statements))
+        {
+            if (UniqueIndexDefinition().Match(statement) is { Success: true } index)
+            {
+                indexes[index.Groups["name"].Value] = statement;
+            }
+        }
+
+        return indexes;
+    }
+
+    // The statements that drop a unique index and re-create it as the remarks allow; both of a pair, or neither.
+    private static HashSet<string> Replacements(
+        List<string> statements, HashSet<string> addedColumns, IReadOnlyDictionary<string, string> uniqueIndexes)
+    {
+        var replacements = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < statements.Count; i++)
+        {
+            if (DropIndex().Match(statements[i]) is not { Success: true } drop ||
+                !uniqueIndexes.TryGetValue(TableName(drop.Groups["name"].Value), out var before) ||
+                UniqueIndexDefinition().Match(before) is not { Success: true } old)
+            {
+                continue;
+            }
+
+            var created = statements.Skip(i + 1)
+                .Select(static s => UniqueIndexDefinition().Match(s))
+                .FirstOrDefault(m => m.Success && m.Groups["name"].Value == old.Groups["name"].Value);
+            if (created is null)
+            {
+                continue;
+            }
+
+            var table = TableName(old.Groups["table"].Value);
+            var oldColumns = Columns(old);
+            var newColumns = Columns(created);
+            var widens = TableName(created.Groups["table"].Value) == table
+                && created.Groups["predicate"].Value == old.Groups["predicate"].Value
+                && newColumns.Count > oldColumns.Count
+                && newColumns.Take(oldColumns.Count).SequenceEqual(oldColumns, StringComparer.Ordinal)
+                && newColumns.Skip(oldColumns.Count).All(c => addedColumns.Contains($"{table}.{c}"));
+            if (widens)
+            {
+                replacements.Add(statements[i]);
+                replacements.Add(created.Value);
+            }
+        }
+
+        return replacements;
+    }
+
+    private static List<string> Columns(Match index) => [.. index.Groups["columns"].Value.Split(',').Select(static c => c.Trim())];
+
+    private static string ColumnOf(Match addColumn) => $"{TableName(addColumn.Groups["table"].Value)}.{addColumn.Groups["column"].Value}";
 
     private static IEnumerable<string> Problems(string statement, IReadOnlyDictionary<string, string> columnTypes, HashSet<string> added)
     {
@@ -149,6 +227,19 @@ public static partial class AdditiveMigrationRules
 
     [GeneratedRegex(@"\b(DEFAULT|GENERATED|IDENTITY)\b", RegexOptions.IgnoreCase)]
     private static partial Regex FilledColumn();
+
+    [GeneratedRegex(@"\bDEFAULT\b", RegexOptions.IgnoreCase)]
+    private static partial Regex DefaultedColumn();
+
+    [GeneratedRegex(@"\b(GENERATED|IDENTITY)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex ComputedColumn();
+
+    [GeneratedRegex(@"^DROP\s+INDEX\s+(IF\s+EXISTS\s+)?(?<name>\S+)$", RegexOptions.IgnoreCase)]
+    private static partial Regex DropIndex();
+
+    // UniqueIndexOn with the index's name and its predicate.
+    [GeneratedRegex(@"^CREATE\s+UNIQUE\s+INDEX\s+(IF\s+NOT\s+EXISTS\s+)?(?<name>\w+)\s+ON\s+(ONLY\s+)?(?<table>\S+)\s*\((?<columns>\s*\w+(\s*,\s*\w+)*\s*)\)(\s+WHERE\s+(?<predicate>.+))?$", RegexOptions.IgnoreCase)]
+    private static partial Regex UniqueIndexDefinition();
 
     [GeneratedRegex(@"\bADD\s+(COLUMN\s+)?(IF\s+NOT\s+EXISTS\s+)?\w+\s+[^,]*\bNOT\s+NULL\b(?![^,]*\bDEFAULT\b)", RegexOptions.IgnoreCase)]
     private static partial Regex RequiredColumn();

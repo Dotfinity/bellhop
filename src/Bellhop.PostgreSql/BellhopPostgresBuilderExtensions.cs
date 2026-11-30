@@ -2,6 +2,7 @@ using Bellhop.PostgreSql;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 #pragma warning disable IDE0130 // In the namespace of the builder it extends, so UsePostgres needs no using.
 namespace Bellhop;
@@ -15,8 +16,10 @@ public static class BellhopPostgresBuilderExtensions
     /// With it off, a DBA applies the script from <see cref="BellhopSchema.GetScript"/> instead.
     /// </summary>
     /// <remarks>
-    /// Registering does no I/O: the store is created, and its options checked, when the host starts. Nothing of Entity
-    /// Framework Core is needed. The connection string is never logged.
+    /// Registering does no I/O: the store is created, and its options checked, when the host starts. The store works in
+    /// the node's namespace (<see cref="BellhopOptions.Namespace"/>): applications that share the database and the
+    /// schema under different namespaces each see only their own jobs and recurring jobs. Nothing of Entity Framework
+    /// Core is needed. The connection string is never logged.
     /// </remarks>
     /// <param name="builder">The Bellhop builder.</param>
     /// <param name="connectionString">The Npgsql connection string of the database.</param>
@@ -33,6 +36,9 @@ public static class BellhopPostgresBuilderExtensions
         var options = new PostgreSqlStoreOptions();
         configure?.Invoke(options);
         return builder.UseStore(services => new PostgreSqlJobStore(
-            connectionString, options, services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance));
+            connectionString,
+            options,
+            services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance,
+            services.GetRequiredService<IOptions<BellhopOptions>>().Value.Namespace));
     }
 }

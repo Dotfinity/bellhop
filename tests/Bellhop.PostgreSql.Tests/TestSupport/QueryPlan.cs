@@ -31,12 +31,20 @@ internal sealed class QueryPlan
     /// <summary>The shared buffers the statement's execution hit or read (ANALYZE and BUFFERS only).</summary>
     public long Buffers => Root.GetProperty("Shared Hit Blocks").GetInt64() + Root.GetProperty("Shared Read Blocks").GetInt64();
 
-    /// <summary>Runs <c>EXPLAIN (<paramref name="options"/>, FORMAT JSON)</c> of <paramref name="sql"/> on the connection.</summary>
+    /// <summary>
+    /// Runs <c>EXPLAIN (<paramref name="options"/>, FORMAT JSON)</c> of <paramref name="sql"/> on the connection, in the
+    /// default namespace unless <paramref name="parameters"/> gives <c>namespace</c>, as the store gives every statement.
+    /// </summary>
     public static async Task<QueryPlan> ExplainAsync(
         NpgsqlConnection connection, string sql, string options, Action<NpgsqlParameterCollection>? parameters = null, NpgsqlTransaction? transaction = null)
     {
         await using var command = new NpgsqlCommand($"EXPLAIN ({options}, FORMAT JSON) {sql}", connection, transaction);
         parameters?.Invoke(command.Parameters);
+        if (!command.Parameters.Contains("namespace"))
+        {
+            command.Parameters.AddWithValue("namespace", NpgsqlTypes.NpgsqlDbType.Text, Storage.StoreNamespace.Default);
+        }
+
         var json = (string)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
         using var document = JsonDocument.Parse(json);
         var explained = document.RootElement[0];

@@ -393,14 +393,14 @@ public sealed class UniqueKeyStoreTests(PostgresServer server)
         var definition = await db.ScalarAsync<string>(
             "SELECT indexdef FROM pg_indexes WHERE schemaname = 'bellhop' AND tablename = 'jobs' AND indexname = 'jobs_unique_key'");
         var unique = await db.ScalarAsync<bool>(
-            "SELECT i.indisunique AND i.indpred IS NOT NULL AND i.indnkeyatts = 1 FROM pg_index AS i WHERE i.indexrelid = 'bellhop.jobs_unique_key'::regclass");
+            "SELECT i.indisunique AND i.indpred IS NOT NULL AND i.indnkeyatts = 2 FROM pg_index AS i WHERE i.indexrelid = 'bellhop.jobs_unique_key'::regclass");
         var column = await db.ScalarAsync<string>(
             """
             SELECT a.attname FROM pg_index AS i JOIN pg_attribute AS a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
             WHERE i.indexrelid = 'bellhop.jobs_unique_key'::regclass
             """);
 
-        definition.Should().StartWith("CREATE UNIQUE INDEX jobs_unique_key ON bellhop.jobs USING btree (unique_key) WHERE");
+        definition.Should().StartWith("CREATE UNIQUE INDEX jobs_unique_key ON bellhop.jobs USING btree (unique_key, namespace) WHERE", "a key is held per namespace, and the key leads so a lookup by key alone is a probe");
         definition.Should().Contain("unique_key IS NOT NULL").And.Contain("ARRAY[0, 1, 2, 4, 7, 8]", "the active states: Scheduled, Enqueued, Processing, Failed, Awaiting, Unroutable");
         (unique, column).Should().Be((true, "unique_key"));
     }

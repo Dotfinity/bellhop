@@ -24,7 +24,8 @@ public sealed class JobResultTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
 
         (await store.GetCapabilitiesAsync(Ct)).Should().Be(
-            StoreCapabilities.TransactionalEnqueue | StoreCapabilities.PushNotifications | StoreCapabilities.ResultStorage);
+            StoreCapabilities.TransactionalEnqueue | StoreCapabilities.PushNotifications | StoreCapabilities.ResultStorage |
+            StoreCapabilities.Namespaces);
     }
 
     [Fact]
@@ -48,7 +49,7 @@ public sealed class JobResultTests(PostgresServer server)
                 """));
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(8, 9, 10, 11, 12);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(8, 9, 10, 11, 12, 13);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var columns = await db.ColumnTypesAsync();

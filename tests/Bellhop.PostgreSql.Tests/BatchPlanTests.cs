@@ -1,5 +1,6 @@
 using System.Globalization;
 using Bellhop.Jobs;
+using Bellhop.Storage;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -306,6 +307,7 @@ public sealed class BatchPlanTests(PostgresServer server)
     {
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         parameters(command.Parameters);
+        command.Parameters.AddWithValue("namespace", NpgsqlDbType.Text, StoreNamespace.Default);
         var ids = new List<long>();
         await using var reader = await command.ExecuteReaderAsync(Ct);
         while (await reader.ReadAsync(Ct))

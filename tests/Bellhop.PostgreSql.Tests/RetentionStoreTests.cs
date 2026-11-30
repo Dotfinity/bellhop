@@ -189,6 +189,7 @@ public sealed class RetentionStoreTests(PostgresServer server)
         command.Parameters.AddWithValue("succeeded_retention", Week);
         command.Parameters.AddWithValue("cancelled_retention", Week);
         command.Parameters.AddWithValue("dead_lettered_retention", Month);
+        command.Parameters.AddWithValue("namespace", "default");
         command.Parameters.AddWithValue("ids", new[] { expired, finishedAgain, requeued }.Select(id => long.Parse(id.Value, CultureInfo.InvariantCulture)).ToArray());
         var removed = new List<long>();
         await using (var reader = await command.ExecuteReaderAsync(Ct))

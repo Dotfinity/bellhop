@@ -10,8 +10,16 @@ namespace Bellhop.PostgreSql;
 /// runs inside the transaction its caller opens.
 /// </summary>
 /// <remarks>
+/// <para>
 /// States and reasons are written into the text as numbers, not passed as parameters: the partial indexes are declared
 /// on literal states, and the planner uses one only when the query names the same literal.
+/// </para>
+/// <para>
+/// The namespace is the parameter <c>@namespace</c>, which the store gives every command, so one text serves every
+/// namespace. Jobs, batches, index entries, recurring jobs with their occurrences, outcomes and misses, and nodes are
+/// read and written within it; queues, the maintenance pause and throttles are the whole store's, so a queue's limit and
+/// a concurrency key's Max count the processing jobs of every namespace.
+/// </para>
 /// </remarks>
 internal sealed class StoreSql
 {
@@ -64,21 +72,25 @@ internal sealed class StoreSql
         var nextEnqueueOrder = $"nextval('{s}.enqueue_order')";
 
         // Records the outcome of each occurrence's job that the source CTE moved into a finished state, replacing the
-        // name's last one; of two jobs of one name in the same statement, the later occurrence's.
+        // name's last one; of two jobs of one name in the same statement, the later occurrence's. Outcomes are kept by
+        // name, unique across the store, so a name's outcome moves to the namespace that records the latest one.
+        const string OutcomeConflict =
+            "ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, occurrence_id = excluded.occurrence_id, " +
+            "scheduled_for = excluded.scheduled_for, job_id = excluded.job_id, skip_reason = excluded.skip_reason, " +
+            "at = excluded.at, namespace = excluded.namespace";
         string RecordOutcomes(string source) => $"""
             {source}_outcome AS (
-                INSERT INTO {s}.recurring_outcomes AS r (name, kind, occurrence_id, scheduled_for, job_id, skip_reason, at)
+                INSERT INTO {s}.recurring_outcomes AS r (name, kind, occurrence_id, scheduled_for, job_id, skip_reason, at, namespace)
                 SELECT DISTINCT ON (o.name) o.name,
                     CASE m.state WHEN {succeeded} THEN {Number(RecurringJobOutcomeKind.Succeeded)}
                         WHEN {deadLettered} THEN {Number(RecurringJobOutcomeKind.DeadLettered)}
                         ELSE {Number(RecurringJobOutcomeKind.Cancelled)} END,
-                    o.id, o.scheduled_for, m.id, NULL::integer, now()
+                    o.id, o.scheduled_for, m.id, NULL::integer, now(), @namespace
                 FROM {source} AS m
-                JOIN {s}.recurring_occurrences AS o ON o.id = m.occurrence_id
+                JOIN {s}.recurring_occurrences AS o ON o.id = m.occurrence_id AND o.namespace = @namespace
                 WHERE m.state IN ({finished})
                 ORDER BY o.name, o.id DESC
-                ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, occurrence_id = excluded.occurrence_id,
-                    scheduled_for = excluded.scheduled_for, job_id = excluded.job_id, skip_reason = excluded.skip_reason, at = excluded.at
+                {OutcomeConflict}
             )
             """;
 
@@ -87,12 +99,12 @@ internal sealed class StoreSql
         // tags and correlation_id. The index names are constants of the code, never application data.
         string IndexCreated(string source) => $"""
             {source}_indexed AS (
-                INSERT INTO {s}.job_index (index_name, value, job_id)
-                SELECT '{IJobIndex.TagIndex}', t.tag, lpad(c.id::text, 19, '0')
+                INSERT INTO {s}.job_index (index_name, value, job_id, namespace)
+                SELECT '{IJobIndex.TagIndex}', t.tag, lpad(c.id::text, 19, '0'), @namespace
                 FROM {source} AS c
                 CROSS JOIN LATERAL unnest(c.tags) AS t(tag)
                 UNION ALL
-                SELECT '{IJobIndex.CorrelationIdIndex}', c.correlation_id, lpad(c.id::text, 19, '0')
+                SELECT '{IJobIndex.CorrelationIdIndex}', c.correlation_id, lpad(c.id::text, 19, '0'), @namespace
                 FROM {source} AS c
                 WHERE c.correlation_id IS NOT NULL
                 ON CONFLICT DO NOTHING
@@ -122,7 +134,7 @@ internal sealed class StoreSql
             ), holder AS (
                 SELECT j.id, j.state
                 FROM {s}.jobs AS j
-                WHERE @unique_key IS NOT NULL AND j.unique_key = @unique_key AND j.state IN ({active})
+                WHERE @unique_key IS NOT NULL AND j.unique_key = @unique_key AND j.namespace = @namespace AND j.state IN ({active})
                 {holderLock}
             ), rescheduled AS (
                 UPDATE {s}.jobs AS j
@@ -134,7 +146,7 @@ internal sealed class StoreSql
             ), job AS (
                 INSERT INTO {s}.jobs (name, queue, priority, state, payload, created_at, scheduled_at, enqueued_at,
                     enqueue_order, max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key,
-                    concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters)
+                    concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters, namespace)
                 SELECT @name, @queue, @priority,
                     CASE WHEN due.at > {clock} THEN {scheduled} ELSE {enqueued} END,
                     @payload, {clock}, due.at,
@@ -142,7 +154,7 @@ internal sealed class StoreSql
                     CASE WHEN due.at > {clock} THEN NULL ELSE {nextEnqueueOrder} END,
                     @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @unique_key,
                     @concurrency_key, @rate_limit_key, @long_running, @tags, @correlation_id,
-                    jsonb_object(@parameter_keys, @parameter_values)
+                    jsonb_object(@parameter_keys, @parameter_values), @namespace
                 FROM due, fits
                 WHERE fits.ok AND NOT EXISTS (SELECT 1 FROM holder)
                 ON CONFLICT DO NOTHING
@@ -188,7 +200,7 @@ internal sealed class StoreSql
             ), holder AS (
                 SELECT j.id, j.unique_key
                 FROM {s}.jobs AS j
-                WHERE j.unique_key = ANY(@unique_keys) AND j.state IN ({active})
+                WHERE j.unique_key = ANY(@unique_keys) AND j.namespace = @namespace AND j.state IN ({active})
                 ORDER BY j.unique_key
                 FOR UPDATE
             ), held AS (
@@ -205,14 +217,15 @@ internal sealed class StoreSql
             ), job AS (
                 INSERT INTO {s}.jobs (id, name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
                     max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key,
-                    concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters)
+                    concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters, namespace)
                 OVERRIDING SYSTEM VALUE
                 SELECT id, name, queue, priority, {enqueued}, payload, now(), now(), enqueue_order,
                     max_attempts, (@retry_delay_ticks::bigint[])[retry_from : retry_to], timeout_ticks, parent_id, trace_parent,
                     trace_state, unique_key, concurrency_key, rate_limit_key, long_running,
                     (@tags::text[])[tag_from : tag_to], correlation_id,
                     jsonb_object((@parameter_keys::text[])[parameter_from : parameter_to],
-                        (@parameter_values::text[])[parameter_from : parameter_to])
+                        (@parameter_values::text[])[parameter_from : parameter_to]),
+                    @namespace
                 FROM planned
                 ORDER BY unique_key COLLATE "C" NULLS FIRST, id
                 RETURNING id, tags, correlation_id
@@ -229,13 +242,14 @@ internal sealed class StoreSql
             ORDER BY i.ord
             """;
 
-        GetJob = $"SELECT {JobColumns("j")} FROM {s}.jobs AS j WHERE j.id = @id";
+        GetJob = $"SELECT {JobColumns("j")} FROM {s}.jobs AS j WHERE j.id = @id AND j.namespace = @namespace";
 
         PromoteDueJobs = $"""
             WITH due AS (
                 SELECT id, state, CASE WHEN state = {scheduled} THEN scheduled_at ELSE retry_at END AS due_at
                 FROM {s}.jobs
-                WHERE (state = {scheduled} AND scheduled_at <= now()) OR (state = {failed} AND retry_at <= now())
+                WHERE ((state = {scheduled} AND scheduled_at <= now()) OR (state = {failed} AND retry_at <= now()))
+                    AND namespace = @namespace
                 ORDER BY due_at, id
                 LIMIT @max_count
                 FOR UPDATE SKIP LOCKED
@@ -261,7 +275,8 @@ internal sealed class StoreSql
         // ClaimJob, a later statement, claims a job with a throttle key only then, so a job enqueued after this check is
         // never claimed without the lock, while claims of jobs without keys stay unserialized. Whether such a job waits
         // is recorded too, and returned in the row that comes back when the lock was taken: ClaimUnthrottledJob then
-        // claims nothing, and the store claims again with ClaimJob.
+        // claims nothing, and the store claims again with ClaimJob. Only the claim's namespace's jobs are looked for, as
+        // only they can be claimed; the lock itself, and what it guards, is the whole store's.
         TakeConcurrencyLimitsIfLimited = $"""
             SELECT pg_advisory_xact_lock(@limits_key), set_config('{LimitsLockedSetting}', 'on', true),
                 set_config('{ThrottledSetting}', CASE WHEN waiting.throttled THEN 'on' ELSE 'off' END, true) = 'on'
@@ -269,7 +284,7 @@ internal sealed class StoreSql
                 SELECT EXISTS (
                     SELECT 1 FROM {s}.jobs
                     WHERE state = {enqueued} AND (concurrency_key IS NOT NULL OR rate_limit_key IS NOT NULL)
-                        AND queue = ANY(@queues) AND name = ANY(@names)
+                        AND queue = ANY(@queues) AND name = ANY(@names) AND namespace = @namespace
                 ) AS throttled
             ) AS waiting
             WHERE waiting.throttled OR EXISTS (
@@ -301,12 +316,14 @@ internal sealed class StoreSql
         HasClaimableJob = $"""
             SELECT EXISTS (
                 SELECT 1 FROM {s}.jobs
-                WHERE state = {enqueued} AND queue = ANY(@queues) AND name = ANY(@names)
+                WHERE state = {enqueued} AND queue = ANY(@queues) AND namespace = @namespace AND name = ANY(@names)
             )
             """;
 
         // The queues are judged once each, before any job: a paused queue, or one with as many jobs processing as its
-        // limit, admits no claim. The throttles are judged once per claim too, each set built only when a job needs it:
+        // limit, admits no claim. A queue's limit and a concurrency key's Max count the processing jobs of every
+        // namespace, as queues and throttles are the whole store's; only the candidates are the claim's namespace's.
+        // The throttles are judged once per claim too, each set built only when a job needs it:
         // the concurrency keys with as many jobs processing as their Max, the rate-limit keys with as many starts in
         // their window as their limit, and the node's processing LongRunning jobs. A job they hold back is skipped,
         // and one with a throttle key is claimed only under the limits lock (TakeConcurrencyLimitsIfLimited). Windows
@@ -375,7 +392,8 @@ internal sealed class StoreSql
                 SELECT j.id
                 FROM {s}.jobs AS j
                 JOIN admitted AS a ON j.queue = a.name
-                WHERE j.state = {enqueued} AND j.name = ANY(@names) AND j.concurrency_key IS NULL AND j.rate_limit_key IS NULL
+                WHERE j.state = {enqueued} AND j.namespace = @namespace AND j.name = ANY(@names)
+                    AND j.concurrency_key IS NULL AND j.rate_limit_key IS NULL
                 ORDER BY a.position, j.priority DESC, j.enqueue_order
                 LIMIT 1
                 FOR UPDATE OF j SKIP LOCKED
@@ -410,7 +428,7 @@ internal sealed class StoreSql
                 SELECT j.id
                 FROM {s}.jobs AS j
                 JOIN admitted AS a ON j.queue = a.name
-                WHERE j.state = {enqueued} AND j.name = ANY(@names)
+                WHERE j.state = {enqueued} AND j.namespace = @namespace AND j.name = ANY(@names)
                     AND (j.concurrency_key IS NULL OR ({limitsLocked} AND j.concurrency_key NOT IN (SELECT key FROM full_keys)))
                     AND (j.rate_limit_key IS NULL OR ({limitsLocked} AND j.rate_limit_key NOT IN (SELECT key FROM exhausted_keys)))
                     AND (NOT j.long_running OR @long_running_limit IS NULL OR (SELECT held FROM long_running) < @long_running_limit)
@@ -428,7 +446,7 @@ internal sealed class StoreSql
             SELECT pg_advisory_xact_lock(@limits_key)
             WHERE EXISTS (
                 SELECT 1 FROM {s}.jobs AS j LEFT JOIN {s}.queues AS q ON q.name = j.queue
-                WHERE j.id = @id AND (j.concurrency_key IS NOT NULL OR j.rate_limit_key IS NOT NULL
+                WHERE j.id = @id AND j.namespace = @namespace AND (j.concurrency_key IS NOT NULL OR j.rate_limit_key IS NOT NULL
                     OR (q.concurrency_limit IS NOT NULL AND NOT q.is_paused))
             )
             """;
@@ -451,14 +469,14 @@ internal sealed class StoreSql
                     WHEN r.key IS NOT NULL AND {RateExhausted("r")} THEN {Number(JobClaimByIdOutcome.RateLimitReached)}
                     ELSE {Number(JobClaimByIdOutcome.Claimed)} END AS outcome
                 FROM clock
-                LEFT JOIN {s}.jobs AS j ON j.id = @id
+                LEFT JOIN {s}.jobs AS j ON j.id = @id AND j.namespace = @namespace
                 LEFT JOIN {s}.queues AS c ON c.name = j.queue
                 LEFT JOIN {s}.throttles AS k ON k.key = j.concurrency_key
                 LEFT JOIN {s}.throttles AS r ON r.key = j.rate_limit_key
             ), candidate AS (
                 SELECT j.id
                 FROM {s}.jobs AS j, judged
-                WHERE j.id = @id AND j.state = {enqueued} AND judged.outcome = {Number(JobClaimByIdOutcome.Claimed)}
+                WHERE j.id = @id AND j.namespace = @namespace AND j.state = {enqueued} AND judged.outcome = {Number(JobClaimByIdOutcome.Claimed)}
                 FOR UPDATE OF j SKIP LOCKED
             )
             """,
@@ -473,7 +491,7 @@ internal sealed class StoreSql
             WITH renewed AS (
                 UPDATE {s}.jobs
                 SET lease_expires_at = greatest(lease_expires_at, now() + @lease)
-                WHERE id = @id AND state = {processing} AND lease_token = @lease_token AND now() + @lease <= {MaxTime}
+                WHERE id = @id AND namespace = @namespace AND state = {processing} AND lease_token = @lease_token AND now() + @lease <= {MaxTime}
                 RETURNING lease_expires_at
             )
             SELECT now() + @lease <= {MaxTime} AS fits, renewed.lease_expires_at
@@ -487,7 +505,7 @@ internal sealed class StoreSql
                 UPDATE {s}.jobs
                 SET state = {succeeded}, parameters = coalesce(jsonb_object(@parameter_keys, @parameter_values), parameters),
                     lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL{result}
-                WHERE id = @id AND state = {processing} AND lease_token = @lease_token
+                WHERE id = @id AND namespace = @namespace AND state = {processing} AND lease_token = @lease_token
                 RETURNING id, state, occurrence_id
             ), {RecordOutcomes("done")}
             INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
@@ -500,7 +518,7 @@ internal sealed class StoreSql
         MarkJobSucceededWithResult = MarkSucceeded(", result = @result, result_size = @result_size");
 
         // One row for a job, with nulls when it has no result; none for an unknown id.
-        GetJobResult = $"SELECT result, result_size FROM {s}.jobs WHERE id = @id";
+        GetJobResult = $"SELECT result, result_size FROM {s}.jobs WHERE id = @id AND namespace = @namespace";
 
         // One row always: whether retryAt fits, then the job's id when it was marked.
         MarkJobFailed = $"""
@@ -510,7 +528,7 @@ internal sealed class StoreSql
                     retry_at = now() + @retry_delay,
                     parameters = coalesce(jsonb_object(@parameter_keys, @parameter_values), parameters),
                     lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
-                WHERE id = @id AND state = {processing} AND lease_token = @lease_token
+                WHERE id = @id AND namespace = @namespace AND state = {processing} AND lease_token = @lease_token
                     AND (@retry_delay IS NULL OR now() + @retry_delay <= {MaxTime})
                     AND NOT (cancel_requested AND (@retry_delay IS NOT NULL OR @reason = {Number(JobTransitionReason.Timeout)}))
                 RETURNING id, state, occurrence_id
@@ -527,7 +545,7 @@ internal sealed class StoreSql
             SELECT t.from_state, t.to_state, t.at, t.node, t.reason, t.exception_type, t.message, t.stack_trace, t.detachment
             FROM {s}.jobs AS j
             JOIN {s}.job_transitions AS t ON t.job_id = j.id
-            WHERE j.id = @id
+            WHERE j.id = @id AND j.namespace = @namespace
             ORDER BY t.id
             """;
 
@@ -535,7 +553,7 @@ internal sealed class StoreSql
             WITH expired AS (
                 SELECT id, lease_expires_at
                 FROM {s}.jobs
-                WHERE state = {processing} AND lease_expires_at < now()
+                WHERE state = {processing} AND lease_expires_at < now() AND namespace = @namespace
                 ORDER BY lease_expires_at, id
                 LIMIT @max_count
                 FOR UPDATE SKIP LOCKED
@@ -564,7 +582,7 @@ internal sealed class StoreSql
                 UPDATE {s}.jobs
                 SET state = {enqueued}, attempt = attempt - 1, lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
                     enqueued_at = now(), enqueue_order = {nextEnqueueOrder}
-                WHERE id = @id AND state = {processing} AND lease_token = @lease_token AND NOT cancel_requested
+                WHERE id = @id AND namespace = @namespace AND state = {processing} AND lease_token = @lease_token AND NOT cancel_requested
                 RETURNING id
             )
             INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
@@ -580,7 +598,7 @@ internal sealed class StoreSql
             WITH target AS (
                 SELECT {JobColumns("j")}, j.state AS from_state, j.cancel_requested AS was_requested
                 FROM {s}.jobs AS j
-                WHERE j.id = @id
+                WHERE j.id = @id AND j.namespace = @namespace
                 FOR UPDATE
             ), changed AS (
                 UPDATE {s}.jobs AS j
@@ -605,7 +623,7 @@ internal sealed class StoreSql
 
         GetCancellationRequests = $"""
             SELECT id FROM {s}.jobs
-            WHERE state = {processing} AND lease_owner = @node AND cancel_requested
+            WHERE state = {processing} AND lease_owner = @node AND cancel_requested AND namespace = @namespace
             ORDER BY id
             """;
 
@@ -614,7 +632,7 @@ internal sealed class StoreSql
                 UPDATE {s}.jobs
                 SET state = {cancelled}, parameters = coalesce(jsonb_object(@parameter_keys, @parameter_values), parameters),
                     lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
-                WHERE id = @id AND state = {processing} AND lease_token = @lease_token AND cancel_requested
+                WHERE id = @id AND namespace = @namespace AND state = {processing} AND lease_token = @lease_token AND cancel_requested
                 RETURNING id, state, occurrence_id
             ), {RecordOutcomes("done")}
             INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason, exception_type, message, stack_trace)
@@ -627,6 +645,7 @@ internal sealed class StoreSql
             UPDATE {s}.job_transitions
             SET detachment = coalesce(detachment, @detachment)
             WHERE job_id = @id AND reason = {Number(JobTransitionReason.Claimed)} AND lease_token = @lease_token
+                AND EXISTS (SELECT 1 FROM {s}.jobs AS j WHERE j.id = @id AND j.namespace = @namespace)
             """;
 
         // Locked first, as CancelJob is, so a racing requeue, delete or cancel either commits before and is seen, or
@@ -636,13 +655,13 @@ internal sealed class StoreSql
             WITH target AS (
                 SELECT {JobColumns("j")}, j.state AS from_state
                 FROM {s}.jobs AS j
-                WHERE j.id = @id
+                WHERE j.id = @id AND j.namespace = @namespace
                 FOR UPDATE
             ), holder AS (
                 SELECT h.id
                 FROM {s}.jobs AS h, target
-                WHERE target.unique_key IS NOT NULL AND h.unique_key = target.unique_key AND h.state IN ({active})
-                    AND h.id <> target.id
+                WHERE target.unique_key IS NOT NULL AND h.unique_key = target.unique_key AND h.namespace = @namespace
+                    AND h.state IN ({active}) AND h.id <> target.id
                 LIMIT 1
             ), changed AS (
                 UPDATE {s}.jobs AS j
@@ -672,7 +691,7 @@ internal sealed class StoreSql
             CROSS JOIN LATERAL (
                 SELECT t.at FROM {s}.job_transitions AS t WHERE t.job_id = j.id ORDER BY t.id DESC LIMIT 1
             ) AS latest
-            WHERE j.state = {deadLettered}
+            WHERE j.state = {deadLettered} AND j.namespace = @namespace
                 AND (@after IS NULL OR lpad(j.id::text, 19, '0') COLLATE "C" > @after)
                 AND (@names IS NULL OR j.name = ANY(@names))
                 AND (@queue IS NULL OR j.queue = @queue)
@@ -690,7 +709,8 @@ internal sealed class StoreSql
         // entries are bounded and ordered by the whole key, which within one tag is the ids' order. Equalities on the
         // index name and value would position the scan by them alone, so a page after the cursor would read every entry
         // before it; a bare comparison of job_id lets job_index_job serve the cursor, reading every entry past it of every
-        // value. Every job id sorts after '' in the "C" collation.
+        // value. Every job id sorts after '' in the "C" collation. The namespace is judged on the job alone: an entry's
+        // job is in the namespace that wrote the entry, and a filter on the entry would read each entry's row.
         QueryDeadLetteredJobsByTag = $"""
             SELECT j.id
             FROM {s}.job_index AS x
@@ -700,7 +720,7 @@ internal sealed class StoreSql
             ) AS latest
             WHERE (x.index_name, x.value, x.job_id) > ('{IJobIndex.TagIndex}', @tag, coalesce(@after, ''))
                 AND (x.index_name, x.value) <= ('{IJobIndex.TagIndex}', @tag)
-                AND j.state = {deadLettered}
+                AND j.state = {deadLettered} AND j.namespace = @namespace
                 AND (@names IS NULL OR j.name = ANY(@names))
                 AND (@queue IS NULL OR j.queue = @queue)
                 AND (@from IS NULL OR latest.at >= @from)
@@ -715,7 +735,7 @@ internal sealed class StoreSql
             WITH target AS (
                 SELECT {JobColumns("j")}
                 FROM {s}.jobs AS j
-                WHERE j.id = @id
+                WHERE j.id = @id AND j.namespace = @namespace
                 FOR UPDATE
             ), removed AS (
                 DELETE FROM {s}.jobs AS j
@@ -724,7 +744,7 @@ internal sealed class StoreSql
                 RETURNING j.id
             ), unindexed AS (
                 DELETE FROM {s}.job_index AS x
-                WHERE x.job_id = @job_id AND EXISTS (SELECT 1 FROM removed)
+                WHERE x.job_id = @job_id AND x.namespace = @namespace AND EXISTS (SELECT 1 FROM removed)
             )
             SELECT * FROM target
             """;
@@ -748,17 +768,18 @@ internal sealed class StoreSql
             """;
 
         RecordHeartbeat = $"""
-            INSERT INTO {s}.nodes (node, names, recurring_jobs, last_heartbeat_at)
-            VALUES (@node, @names, jsonb_object(@recurring_keys, @recurring_values), now())
+            INSERT INTO {s}.nodes (node, names, recurring_jobs, last_heartbeat_at, namespace)
+            VALUES (@node, @names, jsonb_object(@recurring_keys, @recurring_values), now(), @namespace)
             ON CONFLICT (node) DO UPDATE
-            SET names = excluded.names, recurring_jobs = excluded.recurring_jobs, last_heartbeat_at = excluded.last_heartbeat_at
+            SET names = excluded.names, recurring_jobs = excluded.recurring_jobs, last_heartbeat_at = excluded.last_heartbeat_at,
+                namespace = excluded.namespace
             """;
 
         ReturnUnroutableJobs = $"""
             WITH parked AS (
                 SELECT id
                 FROM {s}.jobs
-                WHERE state = {unroutable} AND name = ANY(@names)
+                WHERE state = {unroutable} AND name = ANY(@names) AND namespace = @namespace
                 ORDER BY id
                 LIMIT @max_count
                 FOR UPDATE SKIP LOCKED
@@ -780,15 +801,17 @@ internal sealed class StoreSql
         // committed before it, so no job is marked while a live node lists its name.
         LockNodesAgainstHeartbeats = $"LOCK TABLE {s}.nodes IN SHARE MODE";
 
+        // Only the namespace's live nodes route its jobs; a node that records no namespace is of a release before
+        // namespaces and counts as the default's.
         MarkUnroutableJobs = $"""
             WITH routable AS (
                 SELECT DISTINCT unnest(names) AS name
                 FROM {s}.nodes
-                WHERE last_heartbeat_at > now() - @node_lost_after
+                WHERE last_heartbeat_at > now() - @node_lost_after AND coalesce(namespace, '{StoreNamespace.Default}') = @namespace
             ), stale AS (
                 SELECT w.id, w.enqueued_at
                 FROM {s}.jobs AS w
-                WHERE w.state = {enqueued} AND w.enqueued_at < now() - @unroutable_after
+                WHERE w.state = {enqueued} AND w.enqueued_at < now() - @unroutable_after AND w.namespace = @namespace
                     AND NOT EXISTS (SELECT 1 FROM routable WHERE routable.name = w.name)
                 ORDER BY w.enqueued_at, w.id
                 LIMIT @max_count
@@ -806,30 +829,40 @@ internal sealed class StoreSql
             SELECT * FROM moved ORDER BY waited_since, id
             """;
 
-        GetNodes = $"SELECT node, names, recurring_jobs::text, last_heartbeat_at FROM {s}.nodes ORDER BY node";
+        // The namespace's nodes, and every node of a release before namespaces, which records none: a node refuses to
+        // start in a namespace other than the default beside a live one of those. A starting node may read the nodes
+        // before it migrates, so the read works on a schema from before the column too, where no node records one.
+        GetNodes = $"""
+            SELECT node, names, recurring_jobs::text, last_heartbeat_at, recorded.namespace
+            FROM {s}.nodes AS n
+            CROSS JOIN LATERAL (SELECT to_jsonb(n) ->> 'namespace' AS namespace) AS recorded
+            WHERE recorded.namespace = @namespace OR recorded.namespace IS NULL
+            ORDER BY node
+            """;
 
         GetSchedulingLag = $"""
             SELECT now(), min(j.enqueued_at)
             FROM {s}.jobs AS j
-            WHERE j.state = {enqueued}
+            WHERE j.state = {enqueued} AND j.namespace = @namespace
                 AND NOT (SELECT maintenance_on FROM {s}.store_state)
                 AND NOT EXISTS (SELECT 1 FROM {s}.queues AS c WHERE c.name = j.queue AND c.is_paused)
             """;
 
-        GetQueueDepths = $"SELECT j.queue, count(*) FROM {s}.jobs AS j WHERE j.state = {enqueued} GROUP BY j.queue";
+        GetQueueDepths = $"SELECT j.queue, count(*) FROM {s}.jobs AS j WHERE j.state = {enqueued} AND j.namespace = @namespace GROUP BY j.queue";
 
         // One statement, so one snapshot: a row per state that has jobs, each carrying the window's counts and now(); a
         // single row with no state when no job is stored. The window is capped at the earliest .NET time, which keeps
-        // now() minus it inside PostgreSQL's range.
+        // now() minus it inside PostgreSQL's range. Transitions carry no namespace: they count by their job's.
         var failedAttemptReasons = string.Join(", ", JobCounts.FailedAttemptReasons.Order().Select(static reason => Number(reason)));
         GetJobCounts = $"""
             WITH recent AS (
                 SELECT count(*) FILTER (WHERE t.to_state = {succeeded}) AS succeeded,
                     count(*) FILTER (WHERE t.reason IN ({failedAttemptReasons})) AS failed_attempts
                 FROM {s}.job_transitions AS t
+                JOIN {s}.jobs AS j ON j.id = t.job_id AND j.namespace = @namespace
                 WHERE t.at > now() - least(@window, now() - {MinTime}) AND t.at <= now()
             ), states AS (
-                SELECT j.state, count(*) AS count FROM {s}.jobs AS j GROUP BY j.state
+                SELECT j.state, count(*) AS count FROM {s}.jobs AS j WHERE j.namespace = @namespace GROUP BY j.state
             )
             SELECT now(), recent.succeeded, recent.failed_attempts, states.state, states.count
             FROM recent
@@ -841,7 +874,8 @@ internal sealed class StoreSql
         QueryJobs = $"""
             SELECT {SummaryColumns("j")}
             FROM {s}.jobs AS j
-            WHERE (@after_id IS NULL OR j.id < @after_id)
+            WHERE j.namespace = @namespace
+                AND (@after_id IS NULL OR j.id < @after_id)
                 AND (@after IS NULL OR lpad(j.id::text, 19, '0') COLLATE "C" < @after)
                 AND (@state IS NULL OR j.state = @state)
                 AND (@names IS NULL OR j.name = ANY(@names))
@@ -860,7 +894,8 @@ internal sealed class StoreSql
         // under, one key probe per entry walked. A common value with a filter few of its jobs pass costs a probe per
         // entry, bounded by the value's entries rather than the table. The entries are bounded and ordered by the whole
         // key, as in QueryDeadLetteredJobsByTag and for the same reason; every job id sorts before '~' in the "C"
-        // collation, as a JobId holds only '-', '_', digits and lowercase letters.
+        // collation, as a JobId holds only '-', '_', digits and lowercase letters. The namespace is judged on the job, as
+        // in QueryDeadLetteredJobsByTag.
         QueryJobsByIndex = $"""
             SELECT {SummaryColumns("j")}
             FROM {s}.job_index AS x
@@ -870,6 +905,7 @@ internal sealed class StoreSql
                 AND (@also_value IS NULL OR EXISTS (
                     SELECT 1 FROM {s}.job_index AS y
                     WHERE y.index_name = @also_index AND y.value = @also_value AND y.job_id = x.job_id))
+                AND j.namespace = @namespace
                 AND (@state IS NULL OR j.state = @state)
                 AND (@names IS NULL OR j.name = ANY(@names))
                 AND (@queue IS NULL OR j.queue = @queue)
@@ -890,7 +926,8 @@ internal sealed class StoreSql
             "@max_queued_occurrences, @max_run_all_occurrences, @active_from, @active_until";
 
         // A starting node reads the recurring jobs before it migrates, so the read works on a schema from before the
-        // occurrence maximums and validity windows too, reading 1, or no bound, for a column not added yet.
+        // occurrence maximums, validity windows and namespaces too, reading 1, no bound, or the default namespace for a
+        // column not added yet.
         GetRecurringJobs = $"""
             SELECT name, origin, state, state_before_orphan, job_name, schedule, time_mode, time_zone, misfire_policy,
                 overlap_policy, orphan_policy, allow_runtime_override, payload, definition_hash, next_run_at,
@@ -898,28 +935,34 @@ internal sealed class StoreSql
                 coalesce((to_jsonb(r) ->> 'max_run_all_occurrences')::integer, 1),
                 (to_jsonb(r) ->> 'active_from')::timestamptz, (to_jsonb(r) ->> 'active_until')::timestamptz, version
             FROM {s}.recurring_jobs AS r
+            WHERE coalesce(to_jsonb(r) ->> 'namespace', '{StoreNamespace.Default}') = @namespace
             ORDER BY name
             """;
 
+        // Names are unique across the store, so a name another namespace holds is not added either; the caller tells
+        // the two apart with RecurringJobNamespace.
         AddRecurringJob = $"""
-            INSERT INTO {s}.recurring_jobs ({RecurringColumns})
-            VALUES ({RecurringValues}, nextval('{s}.recurring_versions'))
+            INSERT INTO {s}.recurring_jobs ({RecurringColumns}, namespace)
+            VALUES ({RecurringValues}, nextval('{s}.recurring_versions'), @namespace)
             ON CONFLICT (name) DO NOTHING
             """;
+
+        RecurringJobNamespace = $"SELECT namespace FROM {s}.recurring_jobs WHERE name = @name";
 
         // A trigger lands only while maintenance is off and the NextRunAt it read has come by the database's clock. Time
         // is the statement's, not the transaction's: the write runs after the locks it waited for.
         ReplaceRecurringJob = $"""
             UPDATE {s}.recurring_jobs
             SET ({RecurringColumns}) = ({RecurringValues}, nextval('{s}.recurring_versions'))
-            WHERE name = @name AND version = @read_version AND (@lands_before IS NULL OR statement_timestamp() < @lands_before)
+            WHERE name = @name AND namespace = @namespace AND version = @read_version
+                AND (@lands_before IS NULL OR statement_timestamp() < @lands_before)
                 AND (NOT @is_trigger OR (NOT (SELECT maintenance_on FROM {s}.store_state) AND @read_next_run_at <= statement_timestamp()))
             RETURNING version
             """;
 
         GetDueRecurringJobs = $"""
             SELECT {RecurringColumns} FROM {s}.recurring_jobs
-            WHERE state = {Number(RecurringJobState.Active)} AND next_run_at <= now()
+            WHERE state = {Number(RecurringJobState.Active)} AND next_run_at <= now() AND namespace = @namespace
             ORDER BY next_run_at, name
             LIMIT @max_count
             """;
@@ -934,8 +977,8 @@ internal sealed class StoreSql
             WITH started AS (
                 SELECT o.id, o.state, j.id AS job_id, j.state AS job_state
                 FROM {s}.recurring_occurrences AS o
-                JOIN {s}.jobs AS j ON j.occurrence_id = o.id AND j.state IN ({active})
-                WHERE o.name = @name
+                JOIN {s}.jobs AS j ON j.occurrence_id = o.id AND j.state IN ({active}) AND j.namespace = @namespace
+                WHERE o.name = @name AND o.namespace = @namespace
                 ORDER BY j.id
                 FOR UPDATE OF j
             )
@@ -943,7 +986,7 @@ internal sealed class StoreSql
             UNION ALL
             SELECT o.id, o.state, NULL, NULL
             FROM {s}.recurring_occurrences AS o
-            WHERE o.name = @name AND o.state = {Number(RecurringOccurrenceState.Waiting)}
+            WHERE o.name = @name AND o.namespace = @namespace AND o.state = {Number(RecurringOccurrenceState.Waiting)}
             ORDER BY 1
             """;
 
@@ -952,18 +995,17 @@ internal sealed class StoreSql
             WITH occurrence AS (
                 INSERT INTO {s}.recurring_occurrences (name, state, skip_reason, scheduled_for, job_name, payload, queue,
                     priority, max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state,
-                    concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters)
+                    concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters, namespace)
                 VALUES (@name, @state, @skip_reason, coalesce(@scheduled_for, now()), @job_name, @payload, @queue,
                     @priority, @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state,
                     @concurrency_key, @rate_limit_key, @long_running, @tags, @correlation_id,
-                    jsonb_object(@parameter_keys, @parameter_values))
+                    jsonb_object(@parameter_keys, @parameter_values), @namespace)
                 RETURNING id, name, state, skip_reason, scheduled_for
             ), outcome AS (
-                INSERT INTO {s}.recurring_outcomes AS r (name, kind, occurrence_id, scheduled_for, job_id, skip_reason, at)
-                SELECT name, {Number(RecurringJobOutcomeKind.Skipped)}, id, scheduled_for, NULL, skip_reason, now()
+                INSERT INTO {s}.recurring_outcomes AS r (name, kind, occurrence_id, scheduled_for, job_id, skip_reason, at, namespace)
+                SELECT name, {Number(RecurringJobOutcomeKind.Skipped)}, id, scheduled_for, NULL, skip_reason, now(), @namespace
                 FROM occurrence WHERE state = {Number(RecurringOccurrenceState.Skipped)}
-                ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, occurrence_id = excluded.occurrence_id,
-                    scheduled_for = excluded.scheduled_for, job_id = excluded.job_id, skip_reason = excluded.skip_reason, at = excluded.at
+                {OutcomeConflict}
             )
             SELECT id, scheduled_for FROM occurrence
             """;
@@ -973,7 +1015,7 @@ internal sealed class StoreSql
                 parent_id, trace_parent, trace_state, concurrency_key, rate_limit_key, coalesce(long_running, false),
                 coalesce(tags, ARRAY[]::text[]), correlation_id, coalesce(parameters, jsonb_build_object())::text
             FROM {s}.recurring_occurrences
-            WHERE id = @occurrence_id AND state = {Number(RecurringOccurrenceState.Waiting)}
+            WHERE id = @occurrence_id AND namespace = @namespace AND state = {Number(RecurringOccurrenceState.Waiting)}
             """;
 
         // Enqueues the occurrence's job, as CreateJob enqueues one without a time, and records the occurrence started
@@ -982,11 +1024,11 @@ internal sealed class StoreSql
             WITH job AS (
                 INSERT INTO {s}.jobs AS j (name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
                     max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, occurrence_id,
-                    concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters)
+                    concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters, namespace)
                 VALUES (@name, @queue, @priority, {enqueued}, @payload, now(), now(), {nextEnqueueOrder},
                     @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @occurrence_id,
                     @concurrency_key, @rate_limit_key, @long_running, @tags, @correlation_id,
-                    jsonb_object(@parameter_keys, @parameter_values))
+                    jsonb_object(@parameter_keys, @parameter_values), @namespace)
                 RETURNING {JobColumns("j")}
             ), linked AS (
                 UPDATE {s}.recurring_occurrences AS o
@@ -995,7 +1037,7 @@ internal sealed class StoreSql
                     parent_id = NULL, trace_parent = NULL, trace_state = NULL, concurrency_key = NULL, rate_limit_key = NULL,
                     long_running = NULL, tags = NULL, correlation_id = NULL, parameters = NULL
                 FROM job
-                WHERE o.id = @occurrence_id
+                WHERE o.id = @occurrence_id AND o.namespace = @namespace
             ), recorded AS (
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
                 SELECT id, NULL, {enqueued}, now(), @node, {Number(JobTransitionReason.Created)} FROM job
@@ -1013,43 +1055,49 @@ internal sealed class StoreSql
                     rate_limit_key = NULL, long_running = NULL, tags = NULL, correlation_id = NULL, parameters = NULL
                 WHERE o.id IN (
                     SELECT id FROM {s}.recurring_occurrences
-                    WHERE name = @name AND state = {Number(RecurringOccurrenceState.Waiting)}
+                    WHERE name = @name AND namespace = @namespace AND state = {Number(RecurringOccurrenceState.Waiting)}
                     ORDER BY id
                     LIMIT @max_count)
                 RETURNING o.id, o.name, o.skip_reason, o.scheduled_for
             ), outcome AS (
-                INSERT INTO {s}.recurring_outcomes AS r (name, kind, occurrence_id, scheduled_for, job_id, skip_reason, at)
-                SELECT DISTINCT ON (name) name, {Number(RecurringJobOutcomeKind.Skipped)}, id, scheduled_for, NULL::bigint, skip_reason, now()
+                INSERT INTO {s}.recurring_outcomes AS r (name, kind, occurrence_id, scheduled_for, job_id, skip_reason, at, namespace)
+                SELECT DISTINCT ON (name) name, {Number(RecurringJobOutcomeKind.Skipped)}, id, scheduled_for, NULL::bigint, skip_reason, now(),
+                    @namespace
                 FROM skipped
                 ORDER BY name, id DESC
-                ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, occurrence_id = excluded.occurrence_id,
-                    scheduled_for = excluded.scheduled_for, job_id = excluded.job_id, skip_reason = excluded.skip_reason, at = excluded.at
+                {OutcomeConflict}
             )
             SELECT id, scheduled_for FROM skipped ORDER BY id
             """;
 
         GetNamesWithWaitingOccurrences = $"""
             SELECT DISTINCT name FROM {s}.recurring_occurrences
-            WHERE state = {Number(RecurringOccurrenceState.Waiting)}
+            WHERE state = {Number(RecurringOccurrenceState.Waiting)} AND namespace = @namespace
             ORDER BY name
             """;
 
-        RecurringJobExists = $"SELECT EXISTS (SELECT 1 FROM {s}.recurring_jobs WHERE name = @name)";
+        RecurringJobExists = $"SELECT EXISTS (SELECT 1 FROM {s}.recurring_jobs WHERE name = @name AND namespace = @namespace)";
 
         GetOccurrences = $"""
             SELECT id, state, scheduled_for, job_id, skip_reason
             FROM {s}.recurring_occurrences
-            WHERE name = @name
+            WHERE name = @name AND namespace = @namespace
             ORDER BY id
             """;
 
-        GetLastOutcome = $"SELECT kind, occurrence_id, scheduled_for, job_id, skip_reason, at FROM {s}.recurring_outcomes WHERE name = @name";
+        GetLastOutcome = $"""
+            SELECT kind, occurrence_id, scheduled_for, job_id, skip_reason, at
+            FROM {s}.recurring_outcomes
+            WHERE name = @name AND namespace = @namespace
+            """;
 
         InsertMiss = $"""
             INSERT INTO {s}.recurring_misses (name, first_missed, last_missed, missed_count, dropped_count, dropped_by,
-                recorded_at, occurrence_ids, occurrence_states, occurrence_skip_reasons, occurrence_scheduled_for, occurrence_job_ids)
+                recorded_at, occurrence_ids, occurrence_states, occurrence_skip_reasons, occurrence_scheduled_for, occurrence_job_ids,
+                namespace)
             VALUES (@name, @first_missed, @last_missed, @missed_count, @dropped_count, @dropped_by, now(),
-                @occurrence_ids, @occurrence_states, @occurrence_skip_reasons, @occurrence_scheduled_for, @occurrence_job_ids)
+                @occurrence_ids, @occurrence_states, @occurrence_skip_reasons, @occurrence_scheduled_for, @occurrence_job_ids,
+                @namespace)
             RETURNING id, recorded_at
             """;
 
@@ -1057,7 +1105,7 @@ internal sealed class StoreSql
             SELECT id, name, first_missed, last_missed, missed_count, dropped_count, dropped_by, recorded_at,
                 occurrence_ids, occurrence_states, occurrence_skip_reasons, occurrence_scheduled_for, occurrence_job_ids
             FROM {s}.recurring_misses
-            WHERE id > @after
+            WHERE id > @after AND namespace = @namespace
             ORDER BY id
             LIMIT @max_count
             """;
@@ -1067,7 +1115,7 @@ internal sealed class StoreSql
             DELETE FROM {s}.recurring_misses
             WHERE id IN (
                 SELECT id FROM {s}.recurring_misses
-                WHERE recorded_at < now() - @retention
+                WHERE recorded_at < now() - @retention AND namespace = @namespace
                 ORDER BY recorded_at, id
                 LIMIT @max_count
                 FOR UPDATE SKIP LOCKED)
@@ -1075,11 +1123,13 @@ internal sealed class StoreSql
 
         RemoveRecurringJob = $"""
             DELETE FROM {s}.recurring_jobs
-            WHERE name = @name AND version = @read_version AND (@lands_before IS NULL OR statement_timestamp() < @lands_before)
+            WHERE name = @name AND namespace = @namespace AND version = @read_version
+                AND (@lands_before IS NULL OR statement_timestamp() < @lands_before)
             """;
 
+        // The primary key has no namespace: an entry another namespace holds for the same job id is not added again.
         AddIndexEntry = $"""
-            INSERT INTO {s}.job_index (index_name, value, job_id) VALUES (@index_name, @value, @job_id)
+            INSERT INTO {s}.job_index (index_name, value, job_id, namespace) VALUES (@index_name, @value, @job_id, @namespace)
             ON CONFLICT DO NOTHING
             """;
 
@@ -1091,7 +1141,7 @@ internal sealed class StoreSql
             WITH target AS (
                 SELECT j.id, j.tags
                 FROM {s}.jobs AS j
-                WHERE j.id = @id AND j.state = {processing} AND j.lease_token = @lease_token
+                WHERE j.id = @id AND j.namespace = @namespace AND j.state = {processing} AND j.lease_token = @lease_token
                 FOR UPDATE
             ), added AS (
                 UPDATE {s}.jobs AS j
@@ -1100,25 +1150,28 @@ internal sealed class StoreSql
                 WHERE j.id = target.id AND NOT (@tag = ANY(target.tags)) AND cardinality(target.tags) < {NewJob.MaxTagCount}
                 RETURNING j.id
             ), indexed AS (
-                INSERT INTO {s}.job_index (index_name, value, job_id)
-                SELECT '{IJobIndex.TagIndex}', @tag, lpad(added.id::text, 19, '0') FROM added
+                INSERT INTO {s}.job_index (index_name, value, job_id, namespace)
+                SELECT '{IJobIndex.TagIndex}', @tag, lpad(added.id::text, 19, '0'), @namespace FROM added
                 ON CONFLICT DO NOTHING
             )
             SELECT @tag = ANY(target.tags), EXISTS (SELECT 1 FROM added)
             FROM target
             """;
 
-        RemoveIndexEntry = $"DELETE FROM {s}.job_index WHERE index_name = @index_name AND value = @value AND job_id = @job_id";
+        RemoveIndexEntry = $"""
+            DELETE FROM {s}.job_index
+            WHERE index_name = @index_name AND value = @value AND job_id = @job_id AND namespace = @namespace
+            """;
 
         QueryIndex = $"""
             SELECT job_id
             FROM {s}.job_index
-            WHERE index_name = @index_name AND value = @value AND (@after IS NULL OR job_id > @after)
+            WHERE index_name = @index_name AND value = @value AND (@after IS NULL OR job_id > @after) AND namespace = @namespace
             ORDER BY job_id
             LIMIT @size
             """;
 
-        CountIndex = $"SELECT count(*) FROM {s}.job_index WHERE index_name = @index_name AND value = @value";
+        CountIndex = $"SELECT count(*) FROM {s}.job_index WHERE index_name = @index_name AND value = @value AND namespace = @namespace";
 
         var awaiting = Number(JobState.Awaiting);
         var batchConditions = string.Join(", ", Number(ContinuationCondition.OnBatchSucceeded), Number(ContinuationCondition.OnBatchCompleted));
@@ -1154,7 +1207,7 @@ internal sealed class StoreSql
         LockExpiredJobs = $"""
             SELECT j.id
             FROM {s}.jobs AS j
-            WHERE {expired}
+            WHERE j.namespace = @namespace AND {expired}
             ORDER BY j.id
             LIMIT @max_count
             FOR UPDATE SKIP LOCKED
@@ -1164,12 +1217,12 @@ internal sealed class StoreSql
         RemoveExpiredJobs = $"""
             WITH removed AS (
                 DELETE FROM {s}.jobs AS j
-                WHERE j.id = ANY(@ids) AND {expired}
+                WHERE j.id = ANY(@ids) AND j.namespace = @namespace AND {expired}
                 RETURNING {JobColumns("j")}
             ), unindexed AS (
                 DELETE FROM {s}.job_index AS x
                 USING removed
-                WHERE x.job_id = lpad(removed.id::text, 19, '0')
+                WHERE x.job_id = lpad(removed.id::text, 19, '0') AND x.namespace = @namespace
             )
             SELECT * FROM removed ORDER BY id
             """;
@@ -1188,7 +1241,7 @@ internal sealed class StoreSql
         ResolveContinuations = $"""
             WITH RECURSIVE parents AS (
                 SELECT p.id, p.state FROM {s}.jobs AS p
-                WHERE p.id = ANY(@ids) AND p.state IN ({finished})
+                WHERE p.id = ANY(@ids) AND p.namespace = @namespace AND p.state IN ({finished})
             ), resolved AS (
                 SELECT c.id,
                     CASE WHEN p.state = {cancelled} OR (p.state = {succeeded} AND c.continuation_condition = {onFailure})
@@ -1200,13 +1253,14 @@ internal sealed class StoreSql
                     1 AS depth
                 FROM parents AS p
                 JOIN {s}.jobs AS c ON c.parent_id = lpad(p.id::text, 19, '0')
-                WHERE c.state = {awaiting} AND c.continuation_condition IS NOT NULL
+                WHERE c.state = {awaiting} AND c.continuation_condition IS NOT NULL AND c.namespace = @namespace
                     AND NOT (p.state = {deadLettered} AND c.continuation_condition = {onSuccess})
                 UNION ALL
                 SELECT c.id, {cancelled}, {Number(JobTransitionReason.ParentCancelled)}, r.depth + 1
                 FROM resolved AS r
                 JOIN {s}.jobs AS c ON c.parent_id = lpad(r.id::text, 19, '0')
                 WHERE r.to_state = {cancelled} AND c.state = {awaiting} AND c.continuation_condition IS NOT NULL
+                    AND c.namespace = @namespace
             ), locked AS (
                 SELECT j.id
                 FROM {s}.jobs AS j
@@ -1241,13 +1295,13 @@ internal sealed class StoreSql
             WITH RECURSIVE chain AS (
                 SELECT j.id, j.state, j.continuation_condition, j.parent_id, 0 AS depth
                 FROM {s}.jobs AS j
-                WHERE j.id = @id
+                WHERE j.id = @id AND j.namespace = @namespace
                 UNION ALL
                 SELECT a.id, a.state, a.continuation_condition, a.parent_id, c.depth + 1
                 FROM chain AS c
                 JOIN {s}.jobs AS a
                     ON a.id = CASE WHEN c.state = {awaiting} AND c.continuation_condition IS NOT NULL THEN c.parent_id::bigint END
-                WHERE a.id < c.id
+                WHERE a.id < c.id AND a.namespace = @namespace
             )
             SELECT chain.depth, j.state
             FROM chain
@@ -1266,19 +1320,20 @@ internal sealed class StoreSql
             WITH holder AS (
                 SELECT j.id
                 FROM {s}.jobs AS j
-                WHERE @unique_key IS NOT NULL AND j.unique_key = @unique_key AND j.state IN ({active})
+                WHERE @unique_key IS NOT NULL AND j.unique_key = @unique_key AND j.namespace = @namespace AND j.state IN ({active})
                 LIMIT 1
             ), job AS (
                 INSERT INTO {s}.jobs (name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
                     max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key, continuation_condition,
-                    concurrency_key, rate_limit_key, long_running, batch_id, tags, correlation_id, parameters)
+                    concurrency_key, rate_limit_key, long_running, batch_id, tags, correlation_id, parameters, namespace)
                 SELECT @name, @queue, @priority, @state, @payload, now(),
                     CASE WHEN @state = {enqueued} THEN now() END,
                     CASE WHEN @state = {enqueued} THEN {nextEnqueueOrder} END,
                     @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @unique_key, @condition,
                     @concurrency_key, @rate_limit_key, @long_running, @batch_id, @tags,
-                    coalesce((SELECT c.correlation_id FROM {s}.jobs AS c WHERE c.id = @continues), @correlation_id),
-                    jsonb_object(@parameter_keys, @parameter_values)
+                    coalesce((SELECT c.correlation_id FROM {s}.jobs AS c WHERE c.id = @continues AND c.namespace = @namespace),
+                        @correlation_id),
+                    jsonb_object(@parameter_keys, @parameter_values), @namespace
                 WHERE NOT EXISTS (SELECT 1 FROM holder)
                 ON CONFLICT DO NOTHING
                 RETURNING id, state, tags, correlation_id
@@ -1309,18 +1364,23 @@ internal sealed class StoreSql
 
         // Stored open with no member yet: its members, written next in the same transaction, carry its id, and
         // SetBatchMembers records how many were created and the state that leaves.
-        InsertBatch = $"INSERT INTO {s}.batches (name, state, member_count, created_at) VALUES (@name, {batchOpen}, 0, now()) RETURNING id";
+        InsertBatch = $"""
+            INSERT INTO {s}.batches (name, state, member_count, created_at, namespace)
+            VALUES (@name, {batchOpen}, 0, now(), @namespace)
+            RETURNING id
+            """;
 
-        SetBatchMembers = $"UPDATE {s}.batches SET state = @state, member_count = @member_count WHERE id = @id";
+        SetBatchMembers = $"UPDATE {s}.batches SET state = @state, member_count = @member_count WHERE id = @id AND namespace = @namespace";
 
-        GetBatch = $"SELECT {BatchColumns("b")} FROM {s}.batches AS b WHERE b.id = @id";
+        GetBatch = $"SELECT {BatchColumns("b")} FROM {s}.batches AS b WHERE b.id = @id AND b.namespace = @namespace";
 
         // The ids of the batches of the members @ids names that are finished, by the statement's snapshot; and the
         // batches @batch_ids names, for a member whose row is gone. An array, so each batch is one probe of its key
         // rather than a join the planner may walk the batches' key for.
         var memberBatches = $"""
             ARRAY(SELECT j.batch_id FROM {s}.jobs AS j
-                WHERE j.id = ANY(@ids) AND j.batch_id IS NOT NULL AND j.continuation_condition IS NULL AND j.state IN ({finished}))
+                WHERE j.id = ANY(@ids) AND j.namespace = @namespace AND j.batch_id IS NOT NULL AND j.continuation_condition IS NULL
+                    AND j.state IN ({finished}))
             """;
         const string GivenBatches = "@batch_ids";
 
@@ -1331,7 +1391,7 @@ internal sealed class StoreSql
         // its batch, the batch's continuations.
         string LockBatches(string targets) => $"""
             SELECT b.id FROM {s}.batches AS b
-            WHERE b.id = ANY({targets}) AND b.state <> {batchSucceeded}
+            WHERE b.id = ANY({targets}) AND b.namespace = @namespace AND b.state <> {batchSucceeded}
             ORDER BY b.id
             FOR UPDATE OF b
             """;
@@ -1342,7 +1402,8 @@ internal sealed class StoreSql
         // the usual case, costs one probe of the members' index by state; one with a dead-lettered or cancelled member,
         // a second; only a batch none of whose stored members is either has its succeeded members counted, to tell a
         // deleted member. The update moves a batch only from the state it was decided from. One row per batch moved,
-        // with each continuation it released, or nulls for none.
+        // with each continuation it released, or nulls for none. A batch's members and continuations are in its
+        // namespace, so they are found by its id alone, which keeps the members' probes on their index.
         string MoveBatches(string targets) => $"""
             WITH decided AS MATERIALIZED (
                 SELECT b.id, b.state AS from_state,
@@ -1362,7 +1423,7 @@ internal sealed class StoreSql
                         WHEN b.state = {batchOpen} THEN {batchCompleted}
                     END AS to_state
                 FROM {s}.batches AS b
-                WHERE b.id = ANY({targets}) AND b.state <> {batchSucceeded}
+                WHERE b.id = ANY({targets}) AND b.namespace = @namespace AND b.state <> {batchSucceeded}
             ), moved AS (
                 UPDATE {s}.batches AS b
                 SET state = d.to_state
@@ -1412,15 +1473,15 @@ internal sealed class StoreSql
                 FROM {s}.jobs AS c
                 WHERE c.parent_id = ANY(ARRAY(
                         SELECT lpad(r.parent::text, 19, '0') FROM unnest(@parent_ids) AS r(parent)
-                        WHERE (SELECT p.id FROM {s}.jobs AS p WHERE p.id = r.parent) IS NULL))
-                    AND c.state = {awaiting} AND c.continuation_condition IS NOT NULL
+                        WHERE (SELECT p.id FROM {s}.jobs AS p WHERE p.id = r.parent AND p.namespace = @namespace) IS NULL))
+                    AND c.state = {awaiting} AND c.continuation_condition IS NOT NULL AND c.namespace = @namespace
                 UNION ALL
                 SELECT c.id, {Number(JobTransitionReason.BatchRemoved)}, NULL::bigint, c.batch_id
                 FROM {s}.jobs AS c
                 WHERE c.batch_id = ANY(ARRAY(
                         SELECT r.batch FROM unnest(@batch_ids) AS r(batch)
-                        WHERE (SELECT b.id FROM {s}.batches AS b WHERE b.id = r.batch) IS NULL))
-                    AND c.state = {awaiting} AND c.continuation_condition IN ({batchConditions})
+                        WHERE (SELECT b.id FROM {s}.batches AS b WHERE b.id = r.batch AND b.namespace = @namespace) IS NULL))
+                    AND c.state = {awaiting} AND c.continuation_condition IN ({batchConditions}) AND c.namespace = @namespace
             ), cancelled AS (
                 SELECT id, reason, root_job, root_batch, 1 AS depth FROM roots
                 UNION ALL
@@ -1429,6 +1490,7 @@ internal sealed class StoreSql
                 CROSS JOIN LATERAL (
                     SELECT c.id FROM {s}.jobs AS c
                     WHERE c.parent_id = lpad(r.id::text, 19, '0') AND c.state = {awaiting} AND c.continuation_condition IS NOT NULL
+                        AND c.namespace = @namespace
                     OFFSET 0) AS c
             ), locked AS (
                 SELECT j.id
@@ -1463,7 +1525,7 @@ internal sealed class StoreSql
             WITH candidate AS (
                 SELECT b.id
                 FROM {s}.batches AS b
-                WHERE b.state <> {batchOpen} AND b.id <> ALL(@skipped)
+                WHERE b.state <> {batchOpen} AND b.namespace = @namespace AND b.id <> ALL(@skipped)
                     AND NOT EXISTS (
                         SELECT 1 FROM {s}.jobs AS m
                         WHERE m.batch_id = b.id AND m.continuation_condition IS NULL AND NOT ({Expired("m")}))
@@ -1483,7 +1545,7 @@ internal sealed class StoreSql
             ), locked AS (
                 SELECT b.id
                 FROM {s}.batches AS b
-                WHERE b.id = ANY(ARRAY(SELECT id FROM taken)) AND b.state <> {batchOpen}
+                WHERE b.id = ANY(ARRAY(SELECT id FROM taken)) AND b.namespace = @namespace AND b.state <> {batchOpen}
                 ORDER BY b.id
                 FOR UPDATE OF b SKIP LOCKED
             ), members AS (
@@ -1507,6 +1569,7 @@ internal sealed class StoreSql
         LockBatchContinuations = $"""
             SELECT c.id FROM {s}.jobs AS c
             WHERE c.batch_id = ANY(@batch_ids) AND c.state = {awaiting} AND c.continuation_condition IN ({batchConditions})
+                AND c.namespace = @namespace
             ORDER BY c.id
             FOR UPDATE OF c
             """;
@@ -1519,7 +1582,7 @@ internal sealed class StoreSql
             WITH removable AS (
                 SELECT {BatchColumns("b")}
                 FROM {s}.batches AS b
-                WHERE b.id = ANY(@batch_ids) AND b.state <> {batchOpen}
+                WHERE b.id = ANY(@batch_ids) AND b.namespace = @namespace AND b.state <> {batchOpen}
                     AND NOT EXISTS (
                         SELECT 1 FROM {s}.jobs AS m
                         WHERE m.batch_id = b.id AND m.continuation_condition IS NULL AND NOT ({Expired("m")}))
@@ -1535,7 +1598,7 @@ internal sealed class StoreSql
             ), unindexed AS (
                 DELETE FROM {s}.job_index AS x
                 USING removed
-                WHERE x.job_id = lpad(removed.id::text, 19, '0')
+                WHERE x.job_id = lpad(removed.id::text, 19, '0') AND x.namespace = @namespace
             )
             SELECT {BatchColumns("r")}, removed.*
             FROM removable AS r
@@ -1648,6 +1711,9 @@ internal sealed class StoreSql
     public string GetRecurringJobs { get; }
 
     public string AddRecurringJob { get; }
+
+    /// <summary>The namespace that holds a recurring job's name, for an add that found the name taken.</summary>
+    public string RecurringJobNamespace { get; }
 
     public string ReplaceRecurringJob { get; }
 

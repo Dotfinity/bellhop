@@ -58,13 +58,13 @@ public sealed class RecurringScaleTests(PostgresServer server)
 
         // The plan a prepared statement settles on after its first runs, whatever the batch size.
         await using (var prepare = new NpgsqlCommand(
-            $"SET plan_cache_mode = force_generic_plan; PREPARE due_read(integer) AS {Sql.GetDueRecurringJobs.Replace("@max_count", "$1", StringComparison.Ordinal)}",
+            $"SET plan_cache_mode = force_generic_plan; PREPARE due_read(integer, text) AS {Sql.GetDueRecurringJobs.Replace("@max_count", "$1", StringComparison.Ordinal).Replace("@namespace", "$2", StringComparison.Ordinal)}",
             connection))
         {
             await prepare.ExecuteNonQueryAsync(Ct);
         }
 
-        var generic = await QueryPlan.ExplainAsync(connection, $"EXECUTE due_read({RecurringTrigger.BatchSize})", "ANALYZE, BUFFERS");
+        var generic = await QueryPlan.ExplainAsync(connection, $"EXECUTE due_read({RecurringTrigger.BatchSize}, 'default')", "ANALYZE, BUFFERS");
         Report($"Generic plan, {generic.Buffers} buffers:\n{generic.Describe()}");
         ShouldReadTheNextRunIndexAsARange(generic);
         generic.ActualRows.Should().Be(Due);

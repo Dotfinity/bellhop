@@ -31,9 +31,10 @@ public sealed class TestDatabase : IAsyncDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    /// <summary>A store on this database, as <c>UsePostgres</c> creates it.</summary>
-    internal PostgreSqlJobStore CreateStore(string schema = "bellhop", ILoggerFactory? loggerFactory = null) =>
-        new(ConnectionString, new PostgreSqlStoreOptions { Schema = schema }, loggerFactory ?? NullLoggerFactory.Instance);
+    /// <summary>A store on this database, as <c>UsePostgres</c> creates it, in the default namespace unless one is given.</summary>
+    internal PostgreSqlJobStore CreateStore(
+        string schema = "bellhop", ILoggerFactory? loggerFactory = null, string namespaceName = Storage.StoreNamespace.Default) =>
+        new(ConnectionString, new PostgreSqlStoreOptions { Schema = schema }, loggerFactory ?? NullLoggerFactory.Instance, namespaceName);
 
     /// <summary>A store on this database with the schema migrated, for tests of the store's operations.</summary>
     internal async Task<PostgreSqlJobStore> CreateMigratedStoreAsync()
