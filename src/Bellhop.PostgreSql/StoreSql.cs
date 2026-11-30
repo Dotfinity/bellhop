@@ -73,11 +73,15 @@ internal sealed class StoreSql
 
         // Records the outcome of each occurrence's job that the source CTE moved into a finished state, replacing the
         // name's last one; of two jobs of one name in the same statement, the later occurrence's. Outcomes are kept by
-        // name, unique across the store, so a name's outcome moves to the namespace that records the latest one.
-        const string OutcomeConflict =
+        // name, unique across the store, so a name's outcome moves to the namespace that records the latest one; but
+        // not while another namespace holds the name, whose outcome a late job of an occurrence the writing namespace
+        // created before it removed the name must not replace.
+        string OutcomeConflict =
             "ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, occurrence_id = excluded.occurrence_id, " +
             "scheduled_for = excluded.scheduled_for, job_id = excluded.job_id, skip_reason = excluded.skip_reason, " +
-            "at = excluded.at, namespace = excluded.namespace";
+            "at = excluded.at, namespace = excluded.namespace " +
+            $"WHERE NOT EXISTS (SELECT 1 FROM {s}.recurring_jobs AS holder " +
+            "WHERE holder.name = excluded.name AND holder.namespace <> excluded.namespace)";
         string RecordOutcomes(string source) => $"""
             {source}_outcome AS (
                 INSERT INTO {s}.recurring_outcomes AS r (name, kind, occurrence_id, scheduled_for, job_id, skip_reason, at, namespace)

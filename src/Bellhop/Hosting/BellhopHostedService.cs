@@ -21,8 +21,8 @@ namespace Bellhop.Hosting;
 /// checks that need no store, the mapped dashboards' among them (the host has already validated the options), the
 /// store connection, the schema check, the store's support of the node's namespace, the checks that read stored data,
 /// the migration, the check for live nodes that record no namespace, the reconciliation on a worker node, and only then
-/// running and the worker. The two namespace checks apply only to a namespace other than the default. The host's start waits for all of it, so any failure fails the host's
-/// start.
+/// running and the worker. The two namespace checks apply only to a namespace other than the default. The host's start
+/// waits for all of it, so any failure fails the host's start.
 /// </para>
 /// <para>
 /// Except when the store cannot be reached: then the host's start completes, so a store outage does not keep the

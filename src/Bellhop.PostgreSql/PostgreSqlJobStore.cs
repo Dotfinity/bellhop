@@ -29,8 +29,9 @@ namespace Bellhop.PostgreSql;
 /// takes as a parameter: it sees, claims and changes only that namespace's jobs, batches, index entries and recurring
 /// jobs, and judges only its nodes. Another namespace's job id answers as an id never created. Queues, the maintenance
 /// pause, throttles, alerts and the notification channel are the whole schema's. Job ids are unique across the schema,
-/// and so are recurring job names. <see cref="ForNamespace"/> gives a store of another namespace over the same
-/// connections.
+/// and so are recurring job names. An index entry is for one of the namespace's own jobs: entries are keyed by index,
+/// value and job id across the schema, so one added for another namespace's job id is not supported.
+/// <see cref="ForNamespace"/> gives a store of another namespace over the same connections.
 /// </para>
 /// <para>
 /// Every decision about time (due jobs, claims, leases, live nodes) uses the database's clock, <c>now()</c>, so nodes

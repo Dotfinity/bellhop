@@ -35,6 +35,8 @@ internal sealed class RecurringReconciler(
     /// </summary>
     public const int MaxStartAttempts = 100;
 
+    private const string PassDone = "Bellhop reconciled the other recurring jobs";
+
     // The problems of the last reload refused, so a reload that stays refused pass after pass is logged once.
     private string? _lastRefusal;
 
@@ -43,7 +45,10 @@ internal sealed class RecurringReconciler(
     /// origin whose hash differs from this node's declaration. Every other stored job, of any origin or state, is left
     /// as it is.
     /// </summary>
-    /// <exception cref="InvalidOperationException">A write kept losing; see <see cref="MaxStartAttempts"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A write kept losing (see <see cref="MaxStartAttempts"/>), or the store refused a declared job, such as one whose
+    /// name another application's namespace holds.
+    /// </exception>
     public async Task ReconcileAtStartAsync(IJobStore store, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -55,7 +60,7 @@ internal sealed class RecurringReconciler(
         var stored = ByName(await ReadAsync(store, ct).ConfigureAwait(false));
         foreach (var job in code.Declared.Values.OrderBy(j => j.Name, StringComparer.Ordinal))
         {
-            await ApplyAtStartAsync(store, job, stored.GetValueOrDefault(job.Name), ct).ConfigureAwait(false);
+            await ApplyAtStartAsync(store, job, stored.GetValueOrDefault(job.Name), refused: null, ct).ConfigureAwait(false);
         }
     }
 
@@ -67,15 +72,18 @@ internal sealed class RecurringReconciler(
     /// reads again.
     /// </summary>
     /// <exception cref="AggregateException">
-    /// A schedule could not be evaluated: its job was left as it is, and every other job was reconciled first.
+    /// A schedule could not be evaluated, or the store refused to add a declared job, such as one whose name another
+    /// application's namespace holds: that job was left as it is, and every other job was reconciled first.
     /// </exception>
     public async Task ReconcilePassAsync(IJobStore store, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(store);
-        await ApplyConfigurationChangeAsync(store, ct).ConfigureAwait(false);
+        var refused = new List<(string Name, Exception Failure)>();
+        await ApplyConfigurationChangeAsync(store, refused, ct).ConfigureAwait(false);
         var stored = await ReadAsync(store, ct).ConfigureAwait(false);
         if (code.Declared.Count == 0 && stored.All(j => j.Origin == RecurringJobOrigin.Runtime))
         {
+            ThrowIfAnyLeft(PassDone, [], refused);
             return;
         }
 
@@ -96,17 +104,11 @@ internal sealed class RecurringReconciler(
         {
             if (TryEvaluate(job.Name, () => job.Create(now), unevaluable, out var created))
             {
-                await AddAsync(store, created, ct).ConfigureAwait(false);
+                await AddAsync(store, created, refused, ct).ConfigureAwait(false);
             }
         }
 
-        if (unevaluable.Count > 0)
-        {
-            throw new AggregateException(
-                $"Bellhop reconciled the other recurring jobs, but could not evaluate the schedule of {unevaluable.Count} " +
-                "of them on this node, so it left those as they are.",
-                unevaluable);
-        }
+        ThrowIfAnyLeft(PassDone, unevaluable, refused);
     }
 
     /// <summary>
@@ -118,10 +120,49 @@ internal sealed class RecurringReconciler(
     /// it once no running worker node declares it. The heartbeat duty calls it before each heartbeat, so the node
     /// publishes what it applied before another node can judge the stored jobs by its record; the pass calls it too.
     /// </summary>
-    /// <remarks>A reload that a failing store interrupts stays pending, so the next call applies it.</remarks>
+    /// <remarks>
+    /// A reload that a failing store interrupts stays pending, so the next call applies it. A job the store refuses to
+    /// add, such as one whose name another application's namespace holds, does not hold up the others: the reload is
+    /// applied, the call throws once the rest are stored, and each pass tries to add the job again.
+    /// </remarks>
+    /// <exception cref="AggregateException">The store refused to add a configured job; every other one was applied first.</exception>
     public async Task ApplyConfigurationChangeAsync(IJobStore store, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(store);
+        var refused = new List<(string Name, Exception Failure)>();
+        await ApplyConfigurationChangeAsync(store, refused, ct).ConfigureAwait(false);
+        ThrowIfAnyLeft("Bellhop applied the rest of the reloaded configuration", [], refused);
+    }
+
+    /// <summary>
+    /// Throws when a pass left jobs behind: those whose schedule could not be evaluated, and those the store refused to
+    /// add, each of which its inner exception names.
+    /// </summary>
+    private static void ThrowIfAnyLeft(string done, List<Exception> unevaluable, List<(string Name, Exception Failure)> refused)
+    {
+        if (unevaluable.Count == 0 && refused.Count == 0)
+        {
+            return;
+        }
+
+        var reasons = new List<string>(2);
+        if (unevaluable.Count > 0)
+        {
+            reasons.Add($"could not evaluate the schedule of {unevaluable.Count} of them on this node, so it left those as they are");
+        }
+
+        if (refused.Count > 0)
+        {
+            reasons.Add(
+                $"the store refused to add {refused.Count} that this node declares " +
+                $"({string.Join(", ", refused.Select(r => ConfigurationText.Quote(r.Name)))}), so they are not stored");
+        }
+
+        throw new AggregateException($"{done}, but {string.Join(", and ", reasons)}.", [.. unevaluable, .. refused.Select(r => r.Failure)]);
+    }
+
+    private async Task ApplyConfigurationChangeAsync(IJobStore store, List<(string Name, Exception Failure)> refused, CancellationToken ct)
+    {
         if (code.TakeConfigurationChange() is not { } change)
         {
             // No reload is pending, also when a refused one settled because the configuration went back to what applies;
@@ -173,7 +214,7 @@ internal sealed class RecurringReconciler(
 
         foreach (var job in changed)
         {
-            await ApplyAtStartAsync(store, job, stored.GetValueOrDefault(job.Name), ct).ConfigureAwait(false);
+            await ApplyAtStartAsync(store, job, stored.GetValueOrDefault(job.Name), refused, ct).ConfigureAwait(false);
         }
     }
 
@@ -183,14 +224,23 @@ internal sealed class RecurringReconciler(
         return quoted.Length == 0 ? "none" : quoted;
     }
 
-    private async Task ApplyAtStartAsync(IJobStore store, DeclaredRecurringJob job, RecurringJobRecord? current, CancellationToken ct)
+    /// <summary>
+    /// Stores the declared job as a start would. With <paramref name="refused"/>, a job the store refuses to add is
+    /// collected there rather than thrown, so it cannot hold up the jobs after it.
+    /// </summary>
+    private async Task ApplyAtStartAsync(
+        IJobStore store,
+        DeclaredRecurringJob job,
+        RecurringJobRecord? current,
+        List<(string Name, Exception Failure)>? refused,
+        CancellationToken ct)
     {
         for (var attempt = 1; ; attempt++)
         {
             if (current is null)
             {
                 var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
-                if (await AddAsync(store, job.Create(now), ct).ConfigureAwait(false))
+                if (await AddAsync(store, job.Create(now), refused, ct).ConfigureAwait(false))
                 {
                     return;
                 }
@@ -323,9 +373,26 @@ internal sealed class RecurringReconciler(
         }
     }
 
-    private async Task<bool> AddAsync(IJobStore store, RecurringJobRecord created, CancellationToken ct)
+    /// <summary>
+    /// Adds the job; false when a job with its name was stored first. With <paramref name="refused"/>, a refusal of the
+    /// store, such as a name another application's namespace holds, is collected there and settles the add (true)
+    /// instead of being thrown.
+    /// </summary>
+    private async Task<bool> AddAsync(
+        IJobStore store, RecurringJobRecord created, List<(string Name, Exception Failure)>? refused, CancellationToken ct)
     {
-        if (await store.AddRecurringJobAsync(created, ct).ConfigureAwait(false))
+        bool added;
+        try
+        {
+            added = await store.AddRecurringJobAsync(created, ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException exception) when (refused is not null)
+        {
+            refused.Add((created.Name, exception));
+            return true;
+        }
+
+        if (added)
         {
             BellhopLog.RecurringJobCreated(logger, created.Name, created.Schedule, created.NextRunAt);
             return true;

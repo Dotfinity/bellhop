@@ -578,6 +578,30 @@ internal static class NamespaceStoreChecks
             .Should().ThrowAsync<InvalidOperationException>("now a holds the name");
     }
 
+    public static async Task ALateJobOfAnOccurrenceFromBeforeTheNameMovedToB_LeavesBsLastOutcome_AndAReadsNoneAsync(
+        IJobStore a, IJobStore b, CancellationToken ct)
+    {
+        var now = await WholeSecondNowAsync(a, ct);
+        (await a.AddRecurringJobAsync(Recurring("a", "x", now.AddHours(1)), ct)).Should().BeTrue();
+        var aStarted = await a.CreateOccurrenceAsync(new NewOccurrence("x", new NewJob(Name, Payload("a", 1), Queue), OverlapPolicy.Skip), "trigger-a", ct);
+        var late = aStarted.Job!.Id;
+        var lateClaim = (await a.ClaimJobByIdAsync(late, "runner", Lease, ct)).Claimed!;
+        (await a.ReplaceRecurringAsync((await a.GetRecurringJobsAsync(ct)).Single(), null, ct)).Should().BeTrue("a removes \"x\" while its job runs");
+
+        (await b.AddRecurringJobAsync(Recurring("b", "x", now.AddHours(1)), ct)).Should().BeTrue("the name is free once a removed it");
+        var bStarted = await b.CreateOccurrenceAsync(new NewOccurrence("x", new NewJob(Name, Payload("b", 1), Queue), OverlapPolicy.Skip), "trigger-b", ct);
+        var bClaim = (await b.ClaimJobByIdAsync(bStarted.Job!.Id, "runner", Lease, ct)).Claimed!;
+        (await b.MarkJobSucceededAsync(bStarted.Job.Id, bClaim.LeaseToken, "runner", null, ct)).Should().NotBeNull();
+        var bOutcome = await b.GetLastOutcomeAsync("x", ct);
+        (bOutcome?.Kind, bOutcome?.JobId).Should().Be((RecurringJobOutcomeKind.Succeeded, bStarted.Job.Id), "b's occurrence succeeded");
+
+        (await a.MarkJobFailedAsync(late, lateClaim.LeaseToken, "runner", Failure, null, JobTransitionReason.PermanentFailure, null, ct))
+            .Should().NotBeNull("a's job of the occurrence a created before it removed \"x\" finishes late");
+
+        (await b.GetLastOutcomeAsync("x", ct)).Should().Be(bOutcome, "a's late job does not replace the outcome of b, which holds the name");
+        (await a.GetLastOutcomeAsync("x", ct)).Should().BeNull("\"x\" is b's now, and so is its last outcome");
+    }
+
     /// <summary>One job of <paramref name="store"/> in each state its own calls can put a job in, each with its state's number as its payload count.</summary>
     private static async Task<Dictionary<JobState, JobId>> JobsInEveryStateAsync(IJobStore store, string side, CancellationToken ct)
     {

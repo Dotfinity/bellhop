@@ -175,8 +175,9 @@ public sealed class BellhopOptions
 
     /// <summary>
     /// How many worker nodes of this node's <see cref="Namespace"/> must have sent a heartbeat within
-    /// <see cref="NodeLostAfter"/> for a worker node's health check to pass; fewer report every worker node Unhealthy at once. 1 by default, which never fails because the
-    /// reporting node counts itself; from 1 to 1,000. Nodes without the worker neither check nor count.
+    /// <see cref="NodeLostAfter"/> for a worker node's health check to pass; fewer report every worker node Unhealthy
+    /// at once. 1 by default, which never fails because the reporting node counts itself; from 1 to 1,000. Nodes
+    /// without the worker neither check nor count.
     /// </summary>
     public int MinNodesAlive { get; set; } = 1;
 

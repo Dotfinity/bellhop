@@ -80,12 +80,13 @@ namespace Bellhop.Storage;
 /// with their occurrences, outcomes and misses, and node records (with those that record none,
 /// <see cref="GetNodesAsync"/>). Unique keys are held per namespace. Another namespace's job or batch id is answered
 /// exactly as an id that was never created, and a continuation of another namespace's job has an unknown parent; job
-/// and batch ids are unique across the whole store, so one never names jobs of two namespaces. Every namespace shares, by name: the queue pauses and concurrency limits, the maintenance pause,
-/// the throttles with their recorded starts (a limit or a Max counts the jobs of every namespace), the notification
-/// lease, rules and deliveries, and the news that ends <see cref="WaitForWorkAsync"/>, which may then be another
-/// namespace's. Recurring job names are unique across the whole store: a name one namespace holds is not another's to
-/// add (<see cref="AddRecurringJobAsync"/>). A store that keeps namespaces reports
-/// <see cref="StoreCapabilities.Namespaces"/>; any other keeps only the default one, <see cref="StoreNamespace.Default"/>.
+/// and batch ids are unique across the whole store, so one never names jobs of two namespaces. Every namespace shares,
+/// by name: the queue pauses and concurrency limits, the maintenance pause, the throttles with their recorded starts (a
+/// limit or a Max counts the jobs of every namespace), the notification lease, rules and deliveries, and the news that
+/// ends <see cref="WaitForWorkAsync"/>, which may then be another namespace's. Recurring job names are unique across the
+/// whole store: a name one namespace holds is not another's to add (<see cref="AddRecurringJobAsync"/>). A store that
+/// keeps namespaces reports <see cref="StoreCapabilities.Namespaces"/>; any other keeps only the default one,
+/// <see cref="StoreNamespace.Default"/>.
 /// </para>
 /// </remarks>
 public interface IJobStore : IJobIndex
@@ -165,9 +166,10 @@ public interface IJobStore : IJobIndex
     /// A job with a <see cref="NewJob.UniqueKey"/> is stored only when no active job holds that key: none that is
     /// <see cref="JobState.Scheduled"/>, <see cref="JobState.Enqueued"/>, <see cref="JobState.Processing"/>,
     /// <see cref="JobState.Awaiting"/>, <see cref="JobState.Failed"/> or <see cref="JobState.Unroutable"/> in the store's
-    /// namespace, whatever its name or queue. Keys are compared ordinally. When one does, the call stores nothing and returns that job's id as
-    /// <see cref="JobCreationOutcome.Duplicate"/>, leaving the job as it was, whatever the policy; the caller fails the
-    /// call under <see cref="DuplicatePolicy.Error"/>. The one exception: under <see cref="DuplicatePolicy.ReplaceSchedule"/>,
+    /// namespace, whatever its name or queue. Keys are compared ordinally. When one does, the call stores nothing and
+    /// returns that job's id as <see cref="JobCreationOutcome.Duplicate"/>, leaving the job as it was, whatever the
+    /// policy; the caller fails the call under <see cref="DuplicatePolicy.Error"/>. The one exception: under
+    /// <see cref="DuplicatePolicy.ReplaceSchedule"/>,
     /// a job with a time or a delay whose key a <see cref="JobState.Scheduled"/> job holds moves that job's scheduledAt to
     /// the requested time, past or future, and changes nothing else, so it stays scheduled until it is promoted; the call
     /// returns its id as <see cref="JobCreationOutcome.Rescheduled"/> and records no transition, as the state does not

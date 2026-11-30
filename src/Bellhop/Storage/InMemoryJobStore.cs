@@ -114,9 +114,6 @@ public sealed class InMemoryJobStore : IJobStore
     // batch without a scan of the jobs.
     private readonly Dictionary<string, StoredBatch> _batches = new(StringComparer.Ordinal);
 
-    // The outcome last recorded for each recurring job name, written by the occurrences themselves.
-    private readonly Dictionary<string, RecurringJobOutcome> _lastOutcomes = new(StringComparer.Ordinal);
-
     // Every recorded miss of every recurring job name, by id.
     private readonly SortedList<long, RecurringMiss> _misses = [];
 
@@ -1034,11 +1031,11 @@ public sealed class InMemoryJobStore : IJobStore
                 return Task.FromResult(false);
             }
 
-            if (_shared.Stores.Values.Any(store => store != this && store._recurring.ContainsKey(job.Name)))
+            if (IsRecurringNameHeldElsewhere(job.Name))
             {
                 throw new InvalidOperationException(
-                    $"The recurring job \"{job.Name}\" cannot be stored: recurring job names are unique across the store, " +
-                    "and another application's namespace holds this one. Give the recurring job another name.");
+                    $"The recurring job \"{job.Name}\" cannot be added: recurring job names are unique across the store, and " +
+                    "another application's namespace holds this one. Give the recurring job another name.");
             }
 
             StoreRecurring(job);
@@ -1166,7 +1163,11 @@ public sealed class InMemoryJobStore : IJobStore
 
         lock (_shared.Gate)
         {
-            return Task.FromResult(_lastOutcomes.GetValueOrDefault(recurringJobName));
+            return Task.FromResult(
+                _shared.LastOutcomes.TryGetValue(recurringJobName, out var last) &&
+                string.Equals(last.Namespace, _namespace, StringComparison.Ordinal)
+                    ? last.Outcome
+                    : null);
         }
     }
 
@@ -2675,6 +2676,24 @@ public sealed class InMemoryJobStore : IJobStore
         occurrence.State == RecurringOccurrenceState.Waiting ||
         (occurrence.JobId is { } id && _jobs.GetValueOrDefault(id) is { } job && IsUnfinished(job.State));
 
+    /// <summary>Whether another namespace of the store holds a recurring job with the name.</summary>
+    private bool IsRecurringNameHeldElsewhere(string name) =>
+        _shared.Stores.Values.Any(store => store != this && store._recurring.ContainsKey(name));
+
+    /// <summary>
+    /// Records an outcome of one of this namespace's occurrences as the name's last. Outcomes are kept by name across the
+    /// store, as the PostgreSQL store keeps them, so the name's outcome is the namespace's that recorded it last; but
+    /// while another namespace holds the name, a late job of an occurrence this one created before it removed the name
+    /// does not replace that namespace's outcome.
+    /// </summary>
+    private void RecordOutcome(string name, RecurringJobOutcome outcome)
+    {
+        if (!_shared.LastOutcomes.ContainsKey(name) || !IsRecurringNameHeldElsewhere(name))
+        {
+            _shared.LastOutcomes[name] = (_namespace, outcome);
+        }
+    }
+
     /// <summary>Whether a job in the state is unfinished for overlap: every state but Succeeded, DeadLettered, Cancelled and Unroutable.</summary>
     private static bool IsUnfinished(JobState state) =>
         state is not (JobState.Succeeded or JobState.DeadLettered or JobState.Cancelled or JobState.Unroutable);
@@ -2692,7 +2711,7 @@ public sealed class InMemoryJobStore : IJobStore
             _occurrences.Add(name, earlier);
         }
 
-        var created = new StoredOccurrence(++_shared.LastOccurrenceId, name, occurrence.ScheduledFor ?? now, occurrence.Job, _lastOutcomes);
+        var created = new StoredOccurrence(++_shared.LastOccurrenceId, name, occurrence.ScheduledFor ?? now, occurrence.Job, RecordOutcome);
         var inTheWay = earlier.Where(IsInTheWay).ToList();
         var cancellations = new List<JobCancellation>();
         JobInfo? started = null;
@@ -3361,11 +3380,11 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <summary>
-    /// An occurrence as the store holds it; only code under the store's lock touches it. It records its own outcomes in
-    /// <paramref name="lastOutcomes"/>, the store's.
+    /// An occurrence as the store holds it; only code under the store's lock touches it. It records its own outcomes
+    /// through <paramref name="recordOutcome"/>, its store's.
     /// </summary>
     private sealed class StoredOccurrence(
-        long id, string recurringJobName, DateTimeOffset scheduledFor, NewJob job, Dictionary<string, RecurringJobOutcome> lastOutcomes)
+        long id, string recurringJobName, DateTimeOffset scheduledFor, NewJob job, Action<string, RecurringJobOutcome> recordOutcome)
     {
         // Kept only until the occurrence starts: a waiting occurrence enqueues the job it was created with.
         private NewJob? _job = job;
@@ -3390,10 +3409,10 @@ public sealed class InMemoryJobStore : IJobStore
             State = RecurringOccurrenceState.Skipped;
             SkipReason = reason;
             _job = null;
-            lastOutcomes[recurringJobName] = new RecurringJobOutcome
+            recordOutcome(recurringJobName, new RecurringJobOutcome
             {
                 Kind = RecurringJobOutcomeKind.Skipped, OccurrenceId = Id, ScheduledFor = scheduledFor, SkipReason = reason, At = at,
-            };
+            });
         }
 
         /// <summary>Records the outcome when the occurrence's job enters a state that is one.</summary>
@@ -3408,10 +3427,10 @@ public sealed class InMemoryJobStore : IJobStore
             };
             if (kind is { } outcome)
             {
-                lastOutcomes[recurringJobName] = new RecurringJobOutcome
+                recordOutcome(recurringJobName, new RecurringJobOutcome
                 {
                     Kind = outcome, OccurrenceId = Id, ScheduledFor = scheduledFor, JobId = jobId, At = at,
-                };
+                });
             }
         }
 
@@ -3443,7 +3462,9 @@ public sealed class InMemoryJobStore : IJobStore
 
         public TimeProvider TimeProvider { get; }
 
-        /// <summary>The store of each namespace, created on its first use; the default namespace's is the constructed one.</summary>
+        /// <summary>
+        /// The store of each namespace, created on its first use; the default namespace's is the constructed one.
+        /// </summary>
         public Dictionary<string, InMemoryJobStore> Stores { get; } = new(StringComparer.Ordinal);
 
         // Only the queues that are paused or limited.
@@ -3463,6 +3484,10 @@ public sealed class InMemoryJobStore : IJobStore
         // The latest starts of each rate-limited key, earliest first, at most its Limit of them: at a recorded start fewer
         // than Limit lie in the window, so every start in the window is among the latest Limit, whatever the window.
         public Dictionary<string, List<DateTimeOffset>> Starts { get; } = new(StringComparer.Ordinal);
+
+        // The outcome last recorded for each recurring job name, with the namespace that recorded it; written by the
+        // occurrences themselves (RecordOutcome).
+        public Dictionary<string, (string Namespace, RecurringJobOutcome Outcome)> LastOutcomes { get; } = new(StringComparer.Ordinal);
 
         public NotificationLease? NotificationLease { get; set; }
 

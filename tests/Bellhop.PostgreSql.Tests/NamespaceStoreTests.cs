@@ -152,6 +152,13 @@ public sealed class NamespaceStoreTests(PostgresServer server)
     public Task RecurringJobNames_AreUniqueAcrossTheStore_SoAAddingANameBHolds_ThrowsWithoutNamingBsNamespace_UntilBRemovesIt(string a, string b) =>
         RunAsync(a, b, (x, y, ct) => RecurringJobNames_AreUniqueAcrossTheStore_SoAAddingANameBHolds_ThrowsWithoutNamingBsNamespace_UntilBRemovesItAsync(x, y, b, ct));
 
+    [Theory]
+    [Trait("Req", "INV-125")]
+    [Trait("Req", "TECH-37")]
+    [MemberData(nameof(Pairs))]
+    public Task ALateJobOfAnOccurrenceFromBeforeTheNameMovedToB_LeavesBsLastOutcome_AndAReadsNone(string a, string b) =>
+        RunAsync(a, b, ALateJobOfAnOccurrenceFromBeforeTheNameMovedToB_LeavesBsLastOutcome_AndAReadsNoneAsync);
+
     [Fact]
     [Trait("Req", "TECH-37")]
     [Trait("Req", "INV-125")]
