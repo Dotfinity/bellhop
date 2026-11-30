@@ -21,8 +21,11 @@ internal sealed class TimerRecordingClock(FakeTimeProvider inner) : TimeProvider
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
-        Timers.Enqueue((inner.GetUtcNow(), dueTime));
-        return inner.CreateTimer(callback, state, dueTime, period);
+        // Recorded once the timer exists, so a test that sees it and then moves the clock always fires it.
+        var startedAt = inner.GetUtcNow();
+        var timer = inner.CreateTimer(callback, state, dueTime, period);
+        Timers.Enqueue((startedAt, dueTime));
+        return timer;
     }
 
     /// <summary>When the node started its timers of <paramref name="dueTime"/>, oldest first.</summary>
