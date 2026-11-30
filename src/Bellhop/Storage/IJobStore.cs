@@ -73,6 +73,20 @@ namespace Bellhop.Storage;
 /// and entries; only <see cref="AddJobTagAsync"/> adds a tag. <see cref="GetJobAsync"/> returns them as
 /// <see cref="JobInfo.Tags"/>, <see cref="JobInfo.CorrelationId"/> and <see cref="JobInfo.Parameters"/>.
 /// </para>
+/// <para>
+/// A store is bound to one namespace when it is created, the node's (<see cref="BellhopOptions.Namespace"/>), and every
+/// member works within that namespace. The jobs it creates are the namespace's, and its claims, reads, writes, lists,
+/// counts and sweeps reach only the namespace's jobs, batches, continuations, secondary index entries, recurring jobs
+/// with their occurrences, outcomes and misses, and node records (with those that record none,
+/// <see cref="GetNodesAsync"/>). Unique keys are held per namespace. Another namespace's job or batch id is answered
+/// exactly as an id that was never created, and a continuation of another namespace's job has an unknown parent; job
+/// and batch ids are unique across the whole store, so one never names jobs of two namespaces. Every namespace shares, by name: the queue pauses and concurrency limits, the maintenance pause,
+/// the throttles with their recorded starts (a limit or a Max counts the jobs of every namespace), the notification
+/// lease, rules and deliveries, and the news that ends <see cref="WaitForWorkAsync"/>, which may then be another
+/// namespace's. Recurring job names are unique across the whole store: a name one namespace holds is not another's to
+/// add (<see cref="AddRecurringJobAsync"/>). A store that keeps namespaces reports
+/// <see cref="StoreCapabilities.Namespaces"/>; any other keeps only the default one, <see cref="StoreNamespace.Default"/>.
+/// </para>
 /// </remarks>
 public interface IJobStore : IJobIndex
 {
@@ -150,8 +164,8 @@ public interface IJobStore : IJobIndex
     /// <para>
     /// A job with a <see cref="NewJob.UniqueKey"/> is stored only when no active job holds that key: none that is
     /// <see cref="JobState.Scheduled"/>, <see cref="JobState.Enqueued"/>, <see cref="JobState.Processing"/>,
-    /// <see cref="JobState.Awaiting"/>, <see cref="JobState.Failed"/> or <see cref="JobState.Unroutable"/>, whatever its
-    /// name or queue. Keys are compared ordinally. When one does, the call stores nothing and returns that job's id as
+    /// <see cref="JobState.Awaiting"/>, <see cref="JobState.Failed"/> or <see cref="JobState.Unroutable"/> in the store's
+    /// namespace, whatever its name or queue. Keys are compared ordinally. When one does, the call stores nothing and returns that job's id as
     /// <see cref="JobCreationOutcome.Duplicate"/>, leaving the job as it was, whatever the policy; the caller fails the
     /// call under <see cref="DuplicatePolicy.Error"/>. The one exception: under <see cref="DuplicatePolicy.ReplaceSchedule"/>,
     /// a job with a time or a delay whose key a <see cref="JobState.Scheduled"/> job holds moves that job's scheduledAt to
@@ -683,8 +697,9 @@ public interface IJobStore : IJobIndex
 
     /// <summary>
     /// Records a heartbeat of a running worker node. Reads the store's clock once. The node's record gets that time as
-    /// its latest heartbeat and the heartbeat's names, replacing what the node's earlier heartbeat recorded. Nothing
-    /// else changes, so the call costs the same however many jobs the store holds.
+    /// its latest heartbeat, the heartbeat's names and the store's namespace (<see cref="NodeRecord.Namespace"/>),
+    /// replacing what the node's earlier heartbeat recorded. Nothing else changes, so the call costs the same however
+    /// many jobs the store holds.
     /// </summary>
     /// <remarks>
     /// Repeating a heartbeat is harmless: it moves the latest heartbeat on. A record is kept after its node stops
@@ -717,7 +732,8 @@ public interface IJobStore : IJobIndex
 
     /// <summary>
     /// Marks <see cref="JobState.Unroutable"/> the <see cref="JobState.Enqueued"/> jobs that have been enqueued for
-    /// longer than <paramref name="unroutableAfter"/> and whose name no live node's record lists. Reads the store's clock
+    /// longer than <paramref name="unroutableAfter"/> and whose name no live node's record lists, of the nodes that
+    /// belong to the store's namespace (<see cref="NodeRecord.BelongsTo"/>). Reads the store's clock
     /// once; changes only the state of the jobs it marks, and records each with reason
     /// <see cref="JobTransitionReason.Unroutable"/>. Attempt, payload, retryAt and lease are left as they were.
     /// </summary>
@@ -750,9 +766,16 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<JobInfo>> MarkUnroutableJobsAsync(
         TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct);
 
-    /// <summary>Reads every node record, live or lost, ordered by node id. Changes nothing.</summary>
+    /// <summary>
+    /// Reads every node record of the store's namespace, live or lost, and every record that names no namespace, ordered
+    /// by node id. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// A record with no namespace is a node of an earlier release, which sees every namespace's jobs; it is returned in
+    /// every namespace so a node can find it, and it counts as the default namespace's (<see cref="NodeRecord.BelongsTo"/>).
+    /// </remarks>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>The records; empty when no worker node has sent a heartbeat to this store.</returns>
+    /// <returns>The records; empty when no such worker node has sent a heartbeat to this store.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct);
 
@@ -771,7 +794,9 @@ public interface IJobStore : IJobIndex
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct);
 
-    /// <summary>Reads every recurring job, of every origin and state, ordered by name. Changes nothing.</summary>
+    /// <summary>
+    /// Reads every recurring job of the store's namespace, of every origin and state, ordered by name. Changes nothing.
+    /// </summary>
     /// <remarks>
     /// A starting node calls it before migrating, to check recurring job names, so it must work at every schema version
     /// the node accepts or migrates from: each job's name and origin are kept by every version. A store with no Bellhop
@@ -783,18 +808,25 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct);
 
     /// <summary>
-    /// Stores a new recurring job, only if no recurring job of any origin has its name: the store keeps at most one per
-    /// name however many callers on any number of nodes add it at once. The store gives the record a new version and
-    /// ignores the one it is given. Changes nothing else, but for an add that lands: any occurrence of the name still
-    /// waiting, which a trigger now that landed after the name's removal can leave, belongs to the removed job and is
-    /// skipped with <see cref="RecurringOccurrenceSkipReason.Removed"/> in the same step, as
-    /// <see cref="StartWaitingOccurrencesAsync"/> would skip it.
+    /// Stores a new recurring job in the store's namespace, only if no recurring job of any origin, in any namespace, has
+    /// its name: the store keeps at most one per name however many callers on any number of nodes add it at once. The
+    /// store gives the record a new version and ignores the one it is given. Changes nothing else, but for an add that
+    /// lands: any occurrence of the name still waiting, which a trigger now that landed after the name's removal can
+    /// leave, belongs to the removed job and is skipped with <see cref="RecurringOccurrenceSkipReason.Removed"/> in the
+    /// same step, as <see cref="StartWaitingOccurrencesAsync"/> would skip it.
     /// </summary>
     /// <param name="job">The recurring job.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>True when the job was stored; false when a recurring job with its name exists, which is left as it was.</returns>
+    /// <returns>
+    /// True when the job was stored; false when a recurring job with its name exists in the store's namespace, which is
+    /// left as it was.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="job"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="job"/> is not one every store can keep.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Another namespace holds a recurring job with the name, since names are unique across the store; nothing was
+    /// stored. The message does not name that namespace.
+    /// </exception>
     /// <exception cref="NotSupportedException">The store cannot keep something the job asks for; nothing was stored.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct);
@@ -972,7 +1004,8 @@ public interface IJobStore : IJobIndex
 
     /// <summary>
     /// Replaces or removes a recurring job, in one atomic compare-and-set: only when the stored job with the read job's
-    /// name still has the read job's version, so its state, NextRunAt and definition are all still what the writer read;
+    /// name, in the store's namespace, still has the read job's version, so its state, NextRunAt and definition are all
+    /// still what the writer read, and a write of a name another namespace holds loses as one of a name never stored;
     /// only while the store's clock is earlier than <see cref="RecurringJobWrite.LandsBefore"/>, when it is given; and,
     /// for a trigger, only while the maintenance pause is off and the job's NextRunAt has come by the store's clock, so a
     /// clock gone back since the read triggers nothing early. Reads the store's clock once. The replacement gets a new

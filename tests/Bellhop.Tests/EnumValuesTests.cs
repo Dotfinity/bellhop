@@ -46,7 +46,7 @@ public sealed class EnumValuesTests
         [typeof(RecurringMissDropReason)] = "MisfirePolicy=0 ScheduleChange=1 Paused=2 Orphaned=3 Removed=4",
         [typeof(RecurringOccurrenceSkipReason)] = "Overlap=0 QueueFull=1 Paused=2 Orphaned=3 Removed=4",
         [typeof(RecurringOccurrenceState)] = "Waiting=0 Started=1 Skipped=2",
-        [typeof(StoreCapabilities)] = "None=0 TransactionalEnqueue=1 PushNotifications=2 ResultStorage=4",
+        [typeof(StoreCapabilities)] = "None=0 TransactionalEnqueue=1 PushNotifications=2 ResultStorage=4 Namespaces=8",
         [typeof(TimeMode)] = "Utc=0 Local=1",
     };
 

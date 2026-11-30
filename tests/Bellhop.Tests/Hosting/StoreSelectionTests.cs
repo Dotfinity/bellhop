@@ -118,6 +118,66 @@ public sealed class StoreSelectionTests
         store.Disposals.Should().Be(0);
     }
 
+    [Theory]
+    [Trait("Req", "REQ-15")]
+    [Trait("Req", "INV-125")]
+    [InlineData("none", null)]
+    [InlineData("none", "orders")]
+    [InlineData("in-memory", null)]
+    [InlineData("in-memory", "orders")]
+    [InlineData("instance", null)]
+    [InlineData("instance", "orders")]
+    public async Task InMemoryStore_IsResolvedAsTheNodesNamespacesStore_BeforeAndAfterTheStart(string form, string? configured)
+    {
+        var instance = new InMemoryJobStore(new FakeTimeProvider());
+        var expectedNamespace = configured ?? StoreNamespace.Default;
+        using var host = HostingTesting.Build(
+            bellhop =>
+            {
+                _ = form switch
+                {
+                    "in-memory" => bellhop.UseInMemoryStore(),
+                    "instance" => bellhop.UseStore(instance),
+                    _ => bellhop,
+                };
+                bellhop.AddWorker();
+            },
+            configured is null ? null : new Dictionary<string, string?> { ["Bellhop:Namespace"] = configured });
+
+        var before = host.Services.GetRequiredService<IJobStore>();
+        await host.StartAsync(TestContext.Current.CancellationToken);
+
+        var store = before.Should().BeOfType<InMemoryJobStore>().Subject;
+        store.ForNamespace(expectedNamespace).Should().BeSameAs(store, "the store is bound to the node's namespace, {0}", expectedNamespace);
+        if (form == "instance")
+        {
+            store.Should().BeSameAs(instance.ForNamespace(expectedNamespace), "the given store is used in the node's namespace");
+        }
+
+        host.Services.GetRequiredService<IJobIndex>().Should().BeSameAs(store);
+        host.Services.GetRequiredService<IJobStore>().Should().BeSameAs(store, "the store resolved before the start is the one after it");
+        host.Node().Store.Should().BeSameAs(store);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-15")]
+    [Trait("Req", "INV-125")]
+    public async Task StoreInstanceOfAnotherType_IsUsedAsGivenUnderANamespace_AndNeverDisposedByTheHost()
+    {
+        var store = new DisposableJobStore(StoreCapabilities.Namespaces);
+        var host = HostingTesting.Build(bellhop => bellhop.UseStore(store).AddWorker(), new Dictionary<string, string?> { ["Bellhop:Namespace"] = "orders" });
+        host.Services.GetRequiredService<IJobStore>().Should().BeSameAs(store, "the application created the store for its namespace");
+
+        await host.StartAsync(TestContext.Current.CancellationToken);
+        host.Node().Store.Should().BeSameAs(store);
+        host.Services.GetRequiredService<IJobIndex>().Should().BeSameAs(store);
+        await host.StopAsync(TestContext.Current.CancellationToken);
+        host.Dispose();
+
+        store.Disposals.Should().Be(0, "the application owns a store it gave to UseStore, whatever the namespace");
+    }
+
     [Fact]
     [Trait("Req", "REQ-15")]
     public async Task StoreFromAFactory_IsDisposedOnce_WithTheHost()
@@ -219,7 +279,7 @@ public sealed class StoreSelectionTests
 }
 
 /// <summary>A store that counts how often it is disposed.</summary>
-internal sealed class DisposableJobStore : IJobStore, IDisposable
+internal sealed class DisposableJobStore(StoreCapabilities capabilities = StoreCapabilities.None) : IJobStore, IDisposable
 {
     public int Disposals { get; private set; }
 
@@ -231,7 +291,7 @@ internal sealed class DisposableJobStore : IJobStore, IDisposable
 
     public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<SchemaMigration>>([]);
 
-    public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => Task.FromResult(StoreCapabilities.None);
+    public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) => Task.FromResult(capabilities);
 
     public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct) => throw new NotSupportedException("This store keeps no jobs.");
 

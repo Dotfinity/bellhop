@@ -2,6 +2,7 @@ using Bellhop.Attributes;
 using Bellhop.Execution;
 using Bellhop.Jobs;
 using Bellhop.Serialization;
+using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 
 namespace Bellhop;
@@ -19,6 +20,23 @@ public sealed class BellhopOptions
 {
     /// <summary>The configuration section the options are read from.</summary>
     public const string SectionName = "Bellhop";
+
+    /// <summary>
+    /// Which namespace of the store this node works in; "default" by default. Applications that share one store each set
+    /// their own, and every node of one application sets the same. A node sees and claims only its namespace's jobs and
+    /// recurring jobs, and judges only its namespace's nodes; queue pauses, the maintenance pause, throttles and alerts
+    /// are shared by the whole store, by name. Recurring job names are unique across the store. It is read when the
+    /// node starts. Changing it moves the application to an empty namespace: its stored jobs and recurring jobs stay
+    /// in the old one.
+    /// </summary>
+    /// <remarks>
+    /// 1 to 32 lowercase letters a-z, digits 0-9 or underscores, starting with a letter (<see cref="StoreNamespace.IsValid"/>).
+    /// Set it only once every node of every application sharing the store runs a release that knows it: a node of an
+    /// earlier release sees every namespace's jobs. A node with another namespace than the default refuses to start
+    /// while such a node is alive, and with a store that does not keep namespaces
+    /// (<see cref="StoreCapabilities.Namespaces"/>).
+    /// </remarks>
+    public string Namespace { get; set; } = StoreNamespace.Default;
 
     /// <summary>How often an idle worker polls the store when nothing wakes it; 1 second by default, at most 1 day.</summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
@@ -156,8 +174,8 @@ public sealed class BellhopOptions
     public TimeSpan FailureWindow { get; set; } = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// How many worker nodes must have sent a heartbeat within <see cref="NodeLostAfter"/> for a worker node's health
-    /// check to pass; fewer report every worker node Unhealthy at once. 1 by default, which never fails because the
+    /// How many worker nodes of this node's <see cref="Namespace"/> must have sent a heartbeat within
+    /// <see cref="NodeLostAfter"/> for a worker node's health check to pass; fewer report every worker node Unhealthy at once. 1 by default, which never fails because the
     /// reporting node counts itself; from 1 to 1,000. Nodes without the worker neither check nor count.
     /// </summary>
     public int MinNodesAlive { get; set; } = 1;

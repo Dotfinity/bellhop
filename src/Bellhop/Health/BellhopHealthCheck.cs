@@ -195,7 +195,7 @@ internal sealed class BellhopHealthCheck(
         {
             var nodes = await store.GetNodesAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no list from GetNodesAsync; it must return its node records.");
-            var alive = nodes.Count(record => record.IsAliveAt(now, settings.NodeLostAfter));
+            var alive = nodes.Count(record => record.BelongsTo(settings.Namespace) && record.IsAliveAt(now, settings.NodeLostAfter));
             if (alive < settings.MinNodesAlive)
             {
                 unhealthy.Add(

@@ -23,7 +23,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 1001 | BuildToolingDetected | Information | Bellhop is not starting the node: this process is the build-time tool {Tool}, which runs the application only to read its services. |
 | 1002 | NodeStartFailed | Error | The Bellhop node failed to start. |
 | 1003 | NodeStopping | Debug | Bellhop node stopping. |
-| 1004 | NodeRunning | Information | Bellhop node running.   Store: {Store}, schema version {SchemaVersion} (expected {ExpectedSchemaVersion})   Registered: {Registered}   Worker: {Worker}   Jobs: {JobCount} registered   Recurring: {Recurring}   Dashboard: {Dashboard} |
+| 1004 | NodeRunning | Information | Bellhop node running.   Store: {Store}, namespace {Namespace}, schema version {SchemaVersion} (expected {ExpectedSchemaVersion})   Registered: {Registered}   Worker: {Worker}   Jobs: {JobCount} registered   Recurring: {Recurring}   Dashboard: {Dashboard} |
 | 1005 | InMemoryStoreInUse | Warning | Bellhop is using the in-memory store, because no store is configured, in the {Environment} environment. Its jobs are lost when the process stops and no other process sees them. Configure a store for anything but development. |
 | 1006 | RecurringJobsWithoutWorker | Warning | This node declares {Count} recurring jobs ({RecurringJobs}) but has no worker, so it will not create, update or keep those recurring jobs alive. Declare them on the worker nodes, or call AddWorker on this node. |
 | 1007 | NothingRegistered | Warning | Bellhop will do nothing on this node: none of the client, the worker and the alerts is registered, and the dashboard is not mapped. Call AddClient, AddWorker or AddAlerts in AddBellhop, or remove AddBellhop. |

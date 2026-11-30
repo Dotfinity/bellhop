@@ -64,7 +64,10 @@ public interface IRecurringJobManager
     /// A recurring job with the name is stored (<see cref="RecurringJobRejection.NameTaken"/>, naming its origin), or
     /// was added and removed again while the call ran (<see cref="RecurringJobRejection.Changed"/>).
     /// </exception>
-    /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The job type is not registered, the node is not running, or another application's namespace on the store holds a
+    /// recurring job with the name: recurring job names are unique across the store.
+    /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
     /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
     /// <exception cref="NotSupportedException">The store cannot keep one of the options, such as a MaxQueuedOccurrences other than 1; nothing was stored or changed.</exception>
@@ -98,7 +101,10 @@ public interface IRecurringJobManager
     /// (<see cref="RecurringJobRejection.Orphaned"/>), or kept changing while the call ran, or was added while it ran
     /// (<see cref="RecurringJobRejection.Changed"/>).
     /// </exception>
-    /// <exception cref="InvalidOperationException">The job type is not registered, or the node is not running.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The job type is not registered, the node is not running, or another application's namespace on the store holds a
+    /// recurring job with the name: recurring job names are unique across the store.
+    /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
     /// <exception cref="JobPayloadTooLargeException">The serialized job is larger than <see cref="BellhopOptions.PayloadHardLimit"/>.</exception>
     /// <exception cref="NotSupportedException">The store cannot keep one of the options, such as a MaxQueuedOccurrences other than 1; nothing was stored or changed.</exception>

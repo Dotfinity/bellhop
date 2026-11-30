@@ -17,6 +17,12 @@ public sealed class NodeRecord
     /// </summary>
     public IReadOnlyDictionary<string, string> RecurringJobs { get; init; } = ReadOnlyDictionary<string, string>.Empty;
 
+    /// <summary>
+    /// Gets the namespace the node works in (<see cref="BellhopOptions.Namespace"/>), or null for a node of a release
+    /// that records none, which works in every namespace at once: such a node counts as the default namespace's.
+    /// </summary>
+    public string? Namespace { get; init; }
+
     /// <summary>Gets when the store recorded the node's latest heartbeat, by the store's clock.</summary>
     public required DateTimeOffset LastHeartbeatAt { get; init; }
 
@@ -27,4 +33,14 @@ public sealed class NodeRecord
     /// <param name="storeTime">The store's current time.</param>
     /// <param name="nodeLostAfter">How long a node may go without a heartbeat before it is lost.</param>
     public bool IsAliveAt(DateTimeOffset storeTime, TimeSpan nodeLostAfter) => storeTime - LastHeartbeatAt < nodeLostAfter;
+
+    /// <summary>
+    /// Whether the node counts as one of <paramref name="namespaceName"/>'s: its namespace is that one, or it records none
+    /// and that one is the default.
+    /// </summary>
+    /// <param name="namespaceName">The namespace.</param>
+    public bool BelongsTo(string namespaceName) =>
+        Namespace is null
+            ? string.Equals(namespaceName, Storage.StoreNamespace.Default, StringComparison.Ordinal)
+            : string.Equals(Namespace, namespaceName, StringComparison.Ordinal);
 }

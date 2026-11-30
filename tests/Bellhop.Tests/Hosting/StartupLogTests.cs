@@ -173,7 +173,7 @@ public sealed class StartupLogTests
         summary.Level.Should().Be(LogLevel.Information);
         summary.Message.Should().Be(
             "Bellhop node running.\n" +
-            "  Store: RecordingJobStore, schema version 2 (expected 2)\n" +
+            "  Store: RecordingJobStore, namespace default, schema version 2 (expected 2)\n" +
             "  Registered: client yes, worker yes, alerts no, dashboard no\n" +
             "  Worker: queues critical, default; concurrency 6\n" +
             "  Jobs: 3 registered\n" +

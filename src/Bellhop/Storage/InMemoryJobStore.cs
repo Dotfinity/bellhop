@@ -25,12 +25,19 @@ namespace Bellhop.Storage;
 /// ids and lease tokens included. Nothing depends on hash order, random numbers or the real clock.
 /// </para>
 /// <para>
-/// Job ids, batch ids and lease tokens are per-instance counters written as 19 digits. Index queries page ids in ordinal order,
-/// which is the order the jobs were created in. Of the optional <see cref="StoreCapabilities"/> it reports only
-/// <see cref="StoreCapabilities.ResultStorage"/>.
+/// The instance the constructor creates is bound to the default namespace (<see cref="StoreNamespace.Default"/>). Given
+/// to UseStore, it is bound to the node's namespace (<see cref="BellhopOptions.Namespace"/>) over the same contents,
+/// so hosts given one instance under different namespaces share one store as <see cref="IJobStore"/> describes.
 /// </para>
 /// <para>
-/// Every call completes synchronously under one lock, so each is atomic and calls from several threads are safe.
+/// Job ids, batch ids and lease tokens are counters of the whole store, shared by its namespaces, written as 19 digits.
+/// Index queries page ids in ordinal order, which is the order the jobs were created in. Of the optional
+/// <see cref="StoreCapabilities"/> it reports <see cref="StoreCapabilities.ResultStorage"/> and
+/// <see cref="StoreCapabilities.Namespaces"/>.
+/// </para>
+/// <para>
+/// Every call completes synchronously under one lock, that of the whole store, so each is atomic and calls from several
+/// threads are safe.
 /// </para>
 /// </remarks>
 public sealed class InMemoryJobStore : IJobStore
@@ -64,12 +71,14 @@ public sealed class InMemoryJobStore : IJobStore
 
     private const int SchemaVersion = 1;
 
-    private readonly object _gate = new();
-
     /// <summary>Never completes: what a wait for work on this store waits for.</summary>
     private readonly Task _noNotification = new TaskCompletionSource().Task;
 
-    private readonly TimeProvider _timeProvider;
+    // What every namespace of the store shares. The fields below hold only this namespace's part: there is one instance
+    // per namespace (ForNamespace), so they are the namespace's, and another namespace's job id is simply not in them.
+    private readonly SharedState _shared;
+    private readonly string _namespace;
+
     private readonly Dictionary<(string Index, string Value), SortedSet<JobId>> _index = [];
     private readonly Dictionary<JobId, StoredJob> _jobs = [];
 
@@ -79,12 +88,8 @@ public sealed class InMemoryJobStore : IJobStore
     // Enqueued jobs by queue in claim order: exactly the jobs a claim can take.
     private readonly Dictionary<string, SortedSet<WaitingJob>> _enqueued = new(StringComparer.Ordinal);
 
-    // Only the queues that are paused or limited.
-    private readonly Dictionary<string, QueueSettings> _queues = new(StringComparer.Ordinal);
-
     // Unroutable jobs by name, oldest first: exactly the jobs a return can take.
     private readonly Dictionary<string, SortedSet<JobId>> _unroutable = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, NodeRecord> _nodes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, RecurringJobRecord> _recurring = new(StringComparer.Ordinal);
 
     // Active recurring jobs by NextRunAt: exactly the ones a trigger can find due.
@@ -115,36 +120,34 @@ public sealed class InMemoryJobStore : IJobStore
     // Every recorded miss of every recurring job name, by id.
     private readonly SortedList<long, RecurringMiss> _misses = [];
 
-    // Every notification delivery by id.
-    private readonly SortedList<long, NotificationDelivery> _deliveries = [];
-
-    // Only the concurrency keys with a Max set, and the rate-limit keys with a rate limit.
-    private readonly Dictionary<string, int> _concurrencyKeyMax = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, RateLimit> _rateLimits = new(StringComparer.Ordinal);
-
-    // The latest starts of each rate-limited key, earliest first, at most its Limit of them: at a recorded start fewer
-    // than Limit lie in the window, so every start in the window is among the latest Limit, whatever the window.
-    private readonly Dictionary<string, List<DateTimeOffset>> _starts = new(StringComparer.Ordinal);
-
-    private NotificationLease? _notificationLease;
-    private NotificationRuleSet? _notificationRules;
-    private long _lastDeliveryId;
-    private long _lastId;
-    private long _lastBatchId;
-    private long _lastOccurrenceId;
-    private long _lastMissId;
-    private long _lastLeaseToken;
-    private long _lastEnqueueOrder;
-    private long _lastRecurringVersion;
-    private bool _maintenance;
-
-    /// <summary>Creates an empty store.</summary>
+    /// <summary>Creates an empty store, bound to the default namespace.</summary>
     /// <param name="timeProvider">The store's clock.</param>
     /// <exception cref="ArgumentNullException"><paramref name="timeProvider"/> is null.</exception>
     public InMemoryJobStore(TimeProvider timeProvider)
+        : this(new SharedState(timeProvider), StoreNamespace.Default)
     {
-        ArgumentNullException.ThrowIfNull(timeProvider);
-        _timeProvider = timeProvider;
+    }
+
+    private InMemoryJobStore(SharedState shared, string namespaceName)
+    {
+        _shared = shared;
+        _namespace = namespaceName;
+        shared.Stores.Add(namespaceName, this);
+    }
+
+    /// <summary>
+    /// The store bound to <paramref name="namespaceName"/> over this store's contents: this instance for its own
+    /// namespace, and for any other the same instance at every call. Does no I/O.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="namespaceName"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="namespaceName"/> is not a valid namespace.</exception>
+    internal InMemoryJobStore ForNamespace(string namespaceName)
+    {
+        StoreNamespace.Validate(namespaceName, nameof(namespaceName));
+        lock (_shared.Gate)
+        {
+            return _shared.Stores.TryGetValue(namespaceName, out var store) ? store : new InMemoryJobStore(_shared, namespaceName);
+        }
     }
 
     /// <inheritdoc/>
@@ -177,7 +180,7 @@ public sealed class InMemoryJobStore : IJobStore
     public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult(StoreCapabilities.ResultStorage);
+        return Task.FromResult(StoreCapabilities.ResultStorage | StoreCapabilities.Namespaces);
     }
 
     /// <inheritdoc/>
@@ -187,7 +190,7 @@ public sealed class InMemoryJobStore : IJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             DateTimeOffset? scheduledAt = job.ScheduledAt;
@@ -236,7 +239,7 @@ public sealed class InMemoryJobStore : IJobStore
         NewJob.RequireBulkEnqueue(jobs, nameof(jobs));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             // Every holder is found, and an Error refusal thrown, before the first insert, so a refused call stores nothing.
             var holders = new StoredJob?[jobs.Count];
@@ -279,7 +282,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult(_jobs.GetValueOrDefault(jobId)?.ToInfo());
         }
@@ -292,7 +295,7 @@ public sealed class InMemoryJobStore : IJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             var promoted = new List<JobId>();
@@ -319,9 +322,9 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(claim);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
-            if (_maintenance)
+            if (_shared.Maintenance)
             {
                 return Task.FromResult<ClaimedJob?>(null);
             }
@@ -364,7 +367,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (FindHeld(jobId, leaseToken) is not { } job)
             {
@@ -406,7 +409,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult(_jobs.GetValueOrDefault(jobId)?.Result);
         }
@@ -422,7 +425,7 @@ public sealed class InMemoryJobStore : IJobStore
         var stored = parameters is null ? null : CopyParameters(parameters, nameof(parameters));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (FindHeld(jobId, leaseToken) is not { } job)
             {
@@ -470,7 +473,7 @@ public sealed class InMemoryJobStore : IJobStore
         var stored = parameters is null ? null : CopyParameters(parameters, nameof(parameters));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (FindHeld(jobId, leaseToken) is not { } job ||
                 (job.CancellationRequested && (retryDelay is not null || reason == JobTransitionReason.Timeout)))
@@ -504,7 +507,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult<IReadOnlyList<JobTransition>?>(_jobs.GetValueOrDefault(jobId)?.History.ToArray());
         }
@@ -517,7 +520,7 @@ public sealed class InMemoryJobStore : IJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
 
@@ -566,7 +569,7 @@ public sealed class InMemoryJobStore : IJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (FindHeld(jobId, leaseToken) is not { CancellationRequested: false } job)
             {
@@ -592,7 +595,7 @@ public sealed class InMemoryJobStore : IJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult<JobCancellation?>(_jobs.GetValueOrDefault(jobId) is { } job
                 ? Cancel(job, Now(), node, JobTransitionReason.Cancelled)
@@ -606,7 +609,7 @@ public sealed class InMemoryJobStore : IJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult<IReadOnlyList<JobId>>(
                 _jobs.Values
@@ -628,7 +631,7 @@ public sealed class InMemoryJobStore : IJobStore
         var stored = parameters is null ? null : CopyParameters(parameters, nameof(parameters));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (FindHeld(jobId, leaseToken) is not { CancellationRequested: true } job)
             {
@@ -658,7 +661,7 @@ public sealed class InMemoryJobStore : IJobStore
 
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (_jobs.GetValueOrDefault(jobId) is not { } job || !job.ClaimsByToken.TryGetValue(leaseToken, out var index))
             {
@@ -691,7 +694,7 @@ public sealed class InMemoryJobStore : IJobStore
         JobRequeue.RequireFinished(requiredState, nameof(requiredState));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (_jobs.GetValueOrDefault(jobId) is not { } job)
             {
@@ -735,7 +738,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var tagged = query.Tag is { } tag ? _index.GetValueOrDefault((IJobIndex.TagIndex, tag)) : null;
             if (query.Tag is not null && tagged is null)
@@ -765,7 +768,7 @@ public sealed class InMemoryJobStore : IJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (_jobs.GetValueOrDefault(jobId) is not { } job)
             {
@@ -795,9 +798,9 @@ public sealed class InMemoryJobStore : IJobStore
         RequireQueue(queue);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
-            var current = _queues.GetValueOrDefault(queue);
+            var current = _shared.Queues.GetValueOrDefault(queue);
             if ((current?.IsPaused ?? false) == paused)
             {
                 return Task.FromResult(false);
@@ -819,9 +822,9 @@ public sealed class InMemoryJobStore : IJobStore
 
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
-            var current = _queues.GetValueOrDefault(queue);
+            var current = _shared.Queues.GetValueOrDefault(queue);
             if (current?.ConcurrencyLimit == limit)
             {
                 return Task.FromResult(false);
@@ -837,14 +840,14 @@ public sealed class InMemoryJobStore : IJobStore
     {
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
-            if (_maintenance == maintenanceOn)
+            if (_shared.Maintenance == maintenanceOn)
             {
                 return Task.FromResult(false);
             }
 
-            _maintenance = maintenanceOn;
+            _shared.Maintenance = maintenanceOn;
             return Task.FromResult(true);
         }
     }
@@ -854,12 +857,12 @@ public sealed class InMemoryJobStore : IJobStore
     {
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult(new ProcessingControls
             {
-                MaintenanceOn = _maintenance,
-                Queues = _queues.Values.OrderBy(q => q.Name, StringComparer.Ordinal).ToArray(),
+                MaintenanceOn = _shared.Maintenance,
+                Queues = _shared.Queues.Values.OrderBy(q => q.Name, StringComparer.Ordinal).ToArray(),
             });
         }
     }
@@ -870,13 +873,14 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(heartbeat);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
-            _nodes[heartbeat.Node] = new NodeRecord
+            _shared.Nodes[heartbeat.Node] = new NodeRecord
             {
                 Node = heartbeat.Node,
                 Names = heartbeat.Names,
                 RecurringJobs = heartbeat.RecurringJobs,
+                Namespace = _namespace,
                 LastHeartbeatAt = Now(),
             };
             return Task.CompletedTask;
@@ -891,7 +895,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             var returned = heartbeat.Names
@@ -923,11 +927,11 @@ public sealed class InMemoryJobStore : IJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
-            var routable = _nodes.Values
-                .Where(record => record.IsAliveAt(now, nodeLostAfter))
+            var routable = _shared.Nodes.Values
+                .Where(record => record.BelongsTo(_namespace) && record.IsAliveAt(now, nodeLostAfter))
                 .SelectMany(record => record.Names)
                 .ToHashSet(StringComparer.Ordinal);
 
@@ -959,10 +963,13 @@ public sealed class InMemoryJobStore : IJobStore
     {
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult<IReadOnlyList<NodeRecord>>(
-                _nodes.Values.OrderBy(record => record.Node, StringComparer.Ordinal).ToList());
+                _shared.Nodes.Values
+                    .Where(record => record.Namespace is null || string.Equals(record.Namespace, _namespace, StringComparison.Ordinal))
+                    .OrderBy(record => record.Node, StringComparer.Ordinal)
+                    .ToList());
         }
     }
 
@@ -971,9 +978,9 @@ public sealed class InMemoryJobStore : IJobStore
     {
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
-            if (_maintenance)
+            if (_shared.Maintenance)
             {
                 return Task.FromResult(TimeSpan.Zero);
             }
@@ -982,7 +989,7 @@ public sealed class InMemoryJobStore : IJobStore
             var lag = TimeSpan.Zero;
             foreach (var (queue, waiting) in _enqueued)
             {
-                if (_queues.TryGetValue(queue, out var settings) && settings.IsPaused)
+                if (_shared.Queues.TryGetValue(queue, out var settings) && settings.IsPaused)
                 {
                     continue;
                 }
@@ -1007,7 +1014,7 @@ public sealed class InMemoryJobStore : IJobStore
     {
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult<IReadOnlyList<RecurringJobRecord>>(
                 _recurring.Values.OrderBy(job => job.Name, StringComparer.Ordinal).ToList());
@@ -1020,11 +1027,18 @@ public sealed class InMemoryJobStore : IJobStore
         RecurringJobRecord.Validate(job, nameof(job));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (_recurring.ContainsKey(job.Name))
             {
                 return Task.FromResult(false);
+            }
+
+            if (_shared.Stores.Values.Any(store => store != this && store._recurring.ContainsKey(job.Name)))
+            {
+                throw new InvalidOperationException(
+                    $"The recurring job \"{job.Name}\" cannot be stored: recurring job names are unique across the store, " +
+                    "and another application's namespace holds this one. Give the recurring job another name.");
             }
 
             StoreRecurring(job);
@@ -1043,7 +1057,7 @@ public sealed class InMemoryJobStore : IJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult(Decide(occurrence, Now(), node));
         }
@@ -1057,7 +1071,7 @@ public sealed class InMemoryJobStore : IJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             var decisions = new List<OccurrenceDecision>();
@@ -1103,7 +1117,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult<IReadOnlyList<RecurringOccurrence>>(
                 _occurrences.TryGetValue(recurringJobName, out var occurrences)
@@ -1124,7 +1138,7 @@ public sealed class InMemoryJobStore : IJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             var expired = _jobs.Values
@@ -1150,7 +1164,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult(_lastOutcomes.GetValueOrDefault(recurringJobName));
         }
@@ -1162,7 +1176,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             return Task.FromResult<IReadOnlyList<RecurringJobRecord>>(
@@ -1186,12 +1200,12 @@ public sealed class InMemoryJobStore : IJobStore
 
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             var read = write.Read;
             if (!_recurring.TryGetValue(read.Name, out var stored) || stored.Version != read.Version ||
-                now >= write.LandsBefore || (write.IsTrigger && (_maintenance || read.NextRunAt > now)))
+                now >= write.LandsBefore || (write.IsTrigger && (_shared.Maintenance || read.NextRunAt > now)))
             {
                 return Task.FromResult<RecurringJobWriteResult?>(null);
             }
@@ -1210,7 +1224,7 @@ public sealed class InMemoryJobStore : IJobStore
             {
                 miss = new RecurringMiss
                 {
-                    Id = ++_lastMissId,
+                    Id = ++_shared.LastMissId,
                     RecurringJobName = read.Name,
                     FirstMissed = missed.First,
                     LastMissed = missed.Last,
@@ -1234,7 +1248,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult<IReadOnlyList<RecurringMiss>>(
                 _misses.Values.SkipWhile(miss => miss.Id <= after).Take(maxCount).ToList());
@@ -1249,7 +1263,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
 
@@ -1272,14 +1286,14 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (_jobs.GetValueOrDefault(jobId) is not { State: JobState.Enqueued } job)
             {
                 return Task.FromResult(new JobClaimById(JobClaimByIdOutcome.NotEnqueued));
             }
 
-            if (_maintenance || !AdmitsClaim(job.Queue))
+            if (_shared.Maintenance || !AdmitsClaim(job.Queue))
             {
                 return Task.FromResult(new JobClaimById(JobClaimByIdOutcome.ProcessingControls));
             }
@@ -1306,7 +1320,7 @@ public sealed class InMemoryJobStore : IJobStore
     {
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult<IReadOnlyDictionary<string, long>>(_enqueued
                 .Where(queue => queue.Value.Count > 0)
@@ -1324,7 +1338,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
 
@@ -1367,7 +1381,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var tagged = query.Tag is { } tag ? _index.GetValueOrDefault((IJobIndex.TagIndex, tag)) : null;
             var correlated = query.CorrelationId is { } correlationId
@@ -1402,7 +1416,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             if (HeldNotificationLease(now) is not null)
@@ -1410,9 +1424,9 @@ public sealed class InMemoryJobStore : IJobStore
                 return Task.FromResult<NotificationLease?>(null);
             }
 
-            var token = (++_lastLeaseToken).ToString("D19", CultureInfo.InvariantCulture);
-            _notificationLease = new NotificationLease(token, node, Later(now, leaseDuration));
-            return Task.FromResult<NotificationLease?>(_notificationLease);
+            var token = (++_shared.LastLeaseToken).ToString("D19", CultureInfo.InvariantCulture);
+            _shared.NotificationLease = new NotificationLease(token, node, Later(now, leaseDuration));
+            return Task.FromResult<NotificationLease?>(_shared.NotificationLease);
         }
     }
 
@@ -1423,7 +1437,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             if (HeldNotificationLease(now, leaseToken) is not { } held)
@@ -1432,8 +1446,8 @@ public sealed class InMemoryJobStore : IJobStore
             }
 
             var renewed = Later(now, leaseDuration);
-            _notificationLease = held with { ExpiresAt = renewed > held.ExpiresAt ? renewed : held.ExpiresAt };
-            return Task.FromResult<DateTimeOffset?>(_notificationLease.ExpiresAt);
+            _shared.NotificationLease = held with { ExpiresAt = renewed > held.ExpiresAt ? renewed : held.ExpiresAt };
+            return Task.FromResult<DateTimeOffset?>(_shared.NotificationLease.ExpiresAt);
         }
     }
 
@@ -1443,14 +1457,14 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(leaseToken);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
-            if (!string.Equals(_notificationLease?.Token, leaseToken, StringComparison.Ordinal))
+            if (!string.Equals(_shared.NotificationLease?.Token, leaseToken, StringComparison.Ordinal))
             {
                 return Task.FromResult(false);
             }
 
-            _notificationLease = null;
+            _shared.NotificationLease = null;
             return Task.FromResult(true);
         }
     }
@@ -1460,7 +1474,7 @@ public sealed class InMemoryJobStore : IJobStore
     {
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult(HeldNotificationLease(Now()));
         }
@@ -1473,7 +1487,7 @@ public sealed class InMemoryJobStore : IJobStore
         PublishedNotificationRule.ValidateAll(rules, nameof(rules));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             if (HeldNotificationLease(now, leaseToken) is not { } held)
@@ -1481,7 +1495,7 @@ public sealed class InMemoryJobStore : IJobStore
                 return Task.FromResult(false);
             }
 
-            _notificationRules = new NotificationRuleSet(held.Node, now, [.. rules.OrderBy(r => r.Rule.Name, StringComparer.Ordinal)]);
+            _shared.NotificationRules = new NotificationRuleSet(held.Node, now, [.. rules.OrderBy(r => r.Rule.Name, StringComparer.Ordinal)]);
             return Task.FromResult(true);
         }
     }
@@ -1491,9 +1505,9 @@ public sealed class InMemoryJobStore : IJobStore
     {
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
-            return Task.FromResult(_notificationRules);
+            return Task.FromResult(_shared.NotificationRules);
         }
     }
 
@@ -1504,7 +1518,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(leaseToken);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             if (HeldNotificationLease(now, leaseToken) is not { } held)
@@ -1514,7 +1528,7 @@ public sealed class InMemoryJobStore : IJobStore
 
             var created = new NotificationDelivery
             {
-                Id = ++_lastDeliveryId,
+                Id = ++_shared.LastDeliveryId,
                 Rule = delivery.Rule,
                 Subject = delivery.Subject,
                 State = delivery.State,
@@ -1525,7 +1539,7 @@ public sealed class InMemoryJobStore : IJobStore
                 Node = held.Node,
                 NextAttemptAt = now,
             };
-            _deliveries.Add(created.Id, created);
+            _shared.Deliveries.Add(created.Id, created);
             return Task.FromResult<NotificationDelivery?>(created);
         }
     }
@@ -1537,11 +1551,11 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(leaseToken);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             if (HeldNotificationLease(now, leaseToken) is not { } held
-                || _deliveries.GetValueOrDefault(update.Id) is not { State: NotificationDeliveryState.Pending } pending)
+                || _shared.Deliveries.GetValueOrDefault(update.Id) is not { State: NotificationDeliveryState.Pending } pending)
             {
                 return Task.FromResult<NotificationDelivery?>(null);
             }
@@ -1555,7 +1569,7 @@ public sealed class InMemoryJobStore : IJobStore
                 NextAttemptAt = update.State == NotificationDeliveryState.Pending ? Later(now, update.RetryAfter, "the retry delay") : pending.NextAttemptAt,
                 LastError = update.LastError ?? pending.LastError,
             };
-            _deliveries[written.Id] = written;
+            _shared.Deliveries[written.Id] = written;
             return Task.FromResult<NotificationDelivery?>(written);
         }
     }
@@ -1567,10 +1581,10 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult<IReadOnlyList<NotificationDelivery>>(
-                [.. _deliveries.Values.Where(d => d.Id > after).Take(maxCount)]);
+                [.. _shared.Deliveries.Values.Where(d => d.Id > after).Take(maxCount)]);
         }
     }
 
@@ -1580,11 +1594,11 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             return Task.FromResult<IReadOnlyList<NotificationDelivery>>(
-                [.. _deliveries.Values
+                [.. _shared.Deliveries.Values
                     .Where(d => d.State == NotificationDeliveryState.Pending && d.NextAttemptAt <= now)
                     .OrderBy(d => d.NextAttemptAt)
                     .ThenBy(d => d.Id)
@@ -1599,14 +1613,14 @@ public sealed class InMemoryJobStore : IJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
-            if (_notificationRules is not { } published || !published.Rules.Any(r => string.Equals(r.Rule.Name, rule, StringComparison.Ordinal)))
+            if (_shared.NotificationRules is not { } published || !published.Rules.Any(r => string.Equals(r.Rule.Name, rule, StringComparison.Ordinal)))
             {
                 return Task.FromResult<NotificationDelivery?>(null);
             }
 
-            if (_deliveries.Values.FirstOrDefault(d => d is { State: NotificationDeliveryState.Pending, IsTest: true } && string.Equals(d.Rule, rule, StringComparison.Ordinal))
+            if (_shared.Deliveries.Values.FirstOrDefault(d => d is { State: NotificationDeliveryState.Pending, IsTest: true } && string.Equals(d.Rule, rule, StringComparison.Ordinal))
                 is { } pending)
             {
                 return Task.FromResult<NotificationDelivery?>(pending);
@@ -1615,7 +1629,7 @@ public sealed class InMemoryJobStore : IJobStore
             var now = Now();
             var created = new NotificationDelivery
             {
-                Id = ++_lastDeliveryId,
+                Id = ++_shared.LastDeliveryId,
                 Rule = rule,
                 Subject = NotificationDelivery.TestSubject,
                 State = NotificationDeliveryState.Pending,
@@ -1625,7 +1639,7 @@ public sealed class InMemoryJobStore : IJobStore
                 Node = node,
                 NextAttemptAt = now,
             };
-            _deliveries.Add(created.Id, created);
+            _shared.Deliveries.Add(created.Id, created);
             return Task.FromResult<NotificationDelivery?>(created);
         }
     }
@@ -1636,10 +1650,10 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult<IReadOnlyList<NotificationDelivery>>(
-                [.. _deliveries.Values.Reverse().Where(d => state is null || d.State == state).Take(maxCount)]);
+                [.. _shared.Deliveries.Values.Reverse().Where(d => state is null || d.State == state).Take(maxCount)]);
         }
     }
 
@@ -1657,7 +1671,7 @@ public sealed class InMemoryJobStore : IJobStore
         ContinuationRules.RequireNoTime(job, nameof(job));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (!_jobs.TryGetValue(parentId, out var parent))
             {
@@ -1705,7 +1719,7 @@ public sealed class InMemoryJobStore : IJobStore
 
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             // Every step is decided before anything is written, so a refused step leaves the store as it was. The ids the
             // stored steps will take are known, as nothing else takes one under the lock.
@@ -1731,7 +1745,7 @@ public sealed class InMemoryJobStore : IJobStore
                     continue;
                 }
 
-                var id = IdOf(_lastId + planned.Count + 1);
+                var id = IdOf(_shared.LastId + planned.Count + 1);
                 planned.Add((step, id, previous));
                 creations.Add(new JobCreation(id, JobCreationOutcome.Created, previous is null ? JobState.Enqueued : JobState.Awaiting));
                 if (step.UniqueKey is { } taken)
@@ -1807,7 +1821,7 @@ public sealed class InMemoryJobStore : IJobStore
 
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             // Every job is decided before anything is written, so a refused one leaves the store as it was. The ids the
             // stored jobs will take are known, as nothing else takes one under the lock.
@@ -1833,7 +1847,7 @@ public sealed class InMemoryJobStore : IJobStore
 
             JobId Plan(NewJob job, ContinuationCondition? condition)
             {
-                var id = IdOf(_lastId + planned.Count + 1);
+                var id = IdOf(_shared.LastId + planned.Count + 1);
                 planned.Add((job, id, condition));
                 if (job.UniqueKey is { } taken)
                 {
@@ -1873,7 +1887,7 @@ public sealed class InMemoryJobStore : IJobStore
             }
 
             var now = Now();
-            var stored = new StoredBatch(Digits(++_lastBatchId), batch.Name, memberCount, now) { State = state };
+            var stored = new StoredBatch(Digits(++_shared.LastBatchId), batch.Name, memberCount, now) { State = state };
             _batches.Add(stored.Id, stored);
             foreach (var (job, id, condition) in planned)
             {
@@ -1908,7 +1922,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(batchId);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult(_batches.GetValueOrDefault(batchId)?.ToInfo());
         }
@@ -1926,7 +1940,7 @@ public sealed class InMemoryJobStore : IJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             var now = Now();
             var finished = _batches.Values
@@ -1964,7 +1978,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <summary>Every stored job, in the order the jobs were created, for the test harness's assertions.</summary>
     internal IReadOnlyList<JobInfo> ListJobs()
     {
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return _jobs.Values.OrderBy(job => job.Id.Value, StringComparer.Ordinal).Select(job => job.ToInfo()).ToList();
         }
@@ -1973,7 +1987,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <summary>How many jobs are enqueued, for the test harness's run limit.</summary>
     internal int CountEnqueuedJobs()
     {
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return _enqueued.Values.Sum(waiting => waiting.Count);
         }
@@ -1982,7 +1996,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <summary>The queues that hold an enqueued job, in ordinal order, which is the order the test harness drains them in.</summary>
     internal IReadOnlyList<string> ListQueuesWithEnqueuedJobs()
     {
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return _enqueued.Keys.Order(StringComparer.Ordinal).ToList();
         }
@@ -1995,7 +2009,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// </summary>
     internal DateTimeOffset? FindNextDueTime(DateTimeOffset after)
     {
-        lock (_gate)
+        lock (_shared.Gate)
         {
             // In due order, so the scans stop at the first later entry; earlier ones are due already.
             var job = _due.Select(entry => (DateTimeOffset?)entry.Due).FirstOrDefault(due => due > after);
@@ -2010,7 +2024,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// </summary>
     internal IReadOnlyList<string> FindDueRecurringJobs(DateTimeOffset asOf)
     {
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return _recurringDue
                 .TakeWhile(entry => entry.NextRunAt <= asOf)
@@ -2058,7 +2072,7 @@ public sealed class InMemoryJobStore : IJobStore
                 nameof(condition));
         }
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (HoldsKey(state) && job.UniqueKey is { } key && FindKeyHolder(key) is { } holder)
             {
@@ -2102,7 +2116,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <returns>True when the job was stored.</returns>
     internal bool RemoveForTest(JobId jobId)
     {
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (_jobs.GetValueOrDefault(jobId) is not { } job)
             {
@@ -2121,7 +2135,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <returns>True when the job is stored and the line was added.</returns>
     internal bool AddLogLineForTest(JobId jobId, string line)
     {
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (_jobs.GetValueOrDefault(jobId) is not { } job)
             {
@@ -2136,7 +2150,7 @@ public sealed class InMemoryJobStore : IJobStore
     /// <summary>Reads a job's captured log lines, oldest first, for tests; null when the store has no job with that id.</summary>
     internal IReadOnlyList<string>? GetLogLinesForTest(JobId jobId)
     {
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return _jobs.GetValueOrDefault(jobId)?.LogLines.ToArray();
         }
@@ -2149,7 +2163,7 @@ public sealed class InMemoryJobStore : IJobStore
         ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult(AddEntry(jobId, index, value));
         }
@@ -2168,7 +2182,7 @@ public sealed class InMemoryJobStore : IJobStore
 
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (FindHeld(jobId, leaseToken) is not { } job)
             {
@@ -2199,7 +2213,7 @@ public sealed class InMemoryJobStore : IJobStore
         ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (!_index.TryGetValue((index, value), out var jobs) || !jobs.Remove(jobId))
             {
@@ -2222,7 +2236,7 @@ public sealed class InMemoryJobStore : IJobStore
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             if (!_index.TryGetValue((index, value), out var jobs))
             {
@@ -2248,7 +2262,7 @@ public sealed class InMemoryJobStore : IJobStore
         ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
             return Task.FromResult(_index.TryGetValue((index, value), out var jobs) ? (long)jobs.Count : 0L);
         }
@@ -2265,9 +2279,9 @@ public sealed class InMemoryJobStore : IJobStore
 
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
-            int? current = _concurrencyKeyMax.TryGetValue(key, out var set) ? set : null;
+            int? current = _shared.ConcurrencyKeyMax.TryGetValue(key, out var set) ? set : null;
             if (current == max)
             {
                 return Task.FromResult(false);
@@ -2275,11 +2289,11 @@ public sealed class InMemoryJobStore : IJobStore
 
             if (max is { } newMax)
             {
-                _concurrencyKeyMax[key] = newMax;
+                _shared.ConcurrencyKeyMax[key] = newMax;
             }
             else
             {
-                _concurrencyKeyMax.Remove(key);
+                _shared.ConcurrencyKeyMax.Remove(key);
             }
 
             return Task.FromResult(true);
@@ -2292,21 +2306,21 @@ public sealed class InMemoryJobStore : IJobStore
         RequireThrottleKey(key);
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
-            if (_rateLimits.GetValueOrDefault(key) == limit)
+            if (_shared.RateLimits.GetValueOrDefault(key) == limit)
             {
                 return Task.FromResult(false);
             }
 
             if (limit is null)
             {
-                _rateLimits.Remove(key);
-                _starts.Remove(key);
+                _shared.RateLimits.Remove(key);
+                _shared.Starts.Remove(key);
             }
             else
             {
-                _rateLimits[key] = limit;
+                _shared.RateLimits[key] = limit;
             }
 
             return Task.FromResult(true);
@@ -2318,26 +2332,26 @@ public sealed class InMemoryJobStore : IJobStore
     {
         ct.ThrowIfCancellationRequested();
 
-        lock (_gate)
+        lock (_shared.Gate)
         {
-            var settings = _concurrencyKeyMax.Keys.Union(_rateLimits.Keys, StringComparer.Ordinal)
+            var settings = _shared.ConcurrencyKeyMax.Keys.Union(_shared.RateLimits.Keys, StringComparer.Ordinal)
                 .Order(StringComparer.Ordinal)
                 .Select(key => new ThrottleSettings
                 {
                     Key = key,
-                    ConcurrencyKeyMax = _concurrencyKeyMax.TryGetValue(key, out var max) ? max : null,
-                    RateLimit = _rateLimits.GetValueOrDefault(key),
+                    ConcurrencyKeyMax = _shared.ConcurrencyKeyMax.TryGetValue(key, out var max) ? max : null,
+                    RateLimit = _shared.RateLimits.GetValueOrDefault(key),
                 })
                 .ToArray();
             return Task.FromResult<IReadOnlyList<ThrottleSettings>>(settings);
         }
     }
 
-    private DateTimeOffset Now() => _timeProvider.GetUtcNow().ToUniversalTime();
+    private DateTimeOffset Now() => _shared.TimeProvider.GetUtcNow().ToUniversalTime();
 
     private RecurringJobRecord StoreRecurring(RecurringJobRecord job)
     {
-        var stored = job with { NextRunAt = job.NextRunAt?.ToUniversalTime(), Version = ++_lastRecurringVersion };
+        var stored = job with { NextRunAt = job.NextRunAt?.ToUniversalTime(), Version = ++_shared.LastRecurringVersion };
         _recurring[stored.Name] = stored;
         if (stored is { State: RecurringJobState.Active, NextRunAt: { } nextRunAt })
         {
@@ -2678,7 +2692,7 @@ public sealed class InMemoryJobStore : IJobStore
             _occurrences.Add(name, earlier);
         }
 
-        var created = new StoredOccurrence(++_lastOccurrenceId, name, occurrence.ScheduledFor ?? now, occurrence.Job, _lastOutcomes);
+        var created = new StoredOccurrence(++_shared.LastOccurrenceId, name, occurrence.ScheduledFor ?? now, occurrence.Job, _lastOutcomes);
         var inTheWay = earlier.Where(IsInTheWay).ToList();
         var cancellations = new List<JobCancellation>();
         JobInfo? started = null;
@@ -2737,7 +2751,7 @@ public sealed class InMemoryJobStore : IJobStore
 
     /// <summary>The notification lease while it is unexpired at <paramref name="now"/>, and held under the token when one is given.</summary>
     private NotificationLease? HeldNotificationLease(DateTimeOffset now, string? leaseToken = null) =>
-        _notificationLease is { } lease && lease.ExpiresAt >= now && (leaseToken is null || string.Equals(lease.Token, leaseToken, StringComparison.Ordinal))
+        _shared.NotificationLease is { } lease && lease.ExpiresAt >= now && (leaseToken is null || string.Equals(lease.Token, leaseToken, StringComparison.Ordinal))
             ? lease
             : null;
 
@@ -2776,7 +2790,7 @@ public sealed class InMemoryJobStore : IJobStore
         JobId? parentId = null,
         string? batchId = null)
     {
-        var id = IdOf(++_lastId);
+        var id = IdOf(++_shared.LastId);
         var parent = parentId ?? job.ParentId;
 
         // A continuation carries the correlation id of the job it continues, which is stored when it is inserted: a chain
@@ -2844,7 +2858,7 @@ public sealed class InMemoryJobStore : IJobStore
             _enqueued.Add(job.Queue, waiting);
         }
 
-        job.EnqueueOrder = ++_lastEnqueueOrder;
+        job.EnqueueOrder = ++_shared.LastEnqueueOrder;
         waiting.Add((job.Priority, job.EnqueueOrder, job.Id));
     }
 
@@ -2972,11 +2986,11 @@ public sealed class InMemoryJobStore : IJobStore
         job.State = JobState.Processing;
         job.Attempt++;
         job.LeaseOwner = node;
-        job.LeaseToken = (++_lastLeaseToken).ToString("D19", CultureInfo.InvariantCulture);
+        job.LeaseToken = (++_shared.LastLeaseToken).ToString("D19", CultureInfo.InvariantCulture);
         job.LeaseExpiresAt = expiresAt;
         job.ClaimsByToken.Add(job.LeaseToken, job.History.Count);
         job.Record(JobState.Enqueued, JobState.Processing, now, node, JobTransitionReason.Claimed);
-        if (job.RateLimitKey is { } key && _rateLimits.TryGetValue(key, out var limit))
+        if (job.RateLimitKey is { } key && _shared.RateLimits.TryGetValue(key, out var limit))
         {
             RecordStart(key, limit, now);
         }
@@ -3013,10 +3027,13 @@ public sealed class InMemoryJobStore : IJobStore
         return copy.ToFrozenDictionary(StringComparer.Ordinal);
     }
 
-    /// <summary>Whether the queue is active and below its concurrency limit, counting every node's processing jobs.</summary>
+    /// <summary>
+    /// Whether the queue is active and below its concurrency limit, counting every node's processing jobs, of every
+    /// namespace, since queues are shared by name.
+    /// </summary>
     private bool AdmitsClaim(string queue)
     {
-        if (!_queues.TryGetValue(queue, out var settings))
+        if (!_shared.Queues.TryGetValue(queue, out var settings))
         {
             return true;
         }
@@ -3028,16 +3045,16 @@ public sealed class InMemoryJobStore : IJobStore
 
         // Counted, not kept: no later change of state can then leave a count behind.
         return settings.ConcurrencyLimit is not { } limit
-            || _jobs.Values.Count(job => job.State == JobState.Processing && job.Queue == queue) < limit;
+            || _shared.Stores.Values.Sum(store => store._jobs.Values.Count(job => job.State == JobState.Processing && job.Queue == queue)) < limit;
     }
 
     /// <summary>Records a start of the key and keeps only its latest Limit starts.</summary>
     private void RecordStart(string key, RateLimit limit, DateTimeOffset at)
     {
-        if (!_starts.TryGetValue(key, out var starts))
+        if (!_shared.Starts.TryGetValue(key, out var starts))
         {
             starts = [];
-            _starts.Add(key, starts);
+            _shared.Starts.Add(key, starts);
         }
 
         starts.Insert(FirstAtOrAfter(starts, at + TimeSpan.FromTicks(1)), at);
@@ -3080,11 +3097,11 @@ public sealed class InMemoryJobStore : IJobStore
     {
         if (!paused && limit is null)
         {
-            _queues.Remove(queue);
+            _shared.Queues.Remove(queue);
         }
         else
         {
-            _queues[queue] = new QueueSettings { Name = queue, IsPaused = paused, ConcurrencyLimit = limit };
+            _shared.Queues[queue] = new QueueSettings { Name = queue, IsPaused = paused, ConcurrencyLimit = limit };
         }
     }
 
@@ -3301,7 +3318,7 @@ public sealed class InMemoryJobStore : IJobStore
 
         /// <summary>Whether fewer jobs with the job's concurrency key are processing than the key's Max, if it has a key.</summary>
         public bool AdmitsKey(StoredJob job) =>
-            job.ConcurrencyKey is not { } key || Holders(key) < store._concurrencyKeyMax.GetValueOrDefault(key, 1);
+            job.ConcurrencyKey is not { } key || Holders(key) < store._shared.ConcurrencyKeyMax.GetValueOrDefault(key, 1);
 
         /// <summary>Whether the job's rate-limit key, if it has one with a rate limit, has a start left in the window.</summary>
         public bool AdmitsRate(StoredJob job) => job.RateLimitKey is not { } key || RateAdmits(key);
@@ -3310,8 +3327,9 @@ public sealed class InMemoryJobStore : IJobStore
         {
             if (_holders is null)
             {
+                // Every namespace's jobs: a key's Max holds across the store, as throttles are shared by name.
                 _holders = new Dictionary<string, int>(StringComparer.Ordinal);
-                foreach (var job in store._jobs.Values)
+                foreach (var job in store._shared.Stores.Values.SelectMany(view => view._jobs.Values))
                 {
                     if (job is { State: JobState.Processing, ConcurrencyKey: { } held })
                     {
@@ -3328,8 +3346,8 @@ public sealed class InMemoryJobStore : IJobStore
             _rateAdmits ??= new Dictionary<string, bool>(StringComparer.Ordinal);
             if (!_rateAdmits.TryGetValue(key, out var admits))
             {
-                admits = !store._rateLimits.TryGetValue(key, out var limit)
-                    || !store._starts.TryGetValue(key, out var starts)
+                admits = !store._shared.RateLimits.TryGetValue(key, out var limit)
+                    || !store._shared.Starts.TryGetValue(key, out var starts)
                     || starts.Count - FirstAtOrAfter(starts, limit.WindowStart(now)) < limit.Limit;
                 _rateAdmits.Add(key, admits);
             }
@@ -3406,5 +3424,67 @@ public sealed class InMemoryJobStore : IJobStore
             JobId = JobId,
             SkipReason = SkipReason,
         };
+    }
+
+    /// <summary>
+    /// What every namespace of one store shares: the lock, the clock, the counters, and the state kept by name across
+    /// the store, such as queue settings, the maintenance pause, throttles, nodes and notifications. Only code under
+    /// <see cref="Gate"/> touches it.
+    /// </summary>
+    private sealed class SharedState
+    {
+        public SharedState(TimeProvider timeProvider)
+        {
+            ArgumentNullException.ThrowIfNull(timeProvider);
+            TimeProvider = timeProvider;
+        }
+
+        public object Gate { get; } = new();
+
+        public TimeProvider TimeProvider { get; }
+
+        /// <summary>The store of each namespace, created on its first use; the default namespace's is the constructed one.</summary>
+        public Dictionary<string, InMemoryJobStore> Stores { get; } = new(StringComparer.Ordinal);
+
+        // Only the queues that are paused or limited.
+        public Dictionary<string, QueueSettings> Queues { get; } = new(StringComparer.Ordinal);
+
+        // Every namespace's nodes by node id, each recording its namespace.
+        public Dictionary<string, NodeRecord> Nodes { get; } = new(StringComparer.Ordinal);
+
+        // Every notification delivery by id.
+        public SortedList<long, NotificationDelivery> Deliveries { get; } = [];
+
+        // Only the concurrency keys with a Max set, and the rate-limit keys with a rate limit.
+        public Dictionary<string, int> ConcurrencyKeyMax { get; } = new(StringComparer.Ordinal);
+
+        public Dictionary<string, RateLimit> RateLimits { get; } = new(StringComparer.Ordinal);
+
+        // The latest starts of each rate-limited key, earliest first, at most its Limit of them: at a recorded start fewer
+        // than Limit lie in the window, so every start in the window is among the latest Limit, whatever the window.
+        public Dictionary<string, List<DateTimeOffset>> Starts { get; } = new(StringComparer.Ordinal);
+
+        public NotificationLease? NotificationLease { get; set; }
+
+        public NotificationRuleSet? NotificationRules { get; set; }
+
+        public long LastDeliveryId { get; set; }
+
+        // One counter for every namespace's jobs, so an id never repeats across namespaces.
+        public long LastId { get; set; }
+
+        public long LastBatchId { get; set; }
+
+        public long LastOccurrenceId { get; set; }
+
+        public long LastMissId { get; set; }
+
+        public long LastLeaseToken { get; set; }
+
+        public long LastEnqueueOrder { get; set; }
+
+        public long LastRecurringVersion { get; set; }
+
+        public bool Maintenance { get; set; }
     }
 }

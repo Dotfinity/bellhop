@@ -3,6 +3,7 @@ using Bellhop.Notifications;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Bellhop.Hosting;
 
@@ -61,7 +62,8 @@ internal sealed class BellhopRegistration
 
     /// <summary>
     /// Registers the store as IJobStore and IJobIndex, unless the application registered them itself. The container
-    /// creates the store when the node first resolves it and disposes it with the host.
+    /// creates the store when the node first resolves it, for the node's namespace (<see cref="BellhopOptions.Namespace"/>),
+    /// and disposes it with the host.
     /// </summary>
     public void AddStoreServices(IServiceCollection services)
     {
@@ -71,9 +73,20 @@ internal sealed class BellhopRegistration
         services.TryAdd(_indexService);
     }
 
-    /// <summary>Uses a store the application created and owns.</summary>
+    /// <summary>
+    /// Uses a store the application created and owns. An in-memory store is bound to the node's namespace, so hosts
+    /// given one instance under different namespaces share it; any other instance was created for its namespace.
+    /// </summary>
     public void UseStore(IServiceCollection services, IJobStore store, string description)
     {
+        if (store is InMemoryJobStore inMemory)
+        {
+            // A factory, as the namespace is read from the options. The container disposes what a factory returns, which
+            // an in-memory store is not, so the application's instance is still never disposed.
+            UseStore(provider => inMemory.ForNamespace(NamespaceOf(provider)), description);
+            return;
+        }
+
         UseStore(_ => store, description);
 
         // The container disposes what a factory returns, so an application's store is registered as an instance,
@@ -131,12 +144,19 @@ internal sealed class BellhopRegistration
     {
         if (_storeFactory is null)
         {
-            return new InMemoryJobStore(services.GetRequiredService<TimeProvider>());
+            return CreateInMemoryStore(services);
         }
 
         return _storeFactory(services) ?? throw new InvalidOperationException(
             "The store factory given to UseStore returned null; it must return the store.");
     }
+
+    /// <summary>A new in-memory store, bound to the node's namespace.</summary>
+    public static InMemoryJobStore CreateInMemoryStore(IServiceProvider services) =>
+        new InMemoryJobStore(services.GetRequiredService<TimeProvider>()).ForNamespace(NamespaceOf(services));
+
+    private static string NamespaceOf(IServiceProvider services) =>
+        services.GetRequiredService<IOptions<BellhopOptions>>().Value.Namespace;
 
     private static bool Replace(IServiceCollection services, ServiceDescriptor? registered, ServiceDescriptor replacement)
     {

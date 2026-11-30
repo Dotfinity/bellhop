@@ -1,6 +1,7 @@
 using System.Globalization;
 using Bellhop.Execution;
 using Bellhop.Http;
+using Bellhop.Storage;
 using Microsoft.Extensions.Options;
 
 namespace Bellhop.Hosting;
@@ -36,6 +37,15 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
 
     public ValidateOptionsResult Validate(string? name, BellhopOptions options)
     {
+        if (!StoreNamespace.IsValid(options.Namespace))
+        {
+            var value = options.Namespace is null ? "null" : ConfigurationText.Quote(options.Namespace);
+            return ValidateOptionsResult.Fail(
+                $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.Namespace)} is {value}; {StoreNamespace.Rule}. " +
+                $"Set a name such as \"orders\", the same on every node of this application, or remove it for the " +
+                $"\"{StoreNamespace.Default}\" default.");
+        }
+
         if (options.PollInterval <= TimeSpan.Zero)
         {
             return ValidateOptionsResult.Fail(

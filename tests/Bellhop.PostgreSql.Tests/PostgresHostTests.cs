@@ -44,7 +44,7 @@ public sealed class PostgresHostTests(PostgresServer server)
 
         host.Node().State.Should().Be(NodeState.Running);
         logs.Entries.Where(e => e.EventId.Name == "NodeRunning").Should().ContainSingle()
-            .Which.Message.Should().Contain($"Store: PostgreSqlJobStore, schema version {EmbeddedMigrations.ExpectedVersion} (expected {EmbeddedMigrations.ExpectedVersion})");
+            .Which.Message.Should().Contain($"Store: PostgreSqlJobStore, namespace default, schema version {EmbeddedMigrations.ExpectedVersion} (expected {EmbeddedMigrations.ExpectedVersion})");
         (await reader.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion, "the node migrated the empty database");
         builder.Services.Should().NotContain(
             d => IsDbContext(d.ServiceType) || (d.ImplementationType != null && IsDbContext(d.ImplementationType)),

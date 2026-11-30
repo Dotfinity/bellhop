@@ -887,10 +887,17 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>The node-record reads that reached this store.</summary>
     public int NodeReads => Volatile.Read(ref _nodeReads);
 
-    public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct)
+    /// <summary>
+    /// Replaces each list GetNodesAsync reads, as a store shared with nodes this store's calls cannot write would, such as
+    /// a node of an earlier release that records no namespace.
+    /// </summary>
+    public Func<IReadOnlyList<NodeRecord>, IReadOnlyList<NodeRecord>>? ChangeNodes { get; set; }
+
+    public async Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct)
     {
         Interlocked.Increment(ref _nodeReads);
-        return inner.GetNodesAsync(ct);
+        var nodes = await inner.GetNodesAsync(ct);
+        return ChangeNodes is { } change ? change(nodes) : nodes;
     }
 
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) => inner.GetSchedulingLagAsync(ct);

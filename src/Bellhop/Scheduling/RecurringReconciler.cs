@@ -21,8 +21,9 @@ namespace Bellhop.Scheduling;
 /// the pass too, so a job any running node declares is always one some node can write.
 /// </para>
 /// <para>
-/// A running worker node is one whose heartbeat record is live by NodeLostAfter; this node counts too, because the pass
-/// runs on it. Only worker nodes publish heartbeats, so a node without the worker declares nothing.
+/// A running worker node is one of this node's namespace (<see cref="NodeRecord.BelongsTo"/>) whose heartbeat record
+/// is live by NodeLostAfter; this node counts too, because the pass runs on it. Another namespace's nodes never decide
+/// this one's recurring jobs. Only worker nodes publish heartbeats, so a node without the worker declares nothing.
 /// </para>
 /// </remarks>
 internal sealed class RecurringReconciler(
@@ -403,9 +404,9 @@ internal sealed class RecurringReconciler(
     private Dictionary<(RecurringJobOrigin Origin, string Name), HashSet<string>> Declarations(IReadOnlyList<NodeRecord> nodes, DateTimeOffset now)
     {
         var declared = new Dictionary<(RecurringJobOrigin Origin, string Name), HashSet<string>>();
-        var nodeLostAfter = options.Value.NodeLostAfter;
+        var (nodeLostAfter, namespaceName) = (options.Value.NodeLostAfter, options.Value.Namespace);
         var declarations = nodes
-            .Where(node => node.IsAliveAt(now, nodeLostAfter))
+            .Where(node => node.BelongsTo(namespaceName) && node.IsAliveAt(now, nodeLostAfter))
             .SelectMany(node => node.RecurringJobs)
             .Concat(code.Declared.Select(d => KeyValuePair.Create(d.Key, d.Value.DefinitionHash)));
         foreach (var (name, hash) in declarations)

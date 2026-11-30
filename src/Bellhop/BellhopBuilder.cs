@@ -56,8 +56,15 @@ public sealed class BellhopBuilder
     /// registered. Bellhop uses one store: configuring a second one throws.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// The store works in one namespace (<see cref="IJobStore"/>), so the factory creates it for the node's,
+    /// <see cref="BellhopOptions.Namespace"/>. A node with another namespace than the default refuses to start on a
+    /// store that does not report <see cref="StoreCapabilities.Namespaces"/>.
+    /// </para>
+    /// <para>
     /// The host owns the store and disposes it with itself. It disposes it once for each of IJobStore and IJobIndex
     /// that was resolved, so a disposable store must, as IDisposable requires, ignore every call after the first.
+    /// </para>
     /// </remarks>
     /// <param name="factory">Creates the store from the application's services.</param>
     /// <returns>This builder.</returns>
@@ -73,6 +80,12 @@ public sealed class BellhopBuilder
     /// Uses the given store. Nodes share an <see cref="InMemoryJobStore"/> by being given the same instance. The
     /// application owns the instance and disposes it. Bellhop uses one store: configuring a second one throws.
     /// </summary>
+    /// <remarks>
+    /// An <see cref="InMemoryJobStore"/> is used in the node's namespace (<see cref="BellhopOptions.Namespace"/>), over
+    /// the instance's contents, so hosts given one instance under different namespaces share one store, each in its own
+    /// namespace; the IJobStore and IJobIndex services are then the namespace's store, the instance itself for the
+    /// default namespace. Any other store is used as given: the application creates it for the node's namespace.
+    /// </remarks>
     /// <param name="store">The store.</param>
     /// <returns>This builder.</returns>
     /// <exception cref="InvalidOperationException">A store is already configured.</exception>
@@ -85,14 +98,13 @@ public sealed class BellhopBuilder
 
     /// <summary>
     /// Uses a new <see cref="InMemoryJobStore"/>, which is also what Bellhop uses when no store is configured. Its
-    /// contents last as long as the host.
+    /// contents last as long as the host, which uses it in the node's namespace (<see cref="BellhopOptions.Namespace"/>).
     /// </summary>
     /// <returns>This builder.</returns>
     /// <exception cref="InvalidOperationException">A store is already configured.</exception>
     public BellhopBuilder UseInMemoryStore()
     {
-        _registration.UseStore(
-            static services => new InMemoryJobStore(services.GetRequiredService<TimeProvider>()), "the in-memory store");
+        _registration.UseStore(BellhopRegistration.CreateInMemoryStore, "the in-memory store");
         return this;
     }
 

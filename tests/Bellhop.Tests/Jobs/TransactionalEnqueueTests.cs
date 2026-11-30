@@ -13,14 +13,15 @@ public sealed class TransactionalEnqueueTests
 
     [Fact]
     [Trait("Req", "TECH-33")]
-    public async Task InMemoryStore_ReportsResultStorage_AndNoOtherOptionalCapability()
+    public async Task InMemoryStore_ReportsResultStorageAndNamespaces_AndNoOtherOptionalCapability()
     {
         IJobStore store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
 
         var capabilities = await store.GetCapabilitiesAsync(Ct);
 
         capabilities.HasFlag(StoreCapabilities.TransactionalEnqueue).Should().BeFalse();
-        capabilities.Should().Be(StoreCapabilities.ResultStorage, "it keeps results, and nothing else optional");
+        capabilities.Should().Be(
+            StoreCapabilities.ResultStorage | StoreCapabilities.Namespaces, "it keeps results and namespaces, and nothing else optional");
 
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
@@ -29,8 +30,8 @@ public sealed class TransactionalEnqueueTests
 
     [Fact]
     [Trait("Req", "TECH-33")]
-    public void CapabilitySet_CoversTransactionalEnqueuePushNotificationsAndResultStorage() =>
-        Enum.GetNames<StoreCapabilities>().Should().BeEquivalentTo("None", "TransactionalEnqueue", "PushNotifications", "ResultStorage");
+    public void CapabilitySet_CoversTransactionalEnqueuePushNotificationsResultStorageAndNamespaces() =>
+        Enum.GetNames<StoreCapabilities>().Should().BeEquivalentTo("None", "TransactionalEnqueue", "PushNotifications", "ResultStorage", "Namespaces");
 
     [Fact]
     [Trait("Req", "REQ-153")]

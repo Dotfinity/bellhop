@@ -86,7 +86,8 @@ internal sealed class DashboardOverview(
                 ?? throw new InvalidOperationException($"The store {store.GetType().FullName} returned no counts from GetJobCountsAsync.");
             var nodes = await store.GetNodesAsync(stopping).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"The store {store.GetType().FullName} returned no nodes from GetNodesAsync.");
-            overview = Write(counts, nodes, options.Value.NodeLostAfter);
+            var namespaceName = options.Value.Namespace;
+            overview = Write(counts, nodes.Where(record => record.BelongsTo(namespaceName)).ToList(), options.Value.NodeLostAfter);
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
@@ -145,7 +146,8 @@ internal sealed class DashboardOverview(
 
     /// <summary>
     /// Writes the overview's JSON. A worker is running while any node record, which only nodes with the worker write,
-    /// had a heartbeat within NodeLostAfter at the store's time of the counts.
+    /// had a heartbeat within NodeLostAfter at the store's time of the counts. The caller passes only the records of
+    /// the node's namespace.
     /// </summary>
     public static byte[] Write(JobCounts counts, IReadOnlyList<NodeRecord> nodes, TimeSpan nodeLostAfter)
     {

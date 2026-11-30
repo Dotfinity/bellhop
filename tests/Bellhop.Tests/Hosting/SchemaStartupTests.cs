@@ -123,7 +123,7 @@ public sealed class SchemaStartupTests
         await node.StartAsync();
 
         node.Logged("SchemaMigrated").Should().BeEmpty();
-        node.Logged("NodeRunning").Should().ContainSingle().Which.Message.Should().Contain("Store: InMemoryJobStore, schema version 1 (expected 1)");
+        node.Logged("NodeRunning").Should().ContainSingle().Which.Message.Should().Contain("Store: InMemoryJobStore, namespace default, schema version 1 (expected 1)");
         await node.StopAsync();
     }
 

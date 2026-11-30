@@ -19,8 +19,9 @@ namespace Bellhop.Hosting;
 /// <para>
 /// The start runs in a fixed order, so a node that will fail a check never writes to the shared store first: the
 /// checks that need no store, the mapped dashboards' among them (the host has already validated the options), the
-/// store connection, the schema check, the checks that read stored data, the migration, the reconciliation on a worker
-/// node, and only then running and the worker. The host's start waits for all of it, so any failure fails the host's
+/// store connection, the schema check, the store's support of the node's namespace, the checks that read stored data,
+/// the migration, the check for live nodes that record no namespace, the reconciliation on a worker node, and only then
+/// running and the worker. The two namespace checks apply only to a namespace other than the default. The host's start waits for all of it, so any failure fails the host's
 /// start.
 /// </para>
 /// <para>
@@ -58,7 +59,7 @@ internal sealed class BellhopHostedService(
     /// </summary>
     public static readonly TimeSpan LongestRetryDelay = TimeSpan.FromSeconds(30);
 
-    private const int MaxListedRecurringJobs = 10;
+    private const int MaxListed = 10;
 
     private readonly StopSignal _stopping = new();
     private int _state;
@@ -376,12 +377,16 @@ internal sealed class BellhopHostedService(
         var migrationDue = IsMigrationDue(schema, options.Value.AutoMigrate);
         try
         {
+            await RequireNamespacesAsync(store, ct).ConfigureAwait(false);
             await RunStepsAsync(steps, NodeStartupStage.ReadsStoredData, store, ct).ConfigureAwait(false);
             if (migrationDue)
             {
                 schema = await MigrateAsync(store, schema, ct).ConfigureAwait(false);
             }
 
+            // After the migration, which gives the node records their namespace, and before the reconciliation, the
+            // first write a node of this namespace makes to the shared store.
+            await RefuseBesideNodesWithoutNamespaceAsync(store, ct).ConfigureAwait(false);
             if (registration.HasWorker)
             {
                 await RunStepsAsync(steps, NodeStartupStage.Reconcile, store, ct).ConfigureAwait(false);
@@ -403,6 +408,62 @@ internal sealed class BellhopHostedService(
         failures.Succeeded();
         return schema;
     }
+
+    /// <summary>
+    /// Fails the start of a node with another namespace than the default on a store that keeps one namespace only, as
+    /// it would see and claim every application's jobs there.
+    /// </summary>
+    private async Task RequireNamespacesAsync(IJobStore store, CancellationToken ct)
+    {
+        var name = options.Value.Namespace;
+        if (IsDefaultNamespace(name) ||
+            (await store.GetCapabilitiesAsync(ct).ConfigureAwait(false)).HasFlag(StoreCapabilities.Namespaces))
+        {
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.Namespace)} is \"{name}\", but the store " +
+            $"{store.GetType().FullName} does not keep namespaces ({nameof(StoreCapabilities)}." +
+            $"{nameof(StoreCapabilities.Namespaces)}), so this node would see and claim the jobs of every application " +
+            $"sharing it. Use a store that keeps namespaces, or remove {BellhopOptions.SectionName}:" +
+            $"{nameof(BellhopOptions.Namespace)} to work in the \"{StoreNamespace.Default}\" namespace.");
+    }
+
+    /// <summary>
+    /// Fails the start of a node with another namespace than the default while a node that records no namespace, of a
+    /// release before namespaces, is alive on the store: such a node sees and claims every namespace's jobs.
+    /// </summary>
+    private async Task RefuseBesideNodesWithoutNamespaceAsync(IJobStore store, CancellationToken ct)
+    {
+        var settings = options.Value;
+        if (IsDefaultNamespace(settings.Namespace))
+        {
+            return;
+        }
+
+        var nodes = await store.GetNodesAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+            $"The store {store.GetType().FullName} returned no list from GetNodesAsync; it must return its node records.");
+        var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
+        var unaware = nodes
+            .Where(record => record.Namespace is null && record.IsAliveAt(now, settings.NodeLostAfter))
+            .Select(record => record.Node)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        if (unaware.Count == 0)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.Namespace)} is \"{settings.Namespace}\", but " +
+            $"{Count(unaware.Count, "node")} of an earlier Bellhop release, which records no namespace and claims the jobs " +
+            $"of every namespace, {(unaware.Count == 1 ? "is" : "are")} alive on the store: {Bounded(unaware, unaware.Count)}. " +
+            $"Set {BellhopOptions.SectionName}:{nameof(BellhopOptions.Namespace)} only once every node of every application " +
+            "sharing the store runs this release: upgrade or stop those nodes, then start this one again.");
+    }
+
+    private static bool IsDefaultNamespace(string name) => string.Equals(name, StoreNamespace.Default, StringComparison.Ordinal);
 
     private void LogUnreachable(FailureStreak failures, Exception exception)
     {
@@ -498,6 +559,7 @@ internal sealed class BellhopHostedService(
         BellhopLog.NodeRunning(
             logger,
             store.GetType().Name,
+            options.Value.Namespace,
             schema.StoredVersion,
             schema.ExpectedVersion,
             summary.Registered,
@@ -641,10 +703,10 @@ internal sealed class BellhopHostedService(
     private static string ListRecurringNames(List<(string Name, ISchedule Schedule)> recurring) =>
         Bounded(recurring.Select(r => r.Name), recurring.Count);
 
-    // Keeps the summary to one screen however many recurring jobs a node declares.
+    // Keeps a summary or a message to one screen however many recurring jobs or nodes it lists.
     private static string Bounded(IEnumerable<string> items, int count) =>
-        string.Join(", ", items.Take(MaxListedRecurringJobs)) +
-        (count > MaxListedRecurringJobs ? $", and {count - MaxListedRecurringJobs} more" : string.Empty);
+        string.Join(", ", items.Take(MaxListed)) +
+        (count > MaxListed ? $", and {count - MaxListed} more" : string.Empty);
 
     private static string YesNo(bool value) => value ? "yes" : "no";
 

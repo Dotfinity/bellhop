@@ -18,4 +18,11 @@ public enum StoreCapabilities
 
     /// <summary>The store keeps the results of jobs that produce one.</summary>
     ResultStorage = 4,
+
+    /// <summary>
+    /// The store keeps jobs, recurring jobs and nodes per namespace, and was created for the namespace
+    /// <see cref="BellhopOptions.Namespace"/> names. A node with another namespace than the default refuses to start on a
+    /// store without it.
+    /// </summary>
+    Namespaces = 8,
 }

@@ -65,8 +65,11 @@ public sealed class BellhopTestHarness : IAsyncDisposable
 
     private BellhopTestHarness(ServiceProvider provider, InMemoryJobStore store, FakeTimeProvider time)
     {
+        var options = provider.GetRequiredService<IOptions<BellhopOptions>>().Value;
         _provider = provider;
-        Store = store;
+
+        // The store the node works in, which is the container's IJobStore: the harness's store in the node's namespace.
+        Store = store.ForNamespace(options.Namespace);
         Time = time;
         _node = provider.GetServices<IHostedService>().OfType<BellhopHostedService>().Single();
         _jobs = provider.GetRequiredService<JobRegistry>();
@@ -75,7 +78,7 @@ public sealed class BellhopTestHarness : IAsyncDisposable
         _trigger = provider.GetRequiredService<RecurringTrigger>();
         _occurrences = provider.GetRequiredService<RecurringOccurrences>();
         _nodeId = provider.GetRequiredService<NodeIdentity>().Id;
-        _leaseDuration = provider.GetRequiredService<IOptions<BellhopOptions>>().Value.LeaseDuration;
+        _leaseDuration = options.LeaseDuration;
         _inline = provider.GetRequiredService<BellhopRegistration>().RunsJobsInline;
     }
 
@@ -88,7 +91,10 @@ public sealed class BellhopTestHarness : IAsyncDisposable
     /// <summary>The clock of everything Bellhop does here. Move it with <see cref="AdvanceTimeAsync"/>, or directly.</summary>
     public FakeTimeProvider Time { get; }
 
-    /// <summary>The harness's own store, for reading jobs and their histories.</summary>
+    /// <summary>
+    /// The harness's own store, in the node's namespace (<see cref="BellhopOptions.Namespace"/>), for reading jobs and
+    /// their histories.
+    /// </summary>
     public InMemoryJobStore Store { get; }
 
     /// <summary>

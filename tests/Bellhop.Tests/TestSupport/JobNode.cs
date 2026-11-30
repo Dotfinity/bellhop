@@ -60,6 +60,10 @@ internal sealed class JobNode : IAsyncDisposable
     /// </param>
     /// <param name="nodeClock">The node's clock, such as one that can fail; a new fake set to <paramref name="clock"/> when null.</param>
     /// <param name="recordTimers">True records every timer the node starts, in <see cref="Timers"/>.</param>
+    /// <param name="attributedJob">
+    /// False leaves out <see cref="AttributedJob"/> and the recurring job it declares, for nodes of several namespaces on
+    /// one store, where a recurring job name is one namespace's.
+    /// </param>
     public static async Task<JobNode> StartAsync(
         IJobStore store,
         bool worker = false,
@@ -69,9 +73,10 @@ internal sealed class JobNode : IAsyncDisposable
         DateTimeOffset? clock = null,
         bool claims = true,
         FakeTimeProvider? nodeClock = null,
-        bool recordTimers = false)
+        bool recordTimers = false,
+        bool attributedJob = true)
     {
-        var node = Create(store, worker, client, configure, configuration, clock, claims, nodeClock, recordTimers);
+        var node = Create(store, worker, client, configure, configuration, clock, claims, nodeClock, recordTimers, attributedJob);
         await node.Host.StartAsync(TestContext.Current.CancellationToken);
         return node;
     }
@@ -86,7 +91,8 @@ internal sealed class JobNode : IAsyncDisposable
         DateTimeOffset? clock = null,
         bool claims = true,
         FakeTimeProvider? nodeClock = null,
-        bool recordTimers = false)
+        bool recordTimers = false,
+        bool attributedJob = true)
     {
         var observed = store as ObservedStore ?? new ObservedStore(store);
         nodeClock ??= new FakeTimeProvider(clock ?? Start);
@@ -101,9 +107,13 @@ internal sealed class JobNode : IAsyncDisposable
             bellhop.UseStore(observed)
                 .AddJob<PlainJob, PlainJobHandler>()
                 .AddJob<BlobJob, NoopHandler<BlobJob>>()
-                .AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>()
-                .AddJob<AttributedJob, NoopHandler<AttributedJob>>()
-                .AddJob<BareJob, NoopHandler<BareJob>>();
+                .AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>();
+            if (attributedJob)
+            {
+                bellhop.AddJob<AttributedJob, NoopHandler<AttributedJob>>();
+            }
+
+            bellhop.AddJob<BareJob, NoopHandler<BareJob>>();
             if (worker)
             {
                 bellhop.AddWorker(claims ? null : o => o.Queues = [NoClaimsQueue]);

@@ -9,7 +9,8 @@ namespace Bellhop.Storage;
 /// <remarks>
 /// <para>
 /// An entry is the triple of job id, index and value, and it is held at most once. Index names and values are compared
-/// ordinally and case-sensitively, exactly as given; nothing is trimmed or normalised.
+/// ordinally and case-sensitively, exactly as given; nothing is trimmed or normalised. Entries are kept per namespace,
+/// as jobs are (<see cref="IJobStore"/>): every call adds, removes, finds and counts the store's namespace's.
 /// </para>
 /// <para>
 /// Every call changes at most one entry and makes its whole change or none. Adding an entry that exists, or removing

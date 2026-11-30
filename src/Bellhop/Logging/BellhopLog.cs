@@ -31,7 +31,7 @@ internal static partial class BellhopLog
 
     [LoggerMessage(EventId = 1004, EventName = "NodeRunning", Level = LogLevel.Information,
         Message = "Bellhop node running.\n" +
-            "  Store: {Store}, schema version {SchemaVersion} (expected {ExpectedSchemaVersion})\n" +
+            "  Store: {Store}, namespace {Namespace}, schema version {SchemaVersion} (expected {ExpectedSchemaVersion})\n" +
             "  Registered: {Registered}\n" +
             "  Worker: {Worker}\n" +
             "  Jobs: {JobCount} registered\n" +
@@ -40,6 +40,7 @@ internal static partial class BellhopLog
     public static partial void NodeRunning(
         ILogger logger,
         string store,
+        string @namespace,
         int schemaVersion,
         int expectedSchemaVersion,
         string registered,
