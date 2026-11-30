@@ -77,7 +77,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 43 | [ST-043 Run continuations, unique keys and concurrency keys inline](completed/m2-1-0/043-inline-continuations-and-keys.md) | m2-1-0 | M2 | ST-038, ST-042, ST-039 | 27 | done (2026-11-21) |
 | 44 | [ST-044 Tag jobs and carry correlation ids](completed/m2-1-0/044-tags-and-correlation.md) | m2-1-0 | M2 | ST-038, ST-033, ST-039, ST-043 | 28 | done (2026-11-21) |
 | 45 | [ST-045 Capture job logs and progress, and mask sensitive values](m2-1-0/045-log-capture-and-progress.md) | m2-1-0 | M2 | ST-044 | 29 | not started |
-| 46 | [ST-046 Share one store between applications with namespaces](m2-1-0/046-namespaces.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | not started |
+| 46 | [ST-046 Share one store between applications with namespaces](completed/m2-1-0/046-namespaces.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | done (2026-11-30) |
 | 47 | [ST-047 Define recurring jobs in configuration and limit them to a validity window](completed/m2-1-0/047-recurring-configuration-and-windows.md) | m2-1-0 | M2 | ST-030, ST-037 | 25 | done (2026-11-21) |
 | 48 | [ST-048 Run HTTP jobs and guard outbound calls](completed/m2-1-0/048-http-jobs.md) | m2-1-0 | M2 | ST-030, ST-033, ST-038 | 26 | done (2026-11-21) |
 | 49 | [ST-049 Load alert rules and hold the notification lease on alerts nodes](completed/m2-1-0/049-alerts-lease.md) | m2-1-0 | M2 | ST-030, ST-032, ST-037 | 25 | done (2026-11-21) |
