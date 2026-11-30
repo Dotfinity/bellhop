@@ -222,8 +222,8 @@ internal sealed class BellhopHostedService(
 
     /// <summary>
     /// Decides whether the node can run on the stored schema: true when a migration is due first, false when it runs
-    /// on the schema as it is. A node accepts the expected version, or with AutoMigrate off the one before it; a store
-    /// with no Bellhop schema is never accepted, so a first release never runs on an empty database.
+    /// on the schema as it is. A node accepts the expected version, or with AutoMigrate off any from the store's minimum
+    /// version; a store with no Bellhop schema is never accepted, so a first release never runs on an empty database.
     /// </summary>
     /// <exception cref="InvalidOperationException">The schema is newer, or too old with AutoMigrate off.</exception>
     internal static bool IsMigrationDue(StoreSchema schema, bool autoMigrate)
@@ -248,19 +248,26 @@ internal sealed class BellhopHostedService(
         var found = stored == 0 ? "The store has no Bellhop schema" : $"The store's schema is version {stored}";
         var script = schema.MigrationScript is { } path ? $"the migration script from {path}" : "the store's migration script";
         throw new InvalidOperationException(
-            $"{found}, but this version of Bellhop needs version {expected}" +
-            (expected > 1 ? $" or {expected - 1}" : string.Empty) +
+            $"{found}, but this version of Bellhop needs version {AcceptedVersions(schema)}" +
             $", and {BellhopOptions.SectionName}:{nameof(BellhopOptions.AutoMigrate)} is false. Apply {script}, then " +
             $"restart; or set {BellhopOptions.SectionName}:{nameof(BellhopOptions.AutoMigrate)} to true to migrate at startup.");
     }
 
     /// <summary>
-    /// Whether a node runs on the stored schema as it is: the expected version, or the one before it, during a rolling
-    /// deploy. A store with no Bellhop schema (version 0) is never accepted.
+    /// Whether a node runs on the stored schema as it is: the expected version, or one from the store's minimum version,
+    /// by default the one before, during a rolling deploy. A store with no Bellhop schema (version 0) is never accepted.
     /// </summary>
     internal static bool IsAccepted(StoreSchema schema) =>
-        schema.StoredVersion == schema.ExpectedVersion
-        || (schema.StoredVersion == schema.ExpectedVersion - 1 && schema.StoredVersion > 0);
+        schema.StoredVersion > 0 && schema.StoredVersion >= schema.MinimumVersion && schema.StoredVersion <= schema.ExpectedVersion;
+
+    /// <summary>The stored versions a node accepts, as messages name them: "11", "11 or 10", or "9 to 11".</summary>
+    internal static string AcceptedVersions(StoreSchema schema)
+    {
+        var (minimum, expected) = (schema.MinimumVersion, schema.ExpectedVersion);
+        return minimum == expected ? expected.ToString(CultureInfo.InvariantCulture)
+            : minimum == expected - 1 ? $"{expected} or {minimum}"
+            : $"{minimum} to {expected}";
+    }
 
     private static void ThrowIfNewer(StoreSchema schema)
     {

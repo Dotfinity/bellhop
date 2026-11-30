@@ -269,6 +269,50 @@ public sealed class SchemaStartupTests
             .Should().Throw<InvalidOperationException>()
             .WithMessage("The store has no Bellhop schema, but this version of Bellhop needs version 1, and Bellhop:AutoMigrate is false. Apply the store's migration script, then restart*");
 
+    // A store whose statements need its newest columns declares that version as its minimum, so a node with AutoMigrate
+    // off refuses the version before instead of starting and failing every statement.
+    [Theory]
+    [Trait("Req", "REQ-23")]
+    [Trait("Req", "REQ-43")]
+    [InlineData(4, 5, 5, true, "5")]
+    [InlineData(5, 5, 5, false, "5")]
+    [InlineData(3, 5, 3, false, "3 to 5")]
+    [InlineData(2, 5, 3, true, "3 to 5")]
+    [InlineData(4, 5, null, false, "5 or 4")]
+    [InlineData(3, 5, null, true, "5 or 4")]
+    public void AutoMigrateOff_TheStoresMinimumVersion_DecidesTheOldestSchemaTheNodeRunsOn(
+        int storedVersion, int expectedVersion, int? minimumVersion, bool refused, string accepted)
+    {
+        var schema = new StoreSchema(storedVersion, expectedVersion, minimumVersion: minimumVersion);
+        var check = () => BellhopHostedService.IsMigrationDue(schema, autoMigrate: false);
+
+        if (refused)
+        {
+            check.Should().Throw<InvalidOperationException>()
+                .WithMessage($"The store's schema is version {storedVersion}, but this version of Bellhop needs version {accepted}, *");
+        }
+        else
+        {
+            check.Should().NotThrow().Which.Should().BeFalse("the node runs on the schema as it is");
+        }
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-23")]
+    [InlineData(5, 0)]
+    [InlineData(5, 6)]
+    [InlineData(1, 2)]
+    public void StoreSchema_RefusesAMinimumVersionOutsideOneToTheExpectedVersion(int expectedVersion, int minimumVersion) =>
+        FluentActions.Invoking(() => new StoreSchema(1, expectedVersion, minimumVersion: minimumVersion))
+            .Should().Throw<ArgumentOutOfRangeException>().Which.ParamName.Should().Be("minimumVersion");
+
+    [Theory]
+    [Trait("Req", "REQ-23")]
+    [InlineData(5, 4)]
+    [InlineData(1, 1)]
+    public void StoreSchema_WithoutAMinimumVersion_TakesTheVersionBeforeTheExpectedOne(int expectedVersion, int minimumVersion) =>
+        new StoreSchema(0, expectedVersion).MinimumVersion.Should().Be(minimumVersion);
+
     [Theory]
     [Trait("Req", "REQ-23")]
     [Trait("Req", "REQ-43")]

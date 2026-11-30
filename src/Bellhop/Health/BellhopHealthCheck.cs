@@ -186,10 +186,8 @@ internal sealed class BellhopHealthCheck(
             $"The store {store.GetType().FullName} returned no schema from GetSchemaAsync; it must report its schema versions.");
         if (!BellhopHostedService.IsAccepted(schema))
         {
-            var accepted = schema.ExpectedVersion > 1
-                ? $"{schema.ExpectedVersion} or {schema.ExpectedVersion - 1}"
-                : schema.ExpectedVersion.ToString(CultureInfo.InvariantCulture);
-            unhealthy.Add($"the store's schema is version {schema.StoredVersion}, and this node runs on version {accepted}");
+            unhealthy.Add(
+                $"the store's schema is version {schema.StoredVersion}, and this node runs on version {BellhopHostedService.AcceptedVersions(schema)}");
         }
 
         // A test harness's worker sends no heartbeat.
