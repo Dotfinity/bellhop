@@ -158,18 +158,18 @@ Status: done (2026-11-21)
   - `StoreSchema` gains `MinimumVersion`, an optional constructor parameter that defaults to the version before the expected one.
   - Implemented in both stores and every test double: ObservedStore, RecordingJobStore, `EnqueueTests.NullIdStore`, `SchemaStartupTests.NullSchemaStore`, `StoreSelectionTests.DisposableJobStore`, `NoWorkerDashboardTests.ClaimCountingStore`, PublishedRulesStore and `BuildTooling.Sample/Recording.cs`.
 - **PostgreSQL:**
-  - Migration `0011-tags-and-correlation.sql` (version 11):
+  - Migration `0012-tags-and-correlation.sql` (version 12):
     - adds `jobs.tags text[] NOT NULL DEFAULT '{}'` and `jobs.correlation_id`;
     - adds nullable `tags`, `correlation_id` and `parameters` to `recurring_occurrences`, so a waiting occurrence keeps them.
   - Index entries are written by a CTE in the same statement as the job insert.
   - Filters by tag or correlation id use two new statements, `QueryJobsByIndex` and `QueryDeadLetteredJobsByTag`. They walk `job_index`'s primary key, bounded by whole-key row comparisons, and probe jobs by primary key. The row comparisons stop the planner from serving the page cursor from `job_index_job`.
-  - The store reports 11 as its minimum schema, because every job statement reads or writes the new columns.
+  - The store reports 12 as its minimum schema, because every job statement reads or writes the new columns.
 - **Dashboard:** the job detail JSON gains `tags` and `correlationId`, and `openapi.json` says so. The UI is not rebuilt.
 - **Logs:** 2280 `CorrelationIdSourceRejected` (Warning) names the source and the problem, never the value.
 - **Docs:**
   - `docs/concepts.md`: a "Tags and correlation ids" section, with Proved by.
   - `docs/event-ids.md`.
-  - The PostgreSQL bullets for versions 9 to 11 in `docs/production.md`.
+  - The PostgreSQL bullets for versions 9 to 12 in `docs/production.md`, and the alerts paragraph on version 11, which a node of this release no longer runs below.
 
 ### Decisions and trade-offs
 
@@ -223,8 +223,8 @@ Status: done (2026-11-21)
   - A recurring occurrence captures its id when it is created. In a background duty that is normally a random id.
 - **Schema floor:**
   - Before this, a node with AutoMigrate off accepted the version before the expected one. On version 10 it would start, report healthy, and then fail every enqueue, claim and job read.
-  - The store now declares its minimum version (PostgreSQL: 11). The start refusal, its message and the health check use it.
-  - Trade-off: a rolling deploy needs version 11 applied before the first node of this release starts. Nodes of the release before keep working on 11, but their jobs carry no tags or correlation id.
+  - The store now declares its minimum version (PostgreSQL: 12). The start refusal, its message and the health check use it.
+  - Trade-off: a rolling deploy needs version 12 applied before the first node of this release starts. Nodes of the release before keep working on 12, but their jobs carry no tags or correlation id.
 - **Index-bound filters (NFR-15):**
   - The old EXISTS filters scanned the jobs primary key: about 19,000 buffers for a rare tag at 1M jobs. The new statements read about 86.
   - A first version bounded the page cursor with `job_id < @after`. The planner could serve that from `job_index_job` and read every entry past the cursor: about 400,000 buffers for 20 rows on an unvacuumed table.
@@ -249,7 +249,7 @@ Status: done (2026-11-21)
   - PostgreSQL:
     - `TagQueryPlanTests` (NFR-15): 200k then 400k jobs; no table scan, buffers flat when the table doubles, and the skewed-cursor case;
     - `TagRaceTests`: two adds at 19 tags, and the same tag added twice;
-    - `TagMigrationTests`: version 10 to 11, with old rows and an old waiting occurrence;
+    - `TagMigrationTests`: version 10 to 12, with old rows and an old waiting occurrence;
     - `TagParameterizationTests`: hostile tags and ids round-trip exactly through every write and query.
   - Schema floor:
     - `SchemaStartupTests.AutoMigrateOff_TheStoresMinimumVersion_DecidesTheOldestSchemaTheNodeRunsOn`;
@@ -259,7 +259,7 @@ Status: done (2026-11-21)
   - `EnqueueManyTests`: ST-040's bulk test used Tags as its "unsupported option"; it is now a malformed-tag case.
   - `EnqueueTests.SettingNotSupportedYet_IsRejected_RatherThanIgnored` is removed, since no unsupported setting is left.
   - `EnqueueTests`, `JobContextTests`, `ApplicationTransactionTests` and `OptionsBindingTests` follow the new types.
-  - The PostgreSQL migration pins and version lists include 11.
+  - The PostgreSQL migration pins and version lists include 12, ST-050's `NotificationSendingMigrationTests` among them.
 - **Must keep holding:** these are unchanged and green:
   - ST-033's REQ-308 tests that write index entries directly;
   - ST-020's bulk requeue by tag (REQ-142);
@@ -270,19 +270,24 @@ Status: done (2026-11-21)
   - No source file of the core names ASP.NET Core.
   - The configured header is read through the core's own `IRequestHeaders`; an ASP.NET Core application adapts `IHttpContextAccessor` to it in a few lines.
   - `Bellhop.Packaging.Tests`' dependency audit passes.
-- **Gate (`artifacts/gate-st044-1.log`)**, on the commits before this one, rebased on main 0c2a5f9:
-  - 6,498 tests: 6,465 passed, 26 skipped, 7 failed.
-  - The 7 failures all timed out at once, between 51 s and 80 s, while other gates were running:
-    - `LeaseRecoveryTests.HealthyJobRunningForTenLeases…`
-    - `ConcurrencyLimitTests.ClaimsHeldByANode…`
-    - `ClockSkewTests.NodeClockFarAhead…`
-    - `BlockedJobTests.AJobWaitingOnItsKey…`
-    - `QueuePauseTests.Maintenance_StopsEveryClaim…`
-    - `ShutdownCancellationTests.RequestedJob_WhoseHandlerIsStillRunningAtTheCheck…(attempt: 5, timedOut: True)`
-    - `TimeoutTests.Property_EachRunIsDecidedByExactlyOneOfTheSuccessFailureAndTimeoutRules…`
-  - Their seven classes passed 112 of 112 when rerun alone, twice.
-  - Every other project passed, PostgreSQL included.
-- **Acceptance** against the gate's packages (`artifacts/acceptance-st044-1.log`): 25 of 25.
+- **Final gate (`artifacts/gate-st044-5.log`)**, on main bee92d3 with ST-050 merged, this story's migration as 0012: 6,876 tests, 6,850 passed, 26 skipped, 0 failed. The gate passed.
+- **Earlier gates, and how their failures were explained:**
+  - Before rebasing on bee92d3 (`gate-st044-1.log`), 7 Bellhop.Tests timed out together under load. ST-095's thread-pool minimum (on main) addresses that.
+  - Each later gate failed one test. Each failure was reproduced by an injected delay, and the cause was fixed in the test, in its own commit:
+    - `HttpRequestJobTests.AJob_SendsOneRequest…` (`gate-st044-2.log`): it sent the request twice.
+      - Cause: the fake clock ran on during a real stall of the first attempt, past the request's 30 s timeout. The attempt failed, and its retry sent the request again.
+      - Proof: a 1 s delay injected into the first request.
+      - Fix: the `Patient` job timeout and a one-day request timeout, as the connect-time tests use.
+    - `NotificationTests.ANotificationThatArrivesWhileNothingWaits…` (`gate-st044-3.log`): no wait ever finished.
+      - Cause: the helper cancelled each wait right after starting it. A wake landing between the two ended the wait as cancelled, and the news went with it.
+      - Proof: in isolation, 987 of 1000 woken-then-cancelled waits report cancelled.
+      - Fix: one wait, never cancelled.
+    - `RetryTests.NothingConfigured_AnAlwaysFailingJob…` (`gate-st044-4.log`): it saw wait 1 as 1m 11s.
+      - Cause: the recorder read retryAt back after the failure write. Meanwhile the job had been promoted, claimed and failed again.
+      - Proof: a 500 ms stall after the first write; wait 1 then read 28 min.
+      - Fix: record the retry delay from the write's arguments.
+  - The three tests are not ST-044's. None of them reproduced without the injected delay, and each class then passed 10 of 10 runs.
+- **Acceptance** against the final gate's packages (`artifacts/acceptance-st044-2.log`): 25 of 25.
 
 ### Review changes (2026-11-21)
 
@@ -295,7 +300,7 @@ Status: done (2026-11-21)
   - An `AddTagAsync` call waiting on another call's write of the same tag now waits with its own token, and writes the tag itself when that write was cancelled.
   - `COLLATE "C"` on the bigint guard.
   - An unused parameter removed.
-  - The 0011 header completed.
+  - The migration's header completed.
   - The `IJobIndex` docs now say a direct entry does not change a job's tags.
   - Spec ids removed from test comments.
 - **Plan bug:** `TagQueryPlanTests` found the page-cursor bug described above under the index-bound filters, and it is fixed.
@@ -323,13 +328,13 @@ Status: done (2026-11-21)
 5. **The dashboard UI** does not show tags or the correlation id on the job page yet; only the JSON has them. ST-070's tags page is the natural place.
 6. **Pre-existing plan issue:** a filter that the statistics say matches nothing (an absent name, queue or parent, or a future `from`) can make PostgreSQL scan `jobs` in parallel, about 8,700 buffers at 400k jobs. It happens with or without a tag filter, so it predates this story.
 7. **Refactor:** `PostgreSqlJobStore`'s retry-delay slicing duplicates the new `Flatten`. It is worth a separate refactor.
-8. **Migration renumbering:** ST-050 also uses migration 0011. If it merges first, this story's migration moves to 0012. Update:
-   - the file name, `EmbeddedMigrations`, and `minimumVersion` in `GetSchemaAsync`;
-   - the migration tests' version lists and the `AdditiveMigrationTests` hash pin;
-   - `TagMigrationTests` and `SchemaMigrationTests`;
-   - `docs/production.md`.
-
-   A gap in the numbering cannot work, because each migration's guard needs version N-1.
+8. **Migration renumbering, done:** ST-050 took migration 0011, so this story's is 0012 (version 12).
+   - The file name, `EmbeddedMigrations` and `GetSchemaAsync`'s minimum version follow.
+   - So do the migration tests' version lists, ST-050's `NotificationSendingMigrationTests` among them, and the `AdditiveMigrationTests` pin (the hash is unchanged).
+   - `TagMigrationTests` (from version 10, applying 11 and 12), `SchemaMigrationTests` and `docs/production.md` follow too.
+   - ST-050's paragraph on an alerts node running on version 10 now says a node of this release refuses to start below 12.
+   - A gap in the numbering cannot work, because each migration's guard needs version N-1.
+9. **A woken wait that is cancelled loses the work news** (`WorkListener.WaitCoreAsync`). Nodes are not affected: a cancelled wait comes from shutdown or the poll interval, and the node polls next anyway. Say whether the listener should keep the news in that case.
 
 ### Where to look hardest
 
