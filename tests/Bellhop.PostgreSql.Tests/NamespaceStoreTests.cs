@@ -159,6 +159,13 @@ public sealed class NamespaceStoreTests(PostgresServer server)
     public Task ALateJobOfAnOccurrenceFromBeforeTheNameMovedToB_LeavesBsLastOutcome_AndAReadsNone(string a, string b) =>
         RunAsync(a, b, ALateJobOfAnOccurrenceFromBeforeTheNameMovedToB_LeavesBsLastOutcome_AndAReadsNoneAsync);
 
+    [Theory]
+    [Trait("Req", "INV-125")]
+    [Trait("Req", "TECH-37")]
+    [MemberData(nameof(Pairs))]
+    public Task TagsAndCorrelationIds_StayWithinTheNamespace_InEveryCreateFilterAndIndex(string a, string b) =>
+        RunAsync(a, b, TagsAndCorrelationIds_StayWithinTheNamespace_InEveryCreateFilterAndIndexAsync);
+
     [Fact]
     [Trait("Req", "TECH-37")]
     [Trait("Req", "INV-125")]

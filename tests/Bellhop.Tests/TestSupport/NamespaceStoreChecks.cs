@@ -505,9 +505,20 @@ internal static class NamespaceStoreChecks
         var delivery = await a.CreateNotificationDeliveryAsync(aLease.Token, NotificationStoreChecks.Delivery("a-subject"), ct);
         delivery.Should().NotBeNull();
         (await b.GetNotificationDeliveriesAsync(0, 10, ct)).Select(d => (d.Id, d.Subject)).Should().Equal([(delivery!.Id, "a-subject")], "the deliveries are the store's");
+        (await b.GetDueNotificationDeliveriesAsync(10, ct)).Select(d => d.Id).Should().Equal([delivery.Id], "a's pending delivery is due for the store's one sender");
+        (await b.GetLatestNotificationDeliveriesAsync(NotificationDeliveryState.Pending, 10, ct)).Select(d => d.Id).Should().Equal(delivery.Id);
+        var test = await b.RequestNotificationTestAsync("dead-letters", "dashboard-b", ct);
+        test.Should().NotBeNull("b finds the rule a published");
+        (await a.RequestNotificationTestAsync("dead-letters", "dashboard-a", ct))!.Id.Should().Be(test!.Id, "b's pending test delivery is the store's one for the rule");
+        (await a.GetDueNotificationDeliveriesAsync(10, ct)).Select(d => d.Id).Should().Equal([delivery.Id, test.Id], "b's test is due for a's sender too");
+        (await a.GetLatestNotificationDeliveriesAsync(null, 10, ct)).Select(d => d.Id).Should().Equal(test.Id, delivery.Id);
+        (await b.UpdateNotificationDeliveryAsync(aLease.Token, new NotificationDeliveryUpdate { Id = test.Id, State = NotificationDeliveryState.Sent, Attempts = 1 }, ct))
+            .Should().NotBeNull();
         (await b.UpdateNotificationDeliveryAsync(aLease.Token, new NotificationDeliveryUpdate { Id = delivery.Id, State = NotificationDeliveryState.Sent, Attempts = 1 }, ct))
             .Should().NotBeNull("b writes the shared delivery under the shared lease");
-        (await a.GetNotificationDeliveriesAsync(0, 10, ct)).Single().State.Should().Be(NotificationDeliveryState.Sent);
+        (await a.GetNotificationDeliveriesAsync(0, 10, ct)).Select(d => (d.Id, d.State))
+            .Should().Equal([(delivery.Id, NotificationDeliveryState.Sent), (test.Id, NotificationDeliveryState.Sent)], "b's writes are a's to read");
+        (await a.GetDueNotificationDeliveriesAsync(10, ct)).Should().BeEmpty();
 
         (await b.ReleaseNotificationLeaseAsync(aLease.Token, ct)).Should().BeTrue();
         (await a.GetNotificationLeaseAsync(ct)).Should().BeNull("b released the store's one lease");
@@ -576,6 +587,73 @@ internal static class NamespaceStoreChecks
         (await b.GetRecurringJobsAsync(ct)).Should().BeEmpty();
         await FluentActions.Awaiting(() => b.AddRecurringJobAsync(Recurring("b", RecurringName, now.AddHours(1)), ct))
             .Should().ThrowAsync<InvalidOperationException>("now a holds the name");
+    }
+
+    public static async Task TagsAndCorrelationIds_StayWithinTheNamespace_InEveryCreateFilterAndIndexAsync(IJobStore a, IJobStore b, CancellationToken ct)
+    {
+        const string Tag = "tenant:acme";
+        const string Correlation = "order-42";
+        var all = new JobIndexPage(JobIndexPage.MaxSize);
+        var (aIds, aDead) = await TaggedJobsAsync(a, "a", Tag, Correlation, ct);
+        var (bIds, bDead) = await TaggedJobsAsync(b, "b", Tag, Correlation, ct);
+
+        foreach (var (store, mine, dead, side) in new[] { (a, aIds, aDead, "a"), (b, bIds, bDead, "b") })
+        {
+            (await store.QueryJobsAsync(new JobQuery(tag: Tag), all, ct)).Select(j => j.Id)
+                .Should().BeEquivalentTo(mine, "{0} lists its own jobs with the tag, created every way, and none of the other's", side);
+            (await store.QueryJobsAsync(new JobQuery(correlationId: Correlation), all, ct)).Select(j => j.Id)
+                .Should().BeEquivalentTo(mine, "{0} lists its own jobs with the correlation id", side);
+            (await store.QueryJobsAsync(new JobQuery(tag: Tag, correlationId: Correlation, state: JobState.DeadLettered), all, ct)).Select(j => j.Id)
+                .Should().Equal([dead], "{0}'s dead letter alone", side);
+            (await store.QueryDeadLetteredJobsAsync(new DeadLetterQuery(tag: Tag), all, ct)).Should().Equal([dead], "{0}'s dead letter alone", side);
+            (await store.QueryAsync(IJobIndex.TagIndex, Tag, all, ct)).Should().BeEquivalentTo(mine, "{0}'s tag entries are its own", side);
+            (await store.CountAsync(IJobIndex.TagIndex, Tag, ct)).Should().Be(mine.Count);
+            (await store.QueryAsync(IJobIndex.CorrelationIdIndex, Correlation, all, ct)).Should().BeEquivalentTo(mine, "{0}'s correlation entries are its own", side);
+            (await store.CountAsync(IJobIndex.CorrelationIdIndex, Correlation, ct)).Should().Be(mine.Count);
+        }
+
+        var bRunning = bIds[0];
+        var bClaim = (await b.ClaimJobByIdAsync(bRunning, "runner", Lease, ct)).Claimed!;
+        (await a.AddJobTagAsync(bRunning, bClaim.LeaseToken, "extra", ct)).Should().BeFalse("b's job is as unknown to a as an id never created");
+        (await b.GetJobAsync(bRunning, ct))!.Tags.Should().Equal([Tag], "a's call left b's job untagged");
+        (await a.CountAsync(IJobIndex.TagIndex, "extra", ct)).Should().Be(0);
+        (await b.CountAsync(IJobIndex.TagIndex, "extra", ct)).Should().Be(0);
+        (await b.AddJobTagAsync(bRunning, bClaim.LeaseToken, "extra", ct)).Should().BeTrue("b's own run tags b's job under the same token");
+        (await b.QueryJobsAsync(new JobQuery(tag: "extra"), all, ct)).Select(j => j.Id).Should().Equal(bRunning);
+        (await a.QueryJobsAsync(new JobQuery(tag: "extra"), all, ct)).Should().BeEmpty();
+
+        (await a.CreateContinuationAsync(new NewJob(Name, Payload("a", 50), Queue, parentId: bIds[0]), ContinuationCondition.OnSuccess, "client", ct))
+            .Should().BeNull("b's parent, and so its correlation id, is unknown to a");
+        var aChild = (await a.CreateContinuationAsync(new NewJob(Name, Payload("a", 51), Queue, parentId: aIds[0]), ContinuationCondition.OnSuccess, "client", ct))!;
+        (await a.GetJobAsync(aChild.JobId, ct))!.CorrelationId.Should().Be(Correlation, "a continuation takes its own namespace's parent's correlation id");
+        (await b.CountAsync(IJobIndex.CorrelationIdIndex, Correlation, ct)).Should().Be(bIds.Count, "a's continuation is filed in a alone");
+    }
+
+    /// <summary>
+    /// Jobs of <paramref name="side"/> with the tag and the correlation id, created every way a job is created: plain,
+    /// bulk, as a chain, as a continuation, as a batch's member and continuation, as an occurrence's job; the last is
+    /// dead-lettered.
+    /// </summary>
+    private static async Task<(List<JobId> Ids, JobId DeadLettered)> TaggedJobsAsync(
+        IJobStore store, string side, string tag, string correlation, CancellationToken ct)
+    {
+        NewJob Tagged(int n, JobId? parent = null) => new(Name, Payload(side, n), Queue, parentId: parent, tags: [tag], correlationId: correlation);
+
+        var ids = new List<JobId> { (await store.CreateJobAsync(Tagged(1), "client", ct)).JobId };
+        ids.AddRange((await store.CreateJobsAsync([Tagged(2)], "client", ct)).Select(c => c.JobId));
+        ids.AddRange((await store.CreateChainAsync([Tagged(3), Tagged(4)], "client", ct)).Select(c => c.JobId));
+        ids.Add((await store.CreateContinuationAsync(Tagged(5, ids[0]), ContinuationCondition.OnSuccess, "client", ct))!.JobId);
+        var batch = await store.CreateBatchAsync(
+            new NewBatch("tagged", [Tagged(6)], [new NewBatchContinuation(Tagged(7), ContinuationCondition.OnBatchCompleted)]), "client", ct);
+        ids.AddRange(batch.Members.Concat(batch.Continuations).Select(c => c.JobId));
+        var occurrence = await store.CreateOccurrenceAsync(new NewOccurrence("tagged-report", Tagged(8), OverlapPolicy.Allow), "trigger", ct);
+        ids.Add(occurrence.Job!.Id);
+        var dead = (await store.CreateJobAsync(Tagged(9), "client", ct)).JobId;
+        var claim = (await store.ClaimJobByIdAsync(dead, "runner", Lease, ct)).Claimed!;
+        (await store.MarkJobFailedAsync(dead, claim.LeaseToken, "runner", Failure, null, JobTransitionReason.PermanentFailure, null, ct)).Should().NotBeNull();
+        ids.Add(dead);
+        ids.Should().HaveCount(9);
+        return (ids, dead);
     }
 
     public static async Task ALateJobOfAnOccurrenceFromBeforeTheNameMovedToB_LeavesBsLastOutcome_AndAReadsNoneAsync(
