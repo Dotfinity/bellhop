@@ -117,7 +117,9 @@ internal sealed class LocalHttpServer : IAsyncDisposable
             {
                 client = await listener.AcceptTcpClientAsync(_stop.Token);
             }
-            catch (Exception exception) when (exception is OperationCanceledException or SocketException or ObjectDisposedException)
+            // A loop that reaches the accept after DisposeAsync stopped the listener is told it is not listening.
+            catch (Exception exception) when (exception is OperationCanceledException or SocketException or ObjectDisposedException
+                || (exception is InvalidOperationException && _stop.IsCancellationRequested))
             {
                 return;
             }
