@@ -76,9 +76,22 @@ Every page holds a Server-Sent Events stream open for live updates, one connecti
 - Upgrade every node before using continuations or chains (`ContinueWithAsync`, `ChainAsync`). A node of the release before keeps working on the new schema, but when it finishes or cancels a job it does not resolve that job's continuations, which then keep awaiting until an operator cancels them.
 - Apply the schema's job results (version 8) before any node of this release runs jobs, with `Bellhop:AutoMigrate` on or by your DBA's script. On version 7 such a node's requeues fail, and so does every success of a job that returns a result. A node of the release before keeps working on version 8, but a job it requeues keeps its earlier result, which `GetResultAsync` then returns again once the job succeeds on that node, since that node stores no new one.
 - Upgrade every node before creating batches (`CreateBatchAsync`). A node of the release before keeps working on the new schema, but it never moves a batch: when it finishes, cancels or deletes a member, the batch stays open and its batch continuations keep awaiting, even once every member has finished, until an operator cancels them. It also deletes or removes a job without cancelling the job's awaiting continuations.
-- With `Bellhop:AutoMigrate` off, apply every migration up to the tags and correlation ids (schema version 12) before you start a node of this release: it refuses to start on any earlier version, since every statement it runs on a job reads or writes version 12's columns. Its script from `BellhopSchema.GetScript(BellhopSchema.Postgres, fromVersion)` takes the schema from any earlier version to 12 in one run.
+- With `Bellhop:AutoMigrate` off, apply every migration up to the namespaces (schema version 13) before you start a node of this release: it refuses to start on any earlier version, since every statement it runs on a job reads or writes the columns of versions 12 and 13. Its script from `BellhopSchema.GetScript(BellhopSchema.Postgres, fromVersion)` takes the schema from any earlier version to 13 in one run.
 - Building the index of `job_index` by job id (version 10) blocks writes to `job_index` while it runs, so deletes and retention cleanup on the nodes of the release before that are still running wait for it. On a large table apply it when the load is low.
-- A node of the release before keeps working on version 12, but the jobs it creates carry no tags or correlation id, so the dashboard's tag and correlation-id filters do not find them; upgrade every node before relying on those filters.
+- A node of the release before keeps working on versions 12 and 13, but the jobs it creates carry no tags or correlation id, so the dashboard's tag and correlation-id filters do not find them; upgrade every node before relying on those filters.
+
+- Applying version 13 adds the `namespace` columns without rewriting any table, but it rebuilds the unique-key index and builds a claim index over every waiting job, holding a lock on `jobs` while it does: claims, renewals and finishes of running nodes wait until it commits, and long-running ones can lose their lease. On a large table apply it when the load is low.
+
+## Sharing a store between applications
+
+Applications that share one store each set `Bellhop:Namespace`, as the concepts page describes.
+
+- **Upgrade first.** Set an application's namespace only once every node of every application sharing the store runs this release. A node of an earlier release knows no namespaces: it claims, recovers and reads every namespace's jobs as if they were its own, and its dashboard shows them all.
+- **The guard.** A node whose namespace is not `default` refuses to start while a node of an earlier release has sent a heartbeat within `NodeLostAfter`, and names it; such a node records no namespace. Only worker nodes send heartbeats, so a client-only node or a dashboard of an earlier release is not detected, and the guard runs only when a node starts: a node of an earlier release started later is not refused. A `default` node starts beside one, since it counts as the default namespace's.
+- **The store must keep namespaces.** A node with a namespace refuses to start on a store that does not report it can. The in-memory and PostgreSQL stores can.
+- **What stays shared:** queue pauses and concurrency limits, the maintenance pause, throttles, the notification lease and its rules, and recurring job names. Pausing queue `email` from one application's dashboard pauses it for every application. The store has one notification lease and one set of alert rules, so every application's dashboard shows the same ones.
+- **Moving an application into a namespace** starts it on an empty one: its jobs and recurring jobs stay in the namespace it left. Drain it first, or leave the application that already has data on `default` and give the newcomer the namespace.
+- **On PostgreSQL** a namespace is a column of the one schema. A sweep of one namespace (promotion, unroutable marking, the scheduling lag) reads past the due or waiting jobs of the others in the same index, so a namespace with a large backlog and no running node slows the others' sweeps.
 
 ## Alerts
 
@@ -141,7 +154,7 @@ Among the running nodes with the alerts registration and at least one rule, one 
 
 On PostgreSQL the notification tables come with schema version 5. A node that runs on version 4, with `Bellhop:AutoMigrate` off during a rolling deploy, starts, but its notification checks fail and log `NotificationCheckFailed` (event 1038) until the migration is applied; then it takes the lease without a restart.
 
-Delivery due times and errors come with schema version 11. With `Bellhop:AutoMigrate` off, a node of this release refuses to start on a schema older than version 12 (see [PostgreSQL](#postgresql)), so an alerts node never runs without them.
+Delivery due times and errors come with schema version 11. With `Bellhop:AutoMigrate` off, a node of this release refuses to start on a schema older than version 13 (see [PostgreSQL](#postgresql)), so an alerts node never runs without them.
 
 Proved by `NotificationDutyTests.OfSeveralAlertsNodes_OneTakesTheLease_AndRenewsItEveryHeartbeatInterval_WhileNoOtherTakesIt`, `NotificationDutyTests.AHolderThatPausesPastTheLease_LosesItToAnotherNode_OnlyOnceLeaseDurationHasPassedSinceItsLastRenewal_AndItsPreparedWriteFails`, `NotificationDutyTests.ANodeWithoutTheAlertsRegistration_RunsNoNotificationCheck_WithOrWithoutTheWorker_WhileAnAlertsNodeBesideItDoes`, `NotificationLeaseStoreTests.NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLease` and `AlertsTests.TheSnippetAndTheConfigurationOnThePage_LoadBothRules_TheCodesBacklogReplacingTheConfigurations`.
 

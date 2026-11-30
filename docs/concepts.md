@@ -300,6 +300,27 @@ The section is read through `IOptionsMonitor`, so a reload applies without a res
 
 Proved by `ConfiguredRecurringJobTests.AnEntryAddedWhileTheNodeRuns_IsStoredWithoutARestart_ActiveWithOriginConfiguration_NextDueFromNow`, `ConfiguredRecurringJobTests.AScheduleChangedInConfiguration_TakesTheNewDefinitionAndHash_KeepsActiveOrPaused_AndRunsFromNow_WithNoCatchUp`, `ConfiguredRecurringJobTests.AReloadWithAProblem_ChangesNothing_KeepsThePreviousDeclarations_AndIsReportedOnceWhileItsProblemsStayTheSame`, `ConfiguredRecurringJobTests.AReloadThatTheStoreFailsToRead_IsAppliedAtALaterPass`, `ConfiguredRecurringStartupTests.AnEntryThatIsNotValid_FailsTheStart_NamingTheJobAndTheProblem_AndStoresNothing` and `ConfiguredRecurringDifferentialProperties.AJobDefinedInConfiguration_GoesThroughTheSameStatesDefinitionsAndNextRuns_AsTheSameJobDefinedInCode_OnlyItsOriginDiffers`.
 
+## Namespaces
+
+Several applications can share one store, each in a namespace of its own, named by `Bellhop:Namespace` (`default` unless set; 1 to 32 lowercase letters, digits or underscores, starting with a letter). Every node of one application sets the same namespace.
+
+What a namespace keeps to itself:
+
+- **Jobs.** A node sees and claims only its namespace's jobs, even when another application has a handler for the same job name on the same queue, and even while that application has no node running: its jobs wait for their own nodes. Their continuations, batches, results and index entries go with them. The client and the dashboard answer another namespace's job id exactly as an id that was never created.
+- **Unique keys.** A key is held once per namespace, so two applications can each hold `charge-order:42`.
+- **Recurring jobs.** Only a namespace's own nodes trigger, judge and orphan its recurring jobs, and their occurrences are jobs of that namespace.
+- **Nodes.** Unroutable marking, `MinNodesAlive` and the dashboard count only the namespace's nodes.
+
+What every namespace of the store shares, by name:
+
+- **Queues.** Pausing a queue, or limiting its concurrency, applies to that queue in every namespace, and the limit counts every namespace's processing jobs.
+- **The maintenance pause, throttles and alerts.** A concurrency key's Max and a rate limit count every namespace's jobs with the key. There is one notification lease and one set of rules for the store.
+- **Recurring job names.** They are unique across the store: adding one whose name another application's namespace holds fails, naming the job but not that namespace.
+
+The `IJobStore` and `IJobIndex` services, and every client and manager, work in the node's namespace. Jobs stored before an application set a namespace are the default namespace's; changing an application's namespace moves it to an empty one.
+
+Proved by `NamespaceClaimRaceTests.WorkersOfTwoNamespaces_RacingOnOneQueueAndName_ClaimOnlyTheirOwnJobs_NeverOneTwiceAtOnce`, `NamespaceRaceTests.SlotsOfThreeNamespacesOnOneSchema_CreatingAndClaimingOneJobNameOnOneQueueAtRandom_ClaimOnlyTheirOwnNamespacesJobs_AndNoJobHasTwoUnexpiredClaims`, `NamespaceHostTests.WhileBHasNoRunningNode_ItsWaitingJobsAreNeverClaimedByAsIdleWorker_AndRunOnceANodeOfBStarts`, `NamespaceUniqueKeyStoreTests.OneKey_IsHeldByAnActiveJobInEachNamespaceAtOnce_AndADuplicateInOneAnswersThatNamespacesHolder`, `NamespaceSharedStateStoreTests.ClaimsOfTwoNamespacesRacingForALimitedQueue_TakeNoMoreSlotsBetweenThemThanItsLimit`, `NamespaceHostTests.ANodeDeclaringARecurringJobWhoseNameAnotherNamespaceHolds_FailsToStart_SayingNamesAreUniqueAcrossTheStore` and `DashboardNamespaceTests.AsJobDetail_OfAnIdOnlyBHolds_AnswersExactlyAsForAnIdNeverCreated`.
+
 ## HTTP jobs
 
 An HTTP job sends one request when it runs, and its response decides the job. Register them with `AddHttpJobs`, list the hosts they may reach, and put credentials on a named HttpClient registration that you opt in with `UseForBellhopHttpJobs`:
