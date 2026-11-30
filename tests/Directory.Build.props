@@ -11,6 +11,12 @@
   <PropertyGroup Condition="'$(IsBellhopTestProject)' == 'true'">
     <IsTestProject>true</IsTestProject>
     <OutputType>Exe</OutputType>
+    <!--
+      Many tests block pool threads on purpose: racing callers held at a barrier, handlers that ignore their token. The
+      pool adds no thread while the machine's CPU is above about 95%, as it is during a gate, so those threads could hold
+      the whole process still until a 30-second backstop let one go. Threads up to this minimum start without that check.
+    -->
+    <ThreadPoolMinThreads>128</ThreadPoolMinThreads>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(IsBellhopTestProject)' == 'true'">
