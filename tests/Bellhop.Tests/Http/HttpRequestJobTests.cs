@@ -34,9 +34,12 @@ public sealed class HttpRequestJobTests
             Headers = new Dictionary<string, string> { ["X-Request-Id"] = "r-42", ["Accept"] = "application/json", ["If-Match"] = "\"v1\"" },
             Body = """{"state": "shipped", "note": "é"}""",
             ContentType = "application/merge-patch+json; charset=utf-8",
+            Timeout = TimeSpan.FromDays(1),
         };
 
-        var id = await node.RunAsync(job, JobState.Succeeded);
+        // The fake clock runs on while the request crosses the real handler pipeline, so a stalled first attempt would
+        // reach its timeouts and be retried, sending the request twice.
+        var id = await node.RunAsync(job, JobState.Succeeded, HttpJobNode.Patient);
 
         var sent = node.Transport.Requests.Should().ContainSingle().Subject;
         (sent.Method, sent.Url).Should().Be(("PUT", new Uri("https://api.example.com/orders/42?expand=lines&x=%20y")));
