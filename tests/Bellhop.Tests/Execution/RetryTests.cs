@@ -768,15 +768,22 @@ public sealed class RetryTests
         return node;
     }
 
-    /// <summary>Each failure's wait, read from the retryAt the store wrote against the failure's time.</summary>
+    /// <summary>
+    /// Each retried failure's wait, as the node asked the store for it: the retry delay of the failure write, which the
+    /// store adds to its clock for retryAt.
+    /// </summary>
+    /// <remarks>
+    /// Taken from the write's arguments, not read back from the job afterwards: the job can be promoted, claimed and
+    /// failed again before a read after the write runs, and the read would then give the next attempt's wait.
+    /// </remarks>
     private static ConcurrentQueue<(JobId Id, TimeSpan Wait)> RecordWaits(ObservedStore store)
     {
         var waits = new ConcurrentQueue<(JobId Id, TimeSpan Wait)>();
-        store.OnFailed = (id, marked) =>
+        store.OnFailure = (id, retryDelay, _) =>
         {
-            if (marked && store.Inner.Job(id).RetryAt is { } retryAt)
+            if (retryDelay is { } wait)
             {
-                waits.Enqueue((id, retryAt - store.Inner.History(id)[^1].At));
+                waits.Enqueue((id, wait));
             }
         };
         return waits;
