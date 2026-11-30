@@ -129,7 +129,9 @@ public sealed class CorrelationInheritanceTests
         await using var node = await StartAsync(store, new FakeCorrelationIdAccessor { Value = "another-request" }, script: script, worker: true);
         var root = (await store.CreateJobAsync(new NewJob("FlowJob", Payload(new FlowJob("root")), "default", correlationId: "flow-root"), "test", Ct)).JobId;
 
-        await node.RunUntilAsync(() => script.Ran.Contains("s3"), "the whole chain ran");
+        // The chain can run to its end before the root handler gets back from ChainAsync, so the steps are read once the
+        // root has succeeded, which it does only after its handler returned.
+        await node.RunUntilAsync(() => script.Ran.Contains("s3") && store.Job(root).State == JobState.Succeeded, "the whole chain ran and its creator ended");
 
         steps.Select(s => store.Job(s.JobId).CorrelationId).Should().AllBe("flow-root");
         store.Job(steps[0].JobId).ParentId.Should().Be(root);
@@ -175,7 +177,8 @@ public sealed class CorrelationInheritanceTests
         await using var node = await StartAsync(store, new FakeCorrelationIdAccessor { Value = "another-request" }, script: script, worker: true);
         var root = (await store.CreateJobAsync(new NewJob("FlowJob", Payload(new FlowJob("root")), "default", correlationId: "flow-root"), "test", Ct)).JobId;
 
-        await node.RunUntilAsync(() => script.Ran.Contains("after"), "the batch's continuation ran");
+        // As for a chain: the batch can finish before the root handler gets back from CreateBatchAsync.
+        await node.RunUntilAsync(() => script.Ran.Contains("after") && store.Job(root).State == JobState.Succeeded, "the batch's continuation ran and its creator ended");
 
         batch!.Jobs.Should().AllSatisfy(m => (store.Job(m.JobId).CorrelationId, store.Job(m.JobId).ParentId).Should().Be(("flow-root", (JobId?)root)));
         var continuation = store.Job(batch.Continuations.Single().JobId);
