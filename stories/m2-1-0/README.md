@@ -17,7 +17,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 41 | [ST-041 Enqueue inside the application's database transaction](../completed/m2-1-0/041-transactional-enqueue.md) | ST-030, ST-037 | 25 | done (2026-11-21) |
 | 42 | [ST-042 Throttle claims with concurrency keys, rate limits, LongRunning limits and weighted queues](../completed/m2-1-0/042-throttling.md) | ST-030, ST-037 | 25 | done (2026-11-21) |
 | 43 | [ST-043 Run continuations, unique keys and concurrency keys inline](../completed/m2-1-0/043-inline-continuations-and-keys.md) | ST-038, ST-042, ST-039 | 27 | done (2026-11-21) |
-| 44 | [ST-044 Tag jobs and carry correlation ids](044-tags-and-correlation.md) | ST-038, ST-033, ST-039, ST-043 | 28 | not started |
+| 44 | [ST-044 Tag jobs and carry correlation ids](../completed/m2-1-0/044-tags-and-correlation.md) | ST-038, ST-033, ST-039, ST-043 | 28 | done (2026-11-21) |
 | 45 | [ST-045 Capture job logs and progress, and mask sensitive values](045-log-capture-and-progress.md) | ST-044 | 29 | not started |
 | 46 | [ST-046 Share one store between applications with namespaces](046-namespaces.md) | ST-030, ST-037 | 25 | not started |
 | 47 | [ST-047 Define recurring jobs in configuration and limit them to a validity window](../completed/m2-1-0/047-recurring-configuration-and-windows.md) | ST-030, ST-037 | 25 | done (2026-11-21) |
