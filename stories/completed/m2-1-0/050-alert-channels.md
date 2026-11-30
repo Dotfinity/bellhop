@@ -367,12 +367,12 @@ Status: done (2026-11-21)
 
 ### What was verified
 
-- **Final gate** (`bash eng/gate.sh` on the committed tree at 04d1b3f, rebased on main at 7014c44): 6664 tests, 6635 passed, 26 skipped (the opt-in runs), 3 failed. Log: `artifacts/gate-2.log`.
-  - `HttpJobSensitiveHeaderTests.ASensitiveHeadersValue_AppearsInNoLogLine_…`: it read the logs before the worker had logged JobDeadLettered, which comes after the store write the run waits for. It passed 5 of 5 alone, and is now steadied in a `test:` commit of its own (28cccfb).
-  - `NotificationDutyTests.AReloadOfTheConfiguredRules_…`: 5 evaluations where 4 were expected, under load. It passed 5 of 5 alone, and 31 of 31 with its class (`artifacts/rerun-2-core.log`, `artifacts/rerun-2-duty.log`). See the flakes below.
-  - `IdleLoadTests.AnIdleWorkerNode_PollsTheStoreAtMostOncePerPollInterval(nodeCount: 1, pollSeconds: 1)`, a known flake: 3 of 3 alone (`artifacts/rerun-2-idleload.log`).
-- **First gate** (the feature, before the review fixes): 6662 tests, 1 failed, the same IdleLoad case, which passed 3 of 3 alone. Logs: `artifacts/gate-1.log`, `artifacts/rerun-1-idleload.log`.
-- **Acceptance** (`BELLHOP_ACCEPTANCE=1`, against the final gate's packages): 25 of 25 passed in 3m 32s. Log: `artifacts/acceptance-st050.log`.
+- **Final gate** (`bash eng/gate.sh` on the tree rebased onto main at bedb87d, after ST-094 and ST-095, with no other gate running): 6664 tests, 0 failed, 26 skipped (the opt-in runs). Log: `artifacts/gate-4.log`.
+- **Earlier gates**, on main at 7014c44, before ST-094 and ST-095 fixed the tests behind their failures:
+  - `artifacts/gate-2.log`: 3 failed. `HttpJobSensitiveHeaderTests` read the logs before JobDeadLettered was written. This story had steadied it in a `test:` commit, which was dropped at the rebase because ST-094 fixed the same race on main. Also `NotificationDutyTests.AReloadOfTheConfiguredRules_…` and `IdleLoadTests`.
+  - `artifacts/gate-3.log`, after the first rebase: 11 simultaneous timeouts in `Bellhop.Tests`, the thread-pool freeze that ST-095 diagnosed and fixed.
+  - `artifacts/gate-1.log`, before the review fixes: the same `IdleLoadTests` case.
+- **Acceptance** (`BELLHOP_ACCEPTANCE=1`, against the final gate's packages): 25 of 25 passed in 3m 06s. Log: `artifacts/acceptance-st050-2.log`. An earlier run on main at 7014c44 passed 25 of 25 (`artifacts/acceptance-st050.log`).
 - **Per-commit builds:** every commit was built on its own (`git rebase main --exec "dotnet build Bellhop.slnx …"`), and each one built. Log: `artifacts/per-commit-build.log`.
 - **Repeated runs:** the test writers ran the notification namespace (389 tests) several times in a row with no failure, and the PostgreSQL sending tests three times.
 - **Mutation checks:** the store writer's mutations were each caught: in memory, the due boundary, ignoring the pending test, dropping the LastError fallback, a case-insensitive rule match, and Sent/Failed moving the due time; on PostgreSQL, dropping `FOR UPDATE` and defeating the partial index. Without the sender fix, its regression test times out. Without the logging fix, the registration test sees the factory's log of the path.
@@ -402,9 +402,9 @@ Status: done (2026-11-21)
 - **`notification_deliveries` retention** is still ST-051's. This story adds rows with every test and every alert.
 - **Retry delays on PostgreSQL:** this story passes its delay as microseconds, because Npgsql sends a day-long interval as days, which PostgreSQL adds in the session's time zone (23 or 25 hours across a DST change). The store's other interval parameters (job retry delays, leases) have the same exposure for durations of a day or more.
 - **Agent memory:** the agents wrote lesson files under `E:/Projects/bellhop/.claude/agent-memory/`, outside the worktree.
-- **Flakes under load:**
-  - `NotificationDutyTests.AReloadOfTheConfiguredRules_…` evaluated once more than it counts. Its pacing helper counts the duty's 20 s timers through `TimerRecordingClock`, which records a timer before creating it. The sender's loop adds work on the thread pool, which may widen that window. It did not reproduce alone. Making `TimerRecordingClock` record after `CreateTimer`, as `WaitRecordingClock` does, is the likely fix; it was not made here, because the cause was not shown.
-  - Seed 13 of the known `NotificationDutyTests` flake was not reproduced either (15 runs).
+- **Flakes under load,** both since fixed on main:
+  - `NotificationDutyTests.AReloadOfTheConfiguredRules_…` evaluated once more than it counts. ST-094 found that the test did not wait for the duty's start-up check. ST-095 made `TimerRecordingClock` record a timer only once it exists, which this story had suspected.
+  - The seed 13 flake, not reproduced here in 15 runs, belongs to `NotificationLeaseStoreTests`: `NotificationDutyTests` has seeds 1 to 5 only. ST-094 fixed it, in the lease check's tie order.
 
 ### Where to look hardest
 
