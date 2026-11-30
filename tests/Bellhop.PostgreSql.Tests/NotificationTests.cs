@@ -130,36 +130,14 @@ public sealed class NotificationTests(PostgresServer server)
     }
 
     /// <summary>
-    /// Calls the wait until one completes at once, as it does once the news that came while nothing waited has reached
-    /// the store; a wait that is still pending is cancelled before the next try.
+    /// Takes the news that came while nothing waited: one wait, which ends at once when the store kept the news, or when
+    /// the news reaches the store if it is still on its way.
     /// </summary>
-    private static async Task ConsumeKeptNewsAsync(PostgreSqlJobStore waiter)
-    {
-        var deadline = DateTime.UtcNow + Timeout;
-        while (true)
-        {
-            using var attempt = new CancellationTokenSource();
-            var wait = waiter.WaitForWorkAsync(attempt.Token);
-            if (wait.IsCompletedSuccessfully)
-            {
-                return;
-            }
-
-            await attempt.CancelAsync();
-            try
-            {
-                await wait;
-                return;
-            }
-            catch (OperationCanceledException)
-            {
-                // Still pending when cancelled: the news had not reached the store yet.
-            }
-
-            DateTime.UtcNow.Should().BeBefore(deadline, "the news reaches the waiter");
-            await Task.Delay(20, Ct);
-        }
-    }
+    /// <remarks>
+    /// The wait is never cancelled to try again. A wake that lands between a wait's start and its cancellation ends that
+    /// wait as cancelled, and the news goes with it, so a retrying loop could wait for news that was already taken.
+    /// </remarks>
+    private static Task ConsumeKeptNewsAsync(PostgreSqlJobStore waiter) => waiter.WaitForWorkAsync(Ct).WaitAsync(Timeout, Ct);
 
     [Fact]
     [Trait("Req", "TECH-38")]
