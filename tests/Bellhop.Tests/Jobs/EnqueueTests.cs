@@ -374,29 +374,6 @@ public sealed class EnqueueTests
         }
     }
 
-    public static TheoryData<string, EnqueueOptions> UnsupportedOptions() => new()
-    {
-        { nameof(EnqueueOptions.Tags), new EnqueueOptions { Tags = new Dictionary<string, string> { ["tenant"] = "a" } } },
-    };
-
-    [Theory]
-    [Trait("Req", "TECH-20")]
-    [MemberData(nameof(UnsupportedOptions))]
-    public async Task SettingNotSupportedYet_IsRejected_RatherThanIgnored(string setting, EnqueueOptions options)
-    {
-        var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
-        await using var node = await JobNode.StartAsync(store);
-
-        foreach (var call in CreatingCalls(node.Client, options))
-        {
-            await FluentActions.Awaiting(call).Should().ThrowAsync<NotSupportedException>()
-                .WithMessage($"*does not support EnqueueOptions.{setting} yet*nothing was stored*");
-        }
-
-        (await store.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull();
-        node.Logged("JobCreationFailed").Should().BeEmpty("the caller's mistake is thrown, not logged as a failure");
-    }
-
     [Fact]
     [Trait("Req", "TECH-20")]
     public void EnqueueOptions_CarriesEverySettingTheContractNames()
@@ -409,7 +386,7 @@ public sealed class EnqueueTests
             ["Priority"] = typeof(int?),
             ["UniqueKey"] = typeof(string),
             ["DuplicatePolicy"] = typeof(DuplicatePolicy?),
-            ["Tags"] = typeof(IReadOnlyDictionary<string, string>),
+            ["Tags"] = typeof(IReadOnlyList<string>),
             ["Timeout"] = typeof(TimeSpan?),
             ["MaxAttempts"] = typeof(int?),
             ["RetryDelays"] = typeof(IReadOnlyList<TimeSpan>),
@@ -829,6 +806,9 @@ public sealed class EnqueueTests
 
         public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
             _inner.RecordDetachmentAsync(jobId, leaseToken, detachment, ct);
+
+        public Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct) =>
+            _inner.AddJobTagAsync(jobId, leaseToken, tag, ct);
 
         public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct) =>
             _inner.RequeueJobAsync(jobId, node, requiredState, ct);

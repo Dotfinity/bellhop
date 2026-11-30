@@ -58,6 +58,21 @@ namespace Bellhop.Storage;
 /// no longer awaits is never moved by its batch again. The write reports the batches it moved and the continuations they
 /// released in its <see cref="ResolvedContinuations"/>.
 /// </para>
+/// <para>
+/// Every member that creates a job (<see cref="CreateJobAsync"/>, <see cref="CreateJobInTransactionAsync"/>,
+/// <see cref="CreateJobsAsync"/>, <see cref="CreateContinuationAsync"/>, <see cref="CreateChainAsync"/>,
+/// <see cref="CreateBatchAsync"/>, and <see cref="CreateOccurrenceAsync"/> and <see cref="StartWaitingOccurrencesAsync"/>
+/// for an occurrence's job) stores the job's <see cref="NewJob.Tags"/>, <see cref="NewJob.CorrelationId"/> and
+/// <see cref="NewJob.Parameters"/> with it, and in the same atomic step files the job in the secondary index under
+/// <see cref="IJobIndex.TagIndex"/> once for each tag, the tag as the value, and under
+/// <see cref="IJobIndex.CorrelationIdIndex"/> once with its correlation id when it has one. A job not created, such as a
+/// duplicate of an active job's unique key, gets no entry. A waiting occurrence keeps its job's tags, correlation id and
+/// parameters until the job is created. A continuation, and a chain step after the first, is stored with the correlation
+/// id of the job it continues, read in the same atomic step, and with <see cref="NewJob.CorrelationId"/> only when that
+/// job has none. Nothing changes a job's correlation id once it is stored, and a requeue keeps its tags, correlation id
+/// and entries; only <see cref="AddJobTagAsync"/> adds a tag. <see cref="GetJobAsync"/> returns them as
+/// <see cref="JobInfo.Tags"/>, <see cref="JobInfo.CorrelationId"/> and <see cref="JobInfo.Parameters"/>.
+/// </para>
 /// </remarks>
 public interface IJobStore : IJobIndex
 {
@@ -122,7 +137,8 @@ public interface IJobStore : IJobIndex
     /// <remarks>
     /// <para>
     /// The job keeps the request's parent id, traceparent, tracestate, max attempts, retry delays, timeout, concurrency
-    /// key, rate-limit key and LongRunning flag exactly as given, and starts with no parameters. A store that drops the timeout runs every job under the 5-minute default.
+    /// key, rate-limit key, LongRunning flag, tags, correlation id and parameters exactly as given, and its tags and
+    /// correlation id are indexed in the same step, as the interface's remarks say. A store that drops the timeout runs every job under the 5-minute default.
     /// </para>
     /// <para>
     /// Without a time or a delay the job is stored <see cref="JobState.Enqueued"/>, with no scheduledAt. With one, the
@@ -1329,8 +1345,11 @@ public interface IJobStore : IJobIndex
     /// before the step is not found. A parent removed after it cancels the continuation, as the interface's remarks say.
     /// </para>
     /// <para>
-    /// The job keeps the request's parent id, traceparent, tracestate, max attempts, retry delays and timeout as
-    /// <see cref="CreateJobAsync"/> does, and its condition as <see cref="JobInfo.ContinuationCondition"/>. A unique key is
+    /// The job keeps the request's parent id, traceparent, tracestate, max attempts, retry delays, timeout, tags and
+    /// parameters as <see cref="CreateJobAsync"/> does, and its condition as <see cref="JobInfo.ContinuationCondition"/>.
+    /// Its correlation id is the parent's, read in the same atomic step, so every continuation carries the correlation id
+    /// of the job it continues, wherever it is created; the request's <see cref="NewJob.CorrelationId"/> is stored only
+    /// when the parent has none, as a job stored by an older version may. A unique key is
     /// decided as there, before the parent's state: when an active job holds it, nothing is stored and that job's id is
     /// returned as <see cref="JobCreationOutcome.Duplicate"/>, whatever the policy, since a continuation has no time to
     /// reschedule. A continuation stored cancelled holds no key.
@@ -1380,8 +1399,11 @@ public interface IJobStore : IJobIndex
     /// </para>
     /// <para>
     /// The first job keeps the request's parent id, the job whose execution creates the chain, and is no continuation.
-    /// Every job keeps its traceparent, tracestate, max attempts, retry delays, timeout and unique key as
-    /// <see cref="CreateJobAsync"/> does.
+    /// Every job keeps its traceparent, tracestate, max attempts, retry delays, timeout, unique key, tags and parameters as
+    /// <see cref="CreateJobAsync"/> does. The first job keeps its correlation id too; each later step is stored with the
+    /// correlation id of the job it continues, the step before it or the active job that holds that step's unique key in
+    /// its place, and with its own <see cref="NewJob.CorrelationId"/> only when that job has none. So every step of a chain
+    /// whose first step was created carries the first step's correlation id.
     /// </para>
     /// </remarks>
     /// <param name="steps">The jobs, in chain order, at least one; none has a time or a delay, and none after the first has a parent id.</param>
@@ -1610,8 +1632,9 @@ public interface IJobStore : IJobIndex
     /// </para>
     /// <para>
     /// Every job keeps the request's parent id (a member's is the job whose execution creates the batch; a continuation
-    /// has none), traceparent, tracestate, max attempts, retry delays, timeout and unique key as
-    /// <see cref="CreateJobAsync"/> does.
+    /// has none), traceparent, tracestate, max attempts, retry delays, timeout, unique key, tags, correlation id and
+    /// parameters as <see cref="CreateJobAsync"/> does. A batch continuation continues no job, so it keeps the request's
+    /// correlation id.
     /// </para>
     /// </remarks>
     /// <param name="batch">The batch: its name, at least one member, and its continuations.</param>
@@ -1727,4 +1750,39 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Adds a tag to a job its handler is running, for <see cref="JobContext.AddTagAsync"/>: while the job is
+    /// <see cref="JobState.Processing"/> under <paramref name="leaseToken"/>, stores the tag on it, after its other tags,
+    /// and files the job under it in <see cref="IJobIndex.TagIndex"/>, in one atomic step. A tag the job already carries
+    /// changes nothing. Records no transition, reads no clock and changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The tag stays whatever the attempt's outcome: a later failure, retry, dead-letter or requeue keeps it, and it goes
+    /// only with the job, when it is deleted or removed by retention. The check of the job's state, lease and tag count
+    /// and the write are one atomic step against every other call, so a job never carries more than
+    /// <see cref="NewJob.MaxTagCount"/> tags, and repeating a call whose outcome is unknown is harmless.
+    /// </para>
+    /// <para>
+    /// The tag is checked as <see cref="NewJob.Tags"/> are: <c>key</c> or <c>key:value</c>, 1 to
+    /// <see cref="NewJob.MaxTagLength"/> characters with at most one ':', a key and a value that are not empty, no control
+    /// character, and no white space at either end or next to the ':'.
+    /// </para>
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim whose run adds the tag.</param>
+    /// <param name="tag">The tag.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// True once the job carries the tag, also when it already did; false, with nothing changed, when the job is unknown,
+    /// not processing, or held under another token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="tag"/> is not a valid tag, or the job is held under <paramref name="leaseToken"/>, already carries
+    /// <see cref="NewJob.MaxTagCount"/> tags and the tag is new; nothing was changed. The message never quotes the tag.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct);
 }

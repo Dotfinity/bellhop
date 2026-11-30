@@ -293,6 +293,8 @@ public sealed class OptionsBindingTests
         var type when type == typeof(int) => random.Next(1, 20),
         var type when type == typeof(IReadOnlyList<TimeSpan>) => Enumerable.Range(0, random.Next(1, 6)).Select(_ => TimeSpan.FromSeconds(random.Next(0, 7200))).ToList(),
         var type when type == typeof(bool) => random.Chance(),
+        // A header name must be a token for the validator to accept it.
+        var type when type == typeof(string) => $"X-Correlation-{random.Next(1000)}",
         var type when type == typeof(IReadOnlyList<string>) => Enumerable.Range(0, random.Next(1, 4)).Select(i => $"q{i}-{random.Next(1000)}").ToList(),
         var type => throw new InvalidOperationException($"No value generator for {type}; add one for the new option."),
     };
@@ -312,6 +314,7 @@ public sealed class OptionsBindingTests
         long number => [(key, number.ToString(CultureInfo.InvariantCulture))],
         bool flag => [(key, flag ? "true" : "false")],
         LogLevel level => [(key, level.ToString())],
+        string text => [(key, text)],
         IReadOnlyList<string> list => list.Select((item, i) => ($"{key}:{i}", item)),
         IReadOnlyList<TimeSpan> list => list.Select((item, i) => ($"{key}:{i}", item.ToString("c", CultureInfo.InvariantCulture))),
         _ => throw new InvalidOperationException($"No configuration form for {value.GetType()}."),

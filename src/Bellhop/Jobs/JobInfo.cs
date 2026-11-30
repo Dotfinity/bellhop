@@ -127,4 +127,17 @@ public sealed class JobInfo
     /// job has none. Read them typed through <see cref="JobContext.Parameters"/>.
     /// </summary>
     public IReadOnlyDictionary<string, string> Parameters { get; init; } = JobParameters.None;
+
+    /// <summary>
+    /// Gets the job's tags, each <c>key</c> or <c>key:value</c>, in the order they were first set: at enqueue, by the job
+    /// type's <see cref="Attributes.TagAttribute"/>, by enqueue middleware, or by a handler through
+    /// <see cref="JobContext.AddTagAsync"/>. Empty when it has none.
+    /// </summary>
+    public IReadOnlyList<string> Tags { get; init; } = JobTags.None;
+
+    /// <summary>
+    /// Gets the job's correlation id: its parent's for a continuation or a job created during a job's execution, and
+    /// otherwise the one captured when it was created. Null only for a job stored by a Bellhop version that kept none.
+    /// </summary>
+    public string? CorrelationId { get; init; }
 }

@@ -16,7 +16,7 @@ namespace Bellhop.PostgreSql;
 internal sealed class StoreSql
 {
     /// <summary>How many columns a job is read from: see <see cref="JobColumns"/>.</summary>
-    public const int JobColumnCount = 28;
+    public const int JobColumnCount = 30;
 
     /// <summary>How many columns a batch is read from, ahead of anything else in the row: see <see cref="BatchColumns"/>.</summary>
     public const int BatchColumnCount = 5;
@@ -82,6 +82,23 @@ internal sealed class StoreSql
             )
             """;
 
+        // Files each job the source CTE created in the secondary index, in the same statement: under the tag index once
+        // for each of its tags, and under the correlation-id index when it has an id. The source returns the job's id,
+        // tags and correlation_id. The index names are constants of the code, never application data.
+        string IndexCreated(string source) => $"""
+            {source}_indexed AS (
+                INSERT INTO {s}.job_index (index_name, value, job_id)
+                SELECT '{IJobIndex.TagIndex}', t.tag, lpad(c.id::text, 19, '0')
+                FROM {source} AS c
+                CROSS JOIN LATERAL unnest(c.tags) AS t(tag)
+                UNION ALL
+                SELECT '{IJobIndex.CorrelationIdIndex}', c.correlation_id, lpad(c.id::text, 19, '0')
+                FROM {source} AS c
+                WHERE c.correlation_id IS NOT NULL
+                ON CONFLICT DO NOTHING
+            )
+            """;
+
         // Called once for each row of the statement's result, so only a statement that made work available notifies;
         // PostgreSQL delivers one notification per transaction however many rows call it.
         const string Notify = "pg_notify(@channel, '')::text AS notified";
@@ -117,22 +134,23 @@ internal sealed class StoreSql
             ), job AS (
                 INSERT INTO {s}.jobs (name, queue, priority, state, payload, created_at, scheduled_at, enqueued_at,
                     enqueue_order, max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key,
-                    concurrency_key, rate_limit_key, long_running)
+                    concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters)
                 SELECT @name, @queue, @priority,
                     CASE WHEN due.at > {clock} THEN {scheduled} ELSE {enqueued} END,
                     @payload, {clock}, due.at,
                     CASE WHEN due.at > {clock} THEN NULL ELSE {clock} END,
                     CASE WHEN due.at > {clock} THEN NULL ELSE {nextEnqueueOrder} END,
                     @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @unique_key,
-                    @concurrency_key, @rate_limit_key, @long_running
+                    @concurrency_key, @rate_limit_key, @long_running, @tags, @correlation_id,
+                    jsonb_object(@parameter_keys, @parameter_values)
                 FROM due, fits
                 WHERE fits.ok AND NOT EXISTS (SELECT 1 FROM holder)
                 ON CONFLICT DO NOTHING
-                RETURNING id, state
+                RETURNING id, state, tags, correlation_id
             ), recorded AS (
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
                 SELECT id, NULL, state, {clock}, @node, {Number(JobTransitionReason.Created)} FROM job
-            )
+            ), {IndexCreated("job")}
             SELECT fits.ok, job.id, holder.id, rescheduled.id IS NOT NULL,
                 CASE WHEN job.state = {enqueued} THEN pg_notify(@channel, '')::text END AS notified
             FROM fits
@@ -154,17 +172,17 @@ internal sealed class StoreSql
         // runs it again. Ids and enqueue orders are drawn in the call's order, so both follow it whatever order the rows
         // are written or returned in. Holders are locked, and keyed rows inserted, in key order (after the rows without a
         // key, which wait on nothing), so two calls sharing keys take their locks in one order and do not deadlock each
-        // other. Each job's retry delays are its slice of one flat array; the slice's colon is spaced, as Npgsql would read
-        // ":retry_to" as a parameter.
+        // other. Each job's retry delays, tags and parameters are its slices of flat arrays; the slices' colons are spaced,
+        // as Npgsql would read ":retry_to" as a parameter. A job with no tags or parameters has an empty slice.
         CreateJobs = $"""
             WITH input AS (
                 SELECT *
                 FROM unnest(@names, @queues, @priorities, @payloads, @max_attempts, @retry_from, @retry_to, @timeout_ticks,
                     @parent_ids, @trace_parents, @trace_states, @unique_keys, @rejects_duplicate, @concurrency_keys,
-                    @rate_limit_keys, @long_runnings)
+                    @rate_limit_keys, @long_runnings, @tag_from, @tag_to, @correlation_ids, @parameter_from, @parameter_to)
                     WITH ORDINALITY AS i(name, queue, priority, payload, max_attempts, retry_from, retry_to, timeout_ticks,
                         parent_id, trace_parent, trace_state, unique_key, rejects_duplicate, concurrency_key, rate_limit_key,
-                        long_running, ord)
+                        long_running, tag_from, tag_to, correlation_id, parameter_from, parameter_to, ord)
             ), ids AS (
                 SELECT pg_get_serial_sequence('{s}.jobs', 'id')::regclass AS sequence
             ), holder AS (
@@ -187,18 +205,21 @@ internal sealed class StoreSql
             ), job AS (
                 INSERT INTO {s}.jobs (id, name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
                     max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key,
-                    concurrency_key, rate_limit_key, long_running)
+                    concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters)
                 OVERRIDING SYSTEM VALUE
                 SELECT id, name, queue, priority, {enqueued}, payload, now(), now(), enqueue_order,
                     max_attempts, (@retry_delay_ticks::bigint[])[retry_from : retry_to], timeout_ticks, parent_id, trace_parent,
-                    trace_state, unique_key, concurrency_key, rate_limit_key, long_running
+                    trace_state, unique_key, concurrency_key, rate_limit_key, long_running,
+                    (@tags::text[])[tag_from : tag_to], correlation_id,
+                    jsonb_object((@parameter_keys::text[])[parameter_from : parameter_to],
+                        (@parameter_values::text[])[parameter_from : parameter_to])
                 FROM planned
                 ORDER BY unique_key COLLATE "C" NULLS FIRST, id
-                RETURNING id
+                RETURNING id, tags, correlation_id
             ), recorded AS (
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
                 SELECT id, NULL, {enqueued}, now(), @node, {Number(JobTransitionReason.Created)} FROM job
-            )
+            ), {IndexCreated("job")}
             SELECT planned.id, held.holder_id, refused.ord, refused.holder_id,
                 CASE WHEN i.ord = 1 AND EXISTS (SELECT 1 FROM planned) THEN pg_notify(@channel, '')::text END AS notified
             FROM input AS i
@@ -655,12 +676,36 @@ internal sealed class StoreSql
                 AND (@after IS NULL OR lpad(j.id::text, 19, '0') COLLATE "C" > @after)
                 AND (@names IS NULL OR j.name = ANY(@names))
                 AND (@queue IS NULL OR j.queue = @queue)
-                AND (@tag IS NULL OR EXISTS (
-                    SELECT 1 FROM {s}.job_index AS x
-                    WHERE x.index_name = @tag_index AND x.value = @tag AND x.job_id = lpad(j.id::text, 19, '0')))
                 AND (@from IS NULL OR latest.at >= @from)
                 AND (@before IS NULL OR latest.at < @before)
             ORDER BY j.id
+            LIMIT @size
+            """;
+
+        // QueryDeadLetteredJobs for one tag, walked from the tag's index entries in id order, so a rare tag costs a few
+        // pages and a common one stops at the page's end, however many jobs are stored: matching the entries to jobs
+        // by the text of their ids could not use the jobs' key. A common tag few of whose jobs are dead-lettered costs a
+        // key probe per entry walked, still bounded by the tag's entries rather than the table. Neither join condition
+        // is mirrored the other way round: given both, the planner walks the jobs' key for a common tag instead. The
+        // entries are bounded and ordered by the whole key, which within one tag is the ids' order. Equalities on the
+        // index name and value would position the scan by them alone, so a page after the cursor would read every entry
+        // before it; a bare comparison of job_id lets job_index_job serve the cursor, reading every entry past it of every
+        // value. Every job id sorts after '' in the "C" collation.
+        QueryDeadLetteredJobsByTag = $"""
+            SELECT j.id
+            FROM {s}.job_index AS x
+            JOIN {s}.jobs AS j ON j.id = {StoreIdOf("x.job_id")}
+            CROSS JOIN LATERAL (
+                SELECT t.at FROM {s}.job_transitions AS t WHERE t.job_id = j.id ORDER BY t.id DESC LIMIT 1
+            ) AS latest
+            WHERE (x.index_name, x.value, x.job_id) > ('{IJobIndex.TagIndex}', @tag, coalesce(@after, ''))
+                AND (x.index_name, x.value) <= ('{IJobIndex.TagIndex}', @tag)
+                AND j.state = {deadLettered}
+                AND (@names IS NULL OR j.name = ANY(@names))
+                AND (@queue IS NULL OR j.queue = @queue)
+                AND (@from IS NULL OR latest.at >= @from)
+                AND (@before IS NULL OR latest.at < @before)
+            ORDER BY x.index_name, x.value, x.job_id
             LIMIT @size
             """;
 
@@ -801,17 +846,37 @@ internal sealed class StoreSql
                 AND (@state IS NULL OR j.state = @state)
                 AND (@names IS NULL OR j.name = ANY(@names))
                 AND (@queue IS NULL OR j.queue = @queue)
-                AND (@tag IS NULL OR EXISTS (
-                    SELECT 1 FROM {s}.job_index AS x
-                    WHERE x.index_name = @tag_index AND x.value = @tag AND x.job_id = lpad(j.id::text, 19, '0')))
-                AND (@correlation_id IS NULL OR EXISTS (
-                    SELECT 1 FROM {s}.job_index AS x
-                    WHERE x.index_name = @correlation_index AND x.value = @correlation_id
-                        AND x.job_id = lpad(j.id::text, 19, '0')))
                 AND (@parent_id IS NULL OR j.parent_id = @parent_id)
                 AND (@from IS NULL OR j.created_at >= @from)
                 AND (@before IS NULL OR j.created_at < @before)
             ORDER BY j.id DESC
+            LIMIT @size
+            """;
+
+        // QueryJobs filtered by a tag or a correlation id, walked from that value's index entries in descending id
+        // order, so a rare value costs a few pages and a common one stops at the page's end, however many jobs are
+        // stored: matching the entries to jobs by the text of their ids could not use the jobs' key. @index_name and
+        // @value are the walked entries; @also_index and @also_value, when given, a second value the job must be filed
+        // under, one key probe per entry walked. A common value with a filter few of its jobs pass costs a probe per
+        // entry, bounded by the value's entries rather than the table. The entries are bounded and ordered by the whole
+        // key, as in QueryDeadLetteredJobsByTag and for the same reason; every job id sorts before '~' in the "C"
+        // collation, as a JobId holds only '-', '_', digits and lowercase letters.
+        QueryJobsByIndex = $"""
+            SELECT {SummaryColumns("j")}
+            FROM {s}.job_index AS x
+            JOIN {s}.jobs AS j ON j.id = {StoreIdOf("x.job_id")}
+            WHERE (x.index_name, x.value, x.job_id) < (@index_name, @value, coalesce(@after, '~'))
+                AND (x.index_name, x.value) >= (@index_name, @value)
+                AND (@also_value IS NULL OR EXISTS (
+                    SELECT 1 FROM {s}.job_index AS y
+                    WHERE y.index_name = @also_index AND y.value = @also_value AND y.job_id = x.job_id))
+                AND (@state IS NULL OR j.state = @state)
+                AND (@names IS NULL OR j.name = ANY(@names))
+                AND (@queue IS NULL OR j.queue = @queue)
+                AND (@parent_id IS NULL OR j.parent_id = @parent_id)
+                AND (@from IS NULL OR j.created_at >= @from)
+                AND (@before IS NULL OR j.created_at < @before)
+            ORDER BY x.index_name DESC, x.value DESC, x.job_id DESC
             LIMIT @size
             """;
 
@@ -887,10 +952,11 @@ internal sealed class StoreSql
             WITH occurrence AS (
                 INSERT INTO {s}.recurring_occurrences (name, state, skip_reason, scheduled_for, job_name, payload, queue,
                     priority, max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state,
-                    concurrency_key, rate_limit_key, long_running)
+                    concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters)
                 VALUES (@name, @state, @skip_reason, coalesce(@scheduled_for, now()), @job_name, @payload, @queue,
                     @priority, @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state,
-                    @concurrency_key, @rate_limit_key, @long_running)
+                    @concurrency_key, @rate_limit_key, @long_running, @tags, @correlation_id,
+                    jsonb_object(@parameter_keys, @parameter_values))
                 RETURNING id, name, state, skip_reason, scheduled_for
             ), outcome AS (
                 INSERT INTO {s}.recurring_outcomes AS r (name, kind, occurrence_id, scheduled_for, job_id, skip_reason, at)
@@ -904,7 +970,8 @@ internal sealed class StoreSql
 
         GetWaitingOccurrenceJob = $"""
             SELECT scheduled_for, job_name, payload, queue, priority, max_attempts, retry_delay_ticks, timeout_ticks,
-                parent_id, trace_parent, trace_state, concurrency_key, rate_limit_key, coalesce(long_running, false)
+                parent_id, trace_parent, trace_state, concurrency_key, rate_limit_key, coalesce(long_running, false),
+                coalesce(tags, ARRAY[]::text[]), correlation_id, coalesce(parameters, jsonb_build_object())::text
             FROM {s}.recurring_occurrences
             WHERE id = @occurrence_id AND state = {Number(RecurringOccurrenceState.Waiting)}
             """;
@@ -915,23 +982,24 @@ internal sealed class StoreSql
             WITH job AS (
                 INSERT INTO {s}.jobs AS j (name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
                     max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, occurrence_id,
-                    concurrency_key, rate_limit_key, long_running)
+                    concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters)
                 VALUES (@name, @queue, @priority, {enqueued}, @payload, now(), now(), {nextEnqueueOrder},
                     @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @occurrence_id,
-                    @concurrency_key, @rate_limit_key, @long_running)
+                    @concurrency_key, @rate_limit_key, @long_running, @tags, @correlation_id,
+                    jsonb_object(@parameter_keys, @parameter_values))
                 RETURNING {JobColumns("j")}
             ), linked AS (
                 UPDATE {s}.recurring_occurrences AS o
                 SET state = {Number(RecurringOccurrenceState.Started)}, job_id = job.id, job_name = NULL, payload = NULL,
                     queue = NULL, priority = NULL, max_attempts = NULL, retry_delay_ticks = NULL, timeout_ticks = NULL,
                     parent_id = NULL, trace_parent = NULL, trace_state = NULL, concurrency_key = NULL, rate_limit_key = NULL,
-                    long_running = NULL
+                    long_running = NULL, tags = NULL, correlation_id = NULL, parameters = NULL
                 FROM job
                 WHERE o.id = @occurrence_id
             ), recorded AS (
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
                 SELECT id, NULL, {enqueued}, now(), @node, {Number(JobTransitionReason.Created)} FROM job
-            )
+            ), {IndexCreated("job")}
             SELECT job.*, {Notify} FROM job
             """;
 
@@ -942,7 +1010,7 @@ internal sealed class StoreSql
                 SET state = {Number(RecurringOccurrenceState.Skipped)}, skip_reason = @skip_reason, job_name = NULL,
                     payload = NULL, queue = NULL, priority = NULL, max_attempts = NULL, retry_delay_ticks = NULL,
                     timeout_ticks = NULL, parent_id = NULL, trace_parent = NULL, trace_state = NULL, concurrency_key = NULL,
-                    rate_limit_key = NULL, long_running = NULL
+                    rate_limit_key = NULL, long_running = NULL, tags = NULL, correlation_id = NULL, parameters = NULL
                 WHERE o.id IN (
                     SELECT id FROM {s}.recurring_occurrences
                     WHERE name = @name AND state = {Number(RecurringOccurrenceState.Waiting)}
@@ -1013,6 +1081,31 @@ internal sealed class StoreSql
         AddIndexEntry = $"""
             INSERT INTO {s}.job_index (index_name, value, job_id) VALUES (@index_name, @value, @job_id)
             ON CONFLICT DO NOTHING
+            """;
+
+        // One statement, so the check of the job's state, lease and tags and the write are one atomic step. The row is
+        // locked first: a write that commits while this one waits is seen, as the lock reads the row's latest version,
+        // and two adds to one job take turns, so neither passes the limit. No row back when the attempt does not hold the
+        // job; otherwise whether it already carried the tag and whether this call added it, neither meaning it was full.
+        AddJobTag = $"""
+            WITH target AS (
+                SELECT j.id, j.tags
+                FROM {s}.jobs AS j
+                WHERE j.id = @id AND j.state = {processing} AND j.lease_token = @lease_token
+                FOR UPDATE
+            ), added AS (
+                UPDATE {s}.jobs AS j
+                SET tags = array_append(j.tags, @tag)
+                FROM target
+                WHERE j.id = target.id AND NOT (@tag = ANY(target.tags)) AND cardinality(target.tags) < {NewJob.MaxTagCount}
+                RETURNING j.id
+            ), indexed AS (
+                INSERT INTO {s}.job_index (index_name, value, job_id)
+                SELECT '{IJobIndex.TagIndex}', @tag, lpad(added.id::text, 19, '0') FROM added
+                ON CONFLICT DO NOTHING
+            )
+            SELECT @tag = ANY(target.tags), EXISTS (SELECT 1 FROM added)
+            FROM target
             """;
 
         RemoveIndexEntry = $"DELETE FROM {s}.job_index WHERE index_name = @index_name AND value = @value AND job_id = @job_id";
@@ -1166,7 +1259,9 @@ internal sealed class StoreSql
         // Stores a job with no time in the state its caller decided, a continuation's from its parent's, unless an active
         // job holds its key. One row always: the job created, or the holder. With neither, a create of the key that this
         // statement could not see yet won the unique index, and the caller runs the statement again. An earlier job of
-        // the caller's transaction, such as an earlier member of a batch, is seen as a holder too.
+        // the caller's transaction, such as an earlier member of a batch, is seen as a holder too. A job that continues
+        // another (@continues, which the caller locked in its transaction) takes that job's correlation id, and the one
+        // given only when that job has none.
         CreateStoredJob = $"""
             WITH holder AS (
                 SELECT j.id
@@ -1176,19 +1271,21 @@ internal sealed class StoreSql
             ), job AS (
                 INSERT INTO {s}.jobs (name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
                     max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key, continuation_condition,
-                    concurrency_key, rate_limit_key, long_running, batch_id)
+                    concurrency_key, rate_limit_key, long_running, batch_id, tags, correlation_id, parameters)
                 SELECT @name, @queue, @priority, @state, @payload, now(),
                     CASE WHEN @state = {enqueued} THEN now() END,
                     CASE WHEN @state = {enqueued} THEN {nextEnqueueOrder} END,
                     @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @unique_key, @condition,
-                    @concurrency_key, @rate_limit_key, @long_running, @batch_id
+                    @concurrency_key, @rate_limit_key, @long_running, @batch_id, @tags,
+                    coalesce((SELECT c.correlation_id FROM {s}.jobs AS c WHERE c.id = @continues), @correlation_id),
+                    jsonb_object(@parameter_keys, @parameter_values)
                 WHERE NOT EXISTS (SELECT 1 FROM holder)
                 ON CONFLICT DO NOTHING
-                RETURNING id, state
+                RETURNING id, state, tags, correlation_id
             ), recorded AS (
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
                 SELECT id, NULL, state, now(), @node, @reason FROM job
-            )
+            ), {IndexCreated("job")}
             SELECT job.id, holder.id, CASE WHEN job.state = {enqueued} THEN pg_notify(@channel, '')::text END AS notified
             FROM (SELECT 1) AS one
             LEFT JOIN job ON true
@@ -1510,6 +1607,9 @@ internal sealed class StoreSql
 
     public string QueryDeadLetteredJobs { get; }
 
+    /// <summary><see cref="QueryDeadLetteredJobs"/> for one tag, driven by the tag's index entries.</summary>
+    public string QueryDeadLetteredJobsByTag { get; }
+
     public string DeleteJob { get; }
 
     public string NotifyWork { get; }
@@ -1541,6 +1641,9 @@ internal sealed class StoreSql
     public string GetJobCounts { get; }
 
     public string QueryJobs { get; }
+
+    /// <summary><see cref="QueryJobs"/> filtered by a tag or a correlation id, driven by that value's index entries.</summary>
+    public string QueryJobsByIndex { get; }
 
     public string GetRecurringJobs { get; }
 
@@ -1579,6 +1682,9 @@ internal sealed class StoreSql
     public string RemoveExpiredMisses { get; }
 
     public string AddIndexEntry { get; }
+
+    /// <summary>Adds a tag to a job its attempt holds, with the tag's index entry, in one statement.</summary>
+    public string AddJobTag { get; }
 
     public string RemoveIndexEntry { get; }
 
@@ -1660,7 +1766,7 @@ internal sealed class StoreSql
         $"{alias}.timeout_ticks, {alias}.lease_owner, {alias}.lease_expires_at, {alias}.parent_id, {alias}.trace_parent, " +
         $"{alias}.trace_state, {alias}.parameters::text AS parameters, {alias}.cancel_requested, {alias}.lease_token, " +
         $"{alias}.unique_key, {alias}.occurrence_id, {alias}.continuation_condition, {alias}.concurrency_key, " +
-        $"{alias}.rate_limit_key, {alias}.long_running, {alias}.batch_id";
+        $"{alias}.rate_limit_key, {alias}.long_running, {alias}.batch_id, {alias}.tags, {alias}.correlation_id";
 
     /// <summary>The batch columns in the order <see cref="PostgreSqlJobStore"/> reads them, <see cref="BatchColumnCount"/> of them.</summary>
     private static string BatchColumns(string alias) =>
@@ -1673,6 +1779,13 @@ internal sealed class StoreSql
     private static string SummaryColumns(string alias) =>
         $"{alias}.id, {alias}.name, {alias}.queue, {alias}.priority, {alias}.state, {alias}.created_at, " +
         $"{alias}.scheduled_at, {alias}.retry_at, {alias}.attempt, {alias}.max_attempts, {alias}.parent_id";
+
+    /// <summary>
+    /// The store id an index entry's job id text names, or null when it names none: the entries take any id, and a cast
+    /// of one that is not 19 digits within bigint's range would fail the statement.
+    /// </summary>
+    private static string StoreIdOf(string jobId) =>
+        $"CASE WHEN length({jobId}) = 19 AND {jobId} ~ '^[0-9]+$' AND {jobId} COLLATE \"C\" <= '9223372036854775807' THEN {jobId}::bigint END";
 
     private static string Number<T>(T value)
         where T : struct, Enum => Convert.ToInt32(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);

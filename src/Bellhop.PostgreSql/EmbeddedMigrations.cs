@@ -24,6 +24,7 @@ internal static class EmbeddedMigrations
         new(9, "adds batches, jobs' batch ids, and the indexes of batch members and awaiting batch continuations", Load("0009-batches.sql")),
         new(10, "adds the index of the secondary index's entries by job id", Load("0010-job-index-by-job.sql")),
         new(11, "adds notification deliveries' due times and last errors, and the indexes of the due and of the latest deliveries by state", Load("0011-notification-sending.sql")),
+        new(12, "adds jobs' tags and correlation ids, and the tags, correlation ids and parameters of waiting occurrences' jobs", Load("0012-tags-and-correlation.sql")),
     ];
 
     public static int ExpectedVersion => All[^1].Version;

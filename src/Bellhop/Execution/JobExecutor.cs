@@ -38,14 +38,16 @@ internal sealed class JobExecutor(
     private readonly ConcurrentDictionary<JobRegistration, Lazy<Type[]>> _middleware = new();
 
     /// <summary>Runs the job's middleware and handler once.</summary>
-    /// <param name="job">The claimed job.</param>
+    /// <param name="store">The store the job was claimed from, which the tags the handler adds are written to.</param>
+    /// <param name="claimed">The claimed job, with the lease token its tag writes present.</param>
     /// <param name="traceContext">The trace context the job's context exposes: its execution's span, when there is one.</param>
     /// <param name="reportProgress">Takes each progress report the handler makes through its context.</param>
     /// <param name="ct">The token the handler is given.</param>
     /// <returns>Why the execution failed, which is not thrown, the parameters it set, and the result it returned.</returns>
     public async Task<ExecutionOutcome> ExecuteAsync(
-        JobInfo job, ActivityContext traceContext, Func<double, string?, Task> reportProgress, CancellationToken ct)
+        IJobStore store, ClaimedJob claimed, ActivityContext traceContext, Func<double, string?, Task> reportProgress, CancellationToken ct)
     {
+        var job = claimed.Job;
         if (!jobs.TryResolve(job.Name, out var registration))
         {
             return new ExecutionOutcome(
@@ -57,7 +59,8 @@ internal sealed class JobExecutor(
         JobContext context;
         try
         {
-            context = CreateContext(job, registration, traceContext, reportProgress);
+            context = CreateContext(
+                job, registration, traceContext, reportProgress, (tag, token) => store.AddJobTagAsync(job.Id, claimed.LeaseToken, tag, token));
         }
         catch (Exception exception)
         {
@@ -145,7 +148,11 @@ internal sealed class JobExecutor(
     }
 
     private JobContext CreateContext(
-        JobInfo job, JobRegistration registration, ActivityContext traceContext, Func<double, string?, Task> reportProgress)
+        JobInfo job,
+        JobRegistration registration,
+        ActivityContext traceContext,
+        Func<double, string?, Task> reportProgress,
+        Func<string, CancellationToken, Task<bool>> storeTag)
     {
         return new JobContext(
             job.Id,
@@ -155,14 +162,15 @@ internal sealed class JobExecutor(
             job.CreatedAt,
             job.ScheduledAt,
             job.Queue,
-            JobContext.EmptyTags,
+            job.Tags ?? JobTags.None,
             job.ParentId,
             job.BatchId,
-            correlationId: null,
+            job.CorrelationId,
             new JobParameters(serializer, ReadStoredParameters(job)),
             traceContext,
             new JobLogger(loggers.CreateLogger(registration.HandlerType.FullName ?? registration.HandlerType.Name), new JobLogScope(job.Id, job.Name, job.Attempt)),
-            reportProgress);
+            reportProgress,
+            storeTag);
     }
 
     // Another writer may have stored entries no store can keep. Kept, they would be written back with any parameter the

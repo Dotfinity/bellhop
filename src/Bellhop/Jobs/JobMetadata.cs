@@ -4,6 +4,7 @@ using System.Reflection;
 using Bellhop.Attributes;
 using Bellhop.Execution;
 using Bellhop.Scheduling;
+using Bellhop.Storage;
 using Bellhop.Throttling;
 
 namespace Bellhop.Jobs;
@@ -35,6 +36,9 @@ internal sealed record JobMetadata
 
     public bool? LongRunning { get; init; }
 
+    /// <summary>The tags every job of the type carries, checked and each once; only attributes set them.</summary>
+    public IReadOnlyList<string>? Tags { get; init; }
+
     /// <summary>Recurring definitions by recurring name.</summary>
     public IReadOnlyDictionary<string, RecurringDefinition> Recurring { get; init; } =
         ReadOnlyDictionary<string, RecurringDefinition>.Empty;
@@ -62,6 +66,7 @@ internal sealed record JobMetadata
             ConcurrencyKey = ConcurrencyKey ?? fallback.ConcurrencyKey,
             RateLimitKey = RateLimitKey ?? fallback.RateLimitKey,
             LongRunning = LongRunning ?? fallback.LongRunning,
+            Tags = Tags ?? fallback.Tags,
             Recurring = recurring.AsReadOnly(),
         };
     }
@@ -125,6 +130,19 @@ internal sealed record JobMetadata
             problems.Add("[RateLimit] has a key with a brace; a rate-limit key is taken literally and holds no placeholder.");
         }
 
+        // The tag is not quoted: it may hold control characters, and the index says which [Tag] it is.
+        IReadOnlyList<string>? tags = null;
+        var tagAttributes = jobType.GetCustomAttributes<TagAttribute>(inherit: false).ToList();
+        if (tagAttributes.Count > 0)
+        {
+            if (JobTags.TryCopy(tagAttributes.Select(attribute => attribute.Tag), out var keptTags) is { } tagProblem)
+            {
+                problems.Add($"[Tag] is not valid: {tagProblem} {JobTags.Shape}");
+            }
+
+            tags = keptTags;
+        }
+
         var recurring = new Dictionary<string, RecurringDefinition>(StringComparer.Ordinal);
         foreach (var definition in jobType.GetCustomAttributes<RecurringAttribute>(inherit: false))
         {
@@ -167,6 +185,7 @@ internal sealed record JobMetadata
             ConcurrencyKey = concurrency?.Key,
             RateLimitKey = rateLimit?.Key,
             LongRunning = jobType.GetCustomAttribute<LongRunningAttribute>(inherit: false) is null ? null : true,
+            Tags = tags,
             Recurring = recurring.AsReadOnly(),
         };
     }

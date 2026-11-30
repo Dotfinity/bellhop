@@ -101,6 +101,9 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
     public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
         inner.RecordDetachmentAsync(jobId, leaseToken, detachment, ct);
 
+    public Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct) =>
+        inner.AddJobTagAsync(jobId, leaseToken, tag, ct);
+
     public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct) =>
         inner.RequeueJobAsync(jobId, node, requiredState, ct);
 

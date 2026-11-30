@@ -69,6 +69,10 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\ContinuationStore.cs" Link="Shared\ContinuationStore.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\ContinuationStoreChecks.cs" Link="Shared\ContinuationStoreChecks.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\BatchStoreChecks.cs" Link="Shared\BatchStoreChecks.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\TagStoreChecks.cs" Link="Shared\TagStoreChecks.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\TagPropertyRun.cs" Link="Shared\TagPropertyRun.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\FlowTesting.cs" Link="Shared\FlowTesting.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\RecordingEnqueueMiddleware.cs" Link="Shared\RecordingEnqueueMiddleware.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\BatchPropertyRun.cs" Link="Shared\BatchPropertyRun.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\ClaimByIdThrottleStoreChecks.cs" Link="Shared\ClaimByIdThrottleStoreChecks.cs" />
     <Compile Include="..\Bellhop.Tests\Jobs\UnusedTransaction.cs" Link="Shared\UnusedTransaction.cs" />

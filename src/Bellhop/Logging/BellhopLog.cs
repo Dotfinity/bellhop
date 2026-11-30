@@ -1218,4 +1218,9 @@ internal static partial class BellhopLog
             "enqueues itself recursively can schedule its next job instead, and a test can run it with the test harness's " +
             "RunPendingAsync.")]
     public static partial void InlineRunsTooDeep(ILogger logger, int count, JobId jobId, string jobName, int depth);
+
+    [LoggerMessage(EventId = 2280, EventName = "CorrelationIdSourceRejected", Level = LogLevel.Warning,
+        Message = "The correlation id from the {Source} was not used, as it is not a valid correlation id: {Problem} The job " +
+            "takes its correlation id from the next source. The value is not logged, as it may be a client's text.")]
+    public static partial void CorrelationIdSourceRejected(ILogger logger, string source, string problem);
 }

@@ -5,7 +5,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 | Range | Package | Events |
 |---|---|---|
 | 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules, from 1065 the sending of notifications |
-| 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls; from 2250 inline continuations and keys |
+| 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls; from 2250 inline continuations and keys; from 2280 tags and correlation ids |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000–4999 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
 
@@ -240,6 +240,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2251 | InlineJobRateLimited | Information | Job {JobId} ("{JobName}") is enqueued, but its rate limit is reached in the current window, so Inline execution did not run it: the call goes on without it, and it stays enqueued for a worker or the test harness's drain to run once the window allows. |
 | 2252 | InlineReleasedJobNotClaimed | Warning | Job {JobId} ("{JobName}") in queue "{Queue}" was enqueued by another job's outcome, or deferred behind its concurrency key, but Inline execution could not claim it to run it in this call: the maintenance pause is on, or the queue is paused or at its concurrency limit. It stays enqueued for a worker or the test harness's drain, as it would wait in production. |
 | 2253 | InlineRunsTooDeep | Warning | Inline execution did not run the jobs a call stored ({Count}), starting with job {JobId} ("{JobName}"): the call is nested in {Depth} inline runs, the most it allows. The jobs stay enqueued and the call throws. Work that enqueues itself recursively can schedule its next job instead, and a test can run it with the test harness's RunPendingAsync. |
+| 2280 | CorrelationIdSourceRejected | Warning | The correlation id from the {Source} was not used, as it is not a valid correlation id: {Problem} The job takes its correlation id from the next source. The value is not logged, as it may be a client's text. |
 
 ### Bellhop.Dashboard
 

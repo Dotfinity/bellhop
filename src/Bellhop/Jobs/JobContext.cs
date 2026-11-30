@@ -1,7 +1,8 @@
-using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using Bellhop.Execution;
 using Bellhop.Serialization;
+using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -17,9 +18,18 @@ public sealed class JobContext
     /// <summary>The max attempts of a job when nothing sets them.</summary>
     internal const int DefaultMaxAttempts = RetryBackoff.DefaultMaxAttempts;
 
-    internal static readonly IReadOnlyDictionary<string, string> EmptyTags = ReadOnlyDictionary<string, string>.Empty;
-
     private readonly Func<double, string?, Task> _reportProgress;
+
+    // Null in a test context, whose tags are kept here only.
+    private readonly Func<string, CancellationToken, Task<bool>>? _storeTag;
+
+    private readonly object _tagGate = new();
+
+    // Replaced, never changed, so a reader of Tags holds a list no writer touches.
+    private IReadOnlyList<string> _tags;
+
+    // The tags being written to the store, each with the failure its write ended with, so a second call for one waits.
+    private readonly Dictionary<string, Task<Exception?>> _pendingTags = new(StringComparer.Ordinal);
 
     internal JobContext(
         JobId jobId,
@@ -29,14 +39,15 @@ public sealed class JobContext
         DateTimeOffset enqueuedAt,
         DateTimeOffset? scheduledAt,
         string queue,
-        IReadOnlyDictionary<string, string> tags,
+        IReadOnlyList<string> tags,
         JobId? parentId,
         string? batchId,
         string? correlationId,
         JobParameters parameters,
         ActivityContext traceContext,
         ILogger logger,
-        Func<double, string?, Task> reportProgress)
+        Func<double, string?, Task> reportProgress,
+        Func<string, CancellationToken, Task<bool>>? storeTag)
     {
         JobId = jobId;
         JobName = jobName;
@@ -45,7 +56,7 @@ public sealed class JobContext
         EnqueuedAt = enqueuedAt;
         ScheduledAt = scheduledAt;
         Queue = queue;
-        Tags = tags;
+        _tags = tags;
         ParentId = parentId;
         BatchId = batchId;
         CorrelationId = correlationId;
@@ -53,6 +64,7 @@ public sealed class JobContext
         TraceContext = traceContext;
         Logger = logger;
         _reportProgress = reportProgress;
+        _storeTag = storeTag;
     }
 
     /// <summary>Gets the job's id.</summary>
@@ -76,8 +88,20 @@ public sealed class JobContext
     /// <summary>Gets the queue the job ran from.</summary>
     public string Queue { get; }
 
-    /// <summary>Gets the job's tags; empty in this version, which stores none.</summary>
-    public IReadOnlyDictionary<string, string> Tags { get; }
+    /// <summary>
+    /// Gets the job's tags, each <c>key</c> or <c>key:value</c>, in the order they were first set: those it was stored
+    /// with, then those this execution added with <see cref="AddTagAsync"/>. Empty when it has none.
+    /// </summary>
+    public IReadOnlyList<string> Tags
+    {
+        get
+        {
+            lock (_tagGate)
+            {
+                return _tags;
+            }
+        }
+    }
 
     /// <summary>Gets the id of the job whose execution created this one; null for a job created outside any execution.</summary>
     public JobId? ParentId { get; }
@@ -88,7 +112,11 @@ public sealed class JobContext
     /// </summary>
     public string? BatchId { get; }
 
-    /// <summary>Gets the job's correlation id; null in this version, which stores none.</summary>
+    /// <summary>
+    /// Gets the job's correlation id: its parent's for a continuation or a job created during a job's execution, and
+    /// otherwise the one captured when it was created. The jobs this execution creates carry it. Null only for a job
+    /// stored by a Bellhop version that kept none.
+    /// </summary>
     public string? CorrelationId { get; }
 
     /// <summary>
@@ -125,6 +153,69 @@ public sealed class JobContext
     }
 
     /// <summary>
+    /// Tags the job, as <see cref="EnqueueOptions.Tags"/> describes a tag: the tag is stored on the job and the job filed
+    /// under it in the store's index at once, in one atomic step, and it shows on <see cref="Tags"/>. It is kept whatever
+    /// the attempt's outcome, also when the attempt fails. A tag the job already carries changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Safe to call from several threads at once. A call for a tag another call is still writing waits for that write and
+    /// fails as it failed, except when it was cancelled: then the waiting call writes the tag itself, under its own token.
+    /// In a context built by <see cref="CreateForTest"/>, the tag is checked the same way and added to
+    /// <see cref="Tags"/> only.
+    /// </remarks>
+    /// <param name="tag">The tag, <c>key</c> or <c>key:value</c>.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>A task that completes once the tag is stored.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="tag"/> is null.</exception>
+    /// <exception cref="ArgumentException">The tag is not valid.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The tag is new and the job already carries <see cref="NewJob.MaxTagCount"/> tags, the most a job carries (this is
+    /// not an <see cref="ArgumentException"/>: the tag itself is valid); or this attempt no longer holds the job, as its
+    /// lease was lost or the job left processing, so nothing was stored.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    public Task AddTagAsync(string tag, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(tag);
+        if (JobTags.FindProblem(tag) is { } problem)
+        {
+            throw new ArgumentException($"The tag is not valid, so it was not added. {problem} {JobTags.Shape}", nameof(tag));
+        }
+
+        ct.ThrowIfCancellationRequested();
+        TaskCompletionSource<Exception?> written;
+        lock (_tagGate)
+        {
+            if (_tags.Contains(tag, StringComparer.Ordinal))
+            {
+                return Task.CompletedTask;
+            }
+
+            if (_pendingTags.TryGetValue(tag, out var pending))
+            {
+                return AwaitPendingAsync(tag, pending, ct);
+            }
+
+            if (_tags.Count + _pendingTags.Count >= NewJob.MaxTagCount)
+            {
+                throw new InvalidOperationException(
+                    $"Job {JobId} already carries {NewJob.MaxTagCount} tags, the most a job carries, so the tag was not added.");
+            }
+
+            if (_storeTag is null)
+            {
+                _tags = [.. _tags, tag];
+                return Task.CompletedTask;
+            }
+
+            written = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pendingTags.Add(tag, written.Task);
+        }
+
+        return StoreTagAsync(_storeTag, tag, written, ct);
+    }
+
+    /// <summary>
     /// Builds a context for a handler's unit test, with no host, store or service provider. Every member returns what
     /// is given here, or the default shown.
     /// </summary>
@@ -135,7 +226,10 @@ public sealed class JobContext
     /// <param name="enqueuedAt">When the job was created; the Unix epoch when null.</param>
     /// <param name="scheduledAt">The time the job was scheduled for, or null.</param>
     /// <param name="queue">The queue.</param>
-    /// <param name="tags">The tags; none when null.</param>
+    /// <param name="tags">
+    /// The tags the job was stored with, each valid as <see cref="EnqueueOptions.Tags"/> describes it; a tag given twice
+    /// is kept once. None when null. <see cref="AddTagAsync"/> adds to them.
+    /// </param>
     /// <param name="parentId">The parent job's id, or null.</param>
     /// <param name="batchId">The batch id, or null.</param>
     /// <param name="correlationId">The correlation id, or null.</param>
@@ -147,7 +241,7 @@ public sealed class JobContext
     /// when null, created when a parameter is first used.
     /// </param>
     /// <returns>The context.</returns>
-    /// <exception cref="ArgumentException">The job name or queue is blank or padded.</exception>
+    /// <exception cref="ArgumentException">The job name or queue is blank or padded, or the tags are not valid.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The attempt or max attempts is out of range.</exception>
     public static JobContext CreateForTest(
         JobId? jobId = null,
@@ -157,7 +251,7 @@ public sealed class JobContext
         DateTimeOffset? enqueuedAt = null,
         DateTimeOffset? scheduledAt = null,
         string queue = BellhopWorkerOptions.DefaultQueue,
-        IReadOnlyDictionary<string, string>? tags = null,
+        IReadOnlyList<string>? tags = null,
         JobId? parentId = null,
         string? batchId = null,
         string? correlationId = null,
@@ -178,6 +272,11 @@ public sealed class JobContext
 
         ArgumentOutOfRangeException.ThrowIfLessThan(attempt, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, attempt);
+        var kept = JobTags.None;
+        if (tags is not null && JobTags.TryCopy(tags, out kept) is { } problem)
+        {
+            throw new ArgumentException($"The tags are not valid. {problem} {JobTags.Shape}", nameof(tags));
+        }
 
         return new JobContext(
             jobId ?? new JobId("test-job-1"),
@@ -187,14 +286,67 @@ public sealed class JobContext
             enqueuedAt ?? DateTimeOffset.UnixEpoch,
             scheduledAt,
             queue,
-            tags ?? EmptyTags,
+            kept,
             parentId,
             batchId,
             correlationId,
             new JobParameters(serializer, JobParameters.None),
             traceContext,
             logger ?? NullLogger.Instance,
-            onProgress ?? DropProgress);
+            onProgress ?? DropProgress,
+            storeTag: null);
+    }
+
+    private async Task StoreTagAsync(
+        Func<string, CancellationToken, Task<bool>> storeTag, string tag, TaskCompletionSource<Exception?> written, CancellationToken ct)
+    {
+        Exception? failure = null;
+        try
+        {
+            var held = await (storeTag(tag, ct) ?? throw new InvalidOperationException("The store returned no task for the tag.")).ConfigureAwait(false);
+            if (!held)
+            {
+                failure = new InvalidOperationException(
+                    $"This attempt of job {JobId} no longer holds the job: its lease was lost or the job left processing, so the " +
+                    "tag was not stored.");
+            }
+        }
+        catch (Exception exception)
+        {
+            failure = exception;
+        }
+
+        lock (_tagGate)
+        {
+            _pendingTags.Remove(tag);
+            if (failure is null)
+            {
+                _tags = [.. _tags, tag];
+            }
+        }
+
+        written.SetResult(failure);
+        if (failure is not null)
+        {
+            ExceptionDispatchInfo.Throw(failure);
+        }
+    }
+
+    /// <summary>
+    /// Waits for another call's write of the same tag and fails as it failed, unless it was cancelled, which is that
+    /// call's own: the tag is then added again under this call's token.
+    /// </summary>
+    private async Task AwaitPendingAsync(string tag, Task<Exception?> pending, CancellationToken ct)
+    {
+        switch (await pending.WaitAsync(ct).ConfigureAwait(false))
+        {
+            case OperationCanceledException:
+                await AddTagAsync(tag, ct).ConfigureAwait(false);
+                break;
+            case { } failure:
+                ExceptionDispatchInfo.Throw(failure);
+                break;
+        }
     }
 
     /// <summary>What a report does in a test context built without <c>onProgress</c>.</summary>

@@ -163,7 +163,7 @@ public sealed class EnqueueManyTests
     }
 
     public static TheoryData<string> RejectedCalls => new(
-        "unregistered type", "invalid queue", "unsupported option", "undefined policy", "invalid key", "null job", "serializer failure");
+        "unregistered type", "invalid queue", "malformed tag", "undefined policy", "invalid key", "null job", "serializer failure");
 
     [Theory]
     [Trait("Req", "INV-102")]
@@ -183,7 +183,7 @@ public sealed class EnqueueManyTests
         EnqueueOptions? OptionsOf(object job) => job is PlainJob { Count: 2 } ? rejected switch
         {
             "invalid queue" => new EnqueueOptions { Queue = " padded" },
-            "unsupported option" => new EnqueueOptions { Tags = new Dictionary<string, string> { ["tenant"] = "7" } },
+            "malformed tag" => new EnqueueOptions { Tags = ["tenant:7:extra"] },
             "undefined policy" => new EnqueueOptions { UniqueKey = "order-2", DuplicatePolicy = (DuplicatePolicy)42 },
             "invalid key" => new EnqueueOptions { UniqueKey = "a\r\nFAKE LOG LINE" },
             _ => null,
@@ -197,7 +197,7 @@ public sealed class EnqueueManyTests
         {
             "unregistered type" => (await call.Should().ThrowAsync<InvalidOperationException>()).WithMessage("The job type Bellhop.Tests.TestSupport.SumJob is not registered*"),
             "invalid queue" => (await call.Should().ThrowAsync<ArgumentException>()).WithMessage("EnqueueOptions.Queue is not a valid queue name, so nothing was stored.*"),
-            "unsupported option" => (await call.Should().ThrowAsync<NotSupportedException>()).WithMessage("*does not support EnqueueOptions.Tags yet*nothing was stored*"),
+            "malformed tag" => (await call.Should().ThrowAsync<ArgumentException>()).WithMessage("EnqueueOptions.Tags is not valid, so nothing was stored.*"),
             "undefined policy" => (await call.Should().ThrowAsync<ArgumentOutOfRangeException>()).WithMessage("EnqueueOptions.DuplicatePolicy is not a defined value*"),
             "invalid key" => (await call.Should().ThrowAsync<ArgumentException>()).WithMessage("EnqueueOptions.UniqueKey is not a valid unique key, so nothing was stored.*"),
             "null job" => (await call.Should().ThrowAsync<ArgumentException>()).WithMessage("The job at index 1 is null, so nothing was stored.*"),

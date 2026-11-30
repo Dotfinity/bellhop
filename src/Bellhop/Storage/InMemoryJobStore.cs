@@ -2151,13 +2151,44 @@ public sealed class InMemoryJobStore : IJobStore
 
         lock (_gate)
         {
-            if (!_index.TryGetValue((index, value), out var jobs))
+            return Task.FromResult(AddEntry(jobId, index, value));
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ArgumentNullException.ThrowIfNull(tag);
+        if (JobTags.FindProblem(tag) is { } problem)
+        {
+            throw new ArgumentException($"The tag is not valid. {problem} {JobTags.Shape}", nameof(tag));
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        lock (_gate)
+        {
+            if (FindHeld(jobId, leaseToken) is not { } job)
             {
-                jobs = new SortedSet<JobId>(ByValue);
-                _index.Add((index, value), jobs);
+                return Task.FromResult(false);
             }
 
-            return Task.FromResult(jobs.Add(jobId));
+            if (job.Tags.Contains(tag, StringComparer.Ordinal))
+            {
+                return Task.FromResult(true);
+            }
+
+            if (job.Tags.Count >= NewJob.MaxTagCount)
+            {
+                throw new ArgumentException(
+                    $"Job {jobId} already carries {NewJob.MaxTagCount} tags, the most a job carries, so the tag was not added.", nameof(tag));
+            }
+
+            job.Tags = [.. job.Tags, tag];
+            AddEntry(jobId, IJobIndex.TagIndex, tag);
+            return Task.FromResult(true);
         }
     }
 
@@ -2746,16 +2777,36 @@ public sealed class InMemoryJobStore : IJobStore
         string? batchId = null)
     {
         var id = IdOf(++_lastId);
+        var parent = parentId ?? job.ParentId;
+
+        // A continuation carries the correlation id of the job it continues, which is stored when it is inserted: a chain
+        // inserts its steps in order. A batch continuation continues no job.
+        var continued = condition is { } given && ContinuationRules.IsJobCondition(given) && parent is { } continuedId
+            ? _jobs.GetValueOrDefault(continuedId)
+            : null;
         var stored = new StoredJob(id, job, now)
         {
             State = state,
             ScheduledAt = scheduledAt,
             RetryAt = retryAt,
-            ParentId = parentId ?? job.ParentId,
+            ParentId = parent,
             Condition = condition,
             BatchId = batchId,
+            CorrelationId = continued?.CorrelationId ?? job.CorrelationId,
+            Tags = job.Tags,
+            Parameters = job.Parameters,
         };
         _jobs.Add(id, stored);
+        foreach (var tag in job.Tags)
+        {
+            AddEntry(id, IJobIndex.TagIndex, tag);
+        }
+
+        if (stored.CorrelationId is { } correlationId)
+        {
+            AddEntry(id, IJobIndex.CorrelationIdIndex, correlationId);
+        }
+
         if (job.UniqueKey is { } key && HoldsKey(state))
         {
             _keyTakers[key] = stored;
@@ -3046,6 +3097,18 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <summary>Files the job under the index and value, in the caller's write; false when it already was.</summary>
+    private bool AddEntry(JobId jobId, string index, string value)
+    {
+        if (!_index.TryGetValue((index, value), out var jobs))
+        {
+            jobs = new SortedSet<JobId>(ByValue);
+            _index.Add((index, value), jobs);
+        }
+
+        return jobs.Add(jobId);
+    }
+
     private static void ValidateEntry(string index, string value)
     {
         StoreText.Validate(index, IJobIndex.MaxIndexLength, allowBlank: false, nameof(index));
@@ -3103,6 +3166,11 @@ public sealed class InMemoryJobStore : IJobStore
         public bool CancellationRequested { get; set; }
 
         public IReadOnlyDictionary<string, string> Parameters { get; set; } = JobParameters.None;
+
+        /// <summary>The job's tags, replaced, never changed, so a JobInfo read before a tag was added keeps its list.</summary>
+        public IReadOnlyList<string> Tags { get; set; } = JobTags.None;
+
+        public string? CorrelationId { get; init; }
 
         // What the last success stored; cleared by a requeue.
         public StoredResult? Result { get; set; }
@@ -3173,6 +3241,8 @@ public sealed class InMemoryJobStore : IJobStore
             TraceParent = job.TraceParent,
             TraceState = job.TraceState,
             Parameters = Parameters,
+            Tags = Tags,
+            CorrelationId = CorrelationId,
         };
     }
 

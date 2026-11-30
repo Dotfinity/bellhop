@@ -33,6 +33,8 @@ internal sealed class JobClient(
     IOptions<BellhopOptions> bellhopOptions,
     BellhopRegistration bellhop,
     IServiceProvider services,
+    CorrelationCapture correlation,
+    IJobSerializer serializer,
     ILogger<JobClient> logger) : IJobClient
 {
     // Each page is read, then requeued job by job, so a page holds no lock and a large set is never one transaction.
@@ -433,6 +435,7 @@ internal sealed class JobClient(
         // Read before any await, as for an enqueue: each member is the running job's child, and every job of the batch
         // carries its trace context, while a batch continuation continues the batch and has no parent.
         var execution = running.JobContext;
+        var call = BeginCall(execution);
         const string transactionRefusal = "A batch cannot be created inside the application's database transaction in this version of Bellhop";
         var members = new List<PreparedJob>(jobs.Count);
         var batchContinuations = new List<PreparedJob>(continuations.Count);
@@ -444,7 +447,7 @@ internal sealed class JobClient(
             foreach (var job in jobs)
             {
                 members.Add(await PrepareAsync(
-                    job.Job, job.Job.GetType(), job.Options, at: null, delay: null, execution?.JobId, execution, TelemetryNames.Enqueue,
+                    job.Job, job.Job.GetType(), job.Options, at: null, delay: null, execution?.JobId, execution, call, TelemetryNames.Enqueue,
                     transactionRefusal, ct).ConfigureAwait(false));
             }
 
@@ -452,7 +455,7 @@ internal sealed class JobClient(
             {
                 batchContinuations.Add(await PrepareAsync(
                     continuation.Job, continuation.Job.GetType(), continuation.Options, at: null, delay: null, parentId: null, execution,
-                    TelemetryNames.Enqueue, transactionRefusal, ct).ConfigureAwait(false));
+                    call, TelemetryNames.Enqueue, transactionRefusal, ct).ConfigureAwait(false));
             }
 
             var (store, first) = (members[0].Store, members[0].Request);
@@ -610,6 +613,7 @@ internal sealed class JobClient(
 
         // Read in the caller's flow, before any await: a job created during an execution is that execution's child.
         var parent = running.JobContext;
+        var call = BeginCall(parent);
 
         var isEnqueue = at is null && delay is null;
         var operation = isEnqueue ? TelemetryNames.Enqueue : TelemetryNames.Schedule;
@@ -620,7 +624,7 @@ internal sealed class JobClient(
             ? "Under inline execution an enqueue runs its job inside the call, before the application's database transaction " +
               "commits and while the job is not visible yet, so a job cannot be enqueued inside that transaction"
             : null;
-        var prepared = await PrepareAsync(job, declaredType, options, at, delay, parent?.JobId, parent, operation, transactionRefusal, ct)
+        var prepared = await PrepareAsync(job, declaredType, options, at, delay, parent?.JobId, parent, call, operation, transactionRefusal, ct)
             .ConfigureAwait(false);
         var (store, request) = (prepared.Store, prepared.Request);
         var transaction = options?.Transaction;
@@ -679,6 +683,7 @@ internal sealed class JobClient(
 
         // Read before any await, as for an enqueue: every job created during an execution is that execution's child.
         var execution = running.JobContext;
+        var call = BeginCall(execution);
         var prepared = jobs.TryGetNonEnumeratedCount(out var known) ? new List<PreparedJob>(known) : [];
         List<EnqueueResult> results;
         try
@@ -693,7 +698,7 @@ internal sealed class JobClient(
                 }
 
                 prepared.Add(await PrepareAsync(
-                    job, typeof(TJob), options?.Invoke(job), at: null, delay: null, execution?.JobId, execution, TelemetryNames.Enqueue,
+                    job, typeof(TJob), options?.Invoke(job), at: null, delay: null, execution?.JobId, execution, call, TelemetryNames.Enqueue,
                     transactionRefusal: "A bulk enqueue cannot be made inside the application's database transaction in this version of Bellhop",
                     ct)
                     .ConfigureAwait(false));
@@ -829,8 +834,15 @@ internal sealed class JobClient(
         // Read before any await, as for an enqueue: the continuation carries the running job's trace context, while its
         // parent is the job it continues.
         var execution = running.JobContext;
+
+        // The store gives the continuation its parent's correlation id in the same step as it stores it; read here too so
+        // the middleware sees the id the job is stored with, and no source is consulted for a parent that has one.
+        var parentStore = node.Get();
+        var parent = await ReadAsync(() => parentStore.GetJobAsync(parentId, ct), parentId, ct).ConfigureAwait(false)
+            ?? throw new ParentJobNotFoundException(parentId);
+        var call = BeginCall(execution, parent.CorrelationId);
         var prepared = await PrepareAsync(
-            job, typeof(TJob), options, at: null, delay: null, parentId, execution, TelemetryNames.Enqueue,
+            job, typeof(TJob), options, at: null, delay: null, parentId, execution, call, TelemetryNames.Enqueue,
             transactionRefusal: "A continuation cannot be created inside the application's database transaction in this version of Bellhop", ct)
             .ConfigureAwait(false);
         var (store, request) = (prepared.Store, prepared.Request);
@@ -908,6 +920,7 @@ internal sealed class JobClient(
         // Read before any await, as for an enqueue: the first step is the running job's child, and the store makes each
         // later step the child of the one before it.
         var execution = running.JobContext;
+        var call = BeginCall(execution);
         var prepared = new List<PreparedJob>(steps.Count);
         List<EnqueueResult> results;
         List<JobState?> stored;
@@ -919,7 +932,7 @@ internal sealed class JobClient(
                 var step = steps[i];
                 prepared.Add(await PrepareAsync(
                     step.Job, step.Job.GetType(), step.Options, at: null, delay: null, i == 0 ? execution?.JobId : null, execution,
-                    TelemetryNames.Enqueue,
+                    call, TelemetryNames.Enqueue,
                     transactionRefusal: "A chain cannot be created inside the application's database transaction in this version of Bellhop",
                     ct).ConfigureAwait(false));
             }
@@ -1063,11 +1076,12 @@ internal sealed class JobClient(
 
     /// <summary>
     /// Everything a creating call does for one job before the store is asked to keep it: finds its registration, resolves
-    /// its settings, writes its payload within the limits, rejects what this version cannot store, and starts its
-    /// producer span, which the caller ends. The job is stored with <paramref name="parentId"/>, the running job's, the
-    /// job a continuation continues, or none, and carries the trace context of <paramref name="execution"/>, the running
-    /// job's context read in the caller's flow. A transaction in <paramref name="options"/> is refused on a store without
-    /// transactional enqueue, and with <paramref name="transactionRefusal"/>, why this call cannot take one, when it is set.
+    /// its settings and tags, writes its payload within the limits, runs the enqueue middleware, and starts its producer
+    /// span, which the caller ends. The job is stored with <paramref name="parentId"/>, the running job's, the job a
+    /// continuation continues, or none, with the correlation id of <paramref name="call"/>, and carries the trace context
+    /// of <paramref name="execution"/>, the running job's context read in the caller's flow. A transaction in
+    /// <paramref name="options"/> is refused on a store without transactional enqueue, and with
+    /// <paramref name="transactionRefusal"/>, why this call cannot take one, when it is set.
     /// </summary>
     private async Task<PreparedJob> PrepareAsync(
         object job,
@@ -1077,13 +1091,14 @@ internal sealed class JobClient(
         TimeSpan? delay,
         JobId? parentId,
         JobContext? execution,
+        CreatingCall call,
         string operation,
         string? transactionRefusal,
         CancellationToken ct)
     {
         var registration = FindRegistration(job.GetType(), declaredType);
-        RejectUnsupported(options);
         var metadata = jobs.GetMetadata(registration);
+        var tags = ResolveTags(options, metadata);
         var queue = ResolveQueue(options, metadata, registration.Name);
         var limits = bellhopOptions.Value;
         var (maxAttempts, retryDelays) = ResolveRetries(options, metadata, limits);
@@ -1108,6 +1123,12 @@ internal sealed class JobClient(
         }
 
         var (concurrencyKey, rateLimitKey, isLongRunning) = ResolveThrottles(options, metadata, payload, registration.Name);
+        IReadOnlyDictionary<string, string>? parameters = null;
+        if (call.Middleware.Count > 0)
+        {
+            (tags, parameters) = await StampAsync(job, registration, queue, parentId, call, tags, ct).ConfigureAwait(false);
+        }
+
         var producer = tracing.StartSend(operation, registration.Name, queue, execution);
         try
         {
@@ -1135,7 +1156,10 @@ internal sealed class JobClient(
                 duplicatePolicy,
                 concurrencyKey,
                 rateLimitKey,
-                isLongRunning);
+                isLongRunning,
+                tags,
+                call.CorrelationId,
+                parameters);
             return new PreparedJob(store, request, size, producer);
         }
         catch (Exception exception)
@@ -1445,26 +1469,75 @@ internal sealed class JobClient(
         }
     }
 
-    private static void RejectUnsupported(EnqueueOptions? enqueue)
+    /// <summary>
+    /// What every job of one creating call shares, read before its first job is prepared: its correlation id, the
+    /// running job's or else one captured in the caller's flow before any producer span is current, and the enqueue
+    /// middleware registered then.
+    /// </summary>
+    /// <param name="execution">The running job's context, read in the caller's flow; null outside any execution.</param>
+    /// <param name="continued">The correlation id of the job a continuation continues, which wins over the running job's.</param>
+    private CreatingCall BeginCall(JobContext? execution, string? continued = null)
     {
-        if (enqueue is null)
-        {
-            return;
-        }
+        // An id another writer stored that no store would take again is not handed on; the job captures its own.
+        var inherited = Valid(continued) ?? Valid(execution?.CorrelationId);
+        return new CreatingCall(inherited ?? correlation.Capture(), [.. services.GetServices<IEnqueueMiddleware>()]);
 
-        var unsupported = new List<string>();
-        if (enqueue.Tags is not null)
-        {
-            unsupported.Add(nameof(EnqueueOptions.Tags));
-        }
-
-        if (unsupported.Count > 0)
-        {
-            throw new NotSupportedException(
-                $"This preview of Bellhop does not support {string.Join(", ", unsupported.Select(name => $"{nameof(EnqueueOptions)}.{name}"))} " +
-                "yet, so nothing was stored rather than the setting being ignored. Leave it unset.");
-        }
+        static string? Valid(string? id) =>
+            id is not null && NewJob.FindIdentifierProblem(id, NewJob.MaxCorrelationIdLength) is null ? id : null;
     }
+
+    /// <summary>The call's tags, then the job type's, each once in that order.</summary>
+    /// <exception cref="ArgumentException">A tag of the call is not valid, or there are too many.</exception>
+    private static IReadOnlyList<string> ResolveTags(EnqueueOptions? options, JobMetadata metadata)
+    {
+        if (options?.Tags is not { } given)
+        {
+            return metadata.Tags ?? JobTags.None;
+        }
+
+        if (JobTags.TryCopy(metadata.Tags is { } typed ? given.Concat(typed) : given, out var tags) is { } problem)
+        {
+            var source = metadata.Tags is null
+                ? $"{nameof(EnqueueOptions)}.{nameof(EnqueueOptions.Tags)} is"
+                : $"{nameof(EnqueueOptions)}.{nameof(EnqueueOptions.Tags)}, with the job type's [Tag] tags after them, are";
+            throw new ArgumentException($"{source} not valid, so nothing was stored. {problem} {JobTags.Shape}", nameof(options));
+        }
+
+        return tags;
+    }
+
+    /// <summary>
+    /// Runs every enqueue middleware of the call on the job, in registration order, and returns the tags and parameters
+    /// the job is stored with.
+    /// </summary>
+    /// <exception cref="ArgumentException">The middleware left the job with more tags than a job carries.</exception>
+    private async Task<(IReadOnlyList<string> Tags, IReadOnlyDictionary<string, string>? Parameters)> StampAsync(
+        object job, JobRegistration registration, string queue, JobId? parentId, CreatingCall call, IReadOnlyList<string> tags, CancellationToken ct)
+    {
+        var parameters = new JobParameters(serializer, JobParameters.None);
+        var context = new EnqueueContext(job, registration.JobType, registration.Name, queue, parentId, call.CorrelationId, tags, parameters);
+        foreach (var middleware in call.Middleware)
+        {
+            await (middleware.OnEnqueueAsync(context, ct) ?? throw new InvalidOperationException(
+                $"The enqueue middleware {middleware.GetType().FullName} returned no task from {nameof(IEnqueueMiddleware.OnEnqueueAsync)}, " +
+                "so nothing was stored.")).ConfigureAwait(false);
+        }
+
+        var stamped = context.TagsToStore;
+        if (stamped.Count > NewJob.MaxTagCount)
+        {
+            throw new ArgumentException(
+                $"Job \"{registration.Name}\" would carry {stamped.Count} distinct tags from {nameof(EnqueueOptions)}." +
+                $"{nameof(EnqueueOptions.Tags)}, its [Tag] attributes and the enqueue middleware, so nothing was stored; a job " +
+                $"carries at most {NewJob.MaxTagCount}.",
+                nameof(job));
+        }
+
+        return (stamped, parameters.TakeChanges());
+    }
+
+    /// <summary>What every job of one creating call shares.</summary>
+    private sealed record CreatingCall(string CorrelationId, IReadOnlyList<IEnqueueMiddleware> Middleware);
 
     /// <summary>One job a creating call has prepared: the store it goes to, the request, its payload's size and its producer span.</summary>
     private sealed record PreparedJob(IJobStore Store, NewJob Request, long PayloadSize, Activity? Producer);

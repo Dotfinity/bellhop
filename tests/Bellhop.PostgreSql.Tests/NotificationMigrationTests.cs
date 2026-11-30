@@ -26,7 +26,7 @@ public sealed class NotificationMigrationTests(PostgresServer server)
 
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(5, 6, 7, 8, 9, 10, 11);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(5, 6, 7, 8, 9, 10, 11, 12);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var columns = await db.ColumnTypesAsync();
@@ -46,13 +46,14 @@ public sealed class NotificationMigrationTests(PostgresServer server)
         (await store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = "r", Subject = "s" }, Ct)).Should().NotBeNull();
     }
 
-    // The notifications migration is no longer the newest, so a node no longer starts on the schema without it (two
-    // versions back); the window a rolling upgrade still has is the schema one version back, which has the tables.
+    // The notifications migration is no longer the newest, and this release's job statements need the newest schema's
+    // columns, so with AutoMigrate off a node refuses the schema one version back, which has the notification tables,
+    // and runs and takes the lease once the newest migration is applied.
     [Fact]
     [Trait("Req", "REQ-438")]
     [Trait("Req", "REQ-43")]
     [Trait("Req", "TECH-46")]
-    public async Task AnAlertsNodeOnTheSchemaOneVersionBack_WithAutoMigrateOff_RunsAndTakesTheLease_AndKeepsItOnceTheMigrationIsApplied()
+    public async Task AnAlertsNodeOnTheSchemaOneVersionBack_WithAutoMigrateOff_RefusesToStart_AndRunsAndTakesTheLeaseOnceTheMigrationIsApplied()
     {
         await using var db = await server.CreateDatabaseAsync();
         foreach (var migration in EmbeddedMigrations.All.Where(m => m.Version < EmbeddedMigrations.ExpectedVersion))
@@ -60,27 +61,29 @@ public sealed class NotificationMigrationTests(PostgresServer server)
             await db.ExecuteAsync($"BEGIN;\n{migration.Render("bellhop")}\nCOMMIT;");
         }
 
-        await using var store = db.CreateStore();
-        await using var node = JobNode.Create(
+        JobNode AlertsNode(Bellhop.Storage.IJobStore store) => JobNode.Create(
             store,
             client: false,
             configure: b => b.AddAlerts(a => a.AddRule(new NotificationRule { Name = "dead-letters", Trigger = NotificationTrigger.DeadLettered, Channel = "ops" })),
             configuration: new Dictionary<string, string?> { ["Bellhop:AutoMigrate"] = "false" },
             recordTimers: true);
+
+        await using (var refusedStore = db.CreateStore())
+        await using (var refused = AlertsNode(refusedStore))
+        {
+            await FluentActions.Awaiting(() => refused.Host.StartAsync(Ct)).Should().ThrowAsync<InvalidOperationException>()
+                .WithMessage($"The store's schema is version {EmbeddedMigrations.All[^2].Version}, but this version of Bellhop needs version {EmbeddedMigrations.ExpectedVersion},*");
+        }
+
+        await db.ExecuteAsync($"BEGIN;\n{EmbeddedMigrations.All[^1].Render("bellhop")}\nCOMMIT;");
+        await using var store = db.CreateStore();
+        await using var node = AlertsNode(store);
         await node.Host.StartAsync(Ct);
         var interval = TimeSpan.FromSeconds(20);
         await Eventually.Async(() => node.Timers!.StartsOf(interval).Count >= 1, "the node's first notification check was done");
 
-        node.Host.Node().State.Should().Be(NodeState.Running, "a node runs on the schema one version back");
+        node.Host.Node().State.Should().Be(NodeState.Running, "the node runs once the newest migration is applied");
         node.Logged("NotificationCheckFailed").Should().BeEmpty("the notification tables come with version 5, which the schema has");
         (await store.GetNotificationLeaseAsync(Ct))!.Node.Should().Be(node.Id);
-
-        await db.ExecuteAsync($"BEGIN;\n{EmbeddedMigrations.All[^1].Render("bellhop")}\nCOMMIT;");
-        var checks = node.Timers!.StartsOf(interval).Count;
-        node.Clock.Advance(interval);
-        await Eventually.Async(() => node.Timers!.StartsOf(interval).Count > checks, "the node's next notification check was done");
-
-        (await store.GetNotificationLeaseAsync(Ct))!.Node.Should().Be(node.Id, "the migration leaves the lease with its holder");
-        node.Logged("NotificationCheckFailed").Should().BeEmpty();
     }
 }

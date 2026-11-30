@@ -39,10 +39,18 @@ public interface IJobIndex
     /// <summary>The longest indexed value, in UTF-16 code units.</summary>
     const int MaxValueLength = 256;
 
-    /// <summary>The index a job's tags are filed under, each tag as the value exactly as it was set.</summary>
+    /// <summary>
+    /// The index a job's tags are filed under, each tag as the value exactly as it was set. The store files them itself;
+    /// an entry added or removed directly through <see cref="AddAsync"/> or <see cref="RemoveAsync"/> does not change
+    /// the job's <see cref="JobInfo.Tags"/>.
+    /// </summary>
     const string TagIndex = "tag";
 
-    /// <summary>The index a job's correlation id is filed under, the id as the value exactly as it was captured.</summary>
+    /// <summary>
+    /// The index a job's correlation id is filed under, the id as the value exactly as it was captured. The store files
+    /// it itself; an entry added or removed directly through <see cref="AddAsync"/> or <see cref="RemoveAsync"/> does not
+    /// change the job's <see cref="JobInfo.CorrelationId"/>.
+    /// </summary>
     const string CorrelationIdIndex = "correlationId";
 
     /// <summary>

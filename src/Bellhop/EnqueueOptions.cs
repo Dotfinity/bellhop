@@ -8,10 +8,7 @@ namespace Bellhop;
 /// configuration; a value left null falls back to them.
 /// </summary>
 /// <remarks>
-/// This preview honours the queue, the priority, the unique key and its duplicate policy, the max attempts, the retry
-/// delays, the timeout, the concurrency key and, on a store with transactional enqueue, the transaction. The tags are
-/// not supported yet, and a call that sets them fails with <see cref="NotSupportedException"/> and stores nothing, rather
-/// than ignoring them.
+/// Every setting is honoured; the transaction only on a store with transactional enqueue.
 /// </remarks>
 public sealed class EnqueueOptions
 {
@@ -38,8 +35,17 @@ public sealed class EnqueueOptions
     /// </summary>
     public DuplicatePolicy? DuplicatePolicy { get; init; }
 
-    /// <summary>Gets the key/value tags the job can be found by. Not supported yet.</summary>
-    public IReadOnlyDictionary<string, string>? Tags { get; init; }
+    /// <summary>
+    /// Gets tags the job can be found by, such as <c>billing</c> or <c>tenant:acme</c>; null for none. Each is
+    /// <c>key</c> or <c>key:value</c>: 1 to <see cref="NewJob.MaxTagLength"/> characters with at most one ':', a key and a
+    /// value that are not empty, no control character, and no white space at either end or next to the ':'. They are
+    /// added to the job type's <see cref="Attributes.TagAttribute"/> tags and those enqueue middleware adds
+    /// (<see cref="IEnqueueMiddleware"/>); a tag given twice is kept once, and a job carries at most
+    /// <see cref="NewJob.MaxTagCount"/>. A malformed tag, or too many, fails the call with
+    /// <see cref="ArgumentException"/> and stores nothing. A query by tag matches the exact string: <c>tenant</c> does not
+    /// find <c>tenant:acme</c>.
+    /// </summary>
+    public IReadOnlyList<string>? Tags { get; init; }
 
     /// <summary>
     /// Gets how long one execution may run, counted from its claim, before its handler's cancellation token is

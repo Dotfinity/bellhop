@@ -68,7 +68,9 @@ internal sealed class Release(params (string Name, ISchedule Schedule, PlainJob?
             new QueueDepths(node, new FakeTimeProvider(), options, factory.CreateLogger<QueueDepths>()),
             new ListenerFailures(factory.CreateLogger<ListenerFailures>()));
         var occurrences = new RecurringOccurrences(
-            registry, payloads, identity, misses.Events, metrics, options, factory.CreateLogger<RecurringOccurrences>());
+            registry, payloads, identity, misses.Events, metrics,
+            new CorrelationCapture(new ServiceCollection().BuildServiceProvider(), options, factory.CreateLogger<CorrelationCapture>()),
+            options, factory.CreateLogger<RecurringOccurrences>());
         var manager = new RecurringJobManager(
             registry, payloads, code, occurrences, misses.Reports, node, identity, options, new BellhopRegistration(),
             new ServiceCollection().BuildServiceProvider(), factory.CreateLogger<RecurringJobManager>());

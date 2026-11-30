@@ -37,6 +37,15 @@ public sealed class NewJob
     /// <summary>The longest timeout: 30 days.</summary>
     public static readonly TimeSpan MaxTimeout = JobTimeout.Max;
 
+    /// <summary>The longest tag, in UTF-16 characters, that every store must keep.</summary>
+    public const int MaxTagLength = 128;
+
+    /// <summary>The most distinct tags one job carries, from every source together, which every store must keep.</summary>
+    public const int MaxTagCount = 20;
+
+    /// <summary>The longest correlation id, in UTF-16 characters, that every store must keep.</summary>
+    public const int MaxCorrelationIdLength = 128;
+
     /// <summary>Creates the request.</summary>
     /// <param name="name">The job's stable name.</param>
     /// <param name="payload">The serialized job, a JSON document.</param>
@@ -70,6 +79,13 @@ public sealed class NewJob
     /// The key whose rate limit bounds the job's starts (see <see cref="RateLimitKey"/>), or null for none.
     /// </param>
     /// <param name="isLongRunning">Whether the job counts against a worker's LongRunning limit.</param>
+    /// <param name="tags">
+    /// The job's tags (see <see cref="Tags"/>), or null for none. A tag given twice is kept once; the list is copied.
+    /// </param>
+    /// <param name="correlationId">The job's correlation id (see <see cref="CorrelationId"/>), or null for none.</param>
+    /// <param name="parameters">
+    /// The per-job parameters the job is stored with (see <see cref="Parameters"/>), or null for none. The entries are copied.
+    /// </param>
     /// <exception cref="ArgumentNullException"><paramref name="name"/>, <paramref name="payload"/> or <paramref name="queue"/> is null.</exception>
     /// <exception cref="ArgumentException">
     /// The name, queue, unique key, concurrency key or rate-limit key is blank, padded, longer than
@@ -78,7 +94,13 @@ public sealed class NewJob
     /// both <paramref name="scheduledAt"/> and <paramref name="delay"/> are given; <paramref name="traceParent"/> is not a W3C traceparent; or
     /// <paramref name="traceState"/> is given without it, is longer than <see cref="MaxTraceStateLength"/> or holds a
     /// character outside printable ASCII; or <paramref name="retryDelays"/> is empty, has more than
-    /// <see cref="MaxRetryDelayCount"/> delays, or one that is negative or longer than <see cref="MaxRetryDelay"/>.
+    /// <see cref="MaxRetryDelayCount"/> delays, or one that is negative or longer than <see cref="MaxRetryDelay"/>; or a
+    /// tag is null or not 'key' or 'key:value' (1 to <see cref="MaxTagLength"/> characters with at most one ':', a key
+    /// and a value that are not empty, no control character, and no white space at either end or next to the ':'), or
+    /// there are more than <see cref="MaxTagCount"/> distinct tags; or the correlation id is blank, padded, longer than
+    /// <see cref="MaxCorrelationIdLength"/> or holds a control character or an unpaired surrogate; or a parameter's key
+    /// or value is not one every store can keep (see <see cref="JobParameters.Set{T}"/>). No message quotes a tag, an id,
+    /// a key or a value.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="maxAttempts"/> is less than 1, <paramref name="timeout"/> is not greater than zero or is longer
@@ -101,7 +123,10 @@ public sealed class NewJob
         DuplicatePolicy duplicatePolicy = DuplicatePolicy.Ignore,
         string? concurrencyKey = null,
         string? rateLimitKey = null,
-        bool isLongRunning = false)
+        bool isLongRunning = false,
+        IReadOnlyList<string>? tags = null,
+        string? correlationId = null,
+        IReadOnlyDictionary<string, string>? parameters = null)
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(payload);
@@ -147,6 +172,17 @@ public sealed class NewJob
             throw new ArgumentOutOfRangeException(nameof(duplicatePolicy), duplicatePolicy, "The duplicate policy is not a defined value.");
         }
 
+        var keptTags = JobTags.None;
+        if (tags is not null && JobTags.TryCopy(tags, out keptTags) is { } tagProblem)
+        {
+            throw new ArgumentException($"The tags are not valid. {tagProblem} {JobTags.Shape}", nameof(tags));
+        }
+
+        if (correlationId is not null)
+        {
+            RequireIdentifier(correlationId, MaxCorrelationIdLength, nameof(correlationId));
+        }
+
         Name = name;
         Payload = payload;
         Queue = queue;
@@ -164,6 +200,9 @@ public sealed class NewJob
         ConcurrencyKey = concurrencyKey;
         RateLimitKey = rateLimitKey;
         IsLongRunning = isLongRunning;
+        Tags = keptTags;
+        CorrelationId = correlationId;
+        Parameters = parameters is null ? JobParameters.None : CopyParameters(parameters);
     }
 
     /// <summary>Gets the job's stable name.</summary>
@@ -270,6 +309,27 @@ public sealed class NewJob
     public bool IsLongRunning { get; }
 
     /// <summary>
+    /// Gets the job's tags, each <c>key</c> or <c>key:value</c>, distinct and in the order they were first given; empty
+    /// when it has none. The store keeps them with the job and files the job under each one in
+    /// <see cref="IJobIndex.TagIndex"/>, in the same atomic step as the job. A query by tag matches the exact string.
+    /// </summary>
+    public IReadOnlyList<string> Tags { get; }
+
+    /// <summary>
+    /// Gets the correlation id the client gives the job, which the store keeps with it and files it under in
+    /// <see cref="IJobIndex.CorrelationIdIndex"/>, in the same atomic step as the job; null for none. A continuation or
+    /// a chain step after the first is stored with its parent's correlation id instead, when the parent has one (see
+    /// <see cref="IJobStore.CreateContinuationAsync"/>). No store member changes it after the job is created.
+    /// </summary>
+    public string? CorrelationId { get; }
+
+    /// <summary>
+    /// Gets the per-job parameters the job is stored with, such as the ones enqueue middleware set: each key with its
+    /// value as a JSON document; empty when it has none.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Parameters { get; }
+
+    /// <summary>
     /// Why a name or queue cannot be stored, or null when it can. It never quotes the value, so control characters in
     /// it cannot reach a log line or an exception message.
     /// </summary>
@@ -294,6 +354,35 @@ public sealed class NewJob
         }
 
         return null;
+    }
+
+    private static IReadOnlyDictionary<string, string> CopyParameters(IReadOnlyDictionary<string, string> parameters)
+    {
+        var copy = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (key, value) in parameters)
+        {
+            if (key is null || value is null)
+            {
+                throw new ArgumentException("A parameter key or value is null.", nameof(parameters));
+            }
+
+            if (JobParameters.FindKeyProblem(key) is { } keyProblem)
+            {
+                throw new ArgumentException($"A parameter key is not valid. {keyProblem}", nameof(parameters));
+            }
+
+            if (JobParameters.FindValueProblem(value) is { } valueProblem)
+            {
+                throw new ArgumentException($"A parameter value is not valid. {valueProblem}", nameof(parameters));
+            }
+
+            if (!copy.TryAdd(key, value))
+            {
+                throw new ArgumentException("Two parameters have the same key, compared ordinally.", nameof(parameters));
+            }
+        }
+
+        return copy.Count == 0 ? JobParameters.None : copy.AsReadOnly();
     }
 
     private static void RequireTraceContext(string? traceParent, string? traceState)

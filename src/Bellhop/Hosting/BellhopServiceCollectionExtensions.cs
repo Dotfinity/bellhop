@@ -3,6 +3,7 @@ using Bellhop.Events;
 using Bellhop.Execution;
 using Bellhop.Health;
 using Bellhop.Hosting;
+using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Scheduling;
 using Bellhop.Serialization;
@@ -66,6 +67,8 @@ public static class BellhopServiceCollectionExtensions
         services.TryAddSingleton<JobCompletions>();
         services.TryAddSingleton<JobEventDispatcher>();
         services.TryAddSingleton<ContinuationReporter>();
+        services.TryAddSingleton<CorrelationCapture>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, CorrelationHeaderCheck>());
         services.TryAddSingleton<HealthSignals>();
         services.TryAddSingleton<DeclaredRecurringJobs>();
 

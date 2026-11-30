@@ -837,6 +837,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             ? Task.FromException<bool>(failure)
             : inner.RecordDetachmentAsync(jobId, leaseToken, detachment, ct);
 
+    public Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct) =>
+        inner.AddJobTagAsync(jobId, leaseToken, tag, ct);
+
     /// <summary>Thrown by RequeueJobAsync instead of requeuing the job.</summary>
     public Exception? RequeueFailure { get; set; }
 

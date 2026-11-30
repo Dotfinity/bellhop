@@ -147,7 +147,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         var script = string.Create(
             CultureInfo.InvariantCulture,
             $"BellhopSchema.GetScript(\"{BellhopSchema.Postgres}\", fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.PostgreSql package");
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script);
+        // Every job statement of this release reads or writes the tags and correlation_id columns of migration 0012, so it
+        // cannot run on the version before.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 12);
     }
 
     /// <inheritdoc/>
@@ -271,6 +273,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             Add(parameters, "trace_state", NpgsqlDbType.Text, job.TraceState);
             Add(parameters, "unique_key", NpgsqlDbType.Text, job.UniqueKey);
             AddThrottleKeys(parameters, job);
+            AddLabels(parameters, job);
             Add(parameters, "replace_schedule", NpgsqlDbType.Boolean, job.DuplicatePolicy == DuplicatePolicy.ReplaceSchedule);
             Add(parameters, "node", NpgsqlDbType.Text, node);
             AddChannel(parameters);
@@ -340,6 +343,11 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             retryTo[index] = next;
         }
 
+        var (tagFrom, tagTo, tags) = Flatten(jobs, static j => j.Tags);
+        var (parameterFrom, parameterTo, parameterEntries) = Flatten(jobs, static j => j.Parameters);
+        var parameterKeys = Array.ConvertAll(parameterEntries, static e => e.Key);
+        var parameterValues = Array.ConvertAll(parameterEntries, static e => e.Value);
+
         for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
         {
             await using var command = _dataSource.CreateCommand(_sql.CreateJobs);
@@ -365,6 +373,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             Add(parameters, "concurrency_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.ConcurrencyKey).ToArray());
             Add(parameters, "rate_limit_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.RateLimitKey).ToArray());
             Add(parameters, "long_runnings", NpgsqlDbType.Array | NpgsqlDbType.Boolean, jobs.Select(static j => j.IsLongRunning).ToArray());
+            Add(parameters, "tag_from", NpgsqlDbType.Array | NpgsqlDbType.Integer, tagFrom);
+            Add(parameters, "tag_to", NpgsqlDbType.Array | NpgsqlDbType.Integer, tagTo);
+            Add(parameters, "tags", NpgsqlDbType.Array | NpgsqlDbType.Text, tags);
+            Add(parameters, "correlation_ids", NpgsqlDbType.Array | NpgsqlDbType.Text, jobs.Select(static j => j.CorrelationId).ToArray());
+            Add(parameters, "parameter_from", NpgsqlDbType.Array | NpgsqlDbType.Integer, parameterFrom);
+            Add(parameters, "parameter_to", NpgsqlDbType.Array | NpgsqlDbType.Integer, parameterTo);
+            Add(parameters, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, parameterKeys);
+            Add(parameters, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, parameterValues);
             Add(parameters, "node", NpgsqlDbType.Text, node);
             AddChannel(parameters);
 
@@ -908,13 +924,16 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = _dataSource.CreateCommand(_sql.QueryDeadLetteredJobs);
+        await using var command = _dataSource.CreateCommand(query.Tag is null ? _sql.QueryDeadLetteredJobs : _sql.QueryDeadLetteredJobsByTag);
         var p = command.Parameters;
         Add(p, "after", NpgsqlDbType.Text, page.After?.Value);
         Add(p, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, query.Names?.ToArray());
         Add(p, "queue", NpgsqlDbType.Text, query.Queue);
-        Add(p, "tag_index", NpgsqlDbType.Text, IJobIndex.TagIndex);
-        Add(p, "tag", NpgsqlDbType.Text, query.Tag);
+        if (query.Tag is not null)
+        {
+            Add(p, "tag", NpgsqlDbType.Text, query.Tag);
+        }
+
         Add(p, "from", NpgsqlDbType.TimestampTz, query.DeadLetteredFrom);
         Add(p, "before", NpgsqlDbType.TimestampTz, query.DeadLetteredBefore);
         Add(p, "size", NpgsqlDbType.Integer, page.Size);
@@ -1584,18 +1603,30 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
-        long? afterId = page.After is { } after && TryParseId(after, out var id) ? id : null;
-        await using var command = _dataSource.CreateCommand(_sql.QueryJobs);
+        await using var command = _dataSource.CreateCommand(query.Tag is null && query.CorrelationId is null ? _sql.QueryJobs : _sql.QueryJobsByIndex);
         var p = command.Parameters;
-        Add(p, "after_id", NpgsqlDbType.Bigint, afterId);
-        Add(p, "after", NpgsqlDbType.Text, afterId is null ? page.After?.Value : null);
+        if (query.Tag is null && query.CorrelationId is null)
+        {
+            long? afterId = page.After is { } after && TryParseId(after, out var id) ? id : null;
+            Add(p, "after_id", NpgsqlDbType.Bigint, afterId);
+            Add(p, "after", NpgsqlDbType.Text, afterId is null ? page.After?.Value : null);
+        }
+        else
+        {
+            // A correlation id usually names one flow of jobs, fewer than share a tag, so its entries are the ones walked.
+            var (index, value, alsoIndex, alsoValue) = query.CorrelationId is { } correlationId
+                ? (IJobIndex.CorrelationIdIndex, correlationId, IJobIndex.TagIndex, query.Tag)
+                : (IJobIndex.TagIndex, query.Tag!, IJobIndex.CorrelationIdIndex, null);
+            Add(p, "index_name", NpgsqlDbType.Text, index);
+            Add(p, "value", NpgsqlDbType.Text, value);
+            Add(p, "also_index", NpgsqlDbType.Text, alsoIndex);
+            Add(p, "also_value", NpgsqlDbType.Text, alsoValue);
+            Add(p, "after", NpgsqlDbType.Text, page.After?.Value);
+        }
+
         Add(p, "state", NpgsqlDbType.Integer, (int?)query.State);
         Add(p, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, query.Names?.ToArray());
         Add(p, "queue", NpgsqlDbType.Text, query.Queue);
-        Add(p, "tag_index", NpgsqlDbType.Text, IJobIndex.TagIndex);
-        Add(p, "tag", NpgsqlDbType.Text, query.Tag);
-        Add(p, "correlation_index", NpgsqlDbType.Text, IJobIndex.CorrelationIdIndex);
-        Add(p, "correlation_id", NpgsqlDbType.Text, query.CorrelationId);
         Add(p, "parent_id", NpgsqlDbType.Text, query.ParentId?.Value);
         Add(p, "from", NpgsqlDbType.TimestampTz, query.CreatedFrom);
         Add(p, "before", NpgsqlDbType.TimestampTz, query.CreatedBefore);
@@ -1683,7 +1714,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
         var (state, reason) = ContinuationRules.Resolve(parentState, condition) ?? (JobState.Awaiting, JobTransitionReason.Created);
         var stored = await CreateStoredJobAsync(
-            connection, transaction, job, state, reason, condition, parentId.Value, node, ct).ConfigureAwait(false);
+            connection, transaction, job, state, reason, condition, parentId.Value, continues: parent, node, ct).ConfigureAwait(false);
         await transaction.CommitAsync(ct).ConfigureAwait(false);
         return stored.IsCreated
             ? new JobCreation(ToJobId(stored.Id), JobCreationOutcome.Created, state)
@@ -2046,7 +2077,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         foreach (var (job, state, reason, condition) in planned)
         {
             var command = new NpgsqlBatchCommand(_sql.CreateStoredJob);
-            AddStoredJob(command.Parameters, job, state, reason, condition, job.ParentId?.Value, batchId, node);
+            // A batch's jobs continue no job: a member keeps the correlation id its client gave, as a batch continuation does.
+            AddStoredJob(command.Parameters, job, state, reason, condition, job.ParentId?.Value, continues: null, batchId, node);
             batch.BatchCommands.Add(command);
         }
 
@@ -2131,6 +2163,46 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(command.Parameters, "index_name", NpgsqlDbType.Text, index);
         Add(command.Parameters, "value", NpgsqlDbType.Text, value);
         return await ReadSingleAsync(command, static reader => reader.GetInt64(0), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One statement, which locks the job's row before it decides, so adds to one job take turns. The tag is appended to
+    /// the job's tags array and its entry inserted in the secondary index, unless the index already holds it.
+    /// </remarks>
+    public async Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ArgumentNullException.ThrowIfNull(tag);
+        if (JobTags.FindProblem(tag) is { } problem)
+        {
+            throw new ArgumentException($"The tag is not valid. {problem} {JobTags.Shape}", nameof(tag));
+        }
+
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return false;
+        }
+
+        await using var command = _dataSource.CreateCommand(_sql.AddJobTag);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
+        Add(command.Parameters, "tag", NpgsqlDbType.Text, tag);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        if (reader.GetBoolean(0) || reader.GetBoolean(1))
+        {
+            return true;
+        }
+
+        throw new ArgumentException(
+            $"Job {jobId} already carries {NewJob.MaxTagCount} tags, the most a job carries, so the tag was not added.", nameof(tag));
     }
 
     /// <summary>Closes the store's connections. Every call after the first does nothing.</summary>
@@ -2395,6 +2467,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         RateLimitKey = ReadText(reader, first + 25),
         IsLongRunning = reader.GetBoolean(first + 26),
         BatchId = reader.IsDBNull(first + 27) ? null : ToBatchId(reader.GetInt64(first + 27)),
+        Tags = reader.GetFieldValue<string[]>(first + 28) is { Length: > 0 } tags ? Array.AsReadOnly(tags) : JobTags.None,
+        CorrelationId = ReadText(reader, first + 29),
     };
 
     /// <summary>Reads a batch from the columns <see cref="StoreSql"/> lists for one, starting at <paramref name="first"/>.</summary>
@@ -2841,6 +2915,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                 reason,
                 previous is null ? null : ContinuationCondition.OnSuccess,
                 previous is { } parent ? ToJobId(parent.Id).Value : step.ParentId?.Value,
+                continues: previous?.Id,
                 node,
                 ct).ConfigureAwait(false);
             if (stored.IsCreated)
@@ -2903,13 +2978,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         JobTransitionReason reason,
         ContinuationCondition? condition,
         string? parentId,
+        long? continues,
         string node,
         CancellationToken ct)
     {
         for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
         {
             await using var command = new NpgsqlCommand(_sql.CreateStoredJob, connection, transaction);
-            AddStoredJob(command.Parameters, job, state, reason, condition, parentId, batchId: null, node);
+            AddStoredJob(command.Parameters, job, state, reason, condition, parentId, continues, batchId: null, node);
             var stored = await ReadSingleAsync(command, ReadStoredJob, ct).ConfigureAwait(false);
             if (stored is { } decided)
             {
@@ -2928,6 +3004,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         JobTransitionReason reason,
         ContinuationCondition? condition,
         string? parentId,
+        long? continues,
         long? batchId,
         string node)
     {
@@ -2943,6 +3020,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(p, "trace_state", NpgsqlDbType.Text, job.TraceState);
         Add(p, "unique_key", NpgsqlDbType.Text, job.UniqueKey);
         AddThrottleKeys(p, job);
+        AddLabels(p, job);
+        Add(p, "continues", NpgsqlDbType.Bigint, continues);
         Add(p, "state", NpgsqlDbType.Integer, (int)state);
         Add(p, "reason", NpgsqlDbType.Integer, (int)reason);
         Add(p, "condition", NpgsqlDbType.Integer, (int?)condition);
@@ -3076,7 +3155,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                     timeout: TimeSpan.FromTicks(reader.GetInt64(7)),
                     concurrencyKey: ReadText(reader, 11),
                     rateLimitKey: ReadText(reader, 12),
-                    isLongRunning: reader.GetBoolean(13))),
+                    isLongRunning: reader.GetBoolean(13),
+                    tags: reader.GetFieldValue<string[]>(14),
+                    correlationId: ReadText(reader, 15),
+                    parameters: ReadParameters(reader.GetString(16)))),
                 ct).ConfigureAwait(false);
         }
 
@@ -3153,6 +3235,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(p, "concurrency_key", NpgsqlDbType.Text, job?.ConcurrencyKey);
         Add(p, "rate_limit_key", NpgsqlDbType.Text, job?.RateLimitKey);
         Add(p, "long_running", NpgsqlDbType.Boolean, job?.IsLongRunning);
+        AddLabels(p, job);
         return await ReadSingleAsync(command, static reader => (reader.GetInt64(0), reader.GetFieldValue<DateTimeOffset>(1)), ct).ConfigureAwait(false);
     }
 
@@ -3263,6 +3346,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(parameters, "trace_parent", NpgsqlDbType.Text, job.TraceParent);
         Add(parameters, "trace_state", NpgsqlDbType.Text, job.TraceState);
         AddThrottleKeys(parameters, job);
+        AddLabels(parameters, job);
     }
 
     private static void AddThrottleKeys(NpgsqlParameterCollection parameters, NewJob job)
@@ -3270,6 +3354,39 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Add(parameters, "concurrency_key", NpgsqlDbType.Text, job.ConcurrencyKey);
         Add(parameters, "rate_limit_key", NpgsqlDbType.Text, job.RateLimitKey);
         Add(parameters, "long_running", NpgsqlDbType.Boolean, job.IsLongRunning);
+    }
+
+    /// <summary>
+    /// The job's tags, correlation id and parameters, which a create statement stores with it and indexes it under. The
+    /// parameters go as keys and values in matching order, for jsonb_object, which makes an empty object of none.
+    /// </summary>
+    private static void AddLabels(NpgsqlParameterCollection parameters, NewJob? job)
+    {
+        var entries = job?.Parameters.ToArray();
+        Add(parameters, "tags", NpgsqlDbType.Array | NpgsqlDbType.Text, job?.Tags.ToArray());
+        Add(parameters, "correlation_id", NpgsqlDbType.Text, job?.CorrelationId);
+        Add(parameters, "parameter_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, entries is null ? null : Array.ConvertAll(entries, static e => e.Key));
+        Add(parameters, "parameter_values", NpgsqlDbType.Array | NpgsqlDbType.Text, entries is null ? null : Array.ConvertAll(entries, static e => e.Value));
+    }
+
+    /// <summary>
+    /// Each job's items as its slice of one flat array, for a bulk statement that unnests one row per job: the slice's
+    /// first and last positions, PostgreSQL arrays counting from 1 and a slice including both ends. A job with no items
+    /// has a slice that ends before it starts, which PostgreSQL reads as empty.
+    /// </summary>
+    private static (int[] From, int[] To, T[] Items) Flatten<T>(IReadOnlyList<NewJob> jobs, Func<NewJob, IEnumerable<T>> itemsOf)
+    {
+        var from = new int[jobs.Count];
+        var to = new int[jobs.Count];
+        var items = new List<T>();
+        for (var index = 0; index < jobs.Count; index++)
+        {
+            from[index] = items.Count + 1;
+            items.AddRange(itemsOf(jobs[index]));
+            to[index] = items.Count;
+        }
+
+        return (from, to, [.. items]);
     }
 
     /// <summary>Why a write from <paramref name="read"/> to <paramref name="replacement"/> stops the job; null when it does not.</summary>

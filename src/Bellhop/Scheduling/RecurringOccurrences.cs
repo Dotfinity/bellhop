@@ -22,6 +22,7 @@ internal sealed class RecurringOccurrences(
     NodeIdentity identity,
     JobEventDispatcher events,
     BellhopMetrics metrics,
+    CorrelationCapture correlation,
     IOptions<BellhopOptions> bellhopOptions,
     ILogger<RecurringOccurrences> logger)
 {
@@ -33,7 +34,9 @@ internal sealed class RecurringOccurrences(
     /// <summary>
     /// The occurrence a trigger creates for <paramref name="stored"/>: its job built as an enqueue of the stored job type
     /// builds it, with no options, and carrying <paramref name="job"/> in place of the stored payload when given. It is
-    /// for <paramref name="scheduledFor"/>, or for the store's time when it is created when that is null.
+    /// for <paramref name="scheduledFor"/>, or for the store's time when it is created when that is null. The job carries
+    /// its job type's [Tag] tags, and a correlation id captured now as an enqueue with no parent captures one; enqueue
+    /// middleware does not run for it.
     /// </summary>
     /// <exception cref="InvalidOperationException">The recurring job's job type is not registered on this node.</exception>
     /// <exception cref="ArgumentException">
@@ -92,7 +95,9 @@ internal sealed class RecurringOccurrences(
             timeout: JobClient.ResolveTimeout(options: null, metadata, limits),
             concurrencyKey: concurrencyKey,
             rateLimitKey: rateLimitKey,
-            isLongRunning: isLongRunning);
+            isLongRunning: isLongRunning,
+            tags: metadata.Tags,
+            correlationId: correlation.Capture());
         return new NewOccurrence(stored.Name, request, stored.OverlapPolicy, stored.MaxQueuedOccurrences, scheduledFor);
     }
 

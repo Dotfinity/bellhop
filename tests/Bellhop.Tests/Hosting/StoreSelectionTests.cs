@@ -309,6 +309,8 @@ internal sealed class DisposableJobStore : IJobStore, IDisposable
     public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
         Task.FromResult(false);
 
+    public Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct) => Task.FromResult(false);
+
     public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct) =>
         Task.FromResult<JobRequeue?>(null);
 

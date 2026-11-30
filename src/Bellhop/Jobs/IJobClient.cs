@@ -49,6 +49,17 @@ namespace Bellhop.Jobs;
 /// OnEnqueued. The key is free again once its job has succeeded, been dead-lettered or been cancelled.
 /// </para>
 /// <para>
+/// Every job a call creates carries the tags of its <see cref="EnqueueOptions.Tags"/>, of its job type's
+/// <see cref="Attributes.TagAttribute"/> and of every registered <see cref="IEnqueueMiddleware"/>, which runs for each job
+/// before anything is stored and can also set its parameters. A tag that is not valid, or more than
+/// <see cref="NewJob.MaxTagCount"/> distinct tags on one job, fails the call with <see cref="ArgumentException"/>, and an
+/// exception the middleware throws fails it too; either way nothing is stored. Every job carries a correlation id: a job
+/// created during an execution, a continuation and a chain step carry their parent's, and any other job one captured once
+/// per call, from the registered <see cref="ICorrelationIdAccessor"/>, else the header
+/// <see cref="BellhopOptions.CorrelationIdHeader"/> names, else the caller's current Activity's trace id, else a new
+/// random id. An exception the accessor or the header reader throws fails the call, and nothing is stored.
+/// </para>
+/// <para>
 /// A call returns the job's id only once the store has stored the job. The client does not retry: a call that fails
 /// because the store failed or did not answer in time may still have stored the job, and calling again can create a
 /// second one unless the call has a unique key. Such a failure is logged and thrown to the caller.
@@ -79,7 +90,7 @@ public interface IJobClient
     /// was created or changed.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    /// <paramref name="options"/> sets a setting this version does not support, or a transaction on a store without
+    /// <paramref name="options"/> sets a transaction on a store without
     /// transactional enqueue or under inline execution, which would run the job before the transaction commits, or a
     /// unique key on a store that cannot keep one; nothing was stored.
     /// </exception>
@@ -140,7 +151,7 @@ public interface IJobClient
     /// of the call's jobs was stored, and nothing was changed.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    /// For a job, the options set a setting this version does not support, or a transaction, which a bulk enqueue cannot
+    /// For a job, the options set a transaction, which a bulk enqueue cannot
     /// take yet, or a unique key on a store that cannot keep one. Nothing was stored.
     /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write a job.</exception>
@@ -177,7 +188,7 @@ public interface IJobClient
     /// was created or changed.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    /// <paramref name="options"/> sets a setting this version does not support, or a transaction on a store without
+    /// <paramref name="options"/> sets a transaction on a store without
     /// transactional enqueue, or a unique key on a store that cannot keep one; nothing was stored.
     /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
@@ -213,7 +224,7 @@ public interface IJobClient
     /// was created or changed.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    /// <paramref name="options"/> sets a setting this version does not support, or a transaction on a store without
+    /// <paramref name="options"/> sets a transaction on a store without
     /// transactional enqueue, or a unique key on a store that cannot keep one; nothing was stored.
     /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
@@ -463,7 +474,7 @@ public interface IJobClient
     /// was created or changed.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    /// <paramref name="options"/> sets a setting this version does not support, or a transaction, or a unique key on a
+    /// <paramref name="options"/> sets a transaction, or a unique key on a
     /// store that cannot keep one; nothing was stored.
     /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write the job.</exception>
@@ -511,7 +522,7 @@ public interface IJobClient
     /// no step was created and nothing was changed.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    /// A step's options set a setting this version does not support, or a transaction, or a unique key on a store that
+    /// A step's options set a transaction, or a unique key on a store that
     /// cannot keep one; nothing was stored.
     /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write a step's job.</exception>
@@ -582,7 +593,7 @@ public interface IJobClient
     /// nothing was created or changed.
     /// </exception>
     /// <exception cref="NotSupportedException">
-    /// A job's options set a setting this version does not support, or a transaction, or a unique key on a store that
+    /// A job's options set a transaction, or a unique key on a store that
     /// cannot keep one; nothing was stored.
     /// </exception>
     /// <exception cref="JobPayloadException">The serializer could not write a job.</exception>

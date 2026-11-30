@@ -250,4 +250,13 @@ public sealed class BellhopOptions
 
     /// <summary>The default of <see cref="NotificationMaxAttempts"/>.</summary>
     internal const int DefaultNotificationMaxAttempts = 5;
+
+    /// <summary>
+    /// The request header, such as <c>X-Correlation-Id</c>, that a job created outside any job's execution takes its
+    /// correlation id from when no <see cref="ICorrelationIdAccessor"/> gives one; null, the default, for none. It is read
+    /// through the application's <see cref="IRequestHeaders"/>, which must be registered when this is set, or the host's
+    /// start fails. A header name is a token: letters, digits and <c>!#$%&amp;'*+-.^_`|~</c>. A header that is missing,
+    /// blank or not a valid correlation id falls through to the current Activity's trace id.
+    /// </summary>
+    public string? CorrelationIdHeader { get; set; }
 }

@@ -682,7 +682,7 @@ internal sealed class ClaimLoop(
                     }
 
                     // The timeout signals the handler's token, and so do a cancellation request and the shutdown.
-                    (outcome, var abandoned, var duration) = await ExecuteAsync(run, lease, activity?.Context ?? stored).ConfigureAwait(false);
+                    (outcome, var abandoned, var duration) = await ExecuteAsync(store, run, lease, activity?.Context ?? stored).ConfigureAwait(false);
                     if (!abandoned && !run.CancellationRequested && !timeout.TimedOut && timeout.ShutdownSignalled &&
                         outcome.Failure is OperationCanceledException)
                     {
@@ -754,14 +754,15 @@ internal sealed class ClaimLoop(
     /// abandoned.
     /// </returns>
     private async Task<(ExecutionOutcome Outcome, bool Abandoned, TimeSpan Duration)> ExecuteAsync(
-        JobRun run, LeaseReckoning lease, ActivityContext traceContext)
+        IJobStore store, JobRun run, LeaseReckoning lease, ActivityContext traceContext)
     {
         var job = run.Job;
         var timeout = run.Timeout;
         var started = time.GetTimestamp();
 
         // On a thread of its own, so a handler that blocks without awaiting can still be abandoned.
-        var execution = Task.Run(() => executor.ExecuteAsync(job, traceContext, lease.ReportProgressAsync, timeout.Token), CancellationToken.None);
+        var execution = Task.Run(
+            () => executor.ExecuteAsync(store, run.Claimed, traceContext, lease.ReportProgressAsync, timeout.Token), CancellationToken.None);
         run.Started(execution);
         var ended = await timeout.WaitAsync(
             execution,

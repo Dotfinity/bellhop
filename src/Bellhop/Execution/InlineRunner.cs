@@ -331,7 +331,7 @@ internal sealed class InlineRunner(
         {
             await events.StartedAsync(EventOf(job), ct).ConfigureAwait(false);
             var started = time.GetTimestamp();
-            var outcome = await executor.ExecuteAsync(job, activity?.Context ?? stored, NoProgress, ct).ConfigureAwait(false);
+            var outcome = await executor.ExecuteAsync(store, claimed, activity?.Context ?? stored, NoProgress, ct).ConfigureAwait(false);
             var duration = time.GetElapsedTime(started);
             try
             {

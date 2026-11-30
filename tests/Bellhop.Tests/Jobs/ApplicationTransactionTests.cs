@@ -51,7 +51,7 @@ public sealed class ApplicationTransactionTests
         passed.Should().BeSameAs(transaction, "the store writes through the application's own transaction");
         job.Should().BeEquivalentTo(
             plainStore.Creates.Should().ContainSingle().Subject,
-            o => o.Excluding(j => j.TraceParent).Excluding(j => j.TraceState),
+            o => o.Excluding(j => j.TraceParent).Excluding(j => j.TraceState).Excluding(j => j.CorrelationId),
             "the job is the one the same call without a transaction stores");
         store.Creates.Should().BeEmpty("the store's ordinary create is not called");
         result.Should().Be(new EnqueueResult(Payloads.NthId(1), WasDuplicate: false));
@@ -250,7 +250,7 @@ public sealed class ApplicationTransactionTests
         _ when type == typeof(int?) => 3,
         _ when type == typeof(TimeSpan?) => TimeSpan.FromSeconds(9),
         _ when type == typeof(DuplicatePolicy?) => DuplicatePolicy.ReplaceSchedule,
-        _ when type == typeof(IReadOnlyDictionary<string, string>) => new Dictionary<string, string> { ["tenant"] = "a" },
+        _ when type == typeof(IReadOnlyList<string>) => new[] { "tenant:a" },
         _ when type == typeof(IReadOnlyList<TimeSpan>) => new[] { TimeSpan.FromSeconds(1) },
         _ => throw new InvalidOperationException($"Give the check a sample value of {type} for the new EnqueueOptions setting."),
     };

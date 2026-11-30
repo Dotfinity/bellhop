@@ -32,7 +32,8 @@ public sealed class JobContextTests
         (context.JobId, context.JobName, context.Attempt, context.MaxAttempts).Should().Be((id, "WaitJob", 1, 5));
         (context.EnqueuedAt, context.ScheduledAt, context.Queue).Should().Be((storeTime, (DateTimeOffset?)null, "default"));
         context.Tags.Should().BeEmpty();
-        (context.ParentId, context.BatchId, context.CorrelationId).Should().Be(((JobId?)null, (string?)null, (string?)null));
+        (context.ParentId, context.BatchId).Should().Be(((JobId?)null, (string?)null));
+        context.CorrelationId.Should().MatchRegex("^[0-9a-f]{32}$", "a job enqueued with no source to capture from gets a new random id");
         context.TraceContext.Should().Be(default(ActivityContext));
         context.Parameters.TryGet<string>("tenant", out _).Should().BeFalse("a job enqueued without parameters has none");
         await context.ReportProgressAsync(0.5, "half way");
@@ -178,7 +179,7 @@ public sealed class JobContextTests
         var logger = factory.CreateLogger("handler-test");
         var progress = new List<(double, string?)>();
         var trace = new ActivityContext(ActivityTraceId.CreateRandom(), ActivitySpanId.CreateRandom(), ActivityTraceFlags.Recorded);
-        var tags = new Dictionary<string, string> { ["tenant"] = "acme" };
+        List<string> tags = ["tenant:acme"];
         var context = JobContext.CreateForTest(
             jobId: new JobId("job-7"),
             jobName: "send-welcome-email",
@@ -203,7 +204,7 @@ public sealed class JobContextTests
 
         (context.JobId, context.JobName, context.Attempt, context.MaxAttempts).Should().Be((new JobId("job-7"), "send-welcome-email", 2, 4));
         (context.EnqueuedAt, context.ScheduledAt, context.Queue).Should().Be((JobNode.Start, (DateTimeOffset?)JobNode.Start.AddHours(1), "mail"));
-        context.Tags.Should().BeSameAs(tags);
+        context.Tags.Should().Equal(tags);
         (context.ParentId, context.BatchId, context.CorrelationId, context.TraceContext).Should().Be((new JobId("job-1"), "batch-9", "order-42", trace));
         context.Logger.Should().BeSameAs(logger);
         progress.Should().Equal((0.25, "started"), (1.0, null));

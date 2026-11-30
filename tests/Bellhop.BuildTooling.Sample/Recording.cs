@@ -144,6 +144,9 @@ public sealed class RecordingJobStore : IJobStore
     public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
         Record<bool>(nameof(RecordDetachmentAsync));
 
+    public Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct) =>
+        Record<bool>(nameof(AddJobTagAsync));
+
     public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct) =>
         Record<JobRequeue?>(nameof(RequeueJobAsync));
 
