@@ -50,6 +50,15 @@ internal static class JobJson
 
         writer.WriteEndArray();
 
+        writer.WriteStartArray("tags");
+        foreach (var tag in job.Tags ?? [])
+        {
+            writer.WriteStringValue(tag);
+        }
+
+        writer.WriteEndArray();
+        WriteNullable(writer, "correlationId", job.CorrelationId);
+
         // The tracestate is left out: vendors put what they like in it.
         WriteNullable(writer, "traceParent", job.TraceParent);
         WriteNullable(writer, "traceId", TraceContextText.FindTraceId(job.TraceParent));

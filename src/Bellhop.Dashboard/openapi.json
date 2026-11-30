@@ -1294,6 +1294,8 @@
           "cancellationRequested",
           "payload",
           "parameters",
+          "tags",
+          "correlationId",
           "traceParent",
           "traceId",
           "timeline",
@@ -1372,6 +1374,20 @@
             "items": {
               "$ref": "#/components/schemas/JobParameter"
             }
+          },
+          "tags": {
+            "type": "array",
+            "description": "The job's tags, each key or key:value, in the order they were first set; empty when it has none.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "correlationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The job's correlation id, shared by the jobs of one flow; null for a job stored by a Bellhop version that kept none."
           },
           "traceParent": {
             "type": [

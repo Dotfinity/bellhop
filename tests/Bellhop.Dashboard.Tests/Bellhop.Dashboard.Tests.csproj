@@ -45,6 +45,8 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\RecurringWrites.cs" Link="Shared\RecurringWrites.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RecordingHttpHandler.cs" Link="Shared\RecordingHttpHandler.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RecordedRequest.cs" Link="Shared\RecordedRequest.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\FlowTesting.cs" Link="Shared\FlowTesting.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\FakeCorrelationIdAccessor.cs" Link="Shared\FakeCorrelationIdAccessor.cs" />
   </ItemGroup>
 
 </Project>
