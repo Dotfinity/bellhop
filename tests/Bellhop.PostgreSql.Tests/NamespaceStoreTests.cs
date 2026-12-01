@@ -136,7 +136,7 @@ public sealed class NamespaceStoreTests(PostgresServer server)
     [Trait("Req", "TECH-37")]
     [MemberData(nameof(Pairs))]
     public Task TheNotificationLease_RulesAndDeliveries_AreShared_SoALeaseHeldInOneBlocksTheOther(string a, string b) =>
-        RunAsync(a, b, TheNotificationLease_RulesAndDeliveries_AreShared_SoALeaseHeldInOneBlocksTheOtherAsync);
+        RunAtFrozenNowAsync(a, b, TheNotificationLease_RulesAndDeliveries_AreShared_SoALeaseHeldInOneBlocksTheOtherAsync);
 
     [Theory]
     [Trait("Req", "INV-125")]
@@ -247,6 +247,17 @@ public sealed class NamespaceStoreTests(PostgresServer server)
         await FluentActions.Awaiting(() => orders.GetJobAsync(ofOrders, Ct)).Should().ThrowAsync<ObjectDisposedException>("the creating store closed the connections its views share");
         await FluentActions.Awaiting(() => billing.GetUtcNowAsync(Ct)).Should().ThrowAsync<ObjectDisposedException>();
         await Polling.UntilAsync(async () => await SessionsAsync(db) == 0, "the creating store's connections are closed");
+    }
+
+    // For a check that reads a delivery as due right after creating it, both by now(): the Docker VM's clock can step
+    // back between the two statements.
+    private async Task RunAtFrozenNowAsync(string a, string b, Func<IJobStore, IJobStore, CancellationToken, Task> check)
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var migrated = await db.CreateMigratedStoreAsync();
+        var now = await FrozenNow.InstallAsync(db);
+        await using var root = now.CreateStore();
+        await check(root.ForNamespace(a), root.ForNamespace(b), Ct);
     }
 
     private async Task RunAsync(string a, string b, Func<IJobStore, IJobStore, CancellationToken, Task> check)
