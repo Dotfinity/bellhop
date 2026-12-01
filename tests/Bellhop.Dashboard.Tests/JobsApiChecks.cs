@@ -4,6 +4,7 @@ using System.Text.Json;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
+using Microsoft.Extensions.Logging;
 
 namespace Bellhop.Dashboard.Tests;
 
@@ -26,6 +27,9 @@ internal static class JobsApiChecks
 
     /// <summary>The name a job type is registered under, and its aliases, which the hosts register for the name filter.</summary>
     public static readonly string[] WelcomeNames = ["send-welcome-email", "welcome-email", "SendWelcome"];
+
+    /// <summary>A log limit no check's lines reach.</summary>
+    private const long LogLimit = 1024 * 1024;
 
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan Microsecond = TimeSpan.FromMicroseconds(1);
@@ -558,6 +562,148 @@ internal static class JobsApiChecks
         (await api.DetailAsync(kept)).GetProperty("id").GetString().Should().Be(kept.Value, "a stored job is shown, so the 404s above are about the ids");
     }
 
+    // ---- The job's captured log and progress ----
+
+    public static async Task TheDetail_ShowsEveryAttemptsLogLinesInOrder_TheTruncationMark_AndTheLatestProgressAsync(JobsApi api)
+    {
+        var (id, written) = await LoggedJobAsync(api.Store);
+        var stored = (await api.Store.GetJobLogAsync(id, Ct))!;
+        var progress = (await api.Store.GetJobAsync(id, Ct))!.Progress!;
+
+        var detail = await api.DetailAsync(id);
+
+        var log = detail.GetProperty("log");
+        log.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["lines", "truncated"], "a log carries these and nothing else");
+        log.GetProperty("truncated").GetBoolean().Should().BeTrue("the second attempt's writer dropped lines after its last");
+        var lines = log.GetProperty("lines").EnumerateArray().ToList();
+        lines.Should().HaveCount(written.Count, "every line written").And.HaveCount(stored.Lines.Count, "every line stored");
+        lines.Select(l => l.GetProperty("level").GetString()).Should().Equal("information", "warning", "information", "error");
+        lines.Select(l => l.GetProperty("attempt").GetInt32()).Should().Equal([1, 1, 2, 2], "each line names the attempt that wrote it, in the order written");
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var json = lines[i];
+            var line = written[i];
+            json.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
+                ["at", "level", "category", "message", "properties", "exception", "attempt"], "a line carries these and nothing else ({0})", i);
+            json.GetProperty("at").GetDateTimeOffset().Should().Be(line.At, "line {0} keeps its time", i);
+            json.GetProperty("at").GetDateTimeOffset().Offset.Should().Be(TimeSpan.Zero, "times are written in UTC (line {0})", i);
+            json.GetProperty("category").GetString().Should().Be(line.Category, "line {0}", i);
+            json.GetProperty("message").GetString().Should().Be(line.Message, "line {0}", i);
+            json.GetProperty("properties").EnumerateArray().Select(p => (p.GetProperty("key").GetString()!, Text(p.GetProperty("value"))))
+                .Should().Equal(line.Properties.Select(p => (p.Key, p.Value)), "every property in the order written, a null value as null (line {0})", i);
+            Text(json.GetProperty("exception")).Should().Be(line.Exception, "line {0}", i);
+        }
+
+        var shown = detail.GetProperty("progress");
+        shown.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["fraction", "message", "attempt", "reportedAt"], "a progress carries these and nothing else");
+        shown.GetProperty("fraction").GetDouble().Should().Be(0.5, "the latest report, not the first attempt's");
+        shown.GetProperty("message").GetString().Should().Be("sent 1 of 2 parts");
+        shown.GetProperty("attempt").GetInt32().Should().Be(2);
+        shown.GetProperty("reportedAt").GetDateTimeOffset().Should().Be(progress.ReportedAt, "when the store says the report was stored");
+        shown.GetProperty("reportedAt").GetDateTimeOffset().Offset.Should().Be(TimeSpan.Zero, "times are written in UTC");
+    }
+
+    public static async Task AJobWithoutLogOrProgress_ShowsNoProgress_AndAnEmptyUntruncatedLogAsync(JobsApi api)
+    {
+        var store = api.Store;
+        var enqueued = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        var ran = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        var claim = await ClaimAsync(store, ran, "node-a");
+        (await store.MarkJobSucceededAsync(ran, claim.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+
+        foreach (var (id, what) in new[] { (enqueued, "a job that has not run"), (ran, "a job that ran without logging or reporting") })
+        {
+            var detail = await api.DetailAsync(id);
+
+            detail.GetProperty("progress").ValueKind.Should().Be(JsonValueKind.Null, what);
+            detail.GetProperty("log").GetProperty("lines").GetArrayLength().Should().Be(0, what);
+            detail.GetProperty("log").GetProperty("truncated").GetBoolean().Should().BeFalse(what);
+        }
+    }
+
+    public static async Task AProgressWithoutAMessage_ShowsANullMessage_AndEachFractionExactlyAsync(JobsApi api)
+    {
+        var store = api.Store;
+        foreach (var (fraction, message) in new (double, string?)[] { (0, null), (1.0 / 3, null), (1, "done") })
+        {
+            var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+            var claim = await ClaimAsync(store, id, "node-a");
+            (await store.SetJobProgressAsync(id, claim.LeaseToken, fraction, message, Ct)).Should().BeTrue("the run holds job {0}", id);
+
+            var progress = (await api.DetailAsync(id)).GetProperty("progress");
+
+            progress.GetProperty("fraction").GetDouble().Should().Be(fraction, "the fraction is given back exactly");
+            Text(progress.GetProperty("message")).Should().Be(message, "a report without a message shows null ({0})", fraction);
+            progress.GetProperty("attempt").GetInt32().Should().Be(1);
+        }
+    }
+
+    /// <summary>
+    /// Stores a job through the store's own operations whose log holds lines of two attempts at three levels, with
+    /// properties (a null value and a repeated key among them), quotes, markup and text outside ASCII in a message, an
+    /// empty message and an exception, and is marked truncated; its latest progress, 0.5 with a message, was reported in
+    /// the second attempt after one in the first, and the job then succeeded. Returns its id and the lines as written.
+    /// </summary>
+    public static async Task<(JobId Id, IReadOnlyList<JobLogLine> Lines)> LoggedJobAsync(IJobStore store)
+    {
+        var at = new DateTimeOffset(2026, 11, 10, 9, 30, 0, TimeSpan.Zero);
+        JobLogLine[] first =
+        [
+            new()
+            {
+                At = at,
+                Level = LogLevel.Information,
+                Category = "Mail.SendHandler",
+                Message = "exporting \"rows\" <b>zq</b> & é中",
+                Properties = [new("Rows", "42"), new("Note", null)],
+                Attempt = 1,
+            },
+            new()
+            {
+                // The same instant at another offset, which the API writes in UTC.
+                At = at.ToOffset(TimeSpan.FromHours(2)).AddSeconds(1).AddMilliseconds(250),
+                Level = LogLevel.Warning,
+                Category = "Mail.Client",
+                Message = "the mail server is slow",
+                Attempt = 1,
+            },
+        ];
+        JobLogLine[] second =
+        [
+            new()
+            {
+                At = at.AddMinutes(1),
+                Level = LogLevel.Information,
+                Category = "Mail.SendHandler",
+                Message = string.Empty,
+                Properties = [new("Part", "1"), new("Part", "2")],
+                Attempt = 2,
+            },
+            new()
+            {
+                At = at.AddMinutes(1) + TimeSpan.FromMicroseconds(1500),
+                Level = LogLevel.Error,
+                Category = "Mail.SendHandler",
+                Message = "the send failed",
+                Exception = "System.InvalidOperationException: the mail server refused it\n   at Mailer.Send()",
+                Attempt = 2,
+            },
+        ];
+
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", maxAttempts: 3), "client", Ct)).JobId;
+        var claim = await ClaimAsync(store, id, "node-a");
+        (await store.AppendJobLogAsync(id, claim.LeaseToken, new JobLogAppend { Lines = first, Limit = LogLimit }, Ct)).Should().Be(JobLogAppendOutcome.Appended);
+        (await store.SetJobProgressAsync(id, claim.LeaseToken, 0.25, "starting", Ct)).Should().BeTrue();
+        (await store.MarkJobFailedAsync(id, claim.LeaseToken, "node-a", Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().Contain(id, "its retry is due at once");
+        claim = await ClaimAsync(store, id, "node-b");
+        (await store.AppendJobLogAsync(id, claim.LeaseToken, new JobLogAppend { Lines = second, Truncated = true, Limit = LogLimit }, Ct))
+            .Should().Be(JobLogAppendOutcome.Truncated, "the writer dropped lines after these");
+        (await store.SetJobProgressAsync(id, claim.LeaseToken, 0.5, "sent 1 of 2 parts", Ct)).Should().BeTrue();
+        (await store.MarkJobSucceededAsync(id, claim.LeaseToken, "node-b", null, Ct)).Should().NotBeNull();
+        return (id, [.. first, .. second]);
+    }
+
     // ---- Helpers ----
 
     /// <summary>A state's or reason's name in the JSON API: the enum member's name in camel case.</summary>
@@ -608,6 +754,8 @@ internal static class JobsApiChecks
         attempt.GetProperty("outcome").GetString().Should().Be(outcome);
         (attempt.GetProperty("reason").ValueKind == JsonValueKind.Null ? null : attempt.GetProperty("reason").GetString()).Should().Be(reason);
     }
+
+    private static string? Text(JsonElement value) => value.ValueKind == JsonValueKind.Null ? null : value.GetString();
 
     private static DateTimeOffset? At(JsonElement json, string property) =>
         json.GetProperty(property).ValueKind == JsonValueKind.Null ? null : json.GetProperty(property).GetDateTimeOffset();

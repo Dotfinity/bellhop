@@ -872,7 +872,25 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         }
     }
 
-    public Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct) => inner.GetJobLogAsync(jobId, ct);
+    /// <summary>Thrown by GetJobLogAsync instead of reading the log.</summary>
+    public Exception? LogReadFailure { get; set; }
+
+    /// <summary>
+    /// Replaces each answer GetJobLogAsync reads, null included, as a store that lost the job between reads or holds a
+    /// value this version has no name for would.
+    /// </summary>
+    public Func<JobLog?, JobLog?>? ChangeLog { get; set; }
+
+    public async Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct)
+    {
+        if (LogReadFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        var log = await inner.GetJobLogAsync(jobId, ct);
+        return ChangeLog is { } change ? change(log) : log;
+    }
 
     /// <summary>The fraction and message of every SetJobProgressAsync call that reached this store, in order, failed or held ones included.</summary>
     public ConcurrentQueue<(double Fraction, string? Message)> ProgressWrites { get; } = new();

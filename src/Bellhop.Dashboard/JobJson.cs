@@ -29,7 +29,7 @@ internal static class JobJson
 
     /// <summary>A job's detail; <paramref name="children"/> may hold one more than <paramref name="maxChildren"/>, which only says more follow.</summary>
     public static void WriteDetail(
-        Utf8JsonWriter writer, JobInfo job, IReadOnlyList<JobTransition> history, IReadOnlyList<JobSummary> children, int maxChildren)
+        Utf8JsonWriter writer, JobInfo job, IReadOnlyList<JobTransition> history, JobLog log, IReadOnlyList<JobSummary> children, int maxChildren)
     {
         writer.WriteStartObject();
         WriteSummaryProperties(writer, Summarize(job));
@@ -78,6 +78,8 @@ internal static class JobJson
         }
 
         writer.WriteEndArray();
+        WriteProgress(writer, job.Progress);
+        WriteLog(writer, log);
 
         writer.WriteStartArray("children");
         for (var i = 0; i < Math.Min(children.Count, maxChildren); i++)
@@ -167,6 +169,59 @@ internal static class JobJson
             AttemptDetachment.LeaseLost => "leaseLost",
             var unknown => throw new ArgumentOutOfRangeException(nameof(attempt), unknown, "The dashboard has no name for this detachment."),
         });
+        writer.WriteEndObject();
+    }
+
+    private static void WriteProgress(Utf8JsonWriter writer, JobProgress? progress)
+    {
+        if (progress is null)
+        {
+            writer.WriteNull("progress");
+            return;
+        }
+
+        // A store that holds a fraction no report can make answers like any value this dashboard does not know.
+        if (!double.IsFinite(progress.Fraction) || progress.Fraction is < 0 or > 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(progress), progress.Fraction, "The progress is not a fraction from 0 to 1.");
+        }
+
+        writer.WriteStartObject("progress");
+        writer.WriteNumber("fraction", progress.Fraction);
+        WriteNullable(writer, "message", progress.Message);
+        writer.WriteNumber("attempt", progress.Attempt);
+        writer.WriteString("reportedAt", progress.ReportedAt.ToUniversalTime());
+        writer.WriteEndObject();
+    }
+
+    private static void WriteLog(Utf8JsonWriter writer, JobLog log)
+    {
+        writer.WriteStartObject("log");
+        writer.WriteStartArray("lines");
+        foreach (var line in log.Lines)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("at", line.At.ToUniversalTime());
+            writer.WriteString("level", LogLevelText.ToText(line.Level));
+            writer.WriteString("category", line.Category);
+            writer.WriteString("message", line.Message);
+            writer.WriteStartArray("properties");
+            foreach (var (key, value) in line.Properties)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("key", key);
+                WriteNullable(writer, "value", value);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            WriteNullable(writer, "exception", line.Exception);
+            writer.WriteNumber("attempt", line.Attempt);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+        writer.WriteBoolean("truncated", log.Truncated);
         writer.WriteEndObject();
     }
 

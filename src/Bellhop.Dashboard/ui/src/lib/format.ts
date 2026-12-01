@@ -24,6 +24,34 @@ export function formatUtc(iso: string): string {
   return `${date.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 }
 
+// A log line's time, to the millisecond: lines of one run are often written within the same second.
+export function formatUtcMillis(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso;
+  }
+
+  return `${date.toISOString().slice(0, 23).replace("T", " ")} UTC`;
+}
+
+// A fraction from 0 to 1 as a whole percentage, such as "50%".
+export function formatPercent(fraction: number): string {
+  return `${Math.round(fraction * 100)}%`;
+}
+
+const logLevelLabels: Record<string, string> = {
+  trace: "Trace",
+  debug: "Debug",
+  information: "Information",
+  warning: "Warning",
+  error: "Error",
+  critical: "Critical",
+};
+
+export function logLevelLabel(level: string): string {
+  return logLevelLabels[level] ?? level;
+}
+
 export function formatCount(count: number): string {
   return count.toLocaleString("en-US");
 }

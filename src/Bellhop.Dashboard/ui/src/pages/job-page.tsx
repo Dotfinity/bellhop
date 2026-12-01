@@ -11,9 +11,22 @@ import {
   unknownJobText,
   type JobAttempt,
   type JobDetail,
+  type JobLog,
+  type JobLogLine,
+  type JobProgress,
   type JobTransition,
 } from "@/lib/api";
-import { detachmentNote, formatUtc, outcomeLabel, prettyJson, reasonLabel, stateLabel } from "@/lib/format";
+import {
+  detachmentNote,
+  formatPercent,
+  formatUtc,
+  formatUtcMillis,
+  logLevelLabel,
+  outcomeLabel,
+  prettyJson,
+  reasonLabel,
+  stateLabel,
+} from "@/lib/format";
 import { useRefreshed } from "@/lib/refreshed";
 import { jobsHash } from "@/lib/routes";
 import { cn } from "@/lib/utils";
@@ -76,12 +89,8 @@ function JobContent({ job }: { job: JobDetail }) {
       <Children job={job} />
       <Timeline timeline={job.timeline} />
       <Attempts attempts={job.attempts} />
-      <Part id="logs" title="Captured logs" testId="job-logs">
-        <Empty>No log lines were captured for this job.</Empty>
-      </Part>
-      <Part id="progress" title="Progress" testId="job-progress">
-        <Empty>No progress was reported for this job.</Empty>
-      </Part>
+      <CapturedLog log={job.log} />
+      <Progress progress={job.progress} />
     </div>
   );
 }
@@ -369,5 +378,134 @@ function Attempt({ attempt }: { attempt: JobAttempt }) {
         </div>
       )}
     </li>
+  );
+}
+
+const levelTones: Record<string, { badge: string; line: string }> = {
+  warning: { badge: "border-warning/50 text-warning", line: "border-l-warning" },
+  error: { badge: "border-destructive/50 text-destructive", line: "border-l-destructive" },
+  critical: { badge: "border-destructive bg-destructive/10 font-semibold text-destructive", line: "border-l-destructive" },
+};
+
+// Runs of consecutive lines written by one attempt, in the order the log keeps them.
+function byAttempt(lines: JobLogLine[]): { attempt: number; lines: JobLogLine[] }[] {
+  const runs: { attempt: number; lines: JobLogLine[] }[] = [];
+  for (const line of lines) {
+    const last = runs.at(-1);
+    if (last !== undefined && last.attempt === line.attempt) {
+      last.lines.push(line);
+    } else {
+      runs.push({ attempt: line.attempt, lines: [line] });
+    }
+  }
+
+  return runs;
+}
+
+function CapturedLog({ log }: { log: JobLog }) {
+  return (
+    <Part id="logs" title="Captured logs" testId="job-logs">
+      {log.lines.length === 0 && !log.truncated ? (
+        <Empty>No log lines were captured for this job.</Empty>
+      ) : (
+        <div className="flex flex-col gap-4">
+          {byAttempt(log.lines).map((run, index) => (
+            <div key={index} data-attempt={run.attempt} className="flex flex-col gap-2">
+              <h3 className="font-medium">Attempt {run.attempt}</h3>
+              <ol className="flex flex-col rounded-xl border">
+                {run.lines.map((line, lineIndex) => (
+                  <LogLine key={lineIndex} line={line} />
+                ))}
+              </ol>
+            </div>
+          ))}
+          {log.truncated && (
+            <p
+              role="note"
+              data-testid="job-log-truncated"
+              className="rounded-md border border-dashed border-warning bg-warning-surface px-3 py-2 text-sm font-medium"
+            >
+              The log was cut here: later lines were not kept, because it reached its size limit or they could not be stored.
+            </p>
+          )}
+        </div>
+      )}
+    </Part>
+  );
+}
+
+// Every text here was written by the application, so it is shown as text, never as markup.
+function LogLine({ line }: { line: JobLogLine }) {
+  const tone = levelTones[line.level];
+  return (
+    <li
+      data-testid="job-log-line"
+      data-level={line.level}
+      data-attempt={line.attempt}
+      className={cn("flex flex-col gap-1.5 border-b border-l-4 border-l-transparent px-3 py-2 last:border-b-0", tone?.line)}
+    >
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <time dateTime={line.at} className="font-mono text-xs text-muted-foreground">
+          {formatUtcMillis(line.at)}
+        </time>
+        <Badge variant="outline" className={tone?.badge}>
+          {logLevelLabel(line.level)}
+        </Badge>
+        <span className="font-mono text-xs break-all text-muted-foreground">{line.category}</span>
+      </div>
+      <p className="font-mono text-sm break-words whitespace-pre-wrap">{line.message}</p>
+      {line.properties.length > 0 && (
+        <ul aria-label="Properties" className="flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-muted-foreground">
+          {line.properties.map((property, index) => (
+            <li key={index} className="break-all">
+              {property.key}={property.value === null ? <span className="italic">null</span> : property.value}
+            </li>
+          ))}
+        </ul>
+      )}
+      {line.exception !== null && (
+        <details>
+          <summary className="cursor-pointer rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
+            Exception
+          </summary>
+          <Block label={`Exception logged at ${formatUtcMillis(line.at)}`} className="mt-2">
+            {line.exception}
+          </Block>
+        </details>
+      )}
+    </li>
+  );
+}
+
+function Progress({ progress }: { progress: JobProgress | null }) {
+  return (
+    <Part id="progress" title="Progress" testId="job-progress">
+      {progress === null ? (
+        <Empty>No progress was reported for this job.</Empty>
+      ) : (
+        <div className="flex flex-col gap-2 rounded-xl border p-4">
+          <div className="flex items-center gap-3">
+            {/* A native bar: the dashboard's Content-Security-Policy allows no inline style to size a drawn one. */}
+            <progress
+              data-testid="job-progress-bar"
+              aria-labelledby="progress-heading"
+              max={1}
+              value={progress.fraction}
+              className="h-2 w-full appearance-none overflow-hidden rounded-full bg-muted [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
+            />
+            <span className="w-12 shrink-0 text-right font-medium tabular-nums">{formatPercent(progress.fraction)}</span>
+          </div>
+          {progress.message !== null && progress.message !== "" && (
+            <p data-testid="job-progress-message" className="break-words whitespace-pre-wrap">
+              {progress.message}
+            </p>
+          )}
+          <p className="text-sm text-muted-foreground">
+            Reported at <time dateTime={progress.reportedAt}>{formatUtc(progress.reportedAt)}</time> during attempt{" "}
+            {progress.attempt}
+          </p>
+        </div>
+      )}
+    </Part>
   );
 }

@@ -41,6 +41,7 @@ public sealed class DashboardNamespaceTests
             await Apps.CreateAsync(apps.B, "b1@example.com"),
             await Apps.DeadLetteredAsync(apps.B, "b2@example.com"),
             await Apps.SucceededAsync(apps.B, "b3@example.com"),
+            (await JobsApiChecks.LoggedJobAsync(apps.B)).Id,
         };
 
         var unknown = await Apps.GetAsync(apps.AppA, $"jobs/{NeverCreated.Value}");
@@ -53,6 +54,8 @@ public sealed class DashboardNamespaceTests
 
         (await Apps.GetAsync(apps.AppB, $"jobs/{aJob.Value}")).Should().Be(await Apps.GetAsync(apps.AppB, $"jobs/{NeverCreated.Value}"), "and the other way round");
         (await Apps.ReadAsync(apps.AppA, $"jobs/{aJob.Value}")).GetRawText().Should().Contain("a1@example.com");
+        (await Apps.ReadAsync(apps.AppB, $"jobs/{bOnly[^1].Value}")).GetProperty("progress").GetProperty("message").GetString()
+            .Should().Be("sent 1 of 2 parts", "B's dashboard shows the log and progress of B's job that A's does not tell of");
     }
 
     [Fact]

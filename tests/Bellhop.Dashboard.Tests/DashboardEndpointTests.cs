@@ -245,6 +245,42 @@ public sealed class DashboardEndpointTests
 
     [Fact]
     [Trait("Req", "TECH-92")]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "REQ-165")]
+    [Trait("Req", "REQ-166")]
+    public async Task AJobsDetail_WithALogAndProgressAndWithout_AnswersWithTheDocumentedProperties_AndOnlyDocumentedLevels()
+    {
+        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), recordingStore: false);
+        await app.StartAsync();
+        var store = app.App.Services.GetRequiredService<IJobStore>();
+        var (logged, _) = await JobsApiChecks.LoggedJobAsync(store);
+        var plain = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", TestContext.Current.CancellationToken)).JobId;
+        var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
+        var schemas = document.GetProperty("components").GetProperty("schemas");
+        var detailSchema = Resolve(
+            document.GetProperty("paths").GetProperty("/jobs/{id}").GetProperty("get").GetProperty("responses").GetProperty("200")
+                .GetProperty("content").GetProperty("application/json").GetProperty("schema"),
+            schemas);
+        var levels = schemas.GetProperty("JobLogLine").GetProperty("properties").GetProperty("level").GetProperty("enum")
+            .EnumerateArray().Select(l => l.GetString()).ToList();
+
+        var withLog = await Json.ReadAsync(await app.GetAsync("/jobs/api/jobs/" + logged.Value));
+        var without = await Json.ReadAsync(await app.GetAsync("/jobs/api/jobs/" + plain.Value));
+
+        withLog.GetProperty("log").GetProperty("lines").GetArrayLength().Should().BeGreaterThan(0, "the walk below reaches the lines' schema");
+        withLog.GetProperty("progress").ValueKind.Should().Be(JsonValueKind.Object, "the walk below reaches the progress's schema");
+        ShouldMatch(withLog, detailSchema, schemas, "a detail with a log and progress");
+        ShouldMatch(without, detailSchema, schemas, "a detail without either");
+        without.GetProperty("progress").ValueKind.Should().Be(JsonValueKind.Null);
+        withLog.GetProperty("log").GetProperty("lines").EnumerateArray().Select(l => l.GetProperty("level").GetString())
+            .Should().BeSubsetOf(levels, "every level shown is one the document lists");
+        levels.Should().BeEquivalentTo(
+            Enum.GetValues<Microsoft.Extensions.Logging.LogLevel>().Where(l => l != Microsoft.Extensions.Logging.LogLevel.None).Select(LogLevelText.ToText),
+            "the document lists exactly the names the dashboard writes");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-92")]
     public async Task EveryJsonAnswer_AProblemIncluded_TellsTheBrowserNotToSniffItsType()
     {
         await using var app = TestApp.Create(

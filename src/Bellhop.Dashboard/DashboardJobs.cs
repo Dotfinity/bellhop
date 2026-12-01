@@ -48,7 +48,8 @@ internal sealed class DashboardJobs(DashboardStoreReads reads, JobRegistry jobs)
 
             // The job can be deleted or removed by retention between the reads.
             var history = job is null ? null : await reads.ReadAsync(ct => store.GetJobHistoryAsync(id, ct), ct).ConfigureAwait(false);
-            if (job is null || history is null)
+            var log = history is null ? null : await reads.ReadAsync(ct => store.GetJobLogAsync(id, ct), ct).ConfigureAwait(false);
+            if (job is null || history is null || log is null)
             {
                 await NotFoundAsync(context).ConfigureAwait(false);
                 return;
@@ -56,7 +57,7 @@ internal sealed class DashboardJobs(DashboardStoreReads reads, JobRegistry jobs)
 
             var children = await reads.ReadAsync(
                 ct => QueryAsync(store, new JobQuery(parentId: id), new JobIndexPage(MaxChildren + 1), ct), ct).ConfigureAwait(false);
-            await reads.RespondAsync(context, writer => JobJson.WriteDetail(writer, job, history, children, MaxChildren)).ConfigureAwait(false);
+            await reads.RespondAsync(context, writer => JobJson.WriteDetail(writer, job, history, log, children, MaxChildren)).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
 

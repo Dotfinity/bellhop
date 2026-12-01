@@ -40,6 +40,45 @@ internal sealed class BrowserHost : IAsyncDisposable
 
     public static readonly JobFailure FamilyFailure = new("System.InvalidOperationException", "the mail server refused it", "   at Mailer.Send()");
 
+    /// <summary>
+    /// The family job's captured log as its attempts wrote it: two lines of the first attempt, one with markup in its
+    /// message and a property without a value, and one of the second, with an exception, after which the log was cut.
+    /// </summary>
+    public static readonly IReadOnlyList<JobLogLine> FamilyLog =
+    [
+        new()
+        {
+            At = new DateTimeOffset(2026, 11, 10, 9, 0, 1, 250, TimeSpan.Zero),
+            Level = LogLevel.Information,
+            Category = "Mail.SendHandler",
+            Message = "sending to <b>zq</b>",
+            Properties = [new("To", "ana@example.com"), new("Retry", null)],
+            Attempt = 1,
+        },
+        new()
+        {
+            At = new DateTimeOffset(2026, 11, 10, 9, 0, 2, 500, TimeSpan.Zero),
+            Level = LogLevel.Warning,
+            Category = "Mail.Client",
+            Message = "the mail server is slow",
+            Attempt = 1,
+        },
+        new()
+        {
+            At = new DateTimeOffset(2026, 11, 10, 9, 1, 0, 5, TimeSpan.Zero),
+            Level = LogLevel.Error,
+            Category = "Mail.SendHandler",
+            Message = "the send failed",
+            Exception = "System.TimeoutException: the mail server did not answer\n   at Mailer.Send()",
+            Attempt = 2,
+        },
+    ];
+
+    /// <summary>The message of the family job's latest progress, 0.5 in its second attempt, which holds markup.</summary>
+    public const string FamilyProgressMessage = "<i>half</i> of the parts sent";
+
+    private const long LogLimit = 1024 * 1024;
+
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
 
     // Far past every jump of the clock a test makes, so the lease only ends when the test releases it.
@@ -129,7 +168,8 @@ internal sealed class BrowserHost : IAsyncDisposable
     /// <summary>
     /// The job whose detail page every page check opens, stored on the first call through the store's own operations:
     /// it has a parent, a payload, a trace context, a parameter, an attempt that failed with an exception and one whose
-    /// lease expired, two children, and it is enqueued again. Storing it moves the clock on past its lease.
+    /// lease expired, the <see cref="FamilyLog"/> they wrote and the second's progress, two children, and it is enqueued
+    /// again. Storing it moves the clock on past its lease.
     /// </summary>
     public Task<JobFamily> FamilyAsync() => _family.Value;
 
@@ -205,10 +245,15 @@ internal sealed class BrowserHost : IAsyncDisposable
         var job = (await Store.CreateJobAsync(
             new NewJob("PlainJob", FamilyPayload, queue, parentId: parent, traceParent: $"00-{FamilyTraceId}-b7ad6b7169203331-01"), "client", ct)).JobId;
         var first = (await Store.ClaimJobByIdAsync(job, "node-a", Lease, ct)).Claimed!;
+        (await Store.AppendJobLogAsync(job, first.LeaseToken, new JobLogAppend { Lines = FamilyLog.Where(l => l.Attempt == 1).ToList(), Limit = LogLimit }, ct))
+            .Should().Be(JobLogAppendOutcome.Appended);
         var parameters = new Dictionary<string, string> { ["step"] = "1" };
         (await Store.MarkJobFailedAsync(job, first.LeaseToken, "node-a", FamilyFailure, TimeSpan.Zero, JobTransitionReason.Failed, parameters, ct)).Should().NotBeNull();
         (await Store.PromoteDueJobsAsync(100, "promoter", ct)).Should().Contain(job);
-        (await Store.ClaimJobByIdAsync(job, "node-b", Lease, ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed);
+        var second = (await Store.ClaimJobByIdAsync(job, "node-b", Lease, ct)).Claimed!;
+        var cut = new JobLogAppend { Lines = FamilyLog.Where(l => l.Attempt == 2).ToList(), Truncated = true, Limit = LogLimit };
+        (await Store.AppendJobLogAsync(job, second.LeaseToken, cut, ct)).Should().Be(JobLogAppendOutcome.Truncated);
+        (await Store.SetJobProgressAsync(job, second.LeaseToken, 0.5, FamilyProgressMessage, ct)).Should().BeTrue();
         Clock.Jump(Lease + TimeSpan.FromSeconds(1));
         (await Store.RecoverExpiredLeasesAsync(100, "sweeper", ct)).Should().Contain(j => j.Id == job && j.State == JobState.Enqueued);
         var children = new List<JobId>();

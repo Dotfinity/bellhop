@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using Bellhop.Jobs;
 using Bellhop.Storage;
@@ -8,14 +9,17 @@ using static Microsoft.Playwright.Assertions;
 namespace Bellhop.Dashboard.Tests.Browser;
 
 /// <summary>
-/// A job's detail page in a browser: its payload, timeline, attempts (an interrupted one marked), parameters, trace id
-/// and the logs and progress it has not got; links to its parent and children that land on their pages; an unknown
-/// job; and a state change shown in the timeline without a reload.
+/// A job's detail page in a browser: its payload, timeline, attempts (an interrupted one marked), parameters and trace
+/// id; its captured log grouped by attempt with the cut marked, and its latest progress, markup in them shown as text;
+/// a job without them; links to its parent and children that land on their pages; an unknown job; and a state change
+/// shown in the timeline without a reload.
 /// </summary>
 public sealed class JobPageBrowserTests(BrowserFixture browser)
 {
     private const string NoLogs = "No log lines were captured for this job.";
     private const string NoProgress = "No progress was reported for this job.";
+    private const string Truncated =
+        "The log was cut here: later lines were not kept, because it reached its size limit or they could not be stored.";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -59,8 +63,80 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
 
         (await page.GetByTestId("job-parameters").Locator("[data-parameter-key=step]").InnerTextAsync()).Should().Contain("1");
         (await page.GetByTestId("job-trace-id").InnerTextAsync()).Should().Be(BrowserHost.FamilyTraceId);
-        (await page.GetByTestId("job-logs").InnerTextAsync()).Should().Contain(NoLogs);
-        (await page.GetByTestId("job-progress").InnerTextAsync()).Should().Contain(NoProgress);
+        await Expect(page.GetByTestId("job-error")).ToHaveCountAsync(0);
+        errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "REQ-165")]
+    [Trait("Req", "REQ-166")]
+    public async Task TheDetailPage_ShowsEachLogLineGroupedByAttempt_TheCutAfterTheLast_AndTheLatestProgress_WithMarkupAsText()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        var family = await host.FamilyAsync();
+        var progress = (await host.Store.GetJobAsync(family.Job, Ct))!.Progress!;
+        await using var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+        var errors = Errors(page);
+
+        await page.GotoAsync(JobUrl(host, family.Job));
+
+        await Expect(DashboardPages.Detail(page)).ToHaveAttributeAsync("data-job-id", family.Job.Value, DashboardPages.Attribute);
+        var logs = page.GetByTestId("job-logs");
+        var lines = logs.GetByTestId("job-log-line");
+        await Expect(lines).ToHaveCountAsync(BrowserHost.FamilyLog.Count);
+        (await lines.EvaluateAllAsync<string[]>("items => items.map(i => i.dataset.attempt + ' ' + i.dataset.level)")).Should().Equal(
+            ["1 information", "1 warning", "2 error"], "every line, in the order written");
+        var groups = logs.Locator("div[data-attempt]");
+        (await groups.Locator("h3").AllInnerTextsAsync()).Should().Equal("Attempt 1", "Attempt 2");
+        (await groups.EvaluateAllAsync<int[]>("groups => groups.map(g => g.querySelectorAll('[data-testid=job-log-line]').length)")).Should().Equal(
+            [2, 1], "each attempt's group holds the lines it wrote");
+        for (var i = 0; i < BrowserHost.FamilyLog.Count; i++)
+        {
+            var written = BrowserHost.FamilyLog[i];
+            var shown = lines.Nth(i);
+
+            (await shown.Locator("time").InnerTextAsync()).Should().Be(
+                written.At.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + " UTC", "line {0}'s time, to the millisecond", i);
+            (await shown.InnerTextAsync()).Should().Contain(written.Level.ToString(), "line {0}'s level", i).And.Contain(written.Category, "line {0}'s category", i);
+            (await shown.Locator(":scope > p").InnerTextAsync()).Should().Be(written.Message, "line {0}'s message, as text", i);
+            (await shown.Locator("ul[aria-label=Properties] li").AllInnerTextsAsync()).Should().Equal(
+                written.Properties.Select(p => $"{p.Key}={p.Value ?? "null"}"), "line {0}'s properties, in order", i);
+            await Expect(shown.Locator("details")).ToHaveCountAsync(written.Exception is null ? 0 : 1);
+        }
+
+        await Expect(logs.Locator("b")).ToHaveCountAsync(0);
+
+        var exception = lines.Nth(2).Locator("details");
+        (await exception.EvaluateAsync<bool>("d => d.open")).Should().BeFalse("the exception starts collapsed");
+        await Expect(exception.Locator("pre")).ToBeHiddenAsync();
+        await exception.Locator("summary").ClickAsync();
+        await Expect(exception.Locator("pre")).ToBeVisibleAsync(DashboardPages.Visible);
+        (await exception.Locator("pre").InnerTextAsync()).Should().Be(BrowserHost.FamilyLog[2].Exception);
+
+        var cut = logs.GetByTestId("job-log-truncated");
+        await Expect(cut).ToBeVisibleAsync(DashboardPages.Visible);
+        (await cut.InnerTextAsync()).Should().Contain(Truncated);
+        (await page.EvaluateAsync<bool>(
+            """
+            () => {
+              const lines = document.querySelectorAll("[data-testid=job-log-line]");
+              const cut = document.querySelector("[data-testid=job-log-truncated]");
+              return (lines[lines.length - 1].compareDocumentPosition(cut) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+            }
+            """)).Should().BeTrue("the cut is marked after the last line kept");
+        (await logs.InnerTextAsync()).Should().NotContain(NoLogs);
+
+        var bar = page.GetByTestId("job-progress-bar");
+        (await bar.EvaluateAsync<string>("p => p.tagName")).Should().Be("PROGRESS", "a native bar");
+        (await bar.EvaluateAsync<double>("p => p.value")).Should().Be(0.5);
+        (await bar.EvaluateAsync<double>("p => p.max")).Should().Be(1);
+        var shownProgress = await page.GetByTestId("job-progress").InnerTextAsync();
+        shownProgress.Should().Contain("50%").And.Contain("during attempt 2").And.NotContain(NoProgress);
+        shownProgress.Should().Contain(progress.ReportedAt.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC", "when it was reported");
+        (await page.GetByTestId("job-progress-message").InnerTextAsync()).Should().Be(BrowserHost.FamilyProgressMessage, "the message, as text");
+        await Expect(page.GetByTestId("job-progress").Locator("i")).ToHaveCountAsync(0);
         await Expect(page.GetByTestId("job-error")).ToHaveCountAsync(0);
         errors.Should().BeEmpty();
     }

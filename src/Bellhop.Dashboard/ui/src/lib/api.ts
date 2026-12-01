@@ -149,6 +149,30 @@ export interface JobAttempt {
   detachment: "abandoned" | "leaseLost" | null;
 }
 
+export interface JobProgress {
+  fraction: number;
+  message: string | null;
+  attempt: number;
+  reportedAt: string;
+}
+
+export type LogLevelName = "trace" | "debug" | "information" | "warning" | "error" | "critical";
+
+export interface JobLogLine {
+  at: string;
+  level: LogLevelName;
+  category: string;
+  message: string;
+  properties: { key: string; value: string | null }[];
+  exception: string | null;
+  attempt: number;
+}
+
+export interface JobLog {
+  lines: JobLogLine[];
+  truncated: boolean;
+}
+
 export interface JobDetail extends JobSummary {
   cancellationRequested: boolean;
   payload: string;
@@ -157,6 +181,8 @@ export interface JobDetail extends JobSummary {
   traceParent: string | null;
   timeline: JobTransition[];
   attempts: JobAttempt[];
+  progress: JobProgress | null;
+  log: JobLog;
   children: JobSummary[];
   moreChildren: boolean;
 }

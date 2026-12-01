@@ -256,8 +256,8 @@
     "/jobs/{id}": {
       "get": {
         "operationId": "getJob",
-        "summary": "A job with its payload, parameters, trace id, state timeline, attempts and children",
-        "description": "The job as the store holds it now, read for each request. The job, its history and its children are separate reads, so a change between them can show.",
+        "summary": "A job with its payload, parameters, trace id, state timeline, attempts, progress, captured log and children",
+        "description": "The job as the store holds it now, read for each request. The job, its history, its captured log and its children are separate reads, so a change between them can show.",
         "parameters": [
           {
             "name": "id",
@@ -1300,6 +1300,8 @@
           "traceId",
           "timeline",
           "attempts",
+          "progress",
+          "log",
           "children",
           "moreChildren"
         ],
@@ -1418,6 +1420,20 @@
               "$ref": "#/components/schemas/JobAttempt"
             }
           },
+          "progress": {
+            "description": "The latest progress the job's handler reported, from any attempt; null when none was reported.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "log": {
+            "$ref": "#/components/schemas/JobLog"
+          },
           "children": {
             "type": "array",
             "description": "The jobs this job's executions created, newest first, at most 50.",
@@ -1428,6 +1444,146 @@
           "moreChildren": {
             "type": "boolean",
             "description": "Whether the job has more children than are listed; list them all with GET /jobs?parent={id}."
+          }
+        }
+      },
+      "JobProgress": {
+        "type": "object",
+        "description": "A progress report of a job's handler.",
+        "additionalProperties": false,
+        "required": [
+          "fraction",
+          "message",
+          "attempt",
+          "reportedAt"
+        ],
+        "properties": {
+          "fraction": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "How much of the work was done, from 0 to 1."
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What the handler said it was doing; null when the report had no message."
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The job's attempt when the report was made."
+          },
+          "reportedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the report was stored, in UTC by the store's clock."
+          }
+        }
+      },
+      "JobLog": {
+        "type": "object",
+        "description": "The lines the job's handler logged, from every attempt in one log, as they were captured. The log is kept up to CapturedLogLimit from its first line; the first line that does not fit ends it.",
+        "additionalProperties": false,
+        "required": [
+          "lines",
+          "truncated"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "description": "The stored lines in the order they were written, an unbroken run from the first; empty when none were captured.",
+            "items": {
+              "$ref": "#/components/schemas/JobLogLine"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether the log was cut: lines written after the last of lines were dropped, because the log reached its limit or they could not be stored, and no later line is kept. The cut sits after the last line."
+          }
+        }
+      },
+      "JobLogLine": {
+        "type": "object",
+        "description": "One captured log line.",
+        "additionalProperties": false,
+        "required": [
+          "at",
+          "level",
+          "category",
+          "message",
+          "properties",
+          "exception",
+          "attempt"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the line was written, in UTC by the clock of the node that wrote it."
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "trace",
+              "debug",
+              "information",
+              "warning",
+              "error",
+              "critical"
+            ],
+            "description": "The line's log level."
+          },
+          "category": {
+            "type": "string",
+            "description": "The category of the logger that wrote the line."
+          },
+          "message": {
+            "type": "string",
+            "description": "The line's formatted message; possibly empty."
+          },
+          "properties": {
+            "type": "array",
+            "description": "The line's structured properties in the order they were written, each value as text; keys need not be distinct. Empty when it has none.",
+            "items": {
+              "$ref": "#/components/schemas/JobLogProperty"
+            }
+          },
+          "exception": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The text of the exception the line carried; null when it carried none."
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The attempt that wrote the line."
+          }
+        }
+      },
+      "JobLogProperty": {
+        "type": "object",
+        "description": "One structured property of a captured log line.",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "value"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "The property's name."
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The property's value as text; null when the value was null."
           }
         }
       },

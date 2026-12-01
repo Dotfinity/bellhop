@@ -108,5 +108,28 @@ public sealed class DashboardJobsTests(PostgresServer server)
     public Task AnUnknownMalformedOrDeletedId_Is404WithTheSameDetail() =>
         RunAsync(JobsApiChecks.AnUnknownMalformedOrDeletedId_Is404WithTheSameDetailAsync);
 
+    [Fact]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "REQ-165")]
+    [Trait("Req", "REQ-166")]
+    [Trait("Req", "TECH-37")]
+    public Task TheDetail_ShowsEveryAttemptsLogLinesInOrder_TheTruncationMark_AndTheLatestProgress() =>
+        RunAsync(JobsApiChecks.TheDetail_ShowsEveryAttemptsLogLinesInOrder_TheTruncationMark_AndTheLatestProgressAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "REQ-165")]
+    [Trait("Req", "REQ-166")]
+    [Trait("Req", "TECH-37")]
+    public Task AJobWithoutLogOrProgress_ShowsNoProgress_AndAnEmptyUntruncatedLog() =>
+        RunAsync(JobsApiChecks.AJobWithoutLogOrProgress_ShowsNoProgress_AndAnEmptyUntruncatedLogAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "REQ-166")]
+    [Trait("Req", "TECH-37")]
+    public Task AProgressWithoutAMessage_ShowsANullMessage_AndEachFractionExactly() =>
+        RunAsync(JobsApiChecks.AProgressWithoutAMessage_ShowsANullMessage_AndEachFractionExactlyAsync);
+
     private Task RunAsync(Func<JobsApi, Task> check) => PostgresJobsApi.RunAsync(server, check);
 }

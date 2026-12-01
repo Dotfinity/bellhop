@@ -12,9 +12,9 @@ namespace Bellhop.Dashboard.Tests;
 
 /// <summary>
 /// <c>GET {path}/api/jobs</c> and <c>GET {path}/api/jobs/{id}</c> over the in-memory store: each filter and the property
-/// run of the jobs list, each field of the job detail (the checks are shared with the PostgreSQL store's tests, see
-/// <see cref="JobsApiChecks"/>), every refused query, a store that cannot be read, a read this dashboard cannot show, and
-/// a read underway when the host stops.
+/// run of the jobs list, each field of the job detail, its captured log and progress included (the checks are shared
+/// with the PostgreSQL store's tests, see <see cref="JobsApiChecks"/>), every refused query, a store that cannot be read,
+/// a job lost between the detail's reads, a read this dashboard cannot show, and a read underway when the host stops.
 /// </summary>
 public sealed class DashboardJobsTests
 {
@@ -110,6 +110,123 @@ public sealed class DashboardJobsTests
     [Trait("Req", "REQ-309")]
     public Task AnUnknownMalformedOrDeletedId_Is404WithTheSameDetail() =>
         MemoryJobsApi.RunAsync(JobsApiChecks.AnUnknownMalformedOrDeletedId_Is404WithTheSameDetailAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "REQ-165")]
+    [Trait("Req", "REQ-166")]
+    [Trait("Req", "TECH-92")]
+    public Task TheDetail_ShowsEveryAttemptsLogLinesInOrder_TheTruncationMark_AndTheLatestProgress() =>
+        MemoryJobsApi.RunAsync(JobsApiChecks.TheDetail_ShowsEveryAttemptsLogLinesInOrder_TheTruncationMark_AndTheLatestProgressAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "REQ-165")]
+    [Trait("Req", "REQ-166")]
+    public Task AJobWithoutLogOrProgress_ShowsNoProgress_AndAnEmptyUntruncatedLog() =>
+        MemoryJobsApi.RunAsync(JobsApiChecks.AJobWithoutLogOrProgress_ShowsNoProgress_AndAnEmptyUntruncatedLogAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "REQ-166")]
+    public Task AProgressWithoutAMessage_ShowsANullMessage_AndEachFractionExactly() =>
+        MemoryJobsApi.RunAsync(JobsApiChecks.AProgressWithoutAMessage_ShowsANullMessage_AndEachFractionExactlyAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "REQ-165")]
+    public async Task ALogReadThatFindsTheJobGone_Answers404ExactlyAsForAnUnknownId()
+    {
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient());
+        var id = await app.InStateAsync(JobState.Enqueued);
+        var unknown = await AnswerAsync(app, "jobs/0000000000000999999");
+        var logReads = 0;
+
+        // As a store answers when the job is deleted or removed by retention after its history was read.
+        app.Store.ChangeLog = _ =>
+        {
+            Interlocked.Increment(ref logReads);
+            return null;
+        };
+        var gone = await AnswerAsync(app, "jobs/" + id.Value);
+
+        unknown.Status.Should().Be(HttpStatusCode.NotFound);
+        unknown.Body.Should().Contain(JobsApiChecks.UnknownJob);
+        gone.Should().Be(unknown, "a job lost between the reads is answered as one never stored");
+        logReads.Should().Be(1, "the job and its history were found, so the log was read");
+        app.App.Logged("DashboardJobsReadFailed").Should().BeEmpty("no store read failed");
+        app.App.Logged("DashboardJobsWriteFailed").Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "REQ-165")]
+    [Trait("Req", "NFR-41")]
+    public async Task AStoreFailureOnTheLogRead_Answers503WithoutItsDetails_AndIsLoggedAsAFailedRead()
+    {
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient());
+        var id = await app.InStateAsync(JobState.Enqueued);
+        app.Store.LogReadFailure = new InvalidOperationException("The store at db-host-7 is down.");
+
+        var failed = await AnswerAsync(app, "jobs/" + id.Value);
+
+        failed.Status.Should().Be(HttpStatusCode.ServiceUnavailable);
+        failed.MediaType.Should().Be("application/problem+json");
+        Detail(failed.Body).Should().Be("The store could not be read.");
+        failed.Body.Should().NotContain("db-host-7", "the answer carries no store details");
+        var warning = app.App.Logged("DashboardJobsReadFailed").Should().ContainSingle().Subject;
+        (warning.EventId.Id, warning.Level).Should().Be((3008, LogLevel.Warning));
+        warning.Exception.Should().BeOfType<InvalidOperationException>().Which.Message.Should().Contain("db-host-7", "the exception goes to the log");
+        app.App.Logged("DashboardJobsWriteFailed").Should().BeEmpty();
+
+        app.Store.LogReadFailure = null;
+        (await AnswerAsync(app, "jobs/" + id.Value)).Status.Should().Be(HttpStatusCode.OK);
+        app.App.Logged("DashboardJobsReadRecovered").Should().ContainSingle("the failed log read counts in the streak that ended");
+    }
+
+    /// <summary>Each value of a job's log or progress this dashboard has no name for or cannot show.</summary>
+    public static TheoryData<string> UnshownLogAndProgressValues =>
+    [
+        "a line's level None", "a line's undefined level", "a fraction above 1", "a fraction below 0", "a NaN fraction", "an infinite fraction",
+    ];
+
+    [Theory]
+    [MemberData(nameof(UnshownLogAndProgressValues))]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "REQ-165")]
+    [Trait("Req", "REQ-166")]
+    public async Task ALogOrProgressValueTheDashboardCannotShow_Answers500PointingToTheLog_AndIsLoggedOnceAsAnError_NotAsAStoreFailure(string unshown)
+    {
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient());
+        var id = await app.InStateAsync(JobState.Enqueued);
+        switch (unshown)
+        {
+            case "a line's level None":
+                app.Store.ChangeLog = _ => LogWith(LogLevel.None);
+                break;
+            case "a line's undefined level":
+                app.Store.ChangeLog = _ => LogWith((LogLevel)42);
+                break;
+            default:
+                var fraction = unshown switch
+                {
+                    "a fraction above 1" => 1.0000001,
+                    "a fraction below 0" => -0.0000001,
+                    "a NaN fraction" => double.NaN,
+                    _ => double.PositiveInfinity,
+                };
+                app.Store.ChangeJob = job => WithProgress(job, fraction);
+                break;
+        }
+
+        (await ProblemAsync(app, "jobs/" + id.Value, HttpStatusCode.InternalServerError)).Should().Be(WriteFailed);
+
+        var error = app.App.Logged("DashboardJobsWriteFailed").Should().ContainSingle().Subject;
+        (error.EventId.Id, error.Level).Should().Be((3011, LogLevel.Error));
+        error.Exception.Should().BeOfType<ArgumentOutOfRangeException>("the log carries what could not be written");
+        app.App.Logged("DashboardJobsReadFailed").Should().BeEmpty("the store was read");
+        app.App.Logged("DashboardJobsReadStillFailing").Should().BeEmpty("the store was read");
+    }
 
     /// <summary>A refused query: the query string, the text sent that the answer must not echo, and the parameter it names.</summary>
     public static TheoryData<string, string, string> RefusedQueries => new()
@@ -442,6 +559,36 @@ public sealed class DashboardJobsTests
         Detachment = detachment,
     };
 
+    private static JobLog LogWith(LogLevel level) => new()
+    {
+        Lines = [new JobLogLine { At = OverviewApp.Start, Level = level, Category = "Tests.Handler", Message = "m", Attempt = 1 }],
+        Truncated = false,
+        Size = 14,
+    };
+
+    private static JobInfo WithProgress(JobInfo job, double fraction) => new()
+    {
+        Id = job.Id,
+        Name = job.Name,
+        State = job.State,
+        Queue = job.Queue,
+        Payload = job.Payload,
+        CreatedAt = job.CreatedAt,
+        Progress = new JobProgress { Fraction = fraction, Attempt = 1, ReportedAt = OverviewApp.Start },
+    };
+
+    private static async Task<Answer> AnswerAsync(OverviewApp app, string relative)
+    {
+        using var response = await app.App.GetAsync(TestApp.Path + "/api/" + relative);
+        return new Answer(response.StatusCode, response.Content.Headers.ContentType?.MediaType, await response.Content.ReadAsStringAsync(Ct));
+    }
+
+    private static string Detail(string problem)
+    {
+        using var document = JsonDocument.Parse(problem);
+        return document.RootElement.GetProperty("detail").GetString()!;
+    }
+
     private static async Task<string> ProblemAsync(OverviewApp app, string relative, HttpStatusCode status)
     {
         using var response = await app.App.GetAsync(TestApp.Path + "/api/" + relative);
@@ -451,4 +598,6 @@ public sealed class DashboardJobsTests
         using var document = JsonDocument.Parse(body);
         return document.RootElement.GetProperty("detail").GetString()!;
     }
+
+    private sealed record Answer(HttpStatusCode Status, string? MediaType, string Body);
 }
