@@ -6,6 +6,9 @@ public sealed record NotificationDelivery
     /// <summary>The subject of every test delivery.</summary>
     public const string TestSubject = "test";
 
+    /// <summary>The subject of every digest.</summary>
+    public const string DigestSubject = "digest";
+
     /// <summary>Gets its id, given by the store: greater than every id the store gave before.</summary>
     public required long Id { get; init; }
 
@@ -23,6 +26,18 @@ public sealed record NotificationDelivery
 
     /// <summary>Gets whether it is a digest.</summary>
     public bool IsDigest { get; init; }
+
+    /// <summary>
+    /// Gets whether it was suppressed by its rule's cap rather than as a duplicate within its subject's cooldown, and so
+    /// is listed in the digest of its rule cooldown; false for every other delivery.
+    /// </summary>
+    public bool IsCapped { get; init; }
+
+    /// <summary>
+    /// Gets what a digest says; null for every other delivery, and for a digest created with
+    /// <see cref="Storage.IJobStore.CreateNotificationDeliveryAsync"/>.
+    /// </summary>
+    public NotificationDigest? Digest { get; init; }
 
     /// <summary>Gets the attempts made to send it.</summary>
     public int Attempts { get; init; }

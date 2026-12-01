@@ -11,7 +11,8 @@ namespace Bellhop.Tests.Notifications;
 /// Defining notification channels: in code with AddChannel, which refuses a channel that is not valid and a duplicate
 /// name; in configuration section Bellhop:Notifications:Channels, read once at start, where a channel that is not valid
 /// fails the start before the store is touched, naming the channel and never its URL; a channel defined in both is the
-/// code's, as a whole. Also the node-wide NotificationMaxAttempts option, from 1 to 20.
+/// code's, as a whole. Also the node-wide NotificationMaxAttempts option, from 1 to 20, and NotificationMaxDeliveriesPerCooldown,
+/// from 1 to 1000.
 /// </summary>
 public sealed class NotificationChannelTests
 {
@@ -296,5 +297,47 @@ public sealed class NotificationChannelTests
         {
             await host.StopAsync(Ct);
         }
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-413")]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(1001)]
+    [InlineData(int.MaxValue)]
+    public async Task ANotificationMaxDeliveriesPerCooldownOutsideOneToAThousand_FailsTheStart_InConfigurationOrCode(int cap)
+    {
+        using var configured = HostingTesting.Build(
+            b => b.AddAlerts(), new Dictionary<string, string?> { ["Bellhop:NotificationMaxDeliveriesPerCooldown"] = cap.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+        using var inCode = HostingTesting.Build(b => b.AddAlerts().Configure(o => o.NotificationMaxDeliveriesPerCooldown = cap));
+        var message = $"Bellhop:NotificationMaxDeliveriesPerCooldown is {cap}; it must be from 1 to 1000. Give a whole number, or remove it for the default of 10.*";
+
+        await FluentActions.Awaiting(() => configured.StartAsync(Ct)).Should().ThrowAsync<OptionsValidationException>().WithMessage(message);
+        await FluentActions.Awaiting(() => inCode.StartAsync(Ct)).Should().ThrowAsync<OptionsValidationException>().WithMessage(message);
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-413")]
+    [InlineData("1", 1)]
+    [InlineData("3", 3)]
+    [InlineData("1000", 1000)]
+    [InlineData(null, 10)]
+    public async Task ANotificationMaxDeliveriesPerCooldownFromOneToAThousand_IsAccepted_AndTenIsTheDefault(string? configured, int expected)
+    {
+        using var host = HostingTesting.Build(
+            b => b.AddAlerts(),
+            configured is null ? null : new Dictionary<string, string?> { ["Bellhop:NotificationMaxDeliveriesPerCooldown"] = configured });
+
+        await host.StartAsync(Ct);
+        try
+        {
+            host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.NotificationMaxDeliveriesPerCooldown.Should().Be(expected);
+        }
+        finally
+        {
+            await host.StopAsync(Ct);
+        }
+
+        new BellhopOptions().NotificationMaxDeliveriesPerCooldown.Should().Be(BellhopOptions.DefaultNotificationMaxDeliveriesPerCooldown).And.Be(10);
     }
 }

@@ -27,6 +27,7 @@ internal static class NotificationBodies
             writer.WriteString("trigger", NotificationMessage.TriggerName(rule.Trigger));
             writer.WriteString("subject", delivery.Subject);
             writer.WriteBoolean("isTest", delivery.IsTest);
+            writer.WriteBoolean("isDigest", delivery.IsDigest);
             writer.WriteString("createdAt", NotificationMessage.CreatedAt(delivery));
             writer.WriteNumber("attempt", attempt);
             writer.WriteString("message", message);

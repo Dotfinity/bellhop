@@ -5,7 +5,8 @@ using Bellhop.Hosting;
 namespace Bellhop.Notifications;
 
 /// <summary>
-/// Renders a delivery's message from its rule's template, and makes the values it places safe for each channel.
+/// Renders a delivery's message from its rule's template, or a digest's fixed message, and makes the values it places
+/// safe for each channel.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,6 +20,11 @@ namespace Bellhop.Notifications;
 /// neutralized, each control, format (bidirectional overrides, zero-width characters) and line or paragraph separator
 /// character written as <c>\uXXXX</c>, and then made safe for the channel by the caller's transform.
 /// </para>
+/// <para>
+/// A digest is not about one subject, so it never uses its rule's template: its message says how many deliveries the
+/// cap suppressed and lists their subjects, each placed as a value, up to <see cref="MaxDigestSubjectsLength"/>
+/// characters.
+/// </para>
 /// </remarks>
 internal static class NotificationMessage
 {
@@ -30,6 +36,24 @@ internal static class NotificationMessage
 
     /// <summary>What a test delivery's message starts with when its rule has a template.</summary>
     public const string TestPrefix = "[Test] ";
+
+    /// <summary>How a digest's message starts, a template whose rule and trigger are placed as values.</summary>
+    public const string DigestStart = "Bellhop alert digest: notification rule {rule} ({trigger}) suppressed ";
+
+    /// <summary>How the message of a digest that holds no counts ends, after <see cref="DigestStart"/>.</summary>
+    public const string DigestWithoutCountsEnd = "deliveries over its cap during its cooldown.";
+
+    /// <summary>What a digest's message says between the count of deliveries and the count of subjects.</summary>
+    public const string DigestBetweenCounts = " over its cap during its cooldown, for ";
+
+    /// <summary>What separates the subjects a digest's message lists.</summary>
+    public const string DigestSubjectSeparator = ", ";
+
+    /// <summary>
+    /// The most characters of subjects, separators included, a digest's message lists, so a message stays within what
+    /// a channel takes; the first subject is listed whatever its length, and the rest are counted as more.
+    /// </summary>
+    public const int MaxDigestSubjectsLength = 3000;
 
     /// <summary>The format of <c>{createdAt}</c>, and of the webhook envelope's <c>createdAt</c>.</summary>
     public const string TimeFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
@@ -43,6 +67,11 @@ internal static class NotificationMessage
         ArgumentNullException.ThrowIfNull(rule);
         ArgumentNullException.ThrowIfNull(delivery);
         ArgumentNullException.ThrowIfNull(transform);
+        if (delivery.IsDigest)
+        {
+            return RenderDigest(rule, delivery, transform);
+        }
+
         var template = rule.Template ?? (delivery.IsTest ? DefaultTestTemplate : DefaultTemplate);
         var builder = new StringBuilder(template.Length + 64);
         if (delivery.IsTest && rule.Template is not null)
@@ -50,35 +79,7 @@ internal static class NotificationMessage
             builder.Append(TestPrefix);
         }
 
-        var at = 0;
-        while (at < template.Length)
-        {
-            var open = template.IndexOf('{', at);
-            if (open < 0)
-            {
-                break;
-            }
-
-            var close = template.IndexOf('}', open + 1);
-            if (close < 0)
-            {
-                break;
-            }
-
-            if (Value(template.AsSpan(open + 1, close - open - 1), rule, delivery) is { } value)
-            {
-                builder.Append(template, at, open - at).Append(transform(ConfigurationText.Escape(value)));
-                at = close + 1;
-            }
-            else
-            {
-                // Not a placeholder: the brace is literal, and the next one may open a placeholder.
-                builder.Append(template, at, open + 1 - at);
-                at = open + 1;
-            }
-        }
-
-        return builder.Append(template, at, template.Length - at).ToString();
+        return AppendTemplate(builder, template, rule, delivery, transform).ToString();
     }
 
     /// <summary>The trigger's camelCase name, as <c>{trigger}</c> writes it.</summary>
@@ -124,6 +125,80 @@ internal static class NotificationMessage
         text.Replace("&", "&amp;", StringComparison.Ordinal)
             .Replace("<", "&lt;", StringComparison.Ordinal)
             .Replace(">", "&gt;", StringComparison.Ordinal);
+
+    private static string RenderDigest(NotificationRule rule, NotificationDelivery delivery, Func<string, string> transform)
+    {
+        var builder = AppendTemplate(new StringBuilder(DigestStart.Length + 256), DigestStart, rule, delivery, transform);
+        if (delivery.Digest is not { } digest)
+        {
+            return builder.Append(DigestWithoutCountsEnd).ToString();
+        }
+
+        builder.Append(Count(digest.SuppressedDeliveries, "delivery", "deliveries"))
+            .Append(DigestBetweenCounts)
+            .Append(Count(digest.SuppressedSubjects, "subject", "subjects"))
+            .Append(": ");
+        var listed = 0;
+        var length = 0;
+        foreach (var subject in digest.Subjects)
+        {
+            var placed = transform(ConfigurationText.Escape(subject));
+            var added = (listed == 0 ? 0 : DigestSubjectSeparator.Length) + placed.Length;
+            if (listed > 0 && length + added > MaxDigestSubjectsLength)
+            {
+                break;
+            }
+
+            builder.Append(listed == 0 ? string.Empty : DigestSubjectSeparator).Append(placed);
+            length += added;
+            listed++;
+        }
+
+        if (digest.SuppressedSubjects > listed)
+        {
+            builder.Append(CultureInfo.InvariantCulture, $" and {digest.SuppressedSubjects - listed} more");
+        }
+
+        return builder.Append('.').ToString();
+    }
+
+    private static string Count(int count, string one, string many) =>
+        string.Create(CultureInfo.InvariantCulture, $"{count} {(count == 1 ? one : many)}");
+
+    /// <summary>Appends a template, each placeholder's value neutralized and then passed through <paramref name="transform"/>.</summary>
+    private static StringBuilder AppendTemplate(
+        StringBuilder builder, string template, NotificationRule rule, NotificationDelivery delivery, Func<string, string> transform)
+    {
+        var at = 0;
+        while (at < template.Length)
+        {
+            var open = template.IndexOf('{', at);
+            if (open < 0)
+            {
+                break;
+            }
+
+            var close = template.IndexOf('}', open + 1);
+            if (close < 0)
+            {
+                break;
+            }
+
+            if (Value(template.AsSpan(open + 1, close - open - 1), rule, delivery) is { } value)
+            {
+                builder.Append(template, at, open - at).Append(transform(ConfigurationText.Escape(value)));
+                at = close + 1;
+            }
+            else
+            {
+                // Not a placeholder: the brace is literal, and the next one may open a placeholder.
+                builder.Append(template, at, open + 1 - at);
+                at = open + 1;
+            }
+        }
+
+        return builder.Append(template, at, template.Length - at);
+    }
 
     private static string? Value(ReadOnlySpan<char> name, NotificationRule rule, NotificationDelivery delivery) => name switch
     {

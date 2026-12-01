@@ -19,6 +19,9 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
     // Past 20 attempts, 10 minutes apart from the fourth, an alert arrives hours late: it is no longer an alert.
     private const int MaxNotificationAttempts = 20;
 
+    // A digest follows the cap, so a larger cap is a flood the digest was meant to replace.
+    private const int MaxNotificationDeliveriesPerCooldown = 1000;
+
     // Longer is almost always the bare-number trap ("30" is 30 days), and a timer cannot wait past about 49 days.
     private static readonly TimeSpan MaxPollInterval = TimeSpan.FromDays(1);
 
@@ -215,6 +218,16 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
             BellhopOptions.DefaultNotificationMaxAttempts.ToString(CultureInfo.InvariantCulture)) is { } notificationAttempts)
         {
             return ValidateOptionsResult.Fail(notificationAttempts);
+        }
+
+        if (FindCountProblem(
+            nameof(BellhopOptions.NotificationMaxDeliveriesPerCooldown),
+            options.NotificationMaxDeliveriesPerCooldown,
+            1,
+            MaxNotificationDeliveriesPerCooldown,
+            BellhopOptions.DefaultNotificationMaxDeliveriesPerCooldown.ToString(CultureInfo.InvariantCulture)) is { } deliveriesPerCooldown)
+        {
+            return ValidateOptionsResult.Fail(deliveriesPerCooldown);
         }
 
         if (options.CorrelationIdHeader is { } header && !IsHeaderName(header))

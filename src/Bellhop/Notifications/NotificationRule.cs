@@ -65,8 +65,12 @@ public sealed record NotificationRule
     public string? Template { get; init; }
 
     /// <summary>
-    /// Gets how long after a delivery for a subject later ones for it are suppressed; <see cref="DefaultCooldown"/> by
-    /// default.
+    /// Gets the length of the rule's two cooldowns; <see cref="DefaultCooldown"/> by default. A delivery created Pending
+    /// for a subject opens that subject's cooldown, in which later deliveries for it are suppressed as duplicates, and,
+    /// when none is open, the rule's cooldown, in which the rule creates at most
+    /// <see cref="BellhopOptions.NotificationMaxDeliveriesPerCooldown"/> Pending deliveries, whatever their subjects; the
+    /// rest are suppressed by the cap and listed in one digest when it ends. A cooldown stays open while a delivery
+    /// created Pending in it is still pending.
     /// </summary>
     public TimeSpan Cooldown { get; init; } = DefaultCooldown;
 

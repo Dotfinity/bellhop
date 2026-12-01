@@ -6,15 +6,23 @@ using NpgsqlTypes;
 namespace Bellhop.PostgreSql;
 
 /// <summary>
-/// The PostgreSQL store's notification lease, published rules and deliveries, in the tables migration 5 adds and the
-/// delivery columns of migration 11. Every decision about time is made by the database's clock, <c>now()</c>.
+/// The PostgreSQL store's notification lease, published rules and deliveries, in the tables migration 5 adds, the
+/// delivery columns of migration 11, and the cooldowns of migration 14. Every decision about time is made by the
+/// database's clock, <c>now()</c>.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The lease is one row. A take inserts it, or replaces it only while it has expired, in one statement, so of two takes
 /// racing for a free lease the second waits on the row and then finds it held. Every write under the lease first locks
 /// the row FOR SHARE where it is held under the writer's token and unexpired, in the same statement or transaction as
 /// the write: a take, renewal or release waits for that write to commit, and a write that waited for one of them reads
 /// the row again and finds the lease gone. So a write lands only while its token holds the lease.
+/// </para>
+/// <para>
+/// A rule's firing and a digest pass lock the row FOR UPDATE instead, which conflicts with FOR SHARE too: they take
+/// turns with each other and with every other write under the lease, the sender's included, so the cooldowns they read
+/// cannot change before they commit, and two firings at once never both see room under a cap.
+/// </para>
 /// </remarks>
 internal sealed class PostgreSqlAlertsStore
 {
@@ -24,6 +32,12 @@ internal sealed class PostgreSqlAlertsStore
     private readonly string _releaseLease;
     private readonly string _getLease;
     private readonly string _lockLease;
+    private readonly string _lockLeaseForDecision;
+    private readonly string _readCooldowns;
+    private readonly string _openRuleCooldown;
+    private readonly string _countInRuleCooldown;
+    private readonly string _createRuleDelivery;
+    private readonly string _createDigests;
     private readonly string _upsertRuleSet;
     private readonly string _deleteRules;
     private readonly string _insertRules;
@@ -43,8 +57,10 @@ internal sealed class PostgreSqlAlertsStore
         var s = SchemaName.Quote(schema);
         var held = $"SELECT node FROM {s}.notification_lease WHERE id = 1 AND token = @token AND expires_at >= now() FOR SHARE";
         const string DeliveryColumns =
-            "d.id, d.rule, d.subject, d.state, d.is_test, d.is_digest, d.attempts, d.created_at, d.updated_at, d.node, d.next_attempt_at, d.last_error";
+            "d.id, d.rule, d.subject, d.state, d.is_test, d.is_digest, d.attempts, d.created_at, d.updated_at, d.node, d.next_attempt_at, d.last_error, " +
+            "d.is_capped, d.digest_deliveries, d.digest_subject_count, d.digest_subjects";
         var pending = (int)NotificationDeliveryState.Pending;
+        var sent = (int)NotificationDeliveryState.Sent;
 
         _takeLease = $"""
             INSERT INTO {s}.notification_lease AS l (id, token, node, expires_at)
@@ -66,6 +82,87 @@ internal sealed class PostgreSqlAlertsStore
         _getLease = $"SELECT token, node, expires_at FROM {s}.notification_lease WHERE id = 1 AND expires_at >= now()";
 
         _lockLease = held;
+
+        _lockLeaseForDecision = $"SELECT node FROM {s}.notification_lease WHERE id = 1 AND token = @token AND expires_at >= now() FOR UPDATE";
+
+        // Only the latest opener of a rule and subject, and the latest rule cooldown of a rule, can be open: a firing opens
+        // one only when none is open. Always one row.
+        _readCooldowns = $"""
+            WITH opener AS (
+                SELECT o.state, o.cooldown_ends_at
+                FROM {s}.notification_deliveries AS o
+                WHERE o.rule = @rule AND o.subject = @subject AND o.cooldown_ends_at IS NOT NULL
+                ORDER BY o.id DESC
+                LIMIT 1
+            ),
+            open_rule_cooldown AS (
+                SELECT c.id, c.created_pending
+                FROM (
+                    SELECT r.id, r.ends_at, r.created_pending
+                    FROM {s}.notification_rule_cooldowns AS r
+                    WHERE r.rule = @rule
+                    ORDER BY r.id DESC
+                    LIMIT 1
+                ) AS c
+                WHERE c.ends_at > now()
+                    OR EXISTS (SELECT FROM {s}.notification_deliveries AS p WHERE p.state = {pending} AND p.rule_cooldown = c.id)
+            )
+            SELECT
+                EXISTS (SELECT FROM opener WHERE opener.state = {pending} OR (opener.state = {sent} AND opener.cooldown_ends_at > now())),
+                c.id,
+                c.created_pending
+            FROM (SELECT) AS one
+            LEFT JOIN open_rule_cooldown AS c ON true
+            """;
+
+        // Durations are whole microseconds times a microsecond, for the reason _updateDelivery's comment gives.
+        _openRuleCooldown = $"""
+            INSERT INTO {s}.notification_rule_cooldowns (rule, opened_at, ends_at, created_pending)
+            VALUES (@rule, now(), now() + @cooldown_us * interval '1 microsecond', 1)
+            RETURNING id
+            """;
+
+        _countInRuleCooldown = $"UPDATE {s}.notification_rule_cooldowns SET created_pending = created_pending + 1 WHERE id = @id";
+
+        // A null @cooldown_us, for a suppressed delivery, leaves cooldown_ends_at null: it opens no subject cooldown.
+        _createRuleDelivery = $"""
+            INSERT INTO {s}.notification_deliveries AS d (rule, subject, state, is_test, is_digest, attempts, created_at, updated_at, node,
+                next_attempt_at, cooldown_ends_at, rule_cooldown, is_capped)
+            VALUES (@rule, @subject, @state, false, false, 0, now(), now(), @node, now(), now() + @cooldown_us * interval '1 microsecond',
+                @rule_cooldown, @is_capped)
+            RETURNING {DeliveryColumns}
+            """;
+
+        // One statement: the ended rule cooldowns are deleted, and each one's capped deliveries are read from the
+        // statement's snapshot, so a rule cooldown is digested once. Identity values are drawn after the ORDER BY, so the
+        // digests' ids follow their rule cooldowns' order.
+        _createDigests = $"""
+            WITH ended AS (
+                DELETE FROM {s}.notification_rule_cooldowns AS c
+                WHERE c.ends_at <= now()
+                    AND NOT EXISTS (SELECT FROM {s}.notification_deliveries AS p WHERE p.state = {pending} AND p.rule_cooldown = c.id)
+                RETURNING c.id, c.rule
+            ),
+            subjects AS (
+                SELECT x.rule_cooldown, x.subject, count(*) AS deliveries, min(x.id) AS first_id
+                FROM {s}.notification_deliveries AS x
+                WHERE x.is_capped AND x.rule_cooldown = ANY (ARRAY(SELECT e.id FROM ended AS e))
+                GROUP BY x.rule_cooldown, x.subject
+            ),
+            digests AS (
+                SELECT g.rule_cooldown, sum(g.deliveries)::integer AS deliveries, count(*)::integer AS subject_count,
+                    (array_agg(g.subject ORDER BY g.first_id))[1 : {NotificationDigest.MaxSubjects}] AS subjects
+                FROM subjects AS g
+                GROUP BY g.rule_cooldown
+            )
+            INSERT INTO {s}.notification_deliveries AS d (rule, subject, state, is_test, is_digest, attempts, created_at, updated_at, node,
+                next_attempt_at, digest_deliveries, digest_subject_count, digest_subjects)
+            SELECT e.rule, @subject, {pending}, false, true, 0, now(), now(), @node, now(), g.deliveries, g.subject_count, g.subjects
+            FROM digests AS g
+            JOIN ended AS e ON e.id = g.rule_cooldown
+            ORDER BY e.id
+            RETURNING {DeliveryColumns}
+            """;
 
         _upsertRuleSet = $"""
             INSERT INTO {s}.notification_rule_set (id, node, published_at) VALUES (1, @node, now())
@@ -324,6 +421,103 @@ internal sealed class PostgreSqlAlertsStore
         return await ReadOptionalAsync(command, ReadDelivery, ct).ConfigureAwait(false);
     }
 
+    /// <remarks>
+    /// One transaction. Its first statement locks the lease row FOR UPDATE where it is held under the token; with no row,
+    /// nothing is written. The statements after it run on snapshots taken once the lock was granted, so they see every
+    /// firing, digest pass and send outcome committed before, and none of those can commit until this one does.
+    /// </remarks>
+    public async Task<NotificationDelivery?> CreateRuleDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct)
+    {
+        NotificationFiring.Validate(firing, nameof(firing));
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ct.ThrowIfCancellationRequested();
+
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        if (await LockLeaseForDecisionAsync(connection, transaction, leaseToken, ct).ConfigureAwait(false) is not { } node)
+        {
+            return null;
+        }
+
+        bool duplicate;
+        long? ruleCooldown;
+        int createdPending;
+        await using (var command = new NpgsqlCommand(_readCooldowns, connection, transaction))
+        {
+            Add(command.Parameters, "rule", NpgsqlDbType.Text, firing.Rule);
+            Add(command.Parameters, "subject", NpgsqlDbType.Text, firing.Subject);
+            await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+            await reader.ReadAsync(ct).ConfigureAwait(false);
+            duplicate = reader.GetBoolean(0);
+            ruleCooldown = reader.IsDBNull(1) ? null : reader.GetInt64(1);
+            createdPending = reader.IsDBNull(2) ? 0 : reader.GetInt32(2);
+        }
+
+        var capped = !duplicate && ruleCooldown is not null && createdPending >= firing.MaxDeliveriesPerCooldown;
+        var opens = !duplicate && !capped;
+        var cooldownMicroseconds = firing.Cooldown.Ticks / TimeSpan.TicksPerMicrosecond;
+        if (opens && ruleCooldown is { } open)
+        {
+            await using var command = new NpgsqlCommand(_countInRuleCooldown, connection, transaction);
+            Add(command.Parameters, "id", NpgsqlDbType.Bigint, open);
+            await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }
+        else if (opens)
+        {
+            await using var command = new NpgsqlCommand(_openRuleCooldown, connection, transaction);
+            Add(command.Parameters, "rule", NpgsqlDbType.Text, firing.Rule);
+            Add(command.Parameters, "cooldown_us", NpgsqlDbType.Bigint, cooldownMicroseconds);
+            ruleCooldown = await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as long?;
+        }
+
+        NotificationDelivery? created;
+        await using (var command = new NpgsqlCommand(_createRuleDelivery, connection, transaction))
+        {
+            var p = command.Parameters;
+            Add(p, "rule", NpgsqlDbType.Text, firing.Rule);
+            Add(p, "subject", NpgsqlDbType.Text, firing.Subject);
+            Add(p, "state", NpgsqlDbType.Integer, (int)(opens ? NotificationDeliveryState.Pending : NotificationDeliveryState.Suppressed));
+            Add(p, "node", NpgsqlDbType.Text, node);
+            Add(p, "cooldown_us", NpgsqlDbType.Bigint, opens ? cooldownMicroseconds : null);
+            Add(p, "rule_cooldown", NpgsqlDbType.Bigint, duplicate ? null : ruleCooldown);
+            Add(p, "is_capped", NpgsqlDbType.Boolean, capped);
+            created = await ReadOptionalAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return created;
+    }
+
+    /// <remarks>
+    /// One transaction: the lease row is locked FOR UPDATE first, as for a firing, and then one statement ends the rule
+    /// cooldowns and inserts their digests.
+    /// </remarks>
+    public async Task<IReadOnlyList<NotificationDelivery>?> CreateDigestsAsync(string leaseToken, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ct.ThrowIfCancellationRequested();
+
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        if (await LockLeaseForDecisionAsync(connection, transaction, leaseToken, ct).ConfigureAwait(false) is not { } node)
+        {
+            return null;
+        }
+
+        IReadOnlyList<NotificationDelivery> digests;
+        await using (var command = new NpgsqlCommand(_createDigests, connection, transaction))
+        {
+            Add(command.Parameters, "subject", NpgsqlDbType.Text, NotificationDelivery.DigestSubject);
+            Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+            digests = await ReadDeliveriesAsync(command, ct).ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+        // RETURNING promises no order; the ids follow the rule cooldowns'.
+        return [.. digests.OrderBy(d => d.Id)];
+    }
+
     public async Task<NotificationDelivery?> UpdateDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct)
     {
         NotificationDeliveryUpdate.Validate(update, nameof(update));
@@ -440,7 +634,24 @@ internal sealed class PostgreSqlAlertsStore
         Node = reader.GetString(9),
         NextAttemptAt = reader.GetFieldValue<DateTimeOffset>(10),
         LastError = reader.IsDBNull(11) ? null : reader.GetString(11),
+        IsCapped = reader.GetBoolean(12),
+        Digest = reader.GetBoolean(5) && !reader.IsDBNull(13)
+            ? new NotificationDigest
+            {
+                SuppressedDeliveries = reader.GetInt32(13),
+                SuppressedSubjects = reader.IsDBNull(14) ? 0 : reader.GetInt32(14),
+                Subjects = reader.IsDBNull(15) ? [] : reader.GetFieldValue<string[]>(15),
+            }
+            : null,
     };
+
+    private async Task<string?> LockLeaseForDecisionAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, string leaseToken, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(_lockLeaseForDecision, connection, transaction);
+        Add(command.Parameters, "token", NpgsqlDbType.Text, leaseToken);
+        return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string;
+    }
 
     private static async Task<IReadOnlyList<NotificationDelivery>> ReadDeliveriesAsync(NpgsqlCommand command, CancellationToken ct)
     {

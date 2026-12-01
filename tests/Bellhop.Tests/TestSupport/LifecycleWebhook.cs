@@ -62,7 +62,9 @@ internal sealed class LifecycleWebhook : IAsyncDisposable
             root.GetProperty("attempt").GetInt32(),
             root.GetProperty("rule").GetString()!,
             root.GetProperty("subject").GetString()!,
-            root.GetProperty("isTest").GetBoolean());
+            root.GetProperty("isTest").GetBoolean(),
+            root.GetProperty("isDigest").GetBoolean(),
+            root.GetProperty("message").GetString()!);
         Calls.Enqueue(call);
         return Answer(call, exchange);
     }

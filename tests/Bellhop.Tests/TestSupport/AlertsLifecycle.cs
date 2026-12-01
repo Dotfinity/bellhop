@@ -42,10 +42,14 @@ internal sealed class AlertsLifecycle : IAsyncDisposable
     /// <param name="alerts">Defines the node's rules and channels.</param>
     /// <param name="options">Changes the node's options after the allowlist is set.</param>
     /// <param name="configure">Changes the node's registration further, such as its services.</param>
+    /// <param name="configuration">The node's configuration, such as Bellhop options set there.</param>
     public async Task<LifecycleNode> StartNodeAsync(
-        Action<BellhopAlertsBuilder> alerts, Action<BellhopOptions>? options = null, Action<BellhopBuilder>? configure = null)
+        Action<BellhopAlertsBuilder> alerts,
+        Action<BellhopOptions>? options = null,
+        Action<BellhopBuilder>? configure = null,
+        IDictionary<string, string?>? configuration = null)
     {
-        var node = LifecycleNode.Create(Store, Clock, Resolver, b =>
+        var node = LifecycleNode.Create(Store, Clock, Resolver, configuration, b =>
         {
             b.Configure(o =>
             {
@@ -119,7 +123,8 @@ internal sealed class AlertsLifecycle : IAsyncDisposable
     /// <summary>Waits, in real time, until every running node's loops wait for their next pass.</summary>
     public Task ParkedAsync(bool senders = true) => Eventually.Async(() => IsParked(senders), "every alerts node waits for its next pass");
 
-    private bool IsParked(bool senders) => _running.TrueForAll(n => n.IsParked(senders));
+    /// <summary>Whether every running node's loops wait for their next pass; the senders' only when <paramref name="senders"/> is true.</summary>
+    public bool IsParked(bool senders = true) => _running.TrueForAll(n => n.IsParked(senders));
 
     public async Task<NotificationLease> LeaseAsync() =>
         await Store.GetNotificationLeaseAsync(Ct) ?? throw new InvalidOperationException("No node holds the notification lease.");

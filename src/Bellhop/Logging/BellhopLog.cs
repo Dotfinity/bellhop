@@ -282,6 +282,22 @@ internal static partial class BellhopLog
             "deliveries stay as the store last recorded them, and are tried again once they are due.")]
     public static partial void NotificationSendingError(ILogger logger, string what, Exception exception);
 
+    [LoggerMessage(EventId = 1075, EventName = "NotificationDeliveryCreated", Level = LogLevel.Debug,
+        Message = "Notification rule {Rule} fired for {Subject}, and Bellhop created delivery {DeliveryId} {Outcome}.")]
+    public static partial void NotificationDeliveryCreated(ILogger logger, string rule, string subject, long deliveryId, string outcome);
+
+    [LoggerMessage(EventId = 1076, EventName = "NotificationDigestCreated", Level = LogLevel.Information,
+        Message = "The cooldown of notification rule {Rule} ended, and Bellhop created digest delivery {DeliveryId}: the rule's " +
+            "cap suppressed {SuppressedDeliveries} deliveries for {SuppressedSubjects} subjects during it. The digest is sent " +
+            "through the rule's channel like any delivery.")]
+    public static partial void NotificationDigestCreated(ILogger logger, string rule, long deliveryId, int suppressedDeliveries, int suppressedSubjects);
+
+    [LoggerMessage(EventId = 1077, EventName = "NotificationDeadLettersDropped", Level = LogLevel.Warning,
+        Message = "Bellhop dropped {Dropped} dead-lettered jobs on this node without firing the notification rules that watch " +
+            "dead-lettering, because {Capacity} were already waiting for the next notification check. Those jobs get no alert; " +
+            "they stay dead-lettered in the store.")]
+    public static partial void NotificationDeadLettersDropped(ILogger logger, int dropped, int capacity);
+
     [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
         Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +
             "The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job.")]

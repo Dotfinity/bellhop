@@ -57,12 +57,14 @@ internal sealed class LifecycleNode : IAsyncDisposable
     /// <summary>Everything the node logged, at every level.</summary>
     public IReadOnlyList<LogEntry> Logs() => [.. Node.Logs.Entries];
 
-    public static LifecycleNode Create(IJobStore store, FakeTimeProvider clock, FakeHostResolver resolver, Action<BellhopBuilder> configure)
+    public static LifecycleNode Create(
+        IJobStore store, FakeTimeProvider clock, FakeHostResolver resolver, IDictionary<string, string?>? configuration, Action<BellhopBuilder> configure)
     {
         var waits = new LoopWaitClock(clock);
         var node = JobNode.Create(
             store,
             client: false,
+            configuration: configuration,
             nodeClock: clock,
             configure: b =>
             {

@@ -1,3 +1,6 @@
+using System.Globalization;
+using Bellhop.Hosting;
+using Bellhop.Jobs;
 using Bellhop.Logging;
 using Bellhop.Nodes;
 using Bellhop.Storage;
@@ -28,6 +31,12 @@ namespace Bellhop.Notifications;
 /// take it at once instead of after LeaseDuration.
 /// </para>
 /// <para>
+/// An evaluation fires the rules that watch dead-lettering for the jobs this node dead-lettered while it held the lease,
+/// which <see cref="DeadLettered"/> queued, and then ends the rule cooldowns that have ended, creating their digests.
+/// The store decides each delivery's state, so a firing repeated after a lost answer is suppressed as a duplicate.
+/// Losing or releasing the lease drops the queued jobs: the next holder sees only its own dead-letters.
+/// </para>
+/// <para>
 /// The duty starts and stops its <see cref="NotificationSender"/>, which sends the due deliveries while the duty holds
 /// the lease, on a loop of its own, so a slow channel never delays a renewal. A stop ends the sender before the lease is
 /// released.
@@ -37,6 +46,7 @@ internal sealed class NotificationDuty(
     NotificationRules rules,
     NotificationChannels channels,
     NotificationSender sender,
+    DeadLetterNotifications deadLetters,
     IOptions<BellhopOptions> options,
     NodeIdentity node,
     TimeProvider time,
@@ -47,6 +57,9 @@ internal sealed class NotificationDuty(
     /// slow store must not hold up the node's stop.
     /// </summary>
     public static readonly TimeSpan StoreCallLimit = TimeSpan.FromSeconds(5);
+
+    /// <summary>The most queued dead-letters a pass fires the rules for; the rest wait for the next pass.</summary>
+    public const int MaxDeadLettersPerPass = 100;
 
     private StopSignal? _stopping;
     private Task? _loop;
@@ -104,6 +117,19 @@ internal sealed class NotificationDuty(
             Interlocked.CompareExchange(ref _stopping, null, stopping);
             stopping.Dispose();
             await ReleaseAsync("because it is stopping", ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Queues a job this node dead-lettered for the next pass, while this node holds the lease and a rule watches
+    /// dead-lettering; otherwise does nothing. The dead-letter path calls it, so it is cheap and never throws.
+    /// </summary>
+    public void DeadLettered(JobId jobId)
+    {
+        // Rules are read only while the lease is held: by then they were built, so reading them cannot throw.
+        if (HeldLease is not null && rules.Current.Any(r => r.Rule.Trigger == NotificationTrigger.DeadLettered))
+        {
+            deadLetters.Add(jobId);
         }
     }
 
@@ -217,19 +243,106 @@ internal sealed class NotificationDuty(
             _published = current;
         }
 
-        await EvaluateAsync(current, stopping).ConfigureAwait(false);
+        await EvaluateAsync(store, holding.Token, current, stopping).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Evaluates the rules, on the lease holder only. The triggers have no checks of their own yet, so the evaluation is
-    /// only logged. A check writes its deliveries with the lease's token, so a write the lease no longer covers changes
-    /// nothing.
+    /// Evaluates the rules, on the lease holder only: fires the dead-lettering rules for the queued dead-letters, then
+    /// creates the digests of the rule cooldowns that ended. Every write gives the lease's token, so one the lease no
+    /// longer covers changes nothing and ends the evaluation; the next pass's renewal finds the lease lost.
     /// </summary>
-    private Task EvaluateAsync(IReadOnlyList<PublishedNotificationRule> current, CancellationToken stopping)
+    private async Task EvaluateAsync(IJobStore store, string token, IReadOnlyList<PublishedNotificationRule> current, CancellationToken stopping)
     {
         stopping.ThrowIfCancellationRequested();
+        if (deadLetters.TakeDropped() is > 0 and var dropped)
+        {
+            BellhopLog.NotificationDeadLettersDropped(logger, dropped, DeadLetterNotifications.Capacity);
+        }
+
+        if (!await FireDeadLettersAsync(store, token, current, stopping).ConfigureAwait(false)
+            || await store.CreateNotificationDigestsAsync(token, stopping).ConfigureAwait(false) is not { } digests)
+        {
+            return;
+        }
+
+        foreach (var digest in digests)
+        {
+            var rule = ConfigurationText.Escape(digest.Rule);
+            var (deliveries, subjects) = digest.Digest is { } said ? (said.SuppressedDeliveries, said.SuppressedSubjects) : (0, 0);
+            BellhopLog.NotificationDigestCreated(logger, rule, digest.Id, deliveries, subjects);
+        }
+
         BellhopLog.NotificationRulesEvaluated(logger, current.Count);
-        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Fires every rule that watches dead-lettering for the earliest queued dead-letters, the job's id as the subject. A
+    /// dead-letter leaves the queue only once all its firings were written, so one whose write failed is fired again next
+    /// pass, where the store suppresses what was already created as a duplicate.
+    /// </summary>
+    /// <returns>False when the store refused a write because the lease is no longer held under the token.</returns>
+    private async Task<bool> FireDeadLettersAsync(
+        IJobStore store, string token, IReadOnlyList<PublishedNotificationRule> current, CancellationToken stopping)
+    {
+        var queued = deadLetters.Peek(MaxDeadLettersPerPass);
+        if (queued.Count == 0)
+        {
+            return true;
+        }
+
+        var watching = current.Where(r => r.Rule.Trigger == NotificationTrigger.DeadLettered).Select(r => r.Rule).ToList();
+        var cap = options.Value.NotificationMaxDeliveriesPerCooldown;
+        var fired = 0;
+        try
+        {
+            foreach (var jobId in queued)
+            {
+                foreach (var rule in watching)
+                {
+                    var firing = new NotificationFiring
+                    {
+                        Rule = rule.Name,
+                        Subject = jobId.Value,
+                        Cooldown = rule.Cooldown,
+                        MaxDeliveriesPerCooldown = cap,
+                    };
+                    if (await store.CreateRuleNotificationDeliveryAsync(token, firing, stopping).ConfigureAwait(false) is not { } created)
+                    {
+                        return false;
+                    }
+
+                    Created(created, cap);
+                }
+
+                fired++;
+            }
+
+            return true;
+        }
+        finally
+        {
+            deadLetters.Remove(fired);
+        }
+    }
+
+    private void Created(NotificationDelivery created, int cap)
+    {
+        if (!logger.IsEnabled(LogLevel.Debug))
+        {
+            return;
+        }
+
+        var outcome = created switch
+        {
+            { State: NotificationDeliveryState.Pending } => "pending, to be sent through the rule's channel",
+            { IsCapped: true } => string.Create(
+                CultureInfo.InvariantCulture,
+                $"suppressed by the rule's cap of {cap} deliveries per cooldown, to be listed in the digest when the rule's cooldown ends"),
+            _ => "suppressed as a duplicate within its subject's cooldown",
+        };
+        var rule = ConfigurationText.Escape(created.Rule);
+        var subject = ConfigurationText.Escape(created.Subject);
+        BellhopLog.NotificationDeliveryCreated(logger, rule, subject, created.Id, outcome);
     }
 
     private void Took(NotificationLease lease, TimeSpan leaseDuration, int ruleCount)
@@ -264,6 +377,7 @@ internal sealed class NotificationDuty(
     {
         Volatile.Write(ref _lease, null);
         _published = null;
+        deadLetters.Clear();
         BellhopLog.NotificationLeaseLost(logger);
     }
 
@@ -276,6 +390,7 @@ internal sealed class NotificationDuty(
 
         Volatile.Write(ref _lease, null);
         _published = null;
+        deadLetters.Clear();
         using var limit = new CancellationTokenSource(StoreCallLimit, time);
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
         try

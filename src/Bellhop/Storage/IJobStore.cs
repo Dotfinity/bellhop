@@ -1316,6 +1316,10 @@ public interface IJobStore : IJobIndex
     /// the notification lease under the given token. Checks the lease in the same atomic step as the write: while the
     /// lease is not held unexpired under the token, nothing changes.
     /// </summary>
+    /// <remarks>
+    /// It creates the delivery exactly as given, outside every cooldown: it opens, holds and counts towards none. A rule's
+    /// firing goes through <see cref="CreateRuleNotificationDeliveryAsync"/>, which decides its state.
+    /// </remarks>
     /// <param name="leaseToken">The token of the lease the writing node holds.</param>
     /// <param name="delivery">The delivery to create.</param>
     /// <param name="ct">Cancels the call.</param>
@@ -1332,6 +1336,11 @@ public interface IJobStore : IJobIndex
     /// as written by the node that holds the notification lease under the given token. Checks the lease and that the
     /// delivery is still pending in the same atomic step as the write: otherwise nothing changes.
     /// </summary>
+    /// <remarks>
+    /// A delivery that stays pending holds the cooldowns it was created in open. A delivery a rule's firing created
+    /// Pending that is marked <see cref="NotificationDeliveryState.Failed"/> closes its subject's cooldown at once, so the
+    /// next firing for the subject is not suppressed as its duplicate; it still counts towards its rule cooldown's cap.
+    /// </remarks>
     /// <param name="leaseToken">The token of the lease the writing node holds.</param>
     /// <param name="update">The change.</param>
     /// <param name="ct">Cancels the call.</param>
@@ -1763,7 +1772,8 @@ public interface IJobStore : IJobIndex
     /// Creates a pending test delivery for the published notification rule named <paramref name="rule"/>, due at once,
     /// with subject <c>test</c> and no attempts, at the store's time, unless a pending test delivery for that rule exists:
     /// then it changes nothing and returns that one. Needs no notification lease, so any node's dashboard can request a
-    /// test; the lease holder sends it. Two calls at once for one rule create at most one delivery.
+    /// test; the lease holder sends it. Two calls at once for one rule create at most one delivery. A test delivery is
+    /// outside every cooldown: it opens, holds and counts towards none.
     /// </summary>
     /// <param name="rule">The rule's name, exactly as published.</param>
     /// <param name="node">The id of the requesting node, recorded as the delivery's node.</param>
@@ -1820,4 +1830,67 @@ public interface IJobStore : IJobIndex
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct);
+
+    /// <summary>
+    /// Creates the delivery of a rule's firing for a subject, with no attempts, created and written at the store's time by
+    /// the node that holds the notification lease under the given token, and decides its state. Reads the store's clock
+    /// once.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The delivery is <see cref="NotificationDeliveryState.Suppressed"/> as a duplicate while the subject cooldown of the
+    /// rule and subject is open; else Suppressed by the cap, <see cref="NotificationDelivery.IsCapped"/>, while the rule's
+    /// cooldown is open and <see cref="NotificationFiring.MaxDeliveriesPerCooldown"/> deliveries were already created
+    /// Pending in it; else <see cref="NotificationDeliveryState.Pending"/>, due at once. A Pending one opens the subject
+    /// cooldown for <see cref="NotificationFiring.Cooldown"/>, opens a rule cooldown of that length when none is open (an
+    /// open one is never restarted), and counts towards the open rule cooldown's cap. A suppressed one opens and extends
+    /// nothing.
+    /// </para>
+    /// <para>
+    /// A subject cooldown is open while the delivery that opened it is pending, or is sent and its end is after the
+    /// store's time; a failed one closes it. A rule cooldown is open while its end is after the store's time or a delivery
+    /// created Pending in it is still pending; a failed delivery still counts towards its cap. At its end a cooldown is
+    /// closed. Rules and subjects compare ordinally. Test deliveries and digests are outside every cooldown.
+    /// </para>
+    /// <para>
+    /// The lease check, the decision, the cooldowns it opens and the write are one atomic step against every other
+    /// lease-checked write, so two firings at once for one rule never both see room, and a new lease holder sees the
+    /// cooldowns its predecessor opened.
+    /// </para>
+    /// </remarks>
+    /// <param name="leaseToken">The token of the lease the writing node holds.</param>
+    /// <param name="firing">The rule's firing.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The delivery as created, with its id, state and whether the cap suppressed it; null, with nothing changed, when the
+    /// lease is not held under the token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="firing"/>, its rule or subject, or <paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The rule or subject is not text a store keeps, the cooldown is not more than zero and at most
+    /// <see cref="NotificationRule.MaxDuration"/>, or the cap is less than 1.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<NotificationDelivery?> CreateRuleNotificationDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct);
+
+    /// <summary>
+    /// Ends every rule cooldown that has ended: its end is at or before the store's time and no delivery created Pending
+    /// in it is still pending. For each one in which the cap suppressed deliveries it creates one pending digest for the
+    /// rule, due at once, with no attempts and subject <see cref="NotificationDelivery.DigestSubject"/>, saying how many
+    /// the cap suppressed and for which subjects; one in which nothing was capped ends without a digest. Reads the store's
+    /// clock once, and covers every rule, store-wide.
+    /// </summary>
+    /// <remarks>
+    /// The lease check, the ends and the digests are one atomic step against every other lease-checked write, so a rule
+    /// cooldown gets at most one digest. A digest is outside every cooldown: it is never suppressed and never counted.
+    /// </remarks>
+    /// <param name="leaseToken">The token of the lease the writing node holds.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The digests created, in the order their rule cooldowns were opened; possibly none. Null, with nothing changed, when
+    /// the lease is not held under the token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct);
 }

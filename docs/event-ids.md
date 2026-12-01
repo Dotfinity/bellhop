@@ -4,7 +4,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 
 | Range | Package | Events |
 |---|---|---|
-| 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules, from 1065 the sending of notifications |
+| 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules, from 1065 the sending of notifications, from 1075 rules' deliveries and digests |
 | 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls; from 2250 inline continuations and keys; from 2280 tags and correlation ids |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000–4999 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
@@ -72,6 +72,9 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 1072 | NotificationSendingRecovered | Information | Bellhop reads the due notification deliveries again, after {FailedPolls} failed reads in a row. |
 | 1073 | NotificationDeliveryWriteFailed | Warning | Bellhop could not write notification delivery {DeliveryId} to the store, to {Write}. The delivery stays as the store last recorded it, and is tried again once it is due. |
 | 1074 | NotificationSendingError | Error | Bellhop failed unexpectedly while sending {What} on this node, which holds the notification lease. The deliveries stay as the store last recorded them, and are tried again once they are due. |
+| 1075 | NotificationDeliveryCreated | Debug | Notification rule {Rule} fired for {Subject}, and Bellhop created delivery {DeliveryId} {Outcome}. |
+| 1076 | NotificationDigestCreated | Information | The cooldown of notification rule {Rule} ended, and Bellhop created digest delivery {DeliveryId}: the rule's cap suppressed {SuppressedDeliveries} deliveries for {SuppressedSubjects} subjects during it. The digest is sent through the rule's channel like any delivery. |
+| 1077 | NotificationDeadLettersDropped | Warning | Bellhop dropped {Dropped} dead-lettered jobs on this node without firing the notification rules that watch dead-lettering, because {Capacity} were already waiting for the next notification check. Those jobs get no alert; they stay dead-lettered in the store. |
 | 2000 | PayloadAboveSoftLimit | Warning | The payload of job {JobId} ("{JobName}") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job. |
 | 2001 | JobCreationFailed | Error | Bellhop could not create a job "{JobName}" in queue "{Queue}". The failure is thrown to the caller. When the store failed or did not answer, the job may still have been stored, and calling again can create a second one. |
 | 2002 | JobReadFailed | Error | Bellhop could not read job {JobId} from the store. The failure is thrown to the caller. |

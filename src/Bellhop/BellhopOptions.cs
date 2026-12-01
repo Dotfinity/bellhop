@@ -271,6 +271,16 @@ public sealed class BellhopOptions
     internal const int DefaultNotificationMaxAttempts = 5;
 
     /// <summary>
+    /// The most non-test, non-digest deliveries a notification rule creates Pending within one rule cooldown; 10 by
+    /// default, from 1 to 1000. The rest are suppressed, and listed in one digest when the rule cooldown ends. Read by the
+    /// node that holds the notification lease when a rule fires.
+    /// </summary>
+    public int NotificationMaxDeliveriesPerCooldown { get; set; } = DefaultNotificationMaxDeliveriesPerCooldown;
+
+    /// <summary>The default of <see cref="NotificationMaxDeliveriesPerCooldown"/>.</summary>
+    internal const int DefaultNotificationMaxDeliveriesPerCooldown = 10;
+
+    /// <summary>
     /// The request header, such as <c>X-Correlation-Id</c>, that a job created outside any job's execution takes its
     /// correlation id from when no <see cref="ICorrelationIdAccessor"/> gives one; null, the default, for none. It is read
     /// through the application's <see cref="IRequestHeaders"/>, which must be registered when this is set, or the host's

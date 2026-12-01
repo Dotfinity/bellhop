@@ -1,3 +1,4 @@
+using Npgsql;
 using Bellhop.Hosting;
 using Bellhop.Notifications;
 
@@ -26,7 +27,7 @@ public sealed class NotificationMigrationTests(PostgresServer server)
 
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(5, 6, 7, 8, 9, 10, 11, 12, 13);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(5, 6, 7, 8, 9, 10, 11, 12, 13, 14);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var columns = await db.ColumnTypesAsync();
@@ -46,14 +47,15 @@ public sealed class NotificationMigrationTests(PostgresServer server)
         (await store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = "r", Subject = "s" }, Ct)).Should().NotBeNull();
     }
 
-    // The notifications migration is no longer the newest, and this release's job statements need the newest schema's
-    // columns, so with AutoMigrate off a node refuses the schema one version back, which has the notification tables,
-    // and runs and takes the lease once the newest migration is applied.
+    // This release's job statements need schema 13, its minimum, so with AutoMigrate off a node starts on it. The
+    // notification checks need 14's rule cooldowns for the digest pass, so on 13 they fail, as warnings, and they succeed
+    // once 14 is applied, without a restart.
     [Fact]
     [Trait("Req", "REQ-438")]
     [Trait("Req", "REQ-43")]
     [Trait("Req", "TECH-46")]
-    public async Task AnAlertsNodeOnTheSchemaOneVersionBack_WithAutoMigrateOff_RefusesToStart_AndRunsAndTakesTheLeaseOnceTheMigrationIsApplied()
+    [Trait("Req", "TECH-31")]
+    public async Task AnAlertsNodeOnTheSchemaOneVersionBack_WithAutoMigrateOff_StartsAndRuns_WithFailingNotificationChecks_WhichSucceedOnceTheMigrationIsApplied()
     {
         await using var db = await server.CreateDatabaseAsync();
         foreach (var migration in EmbeddedMigrations.All.Where(m => m.Version < EmbeddedMigrations.ExpectedVersion))
@@ -61,29 +63,56 @@ public sealed class NotificationMigrationTests(PostgresServer server)
             await db.ExecuteAsync($"BEGIN;\n{migration.Render("bellhop")}\nCOMMIT;");
         }
 
-        JobNode AlertsNode(Bellhop.Storage.IJobStore store) => JobNode.Create(
-            store,
-            client: false,
-            configure: b => b.AddAlerts(a => a.AddRule(new NotificationRule { Name = "dead-letters", Trigger = NotificationTrigger.DeadLettered, Channel = "ops" })),
-            configuration: new Dictionary<string, string?> { ["Bellhop:AutoMigrate"] = "false" },
-            recordTimers: true);
-
-        await using (var refusedStore = db.CreateStore())
-        await using (var refused = AlertsNode(refusedStore))
-        {
-            await FluentActions.Awaiting(() => refused.Host.StartAsync(Ct)).Should().ThrowAsync<InvalidOperationException>()
-                .WithMessage($"The store's schema is version {EmbeddedMigrations.All[^2].Version}, but this version of Bellhop needs version {EmbeddedMigrations.ExpectedVersion},*");
-        }
-
-        await db.ExecuteAsync($"BEGIN;\n{EmbeddedMigrations.All[^1].Render("bellhop")}\nCOMMIT;");
         await using var store = db.CreateStore();
+        var schema = await store.GetSchemaAsync(Ct);
+        (schema.StoredVersion, schema.MinimumVersion).Should().Be((EmbeddedMigrations.ExpectedVersion - 1, 13), "this release still runs on schema 13");
         await using var node = AlertsNode(store);
         await node.Host.StartAsync(Ct);
-        var interval = TimeSpan.FromSeconds(20);
-        await Eventually.Async(() => node.Timers!.StartsOf(interval).Count >= 1, "the node's first notification check was done");
+        await Eventually.Async(() => node.Timers!.StartsOf(TimeSpan.FromSeconds(20)).Count >= 1, "the node's first notification check was done");
 
-        node.Host.Node().State.Should().Be(NodeState.Running, "the node runs once the newest migration is applied");
-        node.Logged("NotificationCheckFailed").Should().BeEmpty("the notification tables come with version 5, which the schema has");
+        node.Host.Node().State.Should().Be(NodeState.Running, "the node runs on the schema one version back");
+        var failed = node.Logged("NotificationCheckFailed").Single();
+        (failed.EventId.Id, failed.Level).Should().Be((1038, Microsoft.Extensions.Logging.LogLevel.Warning));
+        failed.Exception.Should().BeOfType<PostgresException>().Which.SqlState.Should().Be(PostgresErrorCodes.UndefinedTable, "the rule cooldowns come with 14");
+        node.Logged("NotificationRulesEvaluated").Should().BeEmpty();
+
+        await db.ExecuteAsync($"BEGIN;\n{EmbeddedMigrations.All[^1].Render("bellhop")}\nCOMMIT;");
+        var interval = TimeSpan.FromSeconds(20);
+        var done = node.Timers!.StartsOf(interval).Count;
+        node.Clock.Advance(interval);
+        await Eventually.Async(() => node.Timers!.StartsOf(interval).Count > done, "the node's next notification check was done");
+
+        node.Logged("NotificationRulesEvaluated").Should().ContainSingle("the first check after the migration succeeded");
+        node.Logged("NotificationCheckRecovered").Should().ContainSingle().Which.EventId.Id.Should().Be(1040);
+        node.Logged("NotificationLeaseTaken").Should().ContainSingle("the node kept the lease it took on 13");
         (await store.GetNotificationLeaseAsync(Ct))!.Node.Should().Be(node.Id);
     }
+
+    [Fact]
+    [Trait("Req", "REQ-43")]
+    [Trait("Req", "REQ-23")]
+    [Trait("Req", "TECH-46")]
+    public async Task AnAlertsNodeOnASchemaOlderThan13_WithAutoMigrateOff_RefusesToStart_NamingTheVersions()
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        foreach (var migration in EmbeddedMigrations.All.Where(m => m.Version < 13))
+        {
+            await db.ExecuteAsync($"BEGIN;\n{migration.Render("bellhop")}\nCOMMIT;");
+        }
+
+        await using var store = db.CreateStore();
+        await using var node = AlertsNode(store);
+
+        await FluentActions.Awaiting(() => node.Host.StartAsync(Ct)).Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage($"The store's schema is version 12, but this version of Bellhop needs version {EmbeddedMigrations.ExpectedVersion} or 13,*");
+        node.Logged("NotificationLeaseTaken").Should().BeEmpty();
+        (await store.GetNotificationLeaseAsync(Ct)).Should().BeNull();
+    }
+
+    private static JobNode AlertsNode(Bellhop.Storage.IJobStore store) => JobNode.Create(
+        store,
+        client: false,
+        configure: b => b.AddAlerts(a => a.AddRule(new NotificationRule { Name = "dead-letters", Trigger = NotificationTrigger.DeadLettered, Channel = "ops" })),
+        configuration: new Dictionary<string, string?> { ["Bellhop:AutoMigrate"] = "false" },
+        recordTimers: true);
 }

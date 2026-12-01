@@ -1,6 +1,7 @@
 using Bellhop.Execution;
 using Bellhop.Jobs;
 using Bellhop.Logging;
+using Bellhop.Notifications;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -9,7 +10,8 @@ namespace Bellhop.Events;
 /// <summary>
 /// Calls every registered <see cref="IJobEvents"/> with an event, after the transition's store write committed. It never
 /// throws: an observer that fails is logged with the job's id, or the recurring job's name, and changes nothing. A job
-/// that finished also wakes this node's waits for it, observed or not.
+/// that finished also wakes this node's waits for it, observed or not, and a dead-letter is handed to this node's alerts
+/// duty, when it has the alerts registration.
 /// </summary>
 internal sealed class JobEventDispatcher(
     IServiceProvider services,
@@ -21,6 +23,9 @@ internal sealed class JobEventDispatcher(
     // With no observer registered, a transition costs no scope. A container that cannot tell is asked every time.
     private readonly bool _observed =
         services.GetService<IServiceProviderIsService>() is not { } registered || registered.IsService(typeof(IJobEvents));
+
+    // Resolved on the first dead-letter, not here: the duty is the alerts registration's, and null without it.
+    private readonly Lazy<NotificationDuty?> _alerts = new(services.GetService<NotificationDuty>);
 
     public Task EnqueuedAsync(JobEvent jobEvent, CancellationToken ct) =>
         RaiseAsync(jobEvent, nameof(IJobEvents.OnEnqueued), static (observer, e, ct) => observer.OnEnqueued(e, ct), ct);
@@ -34,8 +39,13 @@ internal sealed class JobEventDispatcher(
     public Task FailedAsync(JobEvent jobEvent, CancellationToken ct) =>
         RaiseAsync(jobEvent, nameof(IJobEvents.OnFailed), static (observer, e, ct) => observer.OnFailed(e, ct), ct);
 
-    public Task DeadLetteredAsync(JobEvent jobEvent, CancellationToken ct) =>
-        FinishedAsync(jobEvent, nameof(IJobEvents.OnDeadLettered), static (observer, e, ct) => observer.OnDeadLettered(e, ct), ct);
+    // Before the observers, and before the shortcut for a node without them: the rules that watch dead-lettering fire
+    // either way.
+    public Task DeadLetteredAsync(JobEvent jobEvent, CancellationToken ct)
+    {
+        _alerts.Value?.DeadLettered(jobEvent.JobId);
+        return FinishedAsync(jobEvent, nameof(IJobEvents.OnDeadLettered), static (observer, e, ct) => observer.OnDeadLettered(e, ct), ct);
+    }
 
     public Task CancelledAsync(JobEvent jobEvent, CancellationToken ct) =>
         FinishedAsync(jobEvent, nameof(IJobEvents.OnCancelled), static (observer, e, ct) => observer.OnCancelled(e, ct), ct);

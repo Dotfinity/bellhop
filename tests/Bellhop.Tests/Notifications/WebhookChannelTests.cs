@@ -33,11 +33,11 @@ public sealed class WebhookChannelTests
         (request.Method, request.Target, request.Headers["Content-Type"]).Should().Be(("POST", "/hooks/bellhop?team=ops", "application/json; charset=utf-8"));
         using var body = JsonDocument.Parse(request.Body);
         var root = body.RootElement;
-        root.EnumerateObject().Select(p => p.Name).Should().Equal("deliveryId", "rule", "trigger", "subject", "isTest", "createdAt", "attempt", "message");
+        root.EnumerateObject().Select(p => p.Name).Should().Equal("deliveryId", "rule", "trigger", "subject", "isTest", "isDigest", "createdAt", "attempt", "message");
         (root.GetProperty("deliveryId").GetInt64(), root.GetProperty("rule").GetString(), root.GetProperty("trigger").GetString(), root.GetProperty("subject").GetString())
             .Should().Be((created.Id, "backlog", "queueDepth", "emails"));
-        (root.GetProperty("isTest").GetBoolean(), root.GetProperty("createdAt").GetString(), root.GetProperty("attempt").GetInt32())
-            .Should().Be((false, "2026-11-10T09:00:00Z", 1));
+        (root.GetProperty("isTest").GetBoolean(), root.GetProperty("isDigest").GetBoolean(), root.GetProperty("createdAt").GetString(), root.GetProperty("attempt").GetInt32())
+            .Should().Be((false, false, "2026-11-10T09:00:00Z", 1));
         root.GetProperty("message").GetString().Should()
             .Be($"Queue emails is over its depth: rule backlog (queueDepth), delivery {created.Id} at 2026-11-10T09:00:00Z.");
         harness.Node.Logged("NotificationDeliverySent").Should().ContainSingle().Which.Value("Attempt").Should().Be(1);

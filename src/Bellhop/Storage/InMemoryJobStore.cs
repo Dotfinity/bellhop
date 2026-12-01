@@ -1659,6 +1659,122 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    public Task<NotificationDelivery?> CreateRuleNotificationDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct)
+    {
+        NotificationFiring.Validate(firing, nameof(firing));
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            var now = Now();
+            if (HeldNotificationLease(now, leaseToken) is not { } held)
+            {
+                return Task.FromResult<NotificationDelivery?>(null);
+            }
+
+            var cooldownEndsAt = Later(now, firing.Cooldown, "the cooldown");
+            var subjectKey = (firing.Rule, firing.Subject);
+            var ruleCooldown = _shared.LatestRuleCooldowns.GetValueOrDefault(firing.Rule) is { } latest && IsOpen(latest, now) ? latest : null;
+            var duplicate = _shared.SubjectCooldowns.TryGetValue(subjectKey, out var opener) && IsOpen(opener, now);
+            var capped = !duplicate && ruleCooldown is not null && ruleCooldown.CreatedPending.Count >= firing.MaxDeliveriesPerCooldown;
+            var created = new NotificationDelivery
+            {
+                Id = ++_shared.LastDeliveryId,
+                Rule = firing.Rule,
+                Subject = firing.Subject,
+                State = duplicate || capped ? NotificationDeliveryState.Suppressed : NotificationDeliveryState.Pending,
+                IsCapped = capped,
+                CreatedAt = now,
+                UpdatedAt = now,
+                Node = held.Node,
+                NextAttemptAt = now,
+            };
+            _shared.Deliveries.Add(created.Id, created);
+            if (capped)
+            {
+                ruleCooldown!.CappedSubjects.Add(firing.Subject);
+            }
+            else if (!duplicate)
+            {
+                if (ruleCooldown is null)
+                {
+                    ruleCooldown = new RuleCooldown(++_shared.LastRuleCooldownId, firing.Rule, cooldownEndsAt);
+                    _shared.RuleCooldowns.Add(ruleCooldown.Id, ruleCooldown);
+                    _shared.LatestRuleCooldowns[firing.Rule] = ruleCooldown;
+                }
+
+                ruleCooldown.CreatedPending.Add(created.Id);
+                _shared.SubjectCooldowns[subjectKey] = new SubjectCooldown(created.Id, cooldownEndsAt);
+            }
+
+            return Task.FromResult<NotificationDelivery?>(created);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            var now = Now();
+            if (HeldNotificationLease(now, leaseToken) is not { } held)
+            {
+                return Task.FromResult<IReadOnlyList<NotificationDelivery>?>(null);
+            }
+
+            var digests = new List<NotificationDelivery>();
+            foreach (var ended in _shared.RuleCooldowns.Values.Where(c => !IsOpen(c, now)).ToList())
+            {
+                _shared.RuleCooldowns.Remove(ended.Id);
+                if (_shared.LatestRuleCooldowns.GetValueOrDefault(ended.Rule) == ended)
+                {
+                    _shared.LatestRuleCooldowns.Remove(ended.Rule);
+                }
+
+                if (ended.CappedSubjects.Count == 0)
+                {
+                    continue;
+                }
+
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                var subjects = ended.CappedSubjects.Where(seen.Add).ToList();
+                var digest = new NotificationDelivery
+                {
+                    Id = ++_shared.LastDeliveryId,
+                    Rule = ended.Rule,
+                    Subject = NotificationDelivery.DigestSubject,
+                    State = NotificationDeliveryState.Pending,
+                    IsDigest = true,
+                    Digest = new NotificationDigest
+                    {
+                        SuppressedDeliveries = ended.CappedSubjects.Count,
+                        SuppressedSubjects = subjects.Count,
+                        Subjects = [.. subjects.Take(NotificationDigest.MaxSubjects)],
+                    },
+                    CreatedAt = now,
+                    UpdatedAt = now,
+                    Node = held.Node,
+                    NextAttemptAt = now,
+                };
+                _shared.Deliveries.Add(digest.Id, digest);
+                digests.Add(digest);
+            }
+
+            // A closed subject cooldown decides as no entry does, so dropping it keeps the map to the open ones.
+            foreach (var closed in _shared.SubjectCooldowns.Where(entry => !IsOpen(entry.Value, now)).Select(entry => entry.Key).ToList())
+            {
+                _shared.SubjectCooldowns.Remove(closed);
+            }
+
+            return Task.FromResult<IReadOnlyList<NotificationDelivery>?>(digests);
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
@@ -2774,6 +2890,20 @@ public sealed class InMemoryJobStore : IJobStore
             ? lease
             : null;
 
+    /// <summary>Whether a subject cooldown is open: its opener is pending, or sent and its end is after now.</summary>
+    private bool IsOpen(SubjectCooldown cooldown, DateTimeOffset now) =>
+        _shared.Deliveries.GetValueOrDefault(cooldown.Opener)?.State switch
+        {
+            NotificationDeliveryState.Pending => true,
+            NotificationDeliveryState.Sent => now < cooldown.EndsAt,
+            _ => false,
+        };
+
+    /// <summary>Whether a rule cooldown is open: its end is after now, or a delivery created Pending in it is still pending.</summary>
+    private bool IsOpen(RuleCooldown cooldown, DateTimeOffset now) =>
+        now < cooldown.EndsAt
+        || cooldown.CreatedPending.Exists(id => _shared.Deliveries.GetValueOrDefault(id)?.State == NotificationDeliveryState.Pending);
+
     private static DateTimeOffset Later(DateTimeOffset now, TimeSpan duration, string what = "the lease duration") =>
         duration > DateTimeOffset.MaxValue - now
             ? throw new ArgumentOutOfRangeException(
@@ -3445,6 +3575,26 @@ public sealed class InMemoryJobStore : IJobStore
         };
     }
 
+    /// <summary>The subject cooldown a delivery created Pending by a rule's firing opened, and when its length ends.</summary>
+    private readonly record struct SubjectCooldown(long Opener, DateTimeOffset EndsAt);
+
+    /// <summary>
+    /// A rule cooldown: when its length ends, the deliveries created Pending in it, which its cap counts, and the subjects
+    /// of the deliveries its cap suppressed, in order, for its digest.
+    /// </summary>
+    private sealed class RuleCooldown(long id, string rule, DateTimeOffset endsAt)
+    {
+        public long Id { get; } = id;
+
+        public string Rule { get; } = rule;
+
+        public DateTimeOffset EndsAt { get; } = endsAt;
+
+        public List<long> CreatedPending { get; } = [];
+
+        public List<string> CappedSubjects { get; } = [];
+    }
+
     /// <summary>
     /// What every namespace of one store shares: the lock, the clock, the counters, and the state kept by name across
     /// the store, such as queue settings, the maintenance pause, throttles, nodes and notifications. Only code under
@@ -3476,6 +3626,16 @@ public sealed class InMemoryJobStore : IJobStore
         // Every notification delivery by id.
         public SortedList<long, NotificationDelivery> Deliveries { get; } = [];
 
+        // The latest subject cooldown of each rule and subject, compared ordinally; only the latest can be open, since a
+        // firing opens one only when none is open.
+        public Dictionary<(string Rule, string Subject), SubjectCooldown> SubjectCooldowns { get; } = [];
+
+        // The rule cooldowns not yet ended by a digest pass, by id; ended ones wait there for their digest.
+        public SortedList<long, RuleCooldown> RuleCooldowns { get; } = [];
+
+        // The latest rule cooldown of each rule, the only one that can be open, until a digest pass ends it.
+        public Dictionary<string, RuleCooldown> LatestRuleCooldowns { get; } = new(StringComparer.Ordinal);
+
         // Only the concurrency keys with a Max set, and the rate-limit keys with a rate limit.
         public Dictionary<string, int> ConcurrencyKeyMax { get; } = new(StringComparer.Ordinal);
 
@@ -3494,6 +3654,8 @@ public sealed class InMemoryJobStore : IJobStore
         public NotificationRuleSet? NotificationRules { get; set; }
 
         public long LastDeliveryId { get; set; }
+
+        public long LastRuleCooldownId { get; set; }
 
         // One counter for every namespace's jobs, so an id never repeats across namespaces.
         public long LastId { get; set; }

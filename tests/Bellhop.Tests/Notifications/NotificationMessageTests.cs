@@ -6,10 +6,15 @@ namespace Bellhop.Tests.Notifications;
 /// A delivery's message, rendered from its rule's template: the placeholders <c>{rule}</c>, <c>{trigger}</c>,
 /// <c>{subject}</c>, <c>{deliveryId}</c> and <c>{createdAt}</c>, everything else literal, unknown placeholders included;
 /// the default messages; the <c>[Test] </c> prefix of a test delivery with a template; and every placed value
-/// neutralized, so it carries no control, format or separator character.
+/// neutralized, so it carries no control, format or separator character. Also a digest's fixed message, which never uses
+/// the template: its counts, and its subjects in order, placed as values, within the budget.
 /// </summary>
 public sealed class NotificationMessageTests
 {
+    private const char Backslash = (char)92;
+
+    private const string DigestOpening = "Bellhop alert digest: notification rule dead-letters (deadLettered) suppressed ";
+
     private static readonly DateTimeOffset Created = new(2026, 11, 10, 9, 30, 5, TimeSpan.Zero);
 
     public static TheoryData<NotificationTrigger> Triggers => [.. Enum.GetValues<NotificationTrigger>()];
@@ -150,4 +155,98 @@ public sealed class NotificationMessageTests
         rendered.Should().Be("a.b <x\\u000ay> c.d <dead-letters>");
         seen.Should().Equal("x\\u000ay", "dead-letters");
     }
+
+    [Theory]
+    [Trait("Req", "REQ-414")]
+    [InlineData(1, 1, "job-1", "1 delivery over its cap during its cooldown, for 1 subject: job-1.")]
+    [InlineData(2, 1, "job-1", "2 deliveries over its cap during its cooldown, for 1 subject: job-1.")]
+    [InlineData(6, 5, "s11,s12,s13,s14,s15", "6 deliveries over its cap during its cooldown, for 5 subjects: s11, s12, s13, s14, s15.")]
+    [InlineData(40, 40, "s11,s12", "40 deliveries over its cap during its cooldown, for 40 subjects: s11, s12 and 38 more.")]
+    public void ADigestsMessage_SaysHowManyDeliveriesForHowManySubjects_AndListsThemInOrder(int deliveries, int subjectCount, string subjects, string expectedEnd)
+    {
+        Render(Rule(null), Digest(new() { SuppressedDeliveries = deliveries, SuppressedSubjects = subjectCount, Subjects = subjects.Split(',') }))
+            .Should().Be(DigestOpening + expectedEnd);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-414")]
+    public void ADigest_NeverUsesItsRulesTemplate_NorTheTestPrefix_AndNamesTheRuleAndTrigger()
+    {
+        var rule = NotificationStoreChecks.Rule("backlog", NotificationTrigger.QueueDepth) with { Template = "Queue {subject} is over: {rule}" };
+
+        Render(rule, Digest(Said(1, 1, "emails"), rule: "backlog")).Should().Be(
+            "Bellhop alert digest: notification rule backlog (queueDepth) suppressed 1 delivery over its cap during its cooldown, for 1 subject: emails.");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-414")]
+    public void ADigestWithoutCounts_SaysOnlyThatTheCapSuppressedDeliveries()
+    {
+        Render(Rule("{subject}"), Digest(null)).Should().Be(DigestOpening + "deliveries over its cap during its cooldown.");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-414")]
+    public void ADigestsSubjects_AreListedUpToTheBudgetExactly_AndTheRestCountedAsMore_EvenWhenALaterOneWouldFit()
+    {
+        // 100 + 28 * (2 + 100) + (2 + 42) is exactly the budget; the next, of one character, would go past it.
+        var subjects = Enumerable.Range(0, 29).Select(i => $"{i:D2}" + new string('x', 98)).Append(new string('y', 42)).Append("z").Append("w").ToList();
+        var listed = subjects.Take(30).ToList();
+        (listed.Sum(s => s.Length) + (2 * 29)).Should().Be(NotificationMessage.MaxDigestSubjectsLength);
+
+        var rendered = Render(Rule(null), Digest(Said(40, subjects.Count, [.. subjects])));
+
+        rendered.Should().Be(DigestOpening + $"40 deliveries over its cap during its cooldown, for 32 subjects: {string.Join(", ", listed)} and 2 more.");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-414")]
+    public void ADigestsFirstSubject_IsListedWhole_EvenWhenItAloneIsLongerThanTheBudget()
+    {
+        var longest = new string('j', NotificationMessage.MaxDigestSubjectsLength + 500);
+
+        Render(Rule(null), Digest(Said(3, 3, longest, "b", "c"))).Should().Be(
+            DigestOpening + $"3 deliveries over its cap during its cooldown, for 3 subjects: {longest} and 2 more.");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-414")]
+    [Trait("Req", "TECH-115")]
+    public void ADigestsSubjects_AreNeutralizedAndTransformedLikeAnyValue_AndTheBudgetCountsWhatIsPlaced()
+    {
+        var seen = new List<string>();
+        var rendered = NotificationMessage.Render(Rule(null), Digest(Said(2, 2, "line\nbreak", "a.b")), v =>
+        {
+            seen.Add(v);
+            return $"<{v}>";
+        });
+
+        rendered.Should().Be($"Bellhop alert digest: notification rule <dead-letters> (<deadLettered>) suppressed 2 deliveries over its cap during its cooldown, for 2 subjects: <line{Backslash}u000abreak>, <a.b>.");
+        seen.Should().Equal("dead-letters", "deadLettered", $"line{Backslash}u000abreak", "a.b");
+
+        // 49 dots in each 100-character subject: defanged, each places 149 characters, so fewer fit the budget.
+        var dotted = Enumerable.Range(0, 40).Select(i => $"{i:D2}" + string.Concat(Enumerable.Repeat("x.", 49))).ToList();
+        dotted.Should().OnlyContain(s => s.Length == 100);
+        var plain = NotificationMessage.Render(Rule(null), Digest(Said(40, 40, [.. dotted])), static v => v);
+        var defanged = NotificationMessage.Render(Rule(null), Digest(Said(40, 40, [.. dotted])), NotificationMessage.Defang);
+
+        plain.Should().EndWith(" and 11 more.", "100 + 28 * 102 characters fit: 29 subjects");
+        defanged.Should().EndWith(" and 21 more.", "149 + 18 * 151 characters fit: 19 subjects");
+    }
+
+    private static NotificationDigest Said(int deliveries, int subjectCount, params string[] subjects) =>
+        new() { SuppressedDeliveries = deliveries, SuppressedSubjects = subjectCount, Subjects = subjects };
+
+    private static NotificationDelivery Digest(NotificationDigest? digest, string rule = "dead-letters") => new()
+    {
+        Id = 43,
+        Rule = rule,
+        Subject = NotificationDelivery.DigestSubject,
+        State = NotificationDeliveryState.Pending,
+        IsDigest = true,
+        Digest = digest,
+        CreatedAt = Created,
+        UpdatedAt = Created,
+        Node = "node-1",
+    };
 }

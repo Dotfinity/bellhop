@@ -116,6 +116,29 @@ public sealed class NotificationBodiesTests
     }
 
     [Fact]
+    [Trait("Req", "REQ-414")]
+    [Trait("Req", "TECH-115")]
+    [Trait("Req", "TECH-116")]
+    [Trait("Req", "TECH-117")]
+    public void ADigest_PlacesItsSubjectsAsValues_InSlackEscapedAndDefanged_InTeamsDefanged_AndTheEnvelopeSaysItIsADigest()
+    {
+        const string Opening = "Bellhop alert digest: notification rule rule (deadLettered) suppressed 3 deliveries over its cap during its cooldown, for 2 subjects: ";
+        var digest = Delivery("rule", NotificationDelivery.DigestSubject) with
+        {
+            IsDigest = true,
+            Digest = new() { SuppressedDeliveries = 3, SuppressedSubjects = 2, Subjects = ["<!channel>", "a@evil.example"] },
+        };
+
+        SlackText(Rule(), digest).Should().Be(Opening + $"&lt;!channel&gt;, a@{Zwsp}evil.{Zwsp}example.", "the digest's literal text is kept, its subjects are values");
+        TeamsText(Rule(), digest).Should().Be(Opening + $"<!channel>, a@{Zwsp}evil.{Zwsp}example.");
+        var envelope = Json(NotificationBodies.Webhook(Rule(), digest, attempt: 2));
+        (envelope.GetProperty("isDigest").GetBoolean(), envelope.GetProperty("isTest").GetBoolean(), envelope.GetProperty("subject").GetString())
+            .Should().Be((true, false, NotificationDelivery.DigestSubject));
+        envelope.GetProperty("message").GetString().Should().Be(Opening + "<!channel>, a@evil.example.", "the generic webhook's receiver decides what its message means");
+        envelope.EnumerateObject().Should().HaveCount(9);
+    }
+
+    [Fact]
     [Trait("Req", "TECH-116")]
     public void SlacksBody_TurnsOffMarkdownParsingMentionsAndUnfurls_WhateverTheMessage()
     {
@@ -211,7 +234,8 @@ public sealed class NotificationBodiesTests
         var root = Json(body);
         (root.GetProperty("rule").GetString(), root.GetProperty("subject").GetString()).Should().Be((rule, subject), "the stored values round-trip");
         root.GetProperty("message").GetString().Should().Be(message);
-        root.EnumerateObject().Should().HaveCount(8, "no value added a member");
+        (root.GetProperty("isTest").GetBoolean(), root.GetProperty("isDigest").GetBoolean()).Should().Be((false, false));
+        root.EnumerateObject().Should().HaveCount(9, "no value added a member");
     }
 
     // No raw '<' or '>', and every '&' starts one of Slack's three escapes.
