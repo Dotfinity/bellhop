@@ -185,7 +185,7 @@ public sealed class DeadLetterNotificationTests
         var onA1 = await a1.EnqueueSyncCrmAsync(options: new EnqueueOptions { MaxAttempts = 1, Queue = "a1" });
         var onA2 = await a2.EnqueueSyncCrmAsync(options: new EnqueueOptions { MaxAttempts = 1, Queue = "a2" });
         await lifecycle.DeadLetterAsync(a2, onA2);
-        a2.Queued().Should().BeEmpty("a2 does not hold the lease, so it keeps no dead-letter for a pass");
+        a2.Duty().HeldLease.Should().BeNull("a2 does not hold the lease, so it has none to queue the dead-letter under");
         await lifecycle.DeadLetterAsync(a1, onA1);
         await lifecycle.RunUntilFiredAsync(onA1);
         await lifecycle.RunPassesAsync(3);
@@ -196,6 +196,7 @@ public sealed class DeadLetterNotificationTests
         a2.Logged("NotificationRulesEvaluated").Should().BeEmpty("only the holder evaluates the rules");
         lifecycle.Deliveries().Should().OnlyContain(d => d.Node == a1.Id, "only the lease holder creates deliveries");
         lifecycle.DeliveriesFor(onA1).Should().ContainSingle();
+        lifecycle.DeliveriesFor(onA2).Should().BeEmpty("a2's dead-letter fired no rule on either node");
         var delivery = a1.Created().Should().ContainSingle().Subject;
         (delivery.Subject, delivery.State, delivery.Node).Should().Be((onA1.Value, NotificationDeliveryState.Pending, a1.Id));
     }

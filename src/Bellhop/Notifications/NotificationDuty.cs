@@ -33,8 +33,9 @@ namespace Bellhop.Notifications;
 /// <para>
 /// An evaluation fires the rules that watch dead-lettering for the jobs this node dead-lettered while it held the lease,
 /// which <see cref="DeadLettered"/> queued, and then ends the rule cooldowns that have ended, creating their digests.
-/// The store decides each delivery's state, so a firing repeated after a lost answer is suppressed as a duplicate.
-/// Losing or releasing the lease drops the queued jobs: the next holder sees only its own dead-letters.
+/// Each job is queued with its lease's token, and a pass fires only the jobs queued under its own, discarding the rest:
+/// jobs queued under a lease the node lost or released are never fired, and the next holder sees only its own
+/// dead-letters. A pass that retries a job after a partial failure fires only the rules not yet written for it.
 /// </para>
 /// <para>
 /// The duty starts and stops its <see cref="NotificationSender"/>, which sends the due deliveries while the duty holds
@@ -69,6 +70,11 @@ internal sealed class NotificationDuty(
     // sender reads the lease, so it is written and read with Volatile.
     private NotificationLease? _lease;
     private IReadOnlyList<PublishedNotificationRule>? _published;
+
+    // The queue's front job, by its lease's token, and the rules already written for it, so a retry after a partial
+    // failure fires only the rest. Only the loop uses them.
+    private (string LeaseToken, JobId JobId)? _front;
+    private readonly HashSet<string> _frontWritten = new(NotificationRule.NameComparer);
 
     /// <summary>The rules the node evaluates while it holds the lease.</summary>
     /// <exception cref="InvalidOperationException">A configured rule is not valid.</exception>
@@ -121,15 +127,15 @@ internal sealed class NotificationDuty(
     }
 
     /// <summary>
-    /// Queues a job this node dead-lettered for the next pass, while this node holds the lease and a rule watches
-    /// dead-lettering; otherwise does nothing. The dead-letter path calls it, so it is cheap and never throws.
+    /// Queues a job this node dead-lettered for the next pass, under the lease this node holds, while it holds one and a
+    /// rule watches dead-lettering; otherwise does nothing. The dead-letter path calls it, so it is cheap.
     /// </summary>
     public void DeadLettered(JobId jobId)
     {
         // Rules are read only while the lease is held: by then they were built, so reading them cannot throw.
-        if (HeldLease is not null && rules.Current.Any(r => r.Rule.Trigger == NotificationTrigger.DeadLettered))
+        if (HeldLease is { } lease && rules.Current.Any(r => r.Rule.Trigger == NotificationTrigger.DeadLettered))
         {
-            deadLetters.Add(jobId);
+            deadLetters.Add(lease.Token, jobId);
         }
     }
 
@@ -276,15 +282,15 @@ internal sealed class NotificationDuty(
     }
 
     /// <summary>
-    /// Fires every rule that watches dead-lettering for the earliest queued dead-letters, the job's id as the subject. A
-    /// dead-letter leaves the queue only once all its firings were written, so one whose write failed is fired again next
-    /// pass, where the store suppresses what was already created as a duplicate.
+    /// Fires every rule that watches dead-lettering for the earliest dead-letters queued under the pass's lease, the job's
+    /// id as the subject, after discarding those queued under another. A dead-letter leaves the queue only once all its
+    /// firings were written; until then the next pass fires it again, for the rules not yet written.
     /// </summary>
     /// <returns>False when the store refused a write because the lease is no longer held under the token.</returns>
     private async Task<bool> FireDeadLettersAsync(
         IJobStore store, string token, IReadOnlyList<PublishedNotificationRule> current, CancellationToken stopping)
     {
-        var queued = deadLetters.Peek(MaxDeadLettersPerPass);
+        var queued = deadLetters.Peek(token, MaxDeadLettersPerPass);
         if (queued.Count == 0)
         {
             return true;
@@ -292,37 +298,46 @@ internal sealed class NotificationDuty(
 
         var watching = current.Where(r => r.Rule.Trigger == NotificationTrigger.DeadLettered).Select(r => r.Rule).ToList();
         var cap = options.Value.NotificationMaxDeliveriesPerCooldown;
-        var fired = 0;
-        try
+        foreach (var jobId in queued)
         {
-            foreach (var jobId in queued)
+            if (_front != (token, jobId))
             {
-                foreach (var rule in watching)
-                {
-                    var firing = new NotificationFiring
-                    {
-                        Rule = rule.Name,
-                        Subject = jobId.Value,
-                        Cooldown = rule.Cooldown,
-                        MaxDeliveriesPerCooldown = cap,
-                    };
-                    if (await store.CreateRuleNotificationDeliveryAsync(token, firing, stopping).ConfigureAwait(false) is not { } created)
-                    {
-                        return false;
-                    }
-
-                    Created(created, cap);
-                }
-
-                fired++;
+                _front = (token, jobId);
+                _frontWritten.Clear();
             }
 
-            return true;
+            foreach (var rule in watching)
+            {
+                if (_frontWritten.Contains(rule.Name))
+                {
+                    continue;
+                }
+
+                var firing = new NotificationFiring
+                {
+                    Rule = rule.Name,
+                    Subject = jobId.Value,
+                    Cooldown = rule.Cooldown,
+                    MaxDeliveriesPerCooldown = cap,
+                };
+
+                // A write whose answer was lost is not recorded as written, so the next pass writes it again; the subject
+                // cooldown it opened makes that repeat a duplicate.
+                if (await store.CreateRuleNotificationDeliveryAsync(token, firing, stopping).ConfigureAwait(false) is not { } created)
+                {
+                    return false;
+                }
+
+                _frontWritten.Add(rule.Name);
+                Created(created, cap);
+            }
+
+            deadLetters.RemoveFirst();
+            _front = null;
+            _frontWritten.Clear();
         }
-        finally
-        {
-            deadLetters.Remove(fired);
-        }
+
+        return true;
     }
 
     private void Created(NotificationDelivery created, int cap)
@@ -377,7 +392,6 @@ internal sealed class NotificationDuty(
     {
         Volatile.Write(ref _lease, null);
         _published = null;
-        deadLetters.Clear();
         BellhopLog.NotificationLeaseLost(logger);
     }
 
@@ -390,7 +404,6 @@ internal sealed class NotificationDuty(
 
         Volatile.Write(ref _lease, null);
         _published = null;
-        deadLetters.Clear();
         using var limit = new CancellationTokenSource(StoreCallLimit, time);
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
         try

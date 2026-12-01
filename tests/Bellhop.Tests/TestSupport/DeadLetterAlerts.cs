@@ -86,9 +86,15 @@ internal static class DeadLetterAlerts
 
     public static NotificationDuty Duty(this LifecycleNode node) => node.Node.Host.Services.GetRequiredService<NotificationDuty>();
 
-    /// <summary>The dead-letters the node's alerts hold for its next pass.</summary>
+    /// <summary>The node's queue of dead-letters for its alerts, which tests can also add to under a token of their choice.</summary>
+    public static DeadLetterNotifications Queue(this LifecycleNode node) => node.Node.Host.Services.GetRequiredService<DeadLetterNotifications>();
+
+    /// <summary>
+    /// The dead-letters the node's next pass fires the rules for, under the lease the node holds; none while it holds
+    /// none. As a pass does, the read discards those queued under any other lease.
+    /// </summary>
     public static IReadOnlyList<JobId> Queued(this LifecycleNode node) =>
-        node.Node.Host.Services.GetRequiredService<DeadLetterNotifications>().Peek(DeadLetterNotifications.Capacity);
+        node.Duty().HeldLease is { } lease ? node.Queue().Peek(lease.Token, DeadLetterNotifications.Capacity) : [];
 
     /// <summary>The deliveries the node's firings created, in order, each as the store decided it at its creation.</summary>
     public static IReadOnlyList<NotificationDelivery> Created(this LifecycleNode node) =>
