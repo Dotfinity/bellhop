@@ -56,6 +56,10 @@ public sealed class NamespaceHostTests(PostgresServer server)
                 "both applications ran their jobs",
                 () => hosts.ForEach(h => h.Clock.Advance(Poll)),
                 TimeSpan.FromSeconds(60));
+            // A node records a job's success after its handler returns, so the last one may still be Processing here.
+            await Polling.UntilAsync(
+                async () => await db.ScalarAsync<long>($"SELECT count(*) FROM bellhop.jobs WHERE state = {(int)JobState.Succeeded}") >= 2 * JobsPerApp,
+                "every job's success is recorded");
 
             foreach (var (ns, recorder) in new[] { ("a", ranA), ("b", ranB) })
             {
