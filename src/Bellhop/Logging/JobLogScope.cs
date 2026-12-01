@@ -9,6 +9,10 @@ namespace Bellhop.Logging;
 /// The job's identity as structured scope values, which providers that read scopes attach to each entry, and the run's
 /// capture of log lines, which the capture provider finds through this scope.
 /// </summary>
+/// <remarks>
+/// A scope pushed around a whole inline run captures nothing until the execution attaches its capture, so the run's
+/// claim and outcome lines stay out of every captured log, and the execution's lines carry the job's identity once.
+/// </remarks>
 internal sealed class JobLogScope(
     JobId jobId, string jobName, int attempt, string queue, string? correlationId, JobLogCapture? capture = null)
     : IReadOnlyList<KeyValuePair<string, object?>>
@@ -23,8 +27,10 @@ internal sealed class JobLogScope(
     // tasks the handler started included.
     private readonly AsyncLocal<bool> _pushed = new();
 
-    /// <summary>The run's capture; null when capture is off for the run.</summary>
-    public JobLogCapture? Capture { get; } = capture;
+    private JobLogCapture? _capture = capture;
+
+    /// <summary>The run's capture; null when capture is off for the run, or while none is attached.</summary>
+    public JobLogCapture? Capture => Volatile.Read(ref _capture);
 
     /// <summary>Whether the calling flow already runs inside this scope, pushed by <see cref="Push"/>.</summary>
     public bool IsPushed => _pushed.Value;
@@ -52,6 +58,16 @@ internal sealed class JobLogScope(
         return pushed;
     }
 
+    /// <summary>
+    /// Leads the lines written in this scope to <paramref name="capture"/> until the returned handle is disposed, which
+    /// leaves the scope capturing nothing.
+    /// </summary>
+    public IDisposable Attach(JobLogCapture? capture)
+    {
+        Volatile.Write(ref _capture, capture);
+        return new Attached(this);
+    }
+
     public IEnumerator<KeyValuePair<string, object?>> GetEnumerator()
     {
         for (var i = 0; i < Count; i++)
@@ -66,4 +82,9 @@ internal sealed class JobLogScope(
         correlationId is null
             ? string.Create(CultureInfo.InvariantCulture, $"Job {jobId.Value} ({jobName}), attempt {attempt}, queue {queue}")
             : string.Create(CultureInfo.InvariantCulture, $"Job {jobId.Value} ({jobName}), attempt {attempt}, queue {queue}, correlation id {correlationId}");
+
+    private sealed class Attached(JobLogScope scope) : IDisposable
+    {
+        public void Dispose() => Volatile.Write(ref scope._capture, null);
+    }
 }

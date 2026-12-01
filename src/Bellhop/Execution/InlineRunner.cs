@@ -58,6 +58,11 @@ namespace Bellhop.Execution;
 /// never the caller's activity, and the started, succeeded, failed, retried and dead-lettered counters, the scheduling
 /// lag and the execution's duration. It holds no worker slot, so the active-workers gauge does not count it.
 /// </para>
+/// <para>
+/// Every line of a run, from its claim to its outcome's events, is written in the job's own log scope, so a run nested in
+/// another job's handler files none of them to that job's captured log. The execution attaches its capture to that
+/// scope, rather than pushing a second one, so only its lines reach the job's own log, each carrying the job once.
+/// </para>
 /// </remarks>
 internal sealed class InlineRunner(
     IOptions<BellhopOptions> options,
@@ -317,6 +322,11 @@ internal sealed class InlineRunner(
         IJobStore store, ClaimedJob claimed, bool retry, CancellationToken ct)
     {
         var job = claimed.Job;
+
+        // The job's own scope, capturing nothing, from its claim to its outcome: run inside another job's handler, this
+        // bookkeeping, whose failure line can quote the job's [Sensitive] values, would otherwise go to that job's log.
+        var jobScope = new JobLogScope(job.Id, job.Name, job.Attempt, job.Queue, job.CorrelationId);
+        using var jobScopeEntry = jobScope.Push(logger);
         BellhopLog.JobClaimed(logger, job.Id, job.Name, job.Attempt, job.LeaseExpiresAt);
         metrics.Started(job, claimed.Waited);
 
@@ -330,7 +340,7 @@ internal sealed class InlineRunner(
         {
             await events.StartedAsync(EventOf(job), ct).ConfigureAwait(false);
             var started = time.GetTimestamp();
-            var outcome = await executor.ExecuteAsync(store, claimed, activity?.Context ?? stored, ct).ConfigureAwait(false);
+            var outcome = await executor.ExecuteAsync(store, claimed, activity?.Context ?? stored, jobScope, ct).ConfigureAwait(false);
             var duration = time.GetElapsedTime(started);
             try
             {

@@ -44,10 +44,14 @@ internal sealed class JobExecutor(
     /// <param name="store">The store the job was claimed from, which the tags the handler adds are written to.</param>
     /// <param name="claimed">The claimed job, with the lease token its tag and progress writes present.</param>
     /// <param name="traceContext">The trace context the job's context exposes: its execution's span, when there is one.</param>
+    /// <param name="runScope">
+    /// The job's log scope the caller already pushed around the whole run, which the execution attaches its capture to
+    /// instead of pushing a scope of its own; null to push its own.
+    /// </param>
     /// <param name="ct">The token the handler is given, which its progress writes use too.</param>
     /// <returns>Why the execution failed, which is not thrown, the parameters it set, and the result it returned.</returns>
     public async Task<ExecutionOutcome> ExecuteAsync(
-        IJobStore store, ClaimedJob claimed, ActivityContext traceContext, CancellationToken ct)
+        IJobStore store, ClaimedJob claimed, ActivityContext traceContext, JobLogScope? runScope, CancellationToken ct)
     {
         var job = claimed.Job;
         if (!jobs.TryResolve(job.Name, out var registration))
@@ -67,7 +71,7 @@ internal sealed class JobExecutor(
             masker = MaskerFor(registration, job);
             var progress = new ProgressWriter(store, job.Id, claimed.LeaseToken, masker, logger, ct);
             capture = CaptureFor(store, claimed, registration, masker);
-            var logScope = new JobLogScope(job.Id, job.Name, job.Attempt, job.Queue, job.CorrelationId, capture);
+            var logScope = runScope ?? new JobLogScope(job.Id, job.Name, job.Attempt, job.Queue, job.CorrelationId, capture);
             var handlerLogger = loggers.CreateLogger(registration.HandlerType.FullName ?? registration.HandlerType.Name);
             context = CreateContext(
                 job,
@@ -77,8 +81,9 @@ internal sealed class JobExecutor(
                 (tag, token) => store.AddJobTagAsync(job.Id, claimed.LeaseToken, tag, token));
 
             // One scope for the whole execution, so every line written during it, through any logger of the factory and
-            // from tasks the handler starts, carries the job's identity and reaches its capture.
-            logScopeEntry = logScope.Push(handlerLogger);
+            // from tasks the handler starts, carries the job's identity and reaches its capture. The caller's, when it
+            // pushed one, so no line carries the identity twice.
+            logScopeEntry = runScope is null ? logScope.Push(handlerLogger) : runScope.Attach(capture);
         }
         catch (Exception exception)
         {

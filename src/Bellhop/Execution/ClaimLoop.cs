@@ -763,7 +763,7 @@ internal sealed class ClaimLoop(
 
         // On a thread of its own, so a handler that blocks without awaiting can still be abandoned.
         var execution = Task.Run(
-            () => executor.ExecuteAsync(store, run.Claimed, traceContext, timeout.Token), CancellationToken.None);
+            () => executor.ExecuteAsync(store, run.Claimed, traceContext, runScope: null, timeout.Token), CancellationToken.None);
         run.Started(execution);
         var ended = await timeout.WaitAsync(
             execution,
