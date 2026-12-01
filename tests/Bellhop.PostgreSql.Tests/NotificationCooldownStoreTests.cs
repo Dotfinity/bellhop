@@ -199,8 +199,12 @@ public sealed class NotificationCooldownStoreTests(PostgresServer server)
     [Trait("Req", "TECH-31")]
     public async Task ADigest_IsCreatedOnceWhenTheRuleCooldownEnds_SayingHowManyAndForWhichSubjects_AndIsSentLikeAnyDelivery()
     {
+        // The check reads the digest as due right after creating it, both by now(): the Docker VM's clock can step back
+        // between the two statements, so the store's sessions see a now() the test froze.
         await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
+        await using var migrated = await db.CreateMigratedStoreAsync();
+        var now = await FrozenNow.InstallAsync(db);
+        await using var store = now.CreateStore();
         await NotificationCooldownStoreChecks.ADigest_IsCreatedOnceWhenTheRuleCooldownEnds_SayingHowManyAndForWhichSubjects_AndIsSentLikeAnyDeliveryAsync(store, PassTime(db));
     }
 
