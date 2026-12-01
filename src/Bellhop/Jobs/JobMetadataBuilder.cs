@@ -144,6 +144,18 @@ public sealed class JobMetadataBuilder
         return this;
     }
 
+    /// <summary>
+    /// Turns the capture of log lines on or off for jobs of this type, as <see cref="CaptureLogsAttribute"/> does, winning
+    /// over the attribute. <see cref="BellhopOptions.CapturedLogLevel"/> set to None turns capture off whatever this says.
+    /// </summary>
+    /// <param name="capture">Whether the log lines of jobs of this type are kept with the job.</param>
+    /// <returns>This builder.</returns>
+    public JobMetadataBuilder CaptureLogs(bool capture = true)
+    {
+        Metadata = Metadata with { CaptureLogs = capture };
+        return this;
+    }
+
     // The public fluent form of [Recurring] is AddRecurring on the AddBellhop builder, which lands here.
     internal JobMetadataBuilder Recurring(string name, ISchedule schedule, object? job = null, RecurringJobOptions? options = null)
     {

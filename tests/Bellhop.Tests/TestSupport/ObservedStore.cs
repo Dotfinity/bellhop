@@ -840,8 +840,37 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct) =>
         inner.AddJobTagAsync(jobId, leaseToken, tag, ct);
 
-    public Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct) =>
-        inner.AppendJobLogAsync(jobId, leaseToken, append, ct);
+    /// <summary>Every AppendJobLogAsync call that reached this store, in order, failed or held ones included.</summary>
+    public ConcurrentQueue<(JobId JobId, JobLogAppend Append)> LogAppends { get; } = new();
+
+    /// <summary>What each AppendJobLogAsync call answered, in the order they ended; a null outcome for one that threw.</summary>
+    public ConcurrentQueue<(JobId JobId, JobLogAppendOutcome? Outcome)> LogAppendAnswers { get; } = new();
+
+    /// <summary>
+    /// Awaited with each log append before the inner store stores it, so a test can hold the write, or fail it by throwing,
+    /// as a slow or broken store would.
+    /// </summary>
+    public Func<JobId, JobLogAppend, Task>? BeforeAppend { get; set; }
+
+    public async Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct)
+    {
+        LogAppends.Enqueue((jobId, append));
+        JobLogAppendOutcome? outcome = null;
+        try
+        {
+            if (BeforeAppend is { } before)
+            {
+                await before(jobId, append);
+            }
+
+            outcome = await inner.AppendJobLogAsync(jobId, leaseToken, append, ct);
+            return outcome.Value;
+        }
+        finally
+        {
+            LogAppendAnswers.Enqueue((jobId, outcome));
+        }
+    }
 
     public Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct) => inner.GetJobLogAsync(jobId, ct);
 

@@ -4,6 +4,7 @@ using Bellhop.Execution;
 using Bellhop.Health;
 using Bellhop.Hosting;
 using Bellhop.Jobs;
+using Bellhop.Logging;
 using Bellhop.Nodes;
 using Bellhop.Scheduling;
 using Bellhop.Serialization;
@@ -11,6 +12,7 @@ using Bellhop.Storage;
 using Bellhop.Telemetry;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 #pragma warning disable IDE0130 // In the namespace it extends, so AddBellhop needs no using.
@@ -82,6 +84,10 @@ public static class BellhopServiceCollectionExtensions
         services.TryAddSingleton<BellhopTracing>();
         services.TryAddSingleton<QueueDepths>();
         services.TryAddSingleton<BellhopMetrics>();
+
+        // Captures the lines written during job runs. The application's logger factory creates it, so it takes no services;
+        // logging itself is the host's, as for every logger Bellhop uses.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<ILoggerProvider, JobLogCaptureProvider>());
         registration.AddStoreServices(services);
         services.TryAddSingleton(_ => BuildTooling.FromEntryAssembly());
 

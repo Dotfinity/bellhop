@@ -131,7 +131,11 @@ public sealed class JobContext
     /// </summary>
     public ActivityContext TraceContext { get; }
 
-    /// <summary>Gets a logger whose entries carry the job's id, name and attempt in a logging scope.</summary>
+    /// <summary>
+    /// Gets a logger whose entries carry the job's id, name, attempt, queue and correlation id in a logging scope, and are
+    /// kept in the job's captured log (<see cref="BellhopOptions.CapturedLogLevel"/>); its category is the handler type's
+    /// full name.
+    /// </summary>
     public ILogger Logger { get; }
 
     /// <summary>

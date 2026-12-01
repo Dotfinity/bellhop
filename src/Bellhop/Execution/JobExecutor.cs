@@ -16,7 +16,8 @@ namespace Bellhop.Execution;
 /// <summary>
 /// Runs one execution of a claimed job: a dependency-injection scope of its own, the job read from its payload, the
 /// execution middleware registered for its type and then its handler, all resolved in that scope, with a
-/// <see cref="JobContext"/> that the context accessor exposes.
+/// <see cref="JobContext"/> that the context accessor exposes, inside a log scope that carries the job's identity and
+/// leads the lines written during the run to its captured log.
 /// </summary>
 /// <remarks>
 /// Only <see cref="IServiceProvider"/> and its scopes are used, so any container with an IServiceProviderFactory works.
@@ -31,6 +32,7 @@ internal sealed class JobExecutor(
     JobContextAccessor accessor,
     IOptions<BellhopOptions> options,
     ILoggerFactory loggers,
+    TimeProvider time,
     ILogger<JobExecutor> logger)
 {
     // Lazy, so a job type's filter is asked once even when its first executions start together. An answer is kept only
@@ -56,17 +58,32 @@ internal sealed class JobExecutor(
         }
 
         JobContext context;
+        JobLogCapture? capture;
+        IDisposable? logScopeEntry;
         try
         {
             var progress = new ProgressWriter(store, job.Id, claimed.LeaseToken, logger, ct);
+            capture = CaptureFor(store, claimed, registration);
+            var logScope = new JobLogScope(job.Id, job.Name, job.Attempt, job.Queue, job.CorrelationId, capture);
+            var handlerLogger = loggers.CreateLogger(registration.HandlerType.FullName ?? registration.HandlerType.Name);
             context = CreateContext(
-                job, registration, traceContext, progress.ReportAsync, (tag, token) => store.AddJobTagAsync(job.Id, claimed.LeaseToken, tag, token));
+                job,
+                traceContext,
+                new JobLogger(handlerLogger, logScope),
+                progress.ReportAsync,
+                (tag, token) => store.AddJobTagAsync(job.Id, claimed.LeaseToken, tag, token));
+
+            // One scope for the whole execution, so every line written during it, through any logger of the factory and
+            // from tasks the handler starts, carries the job's identity and reaches its capture.
+            logScopeEntry = logScope.Push(handlerLogger);
         }
         catch (Exception exception)
         {
             // Returned, not thrown, so the node holds the slot until the lease ends, as for any failed execution.
             return new ExecutionOutcome(exception, Parameters: null);
         }
+
+        using var logScoped = logScopeEntry;
 
         // Entered before the scope exists, so services the handler's constructor resolves already see the context.
         using var current = accessor.Enter(context);
@@ -112,6 +129,12 @@ internal sealed class JobExecutor(
             BellhopLog.ExecutionScopeDisposalFailed(logger, job.Id, job.Name, exception);
         }
 
+        // Before the outcome is written, so a job's log holds every line its run kept once its attempt has ended.
+        if (capture is not null)
+        {
+            await capture.CloseAsync().ConfigureAwait(false);
+        }
+
         return new ExecutionOutcome(failure, context.Parameters.TakeChanges(), failure is null ? result : null);
     }
 
@@ -147,10 +170,24 @@ internal sealed class JobExecutor(
         }
     }
 
+    /// <summary>The run's capture of log lines; null when capture is off globally or for the job's type.</summary>
+    private JobLogCapture? CaptureFor(IJobStore store, ClaimedJob claimed, JobRegistration registration)
+    {
+        var settings = options.Value;
+        if (settings.CapturedLogLevel == LogLevel.None || jobs.GetMetadata(registration).CaptureLogs == false)
+        {
+            return null;
+        }
+
+        var job = claimed.Job;
+        return new JobLogCapture(
+            store, job.Id, claimed.LeaseToken, job.Attempt, settings.CapturedLogLevel, settings.CapturedLogLimit, time, logger);
+    }
+
     private JobContext CreateContext(
         JobInfo job,
-        JobRegistration registration,
         ActivityContext traceContext,
+        ILogger jobLogger,
         Func<double, string?, Task> reportProgress,
         Func<string, CancellationToken, Task<bool>> storeTag)
     {
@@ -168,7 +205,7 @@ internal sealed class JobExecutor(
             job.CorrelationId,
             new JobParameters(serializer, ReadStoredParameters(job)),
             traceContext,
-            new JobLogger(loggers.CreateLogger(registration.HandlerType.FullName ?? registration.HandlerType.Name), new JobLogScope(job.Id, job.Name, job.Attempt)),
+            jobLogger,
             reportProgress,
             storeTag);
     }

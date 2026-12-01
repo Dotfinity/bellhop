@@ -113,15 +113,18 @@ public sealed class BellhopOptions
     public long ResultSizeLimit { get; set; } = 1024 * 1024;
 
     /// <summary>
-    /// The lowest level of the log lines a job writes through its context's logger that are kept with the job;
-    /// <see cref="LogLevel.Information"/> by default, and <see cref="LogLevel.None"/> keeps none. This preview does not
-    /// keep log lines yet; the option only holds the setting.
+    /// The lowest level of the log lines written during a job's run, through its context's logger or any other logger of
+    /// the application's logger factory, that are kept with the job; <see cref="LogLevel.Information"/> by default, and
+    /// <see cref="LogLevel.None"/> keeps none for any job. The factory's filter rules apply first, so a level they filter
+    /// out is not kept either. <see cref="CaptureLogsAttribute"/> turns capture off for one job type.
     /// </summary>
     public LogLevel CapturedLogLevel { get; set; } = LogLevel.Information;
 
     /// <summary>
-    /// The most log text, in bytes, kept per job; 256 KB (262,144 bytes) by default, at least 1. This preview does not
-    /// keep log lines yet; the option only holds the setting.
+    /// The most log text, in bytes, kept per job across all of its attempts; 256 KB (262,144 bytes) by default, at least
+    /// 1. A line counts the UTF-8 bytes of its category, message, exception and property keys and values. The first lines
+    /// are kept: the first line that does not fit, and every line after it, is dropped, and the log is marked as
+    /// truncated.
     /// </summary>
     public long CapturedLogLimit { get; set; } = 256 * 1024;
 

@@ -36,6 +36,9 @@ internal sealed record JobMetadata
 
     public bool? LongRunning { get; init; }
 
+    /// <summary>Whether the type's log lines are captured; null leaves capture on.</summary>
+    public bool? CaptureLogs { get; init; }
+
     /// <summary>The tags every job of the type carries, checked and each once; only attributes set them.</summary>
     public IReadOnlyList<string>? Tags { get; init; }
 
@@ -66,6 +69,7 @@ internal sealed record JobMetadata
             ConcurrencyKey = ConcurrencyKey ?? fallback.ConcurrencyKey,
             RateLimitKey = RateLimitKey ?? fallback.RateLimitKey,
             LongRunning = LongRunning ?? fallback.LongRunning,
+            CaptureLogs = CaptureLogs ?? fallback.CaptureLogs,
             Tags = Tags ?? fallback.Tags,
             Recurring = recurring.AsReadOnly(),
         };
@@ -185,6 +189,7 @@ internal sealed record JobMetadata
             ConcurrencyKey = concurrency?.Key,
             RateLimitKey = rateLimit?.Key,
             LongRunning = jobType.GetCustomAttribute<LongRunningAttribute>(inherit: false) is null ? null : true,
+            CaptureLogs = jobType.GetCustomAttribute<CaptureLogsAttribute>(inherit: false)?.Capture,
             Tags = tags,
             Recurring = recurring.AsReadOnly(),
         };

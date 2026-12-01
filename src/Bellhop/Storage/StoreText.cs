@@ -49,4 +49,52 @@ internal static class StoreText
 
         return null;
     }
+
+    /// <summary>
+    /// The text with each NUL character and unpaired surrogate replaced by U+FFFD, so every store can keep it; the same
+    /// instance when it holds neither. Length is unchanged, so a limit checked before still holds.
+    /// </summary>
+    public static string Repair(string text)
+    {
+        var first = FindUnstorable(text, 0);
+        if (first < 0)
+        {
+            return text;
+        }
+
+        return string.Create(text.Length, (text, first), static (chars, state) =>
+        {
+            var (source, at) = state;
+            source.AsSpan().CopyTo(chars);
+            while (at >= 0)
+            {
+                chars[at] = '�';
+                at = FindUnstorable(source, at + 1);
+            }
+        });
+    }
+
+    /// <summary>The position of the first NUL character or unpaired surrogate at or after <paramref name="start"/>; -1 when none.</summary>
+    private static int FindUnstorable(string text, int start)
+    {
+        for (var i = start; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c == '\0')
+            {
+                return i;
+            }
+
+            if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+            {
+                i++;
+            }
+            else if (char.IsSurrogate(c))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
 }

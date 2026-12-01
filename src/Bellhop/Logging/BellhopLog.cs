@@ -1261,4 +1261,15 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2291, EventName = "ProgressWriteStillFailing", Level = LogLevel.Debug,
         Message = "Bellhop again could not store a progress report of job {JobId}, so the report is dropped.")]
     public static partial void ProgressWriteStillFailing(ILogger logger, JobId jobId, Exception exception);
+
+    [LoggerMessage(EventId = 2292, EventName = "CapturedLogTruncated", Level = LogLevel.Information,
+        Message = "The captured log of job {JobId} is full: it reached CapturedLogLimit ({Limit} bytes), at this attempt " +
+            "({Attempt}) or an earlier one, so the attempt's later lines are not kept; they still reach every other logging " +
+            "provider. Each attempt that finds the log full logs this once.")]
+    public static partial void CapturedLogTruncated(ILogger logger, JobId jobId, long limit, int attempt);
+
+    [LoggerMessage(EventId = 2293, EventName = "CapturedLogWriteFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not store captured log lines of job {JobId}, so the run's later lines are not kept, and the " +
+            "log is marked where it was cut, if the store can still be written.")]
+    public static partial void CapturedLogWriteFailed(ILogger logger, JobId jobId, Exception exception);
 }

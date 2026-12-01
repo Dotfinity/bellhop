@@ -248,6 +248,8 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2280 | CorrelationIdSourceRejected | Warning | The correlation id from the {Source} was not used, as it is not a valid correlation id: {Problem} The job takes its correlation id from the next source. The value is not logged, as it may be a client's text. |
 | 2290 | ProgressWriteFailed | Warning | Bellhop could not store a progress report of job {JobId}, so the report is dropped; the handler goes on, and its next report is written as usual. Later failures of the same run are logged at Debug as ProgressWriteStillFailing. |
 | 2291 | ProgressWriteStillFailing | Debug | Bellhop again could not store a progress report of job {JobId}, so the report is dropped. |
+| 2292 | CapturedLogTruncated | Information | The captured log of job {JobId} is full: it reached CapturedLogLimit ({Limit} bytes), at this attempt ({Attempt}) or an earlier one, so the attempt's later lines are not kept; they still reach every other logging provider. Each attempt that finds the log full logs this once. |
+| 2293 | CapturedLogWriteFailed | Warning | Bellhop could not store captured log lines of job {JobId}, so the run's later lines are not kept, and the log is marked where it was cut, if the store can still be written. |
 
 ### Bellhop.Dashboard
 

@@ -75,6 +75,7 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\CapturedLog.cs" Link="Shared\CapturedLog.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\TagPropertyRun.cs" Link="Shared\TagPropertyRun.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\FlowTesting.cs" Link="Shared\FlowTesting.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\LogJobs.cs" Link="Shared\LogJobs.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RecordingEnqueueMiddleware.cs" Link="Shared\RecordingEnqueueMiddleware.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\BatchPropertyRun.cs" Link="Shared\BatchPropertyRun.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\ClaimByIdThrottleStoreChecks.cs" Link="Shared\ClaimByIdThrottleStoreChecks.cs" />
