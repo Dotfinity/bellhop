@@ -187,7 +187,7 @@ Query plans on 144,000 jobs: the default namespace's claim keeps main's plan sha
 - **Code review** (dotnet-code-reviewer) found no critical issue and nothing that lets one namespace see or claim another's job. Fixed:
   - **H1, the schema before the namespaces migration:** with `AutoMigrate` off, a node of this release accepted the version before it and then failed every statement there. ST-044 since brought `StoreSchema.MinimumVersion`; the PostgreSQL store now reports 13, so such a node refuses to start, and `docs/production.md` says so.
   - **M1:** the user docs and these Notes.
-  - **M2:** the lock migration 11 holds on `jobs` while it builds two indexes is documented.
+  - **M2:** the lock migration 13 holds on `jobs` while it builds two indexes is documented.
   - **M3:** a declared recurring job whose name another namespace holds no longer aborts a running node's reconcile pass, or a configuration reload. Each refusal is collected per job, the other jobs are still added, and the pass fails at the end naming the refused ones. The start still fails at once.
   - **L1:** `recurring_outcomes` is keyed by name, so a late outcome of a namespace that gave up a name could overwrite the new holder's. The upsert now skips the write while another namespace holds the name. The in-memory store keeps outcomes by name with the namespace that recorded them, so both stores answer alike.
   - **L2:** `IJobIndex` says entries are for the namespace's own jobs.
@@ -198,6 +198,15 @@ Query plans on 144,000 jobs: the default namespace's claim keeps main's plan sha
   - **L4, a short negative wait in the wake-up test:** it cannot fail spuriously.
 - **Tests' own review:** the additive-migration check first accepted a replaced unique index with any added column. It now accepts only columns that have a default, since rows the release before leaves null never collide in a unique index.
 - **Security review** found nothing at confidence 8 or above. Its one dropped candidate is the `job_index` key, now documented: a namespace adding an entry for another namespace's job id learns, by the false result, that the entry exists.
+
+### Verified
+
+- **Final gate** (`bash eng/gate.sh` on the branch rebased onto main at 0437447, after ST-050 and ST-044, with no other gate running): 7115 tests, 0 failed, 26 skipped (the opt-in runs). Log: `artifacts/gate-final-2.log`.
+- **Acceptance** (`BELLHOP_ACCEPTANCE=1`, against that gate's packages): 25 of 25 passed. Log: `artifacts/acceptance-final-2.log`.
+- **Each commit** builds on its own (`git rebase main --exec "dotnet build Bellhop.slnx …"`).
+- **The gate before it** (`artifacts/gate-final.log`): 7115 tests, 2 failed.
+  - `CorrelationInheritanceTests.AChainAHandlerCreates_…` read the chain's steps before the root handler had stored them. Fixed in its own `test:` commit, proved with a 50 ms pause injected after `ChainAsync`.
+  - `ContinuationStoreTests.AContinuationOfAnUnfinishedParent_…(parent: Scheduled, condition: OnSuccess)` failed to connect with "Only one usage of each socket address": Windows ran out of local ports. A PostgreSQL run opens and closes many connections, because every test store has its own pool and migrations connect unpooled, and each closed connection holds its port for a while. This is a limit of the test setup, not of this story's code, and it is listed for the owner below.
 
 ### For the owner
 
@@ -211,3 +220,4 @@ Query plans on 144,000 jobs: the default namespace's claim keeps main's plan sha
 - **The guard's blind spots:** client-only nodes and dashboards of an earlier release send no heartbeat, and the guard runs only when a node starts.
 - **Queue pauses are shared by name:** an application's operators can pause another application's queue of the same name, so name queues per application where that matters.
 - **The story's text:** it says the unique index "must now cover the namespace": it does, as `(unique_key, namespace)`.
+- **Local ports in the PostgreSQL tests:** one gate failed a connection because Windows ran out of local ports. The suite grows with every store story, so the churn from a pool per test store and unpooled migrations is worth a test-support fix, such as sharing pools across a test class.
