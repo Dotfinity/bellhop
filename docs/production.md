@@ -144,7 +144,7 @@ Rules can also be defined in configuration section `Bellhop:Notifications:Rules`
 }
 ```
 
-- `Trigger` and `Channel` are required. `Template` and `Cooldown`, 10 minutes by default, are optional. Durations are written as `[d.]hh:mm:ss`, such as `00:30:00`.
+- `Trigger` and `Channel` are required. `Template` and `Cooldown`, 10 minutes by default, are optional (see [Cooldowns, the cap and digests](#cooldowns-the-cap-and-digests)). Durations are written as `[d.]hh:mm:ss`, such as `00:30:00`.
 - Each trigger reads its own settings, and a rule sets exactly those: `Threshold` for `RepeatedFailures` (the attempt number), `FailureRate` (a fraction below 1, with its `Window`) and `QueueDepth`; `Tolerance` for `RecurringLate` and `ThrottleStarved`; nothing more for `DeadLettered` and `NodeLost`. A setting the trigger does not read, or one Bellhop does not read at all, is an error.
 - Rule names ignore case. A rule defined both in code and in configuration is the code's, as a whole: in the example, `backlog` notifies `ops-pager` above 500, not `ops-mail` above 100.
 - Rules are not secret: every dashboard viewer sees their settings, templates included. Keep credentials out of them.
@@ -154,9 +154,27 @@ Among the running nodes with the alerts registration and at least one rule, one 
 
 On PostgreSQL the notification tables come with schema version 5. A node that runs on version 4, with `Bellhop:AutoMigrate` off during a rolling deploy, starts, but its notification checks fail and log `NotificationCheckFailed` (event 1038) until the migration is applied; then it takes the lease without a restart.
 
+The cooldowns come with schema version 14. A node of this release still starts on version 13 with `Bellhop:AutoMigrate` off, but its notification checks fail and log `NotificationCheckFailed` (event 1038), and its sends and the dashboard's delivery lists fail, until the migration is applied; then it carries on without a restart. Nodes of the release before run on version 14: they create no rule deliveries, so they open no cooldown.
+
 Delivery due times and errors come with schema version 11. With `Bellhop:AutoMigrate` off, a node of this release refuses to start on a schema older than version 13 (see [PostgreSQL](#postgresql)), so an alerts node never runs without them.
 
 Proved by `NotificationDutyTests.OfSeveralAlertsNodes_OneTakesTheLease_AndRenewsItEveryHeartbeatInterval_WhileNoOtherTakesIt`, `NotificationDutyTests.AHolderThatPausesPastTheLease_LosesItToAnotherNode_OnlyOnceLeaseDurationHasPassedSinceItsLastRenewal_AndItsPreparedWriteFails`, `NotificationDutyTests.ANodeWithoutTheAlertsRegistration_RunsNoNotificationCheck_WithOrWithoutTheWorker_WhileAnAlertsNodeBesideItDoes`, `NotificationLeaseStoreTests.NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLease` and `AlertsTests.TheSnippetAndTheConfigurationOnThePage_LoadBothRules_TheCodesBacklogReplacingTheConfigurations`.
+
+### Cooldowns, the cap and digests
+
+A rule fires for a subject: for `DeadLettered`, the job, by its id. Each firing creates a delivery, and the store decides, in the same lease-checked write, whether it is sent:
+
+- **Subject cooldown.** The first delivery for a rule and subject is `Pending` and opens that subject's cooldown, for the rule's `Cooldown`. Later firings for the subject within it are recorded as `Suppressed` and extend nothing.
+- **Rule cooldown and its cap.** The first `Pending` delivery of a rule also opens the rule's cooldown, of the same length, which is not restarted while it is open. Within it at most `Bellhop:NotificationMaxDeliveriesPerCooldown` deliveries, 10 by default and from 1 to 1000, are created `Pending`, whatever their subjects; later ones are `Suppressed` by the cap. A delivery that is both a duplicate and over the cap counts as a duplicate.
+- **Digest.** When a rule cooldown ends and the cap suppressed deliveries in it, the lease holder creates one digest delivery for the rule at its next check, sent through the rule's channel like any delivery: `Bellhop alert digest: notification rule dead-letters (deadLettered) suppressed 40 deliveries over its cap during its cooldown, for 40 subjects: …`. It lists the subjects in the order they were first suppressed, up to 3000 characters, then says how many more there were; the store keeps the first 100. A flood therefore gives at most the cap's worth of alerts and one digest per cooldown, never silence. A digest never uses the rule's template, and is never suppressed or counted.
+- **Retries keep a cooldown open.** While a delivery created in a cooldown is still pending, retries included, that cooldown stays open past its length, so a delivery still being retried is not joined by the next one: with the default retries, a cooldown can last about 20 minutes. A delivery that fails after its last attempt closes its subject's cooldown at once, so a channel outage does not silence the subject; it still counts towards the cap.
+- **Test deliveries** are outside every cooldown: they are never suppressed and never counted.
+
+The cooldowns are kept in the store, so they hold across a lease handover: the next holder suppresses what the last one would have. The cap is one option for every rule, read by the node that holds the lease. Each created delivery is logged as `NotificationDeliveryCreated` (1075, Debug), and each digest as `NotificationDigestCreated` (1076).
+
+**Dead-letters.** A `DeadLettered` rule fires when a job is dead-lettered on the node that holds the notification lease: run the alerts registration on a worker node for now. The node queues its dead-letters, at most 1000, and fires the rules for them at its next check, up to 100 a check, so an alert comes within `LeaseDuration / 3` and the sender's 5 seconds. Dead-letters beyond the queue are dropped and logged as `NotificationDeadLettersDropped` (1077, Warning). Dead-letters on other nodes, and those queued when the node loses or releases the lease, are not alerted yet. The subject is the job's id, so two jobs of one name are two subjects.
+
+Proved by `NotificationCooldownStoreTests.EachBranchOfTheDecision_IsTakenAsTheOpenCooldownsDecide_AndADuplicateWinsOverTheCap`, `NotificationCooldownStoreTests.ARuleFiringForManySubjects_CreatesTheCapPending_AndTheRestCapped_ThenOneDigestOfThem`, `NotificationCooldownStoreTests.APendingOpener_KeepsBothCooldownsOpenPastTheirLength_AndOnceItIsSentBothEnd`, `NotificationCooldownStoreTests.ALeaseHandoverInsideOpenCooldowns_KeepsThem_SoTheNewHoldersFiringsAreSuppressed_AndTheCountIsNotReset`, `NotificationCooldownPropertyTests.RandomFiringsOutcomesTestsDigestsAndClockMoves_MatchTheReferenceModel_AndKeepTheCooldownInvariants`, `DeadLetterCooldownTests.ASyncCrmJobDeadLetteredTwice2MinutesApart_UnderA10MinuteCooldown_IsSentOnce_AndSuppressedOnce`, `DeadLetterCooldownTests.MoreDeadLettersThanTheCapWithinOneCooldown_SendTheCapsWorth_AndOneDigestNamingTheRest_WhileTestDeliveriesAreSentAndNotCounted` and `DeadLetterNotificationTests.AJobDeadLetteredOnACombinedNodeThatHoldsTheLease_FiresTheRuleOnce_WithTheJobsIdAsSubject_WhicheverWayItWasDeadLettered`.
 
 ### Channels
 
@@ -191,14 +209,14 @@ A rule's `Template` is the message its notifications carry; without one, the mes
 | `{deliveryId}` | the delivery's id |
 | `{createdAt}` | when the delivery was created, in UTC, as `yyyy-MM-ddTHH:mm:ssZ` |
 
-Anything else, an unknown placeholder such as `{job}` included, is literal text, so a template keeps rendering as it did when later versions add placeholders. There is no escape syntax. A test delivery's message is `Bellhop test alert for notification rule {rule} ({trigger}), sent with 'send test' on the dashboard.`, or, when the rule has a template, the template after `[Test] `.
+Anything else, an unknown placeholder such as `{job}` included, is literal text, so a template keeps rendering as it did when later versions add placeholders. There is no escape syntax. A test delivery's message is `Bellhop test alert for notification rule {rule} ({trigger}), sent with 'send test' on the dashboard.`, or, when the rule has a template, the template after `[Test] `. A digest has a message of its own (see [Cooldowns, the cap and digests](#cooldowns-the-cap-and-digests)), its subject is `digest`, and its subjects are placed as values.
 
 **Escaping.** The template's own text is kept as written. Every value a placeholder puts in is treated as untrusted, as a subject may come from a job's or a queue's name: each control, format (bidirectional overrides, zero-width characters) and line or paragraph separator character in it is written as `\uXXXX`. Then, per channel:
 
 - `Webhook`: the body is written by a JSON writer, so no value can break out of its string, and is sent as `application/json; charset=utf-8`. Beside the message it carries the delivery's fields, the rule and the subject as stored:
 
   ```json
-  {"deliveryId":42,"rule":"backlog","trigger":"queueDepth","subject":"default","isTest":false,"createdAt":"2026-11-21T10:15:00Z","attempt":1,"message":"Bellhop alert: notification rule backlog (queueDepth) fired for default."}
+  {"deliveryId":42,"rule":"backlog","trigger":"queueDepth","subject":"default","isTest":false,"isDigest":false,"createdAt":"2026-11-21T10:15:00Z","attempt":1,"message":"Bellhop alert: notification rule backlog (queueDepth) fired for default."}
   ```
 
 - `Slack`: the whole text escapes `&`, `<` and `>` as Slack requires, so no `<!channel>`, user mention or `<url|label>` link can be formed, and the request turns parsing, link names and unfurling off. Values are also defanged: a zero-width space follows every `.`, `:` and `@` in them, so a value cannot become a link, a domain, an e-mail address or a plain `@channel`.
