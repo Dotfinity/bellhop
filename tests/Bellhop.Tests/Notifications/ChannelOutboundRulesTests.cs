@@ -42,7 +42,7 @@ public sealed class ChannelOutboundRulesTests
 
         var delivery = await harness.AttemptAsync((await harness.RequestTestAsync("alerts")).Id);
 
-        ExpectRefused(harness, delivery, type, "127.0.0.1", "is not on the destination allowlist");
+        await ExpectRefusedAsync(harness, delivery, type, "127.0.0.1", "is not on the destination allowlist");
         server.Connections.Should().Be(0, "nothing was sent to a host the allowlist does not permit");
     }
 
@@ -57,7 +57,7 @@ public sealed class ChannelOutboundRulesTests
 
         var delivery = await harness.AttemptAsync((await harness.RequestTestAsync("alerts")).Id);
 
-        ExpectRefused(harness, delivery, type, "127.0.0.1", "is not on the destination allowlist");
+        await ExpectRefusedAsync(harness, delivery, type, "127.0.0.1", "is not on the destination allowlist");
         (server.Connections, harness.Resolver.Asked.Count).Should().Be((0, 0), "a host off the allowlist is refused without resolving it");
     }
 
@@ -73,7 +73,7 @@ public sealed class ChannelOutboundRulesTests
 
         var delivery = await harness.AttemptAsync((await harness.RequestTestAsync("alerts")).Id);
 
-        ExpectRefused(harness, delivery, type, Host, "resolves to a private-network or loopback address");
+        await ExpectRefusedAsync(harness, delivery, type, Host, "resolves to a private-network or loopback address");
         (server.Connections, harness.Resolver.CallsFor(Host)).Should().Be((0, 1));
     }
 
@@ -89,7 +89,7 @@ public sealed class ChannelOutboundRulesTests
 
         var delivery = await harness.AttemptAsync((await harness.RequestTestAsync("alerts")).Id);
 
-        ExpectRefused(harness, delivery, type, Host, "resolves to a private-network or loopback address");
+        await ExpectRefusedAsync(harness, delivery, type, Host, "resolves to a private-network or loopback address");
         (server.Connections, harness.Resolver.CallsFor(Host)).Should().Be((0, 2), "once before the request, once when its connection was made");
     }
 
@@ -235,7 +235,7 @@ public sealed class ChannelOutboundRulesTests
 
         var delivery = await harness.AttemptAsync((await harness.RequestTestAsync("alerts")).Id);
 
-        ExpectRefused(harness, delivery, type, "127.0.0.1", "is not one of the hosts the HttpClient registration \"slack-only\" was opted in for");
+        await ExpectRefusedAsync(harness, delivery, type, "127.0.0.1", "is not one of the hosts the HttpClient registration \"slack-only\" was opted in for");
         server.Connections.Should().Be(0);
     }
 
@@ -304,7 +304,7 @@ public sealed class ChannelOutboundRulesTests
         ChannelHarness.StartAsync(
             [ChannelHarness.Channel("hook", type, url, clientName)], [ChannelHarness.Rule("alerts", "hook")], allowlist, maxRedirects, configure: configure);
 
-    private static void ExpectRefused(ChannelHarness harness, NotificationDelivery delivery, NotificationChannelType type, string host, string reason)
+    private static async Task ExpectRefusedAsync(ChannelHarness harness, NotificationDelivery delivery, NotificationChannelType type, string host, string reason)
     {
         (delivery.State, delivery.Attempts).Should().Be((NotificationDeliveryState.Failed, 1), "a refused destination is failed at once, its attempt counted");
         delivery.LastError.Should().Contain($"The destination host {host} ").And.Contain(reason);
@@ -312,6 +312,8 @@ public sealed class ChannelOutboundRulesTests
         (error.Level, error.EventId.Id).Should().Be((LogLevel.Error, 1068));
         (error.Value("Rule"), error.Value("Channel"), error.Value("ChannelType"), error.Value("Host"), error.Value("Attempts"))
             .Should().Be(((object?)"alerts", (object?)"hook", (object?)type.ToString(), (object?)host, (object?)1));
+        // The sender counts the failure just after it logs it, and the attempt's wait ends at the log.
+        await Eventually.Async(() => harness.FailedCount("alerts", "hook") > 0, "the failed delivery was counted");
         harness.FailedCount("alerts", "hook").Should().Be(1);
         harness.Node.Logged("NotificationDeliveryRetrying").Should().BeEmpty();
     }
