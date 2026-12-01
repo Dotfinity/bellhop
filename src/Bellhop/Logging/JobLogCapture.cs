@@ -25,7 +25,13 @@ namespace Bellhop.Logging;
 /// is marked where it was cut. Safe to call from several threads.
 /// </para>
 /// <para>
-/// The job's [Sensitive] payload values are masked in every line it takes, by the masker the run gives it.
+/// The job's [Sensitive] payload values are masked in every line it takes, by the masker the run gives it. Once closed it
+/// lets go of the masker, as work the handler started that outlives the run can keep the capture reachable through the
+/// job's log scope.
+/// </para>
+/// <para>
+/// A run that no longer holds the job, such as one its worker abandoned or whose lease was lost, loses the lines it still
+/// buffers or is writing, without a mark: the store refuses its appends.
 /// </para>
 /// </remarks>
 internal sealed class JobLogCapture(
@@ -40,6 +46,7 @@ internal sealed class JobLogCapture(
     ILogger logger)
 {
     private readonly object _gate = new();
+    private SensitiveValueMasker? _masker = masker;
     private volatile bool _accepting = true;
     private List<JobLogLine> _buffer = [];
     private long _taken;
@@ -73,7 +80,7 @@ internal sealed class JobLogCapture(
         {
             // What is left can only shrink, so a line over it now could not fit later either.
             var left = limit - Interlocked.Read(ref _taken);
-            line = JobLogLineBuilder.Build(at, lineLevel, category, state, exception, formatter, attempt, left, masker);
+            line = JobLogLineBuilder.Build(at, lineLevel, category, state, exception, formatter, attempt, left, _masker);
         }
         catch (Exception unread)
         {
@@ -124,6 +131,13 @@ internal sealed class JobLogCapture(
 
         // The writes handle and log their own failures; only a logging provider that throws could fault them.
         await writes.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+        // A line being built meanwhile, perhaps without the masker, is refused under the gate: no line is accepted now.
+        lock (_gate)
+        {
+            _masker = null;
+            _buffer = [];
+        }
     }
 
     private void StartWritesLocked()
