@@ -1693,7 +1693,7 @@ public sealed class InMemoryJobStore : IJobStore
             _shared.Deliveries.Add(created.Id, created);
             if (capped)
             {
-                ruleCooldown!.CappedSubjects.Add(firing.Subject);
+                ruleCooldown!.Cap(firing.Subject);
             }
             else if (!duplicate)
             {
@@ -1735,13 +1735,11 @@ public sealed class InMemoryJobStore : IJobStore
                     _shared.LatestRuleCooldowns.Remove(ended.Rule);
                 }
 
-                if (ended.CappedSubjects.Count == 0)
+                if (ended.CappedDeliveries == 0)
                 {
                     continue;
                 }
 
-                var seen = new HashSet<string>(StringComparer.Ordinal);
-                var subjects = ended.CappedSubjects.Where(seen.Add).ToList();
                 var digest = new NotificationDelivery
                 {
                     Id = ++_shared.LastDeliveryId,
@@ -1751,9 +1749,9 @@ public sealed class InMemoryJobStore : IJobStore
                     IsDigest = true,
                     Digest = new NotificationDigest
                     {
-                        SuppressedDeliveries = ended.CappedSubjects.Count,
-                        SuppressedSubjects = subjects.Count,
-                        Subjects = [.. subjects.Take(NotificationDigest.MaxSubjects)],
+                        SuppressedDeliveries = ended.CappedDeliveries,
+                        SuppressedSubjects = ended.CappedSubjects.Count,
+                        Subjects = [.. ended.CappedSubjects.Take(NotificationDigest.MaxSubjects)],
                     },
                     CreatedAt = now,
                     UpdatedAt = now,
@@ -3579,11 +3577,13 @@ public sealed class InMemoryJobStore : IJobStore
     private readonly record struct SubjectCooldown(long Opener, DateTimeOffset EndsAt);
 
     /// <summary>
-    /// A rule cooldown: when its length ends, the deliveries created Pending in it, which its cap counts, and the subjects
-    /// of the deliveries its cap suppressed, in order, for its digest.
+    /// A rule cooldown: when its length ends, the deliveries created Pending in it, which its cap counts, and what its cap
+    /// suppressed, for its digest.
     /// </summary>
     private sealed class RuleCooldown(long id, string rule, DateTimeOffset endsAt)
     {
+        private readonly HashSet<string> _cappedSeen = new(StringComparer.Ordinal);
+
         public long Id { get; } = id;
 
         public string Rule { get; } = rule;
@@ -3592,7 +3592,21 @@ public sealed class InMemoryJobStore : IJobStore
 
         public List<long> CreatedPending { get; } = [];
 
+        /// <summary>The distinct subjects of the deliveries its cap suppressed, in the order each was first suppressed.</summary>
         public List<string> CappedSubjects { get; } = [];
+
+        /// <summary>How many deliveries its cap suppressed.</summary>
+        public int CappedDeliveries { get; private set; }
+
+        /// <summary>Counts a delivery its cap suppressed, for the subject given.</summary>
+        public void Cap(string subject)
+        {
+            CappedDeliveries++;
+            if (_cappedSeen.Add(subject))
+            {
+                CappedSubjects.Add(subject);
+            }
+        }
     }
 
     /// <summary>
