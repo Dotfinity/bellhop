@@ -552,6 +552,11 @@ internal static partial class BellhopLog
             "and a success write that stores parameters leaves them out. Another writer stored them; Bellhop stores only valid ones.")]
     public static partial void StoredParametersInvalid(ILogger logger, JobId jobId, int count);
 
+    [LoggerMessage(EventId = 2056, EventName = "NotificationDeadLetterNotQueued", Level = LogLevel.Warning,
+        Message = "Bellhop could not queue dead-lettered job {JobId} for this node's notification check, so the notification " +
+            "rules that watch dead-lettering are not fired for it. The job stays dead-lettered in the store.")]
+    public static partial void NotificationDeadLetterNotQueued(ILogger logger, JobId jobId, Exception exception);
+
     [LoggerMessage(EventId = 2060, EventName = "JobsUnroutable", Level = LogLevel.Warning,
         Message = "{Count} jobs named \"{JobName}\" in queue \"{Queue}\" waited longer than {UnroutableAfter} and no running " +
             "worker node has a handler for that name, so they are now Unroutable (job ids, at most {Shown}: {JobIds}). They " +

@@ -24,8 +24,9 @@ internal sealed class JobEventDispatcher(
     private readonly bool _observed =
         services.GetService<IServiceProviderIsService>() is not { } registered || registered.IsService(typeof(IJobEvents));
 
-    // Resolved on the first dead-letter, not here: the duty is the alerts registration's, and null without it.
-    private readonly Lazy<NotificationDuty?> _alerts = new(services.GetService<NotificationDuty>);
+    // Resolved on the first dead-letter, not here: the duty is the alerts registration's, and null without it. A failed
+    // resolution is not kept, so the next dead-letter tries again.
+    private readonly Lazy<NotificationDuty?> _alerts = new(services.GetService<NotificationDuty>, LazyThreadSafetyMode.PublicationOnly);
 
     public Task EnqueuedAsync(JobEvent jobEvent, CancellationToken ct) =>
         RaiseAsync(jobEvent, nameof(IJobEvents.OnEnqueued), static (observer, e, ct) => observer.OnEnqueued(e, ct), ct);
@@ -39,12 +40,13 @@ internal sealed class JobEventDispatcher(
     public Task FailedAsync(JobEvent jobEvent, CancellationToken ct) =>
         RaiseAsync(jobEvent, nameof(IJobEvents.OnFailed), static (observer, e, ct) => observer.OnFailed(e, ct), ct);
 
-    // Before the observers, and before the shortcut for a node without them: the rules that watch dead-lettering fire
-    // either way.
+    // As FinishedAsync, with the alerts hand-off after the wake-up and before the shortcut for a node without observers:
+    // the rules that watch dead-lettering fire either way.
     public Task DeadLetteredAsync(JobEvent jobEvent, CancellationToken ct)
     {
-        _alerts.Value?.DeadLettered(jobEvent.JobId);
-        return FinishedAsync(jobEvent, nameof(IJobEvents.OnDeadLettered), static (observer, e, ct) => observer.OnDeadLettered(e, ct), ct);
+        completions.Signal(jobEvent.JobId);
+        QueueForAlerts(jobEvent.JobId);
+        return RaiseAsync(jobEvent, nameof(IJobEvents.OnDeadLettered), static (observer, e, ct) => observer.OnDeadLettered(e, ct), ct);
     }
 
     public Task CancelledAsync(JobEvent jobEvent, CancellationToken ct) =>
@@ -62,6 +64,18 @@ internal sealed class JobEventDispatcher(
     {
         completions.Signal(jobEvent.JobId);
         return RaiseAsync(jobEvent, eventName, call, ct);
+    }
+
+    private void QueueForAlerts(JobId jobId)
+    {
+        try
+        {
+            _alerts.Value?.DeadLettered(jobId);
+        }
+        catch (Exception exception)
+        {
+            BellhopLog.NotificationDeadLetterNotQueued(logger, jobId, exception);
+        }
     }
 
     private Task RaiseAsync(
