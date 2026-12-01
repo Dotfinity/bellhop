@@ -106,19 +106,19 @@ public sealed class ThrottleRaceTests(PostgresServer server)
         await using var producer = db.CreateStore();
         await ThrottleAudit.InstallAsync(db);
         var produced = 0;
-        var runFor = TimeSpan.FromSeconds(5);
-        var stopAt = DateTime.UtcNow + runFor;
         await using var slots = ClaimingSlots.Create(db, nodes: 2, slotsPerNode: 4, seed: 51);
 
-        await slots.RunAsync(
+        var enough = await slots.RunAsync(
             Claim,
             async (slot, claimed, ct) =>
             {
                 await Task.Delay(slot.Random.Next(0, 2), ct);
                 (await slot.Store.MarkJobSucceededAsync(claimed.Job.Id, claimed.LeaseToken, slot.Node, null, ct)).Should().NotBeNull();
             },
-            () => Task.FromResult(DateTime.UtcNow > stopAt),
-            runFor + Timeout,
+            // Until the audit holds enough claims of the key for the empty claims to race many arrivals, however slowly a
+            // loaded machine produces and claims; under the gate's load the slots claimed about 6 a second.
+            () => db.ScalarAsync<bool>($"SELECT count(*) > 120 FROM audit.key_claims WHERE key = '{Key}'"),
+            Timeout,
             async ct =>
             {
                 // Mostly an empty queue, so most claims find no job with a key to take the limits lock for just before
@@ -128,9 +128,10 @@ public sealed class ThrottleRaceTests(PostgresServer server)
                 await Task.Delay(6, ct);
             });
 
+        enough.Should().BeTrue("the slots claimed more than 120 arriving jobs of the key within the time");
         var claims = await ThrottleAudit.KeyClaimsAsync(db);
         claims.Where(c => c.Holders > c.Max).Should().BeEmpty("a claim that took no limits lock claims no job with a key");
-        claims.Count.Should().BeGreaterThan(50, "the slots claimed the arriving jobs as they came");
+        claims.Count.Should().BeGreaterThan(120, "the slots claimed the arriving jobs as they came");
         TestContext.Current.TestOutputHelper?.WriteLine($"{produced} jobs produced, {claims.Count} claimed, {slots.EmptyClaims} empty claims");
     }
 
