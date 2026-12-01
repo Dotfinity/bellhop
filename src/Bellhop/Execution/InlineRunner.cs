@@ -77,8 +77,6 @@ internal sealed class InlineRunner(
     /// </summary>
     internal const int MaxInlineDepth = 32;
 
-    private static readonly Func<double, string?, Task> NoProgress = static (_, _) => Task.CompletedTask;
-
     // Every claim of a job by id, with the job's deferral when its key is held, and every look at the deferred jobs once a
     // holder has ended happen under it. So a job refused because of a holder is registered before that holder looks.
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -331,7 +329,7 @@ internal sealed class InlineRunner(
         {
             await events.StartedAsync(EventOf(job), ct).ConfigureAwait(false);
             var started = time.GetTimestamp();
-            var outcome = await executor.ExecuteAsync(store, claimed, activity?.Context ?? stored, NoProgress, ct).ConfigureAwait(false);
+            var outcome = await executor.ExecuteAsync(store, claimed, activity?.Context ?? stored, ct).ConfigureAwait(false);
             var duration = time.GetElapsedTime(started);
             try
             {

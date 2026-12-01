@@ -542,7 +542,7 @@ internal sealed class ClaimLoop(
             var job = claimed.Job;
             BellhopLog.JobClaimed(logger, job.Id, job.Name, job.Attempt, job.LeaseExpiresAt);
             metrics.Started(job, claimed.Waited);
-            var lease = new LeaseReckoning(time, claim.LeaseDuration, job.Id, logger);
+            var lease = new LeaseReckoning(time, claim.LeaseDuration);
 
             // Counted from the claim, so the attempt's time includes its OnStarted observers. Made before the run starts, so
             // a shutdown that finds the run can always signal its token.
@@ -762,7 +762,7 @@ internal sealed class ClaimLoop(
 
         // On a thread of its own, so a handler that blocks without awaiting can still be abandoned.
         var execution = Task.Run(
-            () => executor.ExecuteAsync(store, run.Claimed, traceContext, lease.ReportProgressAsync, timeout.Token), CancellationToken.None);
+            () => executor.ExecuteAsync(store, run.Claimed, traceContext, timeout.Token), CancellationToken.None);
         run.Started(execution);
         var ended = await timeout.WaitAsync(
             execution,
@@ -895,7 +895,6 @@ internal sealed class ClaimLoop(
 
             if (renewed is not { } expiresAt)
             {
-                lease.Lost();
                 BellhopLog.LeaseRenewalRefused(logger, claimed.Job.Id);
                 await LostLeaseAsync(store, run, slots).ConfigureAwait(false);
                 return;
@@ -1219,34 +1218,16 @@ internal sealed class ClaimLoop(
 
     /// <summary>
     /// When a run's lease may end, by the node's clock, counted from the claim or the last renewal that answered or may
-    /// have been applied; and whether the store refused a renewal, which makes the run stale.
+    /// have been applied.
     /// </summary>
-    private sealed class LeaseReckoning(TimeProvider time, TimeSpan duration, JobId jobId, ILogger logger)
+    private sealed class LeaseReckoning(TimeProvider time, TimeSpan duration)
     {
         private long _since = time.GetTimestamp();
-        private int _lost;
-        private int _staleProgressLogged;
 
         public TimeSpan Duration => duration;
 
         public TimeSpan Remaining => duration - time.GetElapsedTime(Volatile.Read(ref _since));
 
         public void Renewed() => Volatile.Write(ref _since, time.GetTimestamp());
-
-        public void Lost() => Volatile.Write(ref _lost, 1);
-
-        /// <summary>
-        /// Takes the handler's progress report. No progress is stored yet, so a report is dropped; one made after the run
-        /// went stale is warned about, once per run, so a handler reporting in a loop does not flood the log.
-        /// </summary>
-        public Task ReportProgressAsync(double fraction, string? message)
-        {
-            if (Volatile.Read(ref _lost) == 1 && Interlocked.Exchange(ref _staleProgressLogged, 1) == 0)
-            {
-                BellhopLog.StaleProgressRefused(logger, jobId);
-            }
-
-            return Task.CompletedTask;
-        }
     }
 }

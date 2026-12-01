@@ -5,7 +5,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 | Range | Package | Events |
 |---|---|---|
 | 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules, from 1065 the sending of notifications, from 1075 rules' deliveries and digests |
-| 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls; from 2250 inline continuations and keys; from 2280 tags and correlation ids |
+| 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls; from 2250 inline continuations and keys; from 2280 tags and correlation ids; from 2290 captured logs and progress |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000–4999 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
 
@@ -152,7 +152,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2081 | LeaseRecoveryFailed | Warning | Bellhop could not look for jobs whose lease has ended (failed passes in a row: {FailedPasses}); it tries again every {Interval}. Jobs of lost nodes stay processing until a pass succeeds. A pass whose answer was lost may still have taken some jobs back, which are then neither logged nor raised as events; their histories show it. While the failures last, they are logged at Debug as LeaseRecoveryStillFailing, and here again once a minute. |
 | 2082 | LeaseRecoveryStillFailing | Debug | Bellhop still could not look for jobs whose lease has ended (failed passes in a row: {FailedPasses}); it tries again in {Interval}. |
 | 2083 | LeaseRecoveryRecovered | Information | Bellhop looks for jobs whose lease has ended again, after {FailedPasses} failed passes in a row. |
-| 2084 | StaleProgressRefused | Warning | The run of job {JobId} reported progress after the store refused to renew its lease, so the run is stale and the report is dropped. Its later reports are dropped without a log entry. |
+| 2084 | StaleProgressRefused | Warning | The store refused a progress report of job {JobId}, as this run no longer holds the job: its lease was lost or the job left processing. The report is dropped, and the run's later reports are dropped without a store call or a log entry. |
 | 2085 | CancellationCheckFailed | Warning | Bellhop could not read which of this node's jobs have a cancellation request (failed checks in a row: {FailedPasses}); it tries again every {Interval}. Until a check succeeds, the handlers of those jobs are not signalled. While the failures last, they are logged at Debug as CancellationCheckStillFailing, and here again once a minute. |
 | 2086 | CancellationCheckStillFailing | Debug | Bellhop still could not read which of this node's jobs have a cancellation request (failed checks in a row: {FailedPasses}); it tries again in {Interval}. |
 | 2087 | CancellationCheckRecovered | Information | Bellhop reads this node's cancellation requests again, after {FailedPasses} failed checks in a row. |
@@ -246,6 +246,8 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2252 | InlineReleasedJobNotClaimed | Warning | Job {JobId} ("{JobName}") in queue "{Queue}" was enqueued by another job's outcome, or deferred behind its concurrency key, but Inline execution could not claim it to run it in this call: the maintenance pause is on, or the queue is paused or at its concurrency limit. It stays enqueued for a worker or the test harness's drain, as it would wait in production. |
 | 2253 | InlineRunsTooDeep | Warning | Inline execution did not run the jobs a call stored ({Count}), starting with job {JobId} ("{JobName}"): the call is nested in {Depth} inline runs, the most it allows. The jobs stay enqueued and the call throws. Work that enqueues itself recursively can schedule its next job instead, and a test can run it with the test harness's RunPendingAsync. |
 | 2280 | CorrelationIdSourceRejected | Warning | The correlation id from the {Source} was not used, as it is not a valid correlation id: {Problem} The job takes its correlation id from the next source. The value is not logged, as it may be a client's text. |
+| 2290 | ProgressWriteFailed | Warning | Bellhop could not store a progress report of job {JobId}, so the report is dropped; the handler goes on, and its next report is written as usual. Later failures of the same run are logged at Debug as ProgressWriteStillFailing. |
+| 2291 | ProgressWriteStillFailing | Debug | Bellhop again could not store a progress report of job {JobId}, so the report is dropped. |
 
 ### Bellhop.Dashboard
 

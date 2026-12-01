@@ -39,13 +39,12 @@ internal sealed class JobExecutor(
 
     /// <summary>Runs the job's middleware and handler once.</summary>
     /// <param name="store">The store the job was claimed from, which the tags the handler adds are written to.</param>
-    /// <param name="claimed">The claimed job, with the lease token its tag writes present.</param>
+    /// <param name="claimed">The claimed job, with the lease token its tag and progress writes present.</param>
     /// <param name="traceContext">The trace context the job's context exposes: its execution's span, when there is one.</param>
-    /// <param name="reportProgress">Takes each progress report the handler makes through its context.</param>
-    /// <param name="ct">The token the handler is given.</param>
+    /// <param name="ct">The token the handler is given, which its progress writes use too.</param>
     /// <returns>Why the execution failed, which is not thrown, the parameters it set, and the result it returned.</returns>
     public async Task<ExecutionOutcome> ExecuteAsync(
-        IJobStore store, ClaimedJob claimed, ActivityContext traceContext, Func<double, string?, Task> reportProgress, CancellationToken ct)
+        IJobStore store, ClaimedJob claimed, ActivityContext traceContext, CancellationToken ct)
     {
         var job = claimed.Job;
         if (!jobs.TryResolve(job.Name, out var registration))
@@ -59,8 +58,9 @@ internal sealed class JobExecutor(
         JobContext context;
         try
         {
+            var progress = new ProgressWriter(store, job.Id, claimed.LeaseToken, logger, ct);
             context = CreateContext(
-                job, registration, traceContext, reportProgress, (tag, token) => store.AddJobTagAsync(job.Id, claimed.LeaseToken, tag, token));
+                job, registration, traceContext, progress.ReportAsync, (tag, token) => store.AddJobTagAsync(job.Id, claimed.LeaseToken, tag, token));
         }
         catch (Exception exception)
         {

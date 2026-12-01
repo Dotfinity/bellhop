@@ -845,8 +845,25 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
 
     public Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct) => inner.GetJobLogAsync(jobId, ct);
 
-    public Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct) =>
-        inner.SetJobProgressAsync(jobId, leaseToken, fraction, message, ct);
+    /// <summary>The fraction and message of every SetJobProgressAsync call that reached this store, in order, failed or held ones included.</summary>
+    public ConcurrentQueue<(double Fraction, string? Message)> ProgressWrites { get; } = new();
+
+    /// <summary>
+    /// Awaited with each progress report and the call's token before the inner store stores it, so a test can hold the
+    /// write, or fail it by throwing, as a slow or broken store would.
+    /// </summary>
+    public Func<double, string?, CancellationToken, Task>? BeforeProgress { get; set; }
+
+    public async Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct)
+    {
+        ProgressWrites.Enqueue((fraction, message));
+        if (BeforeProgress is { } before)
+        {
+            await before(fraction, message, ct);
+        }
+
+        return await inner.SetJobProgressAsync(jobId, leaseToken, fraction, message, ct);
+    }
 
     /// <summary>Thrown by RequeueJobAsync instead of requeuing the job.</summary>
     public Exception? RequeueFailure { get; set; }

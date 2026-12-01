@@ -628,8 +628,9 @@ internal static partial class BellhopLog
     public static partial void LeaseRecoveryRecovered(ILogger logger, int failedPasses);
 
     [LoggerMessage(EventId = 2084, EventName = "StaleProgressRefused", Level = LogLevel.Warning,
-        Message = "The run of job {JobId} reported progress after the store refused to renew its lease, so the run is " +
-            "stale and the report is dropped. Its later reports are dropped without a log entry.")]
+        Message = "The store refused a progress report of job {JobId}, as this run no longer holds the job: its lease was " +
+            "lost or the job left processing. The report is dropped, and the run's later reports are dropped without a " +
+            "store call or a log entry.")]
     public static partial void StaleProgressRefused(ILogger logger, JobId jobId);
 
     [LoggerMessage(EventId = 2070, EventName = "JobRetryScheduled", Level = LogLevel.Information,
@@ -1250,4 +1251,14 @@ internal static partial class BellhopLog
         Message = "The correlation id from the {Source} was not used, as it is not a valid correlation id: {Problem} The job " +
             "takes its correlation id from the next source. The value is not logged, as it may be a client's text.")]
     public static partial void CorrelationIdSourceRejected(ILogger logger, string source, string problem);
+
+    [LoggerMessage(EventId = 2290, EventName = "ProgressWriteFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not store a progress report of job {JobId}, so the report is dropped; the handler goes on, " +
+            "and its next report is written as usual. Later failures of the same run are logged at Debug as " +
+            "ProgressWriteStillFailing.")]
+    public static partial void ProgressWriteFailed(ILogger logger, JobId jobId, Exception exception);
+
+    [LoggerMessage(EventId = 2291, EventName = "ProgressWriteStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop again could not store a progress report of job {JobId}, so the report is dropped.")]
+    public static partial void ProgressWriteStillFailing(ILogger logger, JobId jobId, Exception exception);
 }

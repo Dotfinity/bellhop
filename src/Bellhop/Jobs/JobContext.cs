@@ -135,20 +135,31 @@ public sealed class JobContext
     public ILogger Logger { get; }
 
     /// <summary>
-    /// Reports how far the execution has come. This version stores no progress: the report is checked and then
-    /// dropped.
+    /// Reports how far the execution has come: stores the report as the job's progress, replacing the earlier one, so a
+    /// report without a message stores none.
     /// </summary>
+    /// <remarks>
+    /// Reports made while one is being written are not queued: only the latest is written next. A report the store refuses
+    /// because this attempt no longer holds the job, as its lease was lost or the job left processing, or one the store
+    /// cannot write, is dropped and logged, not thrown. In a context built by <see cref="CreateForTest"/>, the report is
+    /// checked the same way and passed to its <c>onProgress</c>.
+    /// </remarks>
     /// <param name="fraction">How much of the work is done, from 0 to 1.</param>
-    /// <param name="message">What the handler is doing, or null.</param>
-    /// <returns>A task that completes when the report has been taken.</returns>
+    /// <param name="message">
+    /// What the handler is doing, at most <see cref="JobProgress.MaxMessageLength"/> characters, or null.
+    /// </param>
+    /// <returns>
+    /// A task that completes once this report or a later one is stored, or dropped; it is cancelled when the execution's
+    /// cancellation token is.
+    /// </returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="fraction"/> is not between 0 and 1.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="message"/> is longer than <see cref="JobProgress.MaxMessageLength"/>, or holds a NUL character or an
+    /// unpaired surrogate. The exception's message never quotes it.
+    /// </exception>
     public Task ReportProgressAsync(double fraction, string? message = null)
     {
-        if (double.IsNaN(fraction) || fraction is < 0 or > 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(fraction), fraction, "Progress is a fraction from 0 to 1.");
-        }
-
+        JobProgress.Validate(fraction, message);
         return _reportProgress(fraction, message);
     }
 
