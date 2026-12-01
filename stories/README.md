@@ -82,7 +82,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 48 | [ST-048 Run HTTP jobs and guard outbound calls](completed/m2-1-0/048-http-jobs.md) | m2-1-0 | M2 | ST-030, ST-033, ST-038 | 26 | done (2026-11-21) |
 | 49 | [ST-049 Load alert rules and hold the notification lease on alerts nodes](completed/m2-1-0/049-alerts-lease.md) | m2-1-0 | M2 | ST-030, ST-032, ST-037 | 25 | done (2026-11-21) |
 | 50 | [ST-050 Send alerts through webhook, Slack, Teams and ILogger channels](completed/m2-1-0/050-alert-channels.md) | m2-1-0 | M2 | ST-049, ST-048 | 27 | done (2026-11-21) |
-| 51 | [ST-051 Alert on dead letters at most once per cooldown, with digests](m2-1-0/051-alert-cooldowns.md) | m2-1-0 | M2 | ST-050 | 28 | not started |
+| 51 | [ST-051 Alert on dead letters at most once per cooldown, with digests](completed/m2-1-0/051-alert-cooldowns.md) | m2-1-0 | M2 | ST-050 | 28 | done (2026-12-02) |
 | 52 | [ST-052 Alert on failures, failure rates, late recurring jobs, lost nodes, deep queues and waiting throttles](m2-1-0/052-alert-events.md) | m2-1-0 | M2 | ST-051, ST-042 | 29 | not started |
 | 53 | [ST-053 Ship Roslyn analyzers for job names, handlers, payloads and cron literals](completed/m2-1-0/053-analyzers.md) | m2-1-0 | M2 | ST-003, ST-012, ST-037 | 25 | done (2026-11-21) |
 | 54 | [ST-054 Publish the store conformance suite](m2-1-0/054-conformance-suite.md) | m2-1-0 | M2 | ST-039, ST-040, ST-041, ST-043, ST-045, ST-046, ST-047, ST-052 | 30 | not started |

@@ -219,4 +219,123 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: done (2026-12-02)
+
+### What was built
+
+- **The decision rule, in the store** (`IJobStore.CreateRuleNotificationDeliveryAsync(leaseToken, NotificationFiring, ct)`): one lease-checked atomic step creates a rule's delivery as
+  - `Suppressed` as a duplicate while the subject cooldown of (rule, subject) is open;
+  - otherwise `Suppressed` with `IsCapped` once `MaxDeliveriesPerCooldown` deliveries were created `Pending` in the rule's open rule cooldown;
+  - otherwise `Pending`, opening the subject cooldown for the rule's `Cooldown` and, when none is open, a rule cooldown of that length (an open one is never restarted).
+- **Cooldown lifetimes.** A subject cooldown is open while the delivery that opened it is `Pending`, or `Sent` and its end is still ahead; a `Failed` opener closes it at once (REQ-433). A rule cooldown is open until its end, and after it while any delivery created `Pending` in it is still pending (INV-410); a failed delivery still counts towards its cap. "Open" means now is before the end.
+- **Digests** (`IJobStore.CreateNotificationDigestsAsync(leaseToken, ct)`): ends every rule cooldown that has ended and, for each in which the cap suppressed deliveries, creates one `Pending` digest (`IsDigest`, subject `digest`, `Digest` = deliveries suppressed, distinct subjects, the first 100 subjects in the order first suppressed). Duplicates are never in a digest.
+- **Outside every cooldown:** test deliveries (REQ-409) and digests never open, hold or count towards a cooldown; `CreateNotificationDeliveryAsync` stays the raw write, also outside them.
+- **Stores.**
+  - In memory: under the store's lock, with internal maps of the open subject cooldowns (pruned by the digest pass) and the rule cooldowns.
+  - PostgreSQL: migration `0014-notification-cooldowns.sql` adds `cooldown_ends_at`, `rule_cooldown`, `is_capped` and `digest_deliveries`, `digest_subject_count`, `digest_subjects` to `notification_deliveries`, the table `notification_rule_cooldowns`, and two partial indexes. A firing and a digest pass are each one transaction that first locks the lease row `FOR UPDATE`, so they take turns with each other and with the sender's `FOR SHARE` writes, and the statements after the lock read a state nothing else can change before they commit. Durations are whole microseconds, as ST-050's retry delays.
+  - `StoreSchema.MinimumVersion` is now 14 on PostgreSQL (see the review changes).
+- **The dead-letter rule (REQ-400), in process.** `JobEventDispatcher.DeadLetteredAsync` wakes the job's waits, then hands the job to `NotificationDuty.DeadLettered`, then raises the observers. The duty queues the job, with the token of the lease it holds, only while it holds the lease and has a `DeadLettered` rule (`DeadLetterNotifications`, at most 1000; more are dropped and counted). Each pass fires every `DeadLettered` rule for up to 100 queued jobs of its own token, with the job's id as the subject, the rule's `Cooldown` and the cap option; entries of another token are discarded unfired. A job leaves the queue once all its rules were written, and a retry writes only the rules not yet written. Then the pass runs the digest pass. Every dead-letter path goes through the dispatcher: exhausted attempts, `PermanentJobFailureException`, timeouts, lease recovery of an expired last attempt, inline runs and refused HTTP destinations.
+- **Option:** `BellhopOptions.NotificationMaxDeliveriesPerCooldown` (`Bellhop:NotificationMaxDeliveriesPerCooldown`), 10 by default, from 1 to 1000.
+- **Messages.** A digest's message is fixed: `Bellhop alert digest: notification rule {rule} ({trigger}) suppressed N deliveries over its cap during its cooldown, for M subjects: s1, s2, … and k more.` Subjects are placed as values (neutralized, then the channel's escaping and defanging), listed up to 3000 characters, the first always. The webhook envelope gains `isDigest`.
+- **Log events:** 1075 `NotificationDeliveryCreated` (Debug), 1076 `NotificationDigestCreated` (Information), 1077 `NotificationDeadLettersDropped` (Warning), 2056 `NotificationDeadLetterNotQueued` (Warning).
+- **Docs:** `docs/production.md` (Cooldowns, the cap and digests; the dead-letter rule; schema 14; the envelope) and `docs/event-ids.md`.
+
+### Decisions on the open questions
+
+1. **Subject (REQ-400, SCN-400): the job, by its id. Decided by the owner on 2026-12-02, as built.** REQ-400 says "with the job as subject", and `NotificationTrigger.DeadLettered`'s published docs already said "the job is the subject". There is no job-name filter: no item but SCN-400's Given asks for one, and `NotificationRule` has no such setting.
+   - SCN-400 is proved with one sync-crm job dead-lettered, sent, requeued and dead-lettered again 2 minutes later under a 10-minute cooldown: one sent, one suppressed. A second test shows two different sync-crm jobs give two pending deliveries, so the decision is visible.
+   - Trade-off: a job name that dead-letters repeatedly with new jobs (a recurring job) is not deduplicated by the subject cooldown; the cap and its digest bound it instead (10 alerts and one digest per cooldown by default).
+   - SCN-400's text is to be updated in the specs to match (see below).
+2. **Cooldown and cap (REQ-413, INV-409).** The cooldown stays a rule setting, optional, 10 minutes by default (ST-049's `DefaultCooldown`). The cap is one node-wide option, read by the lease holder, like `NotificationMaxAttempts`.
+   - Trade-off: a rule cannot have a cap of its own. A nullable per-rule override can be added later without breaking the option; a per-rule cap now would have needed a published-rule column, its configuration key and dashboard fields.
+3. **Digest text (REQ-414).** The digest keeps the counts and the first 100 distinct subjects; its message lists subjects up to 3000 characters and counts the rest ("and k more"), so it stays within Slack's and Teams' limits. The rule's template does not shape a digest: its `{subject}` means nothing for one. The webhook envelope carries `isDigest` but not the counts and subjects as fields.
+   - Trade-off: an operator cannot reword the digest, and a webhook receiver reads the counts from the message. Both can be added later without breaking what exists.
+
+### Other decisions
+
+- **Decided at creation, in the store.** Following INV-409's notes, the store decides and counts deliveries created pending, not sent ones, in the same step as the lease check, so concurrent firings and a handover can never both see room. Cooldowns are kept in the store, so a new holder suppresses what the last would have.
+- **The subject cooldown is derived from its opener's state**, so marking a delivery `Failed` closes it with no extra write (REQ-433). The rule cooldown is a row (PostgreSQL) or an entry (memory) that the digest pass removes, so the table holds only open and not yet digested rule cooldowns.
+- **A digest is created at the holder's next check after the rule cooldown ends**, within `LeaseDuration / 3`; an ended rule cooldown is never counted by a firing before then.
+- **The in-process trigger loses what it cannot alert:** dead-letters on other nodes, dead-letters queued under a lease the node no longer holds, and those beyond the queue's 1000 (logged as 1077). ST-052 (INV-412) replaces this path.
+- **A write whose answer was lost** is written again at the next pass. If its first write was pending, the repeat is a duplicate; if it was capped, the repeat is capped again and counted twice in that cooldown's digest.
+
+### How it is proved
+
+- **Store, both stores** (`NotificationCooldownStoreChecks`, run by `NotificationCooldownStoreTests` in Bellhop.Tests and Bellhop.PostgreSql.Tests):
+  - every branch of INV-409;
+  - a firing every minute extends nothing;
+  - REQ-413 with the default and with 3;
+  - the cap per rule cooldown, not per subject cooldown;
+  - two rules apart; the previous digest not counted;
+  - INV-410 with Sent and Failed;
+  - REQ-433; digests once, in order, with counts, over 100 subjects, none without capped deliveries;
+  - test deliveries and digests outside every cooldown, REQ-409 included;
+  - lease checks and validation;
+  - handover by release and by expiry;
+  - concurrency (two firings at once for one subject; more than the cap at once; digest passes with firings).
+- **PostgreSQL locking:** a session holding the lease row `FOR SHARE` with an uncommitted Failed or Sent write makes a firing or digest pass wait, and the firing then decides on the committed result.
+- **Property** (`NotificationCooldownPropertyTests`): seeded random firings, floods, tests, accepted, rejected and unreachable attempts, digest passes and clock moves, compared step by step with a reference model of `IntegrationsNotifications.tla`, and checked for `Inv_OneSendPerSubjectCooldown`, `Inv_RuleCap`, no cooldown ending while something created in it is pending, and `Probe_FailedThenSilent`. Runs with the model's bounds (cap 1 and 2, 2 attempts) and the defaults.
+- **Engine and integration:**
+  - `DeadLetterNotificationTests`: REQ-400 on a combined node for every dead-letter path; no firing for a failure with attempts left or another trigger; two rules each get one delivery; nodes with and without observers or the alerts registration; SCN-405 and INV-411 with two combined nodes and refused tokens.
+  - `DeadLetterCooldownTests`: SCN-400 and its two-jobs variant; INV-410 through the sender (Sent, and Failed for REQ-433); REQ-413 and REQ-414 end to end with cap 3 configured and the default, test deliveries sent and not counted.
+  - `NotificationDutyFiringTests`: 100 a pass; the bound and 1077; a failed firing retried with only its unwritten rules; a refused firing; a refused renewal; the stop; stale-token entries discarded without using the 100; 1075.
+  - `JobEventDispatcherTests`: a failing hand-off neither throws nor skips the wake-up or the observers, logs 2056, and the next dead-letter resolves the duty again.
+  - `NotificationMessageTests`, `NotificationBodiesTests`, `WebhookChannelTests`, `SlackChannelTests`, `TeamsChannelTests`: digest messages, escaping and the envelope.
+  - `NotificationMigrationTests`: an alerts node on schema 13 with AutoMigrate off refuses to start and takes no lease, and runs once 14 is applied.
+- **Mutations:** each was caught by the tests:
+  - in memory: Failed keeping the subject cooldown open, `<=` at the end, Failed not counted, cap over duplicate, the pending hold, restarting the rule cooldown, digesting twice;
+  - on PostgreSQL: `FOR SHARE` instead of `FOR UPDATE`, Failed ignored, the cap check, digests while pending, the pending hold;
+  - in the duty and dispatcher: the hook removed, no lease check, the queue dropped on failure, no limit of 100, the cap ignored, no drop warning, a refused write not ending the pass, the guard, PublicationOnly and the signal order removed, stale entries fired, written rules retried.
+
+### Contracts changed
+
+- **Public API:**
+  - `NotificationFiring`;
+  - `NotificationDigest` (its `Subjects` compare by sequence);
+  - `NotificationDelivery.IsCapped`, `.Digest` and `DigestSubject`;
+  - `BellhopOptions.NotificationMaxDeliveriesPerCooldown`;
+  - two `IJobStore` members appended, 70 → 72, implemented in both stores and every double.
+- **Behaviour:** `CreateNotificationDeliveryAsync`'s docs now say it is outside every cooldown; a Failed rule delivery closes its subject cooldown; `NotificationRule.Cooldown` now means both cooldowns.
+- **PostgreSQL:** migration 14, and the minimum schema is 14. If another story took 14, renumber at merge: the file, the `EmbeddedMigrations` entry, `AdditiveMigrationTests`' `[14]` hash, the version lists in `JobResultTests`, `NamespaceUpgradeTests`, `NotificationMigrationTests`, `NotificationSendingMigrationTests`, `SchemaUpgradeTests`, `TagMigrationTests` and `ValidityWindowMigrationTests`, `SchemaMigrationTests`' minimum, and the minimum in `PostgreSqlJobStore.GetSchemaAsync`.
+- **Webhook envelope:** `isDigest` after `isTest`.
+- **Log ids:** 1075, 1076, 1077 (node range) and 2056 (job events).
+
+### Review changes (2026-12-02)
+
+- **Medium, code review: an alerts node on schema 13 held the lease and failed every check and send.** The minimum was 13, so a node of this release started there with AutoMigrate off, took the lease and kept it from older nodes that could still send. Fix: the minimum is 14 (`fix: refuse to start a node of this release on a schema older than 14`), with the refusal tested.
+- **Medium, code review: the dispatcher could throw.** The alerts hand-off ran before the wake-up, unguarded, through a `Lazy` that cached a failure. Fix: after the wake-up, in a try/catch that logs 2056, with `PublicationOnly`. Tests fail without each part.
+- **Low: a job queued under a lost lease could be fired under a later take.** Fix: entries carry their lease token and other tokens are discarded at the pass; the clears are gone.
+- **Low: a retry after a partial failure wrote the first rule again**, a second pending delivery when its cooldown was shorter than a pass or its delivery had failed. Fix: the duty remembers the rules written for the queue's front entry. Chosen over a comment because it is a few lines.
+- **Low:** the docs' latency claim now holds only while at most 100 wait; the in-memory rule cooldown keeps distinct capped subjects and a count.
+- **Kept, with reasons:**
+  - The lease row stays locked `FOR UPDATE` across the 3 or 4 round trips of a firing; the `FOR SHARE` writes had the same exposure to a stalled client.
+  - A firing that keeps failing also holds back the digest pass of that check; both fail together on one store.
+- **Security review:** no findings. SQL is parameterised (only the schema, enum integers and a constant are interpolated), digest subjects are placed as values with each channel's escaping, the new logs and the stored digest hold no secret, and every new write is lease-fenced.
+- **Found while writing tests:** the digest check read a new digest as due in the next statement, by `now()`, which the Docker clock can step back; it now runs at `FrozenNow` (`test: read a new digest as due at a frozen now() on PostgreSQL`), as ST-091 did.
+
+### What was verified
+
+- **Final gate** (`bash eng/gate.sh` on 0192957, rebased onto main at 1d22cc1, no other gate running): 7238 tests, 0 failed, 7212 passed, 26 skipped (the opt-in runs). Log: `artifacts/gate-st051-2.log`.
+- **First gate**, on 73e14fa: 1 failed, `ThrottleRaceTests.SlotsOfTwoNodesPollingAQueueThatJobsWithOneKeyKeepArrivingIn_NeverHaveTwoOfThemProcessingAtAnyClaim` (29 claims of the key where more than 50 were expected; log `artifacts/gate-st051-1.log`). The test ran for 5 s of wall-clock time and then asserted a claim count, a throughput the gate's load does not give. Slowing its producer from 6 to 150 ms reproduced it (32 claims). It now runs until the audit holds more than 120 claims of the key, with its 60 s timeout as the guard, and passes with the 150 ms producer (22 s) and without it (`test: end the arriving-jobs throttle race on enough claims, not on 5 s`). It is not a notification test; this story's code does not touch throttles.
+- **Acceptance** (`BELLHOP_ACCEPTANCE=1`, against the final gate's packages): 25 of 25 passed in 2m 56s. Log: `artifacts/acceptance-st051.log`.
+- **Per-commit builds:** every commit was built on its own with `git rebase main --exec "dotnet build Bellhop.slnx -v q -nologo"`, with 0 warnings and 0 errors each.
+- **Repeated runs:** the Notifications namespace (479 tests after the review fixes) 3 times in a row, and the new PostgreSQL cooldown classes 3 times, all green.
+
+### Assumed
+
+- `now()` as the transaction's start in a firing that waited on the lock only makes a cooldown look open for the wait; every ordering of firings, digest passes and sends was walked in review and none breaks INV-400, INV-407, INV-410 or the single digest.
+
+### For the owner
+
+- **SCN-400's text.** The owner decided (2026-12-02) that the subject is the job's id. SCN-400's Given ("subject = job name", a rule "of job name sync-crm") still says otherwise and has to be updated in the specs with refiner-requirements, for example to one job dead-lettered twice, as proved; then `stories.py scaffold --refresh ST-051` re-quotes it.
+- **`notification_deliveries` has no retention** in either store. ST-049 and ST-050 left it to this story, but no item of it asks for it. This story adds a row for every dead-letter and every rule, suppressed ones included, and `_createDigests` aggregates a cooldown's capped rows under the lease lock.
+- **The dead-letter rule sees only the lease holder's own dead-letters**, in its own namespace, until ST-052. Run the alerts registration on a worker node meanwhile.
+- **`CreateNotificationDeliveryAsync` stays public** and creates non-test deliveries outside every cooldown; no production code calls it. Should ST-052 or ST-054 narrow it?
+- **Should a rule be able to set its own cap**, and should the webhook envelope carry a digest's counts and subjects as fields?
+
+### Where to look hardest
+
+- `PostgreSqlAlertsStore.CreateRuleDeliveryAsync`, `_readCooldowns` and `_createDigests`: the lock, the reads after it, and the single-statement digest.
+- `InMemoryJobStore.CreateRuleNotificationDeliveryAsync` and `CreateNotificationDigestsAsync`.
+- `NotificationDuty.FireDeadLettersAsync`, `DeadLettered` and `DeadLetterNotifications.Peek`: the token discard and the front entry's written rules.
+- `JobEventDispatcher.DeadLetteredAsync`: wake-up, hand-off, observers.
