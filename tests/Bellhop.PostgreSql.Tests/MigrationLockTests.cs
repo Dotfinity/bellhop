@@ -36,9 +36,14 @@ public sealed class MigrationLockTests(PostgresServer server)
         sessions.Where(s => !s.Granted).Should().HaveCount(3, "the other nodes wait for it");
         outcomes.Should().OnlyContain(o => o == null);
         cluster.Nodes.Should().OnlyContain(n => n.Host.Node().State == NodeState.Running && n.Host.WorkerIsRunning());
-        var migrated = cluster.Nodes.Select(n => n.Logged("SchemaMigrated").Single().Message).ToList();
-        migrated.Where(m => m.Contains("applied 1 (", StringComparison.Ordinal)).Should().ContainSingle("each migration ran once, on the lock holder");
-        migrated.Where(m => m.Contains("nothing was applied", StringComparison.Ordinal)).Should().HaveCount(3, "the others read the version again under the lock");
+        var migrated = cluster.Nodes.SelectMany(n => n.Logged("SchemaMigrated")).Should().ContainSingle("each migration ran once, on the lock holder").Subject;
+        migrated.Message.Should().StartWith($"Bellhop migrated the store's schema from version 0 to version {EmbeddedMigrations.ExpectedVersion}: applied 1 (");
+        cluster.Nodes.SelectMany(n => n.Logged("SchemaFoundMigrated")).Select(l => l.Message).Should().Equal(
+            Enumerable.Repeat(
+                $"Bellhop found the store's schema already migrated to version {EmbeddedMigrations.ExpectedVersion} by another " +
+                "node, after this node had read version 0; this node applied nothing.",
+                3),
+            "the others read the version again under the lock and found it migrated");
         Enumerable.Range(0, 4).Select(i => cluster.StoreLogged(i, "MigrationLockWaiting").Count).Should().BeEquivalentTo([0, 1, 1, 1]);
         var waiting = Enumerable.Range(0, 4).SelectMany(i => cluster.StoreLogged(i, "MigrationLockWaiting")).First();
         (waiting.EventId.Id, waiting.Level, waiting.Value("Schema")).Should().Be((4000, LogLevel.Information, "bellhop"));

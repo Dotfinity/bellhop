@@ -33,8 +33,15 @@ public sealed class MigrationLockTests
         schema.Violations.Should().BeEmpty();
         cluster.Nodes.Should().OnlyContain(n => n.Host.Node().State == NodeState.Running && n.Host.WorkerIsRunning());
         cluster.Nodes.Should().OnlyContain(n => n.Store.MigrateCalls == 1 && n.Store.SchemaReads >= 2, "every node called MigrateAsync and read the version again");
+        var lockHolder = cluster.Nodes.Single(n => n.Store == holder);
         var waiters = cluster.Nodes.Where(n => n.Store != holder).ToList();
-        waiters.Should().HaveCount(2).And.OnlyContain(n => Equals(n.Logged("SchemaMigrated").Single().Value("Migrations"), "nothing was applied"));
+        cluster.Nodes.SelectMany(n => n.Logged("SchemaMigrated")).Select(l => l.Message).Should().Equal(
+            ["Bellhop migrated the store's schema from version 1 to version 3: applied 2 (step 2), 3 (step 3)."],
+            "only the node that applied the migrations logs a migration");
+        lockHolder.Logged("SchemaFoundMigrated").Should().BeEmpty();
+        waiters.Should().HaveCount(2).And.OnlyContain(n =>
+            Equals(n.Logged("SchemaFoundMigrated").Single().Value("SchemaVersion"), 3) &&
+            Equals(n.Logged("SchemaFoundMigrated").Single().Value("ReadVersion"), 1));
         cluster.Nodes.Should().OnlyContain(n => Equals(n.Logged("NodeRunning").Single().Value("SchemaVersion"), 3));
     }
 
@@ -240,6 +247,8 @@ public sealed class MigrationLockTests
                 schema.Violations.Should().BeEmpty(context);
                 schema.Applied.Select(a => a.Version).Should().Equal(Enumerable.Range(stored + 1, schema.StoredVersion - stored), "each version once, in order; " + context);
                 (schema.Holder, schema.Waiting).Should().Be((null, 0), context);
+                cluster.Nodes.Where(n => n.Logged("SchemaMigrated").Count > 0)
+                    .Should().OnlyContain(n => schema.Applied.Any(a => a.By == n.Store), "a node that applied nothing logs no migration; " + context);
                 for (var i = 0; i < count; i++)
                 {
                     var state = cluster.Nodes[i].Host.Node().State;

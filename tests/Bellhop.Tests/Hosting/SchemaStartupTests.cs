@@ -9,6 +9,7 @@ using Bellhop.Storage;
 using Bellhop.Throttling;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Bellhop.Tests.Hosting;
@@ -193,18 +194,44 @@ public sealed class SchemaStartupTests
 
     [Fact]
     [Trait("Req", "REQ-22")]
-    public async Task MigrationThatAppliesNothing_LogsTheVersionTheNodeFound()
+    public async Task MigrationThatAppliesNothing_LogsTheVersionTheNodeFound_NotAMigration()
     {
         using var node = TestNode.Create(
             bellhop => bellhop.AddWorker(),
-            store: events => new RecordingJobStore(events, 1, 2) { MigratedMeanwhileTo = 2 });
+            store: events => new RecordingJobStore(events, 0, 3) { MigratedMeanwhileTo = 3 });
 
         await node.StartAsync();
 
-        node.Logged("SchemaMigrated").Should().ContainSingle().Which.Message.Should().Be(
-            "Bellhop migrated the store's schema from version 1 to version 1: nothing was applied.");
+        node.Logged("SchemaMigrated").Select(l => l.Message).Should().BeEmpty("this node applied no migration");
+        var found = node.Logged("SchemaFoundMigrated").Should().ContainSingle().Subject;
+        (found.EventId.Id, found.Level).Should().Be((1029, LogLevel.Information));
+        found.Message.Should().Be(
+            "Bellhop found the store's schema already migrated to version 3 by another node, after this node had read " +
+            "version 0; this node applied nothing.");
+        node.Order.Should().ContainInOrder("store MigrateAsync", "store GetSchemaAsync", "log SchemaFoundMigrated", "log NodeRunning");
         node.IsRunning.Should().BeTrue();
         await node.StopAsync();
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-22")]
+    [Trait("Req", "REQ-18")]
+    [InlineData(2, "the store reports version 2 afterwards, not the expected version 3")]
+    [InlineData(4, "The store's schema is version 4, newer than version 3")]
+    public async Task MigrationThatAppliesNothing_AndFindsAnotherVersionThanExpected_FailsTheStart_WithoutLoggingItFound(
+        int found,
+        string reason)
+    {
+        using var node = TestNode.Create(
+            bellhop => bellhop.AddWorker(),
+            store: events => new RecordingJobStore(events, 1, 3) { MigratedMeanwhileTo = found });
+
+        var failure = await node.StartFailsAsync();
+
+        failure.Message.Should().Contain(reason);
+        node.Logged("SchemaMigrated").Should().BeEmpty();
+        node.Logged("SchemaFoundMigrated").Should().BeEmpty("the node does not run on the version it found");
+        node.IsRunning.Should().BeFalse();
     }
 
     [Fact]

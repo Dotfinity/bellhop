@@ -40,10 +40,13 @@ public sealed class SimultaneousStartTests(DemoApps apps)
         var logs = nodes.SelectMany(n => n.Logs.Where(l => l.IsBellhop).Select(l => (Node: n.Name, Line: l))).ToList();
         logs.Should().NotContain(l => l.Line.EventId == 1002, "no node fails to start");
         logs.Should().NotContain(l => l.Line.Level == "Error" || l.Line.Level == "Critical");
-        // Every node logs SchemaMigrated; a node that found nothing left to apply says so in its Migrations.
-        var reports = logs.Where(l => l.Line.EventId == 1008).ToList();
-        reports.Select(l => l.Node).Should().OnlyHaveUniqueItems().And.HaveCount(nodes.Length);
-        var migrated = reports.Should().ContainSingle(l => l.Line.State["Migrations"] != "nothing was applied", "one node migrates the schema").Subject.Node;
+        // One node logs SchemaMigrated; every other one logs SchemaFoundMigrated, with the version it then runs on.
+        var migrated = logs.Where(l => l.Line.EventId == 1008).Should().ContainSingle("one node migrates the schema").Subject.Node;
+        var found = logs.Where(l => l.Line.EventId == 1029).ToList();
+        found.Select(l => l.Node).Should().OnlyHaveUniqueItems().And.HaveCount(nodes.Length - 1).And.NotContain(migrated);
+        found.Select(l => l.Line.State["ReadVersion"]).Should().AllBe("0", "every node started on the empty database");
+        var reached = logs.Single(l => l.Node == migrated && l.Line.EventId == 1008).Line.State["ToVersion"];
+        found.Select(l => l.Line.State["SchemaVersion"]).Should().AllBe(reached, "the others find the version the migrating node reached");
         var waited = logs.Where(l => l.Line.EventId == 4000).Select(l => l.Node).ToList();
         waited.Should().NotContain(migrated, "the node that migrates holds the lock");
         // Six processes started back to back reach the lock within the first one's migration: every run so far has seen

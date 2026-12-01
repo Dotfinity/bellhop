@@ -619,9 +619,12 @@ internal sealed class BellhopHostedService(
 
         // Logged before the schema is read again, so a migration is recorded even when that read fails. The version
         // reached is what this node applied, not the store's, which another node may have moved on meanwhile.
-        var reached = applied.Count == 0 ? before.StoredVersion : applied.Max(m => m.Version);
-        var migrations = DescribeMigrations(applied);
-        BellhopLog.SchemaMigrated(logger, before.StoredVersion, reached, migrations);
+        if (applied.Count > 0)
+        {
+            var reached = applied.Max(m => m.Version);
+            var migrations = DescribeMigrations(applied);
+            BellhopLog.SchemaMigrated(logger, before.StoredVersion, reached, migrations);
+        }
 
         // A newer node may have migrated past this node's version meanwhile: a newer schema, not a short migration.
         var after = await ReadSchemaAsync(store, ct).ConfigureAwait(false);
@@ -633,13 +636,18 @@ internal sealed class BellhopHostedService(
                 $"not the expected version {after.ExpectedVersion}. The node does not run on a schema it did not finish migrating.");
         }
 
+        // Applying nothing is not a migration: operators find the node that migrated by SchemaMigrated alone, so a node
+        // that another one beat to it, typically while it waited for the store's migration lock, says what it found.
+        if (applied.Count == 0)
+        {
+            BellhopLog.SchemaFoundMigrated(logger, after.StoredVersion, before.StoredVersion);
+        }
+
         return after;
     }
 
     private static string DescribeMigrations(IReadOnlyList<SchemaMigration> applied) =>
-        applied.Count == 0
-            ? "nothing was applied"
-            : "applied " + string.Join(", ", applied.Select(m => $"{m.Version.ToString(CultureInfo.InvariantCulture)} ({m.Description})"));
+        "applied " + string.Join(", ", applied.Select(m => $"{m.Version.ToString(CultureInfo.InvariantCulture)} ({m.Description})"));
 
     private void LogConfigurationWarnings(IJobStore store, bool hasDashboard)
     {

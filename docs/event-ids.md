@@ -48,6 +48,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 1026 | NodeDraining | Information | Bellhop node draining: it claims no new jobs, and the jobs it runs get up to {ShutdownTimeout} to finish. Those still running then have their cancellation tokens signalled and are handed back to other nodes. |
 | 1027 | NodeStopped | Information | Bellhop node stopped. |
 | 1028 | NodeStoppedWhileStarting | Information | The host stopped while the Bellhop node was still starting, so the node stopped without running: it makes no further attempt to reach the store, and started no worker and no background duty. |
+| 1029 | SchemaFoundMigrated | Information | Bellhop found the store's schema already migrated to version {SchemaVersion} by another node, after this node had read version {ReadVersion}; this node applied nothing. |
 | 1032 | QueueDepthReadFailed | Warning | Bellhop could not read the queue depths from the store for the bellhop.queue.depth gauge (failed reads in a row: {FailedReads}); the gauge reports the depths it read last, and the next collection tries again. While the failures last, they are logged at Debug as QueueDepthReadStillFailing, and here again once a minute. |
 | 1033 | QueueDepthReadStillFailing | Debug | Bellhop still could not read the queue depths from the store (failed reads in a row: {FailedReads}). |
 | 1034 | QueueDepthReadRecovered | Information | Bellhop reads the queue depths again, after {FailedReads} failed reads in a row. |
