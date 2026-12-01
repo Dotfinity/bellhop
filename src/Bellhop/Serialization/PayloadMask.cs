@@ -19,6 +19,13 @@ internal sealed class PayloadMask
     /// <summary>What the dashboard shows instead of a payload with [Sensitive] members that cannot be read to mask them.</summary>
     public const string UnreadablePayload = "(not shown: a payload with [Sensitive] members that could not be read to mask them)";
 
+    /// <summary>
+    /// What the dashboard shows instead of any other text of a job whose payload's [Sensitive] values cannot be told
+    /// apart, as that text may quote them.
+    /// </summary>
+    public const string UnmaskableText =
+        "(not shown: this job's payload has [Sensitive] members that could not be read, so this text cannot be masked)";
+
     private readonly PayloadMaskNode? _root;
     private readonly bool _unreadable;
 
@@ -88,28 +95,49 @@ internal sealed class PayloadMask
     public IReadOnlyList<string> SensitiveValues(string payload)
     {
         ArgumentNullException.ThrowIfNull(payload);
-        if (_root is null)
-        {
-            return [];
-        }
-
-        var values = new HashSet<string>(StringComparer.Ordinal);
-        try
-        {
-            using var document = JsonDocument.Parse(payload);
-            CollectSensitive(document.RootElement, Start(), values);
-        }
-        catch (JsonException)
-        {
-            return [];
-        }
-
-        return [.. values.OrderByDescending(v => v.Length).ThenBy(v => v, StringComparer.Ordinal)];
+        return TryReadSensitive(payload, out var values) ? values : [];
     }
 
     /// <summary>The masker of the payload's sensitive values; null when there is none.</summary>
     public SensitiveValueMasker? MaskerFor(string payload) =>
         SensitiveValues(payload) is { Count: > 0 } values ? new SensitiveValueMasker(values) : null;
+
+    /// <summary>
+    /// The masker of the payload's sensitive values, null when there is none to mask; false when the payload may hold
+    /// some that cannot be told apart, because the type's metadata or the payload cannot be read, so no other text of the
+    /// job can be masked.
+    /// </summary>
+    public bool TryGetMasker(string payload, out SensitiveValueMasker? masker)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        var read = TryReadSensitive(payload, out var values);
+        masker = values.Count > 0 ? new SensitiveValueMasker(values) : null;
+        return read;
+    }
+
+    /// <summary>The sensitive values, as <see cref="SensitiveValues"/> lists them; false when the type or the payload cannot be read.</summary>
+    private bool TryReadSensitive(string payload, out IReadOnlyList<string> values)
+    {
+        values = [];
+        if (_root is null)
+        {
+            return !_unreadable;
+        }
+
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            CollectSensitive(document.RootElement, Start(), found);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        values = [.. found.OrderByDescending(v => v.Length).ThenBy(v => v, StringComparer.Ordinal)];
+        return true;
+    }
 
     private List<PayloadMaskNode> Start()
     {

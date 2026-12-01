@@ -33,6 +33,8 @@ internal static class JobJson
     /// A job's detail; <paramref name="children"/> may hold one more than <paramref name="maxChildren"/>, which only says
     /// more follow. <paramref name="mask"/> masks the payload's [Sensitive] members, and their values wherever else the
     /// detail writes free text: the parameters' values, the attempts' failures, the progress message and the log lines.
+    /// When the payload may hold such values but they cannot be told apart, each of those texts is replaced by
+    /// <see cref="PayloadMask.UnmaskableText"/>, so nothing is shown that could quote one.
     /// </summary>
     public static void WriteDetail(
         Utf8JsonWriter writer,
@@ -43,7 +45,8 @@ internal static class JobJson
         int maxChildren,
         PayloadMask mask)
     {
-        var masker = mask.IsEmpty ? null : mask.MaskerFor(job.Payload);
+        var withheld = !mask.TryGetMasker(job.Payload, out var masker);
+        var texts = new FreeText(masker, withheld);
         writer.WriteStartObject();
         WriteSummaryProperties(writer, Summarize(job));
         writer.WriteBoolean("cancellationRequested", job.CancellationRequested);
@@ -57,7 +60,7 @@ internal static class JobJson
         {
             writer.WriteStartObject();
             writer.WriteString("key", parameter.Key);
-            writer.WriteString("value", Masked(masker, parameter.Value));
+            writer.WriteString("value", texts.Show(parameter.Value));
             writer.WriteEndObject();
         }
 
@@ -87,12 +90,12 @@ internal static class JobJson
         writer.WriteStartArray("attempts");
         foreach (var attempt in JobAttempts.From(history, job.State))
         {
-            WriteAttempt(writer, attempt, masker);
+            WriteAttempt(writer, attempt, texts);
         }
 
         writer.WriteEndArray();
-        WriteProgress(writer, job.Progress, masker);
-        WriteLog(writer, log, masker);
+        WriteProgress(writer, job.Progress, texts);
+        WriteLog(writer, log, texts);
 
         writer.WriteStartArray("children");
         for (var i = 0; i < Math.Min(children.Count, maxChildren); i++)
@@ -153,7 +156,7 @@ internal static class JobJson
         writer.WriteEndObject();
     }
 
-    private static void WriteAttempt(Utf8JsonWriter writer, JobAttempt attempt, SensitiveValueMasker? masker)
+    private static void WriteAttempt(Utf8JsonWriter writer, JobAttempt attempt, FreeText texts)
     {
         writer.WriteStartObject();
         writer.WriteNumber("number", attempt.Number);
@@ -166,8 +169,8 @@ internal static class JobJson
         {
             writer.WriteStartObject("failure");
             writer.WriteString("exceptionType", failure.ExceptionType);
-            writer.WriteString("message", Masked(masker, failure.Message));
-            writer.WriteString("stackTrace", Masked(masker, failure.StackTrace));
+            writer.WriteString("message", texts.Show(failure.Message));
+            writer.WriteString("stackTrace", texts.Show(failure.StackTrace));
             writer.WriteEndObject();
         }
         else
@@ -185,7 +188,7 @@ internal static class JobJson
         writer.WriteEndObject();
     }
 
-    private static void WriteProgress(Utf8JsonWriter writer, JobProgress? progress, SensitiveValueMasker? masker)
+    private static void WriteProgress(Utf8JsonWriter writer, JobProgress? progress, FreeText texts)
     {
         if (progress is null)
         {
@@ -201,13 +204,13 @@ internal static class JobJson
 
         writer.WriteStartObject("progress");
         writer.WriteNumber("fraction", progress.Fraction);
-        WriteNullable(writer, "message", Masked(masker, progress.Message));
+        WriteNullable(writer, "message", texts.Show(progress.Message));
         writer.WriteNumber("attempt", progress.Attempt);
         writer.WriteString("reportedAt", progress.ReportedAt.ToUniversalTime());
         writer.WriteEndObject();
     }
 
-    private static void WriteLog(Utf8JsonWriter writer, JobLog log, SensitiveValueMasker? masker)
+    private static void WriteLog(Utf8JsonWriter writer, JobLog log, FreeText texts)
     {
         writer.WriteStartObject("log");
         writer.WriteStartArray("lines");
@@ -217,18 +220,18 @@ internal static class JobJson
             writer.WriteString("at", line.At.ToUniversalTime());
             writer.WriteString("level", LogLevelText.ToText(line.Level));
             writer.WriteString("category", line.Category);
-            writer.WriteString("message", Masked(masker, line.Message));
+            writer.WriteString("message", texts.Show(line.Message));
             writer.WriteStartArray("properties");
             foreach (var (key, value) in line.Properties)
             {
                 writer.WriteStartObject();
                 writer.WriteString("key", key);
-                WriteNullable(writer, "value", Masked(masker, value));
+                WriteNullable(writer, "value", texts.Show(value));
                 writer.WriteEndObject();
             }
 
             writer.WriteEndArray();
-            WriteNullable(writer, "exception", Masked(masker, line.Exception));
+            WriteNullable(writer, "exception", texts.Show(line.Exception));
             writer.WriteNumber("attempt", line.Attempt);
             writer.WriteEndObject();
         }
@@ -238,8 +241,19 @@ internal static class JobJson
         writer.WriteEndObject();
     }
 
-    [return: NotNullIfNotNull(nameof(text))]
-    private static string? Masked(SensitiveValueMasker? masker, string? text) => masker is null ? text : masker.Mask(text);
+    /// <summary>
+    /// How the detail shows a free text: masked by <paramref name="Masker"/>, or, when <paramref name="Withheld"/>, replaced
+    /// by the notice. A null or empty text is kept, as it quotes nothing.
+    /// </summary>
+    private readonly record struct FreeText(SensitiveValueMasker? Masker, bool Withheld)
+    {
+        [return: NotNullIfNotNull(nameof(text))]
+        public string? Show(string? text) =>
+            string.IsNullOrEmpty(text) ? text
+            : Withheld ? PayloadMask.UnmaskableText
+            : Masker is null ? text
+            : Masker.Mask(text);
+    }
 
     private static void WriteNullable(Utf8JsonWriter writer, string name, string? value)
     {
