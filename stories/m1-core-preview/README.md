@@ -48,7 +48,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 35 | [ST-035 Write the getting-started, concepts and recipe docs with compiled snippets](../completed/m1-core-preview/035-docs-core-preview.md) | ST-028, ST-034 | 23 | done (2026-11-21) |
 | 36 | [ST-036 Measure idle cost, memory, recurring scale and static state](../completed/m1-core-preview/036-core-qualities.md) | ST-030 | 20 | done (2026-11-21) |
 | 37 | [ST-037 Accept M1: run the core preview end to end on real infrastructure](../completed/m1-core-preview/037-m1-acceptance.md) | ST-035, ST-036 | 24 | done (2026-11-21) |
-| 91 | [ST-091 Log a node that found the schema migrated as found, not as a migration from version 0 to 0](091-migration-wait-log.md) | ST-016, ST-029 | 13 | not started |
+| 91 | [ST-091 Log a node that found the schema migrated as found, not as a migration from version 0 to 0](../completed/m1-core-preview/091-migration-wait-log.md) | ST-016, ST-029 | 13 | done (2026-12-01) |
 | 92 | [ST-092 Make the getting-started page completable from `dotnet new web`](../completed/m1-core-preview/092-getting-started-from-new-web.md) | ST-035 | 24 | done (2026-11-21) |
 | 93 | [ST-093 Stop a node that the host stops twice, or disposes while it stops, without an ObjectDisposedException](../completed/m1-core-preview/093-node-shutdown-dispose-race.md) | ST-035 | 24 | done (2026-11-21) |
 <!-- refiner-stories:end stories -->

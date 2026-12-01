@@ -122,7 +122,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 88 | [ST-088 Run the zero-tuning and multi-node soak tests](m3-1-x/088-soak-tests.md) | m3-1-x | M3 | ST-077 | 43 | not started |
 | 89 | [ST-089 List community stores only after they pass the conformance suite](m3-1-x/089-community-stores.md) | m3-1-x | M3 | ST-077 | 43 | not started |
 | 90 | [ST-090 Accept M3: run 1.x end to end, including Tier 2 servers](m3-1-x/090-m3-acceptance.md) | m3-1-x | M3 | ST-078, ST-079, ST-080, ST-081, ST-083, ST-084, ST-085, ST-086, ST-087, ST-088, ST-089 | 45 | not started |
-| 91 | [ST-091 Log a node that found the schema migrated as found, not as a migration from version 0 to 0](m1-core-preview/091-migration-wait-log.md) | m1-core-preview | M1 | ST-016, ST-029 | 13 | not started |
+| 91 | [ST-091 Log a node that found the schema migrated as found, not as a migration from version 0 to 0](completed/m1-core-preview/091-migration-wait-log.md) | m1-core-preview | M1 | ST-016, ST-029 | 13 | done (2026-12-01) |
 | 92 | [ST-092 Make the getting-started page completable from `dotnet new web`](completed/m1-core-preview/092-getting-started-from-new-web.md) | m1-core-preview | M1 | ST-035 | 24 | done (2026-11-21) |
 | 93 | [ST-093 Stop a node that the host stops twice, or disposes while it stops, without an ObjectDisposedException](completed/m1-core-preview/093-node-shutdown-dispose-race.md) | m1-core-preview | M1 | ST-035 | 24 | done (2026-11-21) |
 | 94 | [ST-094 Make the gate pass on a correct tree: fix the tests that fail intermittently](completed/m2-1-0/094-flaky-tests.md) | m2-1-0 | M2 | ST-043 | 28 | done (2026-11-29) |
