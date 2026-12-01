@@ -34,8 +34,11 @@ public static class SecretScan
     public static ConcurrentQueue<string> Findings { get; } = new();
 
     /// <summary>The canaries the text contains.</summary>
-    public static IReadOnlyList<string> Find(string? text) =>
-        text is null ? [] : Canaries.Where(c => text.Contains(c, StringComparison.OrdinalIgnoreCase)).ToList();
+    public static IReadOnlyList<string> Find(string? text) => Find(text, Canaries);
+
+    /// <summary>The given secrets the text contains, searched for as the canaries are.</summary>
+    public static IReadOnlyList<string> Find(string? text, IEnumerable<string> secrets) =>
+        text is null ? [] : secrets.Where(c => text.Contains(c, StringComparison.OrdinalIgnoreCase)).ToList();
 
     /// <summary>Records a finding for each canary in the text.</summary>
     public static void Scan(string? text, string source, ConcurrentQueue<string>? findings = null)

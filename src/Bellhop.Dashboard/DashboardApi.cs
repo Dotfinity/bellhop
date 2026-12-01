@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Scheduling;
+using Bellhop.Serialization;
 using Bellhop.Storage;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -45,7 +46,7 @@ internal static class DashboardApi
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(MappedDashboard.LogCategory);
         var reads = new DashboardStoreReads(dashboard.Path, node, time, logger, stopping);
         var actions = new DashboardActions(reads, node, services, logger);
-        var jobs = new DashboardJobs(reads, registry);
+        var jobs = new DashboardJobs(reads, registry, services.GetRequiredService<PayloadMasks>());
         var recurring = new DashboardRecurring(
             dashboard.Path, reads, actions, services.GetRequiredService<DeclaredRecurringJobs>(), registry, logger);
         var deadLetters = new DashboardDeadLetters(actions);

@@ -1,4 +1,5 @@
 using Bellhop.Jobs;
+using Bellhop.Serialization;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 
@@ -22,9 +23,20 @@ namespace Bellhop.Logging;
 /// its lines twice: the run's later lines are dropped and, at close, the log is marked where it was cut. Safe to call from
 /// several threads.
 /// </para>
+/// <para>
+/// The job's [Sensitive] payload values are masked in every line it takes, by the masker the run gives it.
+/// </para>
 /// </remarks>
 internal sealed class JobLogCapture(
-    IJobStore store, JobId jobId, string leaseToken, int attempt, LogLevel level, long limit, TimeProvider time, ILogger logger)
+    IJobStore store,
+    JobId jobId,
+    string leaseToken,
+    int attempt,
+    LogLevel level,
+    long limit,
+    SensitiveValueMasker? masker,
+    TimeProvider time,
+    ILogger logger)
 {
     private readonly object _gate = new();
     private volatile bool _accepting = true;
@@ -61,7 +73,7 @@ internal sealed class JobLogCapture(
         {
             // What is left can only shrink, so a line over it now could not fit later either.
             var left = limit - Interlocked.Read(ref _taken);
-            line = JobLogLineBuilder.Build(time.GetUtcNow(), lineLevel, category, state, exception, formatter, attempt, left);
+            line = JobLogLineBuilder.Build(time.GetUtcNow(), lineLevel, category, state, exception, formatter, attempt, left, masker);
             size = line?.Size ?? 0;
         }
         catch (Exception unread)

@@ -1,11 +1,18 @@
+using Bellhop.Http;
 using Bellhop.Jobs;
+using Bellhop.Serialization;
 using Bellhop.Storage;
 using Microsoft.AspNetCore.Http;
 
 namespace Bellhop.Dashboard;
 
 /// <summary>The JSON API's jobs list and job detail, read from the store as <see cref="DashboardStoreReads"/> says.</summary>
-internal sealed class DashboardJobs(DashboardStoreReads reads, JobRegistry jobs)
+/// <remarks>
+/// A job's [Sensitive] payload values are masked by the mask of the job type this node registers for its stored name or
+/// alias. The dashboard cannot know the type of a name this node does not register, so it shows such a job as stored: a
+/// node that serves the dashboard should register the job types it shows.
+/// </remarks>
+internal sealed class DashboardJobs(DashboardStoreReads reads, JobRegistry jobs, PayloadMasks masks)
 {
     public const string IdParameter = "id";
 
@@ -57,9 +64,14 @@ internal sealed class DashboardJobs(DashboardStoreReads reads, JobRegistry jobs)
 
             var children = await reads.ReadAsync(
                 ct => QueryAsync(store, new JobQuery(parentId: id), new JobIndexPage(MaxChildren + 1), ct), ct).ConfigureAwait(false);
-            await reads.RespondAsync(context, writer => JobJson.WriteDetail(writer, job, history, log, children, MaxChildren)).ConfigureAwait(false);
+            var mask = MaskFor(job);
+            await reads.RespondAsync(context, writer => JobJson.WriteDetail(writer, job, history, log, children, MaxChildren, mask)).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
+
+    // An HTTP job's payload has masking of its own, by its job name.
+    private PayloadMask MaskFor(JobInfo job) =>
+        job.Name != HttpRequestJob.JobName && jobs.TryResolve(job.Name, out var registration) ? masks.For(registration.JobType) : PayloadMask.None;
 
     private static Task NotFoundAsync(HttpContext context) =>
         DashboardResponses.ProblemAsync(context, StatusCodes.Status404NotFound, UnknownJob);

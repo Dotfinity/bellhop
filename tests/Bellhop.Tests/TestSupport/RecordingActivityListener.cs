@@ -39,5 +39,28 @@ internal sealed class RecordingActivityListener : IDisposable
 
     public IReadOnlyList<Activity> ExecutionsOf(JobId id) => [.. Of(id).Where(a => a.Kind == ActivityKind.Consumer)];
 
+    /// <summary>
+    /// Every text a span carries, for a scan: its names, status, trace state, tags, events with their tags, links with
+    /// their tags, and baggage.
+    /// </summary>
+    public static string TextOf(Activity span)
+    {
+        static IEnumerable<string?> Tags(IEnumerable<KeyValuePair<string, object?>>? tags) =>
+            (tags ?? []).SelectMany(t => new[] { t.Key, Convert.ToString(t.Value, System.Globalization.CultureInfo.InvariantCulture) });
+
+        IEnumerable<string?> texts =
+        [
+            span.DisplayName,
+            span.OperationName,
+            span.StatusDescription,
+            span.TraceStateString,
+            .. Tags(span.TagObjects),
+            .. span.Events.SelectMany(e => Tags(e.Tags).Prepend(e.Name)),
+            .. span.Links.SelectMany(l => Tags(l.Tags)),
+            .. span.Baggage.SelectMany(b => new[] { b.Key, b.Value }),
+        ];
+        return string.Join('\n', texts);
+    }
+
     public void Dispose() => _listener.Dispose();
 }

@@ -62,6 +62,7 @@ public static class BellhopServiceCollectionExtensions
 #pragma warning restore RS0030
         services.TryAddSingleton(_ => DefaultJobSerializer.Create());
         services.TryAddSingleton<JobPayloads>();
+        services.TryAddSingleton<PayloadMasks>();
         services.TryAddSingleton<NodeStore>();
         services.TryAddSingleton<NodeIdentity>();
         services.TryAddSingleton<JobContextAccessor>();

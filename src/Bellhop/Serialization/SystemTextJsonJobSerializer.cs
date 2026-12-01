@@ -16,7 +16,8 @@ namespace Bellhop.Serialization;
 /// they are marked <see langword="required"/> or <see cref="JsonRequiredAttribute"/>. Through a
 /// <see cref="JsonSerializerContext"/>, a missing <see langword="init"/>-only or <see langword="required"/> property
 /// gets the default of its type rather than its initializer, because the generated code sets it in the constructor
-/// call. Options that preserve references are rejected.
+/// call. Options that preserve references are rejected. Its metadata, a context's included, also says which payload
+/// members are marked <see cref="Attributes.SensitiveAttribute"/>, for Bellhop to mask.
 /// </remarks>
 public sealed class SystemTextJsonJobSerializer : IJobSerializer
 {
@@ -59,6 +60,9 @@ public sealed class SystemTextJsonJobSerializer : IJobSerializer
         ArgumentNullException.ThrowIfNull(context);
         _options = Tolerant(context.Options, context, nameof(context));
     }
+
+    /// <summary>The read-only options the serializer writes and reads with, whose metadata says which members are [Sensitive].</summary>
+    internal JsonSerializerOptions Options => _options;
 
     /// <inheritdoc />
     public string Serialize(object job, Type jobType)

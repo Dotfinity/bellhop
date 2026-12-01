@@ -28,6 +28,7 @@ internal sealed class JobExecutor(
     JobRegistry jobs,
     JobPayloads payloads,
     IJobSerializer serializer,
+    PayloadMasks masks,
     BellhopRegistration bellhop,
     JobContextAccessor accessor,
     IOptions<BellhopOptions> options,
@@ -170,7 +171,10 @@ internal sealed class JobExecutor(
         }
     }
 
-    /// <summary>The run's capture of log lines; null when capture is off globally or for the job's type.</summary>
+    /// <summary>
+    /// The run's capture of log lines, which masks the [Sensitive] values of the stored payload; null when capture is off
+    /// globally or for the job's type.
+    /// </summary>
     private JobLogCapture? CaptureFor(IJobStore store, ClaimedJob claimed, JobRegistration registration)
     {
         var settings = options.Value;
@@ -180,8 +184,10 @@ internal sealed class JobExecutor(
         }
 
         var job = claimed.Job;
+        var mask = masks.For(registration.JobType);
+        var masker = mask.IsEmpty ? null : mask.MaskerFor(job.Payload);
         return new JobLogCapture(
-            store, job.Id, claimed.LeaseToken, job.Attempt, settings.CapturedLogLevel, settings.CapturedLogLimit, time, logger);
+            store, job.Id, claimed.LeaseToken, job.Attempt, settings.CapturedLogLevel, settings.CapturedLogLimit, masker, time, logger);
     }
 
     private JobContext CreateContext(

@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Globalization;
 using System.Text;
+using Bellhop.Serialization;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 
@@ -21,7 +22,8 @@ internal static class JobLogLineBuilder
     /// <summary>
     /// The line, or null when its text alone is longer than <paramref name="budget"/> bytes, so it cannot fit what is
     /// left of the log. A UTF-8 byte count is never below the UTF-16 length, so a text longer than the budget in
-    /// characters is over it in bytes too, and a value's items stop being read once that is so.
+    /// characters is over it in bytes too, and a value's items stop being read once that is so. The message, the
+    /// exception and every property value are masked by <paramref name="masker"/> before they are counted.
     /// </summary>
     public static JobLogLine? Build<TState>(
         DateTimeOffset at,
@@ -31,10 +33,17 @@ internal static class JobLogLineBuilder
         Exception? exception,
         Func<TState, Exception?, string>? formatter,
         int attempt,
-        long budget)
+        long budget,
+        SensitiveValueMasker? masker)
     {
         var message = (formatter is null ? state?.ToString() : formatter(state, exception)) ?? string.Empty;
         var exceptionText = exception?.ToString();
+        if (masker is not null)
+        {
+            message = masker.Mask(message);
+            exceptionText = masker.Mask(exceptionText);
+        }
+
         var length = (long)message.Length + (exceptionText?.Length ?? 0);
         if (length > budget)
         {
@@ -55,6 +64,8 @@ internal static class JobLogLineBuilder
                 {
                     return null;
                 }
+
+                text = masker is null ? text : masker.Mask(text);
 
                 var storableKey = Storable(key, JobLogLine.MaxPropertyKeyLength);
                 length += storableKey.Length + (text?.Length ?? 0);

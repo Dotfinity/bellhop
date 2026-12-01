@@ -20,6 +20,12 @@ namespace Bellhop.Serialization;
 /// <see cref="Deserialize"/> with <c>"null"</c> like any other. What <see cref="Serialize"/> writes must be text a store
 /// can keep: a result with a NUL character or an unpaired surrogate is not stored.
 /// </para>
+/// <para>
+/// The payload members marked <see cref="Attributes.SensitiveAttribute"/> are found from System.Text.Json metadata: that
+/// of <see cref="SystemTextJsonJobSerializer"/>, or, for another implementation, reflection-based metadata when the
+/// application has reflection-based System.Text.Json enabled, matched to the stored JSON by member name in any letter
+/// case. Without either, nothing is masked.
+/// </para>
 /// </remarks>
 public interface IJobSerializer
 {

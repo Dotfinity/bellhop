@@ -47,6 +47,8 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\RecordedRequest.cs" Link="Shared\RecordedRequest.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\FlowTesting.cs" Link="Shared\FlowTesting.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\FakeCorrelationIdAccessor.cs" Link="Shared\FakeCorrelationIdAccessor.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\SensitiveJobs.cs" Link="Shared\SensitiveJobs.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\RecordingActivityListener.cs" Link="Shared\RecordingActivityListener.cs" />
   </ItemGroup>
 
 </Project>
