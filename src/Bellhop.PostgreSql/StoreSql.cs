@@ -1177,11 +1177,13 @@ internal sealed class StoreSql
 
         CountIndex = $"SELECT count(*) FROM {s}.job_index WHERE index_name = @index_name AND value = @value AND namespace = @namespace";
 
+        // FOR NO KEY UPDATE, as no key changes: FOR UPDATE would also block other sessions' inserts that reference the job,
+        // its transitions and log lines, until the append commits.
         LockHeldJob = $"""
             SELECT j.id
             FROM {s}.jobs AS j
             WHERE j.id = @id AND j.namespace = @namespace AND j.state = {processing} AND j.lease_token = @lease_token
-            FOR UPDATE
+            FOR NO KEY UPDATE
             """;
 
         // Runs after LockHeldJob, in its transaction but as a statement of its own: under read committed it then sees the
