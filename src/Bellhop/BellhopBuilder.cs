@@ -193,7 +193,6 @@ public sealed class BellhopBuilder
             Services.TryAddSingleton<NotificationChannels>();
             Services.TryAddSingleton<NotificationTransport>();
             Services.TryAddSingleton<NotificationSender>();
-            Services.TryAddSingleton<DeadLetterNotifications>();
             Services.TryAddSingleton<NotificationDuty>();
             AddDefaultHttpClient();
         }

@@ -2020,7 +2020,8 @@ public interface IJobStore : IJobIndex
     /// before the store's time. A condition records nothing for a subject whose cooldown is open, or that the cap already
     /// suppressed in the rule's open rule cooldown, so a lasting condition is alerted again once per cooldown, and again at
     /// once after a delivery fails. The subjects are read in a stable order, at most MaxFirings of them that are not
-    /// skipped. RecurringLate's condition is evaluated after its events, and not by the evaluation that records the version.
+    /// skipped. RecurringLate's condition is evaluated after its events, only by an evaluation that read all of them, and
+    /// not by the evaluation that records the version.
     /// </para>
     /// <para>
     /// The lease check, the reads, the deliveries, the marks and the version's progress are one atomic step against every

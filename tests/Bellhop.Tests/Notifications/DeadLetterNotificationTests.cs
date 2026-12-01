@@ -48,7 +48,6 @@ public sealed class DeadLetterNotificationTests
             Cooldown = NotificationRule.DefaultCooldown,
             MaxDeliveriesPerCooldown = 10,
         });
-        node.Queued().Should().BeEmpty("the dead-letter left the queue once its firing was written");
     }
 
     [Fact]
@@ -163,7 +162,6 @@ public sealed class DeadLetterNotificationTests
 
         store.Job(id).State.Should().Be(JobState.DeadLettered);
         node.Host.Services.GetService<NotificationDuty>().Should().BeNull();
-        node.Host.Services.GetService<DeadLetterNotifications>().Should().BeNull();
         node.Store.NotificationLeaseCalls.Should().Be(0);
         node.Store.Firings.Should().BeEmpty();
         (await store.GetNotificationDeliveriesAsync(0, 10, Ct)).Should().BeEmpty();

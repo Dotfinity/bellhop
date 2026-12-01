@@ -25,8 +25,10 @@ namespace Bellhop.Nodes;
 /// A pass runs at once when the worker starts and then every LeaseDuration / 3, or NodeLostAfter / 3 when that is
 /// shorter, so a node sends at least three heartbeats within NodeLostAfter. After each heartbeat that got through, the
 /// pass compares the node's clock with the store's (<see cref="ClockSkewMonitor"/>). A pass that returned or marked a
-/// full batch runs again at once. A node that stops simply sends no more heartbeats: its record counts until
-/// NodeLostAfter has passed.
+/// full batch runs again at once. A node that stops sends no more heartbeats, so its record counts until NodeLostAfter
+/// has passed; once its loop has ended it records that it stopped cleanly (<see cref="IJobStore.RecordNodeStoppedAsync"/>),
+/// waiting at most <see cref="StoreCallLimit"/>, so a notification rule that watches nodes does not report it lost. A
+/// record that fails is logged and never fails the stop.
 /// </para>
 /// </remarks>
 internal sealed class HeartbeatDuty(
@@ -44,8 +46,12 @@ internal sealed class HeartbeatDuty(
     /// <summary>The most job ids one JobsUnroutable warning names.</summary>
     public const int WarnedJobIds = 5;
 
+    /// <summary>The longest the record of a clean stop may take: a slow store must not hold up the node's stop.</summary>
+    public static readonly TimeSpan StoreCallLimit = TimeSpan.FromSeconds(5);
+
     private StopSignal? _stopping;
     private Task? _loop;
+    private IJobStore? _store;
 
     /// <summary>Whether the duty is running, or not started yet: false once its loop has ended or faulted.</summary>
     public bool IsAlive => Volatile.Read(ref _loop) is not { IsCompleted: true };
@@ -67,13 +73,15 @@ internal sealed class HeartbeatDuty(
         }
 
         var heartbeat = Heartbeat();
+        _store = store;
         var stopping = _stopping = new StopSignal();
         _loop = Task.Run(() => RunAsync(store, heartbeat, stopping.Token), CancellationToken.None);
     }
 
     /// <summary>
-    /// Stops the duty and waits for the pass in progress, if any, to end. A second stop, made while the first is still
-    /// waiting, waits for the same pass.
+    /// Stops the duty, waits for the pass in progress, if any, to end, and then records that the node stopped cleanly,
+    /// waiting at most <see cref="StoreCallLimit"/> for the store. A second stop, made while the first is still waiting,
+    /// waits for the same pass.
     /// </summary>
     public async Task StopAsync(CancellationToken ct)
     {
@@ -84,7 +92,10 @@ internal sealed class HeartbeatDuty(
 
         await stopping.SignalAsync().ConfigureAwait(false);
         await loop.WaitAsync(ct).ConfigureAwait(false);
-        Ended(loop, stopping);
+        if (Ended(loop, stopping) && _store is { } store)
+        {
+            await RecordStoppedAsync(store, ct).ConfigureAwait(false);
+        }
     }
 
     private NodeHeartbeat Heartbeat() => new(node.Id, jobs.HandledNames(), recurring.Hashes());
@@ -93,12 +104,30 @@ internal sealed class HeartbeatDuty(
     public void Dispose() => Volatile.Read(ref _stopping)?.Dispose();
 
     // Only the first stop to see the loop end clears it, so a later start runs a new loop.
-    private void Ended(Task loop, StopSignal stopping)
+    private bool Ended(Task loop, StopSignal stopping)
     {
-        if (Interlocked.CompareExchange(ref _loop, null, loop) == loop)
+        if (Interlocked.CompareExchange(ref _loop, null, loop) != loop)
         {
-            Interlocked.CompareExchange(ref _stopping, null, stopping);
-            stopping.Dispose();
+            return false;
+        }
+
+        Interlocked.CompareExchange(ref _stopping, null, stopping);
+        stopping.Dispose();
+        return true;
+    }
+
+    private async Task RecordStoppedAsync(IJobStore store, CancellationToken ct)
+    {
+        using var limit = new CancellationTokenSource(StoreCallLimit, time);
+        using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+        try
+        {
+            await store.RecordNodeStoppedAsync(node.Id, bounded.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            // The stop goes on: the node only risks being reported lost.
+            BellhopLog.NodeStopNotRecorded(logger, options.Value.NodeLostAfter, exception);
         }
     }
 

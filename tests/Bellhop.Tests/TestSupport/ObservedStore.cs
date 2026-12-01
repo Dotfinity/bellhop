@@ -1396,10 +1396,30 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             ? Task.FromException<IReadOnlyList<NotificationDelivery>?>(failure)
             : inner.CreateNotificationDigestsAsync(leaseToken, ct);
 
-    public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct) =>
-        NotificationFailure is { } failure
-            ? Task.FromException<NotificationEvaluationResult?>(failure)
-            : inner.EvaluateNotificationRuleAsync(leaseToken, evaluation, ct);
+    // Each delivery an evaluation created is recorded as the firing the store made for it, so Firings holds every one.
+    public async Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct)
+    {
+        if (NotificationFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        var result = await inner.EvaluateNotificationRuleAsync(leaseToken, evaluation, ct);
+        foreach (var created in result?.Deliveries ?? [])
+        {
+            Firings.Enqueue((
+                new NotificationFiring
+                {
+                    Rule = created.Rule,
+                    Subject = created.Subject,
+                    Cooldown = evaluation.Rule.Cooldown,
+                    MaxDeliveriesPerCooldown = evaluation.MaxDeliveriesPerCooldown,
+                },
+                created));
+        }
+
+        return result;
+    }
 
     public Task RecordNodeStoppedAsync(string node, CancellationToken ct) => inner.RecordNodeStoppedAsync(node, ct);
 

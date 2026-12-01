@@ -4,10 +4,12 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 
 | Range | Package | Events |
 |---|---|---|
-| 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules, from 1065 the sending of notifications, from 1075 rules' deliveries and digests |
+| 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules, from 1065 the sending of notifications, from 1075 rules' deliveries, digests and evaluations, and the record of a node's clean stop |
 | 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls; from 2250 inline continuations and keys; from 2280 tags and correlation ids; from 2290 captured logs and progress |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000–4999 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
+
+An id is never given to another event: the ids of events that were removed, such as 1077 and 2056, stay unused.
 
 Failures that repeat, such as a store outage, are logged at Warning or Error once, then at Debug while they last with a "still failing" event and again at the higher level once a minute, and a "recovered" event at Information when they end.
 
@@ -74,7 +76,9 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 1074 | NotificationSendingError | Error | Bellhop failed unexpectedly while sending {What} on this node, which holds the notification lease. The deliveries stay as the store last recorded them, and are tried again once they are due. |
 | 1075 | NotificationDeliveryCreated | Debug | Notification rule {Rule} fired for {Subject}, and Bellhop created delivery {DeliveryId} {Outcome}. |
 | 1076 | NotificationDigestCreated | Information | The cooldown of notification rule {Rule} ended, and Bellhop created digest delivery {DeliveryId}: the rule's cap suppressed {SuppressedDeliveries} deliveries for {SuppressedSubjects} subjects during it. The digest is sent through the rule's channel like any delivery. |
-| 1077 | NotificationDeadLettersDropped | Warning | Bellhop dropped {Dropped} dead-lettered jobs on this node without firing the notification rules that watch dead-lettering, because {Capacity} were already waiting for the next notification check. Those jobs get no alert; they stay dead-lettered in the store. |
+| 1078 | NotificationRuleStarted | Information | Notification rule {Rule}, which watches {Trigger}, was evaluated for the first time with its name, trigger, threshold and tolerance, and starts now: it alerts the events the store records from now on, not those it recorded before. |
+| 1079 | NotificationRuleEvaluationFailed | Warning | Bellhop could not evaluate notification rule {Rule} on this node, which holds the notification lease. The other rules are evaluated; this one is evaluated again at the next notification check, which alerts the events it has not alerted yet. |
+| 1080 | NodeStopNotRecorded | Warning | Bellhop could not record in the store that this node stopped cleanly, so a notification rule that watches nodes reports it lost once {NodeLostAfter} has passed since its last heartbeat. |
 | 2000 | PayloadAboveSoftLimit | Warning | The payload of job {JobId} ("{JobName}") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job. |
 | 2001 | JobCreationFailed | Error | Bellhop could not create a job "{JobName}" in queue "{Queue}". The failure is thrown to the caller. When the store failed or did not answer, the job may still have been stored, and calling again can create a second one. |
 | 2002 | JobReadFailed | Error | Bellhop could not read job {JobId} from the store. The failure is thrown to the caller. |
@@ -128,7 +132,6 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 2053 | HandlerNotCalled | Debug | The execution middleware of job {JobId} ("{JobName}") returned without calling the handler, so the handler did not run; the execution counts as succeeded. |
 | 2054 | StoredTraceContextInvalid | Warning | The trace context stored on job {JobId} is not a valid W3C trace context, so the job runs without one. Another writer stored it; Bellhop stores only valid ones. |
 | 2055 | StoredParametersInvalid | Warning | {Count} parameters stored on job {JobId} are not ones a store can keep, so the run does not see them, and a success write that stores parameters leaves them out. Another writer stored them; Bellhop stores only valid ones. |
-| 2056 | NotificationDeadLetterNotQueued | Warning | Bellhop could not queue dead-lettered job {JobId} for this node's notification check, so the notification rules that watch dead-lettering are not fired for it. The job stays dead-lettered in the store. |
 | 2060 | JobsUnroutable | Warning | {Count} jobs named "{JobName}" in queue "{Queue}" waited longer than {UnroutableAfter} and no running worker node has a handler for that name, so they are now Unroutable (job ids, at most {Shown}: {JobIds}). They are not failed, retried or deleted; they are enqueued again when a worker node with a handler for that name or one of its aliases runs. Check the name for a typo, or register the job on a worker. Each job is logged at Debug as JobUnroutable. |
 | 2061 | UnroutableJobsReturned | Information | Bellhop enqueued {Count} Unroutable jobs again, because this node has a handler for their names. |
 | 2062 | UnroutableSweepFailed | Warning | Bellhop could not look for jobs that no worker node can run (failed passes in a row: {FailedPasses}); it tries again in {Interval}. Until a pass succeeds, such jobs stay Enqueued. A pass whose answer was lost may still have marked some jobs Unroutable; they are not reported as JobsUnroutable, so look for Unroutable jobs and their histories in the store. While the failures last, they are logged at Debug as UnroutableSweepStillFailing, and here again once a minute. |

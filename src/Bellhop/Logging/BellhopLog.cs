@@ -1,5 +1,6 @@
 using Bellhop.Http;
 using Bellhop.Jobs;
+using Bellhop.Notifications;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -292,11 +293,25 @@ internal static partial class BellhopLog
             "through the rule's channel like any delivery.")]
     public static partial void NotificationDigestCreated(ILogger logger, string rule, long deliveryId, int suppressedDeliveries, int suppressedSubjects);
 
-    [LoggerMessage(EventId = 1077, EventName = "NotificationDeadLettersDropped", Level = LogLevel.Warning,
-        Message = "Bellhop dropped {Dropped} dead-lettered jobs on this node without firing the notification rules that watch " +
-            "dead-lettering, because {Capacity} were already waiting for the next notification check. Those jobs get no alert; " +
-            "they stay dead-lettered in the store.")]
-    public static partial void NotificationDeadLettersDropped(ILogger logger, int dropped, int capacity);
+    // 1077 was NotificationDeadLettersDropped, of the in-process dead-letter queue the store's events replaced; an id is
+    // never given to another event.
+
+    [LoggerMessage(EventId = 1078, EventName = "NotificationRuleStarted", Level = LogLevel.Information,
+        Message = "Notification rule {Rule}, which watches {Trigger}, was evaluated for the first time with its name, trigger, " +
+            "threshold and tolerance, and starts now: it alerts the events the store records from now on, not those it " +
+            "recorded before.")]
+    public static partial void NotificationRuleStarted(ILogger logger, string rule, NotificationTrigger trigger);
+
+    [LoggerMessage(EventId = 1079, EventName = "NotificationRuleEvaluationFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not evaluate notification rule {Rule} on this node, which holds the notification lease. The " +
+            "other rules are evaluated; this one is evaluated again at the next notification check, which alerts the events " +
+            "it has not alerted yet.")]
+    public static partial void NotificationRuleEvaluationFailed(ILogger logger, string rule, Exception exception);
+
+    [LoggerMessage(EventId = 1080, EventName = "NodeStopNotRecorded", Level = LogLevel.Warning,
+        Message = "Bellhop could not record in the store that this node stopped cleanly, so a notification rule that watches " +
+            "nodes reports it lost once {NodeLostAfter} has passed since its last heartbeat.")]
+    public static partial void NodeStopNotRecorded(ILogger logger, TimeSpan nodeLostAfter, Exception exception);
 
     [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
         Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +
@@ -552,10 +567,8 @@ internal static partial class BellhopLog
             "and a success write that stores parameters leaves them out. Another writer stored them; Bellhop stores only valid ones.")]
     public static partial void StoredParametersInvalid(ILogger logger, JobId jobId, int count);
 
-    [LoggerMessage(EventId = 2056, EventName = "NotificationDeadLetterNotQueued", Level = LogLevel.Warning,
-        Message = "Bellhop could not queue dead-lettered job {JobId} for this node's notification check, so the notification " +
-            "rules that watch dead-lettering are not fired for it. The job stays dead-lettered in the store.")]
-    public static partial void NotificationDeadLetterNotQueued(ILogger logger, JobId jobId, Exception exception);
+    // 2056 was NotificationDeadLetterNotQueued, of the in-process dead-letter queue the store's events replaced; an id is
+    // never given to another event.
 
     [LoggerMessage(EventId = 2060, EventName = "JobsUnroutable", Level = LogLevel.Warning,
         Message = "{Count} jobs named \"{JobName}\" in queue \"{Queue}\" waited longer than {UnroutableAfter} and no running " +
