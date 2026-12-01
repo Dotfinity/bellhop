@@ -16,6 +16,11 @@ namespace Bellhop.Execution;
 /// holds the job, ends every later report of the run without a store call, and one the store cannot write is dropped.
 /// Both are logged. Only the cancellation of the run's token cancels a report's task. Safe to call from several threads.
 /// A message is stored with the payload's [Sensitive] values masked by <paramref name="masker"/>.
+/// <para>
+/// The run closes it once the handler has returned, before its outcome is written, so a report the handler did not await
+/// never races that write: the report still waiting is dropped, the write in flight is awaited and a refusal of it is
+/// not logged, and a later report completes at once without a store call.
+/// </para>
 /// </remarks>
 internal sealed class ProgressWriter(
     IJobStore store, JobId jobId, string leaseToken, SensitiveValueMasker? masker, ILogger logger, CancellationToken ct)
@@ -23,6 +28,10 @@ internal sealed class ProgressWriter(
     private readonly object _gate = new();
     private bool _writing;
     private bool _refused;
+    private bool _closed;
+
+    // Completed once the write in flight when the writer was closed has ended.
+    private TaskCompletionSource? _idle;
 
     // The report waiting for the write in flight to end, and the completion every report it replaced shares with it.
     private Report? _pending;
@@ -42,7 +51,7 @@ internal sealed class ProgressWriter(
         var report = new Report(fraction, Masked(message));
         lock (_gate)
         {
-            if (_refused)
+            if (_refused || _closed)
             {
                 return Task.CompletedTask;
             }
@@ -59,9 +68,29 @@ internal sealed class ProgressWriter(
 
         var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        // Started in the caller's flow, as nothing is in flight; it ends only once no report waits, and never throws.
+        // Started in the handler's flow, as nothing is in flight, so what Bellhop logs about the write, such as a refusal,
+        // is captured into the job's log too. It ends only once no report waits, and never throws.
         _ = WriteAllAsync(report, written);
         return written.Task;
+    }
+
+    /// <summary>
+    /// Ends the run's reports once its handler has returned: drops the report still waiting, completing its task, and
+    /// completes once the write in flight has ended. Never throws.
+    /// </summary>
+    public async Task CloseAsync()
+    {
+        TaskCompletionSource? dropped;
+        Task idle;
+        lock (_gate)
+        {
+            _closed = true;
+            (dropped, _pending, _pendingWritten) = (_pendingWritten, null, null);
+            idle = _writing ? (_idle ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task : Task.CompletedTask;
+        }
+
+        dropped?.SetResult();
+        await idle.ConfigureAwait(false);
     }
 
     private async Task WriteAllAsync(Report report, TaskCompletionSource written)
@@ -71,6 +100,7 @@ internal sealed class ProgressWriter(
             var cancelled = !await TryWriteAsync(report).ConfigureAwait(false);
             TaskCompletionSource? next;
             TaskCompletionSource? dropped = null;
+            TaskCompletionSource? idle = null;
             lock (_gate)
             {
                 next = _pendingWritten;
@@ -83,6 +113,7 @@ internal sealed class ProgressWriter(
                 else
                 {
                     (dropped, next) = (next, null);
+                    (idle, _idle) = (_idle, null);
                     _writing = false;
                 }
             }
@@ -95,6 +126,7 @@ internal sealed class ProgressWriter(
                     Complete(dropped, cancelled);
                 }
 
+                idle?.SetResult();
                 return;
             }
 
@@ -111,12 +143,19 @@ internal sealed class ProgressWriter(
                 ?? throw new InvalidOperationException("The store returned no task for the progress report.")).ConfigureAwait(false);
             if (!held)
             {
+                bool closed;
                 lock (_gate)
                 {
                     _refused = true;
+                    closed = _closed;
                 }
 
-                BellhopLog.StaleProgressRefused(logger, jobId);
+                // Once closed, the outcome may already be written, as a worker that abandoned the handler writes it without
+                // waiting for the handler: the refusal is expected.
+                if (!closed)
+                {
+                    BellhopLog.StaleProgressRefused(logger, jobId);
+                }
             }
 
             return true;

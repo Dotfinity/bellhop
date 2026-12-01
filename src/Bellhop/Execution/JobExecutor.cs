@@ -63,13 +63,14 @@ internal sealed class JobExecutor(
         }
 
         JobContext context;
+        ProgressWriter progress;
         JobLogCapture? capture;
         IDisposable? logScopeEntry;
         SensitiveValueMasker? masker = null;
         try
         {
             masker = MaskerFor(registration, job);
-            var progress = new ProgressWriter(store, job.Id, claimed.LeaseToken, masker, logger, ct);
+            progress = new ProgressWriter(store, job.Id, claimed.LeaseToken, masker, logger, ct);
             capture = CaptureFor(store, claimed, registration, masker);
             var logScope = runScope ?? new JobLogScope(job.Id, job.Name, job.Attempt, job.Queue, job.CorrelationId, capture);
             var handlerLogger = loggers.CreateLogger(registration.HandlerType.FullName ?? registration.HandlerType.Name);
@@ -136,6 +137,10 @@ internal sealed class JobExecutor(
             // The handler's outcome stands; a service that fails to dispose is the application's to fix.
             BellhopLog.ExecutionScopeDisposalFailed(logger, job.Id, job.Name, exception);
         }
+
+        // A report the handler did not await would otherwise race the outcome's write. Before the capture closes, so what
+        // Bellhop logs about the last write is kept in the job's log.
+        await progress.CloseAsync().ConfigureAwait(false);
 
         // Before the outcome is written, so a job's log holds every line its run kept once its attempt has ended.
         if (capture is not null)

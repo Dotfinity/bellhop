@@ -145,7 +145,8 @@ public sealed class JobContext
     /// <remarks>
     /// Reports made while one is being written are not queued: only the latest is written next. A report the store refuses
     /// because this attempt no longer holds the job, as its lease was lost or the job left processing, or one the store
-    /// cannot write, is dropped and logged, not thrown. In a context built by <see cref="CreateForTest"/>, the report is
+    /// cannot write, is dropped and logged, not thrown. Once the handler has returned, a report still waiting to be written
+    /// is dropped and a later one is ignored. In a context built by <see cref="CreateForTest"/>, the report is
     /// checked the same way and passed to its <c>onProgress</c>.
     /// </remarks>
     /// <param name="fraction">How much of the work is done, from 0 to 1.</param>

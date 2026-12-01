@@ -191,18 +191,27 @@ public sealed class ProgressTests
             var before = shared.Job(id);
             var calls = node.Store.ProgressWrites.Count;
 
+            // A run whose handler returned has closed its reports: the store never hears of them, so nothing is refused.
+            var reachesTheStore = how != "it succeeded";
             await context.ReportProgressAsync(0.6, "stale").WaitAsync(Within, Ct);
 
             shared.Job(id).Should().BeEquivalentTo(before, "the store refused the report of a run that no longer holds the job");
-            node.Store.ProgressWrites.Should().HaveCount(calls + 1);
-            var warning = node.Logged("StaleProgressRefused").Should().ContainSingle().Subject;
-            (warning.EventId.Id, warning.Level, warning.Value("JobId")).Should().Be((2084, LogLevel.Warning, (object?)id));
+            node.Store.ProgressWrites.Should().HaveCount(calls + (reachesTheStore ? 1 : 0));
+            if (reachesTheStore)
+            {
+                var warning = node.Logged("StaleProgressRefused").Should().ContainSingle().Subject;
+                (warning.EventId.Id, warning.Level, warning.Value("JobId")).Should().Be((2084, LogLevel.Warning, (object?)id));
+            }
+            else
+            {
+                node.Logged("StaleProgressRefused").Should().BeEmpty("a report made after the handler returned reaches no store");
+            }
 
             await context.ReportProgressAsync(0.7).WaitAsync(Within, Ct);
             await context.ReportProgressAsync(0.9, "and again").WaitAsync(Within, Ct);
 
-            node.Store.ProgressWrites.Should().HaveCount(calls + 1, "a refused run's later reports make no store call");
-            node.Logged("StaleProgressRefused").Should().ContainSingle("only the first refusal is warned about");
+            node.Store.ProgressWrites.Should().HaveCount(calls + (reachesTheStore ? 1 : 0), "a refused run's later reports make no store call");
+            node.Logged("StaleProgressRefused").Should().HaveCount(reachesTheStore ? 1 : 0, "only the first refusal is warned about");
             shared.Job(id).Should().BeEquivalentTo(before);
             node.Logged("ProgressWriteFailed").Should().BeEmpty("a refusal is not a failure to write");
         }

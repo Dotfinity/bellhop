@@ -169,7 +169,7 @@ Every line written during a handler's run through the application's logger facto
 
 Every line written during a handler carries the scope properties `JobId`, `JobName`, `Attempt`, `Queue` and `CorrelationId` (null when the job has none), so any provider that reads scopes can attach them. Capture is the logging provider with the alias `BellhopJobLogs`, so ordinary filter rules apply to it alone, such as `Logging:BellhopJobLogs:LogLevel:System.Net.Http = Warning`. It reads the job from the logger factory's scopes: an application that replaces the logger factory, such as Serilog's `UseSerilog` or `AddSerilog` without `writeToProviders`, or turns scopes off, captures nothing.
 
-A handler reports progress with `ctx.ReportProgressAsync(fraction, message)`, and the job stores the latest report.
+A handler reports progress with `ctx.ReportProgressAsync(fraction, message)`, and the job stores the latest report. Once the handler has returned, a report it did not await that is still waiting to be written is dropped, so it never lands after the attempt's outcome.
 
 The dashboard's job detail page shows the job's log, grouped by attempt and with a notice where it was cut, and its latest progress; its JSON API gives them as the job's `log` and `progress`.
 
