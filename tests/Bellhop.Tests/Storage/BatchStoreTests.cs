@@ -240,12 +240,12 @@ public sealed class BatchStoreTests
     {
         var s = new MemoryContinuationStore();
         var creation = await s.Store.CreateBatchAsync(new NewBatch(BatchName, [Member(), Member()], []), ContinuationStore.Client, Ct);
-        var bystander = (await s.Store.CreateJobAsync(ContinuationStore.Parent(), ContinuationStore.Client, Ct)).JobId;
-        s.Memory.AddLogLineForTest(bystander, "the bystander waits").Should().BeTrue();
+        var (bystander, bystanderRun) = await s.ProcessingAsync();
+        await CapturedLog.AppendAsync(s.Store, bystander, bystanderRun.LeaseToken, "the bystander runs");
         foreach (var member in creation.Members.Select(c => c.JobId))
         {
             var claim = await s.ClaimAsync(member);
-            s.Memory.AddLogLineForTest(member, "attempt 1 started").Should().BeTrue();
+            await CapturedLog.AppendAsync(s.Store, member, claim.LeaseToken, "attempt 1 started");
             await s.Store.MarkJobSucceededAsync(member, claim.LeaseToken, "runner", null, Ct);
         }
 
@@ -253,7 +253,11 @@ public sealed class BatchStoreTests
 
         (await s.Store.RemoveExpiredBatchesAsync(Week, Week, Month, 100, Cleaner, Ct)).Should().ContainSingle();
 
-        creation.Members.Should().OnlyContain(c => s.Memory.GetLogLinesForTest(c.JobId) == null, "the captured logs go with the members");
-        s.Memory.GetLogLinesForTest(bystander).Should().Equal("the bystander waits");
+        foreach (var member in creation.Members.Select(c => c.JobId))
+        {
+            (await s.Store.GetJobLogAsync(member, Ct)).Should().BeNull("the captured log goes with member {0}", member);
+        }
+
+        (await CapturedLog.MessagesAsync(s.Store, bystander)).Should().Equal("the bystander runs");
     }
 }

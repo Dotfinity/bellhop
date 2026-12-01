@@ -810,6 +810,14 @@ public sealed class EnqueueTests
         public Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct) =>
             _inner.AddJobTagAsync(jobId, leaseToken, tag, ct);
 
+        public Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct) =>
+            _inner.AppendJobLogAsync(jobId, leaseToken, append, ct);
+
+        public Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct) => _inner.GetJobLogAsync(jobId, ct);
+
+        public Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct) =>
+            _inner.SetJobProgressAsync(jobId, leaseToken, fraction, message, ct);
+
         public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct) =>
             _inner.RequeueJobAsync(jobId, node, requiredState, ct);
 

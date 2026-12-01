@@ -34,7 +34,8 @@ public sealed class RetentionStoreTests
         var id = await FinishedWithEverythingAsync(store, state);
         var bystander = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "elsewhere"), "client", Ct)).JobId;
         await store.AddAsync(bystander, IJobIndex.TagIndex, Tag, Ct);
-        store.AddLogLineForTest(bystander, "the bystander waits");
+        var bystanderRun = (await store.ClaimJobByIdAsync(bystander, "node-b", DeadLetters.Lease, Ct)).Claimed!;
+        await CapturedLog.AppendAsync(store, bystander, bystanderRun.LeaseToken, "the bystander runs");
         var before = store.Job(id);
         clock.Now += RetentionOf(state) + TimeSpan.FromTicks(1);
 
@@ -43,11 +44,11 @@ public sealed class RetentionStoreTests
         removed.Should().ContainSingle().Which.Should().BeEquivalentTo(before, "the call answers the job as it found it");
         (await store.GetJobAsync(id, Ct)).Should().BeNull();
         (await store.GetJobHistoryAsync(id, Ct)).Should().BeNull("the history goes with the job");
-        store.GetLogLinesForTest(id).Should().BeNull("the captured logs go with the job");
+        (await store.GetJobLogAsync(id, Ct)).Should().BeNull("the captured log goes with the job");
         (await store.CountAsync("correlation", "order-7", Ct)).Should().Be(0, "every index entry of the job goes with it");
         (await store.QueryAsync(IJobIndex.TagIndex, Tag, new JobIndexPage(10), Ct)).Should().Equal(bystander);
-        store.Job(bystander).State.Should().Be(JobState.Enqueued);
-        store.GetLogLinesForTest(bystander).Should().Equal("the bystander waits");
+        store.Job(bystander).State.Should().Be(JobState.Processing);
+        (await CapturedLog.MessagesAsync(store, bystander)).Should().Equal("the bystander runs");
         (await RemoveAsync(store)).Should().BeEmpty("a job is removed once");
     }
 
@@ -337,7 +338,7 @@ public sealed class RetentionStoreTests
                     {
                         // Read the parts first and the job last: a part missing while the job is still stored is a leak.
                         var history = await store.GetJobHistoryAsync(id, Ct);
-                        var lines = store.GetLogLinesForTest(id);
+                        var lines = await store.GetJobLogAsync(id, Ct);
                         var entries = await store.CountAsync("correlation", $"order-{ids.IndexOf(id)}", Ct);
                         var job = await store.GetJobAsync(id, Ct);
                         if (history is null || lines is null || entries == 0)
@@ -378,7 +379,7 @@ public sealed class RetentionStoreTests
         {
             (await store.GetJobAsync(id, Ct)).Should().BeNull("every job was removed by retention or deleted");
             (await store.GetJobHistoryAsync(id, Ct)).Should().BeNull();
-            store.GetLogLinesForTest(id).Should().BeNull();
+            (await store.GetJobLogAsync(id, Ct)).Should().BeNull();
             (await store.CountAsync("correlation", $"order-{i}", Ct)).Should().Be(0);
         }
 
@@ -411,8 +412,9 @@ public sealed class RetentionStoreTests
                     case 0 or 1:
                         // A queue of its own, so the claim that finishes it cannot take a requeued job instead.
                         var fresh = new NewJob("PlainJob", "{}", $"q{ids.Count}");
-                        var id = await DeadLetters.FinishedAsync(store, random.Pick([JobState.DeadLettered, JobState.Succeeded, JobState.Cancelled]), fresh);
-                        store.AddLogLineForTest(id, "attempt 1 started").Should().BeTrue();
+                        var (id, token) = await DeadLetters.ClaimedAsync(store, fresh);
+                        await CapturedLog.AppendAsync(store, id, token, "attempt 1 started");
+                        await EndAsync(store, new ClaimedJob(store.Job(id), token, TimeSpan.Zero), random.Pick([JobState.DeadLettered, JobState.Succeeded, JobState.Cancelled]));
                         await store.AddAsync(id, "correlation", $"order-{ids.Count}", Ct);
                         ids.Add(id);
                         break;
@@ -460,14 +462,14 @@ public sealed class RetentionStoreTests
                     {
                         stored.Should().BeNull($"step {step}: job {ids[i]} left only by retention or a delete");
                         (await store.GetJobHistoryAsync(ids[i], Ct)).Should().BeNull($"step {step}");
-                        store.GetLogLinesForTest(ids[i]).Should().BeNull($"step {step}");
+                        (await store.GetJobLogAsync(ids[i], Ct)).Should().BeNull($"step {step}");
                         (await store.CountAsync("correlation", $"order-{i}", Ct)).Should().Be(0, $"step {step}");
                     }
                     else
                     {
                         stored.Should().NotBeNull($"step {step}: job {ids[i]} was neither expired and cleaned up nor deleted");
                         (await store.GetJobHistoryAsync(ids[i], Ct)).Should().NotBeNullOrEmpty($"step {step}");
-                        store.GetLogLinesForTest(ids[i]).Should().NotBeNullOrEmpty($"step {step}");
+                        (await CapturedLog.MessagesAsync(store, ids[i])).Should().Equal(["attempt 1 started"], $"step {step}: a requeue keeps the log");
                         (await store.CountAsync("correlation", $"order-{i}", Ct)).Should().Be(1, $"step {step}");
                     }
                 }
@@ -492,8 +494,8 @@ public sealed class RetentionStoreTests
     private static async Task<JobId> FinishedWithEverythingAsync(InMemoryJobStore store, JobState state, string correlation = "order-7")
     {
         var (id, token) = await DeadLetters.ClaimedAsync(store, DeadLetters.Plain(), parameters: Cursor);
+        await CapturedLog.AppendAsync(store, id, token, "attempt 1 started");
         await EndAsync(store, new ClaimedJob(store.Job(id), token, TimeSpan.Zero), state);
-        store.AddLogLineForTest(id, "attempt 1 started").Should().BeTrue();
         await store.AddAsync(id, IJobIndex.TagIndex, Tag, Ct);
         await store.AddAsync(id, "correlation", correlation, Ct);
         store.Job(id).Parameters.Should().BeEquivalentTo(Cursor);

@@ -2243,31 +2243,75 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
-    /// <summary>
-    /// Stores a captured log line on a job directly, for tests of what removing a job removes until log capture
-    /// exists. Lines are kept on the job, so they go when it goes.
-    /// </summary>
-    /// <returns>True when the job is stored and the line was added.</returns>
-    internal bool AddLogLineForTest(JobId jobId, string line)
+    /// <inheritdoc/>
+    /// <remarks>The lines are kept on the job, so every removal of the job removes them.</remarks>
+    public Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobLogAppend.Validate(append, nameof(append));
+        ct.ThrowIfCancellationRequested();
+
         lock (_shared.Gate)
         {
-            if (_jobs.GetValueOrDefault(jobId) is not { } job)
+            if (FindHeld(jobId, leaseToken) is not { } job)
             {
-                return false;
+                return Task.FromResult(JobLogAppendOutcome.NotHeld);
             }
 
-            job.LogLines.Add(line);
-            return true;
+            if (!job.LogTruncated)
+            {
+                foreach (var line in append.Lines)
+                {
+                    var size = line.Size;
+                    if (job.LogSize + size > append.Limit)
+                    {
+                        job.LogTruncated = true;
+                        break;
+                    }
+
+                    job.LogLines.Add(Snapshot(line));
+                    job.LogSize += size;
+                }
+
+                job.LogTruncated |= append.Truncated;
+            }
+
+            return Task.FromResult(job.LogTruncated ? JobLogAppendOutcome.Truncated : JobLogAppendOutcome.Appended);
         }
     }
 
-    /// <summary>Reads a job's captured log lines, oldest first, for tests; null when the store has no job with that id.</summary>
-    internal IReadOnlyList<string>? GetLogLinesForTest(JobId jobId)
+    /// <inheritdoc/>
+    public Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ct.ThrowIfCancellationRequested();
+
         lock (_shared.Gate)
         {
-            return _jobs.GetValueOrDefault(jobId)?.LogLines.ToArray();
+            return Task.FromResult(_jobs.GetValueOrDefault(jobId) is { } job
+                ? new JobLog { Lines = job.LogLines.ToArray(), Truncated = job.LogTruncated, Size = job.LogSize }
+                : null);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobProgress.Validate(fraction, message);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            if (FindHeld(jobId, leaseToken) is not { } job)
+            {
+                return Task.FromResult(false);
+            }
+
+            job.Progress = new JobProgress { Fraction = fraction, Message = message, Attempt = job.Attempt, ReportedAt = Now() };
+            return Task.FromResult(true);
         }
     }
 
@@ -3273,6 +3317,18 @@ public sealed class InMemoryJobStore : IJobStore
         return jobs.Add(jobId);
     }
 
+    /// <summary>The line with a copy of its properties, so a list the caller keeps changing cannot change the stored line.</summary>
+    private static JobLogLine Snapshot(JobLogLine line) => new()
+    {
+        At = line.At,
+        Level = line.Level,
+        Category = line.Category,
+        Message = line.Message,
+        Properties = line.Properties.Count == 0 ? [] : line.Properties.ToArray(),
+        Exception = line.Exception,
+        Attempt = line.Attempt,
+    };
+
     private static void ValidateEntry(string index, string value)
     {
         StoreText.Validate(index, IJobIndex.MaxIndexLength, allowBlank: false, nameof(index));
@@ -3344,7 +3400,15 @@ public sealed class InMemoryJobStore : IJobStore
         /// <summary>When the job entered its state: its latest transition, or its creation for a job inserted without one.</summary>
         public DateTimeOffset EnteredStateAt => History.Count > 0 ? History[^1].At : CreatedAt;
 
-        public List<string> LogLines { get; } = [];
+        /// <summary>The captured log's lines, each a copy no caller holds, so a JobLog can share them.</summary>
+        public List<JobLogLine> LogLines { get; } = [];
+
+        /// <summary>The sum of <see cref="LogLines"/>' sizes.</summary>
+        public long LogSize { get; set; }
+
+        public bool LogTruncated { get; set; }
+
+        public JobProgress? Progress { get; set; }
 
         /// <summary>The batch the job is a member of or, for a batch continuation, the batch it continues; null for none.</summary>
         public string? BatchId { get; init; }
@@ -3407,6 +3471,7 @@ public sealed class InMemoryJobStore : IJobStore
             Parameters = Parameters,
             Tags = Tags,
             CorrelationId = CorrelationId,
+            Progress = Progress,
         };
     }
 

@@ -74,6 +74,12 @@ namespace Bellhop.Storage;
 /// <see cref="JobInfo.Tags"/>, <see cref="JobInfo.CorrelationId"/> and <see cref="JobInfo.Parameters"/>.
 /// </para>
 /// <para>
+/// A job also carries its captured log (<see cref="AppendJobLogAsync"/>, <see cref="GetJobLogAsync"/>), one log across
+/// all of its attempts, and the latest progress its handler reported (<see cref="SetJobProgressAsync"/>,
+/// <see cref="JobInfo.Progress"/>). A job starts with neither; a requeue keeps both, and they go only with the job, when
+/// it is deleted or removed by retention, also with its batch.
+/// </para>
+/// <para>
 /// A store is bound to one namespace when it is created, the node's (<see cref="BellhopOptions.Namespace"/>), and every
 /// member works within that namespace. The jobs it creates are the namespace's, and its claims, reads, writes, lists,
 /// counts and sweeps reach only the namespace's jobs, batches, continuations, secondary index entries, recurring jobs
@@ -618,7 +624,7 @@ public interface IJobStore : IJobIndex
 
     /// <summary>
     /// Deletes a job for an application or operator, in any state but <see cref="JobState.Processing"/>: the job is
-    /// removed with its history, its parameters, its captured logs and its entries in the secondary index
+    /// removed with its history, its parameters, its captured log, its progress and its entries in the secondary index
     /// (<see cref="IJobIndex"/>), and a unique key it held is free. Records no transition for the job, since nothing of it
     /// is left to hold one. In the same step its awaiting continuations are cancelled, with reason
     /// <see cref="JobTransitionReason.ParentRemoved"/> and those below them with reason ParentCancelled, and, for a member,
@@ -927,7 +933,7 @@ public interface IJobStore : IJobIndex
     /// Removes up to <paramref name="maxCount"/> finished jobs whose state's retention has passed: a
     /// <see cref="JobState.Succeeded"/>, <see cref="JobState.Cancelled"/> or <see cref="JobState.DeadLettered"/> job that
     /// has been in that state for longer than the retention given for it. Each is removed as <see cref="DeleteJobAsync"/>
-    /// removes a job, with its history, its parameters, its captured logs and its entries in the secondary index, and no
+    /// removes a job, with its history, its parameters, its captured log, its progress and its entries in the secondary index, and no
     /// transition is recorded for it; in the same step its awaiting continuations are cancelled, with reason
     /// <see cref="JobTransitionReason.ParentRemoved"/> and those below them with reason ParentCancelled. Reads the store's
     /// clock once and changes nothing else.
@@ -1893,4 +1899,73 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentNullException"><paramref name="leaseToken"/> is null.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct);
+
+    /// <summary>
+    /// Adds lines its handler logged to a job's captured log: while the job is <see cref="JobState.Processing"/> under
+    /// <paramref name="leaseToken"/>, stores the lines in order, after the log's earlier ones, as long as each fits under
+    /// <see cref="JobLogAppend.Limit"/>. Records no transition, reads no clock and changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A line fits while the log's stored size plus its <see cref="JobLogLine.Size"/> is at most the limit. The first line
+    /// that does not fit, and every line after it, is dropped, and the log is marked truncated; with
+    /// <see cref="JobLogAppend.Truncated"/> it is marked after the lines that were stored, also when none was given. Once
+    /// marked, the log stores no further line, so its lines are always an unbroken run from the first one written, with
+    /// the mark at the cut.
+    /// </para>
+    /// <para>
+    /// The log is the job's across every attempt: the limit counts the lines of all of them, and a requeue keeps them. The
+    /// check of the job's state and lease and the write are one atomic step against every other call, so appends from
+    /// several writers at once never take the log past the limit.
+    /// </para>
+    /// </remarks>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim whose run wrote the lines.</param>
+    /// <param name="append">The lines, whether the writer dropped any after them, and the log's limit.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// <see cref="JobLogAppendOutcome.Appended"/> when every line is stored and the log is not marked truncated;
+    /// <see cref="JobLogAppendOutcome.Truncated"/> when the log is now marked truncated, whether this call marked it or it
+    /// already was; <see cref="JobLogAppendOutcome.NotHeld"/>, with nothing changed, when the job is unknown, not
+    /// processing, or held under another token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The lines are null, or a line is null or not one every store can keep (<see cref="JobLogLine"/> states the rules);
+    /// nothing was stored. The message never quotes a line's text.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><see cref="JobLogAppend.Limit"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct);
+
+    /// <summary>
+    /// Reads a job's captured log, from every attempt, in the order its lines were written. Changes nothing.
+    /// </summary>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The log, with no lines and not truncated for a job none was captured for; null when the store has no job with that id.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> is null.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct);
+
+    /// <summary>
+    /// Stores a job's progress, for <see cref="JobContext.ReportProgressAsync"/>: while the job is
+    /// <see cref="JobState.Processing"/> under <paramref name="leaseToken"/>, replaces its <see cref="JobInfo.Progress"/>
+    /// with the fraction, the message, the job's current attempt and the store's time, in one atomic step. A report
+    /// replaces the whole progress, so one without a message leaves none. Records no transition and changes nothing else.
+    /// </summary>
+    /// <param name="jobId">The job's id.</param>
+    /// <param name="leaseToken">The token of the claim whose run reports the progress.</param>
+    /// <param name="fraction">How much of the work is done, from 0 to 1.</param>
+    /// <param name="message">What the handler is doing, at most <see cref="JobProgress.MaxMessageLength"/> characters; possibly empty; null for none.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True once the progress is stored; false, with nothing changed, when the job is unknown, not processing, or held under another token.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="jobId"/> or <paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="fraction"/> is NaN, infinite or outside 0 to 1.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="message"/> is longer than <see cref="JobProgress.MaxMessageLength"/>, or holds a NUL character or an
+    /// unpaired surrogate. The message never quotes it.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct);
 }

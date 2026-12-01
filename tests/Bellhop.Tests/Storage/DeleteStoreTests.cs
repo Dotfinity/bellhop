@@ -30,7 +30,8 @@ public sealed class DeleteStoreTests
         var (id, _) = await InStateAsync(store, clock, state);
         var bystander = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "elsewhere"), "client", Ct)).JobId;
         await store.AddAsync(bystander, IJobIndex.TagIndex, Tag, Ct);
-        store.AddLogLineForTest(bystander, "the bystander ran");
+        var bystanderRun = (await store.ClaimJobByIdAsync(bystander, "node-b", DeadLetters.Lease, Ct)).Claimed!;
+        await CapturedLog.AppendAsync(store, bystander, bystanderRun.LeaseToken, "the bystander ran");
         var before = store.Job(id);
 
         var found = (await store.DeleteJobAsync(id, "operator", Ct))?.Job;
@@ -38,11 +39,11 @@ public sealed class DeleteStoreTests
         found.Should().BeEquivalentTo(before, "the call answers the job as it found it");
         (await store.GetJobAsync(id, Ct)).Should().BeNull();
         (await store.GetJobHistoryAsync(id, Ct)).Should().BeNull("the history goes with the job");
-        store.GetLogLinesForTest(id).Should().BeNull("the captured logs go with the job");
+        (await store.GetJobLogAsync(id, Ct)).Should().BeNull("the captured log goes with the job");
         (await store.QueryAsync(IJobIndex.TagIndex, Tag, new JobIndexPage(10), Ct)).Should().Equal(bystander);
         (await store.CountAsync("correlation", "order-7", Ct)).Should().Be(0, "every index entry of the job goes with it");
         (await store.GetJobAsync(bystander, Ct)).Should().NotBeNull();
-        store.GetLogLinesForTest(bystander).Should().Equal("the bystander ran");
+        (await CapturedLog.MessagesAsync(store, bystander)).Should().Equal("the bystander ran");
         (await store.DeleteJobAsync(id, "operator", Ct)).Should().BeNull("repeating the delete finds no job");
     }
 
@@ -119,7 +120,7 @@ public sealed class DeleteStoreTests
         found.Should().BeEquivalentTo(before);
         store.Job(id).Should().BeEquivalentTo(before, "still processing, with its lease and attempt");
         store.History(id).Should().BeEquivalentTo(history, o => o.WithStrictOrdering());
-        store.GetLogLinesForTest(id).Should().Equal("attempt 1 started");
+        (await CapturedLog.MessagesAsync(store, id)).Should().Equal("attempt 1 started");
         (await store.CountAsync(IJobIndex.TagIndex, Tag, Ct)).Should().Be(1);
         (await store.RenewLeaseAsync(id, token!, DeadLetters.Lease, Ct)).Should().NotBeNull("the run still holds the job");
         (await store.MarkJobSucceededAsync(id, token!, DeadLetters.Node, null, Ct)).Should().NotBeNull("its handler's outcome is written as usual");
@@ -306,8 +307,9 @@ public sealed class DeleteStoreTests
 
     /// <summary>
     /// A job holding <see cref="Key"/> brought into <paramref name="state"/> through the store's own operations, with a
-    /// state history, a captured log line and entries in two indexes. A job that ran keeps parameters too; a scheduled or
-    /// unroutable one never ran, and an awaiting one is written directly, with no history, as nothing creates one yet.
+    /// state history and entries in two indexes. A job that ran keeps parameters and a captured log line its run wrote too;
+    /// a scheduled or unroutable one never ran, and an awaiting one is written directly, with no history, as nothing
+    /// creates one yet.
     /// </summary>
     /// <returns>The job's id, and the lease token of its claim when it ran.</returns>
     private static async Task<(JobId Id, string? LeaseToken)> InStateAsync(InMemoryJobStore store, ManualClock clock, JobState state)
@@ -329,12 +331,12 @@ public sealed class DeleteStoreTests
                 break;
             default:
                 (id, token) = await DeadLetters.ClaimedAsync(store, Keyed(), parameters: Cursor);
+                await CapturedLog.AppendAsync(store, id, token, "attempt 1 started");
                 await EndRunAsync(store, id, token, state);
                 store.Job(id).Parameters.Should().BeEquivalentTo(Cursor);
                 break;
         }
 
-        store.AddLogLineForTest(id, "attempt 1 started").Should().BeTrue();
         await store.AddAsync(id, IJobIndex.TagIndex, Tag, Ct);
         await store.AddAsync(id, "correlation", "order-7", Ct);
         store.Job(id).State.Should().Be(state);

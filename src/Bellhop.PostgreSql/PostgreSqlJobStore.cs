@@ -211,9 +211,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             CultureInfo.InvariantCulture,
             $"BellhopSchema.GetScript(\"{BellhopSchema.Postgres}\", fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.PostgreSql package");
         // Every statement of this release on jobs, batches, the index, recurring jobs or nodes names the namespace column
-        // of migration 0013, and every one on notification deliveries reads the columns of 0014. Every alerts pass runs
-        // the digest pass on 0014's table, so on 13 an alerts node would hold the lease and fail every check and send.
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 14);
+        // of migration 0013, every one on notification deliveries reads the columns of 0014, and every read of a job the
+        // progress columns of 0015. Every alerts pass runs the digest pass on 0014's table, so on 13 an alerts node would
+        // hold the lease and fail every check and send.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 15);
     }
 
     /// <inheritdoc/>
@@ -2302,6 +2303,140 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             $"Job {jobId} already carries {NewJob.MaxTagCount} tags, the most a job carries, so the tag was not added.", nameof(tag));
     }
 
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One round trip of two statements in one transaction. The first locks the job's row while the run holds it, so
+    /// appends to one job take turns; the second, which then sees what the append before it committed, stores the lines
+    /// that fit and the log's size and mark. The sizes are the lines' own <see cref="JobLogLine.Size"/>. Another
+    /// namespace's job is not held by the run, as an id never created.
+    /// </remarks>
+    public async Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobLogAppend.Validate(append, nameof(append));
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return JobLogAppendOutcome.NotHeld;
+        }
+
+        var lines = append.Lines;
+        var attempts = new int[lines.Count];
+        var loggedAt = new DateTime[lines.Count];
+        var levels = new short[lines.Count];
+        var categories = new string[lines.Count];
+        var messages = new string[lines.Count];
+        var exceptions = new string?[lines.Count];
+        var sizes = new long[lines.Count];
+        var propertyCounts = new int[lines.Count];
+        var propertyKeys = new List<string>();
+        var propertyValues = new List<string?>();
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            attempts[i] = line.Attempt;
+            loggedAt[i] = line.At.UtcDateTime;
+            levels[i] = (short)line.Level;
+            categories[i] = line.Category;
+            messages[i] = line.Message;
+            exceptions[i] = line.Exception;
+            sizes[i] = line.Size;
+            propertyCounts[i] = line.Properties.Count;
+            foreach (var (key, value) in line.Properties)
+            {
+                propertyKeys.Add(key);
+                propertyValues.Add(value);
+            }
+        }
+
+        await using var batch = _dataSource.CreateBatch();
+        var lockJob = BatchCommand(_sql.LockHeldJob);
+        Add(lockJob.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(lockJob.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
+        batch.BatchCommands.Add(lockJob);
+
+        var appendLines = BatchCommand(_sql.AppendJobLog);
+        Add(appendLines.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(appendLines.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
+        Add(appendLines.Parameters, "limit", NpgsqlDbType.Bigint, append.Limit);
+        Add(appendLines.Parameters, "truncated", NpgsqlDbType.Boolean, append.Truncated);
+        Add(appendLines.Parameters, "attempts", NpgsqlDbType.Array | NpgsqlDbType.Integer, attempts);
+        Add(appendLines.Parameters, "logged_at", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz, loggedAt);
+        Add(appendLines.Parameters, "levels", NpgsqlDbType.Array | NpgsqlDbType.Smallint, levels);
+        Add(appendLines.Parameters, "categories", NpgsqlDbType.Array | NpgsqlDbType.Text, categories);
+        Add(appendLines.Parameters, "messages", NpgsqlDbType.Array | NpgsqlDbType.Text, messages);
+        Add(appendLines.Parameters, "exceptions", NpgsqlDbType.Array | NpgsqlDbType.Text, exceptions);
+        Add(appendLines.Parameters, "sizes", NpgsqlDbType.Array | NpgsqlDbType.Bigint, sizes);
+        Add(appendLines.Parameters, "property_counts", NpgsqlDbType.Array | NpgsqlDbType.Integer, propertyCounts);
+        Add(appendLines.Parameters, "property_keys", NpgsqlDbType.Array | NpgsqlDbType.Text, propertyKeys.ToArray());
+        Add(appendLines.Parameters, "property_values", NpgsqlDbType.Array | NpgsqlDbType.Text, propertyValues.ToArray());
+        batch.BatchCommands.Add(appendLines);
+
+        await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await reader.NextResultAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            return JobLogAppendOutcome.NotHeld;
+        }
+
+        return reader.GetBoolean(0) ? JobLogAppendOutcome.Truncated : JobLogAppendOutcome.Appended;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>One statement, so the lines, the size and the mark are read as one snapshot.</remarks>
+    public async Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return null;
+        }
+
+        await using var command = Command(_sql.GetJobLog);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var (truncated, size) = (reader.GetBoolean(0), reader.GetInt64(1));
+        var lines = new List<JobLogLine>();
+        do
+        {
+            if (!reader.IsDBNull(2))
+            {
+                lines.Add(ReadLogLine(reader));
+            }
+        }
+        while (await reader.ReadAsync(ct).ConfigureAwait(false));
+
+        return new JobLog { Lines = lines, Truncated = truncated, Size = size };
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>One statement, which checks the lease and writes the progress with the database's time.</remarks>
+    public async Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobProgress.Validate(fraction, message);
+        ct.ThrowIfCancellationRequested();
+        if (!TryParseId(jobId, out var id))
+        {
+            return false;
+        }
+
+        await using var command = Command(_sql.SetJobProgress);
+        Add(command.Parameters, "id", NpgsqlDbType.Bigint, id);
+        Add(command.Parameters, "lease_token", NpgsqlDbType.Text, leaseToken);
+        Add(command.Parameters, "fraction", NpgsqlDbType.Double, fraction);
+        Add(command.Parameters, "message", NpgsqlDbType.Text, message);
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+    }
+
     /// <summary>
     /// Closes the store's connections, and with them those of every store <see cref="ForNamespace"/> gave. Every call
     /// after the first does nothing, and so does every call on a store <see cref="ForNamespace"/> gave.
@@ -2569,7 +2704,39 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         BatchId = reader.IsDBNull(first + 27) ? null : ToBatchId(reader.GetInt64(first + 27)),
         Tags = reader.GetFieldValue<string[]>(first + 28) is { Length: > 0 } tags ? Array.AsReadOnly(tags) : JobTags.None,
         CorrelationId = ReadText(reader, first + 29),
+        Progress = reader.IsDBNull(first + 30)
+            ? null
+            : new JobProgress
+            {
+                Fraction = reader.GetDouble(first + 30),
+                Message = ReadText(reader, first + 31),
+                Attempt = reader.GetInt32(first + 32),
+                ReportedAt = reader.GetFieldValue<DateTimeOffset>(first + 33),
+            },
     };
+
+    /// <summary>Reads a log line from the columns <see cref="StoreSql.GetJobLog"/> selects for one.</summary>
+    private static JobLogLine ReadLogLine(NpgsqlDataReader reader)
+    {
+        var keys = reader.GetFieldValue<string[]>(7);
+        var values = reader.GetFieldValue<string?[]>(8);
+        var properties = new KeyValuePair<string, string?>[keys.Length];
+        for (var i = 0; i < keys.Length; i++)
+        {
+            properties[i] = new(keys[i], values[i]);
+        }
+
+        return new JobLogLine
+        {
+            Attempt = reader.GetInt32(2),
+            At = reader.GetFieldValue<DateTimeOffset>(3),
+            Level = (LogLevel)reader.GetInt16(4),
+            Category = reader.GetString(5),
+            Message = reader.GetString(6),
+            Properties = properties,
+            Exception = ReadText(reader, 9),
+        };
+    }
 
     /// <summary>Reads a batch from the columns <see cref="StoreSql"/> lists for one, starting at <paramref name="first"/>.</summary>
     private static BatchInfo ReadBatch(NpgsqlDataReader reader, int first) => new()

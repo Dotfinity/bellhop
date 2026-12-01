@@ -27,6 +27,7 @@ internal static class EmbeddedMigrations
         new(12, "adds jobs' tags and correlation ids, and the tags, correlation ids and parameters of waiting occurrences' jobs", Load("0012-tags-and-correlation.sql")),
         new(13, "adds the namespace of jobs, batches, index entries, recurring jobs and nodes, holds unique keys per namespace, and adds the claim index by namespace", Load("0013-namespaces.sql")),
         new(14, "adds notification deliveries' cooldowns, cap marks and digests, the rule cooldowns, and the indexes of subject cooldowns and capped deliveries", Load("0014-notification-cooldowns.sql")),
+        new(15, "adds jobs' latest progress and captured log sizes and truncation marks, and the captured log lines", Load("0015-captured-logs-and-progress.sql")),
     ];
 
     public static int ExpectedVersion => All[^1].Version;

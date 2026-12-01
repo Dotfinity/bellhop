@@ -371,6 +371,14 @@ internal sealed class DisposableJobStore(StoreCapabilities capabilities = StoreC
 
     public Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct) => Task.FromResult(false);
 
+    public Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct) =>
+        Task.FromResult(JobLogAppendOutcome.NotHeld);
+
+    public Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct) => Task.FromResult<JobLog?>(null);
+
+    public Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct) =>
+        Task.FromResult(false);
+
     public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct) =>
         Task.FromResult<JobRequeue?>(null);
 

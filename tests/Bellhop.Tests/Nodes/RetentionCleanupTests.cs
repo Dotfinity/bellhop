@@ -425,12 +425,10 @@ public sealed class RetentionCleanupTests
     {
         var (store, storeClock) = NewStore();
         var states = new[] { JobState.Succeeded, JobState.Cancelled, JobState.DeadLettered };
-        var ids = Enumerable.Range(0, 1600)
-            .Select(i => store.InsertForTest(new NewJob("PlainJob", "{}", "default"), states[i % 3]))
-            .ToHashSet();
-        foreach (var id in ids)
+        var ids = new HashSet<JobId>();
+        for (var i = 0; i < 1600; i++)
         {
-            store.AddLogLineForTest(id, "ran");
+            ids.Add(await FinishedWithALineAsync(store, states[i % 3]));
         }
 
         storeClock.Now = T.AddDays(31);
@@ -449,7 +447,11 @@ public sealed class RetentionCleanupTests
                 .ToList();
             logged.Should().OnlyHaveUniqueItems("each job is removed, and logged, by one node").And.BeEquivalentTo(ids);
             nodes.Sum(n => n.Store.CleanupBatches.Sum(b => b.Count)).Should().Be(ids.Count);
-            ids.Should().OnlyContain(id => !Stored(store, id) && store.GetLogLinesForTest(id) == null);
+            ids.Should().OnlyContain(id => !Stored(store, id));
+            foreach (var id in ids)
+            {
+                (await store.GetJobLogAsync(id, Ct)).Should().BeNull("the captured log of job {0} went with it", id);
+            }
         }
         finally
         {
@@ -576,6 +578,29 @@ public sealed class RetentionCleanupTests
         }
 
         return jobs;
+    }
+
+    /// <summary>
+    /// A job finished in <paramref name="state"/> at the store's current time by a run that captured one line. The job
+    /// is written as processing under a lease of the test's own, so the run needs no claim.
+    /// </summary>
+    private static async Task<JobId> FinishedWithALineAsync(InMemoryJobStore store, JobState state)
+    {
+        const string Token = "seeded-run";
+        var id = store.InsertForTest(new NewJob("PlainJob", "{}", "default"), JobState.Processing, attempt: 1, leaseToken: Token);
+        await CapturedLog.AppendAsync(store, id, Token, "ran");
+        var ended = state switch
+        {
+            JobState.Succeeded => await store.MarkJobSucceededAsync(id, Token, DeadLetters.Node, null, Ct),
+            JobState.DeadLettered => await store.MarkJobFailedAsync(
+                id, Token, DeadLetters.Node, DeadLetters.Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct),
+            JobState.Cancelled => await store.CancelJobAsync(id, "operator", Ct) is null
+                ? null
+                : await store.MarkJobCancelledAsync(id, Token, DeadLetters.Node, null, null, Ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(state), state, "Not a finished state."),
+        };
+        ended.Should().NotBeNull();
+        return id;
     }
 
     internal static bool Stored(InMemoryJobStore store, JobId id) => store.GetJobAsync(id, CancellationToken.None).GetAwaiter().GetResult() is not null;

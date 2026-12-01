@@ -629,6 +629,36 @@ internal static class NamespaceStoreChecks
         (await b.CountAsync(IJobIndex.CorrelationIdIndex, Correlation, ct)).Should().Be(bIds.Count, "a's continuation is filed in a alone");
     }
 
+    public static async Task CapturedLogsAndProgress_OfBsJob_AreUnknownToA_AndEachRunWritesOnlyItsOwnNamespacesJobAsync(
+        IJobStore a, IJobStore b, CancellationToken ct)
+    {
+        static JobLogAppend Append(params string[] messages) =>
+            new() { Lines = messages.Select(m => CapturedLog.Line(m)).ToArray(), Limit = CapturedLog.Limit };
+
+        var (bId, bRun) = await ProcessingAsync(b, "b", 1, ct);
+        (await b.AppendJobLogAsync(bId, bRun.LeaseToken, Append("b's line"), ct)).Should().Be(JobLogAppendOutcome.Appended);
+        (await b.SetJobProgressAsync(bId, bRun.LeaseToken, 0.5, "b's progress", ct)).Should().BeTrue();
+        var bJob = await b.GetJobAsync(bId, ct);
+        var bLog = await b.GetJobLogAsync(bId, ct);
+
+        (await a.GetJobLogAsync(bId, ct)).Should().BeNull("b's job is as unknown to a as an id never created");
+        (await a.AppendJobLogAsync(bId, bRun.LeaseToken, Append("a's line"), ct)).Should().Be(JobLogAppendOutcome.NotHeld, "a holds no job of b, whatever the token");
+        (await a.AppendJobLogAsync(bId, bRun.LeaseToken, new JobLogAppend { Lines = [], Truncated = true, Limit = CapturedLog.Limit }, ct))
+            .Should().Be(JobLogAppendOutcome.NotHeld, "nor can a mark b's log");
+        (await a.SetJobProgressAsync(bId, bRun.LeaseToken, 0.9, "a's progress", ct)).Should().BeFalse("a reports no progress of b's job");
+        (await b.GetJobAsync(bId, ct)).Should().BeEquivalentTo(bJob, "a's calls left b's job and its progress as they were");
+        (await b.GetJobLogAsync(bId, ct)).Should().BeEquivalentTo(bLog, "and its log");
+
+        var (aId, aRun) = await ProcessingAsync(a, "a", 1, ct);
+        (await a.AppendJobLogAsync(aId, aRun.LeaseToken, Append("a's line"), ct)).Should().Be(JobLogAppendOutcome.Appended);
+        (await a.SetJobProgressAsync(aId, aRun.LeaseToken, 0.2, "a's progress", ct)).Should().BeTrue();
+        (await a.GetJobLogAsync(aId, ct))!.Lines.Select(l => l.Message).Should().Equal("a's line");
+        (await a.GetJobAsync(aId, ct))!.Progress!.Message.Should().Be("a's progress");
+        (await b.GetJobLogAsync(aId, ct)).Should().BeNull("a's job is unknown to b too");
+        (await b.SetJobProgressAsync(aId, aRun.LeaseToken, 0.9, "b's progress", ct)).Should().BeFalse();
+        (await b.GetJobLogAsync(bId, ct))!.Lines.Select(l => l.Message).Should().Equal("b's line");
+    }
+
     /// <summary>
     /// Jobs of <paramref name="side"/> with the tag and the correlation id, created every way a job is created: plain,
     /// bulk, as a chain, as a continuation, as a batch's member and continuation, as an occurrence's job; the last is

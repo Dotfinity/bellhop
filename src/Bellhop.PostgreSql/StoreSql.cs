@@ -24,7 +24,7 @@ namespace Bellhop.PostgreSql;
 internal sealed class StoreSql
 {
     /// <summary>How many columns a job is read from: see <see cref="JobColumns"/>.</summary>
-    public const int JobColumnCount = 30;
+    public const int JobColumnCount = 34;
 
     /// <summary>How many columns a batch is read from, ahead of anything else in the row: see <see cref="BatchColumns"/>.</summary>
     public const int BatchColumnCount = 5;
@@ -1177,6 +1177,71 @@ internal sealed class StoreSql
 
         CountIndex = $"SELECT count(*) FROM {s}.job_index WHERE index_name = @index_name AND value = @value AND namespace = @namespace";
 
+        LockHeldJob = $"""
+            SELECT j.id
+            FROM {s}.jobs AS j
+            WHERE j.id = @id AND j.namespace = @namespace AND j.state = {processing} AND j.lease_token = @lease_token
+            FOR UPDATE
+            """;
+
+        // Runs after LockHeldJob, in its transaction but as a statement of its own: under read committed it then sees the
+        // lines and size an append that held the lock before committed, while one statement that waited for the lock
+        // would number its lines from a snapshot taken before them. Sizes are positive, so the lines whose running size
+        // fits are a prefix of the given ones. A line's properties are its slice of the flattened keys and values; a
+        // slice's colon is spaced, as Npgsql reads ':name' as a parameter. No row back when the run does not hold the job.
+        AppendJobLog = $"""
+            WITH target AS (
+                SELECT j.id, j.log_size, j.log_truncated
+                FROM {s}.jobs AS j
+                WHERE j.id = @id AND j.namespace = @namespace AND j.state = {processing} AND j.lease_token = @lease_token
+            ), given AS (
+                SELECT l.n, l.attempt, l.logged_at, l.level, l.category, l.message, l.exception, l.size, l.property_count,
+                    sum(l.size) OVER (ORDER BY l.n) AS size_through,
+                    (sum(l.property_count) OVER (ORDER BY l.n))::integer AS properties_through
+                FROM unnest(@attempts, @logged_at, @levels, @categories, @messages, @exceptions, @sizes, @property_counts)
+                    WITH ORDINALITY AS l(attempt, logged_at, level, category, message, exception, size, property_count, n)
+            ), kept AS (
+                SELECT g.*
+                FROM given AS g, target AS t
+                WHERE NOT t.log_truncated AND t.log_size + g.size_through <= @limit
+            ), last_line AS (
+                SELECT coalesce(max(l.line_no), 0) AS line_no
+                FROM {s}.job_log_lines AS l
+                WHERE l.job_id = (SELECT id FROM target)
+            ), inserted AS (
+                INSERT INTO {s}.job_log_lines (job_id, line_no, attempt, logged_at, level, category, message, property_keys,
+                    property_values, exception, size)
+                SELECT t.id, (last_line.line_no + k.n)::integer, k.attempt, k.logged_at, k.level, k.category, k.message,
+                    (@property_keys)[k.properties_through - k.property_count + 1 : k.properties_through],
+                    (@property_values)[k.properties_through - k.property_count + 1 : k.properties_through],
+                    k.exception, k.size
+                FROM kept AS k, target AS t, last_line
+            )
+            UPDATE {s}.jobs AS j
+            SET log_size = t.log_size + coalesce((SELECT max(k.size_through) FROM kept AS k), 0)::bigint,
+                log_truncated = t.log_truncated OR @truncated OR (SELECT count(*) FROM kept) < cardinality(@sizes)
+            FROM target AS t
+            WHERE j.id = t.id
+            RETURNING j.log_truncated
+            """;
+
+        // One row per line in line order, each with the log's mark and size; one row with no line for a job with none,
+        // and none for no such job.
+        GetJobLog = $"""
+            SELECT j.log_truncated, j.log_size, l.attempt, l.logged_at, l.level, l.category, l.message, l.property_keys,
+                l.property_values, l.exception
+            FROM {s}.jobs AS j
+            LEFT JOIN {s}.job_log_lines AS l ON l.job_id = j.id
+            WHERE j.id = @id AND j.namespace = @namespace
+            ORDER BY l.line_no
+            """;
+
+        SetJobProgress = $"""
+            UPDATE {s}.jobs
+            SET progress = @fraction, progress_message = @message, progress_attempt = attempt, progress_at = now()
+            WHERE id = @id AND namespace = @namespace AND state = {processing} AND lease_token = @lease_token
+            """;
+
         var awaiting = Number(JobState.Awaiting);
         var batchConditions = string.Join(", ", Number(ContinuationCondition.OnBatchSucceeded), Number(ContinuationCondition.OnBatchCompleted));
         var batchOpen = Number(BatchState.Open);
@@ -1758,6 +1823,16 @@ internal sealed class StoreSql
 
     public string RemoveIndexEntry { get; }
 
+    /// <summary>Locks a job's row while the given lease holds it; the first statement of an append to its log.</summary>
+    public string LockHeldJob { get; }
+
+    /// <summary>Appends the lines that fit to a job's log, the second statement of an append, after <see cref="LockHeldJob"/>.</summary>
+    public string AppendJobLog { get; }
+
+    public string GetJobLog { get; }
+
+    public string SetJobProgress { get; }
+
     public string QueryIndex { get; }
 
     public string CountIndex { get; }
@@ -1836,7 +1911,8 @@ internal sealed class StoreSql
         $"{alias}.timeout_ticks, {alias}.lease_owner, {alias}.lease_expires_at, {alias}.parent_id, {alias}.trace_parent, " +
         $"{alias}.trace_state, {alias}.parameters::text AS parameters, {alias}.cancel_requested, {alias}.lease_token, " +
         $"{alias}.unique_key, {alias}.occurrence_id, {alias}.continuation_condition, {alias}.concurrency_key, " +
-        $"{alias}.rate_limit_key, {alias}.long_running, {alias}.batch_id, {alias}.tags, {alias}.correlation_id";
+        $"{alias}.rate_limit_key, {alias}.long_running, {alias}.batch_id, {alias}.tags, {alias}.correlation_id, " +
+        $"{alias}.progress, {alias}.progress_message, {alias}.progress_attempt, {alias}.progress_at";
 
     /// <summary>The batch columns in the order <see cref="PostgreSqlJobStore"/> reads them, <see cref="BatchColumnCount"/> of them.</summary>
     private static string BatchColumns(string alias) =>

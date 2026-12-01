@@ -840,6 +840,14 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct) =>
         inner.AddJobTagAsync(jobId, leaseToken, tag, ct);
 
+    public Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct) =>
+        inner.AppendJobLogAsync(jobId, leaseToken, append, ct);
+
+    public Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct) => inner.GetJobLogAsync(jobId, ct);
+
+    public Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct) =>
+        inner.SetJobProgressAsync(jobId, leaseToken, fraction, message, ct);
+
     /// <summary>Thrown by RequeueJobAsync instead of requeuing the job.</summary>
     public Exception? RequeueFailure { get; set; }
 

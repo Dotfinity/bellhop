@@ -26,15 +26,15 @@ public sealed class DeleteTests
     public async Task DeleteAsync_OfAJobInAnyStateButProcessing_RemovesIt_AndLogsTheRemovalWithItsIdAndName(JobState state)
     {
         await using var test = await KeyTest.StartAsync();
-        var id = await test.HolderAsync(state);
-        test.Store.AddLogLineForTest(id, "a captured line");
+        var (id, ran) = await HolderWithLogAsync(test, state);
         await test.Store.AddAsync(id, IJobIndex.TagIndex, "team:billing", Ct);
+        (await CapturedLog.MessagesAsync(test.Store, id)).Should().Equal(ran ? ["a captured line"] : []);
 
         (await test.Node.Client.DeleteAsync(id, Ct)).Should().BeTrue();
 
         (await test.Node.Client.GetAsync(id, Ct)).Should().BeNull();
         (await test.Store.GetJobHistoryAsync(id, Ct)).Should().BeNull();
-        test.Store.GetLogLinesForTest(id).Should().BeNull();
+        (await test.Store.GetJobLogAsync(id, Ct)).Should().BeNull("the captured log goes with the job");
         (await test.Store.CountAsync(IJobIndex.TagIndex, "team:billing", Ct)).Should().Be(0);
         var logged = test.Node.Logged("JobDeleted").Should().ContainSingle().Subject;
         (logged.EventId.Id, logged.Level, logged.Category, logged.Value("JobId"), logged.Value("JobName"), logged.Value("State"), logged.Value("Node"))
@@ -273,5 +273,44 @@ public sealed class DeleteTests
                 (await store.MarkJobSucceededAsync(id, claimed.LeaseToken, "node-b", null, Ct)).Should().NotBeNull($"round {round}");
             }
         }
+    }
+
+    /// <summary>
+    /// A holder of <see cref="Key"/> in <paramref name="state"/>, with a captured line from a run when a run can lead to that
+    /// state: it is claimed, logs, and its run ends in the state, or, for an enqueued or unroutable holder, is released
+    /// back to the queue first. A scheduled or awaiting holder never ran, so it has no line. Whether it has one.
+    /// </summary>
+    private static async Task<(JobId Id, bool Logged)> HolderWithLogAsync(KeyTest test, JobState state)
+    {
+        if (state is JobState.Scheduled or JobState.Awaiting)
+        {
+            return (await test.HolderAsync(state), false);
+        }
+
+        var store = test.Store;
+        var id = await test.HolderAsync(JobState.Enqueued);
+        var token = (await store.ClaimJobByIdAsync(id, "node-a", KeyHolders.Lease, Ct)).Claimed!.LeaseToken;
+        await CapturedLog.AppendAsync(store, id, token, "a captured line");
+        var failure = new JobFailure("System.InvalidOperationException", "it failed", "at Somewhere()");
+        var ended = state switch
+        {
+            JobState.Enqueued or JobState.Unroutable => await store.ReleaseJobAsync(id, token, "node-a", Ct),
+            JobState.Succeeded => await store.MarkJobSucceededAsync(id, token, "node-a", null, Ct) is not null,
+            JobState.Failed => await store.MarkJobFailedAsync(id, token, "node-a", failure, TimeSpan.FromHours(1), JobTransitionReason.Failed, null, Ct) is not null,
+            JobState.DeadLettered => await store.MarkJobFailedAsync(id, token, "node-a", failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null,
+            JobState.Cancelled => await store.CancelJobAsync(id, "operator", Ct) is not null
+                && await store.MarkJobCancelledAsync(id, token, "node-a", null, null, Ct) is not null,
+            _ => throw new ArgumentOutOfRangeException(nameof(state), state, "No run leads to this state."),
+        };
+        ended.Should().BeTrue();
+        if (state == JobState.Unroutable)
+        {
+            test.Clock.Now += TimeSpan.FromMinutes(2);
+            (await store.MarkUnroutableJobsAsync(TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1), 100, "node-a", Ct))
+                .Select(job => job.Id).Should().Contain(id);
+        }
+
+        store.Job(id).State.Should().Be(state);
+        return (id, true);
     }
 }

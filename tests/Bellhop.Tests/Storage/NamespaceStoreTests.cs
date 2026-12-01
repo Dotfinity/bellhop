@@ -160,6 +160,15 @@ public sealed class NamespaceStoreTests
     public Task TagsAndCorrelationIds_StayWithinTheNamespace_InEveryCreateFilterAndIndex(string a, string b) =>
         RunAsync(a, b, TagsAndCorrelationIds_StayWithinTheNamespace_InEveryCreateFilterAndIndexAsync);
 
+    [Theory]
+    [Trait("Req", "INV-125")]
+    [Trait("Req", "TECH-31")]
+    [Trait("Req", "REQ-165")]
+    [Trait("Req", "REQ-166")]
+    [MemberData(nameof(Pairs))]
+    public Task CapturedLogsAndProgress_OfBsJob_AreUnknownToA_AndEachRunWritesOnlyItsOwnNamespacesJob(string a, string b) =>
+        RunAsync(a, b, CapturedLogsAndProgress_OfBsJob_AreUnknownToA_AndEachRunWritesOnlyItsOwnNamespacesJobAsync);
+
     [Fact]
     [Trait("Req", "TECH-31")]
     public void ForNamespace_GivesOneViewPerName_TheConstructedStoreForTheDefault_AndTheSameFamilyFromAnyView()

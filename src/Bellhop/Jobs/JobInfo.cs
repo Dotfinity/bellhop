@@ -140,4 +140,10 @@ public sealed class JobInfo
     /// otherwise the one captured when it was created. Null only for a job stored by a Bellhop version that kept none.
     /// </summary>
     public string? CorrelationId { get; init; }
+
+    /// <summary>
+    /// Gets the latest progress the job's handler reported; null when none was ever reported. A later report replaces it,
+    /// and it is kept across attempts and requeues until then, and removed only with the job.
+    /// </summary>
+    public JobProgress? Progress { get; init; }
 }

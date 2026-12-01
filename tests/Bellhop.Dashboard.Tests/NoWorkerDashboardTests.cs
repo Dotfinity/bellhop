@@ -174,6 +174,14 @@ public sealed class NoWorkerDashboardTests
         public Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct) =>
             inner.AddJobTagAsync(jobId, leaseToken, tag, ct);
 
+        public Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct) =>
+            inner.AppendJobLogAsync(jobId, leaseToken, append, ct);
+
+        public Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct) => inner.GetJobLogAsync(jobId, ct);
+
+        public Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct) =>
+            inner.SetJobProgressAsync(jobId, leaseToken, fraction, message, ct);
+
         public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct) =>
             inner.RequeueJobAsync(jobId, node, requiredState, ct);
 

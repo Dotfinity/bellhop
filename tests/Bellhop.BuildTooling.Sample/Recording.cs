@@ -147,6 +147,14 @@ public sealed class RecordingJobStore : IJobStore
     public Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct) =>
         Record<bool>(nameof(AddJobTagAsync));
 
+    public Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct) =>
+        Record<JobLogAppendOutcome>(nameof(AppendJobLogAsync));
+
+    public Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct) => Record<JobLog?>(nameof(GetJobLogAsync));
+
+    public Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct) =>
+        Record<bool>(nameof(SetJobProgressAsync));
+
     public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct) =>
         Record<JobRequeue?>(nameof(RequeueJobAsync));
 
