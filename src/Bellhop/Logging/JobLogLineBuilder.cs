@@ -82,13 +82,30 @@ internal static class JobLogLineBuilder
         {
             At = at,
             Level = level,
-            Category = string.IsNullOrEmpty(category) ? NoCategory : Storable(category, JobLogLine.MaxCategoryLength),
+            Category = StorableCategory(category),
             Message = StoreText.Repair(message),
             Properties = properties,
             Exception = exceptionText is null ? null : StoreText.Repair(exceptionText),
             Attempt = attempt,
         };
     }
+
+    /// <summary>
+    /// The line kept in place of one that could not be read, as its formatter or a value's ToString threw: it names only
+    /// the exception's type, as the exception's message may quote the line's values.
+    /// </summary>
+    public static JobLogLine Unreadable(DateTimeOffset at, LogLevel level, string category, Exception thrown, int attempt) =>
+        new()
+        {
+            At = at,
+            Level = level,
+            Category = StorableCategory(category),
+            Message = $"(Bellhop could not read this line: {thrown.GetType().FullName ?? thrown.GetType().Name})",
+            Attempt = attempt,
+        };
+
+    private static string StorableCategory(string category) =>
+        string.IsNullOrEmpty(category) ? NoCategory : Storable(category, JobLogLine.MaxCategoryLength);
 
     /// <summary>The text cut to <paramref name="maxLength"/>, then repaired, so a surrogate pair split by the cut is replaced too.</summary>
     private static string Storable(string text, int maxLength) =>

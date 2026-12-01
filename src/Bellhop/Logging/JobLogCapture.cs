@@ -18,10 +18,11 @@ namespace Bellhop.Logging;
 /// stored.
 /// </para>
 /// <para>
-/// The first line that does not fit, or that cannot be read, ends the capture: the lines before it are stored with the
-/// mark. A failed append is not retried, as an append whose answer was lost may have been stored and a retry would store
-/// its lines twice: the run's later lines are dropped and, at close, the log is marked where it was cut. Safe to call from
-/// several threads.
+/// The first line that does not fit ends the capture: the lines before it are stored with the mark. A line that cannot be
+/// read, as its formatter or a value's ToString threw, is kept as a line that names only the exception's type, counted
+/// against the limit like any line, and is not logged. A failed append is not retried, as an append whose answer was lost
+/// may have been stored and a retry would store its lines twice: the run's later lines are dropped and, at close, the log
+/// is marked where it was cut. Safe to call from several threads.
 /// </para>
 /// <para>
 /// The job's [Sensitive] payload values are masked in every line it takes, by the masker the run gives it.
@@ -43,7 +44,6 @@ internal sealed class JobLogCapture(
     private List<JobLogLine> _buffer = [];
     private long _taken;
     private bool _markDue;
-    private Exception? _unreadLine;
     private bool _stopped;
     private bool _writeFailed;
     private bool _finalMarkTried;
@@ -67,31 +67,20 @@ internal sealed class JobLogCapture(
             return;
         }
 
+        var at = time.GetUtcNow();
         JobLogLine? line;
-        long size;
         try
         {
             // What is left can only shrink, so a line over it now could not fit later either.
             var left = limit - Interlocked.Read(ref _taken);
-            line = JobLogLineBuilder.Build(time.GetUtcNow(), lineLevel, category, state, exception, formatter, attempt, left, masker);
-            size = line?.Size ?? 0;
+            line = JobLogLineBuilder.Build(at, lineLevel, category, state, exception, formatter, attempt, left, masker);
         }
         catch (Exception unread)
         {
-            lock (_gate)
-            {
-                if (_accepting)
-                {
-                    _accepting = false;
-                    _markDue = true;
-                    _unreadLine = unread;
-                    StartWritesLocked();
-                }
-            }
-
-            return;
+            line = JobLogLineBuilder.Unreadable(at, lineLevel, category, unread, attempt);
         }
 
+        var size = line?.Size ?? 0;
         lock (_gate)
         {
             if (!_accepting)
@@ -164,10 +153,8 @@ internal sealed class JobLogCapture(
             List<JobLogLine> lines = [];
             bool truncated;
             var finalMark = false;
-            Exception? unread;
             lock (_gate)
             {
-                (unread, _unreadLine) = (_unreadLine, null);
                 if (!_stopped && (_buffer.Count > 0 || _markDue))
                 {
                     (lines, _buffer) = (_buffer, []);
@@ -183,11 +170,6 @@ internal sealed class JobLogCapture(
                     _writing = false;
                     return;
                 }
-            }
-
-            if (unread is not null)
-            {
-                LogFailure(unread);
             }
 
             await AppendAsync(lines, truncated, finalMark).ConfigureAwait(false);
