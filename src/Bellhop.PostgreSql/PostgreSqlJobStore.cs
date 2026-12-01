@@ -1012,8 +1012,8 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// One transaction. Its first round trip locks and removes the job and, by a second statement whose snapshot follows
     /// the lock, cancels the job's awaiting continuations; for a member, a second round trip locks its batch and moves it,
     /// as a member's finish does, since the batch is known only from the removed row. A call that finds
-    /// no job, or a processing one, rolls back and changes nothing. Captured logs are not stored yet, so a job has none to
-    /// remove.
+    /// no job, or a processing one, rolls back and changes nothing. The job's captured log lines go with its row, by the
+    /// foreign key's cascade.
     /// </remarks>
     public async Task<JobDeletion?> DeleteJobAsync(JobId jobId, string node, CancellationToken ct)
     {
@@ -1407,7 +1407,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// another session holds, such as one being requeued, claimed or removed by another node, or getting a continuation,
     /// is left for a later call; the second removes those still expired by what is committed once they are locked, and
     /// the third, in the same round trip, cancels the awaiting continuations of those removed. The jobs go in ascending
-    /// id order. Captured logs are not stored yet, so none has logs to remove.
+    /// id order. Their captured log lines go with their rows, by the foreign key's cascade.
     /// </remarks>
     public async Task<JobRemoval> RemoveExpiredJobsAsync(
         TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct)
