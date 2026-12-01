@@ -1,3 +1,4 @@
+using System.Globalization;
 using Bellhop.Jobs;
 
 namespace Bellhop.Acceptance.Tests;
@@ -44,9 +45,10 @@ public sealed class SimultaneousStartTests(DemoApps apps)
         var migrated = logs.Where(l => l.Line.EventId == 1008).Should().ContainSingle("one node migrates the schema").Subject.Node;
         var found = logs.Where(l => l.Line.EventId == 1029).ToList();
         found.Select(l => l.Node).Should().OnlyHaveUniqueItems().And.HaveCount(nodes.Length - 1).And.NotContain(migrated);
-        found.Select(l => l.Line.State["ReadVersion"]).Should().AllBe("0", "every node started on the empty database");
         var reached = logs.Single(l => l.Node == migrated && l.Line.EventId == 1008).Line.State["ToVersion"];
         found.Select(l => l.Line.State["SchemaVersion"]).Should().AllBe(reached, "the others find the version the migrating node reached");
+        // Each migration commits on its own, so a node that read the version mid-migration reads one in between.
+        found.Should().OnlyContain(l => int.Parse(l.Line.State["ReadVersion"], CultureInfo.InvariantCulture) < int.Parse(reached, CultureInfo.InvariantCulture));
         var waited = logs.Where(l => l.Line.EventId == 4000).Select(l => l.Node).ToList();
         waited.Should().NotContain(migrated, "the node that migrates holds the lock");
         // Six processes started back to back reach the lock within the first one's migration: every run so far has seen

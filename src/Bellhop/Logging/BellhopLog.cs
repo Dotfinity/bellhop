@@ -162,8 +162,8 @@ internal static partial class BellhopLog
     public static partial void NodeStoppedWhileStarting(ILogger logger);
 
     [LoggerMessage(EventId = 1029, EventName = "SchemaFoundMigrated", Level = LogLevel.Information,
-        Message = "Bellhop found the store's schema already migrated to version {SchemaVersion} by another node, after this " +
-            "node had read version {ReadVersion}; this node applied nothing.")]
+        Message = "Bellhop found the store's schema already migrated to version {SchemaVersion}, by another node or a migration " +
+            "script, since this node read version {ReadVersion}; this node applied nothing.")]
     public static partial void SchemaFoundMigrated(ILogger logger, int schemaVersion, int readVersion);
 
     [LoggerMessage(EventId = 1032, EventName = "QueueDepthReadFailed", Level = LogLevel.Warning,

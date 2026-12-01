@@ -206,8 +206,8 @@ public sealed class SchemaStartupTests
         var found = node.Logged("SchemaFoundMigrated").Should().ContainSingle().Subject;
         (found.EventId.Id, found.Level).Should().Be((1029, LogLevel.Information));
         found.Message.Should().Be(
-            "Bellhop found the store's schema already migrated to version 3 by another node, after this node had read " +
-            "version 0; this node applied nothing.");
+            "Bellhop found the store's schema already migrated to version 3, by another node or a migration script, since " +
+            "this node read version 0; this node applied nothing.");
         node.Order.Should().ContainInOrder("store MigrateAsync", "store GetSchemaAsync", "log SchemaFoundMigrated", "log NodeRunning");
         node.IsRunning.Should().BeTrue();
         await node.StopAsync();
@@ -216,7 +216,7 @@ public sealed class SchemaStartupTests
     [Theory]
     [Trait("Req", "REQ-22")]
     [Trait("Req", "REQ-18")]
-    [InlineData(2, "the store reports version 2 afterwards, not the expected version 3")]
+    [InlineData(2, "Bellhop's migration applied nothing, but the store reports version 2 afterwards, not the expected version 3.")]
     [InlineData(4, "The store's schema is version 4, newer than version 3")]
     public async Task MigrationThatAppliesNothing_AndFindsAnotherVersionThanExpected_FailsTheStart_WithoutLoggingItFound(
         int found,
@@ -228,10 +228,28 @@ public sealed class SchemaStartupTests
 
         var failure = await node.StartFailsAsync();
 
-        failure.Message.Should().Contain(reason);
+        failure.Message.Should().StartWith(reason);
         node.Logged("SchemaMigrated").Should().BeEmpty();
         node.Logged("SchemaFoundMigrated").Should().BeEmpty("the node does not run on the version it found");
         node.IsRunning.Should().BeFalse();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-22")]
+    [Trait("Req", "REQ-25")]
+    public async Task MigrationThatAppliesNothing_ThenReadingTheSchemaFails_LogsNeitherAMigrationNorAFind_AndTheStoreIsRetried()
+    {
+        var blip = new TimeoutException("network blip");
+        using var node = TestNode.Create(
+            bellhop => bellhop.AddWorker(),
+            store: events => new RecordingJobStore(events, 1, 3) { MigratedMeanwhileTo = 3, ReadFailureAfterMigration = blip });
+
+        await node.StartAsync();
+
+        node.Logged("SchemaMigrated").Should().BeEmpty();
+        node.Logged("SchemaFoundMigrated").Should().BeEmpty("the node has not read the version it would run on");
+        node.Logged("StoreUnreachableAtStartup").Should().ContainSingle().Which.Exception.Should().BeSameAs(blip);
+        node.Node.State.Should().Be(NodeState.Starting);
     }
 
     [Fact]

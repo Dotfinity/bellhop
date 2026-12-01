@@ -257,6 +257,11 @@ public sealed class MigrationLockTests
                     {
                         outcomes[i].Should().BeNull(context);
                         schema.StoredVersion.Should().Be(expected, "with AutoMigrate on a node runs only on the expected schema; " + context);
+                        // A node that read the schema once it was migrated has nothing to migrate and logs neither.
+                        var node = cluster.Nodes[i];
+                        var logged = schema.Applied.Any(a => a.By == node.Store) ? (1, 0) : node.Store.MigrateCalls > 0 ? (0, 1) : (0, 0);
+                        (node.Logged("SchemaMigrated").Count, node.Logged("SchemaFoundMigrated").Count)
+                            .Should().Be(logged, "a running node that migrated logs it, one that found the schema migrated says so; " + context);
                     }
                     else
                     {

@@ -40,8 +40,8 @@ public sealed class MigrationLockTests(PostgresServer server)
         migrated.Message.Should().StartWith($"Bellhop migrated the store's schema from version 0 to version {EmbeddedMigrations.ExpectedVersion}: applied 1 (");
         cluster.Nodes.SelectMany(n => n.Logged("SchemaFoundMigrated")).Select(l => l.Message).Should().Equal(
             Enumerable.Repeat(
-                $"Bellhop found the store's schema already migrated to version {EmbeddedMigrations.ExpectedVersion} by another " +
-                "node, after this node had read version 0; this node applied nothing.",
+                $"Bellhop found the store's schema already migrated to version {EmbeddedMigrations.ExpectedVersion}, by another " +
+                "node or a migration script, since this node read version 0; this node applied nothing.",
                 3),
             "the others read the version again under the lock and found it migrated");
         Enumerable.Range(0, 4).Select(i => cluster.StoreLogged(i, "MigrationLockWaiting").Count).Should().BeEquivalentTo([0, 1, 1, 1]);

@@ -631,13 +631,14 @@ internal sealed class BellhopHostedService(
         ThrowIfNewer(after);
         if (after.StoredVersion < after.ExpectedVersion)
         {
+            var migrated = applied.Count > 0 ? "Bellhop migrated the store's schema" : "Bellhop's migration applied nothing";
             throw new InvalidOperationException(
-                $"Bellhop migrated the store's schema, but the store reports version {after.StoredVersion} afterwards, " +
+                $"{migrated}, but the store reports version {after.StoredVersion} afterwards, " +
                 $"not the expected version {after.ExpectedVersion}. The node does not run on a schema it did not finish migrating.");
         }
 
         // Applying nothing is not a migration: operators find the node that migrated by SchemaMigrated alone, so a node
-        // that another one beat to it, typically while it waited for the store's migration lock, says what it found.
+        // that another node or a script beat to it, typically while it waited for the migration lock, says what it found.
         if (applied.Count == 0)
         {
             BellhopLog.SchemaFoundMigrated(logger, after.StoredVersion, before.StoredVersion);
