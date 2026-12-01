@@ -23,6 +23,12 @@ internal sealed class PayloadMaskNode(JsonTypeInfoKind kind)
     /// <summary>Whether a sensitive member is reachable from this type, so its JSON has anything to mask.</summary>
     public bool Reaches { get; private set; }
 
+    /// <summary>
+    /// Whether the type's [JsonExtensionData] member is sensitive: its entries are members of this type's own JSON object,
+    /// under names the type does not declare, so no name tells them apart.
+    /// </summary>
+    public bool HasSensitiveExtensionData { get; set; }
+
     public void AddSensitive(string name) => _sensitive.Add(name);
 
     public void AddMember(string name, PayloadMaskNode node)

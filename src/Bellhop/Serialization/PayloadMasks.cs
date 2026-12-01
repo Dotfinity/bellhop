@@ -23,8 +23,9 @@ namespace Bellhop.Serialization;
 /// when it is marked itself.
 /// </para>
 /// <para>
-/// When the metadata of a reachable type cannot be read, the job type's mask is <see cref="PayloadMask.Unreadable"/>:
-/// the dashboard does not show its payload. Safe to use from any thread.
+/// When the metadata of a reachable type cannot be read, or a reachable type marks its [JsonExtensionData] member, whose
+/// entries are written as the type's own members under names it does not declare, the job type's mask is
+/// <see cref="PayloadMask.Unreadable"/>: the dashboard does not show its payload. Safe to use from any thread.
 /// </para>
 /// </remarks>
 internal sealed class PayloadMasks
@@ -76,6 +77,13 @@ internal sealed class PayloadMasks
             return PayloadMask.Unreadable;
         }
 
+        // Every node read is reachable from the root. Masking every member such a type does not declare would also mask
+        // the members the serializer adds itself, such as a type discriminator, and their values in every other text.
+        if (nodes.Values.Any(static n => n.HasSensitiveExtensionData))
+        {
+            return PayloadMask.Unreadable;
+        }
+
         PayloadMaskNode.MarkReaching(nodes.Values);
         return PayloadMask.Of(root);
     }
@@ -100,6 +108,7 @@ internal sealed class PayloadMasks
                     if (IsSensitive(property))
                     {
                         node.AddSensitive(property.Name);
+                        node.HasSensitiveExtensionData |= property.IsExtensionData;
                     }
                     else if (property.CustomConverter is null)
                     {
