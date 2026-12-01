@@ -65,6 +65,17 @@ Status: done (2026-12-01)
 - Filtered runs after the review fixes: `Bellhop.Tests` Hosting and Logging namespaces, `EventIdCatalogueTests`, PostgreSQL `MigrationLockTests` and `SchemaMigrationTests`, and the acceptance `SimultaneousStartTests`, `MinimalSetupTests` and `GettingStartedFromNewWebTests` (`BELLHOP_ACCEPTANCE=1`) all pass. The acceptance run's logs show worker-1 migrating from 0 to 13 and the other five logging 1029 at version 13.
 - Security: the change adds one log event with two integers and rewords one exception message; no input, secret or boundary is involved.
 
+### Fixes outside the story, found by its gates
+
+Each failure was investigated before it was fixed. None is a product bug, and each fix is its own commit. None of them touches ST-091's change.
+
+| Gate | Failure | Cause | Proof | Fix |
+|---|---|---|---|---|
+| 1 | `ChannelOutboundRulesTests.AHostOffTheAllowlist_IsRefused_AndTheDeliveryIsFailedAtOnce(Slack)`: failed-delivery counter 0, expected 1 | The sender logs NotificationDeliveryFailed, then adds to `bellhop.notifications.failed`. `ChannelHarness.AttemptAsync` waits only for the log. | A spin between the log and the counter failed all 15 refusal cases. | The refusal check waits for the counted failure, then asserts exactly 1 (d9e56d5). |
+| 2 | `NamespaceHostTests.TwoApplicationsOfTwoNodesEach_…`: 24 of a's 25 jobs Succeeded | The test waited for the handlers to have run. A node writes a job's success after its handler returns. | A spin in the handler after it recorded job a/25 gave 24 of 25. A dump of the store at the count showed one job not Succeeded: job a/25, Processing, its lease and both transitions held by a node of namespace a. No transition in the store was written by a node of another namespace, so INV-125 held. | The test polls until every success is recorded; the per-namespace counts stay exact. With the spin it passes, so the job is not left Processing (1c2463d). |
+| 3 | `DashboardOverviewTests.TheOnlyWorkersLastHeartbeat_…(299, running)`: not running | The heartbeat was moved 299 s back on the server's clock before a web application started. The overview reads now() later, so a start over a second long crossed the 5-minute NodeLostAfter. | A spin before the overview failed it every time. | FrozenNow, as in ST-094: the heartbeat is recorded at a frozen now(), which moves exactly 299 or 301 s on, and the application connects with that now(). FrozenNow exposes its connection string for this (e6034da). |
+| 3 | `NamespaceStoreTests.TheNotificationLease_RulesAndDeliveries_AreShared_…(default, billing)`: due list empty | Deliveries are store-wide. Neither the full read nor the due read filters by namespace, and the full read just before the due read saw the delivery. The due read adds only `next_attempt_at <= now()`, which was set to now() in an earlier statement, and the Docker VM's clock can step back between statements (ST-034, ST-094). | Reading with b's sessions on a now() 1 s behind a's gave the same failure, with the same message at NamespaceStoreChecks.cs:508. | The PostgreSQL run of this check uses a frozen now() for both namespaces (ab7ed24). |
+
 ### Where to look hardest
 
 - `BellhopHostedService.MigrateAsync`: 1008 stays before the re-read, 1029 comes after the version checks. Operators who counted 1008 lines per deployment, or matched "nothing was applied", now get one 1008 per migration and 1029 for the rest.
