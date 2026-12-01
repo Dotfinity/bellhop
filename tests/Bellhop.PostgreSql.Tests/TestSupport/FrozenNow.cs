@@ -38,12 +38,11 @@ internal sealed class FrozenNow
         return new FrozenNow(db, at);
     }
 
+    /// <summary>The database's connection string for sessions that see <see cref="At"/> as now(), such as an application's.</summary>
+    public string ConnectionString => new NpgsqlConnectionStringBuilder(_db.ConnectionString) { SearchPath = "public, pg_catalog" }.ConnectionString;
+
     /// <summary>A store whose sessions see <see cref="At"/> as now().</summary>
-    public PostgreSqlJobStore CreateStore()
-    {
-        var connectionString = new NpgsqlConnectionStringBuilder(_db.ConnectionString) { SearchPath = "public, pg_catalog" }.ConnectionString;
-        return new PostgreSqlJobStore(connectionString, new PostgreSqlStoreOptions(), NullLoggerFactory.Instance);
-    }
+    public PostgreSqlJobStore CreateStore() => new(ConnectionString, new PostgreSqlStoreOptions(), NullLoggerFactory.Instance);
 
     /// <summary>Moves the now() every store's session sees to <paramref name="at"/>, cut to microseconds as the server keeps it.</summary>
     public async Task SetAsync(DateTimeOffset at)

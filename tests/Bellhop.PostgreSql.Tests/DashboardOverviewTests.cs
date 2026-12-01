@@ -64,14 +64,17 @@ public sealed class DashboardOverviewTests(PostgresServer server)
     public async Task TheOnlyWorkersLastHeartbeat_RunsExactlyWhileWithinNodeLostAfter_ByTheDatabasesClock(int secondsAgo, bool running)
     {
         await using var db = await server.CreateDatabaseAsync();
-        await using (var store = await db.CreateMigratedStoreAsync())
+        await using var migrated = await db.CreateMigratedStoreAsync();
+        // The database's clock moves on while the application starts, so the boundary is judged at a now() the test sets.
+        var now = await FrozenNow.InstallAsync(db);
+        await using (var store = now.CreateStore())
         {
             await store.RecordHeartbeatAsync(new NodeHeartbeat("worker-1", ["PlainJob"]), Ct);
         }
 
-        await db.ExecuteAsync($"UPDATE bellhop.nodes SET last_heartbeat_at = last_heartbeat_at - interval '{secondsAgo} seconds'");
-        var seen = await db.ScalarAsync<DateTimeOffset>("SELECT last_heartbeat_at FROM bellhop.nodes");
-        await using var host = await DashboardHost.StartAsync(db.ConnectionString, bellhop: b => b.AddClient());
+        var seen = now.At;
+        await now.SetAsync(seen.AddSeconds(secondsAgo));
+        await using var host = await DashboardHost.StartAsync(now.ConnectionString, bellhop: b => b.AddClient());
 
         var overview = await host.OverviewAsync();
 
