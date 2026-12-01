@@ -5,6 +5,7 @@ using Bellhop.Health;
 using Bellhop.Jobs;
 using Bellhop.Logging;
 using Bellhop.Nodes;
+using Bellhop.Serialization;
 using Bellhop.Storage;
 using Bellhop.Telemetry;
 using Microsoft.Extensions.Logging;
@@ -364,7 +365,7 @@ internal sealed class InlineRunner(
         if (thrown is OperationCanceledException && cancellationRequested)
         {
             metrics.ExecutionEnded(job, duration, failure: null);
-            return await CancelAsync(store, claimed, null, outcome.Parameters, "threw OperationCanceledException", ct).ConfigureAwait(false);
+            return await CancelAsync(store, claimed, null, outcome.Parameters, outcome.Masker, "threw OperationCanceledException", ct).ConfigureAwait(false);
         }
 
         BellhopLog.JobExecutionFailed(logger, job.Id, job.Name, job.Attempt, job.MaxAttempts, thrown);
@@ -375,11 +376,11 @@ internal sealed class InlineRunner(
         var verdict = retry ? await retries.DecideAsync(job, thrown).ConfigureAwait(false) : NoRetry(job, thrown);
         if (verdict.Delay is not null && cancellationRequested)
         {
-            return await CancelAsync(store, claimed, thrown, outcome.Parameters, "threw an exception that would have been retried", ct)
+            return await CancelAsync(store, claimed, thrown, outcome.Parameters, outcome.Masker, "threw an exception that would have been retried", ct)
                 .ConfigureAwait(false);
         }
 
-        return await FailAsync(store, claimed, thrown, verdict, outcome.Parameters, ct).ConfigureAwait(false);
+        return await FailAsync(store, claimed, thrown, verdict, outcome.Parameters, outcome.Masker, ct).ConfigureAwait(false);
     }
 
     private async Task<ResolvedContinuations?> SucceedAsync(
@@ -409,10 +410,11 @@ internal sealed class InlineRunner(
         Exception exception,
         RetryVerdict verdict,
         IReadOnlyDictionary<string, string>? parameters,
+        SensitiveValueMasker? masker,
         CancellationToken ct)
     {
         var job = claimed.Job;
-        var failure = JobFailure.From(exception);
+        var failure = JobFailure.From(exception, masker);
         var jobEvent = EventOf(job, exception);
         if (await store.MarkJobFailedAsync(
             job.Id, claimed.LeaseToken, node.Id, failure, verdict.Delay, verdict.Reason, parameters, CancellationToken.None).ConfigureAwait(false)
@@ -455,11 +457,12 @@ internal sealed class InlineRunner(
         ClaimedJob claimed,
         Exception? exception,
         IReadOnlyDictionary<string, string>? parameters,
+        SensitiveValueMasker? masker,
         string ending,
         CancellationToken ct)
     {
         var job = claimed.Job;
-        var failure = exception is null ? null : JobFailure.From(exception);
+        var failure = exception is null ? null : JobFailure.From(exception, masker);
         if (await store.MarkJobCancelledAsync(job.Id, claimed.LeaseToken, node.Id, failure, parameters, CancellationToken.None).ConfigureAwait(false)
             is not { } resolved)
         {

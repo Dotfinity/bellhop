@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Logging;
+using Bellhop.Serialization;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 
@@ -14,8 +15,10 @@ namespace Bellhop.Execution;
 /// Progress is informational, so a report never fails the handler: one the store refuses, because the run no longer
 /// holds the job, ends every later report of the run without a store call, and one the store cannot write is dropped.
 /// Both are logged. Only the cancellation of the run's token cancels a report's task. Safe to call from several threads.
+/// A message is stored with the payload's [Sensitive] values masked by <paramref name="masker"/>.
 /// </remarks>
-internal sealed class ProgressWriter(IJobStore store, JobId jobId, string leaseToken, ILogger logger, CancellationToken ct)
+internal sealed class ProgressWriter(
+    IJobStore store, JobId jobId, string leaseToken, SensitiveValueMasker? masker, ILogger logger, CancellationToken ct)
 {
     private readonly object _gate = new();
     private bool _writing;
@@ -36,7 +39,7 @@ internal sealed class ProgressWriter(IJobStore store, JobId jobId, string leaseT
             return Task.FromCanceled(ct);
         }
 
-        var report = new Report(fraction, message);
+        var report = new Report(fraction, Masked(message));
         lock (_gate)
         {
             if (_refused)
@@ -136,6 +139,33 @@ internal sealed class ProgressWriter(IJobStore store, JobId jobId, string leaseT
 
             return true;
         }
+    }
+
+    /// <summary>
+    /// The message with the sensitive values masked, kept as a store keeps a progress message: the mask can be longer than
+    /// a short value, so the text is cut to the limit again, never between the halves of a pair.
+    /// </summary>
+    private string? Masked(string? message)
+    {
+        if (masker is null || string.IsNullOrEmpty(message))
+        {
+            return message;
+        }
+
+        // Repaired: a value that is half of a surrogate pair would leave the other half unpaired.
+        var masked = StoreText.Repair(masker.Mask(message));
+        if (masked.Length <= JobProgress.MaxMessageLength)
+        {
+            return masked;
+        }
+
+        var keep = JobProgress.MaxMessageLength;
+        if (char.IsHighSurrogate(masked[keep - 1]))
+        {
+            keep--;
+        }
+
+        return masked[..keep];
     }
 
     private void Complete(TaskCompletionSource written, bool cancelled)

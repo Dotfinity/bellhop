@@ -4,6 +4,7 @@ using Bellhop.Health;
 using Bellhop.Jobs;
 using Bellhop.Logging;
 using Bellhop.Nodes;
+using Bellhop.Serialization;
 using Bellhop.Storage;
 using Bellhop.Telemetry;
 using Microsoft.Extensions.Logging;
@@ -719,11 +720,11 @@ internal sealed class ClaimLoop(
 
             if (end.Cancel)
             {
-                await CancelAsync(store, claimed, end.Exception, outcome.Parameters, end.Ending, lease, stopping).ConfigureAwait(false);
+                await CancelAsync(store, claimed, end.Exception, outcome.Parameters, outcome.Masker, end.Ending, lease, stopping).ConfigureAwait(false);
             }
             else if (end.Verdict is { } verdict)
             {
-                await FailAsync(store, claimed, end.Exception!, verdict, outcome.Parameters, lease, stopping).ConfigureAwait(false);
+                await FailAsync(store, claimed, end.Exception!, verdict, outcome.Parameters, outcome.Masker, lease, stopping).ConfigureAwait(false);
             }
             else
             {
@@ -971,9 +972,9 @@ internal sealed class ClaimLoop(
 
     /// <summary>
     /// Marks the job failed, to be retried after its backoff, or dead-lettered, as <paramref name="verdict"/> says, with the
-    /// exception and the parameters the run set, and then raises OnFailed or OnDeadLettered. A retry or a timeout that the
-    /// store refuses because the job's cancellation was requested meanwhile marks the job cancelled instead, and raises
-    /// OnCancelled.
+    /// exception, its texts masked by <paramref name="masker"/>, and the parameters the run set, and then raises OnFailed or
+    /// OnDeadLettered. A retry or a timeout that the store refuses because the job's cancellation was requested meanwhile
+    /// marks the job cancelled instead, and raises OnCancelled.
     /// </summary>
     private async Task FailAsync(
         IJobStore store,
@@ -981,11 +982,14 @@ internal sealed class ClaimLoop(
         Exception exception,
         RetryVerdict verdict,
         IReadOnlyDictionary<string, string>? parameters,
+        SensitiveValueMasker? masker,
         LeaseReckoning lease,
         CancellationToken stopping)
     {
         var job = claimed.Job;
-        var failure = JobFailure.From(exception);
+
+        // Bellhop's timeout exception is masked too, as its text holds the handler's exception, which it wraps.
+        var failure = JobFailure.From(exception, masker);
         var cancellable = verdict.Delay is not null || verdict.Reason == JobTransitionReason.Timeout;
         var recorded = await RecordAsync(
             store,
@@ -1040,20 +1044,21 @@ internal sealed class ClaimLoop(
     }
 
     /// <summary>
-    /// Marks the job cancelled, as its cancellation was requested, with the exception, if any, and the parameters the run
-    /// set, and then raises OnCancelled.
+    /// Marks the job cancelled, as its cancellation was requested, with the exception, if any, its texts masked by
+    /// <paramref name="masker"/>, and the parameters the run set, and then raises OnCancelled.
     /// </summary>
     private async Task CancelAsync(
         IJobStore store,
         ClaimedJob claimed,
         Exception? exception,
         IReadOnlyDictionary<string, string>? parameters,
+        SensitiveValueMasker? masker,
         string ending,
         LeaseReckoning lease,
         CancellationToken stopping)
     {
         var job = claimed.Job;
-        var failure = exception is null ? null : JobFailure.From(exception);
+        var failure = exception is null ? null : JobFailure.From(exception, masker);
         var recorded = await RecordAsync(
             store,
             claimed,

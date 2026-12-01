@@ -61,10 +61,12 @@ internal sealed class JobExecutor(
         JobContext context;
         JobLogCapture? capture;
         IDisposable? logScopeEntry;
+        SensitiveValueMasker? masker = null;
         try
         {
-            var progress = new ProgressWriter(store, job.Id, claimed.LeaseToken, logger, ct);
-            capture = CaptureFor(store, claimed, registration);
+            masker = MaskerFor(registration, job);
+            var progress = new ProgressWriter(store, job.Id, claimed.LeaseToken, masker, logger, ct);
+            capture = CaptureFor(store, claimed, registration, masker);
             var logScope = new JobLogScope(job.Id, job.Name, job.Attempt, job.Queue, job.CorrelationId, capture);
             var handlerLogger = loggers.CreateLogger(registration.HandlerType.FullName ?? registration.HandlerType.Name);
             context = CreateContext(
@@ -81,7 +83,7 @@ internal sealed class JobExecutor(
         catch (Exception exception)
         {
             // Returned, not thrown, so the node holds the slot until the lease ends, as for any failed execution.
-            return new ExecutionOutcome(exception, Parameters: null);
+            return new ExecutionOutcome(exception, Parameters: null, Masker: masker);
         }
 
         using var logScoped = logScopeEntry;
@@ -136,7 +138,7 @@ internal sealed class JobExecutor(
             await capture.CloseAsync().ConfigureAwait(false);
         }
 
-        return new ExecutionOutcome(failure, context.Parameters.TakeChanges(), failure is null ? result : null);
+        return new ExecutionOutcome(failure, context.Parameters.TakeChanges(), failure is null ? result : null, masker);
     }
 
     /// <summary>
@@ -172,10 +174,24 @@ internal sealed class JobExecutor(
     }
 
     /// <summary>
-    /// The run's capture of log lines, which masks the [Sensitive] values of the stored payload; null when capture is off
-    /// globally or for the job's type.
+    /// The masker of the stored payload's [Sensitive] values, which the run's captured lines, progress messages and
+    /// failure are masked by before they are stored; null when there is none.
     /// </summary>
-    private JobLogCapture? CaptureFor(IJobStore store, ClaimedJob claimed, JobRegistration registration)
+    /// <remarks>
+    /// Also null when the type's metadata or the payload cannot be read: no value can be told apart, so those texts are
+    /// stored as they are, and the dashboard shows a notice in their place.
+    /// </remarks>
+    private SensitiveValueMasker? MaskerFor(JobRegistration registration, JobInfo job)
+    {
+        var mask = masks.For(registration.JobType);
+        return mask.IsEmpty ? null : mask.MaskerFor(job.Payload);
+    }
+
+    /// <summary>
+    /// The run's capture of log lines, which masks the [Sensitive] values of the stored payload by
+    /// <paramref name="masker"/>; null when capture is off globally or for the job's type.
+    /// </summary>
+    private JobLogCapture? CaptureFor(IJobStore store, ClaimedJob claimed, JobRegistration registration, SensitiveValueMasker? masker)
     {
         var settings = options.Value;
         if (settings.CapturedLogLevel == LogLevel.None || jobs.GetMetadata(registration).CaptureLogs == false)
@@ -184,8 +200,6 @@ internal sealed class JobExecutor(
         }
 
         var job = claimed.Job;
-        var mask = masks.For(registration.JobType);
-        var masker = mask.IsEmpty ? null : mask.MaskerFor(job.Payload);
         return new JobLogCapture(
             store, job.Id, claimed.LeaseToken, job.Attempt, settings.CapturedLogLevel, settings.CapturedLogLimit, masker, time, logger);
     }

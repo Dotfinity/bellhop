@@ -1,4 +1,5 @@
 using System.Text;
+using Bellhop.Serialization;
 
 namespace Bellhop.Storage;
 
@@ -65,16 +66,19 @@ public sealed class JobFailure
 
     /// <summary>
     /// The failure of an exception, never throwing: a member of the exception that throws when read is replaced by a
-    /// note saying so.
+    /// note saying so. The message and the text are masked by <paramref name="masker"/> before they are shortened, so a
+    /// sensitive value cut at the limit cannot leave its first part.
     /// </summary>
-    internal static JobFailure From(Exception exception)
+    internal static JobFailure From(Exception exception, SensitiveValueMasker? masker = null)
     {
         var type = exception.GetType();
         return new JobFailure(
             Fit(type.FullName ?? type.Name, MaxExceptionTypeLength),
-            Fit(Read(() => exception.Message, "message"), MaxMessageLength),
-            Fit(Read(exception.ToString, "text"), MaxStackTraceLength));
+            Fit(Masked(masker, Read(() => exception.Message, "message")), MaxMessageLength),
+            Fit(Masked(masker, Read(exception.ToString, "text")), MaxStackTraceLength));
     }
+
+    private static string Masked(SensitiveValueMasker? masker, string text) => masker is null ? text : masker.Mask(text);
 
     private static string Read(Func<string?> read, string what)
     {
