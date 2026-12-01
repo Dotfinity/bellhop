@@ -63,7 +63,9 @@ Status: done (2026-12-01)
 ### Verified
 
 - Filtered runs after the review fixes: `Bellhop.Tests` Hosting and Logging namespaces, `EventIdCatalogueTests`, PostgreSQL `MigrationLockTests` and `SchemaMigrationTests`, and the acceptance `SimultaneousStartTests`, `MinimalSetupTests` and `GettingStartedFromNewWebTests` (`BELLHOP_ACCEPTANCE=1`) all pass. The acceptance run's logs show worker-1 migrating from 0 to 13 and the other five logging 1029 at version 13.
-- Security: the change adds one log event with two integers and rewords one exception message; no input, secret or boundary is involved.
+- Gates (`bash eng/gate.sh`, `artifacts/gate-st091*.log`): the first three each failed on test races outside the story, recorded below. The fourth, on f0d481b, passed: 7118 tests, 0 failed, 26 skipped.
+- Code review (dotnet-code-reviewer) found no correctness issue in the fix. Its findings are applied in 3fc3d66: the 1029 wording no longer claims another node, the short-schema failure is worded by case, and the remaining paths are tested.
+- Security review (/security-review, scoped to the branch): no findings. The change adds one log event with two integers and rewords one exception message; no input, secret or boundary is involved.
 
 ### Fixes outside the story, found by its gates
 
