@@ -211,8 +211,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             CultureInfo.InvariantCulture,
             $"BellhopSchema.GetScript(\"{BellhopSchema.Postgres}\", fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.PostgreSql package");
         // Every statement of this release on jobs, batches, the index, recurring jobs or nodes names the namespace column
-        // of migration 0013, so it cannot run on the version before.
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 13);
+        // of migration 0013, and every one on notification deliveries reads the columns of 0014. Every alerts pass runs
+        // the digest pass on 0014's table, so on 13 an alerts node would hold the lease and fail every check and send.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 14);
     }
 
     /// <inheritdoc/>
