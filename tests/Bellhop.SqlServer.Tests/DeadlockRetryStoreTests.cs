@@ -2,6 +2,7 @@ using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Bellhop.SqlServer.Tests;
 
@@ -32,7 +33,13 @@ public sealed class DeadlockRetryStoreTests(SqlServerServer server)
     public async Task ACallMadeADeadlocksVictimOnEveryRun_FailsWithTheDeadlock_AfterTheDeadlockRetries(string call)
     {
         await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
+        // One run's single command waits through a whole round, for the jobs table and then for job_transitions, which
+        // on a machine busy with the rest of the gate can outlast the default 30 s command timeout and end the call early.
+        await using var store = new SqlServerJobStore(
+            new SqlConnectionStringBuilder(db.ConnectionString) { CommandTimeout = 120 }.ConnectionString,
+            new SqlServerStoreOptions(),
+            NullLoggerFactory.Instance);
+        await store.MigrateAsync(Ct);
         var finished = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
         await db.ExecuteAsync($"UPDATE bellhop.jobs SET state = {(int)JobState.Succeeded} WHERE id = {long.Parse(finished.Value, CultureInfo.InvariantCulture)}");
         var jobsBefore = await db.ScalarAsync<int>("SELECT COUNT(*) FROM bellhop.jobs");
@@ -66,7 +73,11 @@ public sealed class DeadlockRetryStoreTests(SqlServerServer server)
                 }
 
                 (holder, holding) = (next, nextTransaction);
-                await Polling.UntilAsync(async () => (await db.BlockedByAsync(next.ServerProcessId)).Count > 0, $"run {round} waits to write its transition");
+                var waiting = round;
+                await Polling.UntilAsync(
+                    async () => (await db.BlockedByAsync(next.ServerProcessId)).Count > 0 || await RunEndedAsync(run!, waiting),
+                    $"run {round} waits to write its transition",
+                    TimeSpan.FromSeconds(60));
                 await ExecuteAsync(next, nextTransaction, LockTable("jobs"));
             }
 
@@ -94,6 +105,26 @@ public sealed class DeadlockRetryStoreTests(SqlServerServer server)
         "chain" => store.CreateChainAsync([Plain(), Plain()], "client", Ct),
         _ => store.CreateBatchAsync(new NewBatch("nightly", [Plain(), Plain()], []), "client", Ct),
     };
+
+    // A run that ended before the test let it fail would never be blocked again: say how it ended instead of waiting.
+    private static async Task<bool> RunEndedAsync(Task run, int round)
+    {
+        if (!run.IsCompleted)
+        {
+            return false;
+        }
+
+        try
+        {
+            await run;
+        }
+        catch (Exception exception)
+        {
+            throw new InvalidOperationException($"The call failed before round {round} could make it a deadlock's victim.", exception);
+        }
+
+        throw new InvalidOperationException($"The call succeeded before round {round} could make it a deadlock's victim.");
+    }
 
     private static string LockTable(string table) => $"SELECT COUNT(*) FROM bellhop.{table} WITH (TABLOCKX, HOLDLOCK);";
 
