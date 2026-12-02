@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 
 namespace Bellhop.PostgreSql.Tests;
@@ -44,4 +45,40 @@ public sealed class NotificationEvaluationLogTests(PostgresServer server)
         (await s.Db.ScalarAsync<long>("SELECT events_xact FROM bellhop.notification_rule_versions WHERE rule = 'dead-letters'"))
             .Should().Be(ahead, "the position is kept, so nothing below it is alerted twice");
     }
+
+    [Fact]
+    [Trait("Req", "REQ-402")]
+    [Trait("Req", "TECH-31")]
+    public async Task FailureRateCountsThatFallBehindTheTransitions_AreLoggedOnce_AndTheirCatchUpOnce()
+    {
+        var logs = new CapturingLoggerProvider();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+        await using var s = await PostgresEvaluationStore.CreateAsync(server, factory);
+        var lease = await s.LeaseAsync();
+        var rule = NotificationConditionStoreChecks.Rate(0.5, TimeSpan.FromMinutes(30));
+        (await s.EvaluateAsync(lease, rule)).Deliveries.Should().BeEmpty("the counting starts here");
+        var job = await EvaluationStore.CreateAsync(s.Store);
+
+        // More transitions than two evaluations count, written in bulk: two full evaluations, then one that catches up.
+        await s.Db.ExecuteAsync(string.Create(
+            CultureInfo.InvariantCulture,
+            $"""
+            INSERT INTO bellhop.job_transitions (job_id, from_state, to_state, at, node, reason)
+            SELECT {long.Parse(job.Value, CultureInfo.InvariantCulture)}, 2, 3, now(), 'runner', 3 FROM generate_series(1, 65000)
+            """));
+
+        var logged = new List<(int Behind, int CaughtUp)>();
+        for (var call = 0; call < 4; call++)
+        {
+            await s.EvaluateAsync(lease, rule);
+            logged.Add((Count(logs, "NotificationRatesBehind"), Count(logs, "NotificationRatesCaughtUp")));
+        }
+
+        logged.Should().Equal([(1, 0), (1, 0), (1, 1), (1, 1)], "falling behind and catching up are each logged once");
+        var behind = logs.Entries.Single(e => e.EventId.Name == "NotificationRatesBehind");
+        (behind.Level, behind.EventId.Id, behind.Value("Transitions")).Should().Be((LogLevel.Warning, 4004, (object?)30_000));
+        logs.Entries.Single(e => e.EventId.Name == "NotificationRatesCaughtUp").EventId.Id.Should().Be(4005);
+    }
+
+    private static int Count(CapturingLoggerProvider logs, string name) => logs.Entries.Count(e => e.EventId.Name == name);
 }
