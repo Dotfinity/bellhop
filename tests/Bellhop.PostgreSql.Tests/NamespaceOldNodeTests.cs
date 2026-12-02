@@ -106,6 +106,16 @@ public sealed class NamespaceOldNodeTests(PostgresServer server)
             node.Node().State.Should().Be(NodeState.Running, "only a node of a namespace other than the default refuses");
             await Eventually.Async(() => !ran.Ran.IsEmpty, "the default node ran the job of the release before", () => clock.Advance(Poll));
             PostgresJobs.Number(ran.Ran.Single().Id).Should().Be(enqueued.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
+            // The node's first heartbeat runs beside its claims, so the job can finish before the node's record exists.
+            const string Recorded = "SELECT count(*) FROM bellhop.nodes WHERE node <> 'old-node-1'";
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            while (await db.ScalarAsync<long>(Recorded) == 0)
+            {
+                DateTime.UtcNow.Should().BeBefore(deadline, "the node records its first heartbeat");
+                await Task.Delay(2, Ct);
+            }
+
             (await db.ScalarAsync<string>("SELECT namespace FROM bellhop.nodes WHERE node <> 'old-node-1'")).Should().Be(StoreNamespace.Default);
         }
         finally
