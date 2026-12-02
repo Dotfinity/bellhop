@@ -179,7 +179,7 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
         _logger = loggerFactory.CreateLogger<RedisJobStore>();
         _readiness = new RedisReadiness(connection, _logger);
         _wakeups = new RedisWakeups(connection, _keys, _logger);
-        _generation = new RedisGeneration(_logger, namespaceName, bellhop.LeaseDuration, options.RecurringReconcileInterval);
+        _generation = new RedisGeneration(_logger, namespaceName, bellhop.LeaseDuration, options.RecurringReconcileInterval, _readiness);
     }
 
     /// <summary>The store's key names.</summary>

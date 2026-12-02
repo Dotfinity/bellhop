@@ -52,10 +52,11 @@ namespace Bellhop.Redis;
 /// </para>
 /// <para>
 /// Once the store is Ready, a call costs one field read and two property reads of the server, and no round trip.
-/// Thread-safe; the event handlers never throw or block.
+/// Thread-safe; the event handlers never throw or block. The store's <see cref="RedisGeneration"/> switches Reconciling
+/// under its own lock, which is taken before this one: nothing here calls into it.
 /// </para>
 /// </remarks>
-internal sealed class RedisReadiness : IDisposable
+internal sealed class RedisReadiness : IReconcilingState, IDisposable
 {
     // Each check overtaken by another change of the connection costs its round trips, so a call waits for a few only.
     private const int MaxChecks = 10;

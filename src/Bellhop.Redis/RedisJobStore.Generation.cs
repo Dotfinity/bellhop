@@ -43,11 +43,7 @@ internal sealed partial class RedisJobStore
     {
         var parts = (RedisResult[])reply!;
         var read = RedisGenerationRead.From(parts[0]);
-        if (_generation.Observe(read, now, _readiness.State == RedisStoreState.Reconciling))
-        {
-            _readiness.EnterReconciling();
-        }
-
+        _generation.Observe(read, now);
         return (read, parts.Length > 1 ? parts[1] : NoReply);
     }
 
@@ -69,11 +65,7 @@ internal sealed partial class RedisJobStore
             if (state == RedisStoreState.Reconciling && _generation.ClearDue(now) is { } due)
             {
                 await RunGenerationAsync(database, now, "clear", due.Value).ConfigureAwait(false);
-                if (_generation.Finished(due.Epoch) && _readiness.LeaveReconciling())
-                {
-                    RedisLog.StoreReconciled(_logger, _namespace, due.Value);
-                }
-
+                _generation.Finish(due.Epoch);
                 return true;
             }
 

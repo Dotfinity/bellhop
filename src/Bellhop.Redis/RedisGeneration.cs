@@ -20,12 +20,18 @@ namespace Bellhop.Redis;
 /// <para>
 /// The wait is timed by the server's clock: re-seeding starts at the time of the call that detected or joined, and a
 /// call clears the flag once the node re-seeded and one LeaseDuration has passed since, both by its own call time.
-/// Thread-safe: claims, lease renewals and heartbeats run at once.
+/// </para>
+/// <para>
+/// Thread-safe: claims, lease renewals and heartbeats run at once, and their replies are taken in at once. Each decision
+/// reads the store's state and switches it to Reconciling, or back to Ready, under this type's lock, so a reply taken in
+/// just after another one started re-seeding sees the store Reconciling, and a reset taken in during the end of a
+/// reconciliation either ends before it or keeps the store Reconciling.
 /// </para>
 /// </remarks>
 internal sealed class RedisGeneration
 {
     private readonly Lock _gate = new();
+    private readonly IReconcilingState _store;
     private readonly ILogger _logger;
     private readonly string _namespace;
     private readonly long _leaseDuration;
@@ -45,8 +51,10 @@ internal sealed class RedisGeneration
     /// <param name="namespaceName">The store's namespace, which the events name.</param>
     /// <param name="leaseDuration">How long the node waits after its re-seeding starts before it clears the flag.</param>
     /// <param name="reconcileInterval">How long an unflagged marker goes before a worker advances it.</param>
-    public RedisGeneration(ILogger logger, string namespaceName, TimeSpan leaseDuration, TimeSpan reconcileInterval)
+    /// <param name="store">The store's state, which this node's decisions switch between Ready and Reconciling.</param>
+    public RedisGeneration(ILogger logger, string namespaceName, TimeSpan leaseDuration, TimeSpan reconcileInterval, IReconcilingState store)
     {
+        _store = store;
         _logger = logger;
         _namespace = namespaceName;
         _wait = leaseDuration;
@@ -131,18 +139,18 @@ internal sealed class RedisGeneration
 
     /// <summary>
     /// Takes in what a script read of the marker, at the call's time <paramref name="now"/>; logs a reset, a first marker or
-    /// a join.
+    /// a join, and makes a Ready store Reconciling for it.
     /// </summary>
     /// <param name="read">What the script read and wrote.</param>
     /// <param name="now">The call's time, in microseconds by the server's clock.</param>
-    /// <param name="storeReconciling">Whether the store is Reconciling now.</param>
-    /// <returns>Whether this node started re-seeding, so its store must become Reconciling.</returns>
-    public bool Observe(RedisGenerationRead read, long now, bool storeReconciling)
+    /// <returns>Whether this node started re-seeding.</returns>
+    public bool Observe(RedisGenerationRead read, long now)
     {
         long? lastSeen;
         lock (_gate)
         {
             lastSeen = _lastSeen;
+            var storeReconciling = _store.State == RedisStoreState.Reconciling;
             if (read.Initialised)
             {
                 Start(0, now);
@@ -171,6 +179,9 @@ internal sealed class RedisGeneration
 
                 return false;
             }
+
+            // A store that is Connecting stays so: the reply of a call after its check reads the flag again.
+            _store.EnterReconciling();
         }
 
         // Logged once the node's memory is right, so a logger that throws leaves no reset undecided.
@@ -205,15 +216,26 @@ internal sealed class RedisGeneration
     }
 
     /// <summary>
-    /// Whether the reconciliation the clear of <paramref name="epoch"/> was for is still the latest, so the store may become
-    /// Ready: a reset or a join the clear's own read made starts another.
+    /// Ends the reconciliation the clear of <paramref name="epoch"/> was for, once the clear ran: when it is still the
+    /// latest, the Reconciling store becomes Ready and StoreReconciled is logged. A reset or a join taken in since, the
+    /// clear's own read's included, started another, which keeps the store Reconciling.
     /// </summary>
-    public bool Finished(long epoch)
+    /// <returns>Whether the store became Ready.</returns>
+    public bool Finish(long epoch)
     {
+        long value;
         lock (_gate)
         {
-            return _epoch == epoch;
+            if (_epoch != epoch || _reconciling is not { } reconciled || !_store.LeaveReconciling())
+            {
+                return false;
+            }
+
+            value = reconciled;
         }
+
+        RedisLog.StoreReconciled(_logger, _namespace, value);
+        return true;
     }
 
     /// <summary>
