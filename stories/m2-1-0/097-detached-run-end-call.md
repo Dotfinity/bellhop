@@ -32,4 +32,5 @@ The owner chose to change the core (2026-12-02): once a detached run's handler f
 
 Status: not started
 
+- From ST-061's review: a stale run's end call can write the terminal record ahead of a live re-claim of the same job, and this story's end call makes that likelier. The acceptance criteria above require a stale token to be refused. Check that the Redis minimal record is written only when the job's record is missing, never over a re-claimed job, and test that race.
 - Files to start from: `src/Bellhop/Execution/ClaimLoop.cs` (`LostLeaseAsync`, `RecordDetachmentAsync`), the run's end paths, and ST-061's run memory in `src/Bellhop.Redis`.
