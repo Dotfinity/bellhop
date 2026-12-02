@@ -7,7 +7,7 @@ namespace Bellhop.Tests.Nodes;
 /// The heartbeat duty on a store that pauses while it reconciles (<see cref="IReseedingStore"/>): each pass takes its
 /// stamp before its heartbeat, and reports itself re-seeded only once its heartbeat was recorded and its recurring
 /// reconcile pass returned, or threw only because the store refused jobs it could not add; a pass whose heartbeat failed,
-/// or whose reconcile pass failed otherwise, re-seeded nothing.
+/// or whose reconcile pass failed otherwise, an AggregateException from the store included, re-seeded nothing.
 /// </summary>
 public sealed class HeartbeatReseedTests
 {
@@ -55,6 +55,7 @@ public sealed class HeartbeatReseedTests
     [Theory]
     [Trait("Req", "REQ-509")]
     [InlineData("the recurring jobs could not be read", false)]
+    [InlineData("the store failed with an AggregateException of its own", false)]
     [InlineData("the store refused to add a declared job", true)]
     public async Task APassWhoseReconcilePassFailed_IsReseeded_OnlyWhenTheStoreRefusedJobsAndEveryOtherWasReconciled(string failure, bool reseeded)
     {
@@ -72,7 +73,10 @@ public sealed class HeartbeatReseedTests
         }
         else
         {
-            store.Observed.RecurringReadFailure = new TimeoutException("The store did not answer.");
+            var timeout = new TimeoutException("The store did not answer.");
+            store.Observed.RecurringReadFailure = failure.Contains(nameof(AggregateException), StringComparison.Ordinal)
+                ? new AggregateException("The store's reads failed.", timeout)
+                : timeout;
         }
 
         var before = Passes(store).Count;

@@ -102,7 +102,7 @@ public sealed class NamespaceReconciliationTests
     private static void AssertRefusalReported(JobNode node)
     {
         var failed = node.Logged("RecurringReconciliationFailed").Should().ContainSingle("the failure is warned of once while it lasts").Subject;
-        var aggregate = failed.Exception.Should().BeOfType<AggregateException>().Subject;
+        var aggregate = failed.Exception.Should().BeOfType<RecurringJobsLeftException>().Subject;
         aggregate.Message.Should().Contain("refused to add 1").And.Contain("\"alpha\"").And.NotContain("\"zeta\"");
         aggregate.InnerExceptions.Should().ContainSingle().Which.Should().BeOfType<InvalidOperationException>()
             .Which.Message.Should().Contain("\"alpha\"").And.Contain("unique across the store").And.NotContain("billing");

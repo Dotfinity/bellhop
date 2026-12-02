@@ -71,7 +71,7 @@ internal sealed class RecurringReconciler(
     /// and creates each one this node declares that is not stored. A write that loses is left to the next pass, which
     /// reads again.
     /// </summary>
-    /// <exception cref="AggregateException">
+    /// <exception cref="RecurringJobsLeftException">
     /// A schedule could not be evaluated, or the store refused to add a declared job, such as one whose name another
     /// application's namespace holds: that job was left as it is, and every other job was reconciled first.
     /// </exception>
@@ -125,7 +125,7 @@ internal sealed class RecurringReconciler(
     /// add, such as one whose name another application's namespace holds, does not hold up the others: the reload is
     /// applied, the call throws once the rest are stored, and each pass tries to add the job again.
     /// </remarks>
-    /// <exception cref="AggregateException">The store refused to add a configured job; every other one was applied first.</exception>
+    /// <exception cref="RecurringJobsLeftException">The store refused to add a configured job; every other one was applied first.</exception>
     public async Task ApplyConfigurationChangeAsync(IJobStore store, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(store);
@@ -158,7 +158,7 @@ internal sealed class RecurringReconciler(
                 $"({string.Join(", ", refused.Select(r => ConfigurationText.Quote(r.Name)))}), so they are not stored");
         }
 
-        throw new AggregateException($"{done}, but {string.Join(", and ", reasons)}.", [.. unevaluable, .. refused.Select(r => r.Failure)]);
+        throw new RecurringJobsLeftException($"{done}, but {string.Join(", and ", reasons)}.", [.. unevaluable, .. refused.Select(r => r.Failure)]);
     }
 
     private async Task ApplyConfigurationChangeAsync(IJobStore store, List<(string Name, Exception Failure)> refused, CancellationToken ct)

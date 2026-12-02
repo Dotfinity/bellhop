@@ -273,7 +273,7 @@ internal sealed class HeartbeatDuty(
                 {
                     // Every other job was reconciled; the jobs left behind stay so, and must not hold a reconciling store
                     // paused for good.
-                    if (exception is AggregateException)
+                    if (exception is RecurringJobsLeftException)
                     {
                         reseeding?.Reseeded(pass);
                     }
