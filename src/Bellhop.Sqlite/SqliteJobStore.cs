@@ -78,6 +78,9 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     private readonly ILogger _logger;
     private readonly string _namespace;
 
+    // The notification lease, rules, deliveries and evaluations: the whole store's, shared with every namespace's store.
+    private readonly SqliteAlertsStore _alerts;
+
     // Serialises the writes of the owner and of every store ForNamespace gave, as they share one database file.
     private readonly SemaphoreSlim _writeGate;
 
@@ -152,6 +155,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         _writeGate = new SemaphoreSlim(1, 1);
         _owner = this;
         _namespaces = new ConcurrentDictionary<string, SqliteJobStore>(StringComparer.Ordinal);
+        _alerts = new SqliteAlertsStore(this, _sql);
     }
 
     /// <summary>A store of another namespace that shares the owner's statements, file, pool and write gate.</summary>
@@ -167,6 +171,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         _writeGate = owner._writeGate;
         _owner = owner;
         _namespaces = owner._namespaces;
+        _alerts = owner._alerts;
     }
 
     /// <summary>
@@ -1580,59 +1585,59 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
     /// <inheritdoc/>
     public Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.TakeLeaseAsync(node, leaseDuration, ct);
 
     /// <inheritdoc/>
     public Task<DateTimeOffset?> RenewNotificationLeaseAsync(string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.RenewLeaseAsync(leaseToken, leaseDuration, ct);
 
     /// <inheritdoc/>
     public Task<bool> ReleaseNotificationLeaseAsync(string leaseToken, CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.ReleaseLeaseAsync(leaseToken, ct);
 
     /// <inheritdoc/>
     public Task<NotificationLease?> GetNotificationLeaseAsync(CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.GetLeaseAsync(ct);
 
     /// <inheritdoc/>
     public Task<bool> PublishNotificationRulesAsync(string leaseToken, IReadOnlyList<PublishedNotificationRule> rules, CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.PublishRulesAsync(leaseToken, rules, ct);
 
     /// <inheritdoc/>
     public Task<NotificationRuleSet?> GetNotificationRulesAsync(CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.GetRulesAsync(ct);
 
     /// <inheritdoc/>
     public Task<NotificationDelivery?> CreateNotificationDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.CreateDeliveryAsync(leaseToken, delivery, ct);
 
     /// <inheritdoc/>
     public Task<NotificationDelivery?> UpdateNotificationDeliveryAsync(string leaseToken, NotificationDeliveryUpdate update, CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.UpdateDeliveryAsync(leaseToken, update, ct);
 
     /// <inheritdoc/>
     public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.GetDeliveriesAsync(after, maxCount, ct);
 
     /// <inheritdoc/>
     public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.GetDueDeliveriesAsync(maxCount, ct);
 
     /// <inheritdoc/>
     public Task<NotificationDelivery?> RequestNotificationTestAsync(string rule, string node, CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.RequestTestAsync(rule, node, ct);
 
     /// <inheritdoc/>
     public Task<IReadOnlyList<NotificationDelivery>> GetLatestNotificationDeliveriesAsync(NotificationDeliveryState? state, int maxCount, CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.GetLatestDeliveriesAsync(state, maxCount, ct);
 
     /// <inheritdoc/>
     public Task<NotificationDelivery?> CreateRuleNotificationDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.CreateRuleDeliveryAsync(leaseToken, firing, ct);
 
     /// <inheritdoc/>
     public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.CreateDigestsAsync(leaseToken, ct);
 
     /// <inheritdoc/>
     public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct) =>
@@ -2261,7 +2266,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <summary>The store's time: its clock read once, with a zero offset.</summary>
-    private DateTimeOffset Now() => _timeProvider.GetUtcNow().ToUniversalTime();
+    internal DateTimeOffset Now() => _timeProvider.GetUtcNow().ToUniversalTime();
 
     /// <summary>Opens a connection from the store's pool, with foreign keys on.</summary>
     private async Task<SqliteConnection> OpenConnectionAsync(CancellationToken ct)
@@ -2289,7 +2294,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// another connection holds the lock, such as the application's transaction of a transactional enqueue, beginning
     /// waits for it up to the connection's command timeout, then fails with SQLite's busy error.
     /// </remarks>
-    private async Task<T> WriteAsync<T>(Func<Scope, Task<T>> write, CancellationToken ct)
+    internal async Task<T> WriteAsync<T>(Func<Scope, Task<T>> write, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         await _writeGate.WaitAsync(ct).ConfigureAwait(false);
@@ -2317,7 +2322,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <summary>Runs a read of one statement, or of statements that need no common snapshot, on a pooled connection.</summary>
-    private async Task<T> ReadAsync<T>(Func<SqliteConnection, Task<T>> read, CancellationToken ct)
+    internal async Task<T> ReadAsync<T>(Func<SqliteConnection, Task<T>> read, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
@@ -2390,7 +2395,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// Issues the next <paramref name="count"/> values of a counter of <see cref="SqliteStoreSql"/>, inside the write's
     /// transaction; returns the last of them.
     /// </summary>
-    private async Task<long> NextCounterAsync(Scope scope, string counter, int count, CancellationToken ct)
+    internal async Task<long> NextCounterAsync(Scope scope, string counter, int count, CancellationToken ct)
     {
         await using var command = scope.Command(_sql.NextCounter);
         Add(command.Parameters, "counter", SqliteType.Text, counter);
@@ -2409,7 +2414,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// A command on the caller's connection and transaction, with the store's namespace as <c>@namespace</c>, so no
     /// statement can run without it. A statement that does not name it ignores it.
     /// </summary>
-    private SqliteCommand Command(string sql, SqliteConnection connection, SqliteTransaction? transaction = null)
+    internal SqliteCommand Command(string sql, SqliteConnection connection, SqliteTransaction? transaction = null)
     {
         var command = connection.CreateCommand();
         command.CommandText = sql;
@@ -2419,22 +2424,22 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <summary>Adds a parameter, named without its prefix (the statement writes <c>@name</c>); null is SQL NULL.</summary>
-    private static void Add(SqliteParameterCollection parameters, string name, SqliteType type, object? value) =>
+    internal static void Add(SqliteParameterCollection parameters, string name, SqliteType type, object? value) =>
         parameters.Add(new SqliteParameter(name, type) { Value = value ?? DBNull.Value });
 
     /// <summary>Adds a time as UTC ticks, the form every time column keeps.</summary>
-    private static void AddTime(SqliteParameterCollection parameters, string name, DateTimeOffset? time) =>
+    internal static void AddTime(SqliteParameterCollection parameters, string name, DateTimeOffset? time) =>
         Add(parameters, name, SqliteType.Integer, time?.UtcTicks);
 
     /// <summary>Adds a duration as ticks, the form every duration column keeps.</summary>
-    private static void AddDuration(SqliteParameterCollection parameters, string name, TimeSpan? duration) =>
+    internal static void AddDuration(SqliteParameterCollection parameters, string name, TimeSpan? duration) =>
         Add(parameters, name, SqliteType.Integer, duration?.Ticks);
 
     /// <summary>Adds a boolean as 0 or 1.</summary>
-    private static void AddFlag(SqliteParameterCollection parameters, string name, bool? value) =>
+    internal static void AddFlag(SqliteParameterCollection parameters, string name, bool? value) =>
         Add(parameters, name, SqliteType.Integer, value is { } flag ? (flag ? 1L : 0L) : null);
 
-    private static async Task<T> ReadSingleAsync<T>(SqliteCommand command, Func<SqliteDataReader, T> read, CancellationToken ct)
+    internal static async Task<T> ReadSingleAsync<T>(SqliteCommand command, Func<SqliteDataReader, T> read, CancellationToken ct)
     {
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         if (!await reader.ReadAsync(ct).ConfigureAwait(false))
@@ -2448,7 +2453,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <summary>The first row's value, or null when the statement returns none.</summary>
-    private static async Task<T?> ReadFirstAsync<T>(SqliteCommand command, Func<SqliteDataReader, T?> read, CancellationToken ct)
+    internal static async Task<T?> ReadFirstAsync<T>(SqliteCommand command, Func<SqliteDataReader, T?> read, CancellationToken ct)
         where T : class
     {
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -2456,14 +2461,14 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <summary>The first row's value, or null when the statement returns none.</summary>
-    private static async Task<T?> ReadFirstValueAsync<T>(SqliteCommand command, Func<SqliteDataReader, T> read, CancellationToken ct)
+    internal static async Task<T?> ReadFirstValueAsync<T>(SqliteCommand command, Func<SqliteDataReader, T> read, CancellationToken ct)
         where T : struct
     {
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         return await reader.ReadAsync(ct).ConfigureAwait(false) ? read(reader) : null;
     }
 
-    private static async Task<IReadOnlyList<T>> ReadAllAsync<T>(SqliteCommand command, Func<SqliteDataReader, T> read, CancellationToken ct)
+    internal static async Task<IReadOnlyList<T>> ReadAllAsync<T>(SqliteCommand command, Func<SqliteDataReader, T> read, CancellationToken ct)
     {
         var rows = new List<T>();
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -2475,10 +2480,10 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         return rows;
     }
 
-    private static string? ReadText(SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+    internal static string? ReadText(SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
 
     /// <summary>Reads a time column: UTC ticks.</summary>
-    private static DateTimeOffset ReadTime(SqliteDataReader reader, int ordinal) => new(reader.GetInt64(ordinal), TimeSpan.Zero);
+    internal static DateTimeOffset ReadTime(SqliteDataReader reader, int ordinal) => new(reader.GetInt64(ordinal), TimeSpan.Zero);
 
     private static DateTimeOffset? ReadOptionalTime(SqliteDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null : ReadTime(reader, ordinal);
@@ -3681,7 +3686,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <exception cref="ArgumentOutOfRangeException">The store's time plus the lease is not a representable time.</exception>
-    private static void RequireLeaseFits(DateTimeOffset now, TimeSpan duration, string paramName)
+    internal static void RequireLeaseFits(DateTimeOffset now, TimeSpan duration, string paramName)
     {
         if (duration > DateTimeOffset.MaxValue - now)
         {
@@ -3732,7 +3737,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// One write's connection, transaction and time: the store's clock read once, after the write lock was taken, which
     /// every command it makes carries as <c>@now</c>, with the store's namespace as <c>@namespace</c>.
     /// </summary>
-    private sealed class Scope(SqliteJobStore store, SqliteConnection connection, SqliteTransaction transaction, DateTimeOffset now)
+    internal sealed class Scope(SqliteJobStore store, SqliteConnection connection, SqliteTransaction transaction, DateTimeOffset now)
     {
         public DateTimeOffset Now { get; } = now;
 
