@@ -82,7 +82,7 @@ public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
         {
             var sent = CallRecording.Sent(lines);
             sent.Select(l => l.Command).Distinct().Should().BeSubsetOf(["ZRANGE", "ZCARD", "ZSCORE", "HMGET"], "a page reads index sets and job hashes only");
-            sent.Where(l => l.Command == "ZRANGE").Should().OnlyContain(l => Limit(l) <= size, "each read of an index is bounded by the page");
+            sent.Where(l => l.Command == "ZRANGE").Should().OnlyContain(l => CallRecording.Limit(l) <= size, "each read of an index is bounded by the page");
             sent.Where(l => l.Command == "HMGET").Select(l => l.Arguments[1]).Should().OnlyHaveUniqueItems().And.HaveCountLessThanOrEqualTo(2 * size);
         }
 
@@ -94,7 +94,7 @@ public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
 
         var indexSent = CallRecording.Sent(index);
         indexSent.Select(l => l.Command).Distinct().Should().BeSubsetOf(["ZRANGE", "ZRANGEBYSCORE", "ZCARD"]);
-        indexSent.Where(l => l.Command is "ZRANGE" or "ZRANGEBYSCORE").Should().ContainSingle().Which.Should().Match<MonitorLine>(l => Limit(l) == size);
+        indexSent.Where(l => l.Command is "ZRANGE" or "ZRANGEBYSCORE").Should().ContainSingle().Which.Should().Match<MonitorLine>(l => CallRecording.Limit(l) == size);
     }
 
     [Fact]
@@ -161,14 +161,6 @@ public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
         IReadOnlyList<JobSummary> read = [];
         var lines = await CallRecording.RecordAsync(Scope, async () => read = await store.QueryJobsAsync(query, page, Ct));
         return (read, lines);
-    }
-
-    // The count of a ZRANGE or ZRANGEBYSCORE ... LIMIT offset count, which every read of an index has.
-    private static long Limit(MonitorLine line)
-    {
-        var at = line.Arguments.ToList().FindIndex(a => a.Equals("LIMIT", StringComparison.OrdinalIgnoreCase));
-        at.Should().BePositive($"{line.Text} is bounded by LIMIT");
-        return long.Parse(line.Arguments[at + 2], System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static async Task<JobId> RunAsync(RedisJobStore store, bool succeed)

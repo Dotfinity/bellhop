@@ -1,0 +1,209 @@
+using Bellhop.Jobs;
+using Bellhop.Storage;
+using StackExchange.Redis;
+
+namespace Bellhop.Redis.Tests;
+
+/// <summary>
+/// Retention on Redis: a finished job's keys get a whole-hash EXPIRE of its state's retention, never a hash-field TTL;
+/// a member of an open or completed batch gets none; and the janitor, RemoveExpiredJobsAsync, finds the jobs whose hashes
+/// have expired with ZRANGEBYSCORE ... LIMIT and trims their index entries with ZREM, 500 a pass by default and the
+/// count it is given otherwise, run only by nodes with the worker.
+/// </summary>
+public sealed class RetentionTests(RedisServer server) : RedisTest(server)
+{
+    private const string Node = "node-a";
+
+    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+
+    private static readonly string[] FieldTtlCommands =
+        ["HEXPIRE", "HPEXPIRE", "HEXPIREAT", "HPEXPIREAT", "HTTL", "HPTTL", "HPERSIST", "HEXPIRETIME", "HPEXPIRETIME", "HGETEX", "HSETEX"];
+
+    private IDatabase Admin => Server.AdminDatabase;
+
+    [Fact]
+    [Trait("Req", "TECH-67")]
+    [Trait("Req", "TECH-55")]
+    public async Task EachFinishedState_GivesTheJobHashAnExpiryOfItsRetention_AndNoHashFieldTtlIsEverSent()
+    {
+        var retention = new BellhopOptions
+        {
+            RetentionSucceeded = TimeSpan.FromHours(1),
+            RetentionCancelled = TimeSpan.FromHours(2),
+            RetentionDeadLettered = TimeSpan.FromHours(3),
+        };
+        var store = Scope.CreateStore(bellhop: retention);
+        var before = (await Scope.AllRecordedAsync()).Count;
+        var succeeded = await ClaimNewAsync(store);
+        (await store.MarkJobSucceededAsync(succeeded.Id, succeeded.Token, Node, null, Ct)).Should().NotBeNull();
+        var deadLettered = await ClaimNewAsync(store);
+        (await store.MarkJobFailedAsync(deadLettered.Id, deadLettered.Token, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        var cancelled = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        (await store.CancelJobAsync(cancelled, "operator", Ct))!.Job.State.Should().Be(JobState.Cancelled);
+
+        await ShouldExpireInAsync(store, succeeded.Id, retention.RetentionSucceeded);
+        await ShouldExpireInAsync(store, deadLettered.Id, retention.RetentionDeadLettered);
+        await ShouldExpireInAsync(store, cancelled, retention.RetentionCancelled);
+        (await Scope.AllRecordedAsync()).Skip(before)
+            .Where(l => l.Name?.StartsWith(Scope.Stem + "-", StringComparison.Ordinal) == true)
+            .Select(l => l.Line.Command).Should().NotContain(FieldTtlCommands);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-67")]
+    [Trait("Req", "REQ-145")]
+    public async Task AMemberThatFinishesWhileItsBatchIsOpenOrCompleted_GetsNoExpiry_AndTheJanitorPassesItOver()
+    {
+        var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromHours(1), RetentionDeadLettered = TimeSpan.FromHours(1) });
+        var batch = await store.CreateBatchAsync(
+            new NewBatch("nightly", [new NewJob("PlainJob", "{}", "default"), new NewJob("PlainJob", "{}", "default")], []), "client", Ct);
+        var (first, second) = (batch.Members[0].JobId, batch.Members[1].JobId);
+
+        var firstClaim = (await store.ClaimJobByIdAsync(first, Node, Lease, Ct)).Claimed!;
+        (await store.MarkJobSucceededAsync(first, firstClaim.LeaseToken, Node, null, Ct)).Should().NotBeNull();
+        (await store.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(BatchState.Open);
+        (await Admin.KeyTimeToLiveAsync(store.Keys.Job(first))).Should().BeNull("a member of an open batch is kept for the batch");
+
+        var secondClaim = (await store.ClaimJobByIdAsync(second, Node, Lease, Ct)).Claimed!;
+        (await store.MarkJobFailedAsync(second, secondClaim.LeaseToken, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
+        (await store.GetBatchAsync(batch.BatchId!, Ct))!.State.Should().Be(BatchState.Completed);
+        (await Admin.KeyTimeToLiveAsync(store.Keys.Job(second))).Should().BeNull("a member of a completed batch is kept for the batch");
+
+        Scope.PassTime(TimeSpan.FromHours(2));
+        (await store.RemoveExpiredJobsAsync(TimeSpan.FromHours(1), TimeSpan.FromHours(1), TimeSpan.FromHours(1), 500, Node, Ct)).Jobs.Should().BeEmpty();
+        (await store.GetJobAsync(first, Ct)).Should().NotBeNull();
+        (await store.GetJobAsync(second, Ct)).Should().NotBeNull();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-67")]
+    [Trait("Req", "REQ-514")]
+    public async Task IndexEntriesOfJobsWhoseHashesExpired_AreTrimmedByTheJanitor_500APass_TheNextPassGoingOn()
+    {
+        const int jobs = 510;
+        var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromSeconds(1) });
+        var ids = await SucceedAsync(store, jobs);
+        await UntilExpiredAsync(store, ids);
+        await ShouldBeListedAsync(store, jobs);
+
+        var first = await JanitorPassAsync(store, 500);
+
+        first.Removal.Jobs.Should().BeEmpty("a job whose hash expired can no longer be read, so it is not returned");
+        first.Read.Should().ContainSingle("the pass reads the finished set once").Which.Should().Be(500);
+        await ShouldBeListedAsync(store, jobs - 500);
+
+        var second = await JanitorPassAsync(store, 500);
+
+        second.Read.Should().ContainSingle().Which.Should().Be(500);
+        await ShouldBeListedAsync(store, 0);
+        (await Scope.KeysAsync()).Where(k => k.Contains(":job:", StringComparison.Ordinal)).Should().BeEmpty("nothing of the expired jobs is left");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-67")]
+    public async Task AJanitorPassGivenACount_TrimsThatMany()
+    {
+        var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromSeconds(1) });
+        var ids = await SucceedAsync(store, 12);
+        await UntilExpiredAsync(store, ids);
+
+        var pass = await JanitorPassAsync(store, 7);
+
+        pass.Read.Should().ContainSingle().Which.Should().Be(7);
+        await ShouldBeListedAsync(store, 5);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-67")]
+    [Trait("Req", "REQ-40")]
+    public async Task ANodeWithoutTheWorker_RunsNoJanitorPass_WhileAWorkerNodeRunsOneOf500()
+    {
+        var clientConnection = Scope.ConnectionString();
+        var workerConnection = Scope.ConnectionString();
+        await using var client = RedisHost.Create(b => b.UseRedis(clientConnection, o => o.KeyPrefix = Scope.Prefix).AddClient());
+        await using var worker = RedisHost.Create(b => b.UseRedis(workerConnection, o => o.KeyPrefix = Scope.Prefix).AddWorker());
+        await client.StartAsync();
+        await worker.StartAsync();
+
+        await Polling.UntilAsync(async () => (await JanitorReadsAsync(Name(workerConnection))).Count > 0, "the worker node ran a janitor pass");
+        await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+
+        (await JanitorReadsAsync(Name(workerConnection))).Should().Contain(l => CallRecording.Limit(l) == 500, "a pass reads up to 500 jobs of a finished state");
+        (await JanitorReadsAsync(Name(clientConnection))).Should().BeEmpty("a node without the worker runs no janitor");
+    }
+
+    private async Task<IReadOnlyList<MonitorLine>> JanitorReadsAsync(string client) =>
+        [.. (await Scope.AllRecordedAsync())
+            .Where(l => l.Name == client && !l.Line.IsLua && l.Line.Command == "ZRANGEBYSCORE" && l.Line.Arguments[1].Contains(":finished:", StringComparison.Ordinal))
+            .Select(l => l.Line)];
+
+    private static string Name(string connectionString) =>
+        connectionString.Split(',').Single(p => p.StartsWith("name=", StringComparison.Ordinal))["name=".Length..];
+
+    /// <summary>Runs one janitor pass; returns what it removed and the LIMIT counts of its reads of the finished sets.</summary>
+    private async Task<(JobRemoval Removal, IReadOnlyList<long> Read)> JanitorPassAsync(RedisJobStore store, int maxCount)
+    {
+        JobRemoval? removal = null;
+        var retention = TimeSpan.FromSeconds(1);
+        var lines = await CallRecording.RecordAsync(Scope, async () => removal = await store.RemoveExpiredJobsAsync(retention, retention, retention, maxCount, Node, Ct));
+        var sent = CallRecording.Sent(lines);
+        sent.Select(l => l.Command).Should().NotContain(["KEYS", "SCAN", "SSCAN", "HSCAN", "ZSCAN"]);
+        lines.Where(l => l.Line.IsLua && l.Line.Command == "ZREM").Should().NotBeEmpty("the script trims the index entries with ZREM");
+        return (removal!, [.. sent.Where(l => l.Command == "ZRANGEBYSCORE" && l.Arguments[1] == store.Keys.Finished(JobState.Succeeded).ToString()).Select(CallRecording.Limit)]);
+    }
+
+    private static async Task<List<JobId>> SucceedAsync(RedisJobStore store, int count)
+    {
+        var ids = new List<JobId>();
+        for (var start = 0; start < count; start += 500)
+        {
+            var created = await store.CreateJobsAsync([.. Enumerable.Range(0, Math.Min(500, count - start)).Select(_ => new NewJob("PlainJob", "{}", "default"))], "client", Ct);
+            ids.AddRange(created.Select(c => c.JobId));
+        }
+
+        foreach (var id in ids)
+        {
+            var claim = (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
+            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, Node, null, Ct)).Should().NotBeNull();
+        }
+
+        return ids;
+    }
+
+    /// <summary>Waits, in real time, until the server has expired every job's hash: EXPIRE runs on its own clock.</summary>
+    private async Task UntilExpiredAsync(RedisJobStore store, IReadOnlyList<JobId> ids)
+    {
+        await Polling.UntilAsync(async () => !await Admin.KeyExistsAsync(store.Keys.Job(ids[^1])), "the last job's hash expired", TimeSpan.FromSeconds(10));
+        foreach (var id in ids)
+        {
+            (await Admin.KeyExistsAsync(store.Keys.Job(id))).Should().BeFalse();
+        }
+    }
+
+    /// <summary>How many jobs the finished set and the indexes of the state, queue, name and namespace still list.</summary>
+    private async Task ShouldBeListedAsync(RedisJobStore store, long count)
+    {
+        RedisKey[] sets =
+        [
+            store.Keys.Finished(JobState.Succeeded), store.Keys.State(JobState.Succeeded), store.Keys.Namespace(RedisKeys.QueueJobsEntry("default")),
+            store.Keys.Namespace(RedisKeys.NameJobsEntry("PlainJob")), store.Keys.AllJobs, store.Keys.SucceededRuns,
+        ];
+        foreach (var set in sets)
+        {
+            (await Admin.SortedSetLengthAsync(set)).Should().Be(count, $"{set} lists the jobs not trimmed yet");
+        }
+    }
+
+    private async Task ShouldExpireInAsync(RedisJobStore store, JobId id, TimeSpan retention)
+    {
+        var ttl = await Admin.KeyTimeToLiveAsync(store.Keys.Job(id));
+        ttl.Should().NotBeNull().And.BeCloseTo(retention, TimeSpan.FromSeconds(30), $"the hash of a job finished as {(await store.GetJobAsync(id, Ct))!.State} expires after that state's retention");
+    }
+
+    private static async Task<(JobId Id, string Token)> ClaimNewAsync(RedisJobStore store)
+    {
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        return (id, (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!.LeaseToken);
+    }
+}

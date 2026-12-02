@@ -67,6 +67,14 @@ internal static class CallRecording
     public static string ScriptName(MonitorLine line) =>
         RedisScripts.All.Single(s => line.Command == "EVALSHA" ? s.Sha1 == line.Arguments[1] : s.Source == line.Arguments[1]).Name;
 
+    /// <summary>The count of a range read's LIMIT offset count; the read fails the test when it has no LIMIT.</summary>
+    public static long Limit(MonitorLine line)
+    {
+        var at = line.Arguments.ToList().FindIndex(a => a.Equals("LIMIT", StringComparison.OrdinalIgnoreCase));
+        at.Should().BePositive($"{line.Text} is bounded by LIMIT");
+        return long.Parse(line.Arguments[at + 2], System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     /// <summary>The call's time, ARGV[1], of a script call.</summary>
     public static long Time(MonitorLine line) =>
         long.Parse(line.Arguments[3 + int.Parse(line.Arguments[2], System.Globalization.CultureInfo.InvariantCulture)], System.Globalization.CultureInfo.InvariantCulture);
