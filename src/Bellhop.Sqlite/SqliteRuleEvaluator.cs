@@ -392,7 +392,7 @@ internal sealed class SqliteRuleEvaluator
     {
         await using var command = run.Scope.Command(_startVersion);
         AddVersionKey(command.Parameters, run.Evaluation.Rule);
-        AddTime(command.Parameters, "nodes_at", run.Scope.Now - run.Evaluation.NodeLostAfter);
+        AddTime(command.Parameters, "nodes_at", TimeBefore(run.Scope.Now, run.Evaluation.NodeLostAfter));
         await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
     }
 
@@ -446,7 +446,7 @@ internal sealed class SqliteRuleEvaluator
     /// <returns>Whether MaxFirings nodes were read, so more may wait.</returns>
     private async Task<bool> FireLostNodesAsync(Run run, StoredVersion version, CancellationToken ct)
     {
-        var lostAt = run.Scope.Now - run.Evaluation.NodeLostAfter;
+        var lostAt = TimeBefore(run.Scope.Now, run.Evaluation.NodeLostAfter);
         IReadOnlyList<(string Node, DateTimeOffset At)> lost;
         await using (var command = run.Scope.Command(_lostNodes))
         {
@@ -546,13 +546,13 @@ internal sealed class SqliteRuleEvaluator
             {
                 case NotificationTrigger.FailureRate:
                     Add(p, "threshold", SqliteType.Real, rule.Threshold!.Value);
-                    AddTime(p, "window_start", run.Scope.Now - rule.Window!.Value);
+                    AddTime(p, "window_start", TimeBefore(run.Scope.Now, rule.Window!.Value));
                     break;
                 case NotificationTrigger.QueueDepth:
                     Add(p, "depth", SqliteType.Integer, (long)rule.Threshold!.Value);
                     break;
                 default:
-                    AddTime(p, "due_before", run.Scope.Now - rule.Tolerance!.Value);
+                    AddTime(p, "due_before", TimeBefore(run.Scope.Now, rule.Tolerance!.Value));
                     break;
             }
 
@@ -596,7 +596,7 @@ internal sealed class SqliteRuleEvaluator
 
         await using (var command = scope.Command(_pruneRates))
         {
-            AddTime(command.Parameters, "kept_before", scope.Now - NotificationRule.MaxDuration);
+            AddTime(command.Parameters, "kept_before", TimeBefore(scope.Now, NotificationRule.MaxDuration));
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
     }

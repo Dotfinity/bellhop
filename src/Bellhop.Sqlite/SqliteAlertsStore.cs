@@ -707,6 +707,12 @@ internal sealed class SqliteAlertsStore
     private async Task<NotificationDelivery> DecideRuleDeliveryAsync(
         SqliteJobStore.Scope scope, string node, NotificationFiring firing, CancellationToken ct)
     {
+        // The cooldowns' ends are the write's time plus the cooldown, added in SQL, where an overflow would become a real.
+        if (firing.Cooldown > DateTimeOffset.MaxValue - scope.Now)
+        {
+            throw new ArgumentOutOfRangeException(nameof(firing), firing.Cooldown, "The store's time plus the cooldown is not a representable time.");
+        }
+
         bool duplicate;
         long? ruleCooldown;
         long createdPending;

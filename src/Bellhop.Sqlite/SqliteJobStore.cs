@@ -1603,7 +1603,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             await using (var command = Command(_sql.GetRecentCounts, connection, transaction))
             {
                 AddTime(command.Parameters, "now", now);
-                Add(command.Parameters, "from", SqliteType.Integer, now.UtcTicks - Math.Min(window.Ticks, now.UtcTicks));
+                AddTime(command.Parameters, "from", TimeBefore(now, window));
                 recent = await ReadSingleAsync(command, static r => (r.GetInt64(0), r.GetInt64(1)), ct).ConfigureAwait(false);
             }
 
@@ -2559,6 +2559,13 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// <summary>Adds a time as UTC ticks, the form every time column keeps.</summary>
     internal static void AddTime(SqliteParameterCollection parameters, string name, DateTimeOffset? time) =>
         Add(parameters, name, SqliteType.Integer, time?.UtcTicks);
+
+    /// <summary>
+    /// The time <paramref name="duration"/> before <paramref name="now"/>, or the earliest representable time when that
+    /// is earlier: a window or an age reaching back past it starts at the earliest time.
+    /// </summary>
+    internal static DateTimeOffset TimeBefore(DateTimeOffset now, TimeSpan duration) =>
+        new(now.UtcTicks - Math.Min(duration.Ticks, now.UtcTicks), TimeSpan.Zero);
 
     /// <summary>Adds a duration as ticks, the form every duration column keeps.</summary>
     internal static void AddDuration(SqliteParameterCollection parameters, string name, TimeSpan? duration) =>
