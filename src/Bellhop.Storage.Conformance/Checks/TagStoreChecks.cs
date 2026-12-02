@@ -1,7 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// Tags, correlation ids and their index entries checked the same way on every store: each store's tests call these

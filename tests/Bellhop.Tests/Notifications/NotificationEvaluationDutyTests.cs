@@ -4,7 +4,7 @@ using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using static Bellhop.Tests.TestSupport.EvaluationStore;
+using static Bellhop.Storage.Conformance.Checks.EvaluationStore;
 
 namespace Bellhop.Tests.Notifications;
 

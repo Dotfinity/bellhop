@@ -1,7 +1,7 @@
 using Bellhop.Scheduling;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// A recurring job's validity window and its configuration origin, persisted with its definition, checked the same way

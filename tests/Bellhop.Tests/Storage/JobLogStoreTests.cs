@@ -1,6 +1,6 @@
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
-using static Bellhop.Tests.TestSupport.JobLogStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.JobLogStoreChecks;
 
 namespace Bellhop.Tests.Storage;
 

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>Bellhop.Storage.Conformance</PackageId>
+    <RootNamespace>Bellhop.Storage.Conformance</RootNamespace>
+    <Description>The store conformance suite for Bellhop: xUnit v3 tests that a store's own test project runs to prove its IJobStore keeps the store contract, races included.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AwesomeAssertions" />
+    <PackageReference Include="xunit.v3.assert" />
+    <PackageReference Include="xunit.v3.extensibility.core" />
+  </ItemGroup>
+
+  <!-- The checks are written as the repository's tests are, against these two global usings. -->
+  <ItemGroup>
+    <Using Include="AwesomeAssertions" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Bellhop\Bellhop.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Bellhop.Tests" />
+    <InternalsVisibleTo Include="Bellhop.PostgreSql.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Dashboard.Tests" />
+    <InternalsVisibleTo Include="Bellhop.EntityFrameworkCore.Tests" />
+  </ItemGroup>
+
+</Project>

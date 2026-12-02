@@ -15,9 +15,11 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bellhop.EntityFrameworkCore\Bellhop.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <Using Include="Bellhop.Storage.Conformance.Checks" />
     <Using Include="Bellhop.PostgreSql.Tests.TestSupport" />
     <Using Include="Bellhop.Tests.TestSupport" />
   </ItemGroup>
@@ -35,7 +37,6 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\TestJobs.cs" Link="Shared\TestJobs.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\RandomCases.cs" Link="Shared\RandomCases.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\SecretScan.cs" Link="Shared\SecretScan.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\SecretScanFixture.cs" Link="Shared\SecretScanFixture.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\SecretScanningLoggerProvider.cs" Link="Shared\SecretScanningLoggerProvider.cs" />

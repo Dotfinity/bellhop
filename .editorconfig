@@ -38,3 +38,9 @@ dotnet_diagnostic.CA1515.severity = none
 dotnet_diagnostic.CA2007.severity = none
 # Tests call through the public contracts on purpose.
 dotnet_diagnostic.CA1859.severity = none
+
+[src/Bellhop.Storage.Conformance/**.cs]
+# The suite runs as xUnit tests, which must keep the test's synchronization context.
+dotnet_diagnostic.CA2007.severity = none
+# Its test methods are named Method_State_Expected, as every test in the repository is.
+dotnet_diagnostic.CA1707.severity = none

@@ -1,7 +1,8 @@
+using System.Collections.Immutable;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// The jobs-list read (<see cref="IJobStore.QueryJobsAsync"/>) checked the same way on every store: each store's tests
@@ -16,9 +17,9 @@ internal static class QueryJobsChecks
     private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
     private static readonly Comparer<JobId> Ordinal = Comparer<JobId>.Create((x, y) => string.CompareOrdinal(x.Value, y.Value));
 
-    private static readonly string[] Names = ["PlainJob", "send-email", "Send-Email", "send-email-v2"];
-    private static readonly string[] Queues = ["default", "mail", "Mail"];
-    private static readonly string[] Values = ["vip", "VIP", " ", "vip "];
+    private static readonly ImmutableArray<string> Names = ["PlainJob", "send-email", "Send-Email", "send-email-v2"];
+    private static readonly ImmutableArray<string> Queues = ["default", "mail", "Mail"];
+    private static readonly ImmutableArray<string> Values = ["vip", "VIP", " ", "vip "];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -27,7 +28,7 @@ internal static class QueryJobsChecks
         var ids = new List<JobId>();
         for (var i = 0; i < 5; i++)
         {
-            ids.Add(await s.CreateAsync(createdAt: JobNode.Start.AddMinutes(i)));
+            ids.Add(await s.CreateAsync(createdAt: ConformanceTime.Start.AddMinutes(i)));
         }
 
         var page = await s.Store.QueryJobsAsync(Any, new JobIndexPage(JobIndexPage.MaxSize), Ct);
@@ -185,7 +186,7 @@ internal static class QueryJobsChecks
 
     public static async Task CreatedRange_IncludesItsStart_AndExcludesItsEndAsync(QueryStore s)
     {
-        var from = JobNode.Start.AddHours(1);
+        var from = ConformanceTime.Start.AddHours(1);
         var before = from.AddHours(1);
         var justBeforeFrom = await s.CreateAsync(createdAt: from - Microsecond);
         var atFrom = await s.CreateAsync(createdAt: from);
@@ -203,7 +204,7 @@ internal static class QueryJobsChecks
     public static async Task EveryCriterionGiven_MustMatchAsync(QueryStore s)
     {
         var parent = await s.CreateAsync(JobState.Succeeded);
-        var from = JobNode.Start.AddHours(1);
+        var from = ConformanceTime.Start.AddHours(1);
         var before = from.AddHours(1);
         var inside = from.AddMinutes(30);
 
@@ -248,8 +249,8 @@ internal static class QueryJobsChecks
         foreach (var query in new JobQuery[]
         {
             new(state: JobState.Cancelled), new(names: ["Nothing"]), new(queue: "nowhere"), new(tag: "never"),
-            new(correlationId: "never"), new(parentId: new JobId("nosuchjob")), new(createdFrom: JobNode.Start.AddDays(1)),
-            new(createdBefore: JobNode.Start), new(state: JobState.Enqueued, tag: "vip"),
+            new(correlationId: "never"), new(parentId: new JobId("nosuchjob")), new(createdFrom: ConformanceTime.Start.AddDays(1)),
+            new(createdBefore: ConformanceTime.Start), new(state: JobState.Enqueued, tag: "vip"),
         })
         {
             (await ReadIdsAsync(s.Store, query)).Should().BeEmpty();
@@ -400,7 +401,7 @@ internal static class QueryJobsChecks
     /// </summary>
     public static async Task EachCriterion_ReadsTheJobsTheStoresDataMatchesAsync(QueryStore s, Random random)
     {
-        var times = Enumerable.Range(0, 4).Select(i => JobNode.Start.AddSeconds(i)).ToArray();
+        var times = Enumerable.Range(0, 4).Select(i => ConformanceTime.Start.AddSeconds(i)).ToArray();
         var states = Enum.GetValues<JobState>();
         var created = new List<JobId>();
         var count = random.Next(0, 14);

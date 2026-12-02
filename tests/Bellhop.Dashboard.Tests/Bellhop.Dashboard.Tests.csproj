@@ -18,6 +18,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
+    <ProjectReference Include="..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Bellhop.Storage.Conformance.Checks" />
   </ItemGroup>
 
   <!-- The suite-wide secret scan, the recording and observing stores, the jobs-list stores and the test helpers, shared with the core's tests. -->
@@ -33,16 +38,13 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\ObservedStore.cs" Link="Shared\ObservedStore.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\SharedSchema.cs" Link="Shared\SharedSchema.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\RandomCases.cs" Link="Shared\RandomCases.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\MemoryJobs.cs" Link="Shared\MemoryJobs.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\WaitRecordingClock.cs" Link="Shared\WaitRecordingClock.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\JobNode.cs" Link="Shared\JobNode.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\TestJobs.cs" Link="Shared\TestJobs.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\ManualClock.cs" Link="Shared\ManualClock.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\QueryStore.cs" Link="Shared\QueryStore.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\MemoryQueryStore.cs" Link="Shared\MemoryQueryStore.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\RecurringWrites.cs" Link="Shared\RecurringWrites.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RecordingHttpHandler.cs" Link="Shared\RecordingHttpHandler.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RecordedRequest.cs" Link="Shared\RecordedRequest.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\FlowTesting.cs" Link="Shared\FlowTesting.cs" />

@@ -1,7 +1,7 @@
 using Bellhop.Notifications;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// A rule's firing decided by the store, and the digests of the rule cooldowns that ended, checked the same way on every

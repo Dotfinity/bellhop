@@ -2,10 +2,10 @@ using Bellhop.Jobs;
 using Bellhop.Notifications;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
-using static Bellhop.Tests.TestSupport.EvaluationStore;
-using static Bellhop.Tests.TestSupport.NotificationEvaluationStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.EvaluationStore;
+using static Bellhop.Storage.Conformance.Checks.NotificationEvaluationStoreChecks;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// Rule evaluations as the lease moves between alerts nodes, checked the same way on every store through

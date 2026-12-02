@@ -5,7 +5,7 @@ using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Bellhop.Throttling;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// Two namespaces of one store, checked the same way on every store: each store's tests call these with the stores of

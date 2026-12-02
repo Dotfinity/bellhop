@@ -1,7 +1,7 @@
 using Bellhop.Scheduling;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>Recurring writes as most store tests make them: a plain compare-and-set, with no time limit and no record.</summary>
 internal static class RecurringWrites

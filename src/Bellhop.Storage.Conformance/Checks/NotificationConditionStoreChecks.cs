@@ -3,11 +3,11 @@ using Bellhop.Notifications;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Bellhop.Throttling;
-using static Bellhop.Tests.TestSupport.EvaluationStore;
-using static Bellhop.Tests.TestSupport.NotificationCooldownStoreChecks;
-using static Bellhop.Tests.TestSupport.NotificationEvaluationStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.EvaluationStore;
+using static Bellhop.Storage.Conformance.Checks.NotificationCooldownStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.NotificationEvaluationStoreChecks;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// The evaluation of rules that watch conditions read again at every evaluation (the failure rate of a job name, a

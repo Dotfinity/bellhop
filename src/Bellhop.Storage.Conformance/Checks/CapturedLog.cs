@@ -2,7 +2,7 @@ using Bellhop.Jobs;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// Captured log lines written and read through the store's own members, for tests of what keeps or removes a job's log.

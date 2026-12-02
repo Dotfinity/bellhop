@@ -1,6 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Storage;
-using static Bellhop.Tests.TestSupport.BatchStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.BatchStoreChecks;
 
 namespace Bellhop.Tests.Storage;
 

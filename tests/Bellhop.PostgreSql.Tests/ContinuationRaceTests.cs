@@ -3,7 +3,7 @@ using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Npgsql;
-using static Bellhop.Tests.TestSupport.ContinuationStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.ContinuationStoreChecks;
 
 namespace Bellhop.PostgreSql.Tests;
 

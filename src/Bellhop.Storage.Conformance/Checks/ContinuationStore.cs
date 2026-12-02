@@ -1,7 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// A store under the continuation checks of <see cref="ContinuationStoreChecks"/>, which run the same on every store.

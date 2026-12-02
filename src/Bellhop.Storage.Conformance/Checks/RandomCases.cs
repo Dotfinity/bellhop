@@ -1,7 +1,7 @@
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>Seeded random cases, so a failure names the seed that reproduces it.</summary>
-public static class RandomCases
+internal static class RandomCases
 {
     public static void ForAll(int cases, Action<Random> check, int firstSeed = 1)
     {

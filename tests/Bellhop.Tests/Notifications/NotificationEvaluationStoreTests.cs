@@ -1,9 +1,9 @@
 using Bellhop.Notifications;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
-using static Bellhop.Tests.TestSupport.EvaluationStore;
-using static Bellhop.Tests.TestSupport.NotificationConditionStoreChecks;
-using static Bellhop.Tests.TestSupport.NotificationEvaluationStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.EvaluationStore;
+using static Bellhop.Storage.Conformance.Checks.NotificationConditionStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.NotificationEvaluationStoreChecks;
 
 namespace Bellhop.Tests.Notifications;
 

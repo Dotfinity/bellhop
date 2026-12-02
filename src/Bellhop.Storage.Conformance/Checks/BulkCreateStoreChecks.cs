@@ -1,7 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// A store's bulk create, <see cref="IJobStore.CreateJobsAsync"/>, checked the same way on every store: each store's

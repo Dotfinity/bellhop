@@ -1,7 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// A store's job results, <see cref="IJobStore.MarkJobSucceededWithResultAsync"/> and

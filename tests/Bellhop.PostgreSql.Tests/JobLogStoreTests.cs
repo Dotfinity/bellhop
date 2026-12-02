@@ -1,6 +1,6 @@
 using Bellhop.PostgreSql.Tests.TestSupport;
 using Bellhop.Tests.TestSupport;
-using static Bellhop.Tests.TestSupport.JobLogStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.JobLogStoreChecks;
 
 namespace Bellhop.PostgreSql.Tests;
 

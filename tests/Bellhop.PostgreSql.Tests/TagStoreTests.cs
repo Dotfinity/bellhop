@@ -1,7 +1,7 @@
 using Bellhop.PostgreSql.Tests.TestSupport;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
-using static Bellhop.Tests.TestSupport.TagStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.TagStoreChecks;
 
 namespace Bellhop.PostgreSql.Tests;
 

@@ -2,7 +2,7 @@ using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Throttling;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// The throttles a claim by id judges, checked the same way on every store: each store's tests call these with its own

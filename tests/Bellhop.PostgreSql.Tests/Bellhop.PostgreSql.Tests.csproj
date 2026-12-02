@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
     <!-- The dashboard on PostgreSQL: its counts, its no-worker condition and its idle load. -->
     <ProjectReference Include="..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
   </ItemGroup>
@@ -42,6 +43,7 @@
   </Target>
 
   <ItemGroup>
+    <Using Include="Bellhop.Storage.Conformance.Checks" />
     <Using Include="Bellhop.PostgreSql.Tests.TestSupport" />
     <Using Include="Bellhop.Tests.TestSupport" />
   </ItemGroup>
@@ -54,40 +56,17 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\TestJobs.cs" Link="Shared\TestJobs.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\Eventually.cs" Link="Shared\Eventually.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\RandomCases.cs" Link="Shared\RandomCases.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\SecretScan.cs" Link="Shared\SecretScan.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\SecretScanFixture.cs" Link="Shared\SecretScanFixture.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\SecretScanningLoggerProvider.cs" Link="Shared\SecretScanningLoggerProvider.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\HostingTesting.cs" Link="Shared\HostingTesting.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\CapturingLoggerProvider.cs" Link="Shared\CapturingLoggerProvider.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\LogEntry.cs" Link="Shared\LogEntry.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\RecurringWrites.cs" Link="Shared\RecurringWrites.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\QueryStore.cs" Link="Shared\QueryStore.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\QueryJobsChecks.cs" Link="Shared\QueryJobsChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\RecurringDefinitionStoreChecks.cs" Link="Shared\RecurringDefinitionStoreChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\NotificationStoreChecks.cs" Link="Shared\NotificationStoreChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\NotificationCooldownStoreChecks.cs" Link="Shared\NotificationCooldownStoreChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\EvaluationStore.cs" Link="Shared\EvaluationStore.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\NotificationEvaluationStoreChecks.cs" Link="Shared\NotificationEvaluationStoreChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\NotificationConditionStoreChecks.cs" Link="Shared\NotificationConditionStoreChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\NotificationEvaluationRaceChecks.cs" Link="Shared\NotificationEvaluationRaceChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\AlertEventsPropertyRun.cs" Link="Shared\AlertEventsPropertyRun.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\ContinuationStore.cs" Link="Shared\ContinuationStore.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\ContinuationStoreChecks.cs" Link="Shared\ContinuationStoreChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\BatchStoreChecks.cs" Link="Shared\BatchStoreChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\TagStoreChecks.cs" Link="Shared\TagStoreChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\JobLogStoreChecks.cs" Link="Shared\JobLogStoreChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\CapturedLog.cs" Link="Shared\CapturedLog.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\TagPropertyRun.cs" Link="Shared\TagPropertyRun.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\FlowTesting.cs" Link="Shared\FlowTesting.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\LogJobs.cs" Link="Shared\LogJobs.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RecordingEnqueueMiddleware.cs" Link="Shared\RecordingEnqueueMiddleware.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\BatchPropertyRun.cs" Link="Shared\BatchPropertyRun.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\ClaimByIdThrottleStoreChecks.cs" Link="Shared\ClaimByIdThrottleStoreChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\NamespaceStoreChecks.cs" Link="Shared\NamespaceStoreChecks.cs" />
     <Compile Include="..\Bellhop.Tests\Jobs\UnusedTransaction.cs" Link="Shared\UnusedTransaction.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\BulkCreateStoreChecks.cs" Link="Shared\BulkCreateStoreChecks.cs" />
-    <Compile Include="..\Bellhop.Tests\TestSupport\ResultStoreChecks.cs" Link="Shared\ResultStoreChecks.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\ResultJobs.cs" Link="Shared\ResultJobs.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RecordedRequest.cs" Link="Shared\RecordedRequest.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RecordingHttpHandler.cs" Link="Shared\RecordingHttpHandler.cs" />

@@ -1,7 +1,8 @@
+using System.Collections.Immutable;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// One random run of batches mixed with every way a job's state changes, on a store of its own, checked after each
@@ -19,22 +20,22 @@ namespace Bellhop.Tests.TestSupport;
 internal sealed class BatchPropertyRun(ContinuationStore s, Random random, Dictionary<string, int> seen)
 {
     /// <summary>The moves a run counts, each of which its test expects to see.</summary>
-    public static readonly string[] Moves =
+    public static readonly ImmutableArray<string> Moves =
     [
         "succeeded", "completed", "upgraded", "batch removed", nameof(JobTransitionReason.BatchSucceeded), nameof(JobTransitionReason.BatchCompleted),
         nameof(JobTransitionReason.BatchRemoved), nameof(JobTransitionReason.ParentRemoved), "member deleted",
     ];
 
-    private static readonly string?[] Keys = [null, null, null, null, "k1", "k2"];
+    private static readonly ImmutableArray<string?> Keys = [null, null, null, null, "k1", "k2"];
 
-    private static readonly DuplicatePolicy[] Policies = [DuplicatePolicy.Ignore, DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule];
+    private static readonly ImmutableArray<DuplicatePolicy> Policies = [DuplicatePolicy.Ignore, DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule];
 
-    private static readonly ContinuationCondition[] BatchConditions = [ContinuationCondition.OnBatchSucceeded, ContinuationCondition.OnBatchCompleted];
+    private static readonly ImmutableArray<ContinuationCondition> BatchConditions = [ContinuationCondition.OnBatchSucceeded, ContinuationCondition.OnBatchCompleted];
 
-    private static readonly ContinuationCondition[] JobConditions =
+    private static readonly ImmutableArray<ContinuationCondition> JobConditions =
         [ContinuationCondition.OnSuccess, ContinuationCondition.OnFailure, ContinuationCondition.OnCompletion];
 
-    private static readonly JobTransitionReason[] DeadLetterReasons =
+    private static readonly ImmutableArray<JobTransitionReason> DeadLetterReasons =
         [JobTransitionReason.AttemptsExhausted, JobTransitionReason.RetryDeclined, JobTransitionReason.PermanentFailure, JobTransitionReason.Timeout];
 
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);

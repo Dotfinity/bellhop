@@ -16,7 +16,7 @@ namespace Bellhop.Tests.TestSupport;
 /// </summary>
 internal sealed class JobNode : IAsyncDisposable
 {
-    public static readonly DateTimeOffset Start = new(2026, 11, 10, 9, 0, 0, TimeSpan.Zero);
+    public static readonly DateTimeOffset Start = ConformanceTime.Start;
 
     /// <summary>The queue a worker started without claims drains: no test job is ever in it.</summary>
     public const string NoClaimsQueue = "no-jobs-here";

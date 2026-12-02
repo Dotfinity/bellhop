@@ -1,6 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Storage;
-using static Bellhop.Tests.TestSupport.ContinuationStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.ContinuationStoreChecks;
 
 namespace Bellhop.PostgreSql.Tests;
 

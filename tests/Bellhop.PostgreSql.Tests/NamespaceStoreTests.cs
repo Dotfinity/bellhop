@@ -1,7 +1,7 @@
 using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
-using static Bellhop.Tests.TestSupport.NamespaceStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.NamespaceStoreChecks;
 
 namespace Bellhop.PostgreSql.Tests;
 

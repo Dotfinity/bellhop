@@ -14,11 +14,13 @@
 
   <!-- Hosts, fakes and fixture jobs that nearly every test uses. -->
   <ItemGroup>
+    <Using Include="Bellhop.Storage.Conformance.Checks" />
     <Using Include="Bellhop.Tests.TestSupport" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bellhop\Bellhop.csproj" />
+    <ProjectReference Include="..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
     <ProjectReference Include="..\Bellhop.ScanFixtures.Beta\Bellhop.ScanFixtures.Beta.csproj" />
   </ItemGroup>
 

@@ -1,7 +1,8 @@
+using System.Collections.Immutable;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// Batches checked the same way on every store: each store's tests call these with its own
@@ -85,11 +86,11 @@ internal static class BatchStoreChecks
     }
 
     /// <summary>The ends that take a member from an unfinished state, so the last one moves its batch.</summary>
-    public static readonly MemberEnd[] LastEnds =
+    public static readonly ImmutableArray<MemberEnd> LastEnds =
         [.. Enum.GetValues<MemberEnd>().Where(end => end is not (MemberEnd.DeletedSucceeded or MemberEnd.DeletedDeadLettered or MemberEnd.DeletedCancelled))];
 
     /// <summary>The unfinished states a member can be put in through the store's own operations.</summary>
-    public static readonly JobState[] UnfinishedMemberStates = [JobState.Enqueued, JobState.Processing, JobState.Failed, JobState.Unroutable];
+    public static readonly ImmutableArray<JobState> UnfinishedMemberStates = [JobState.Enqueued, JobState.Processing, JobState.Failed, JobState.Unroutable];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

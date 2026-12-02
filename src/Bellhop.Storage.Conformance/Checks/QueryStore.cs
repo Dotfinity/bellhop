@@ -1,7 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// A store under the jobs-list checks of <see cref="QueryJobsChecks"/>, which run the same on every store. Jobs are put
@@ -23,7 +23,7 @@ internal abstract class QueryStore : IAsyncDisposable
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>
-    /// Creates a job created at <paramref name="createdAt"/> (<see cref="JobNode.Start"/> when null) and moves it into
+    /// Creates a job created at <paramref name="createdAt"/> (<see cref="ConformanceTime.Start"/> when null) and moves it into
     /// <paramref name="state"/>. A scheduled job is due a day later and a failed one retries an hour after its failure;
     /// a succeeded or failed one stores <paramref name="parameters"/> with its run.
     /// </summary>
@@ -38,7 +38,7 @@ internal abstract class QueryStore : IAsyncDisposable
         IReadOnlyDictionary<string, string>? parameters = null,
         string? uniqueKey = null)
     {
-        var at = createdAt ?? JobNode.Start;
+        var at = createdAt ?? ConformanceTime.Start;
         var job = new NewJob(
             name,
             Payload,

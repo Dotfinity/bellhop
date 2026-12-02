@@ -24,6 +24,7 @@
     <ProjectReference Include="..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
     <ProjectReference Include="..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
     <ProjectReference Include="..\..\src\Bellhop.EntityFrameworkCore\Bellhop.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
   </ItemGroup>
 
   <ItemGroup>

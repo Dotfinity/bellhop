@@ -4,7 +4,7 @@ using Bellhop.Notifications;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// A store under the rule-evaluation checks (<see cref="NotificationEvaluationStoreChecks"/>,

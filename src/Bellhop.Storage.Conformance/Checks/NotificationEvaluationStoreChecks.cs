@@ -2,10 +2,10 @@ using Bellhop.Jobs;
 using Bellhop.Notifications;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
-using static Bellhop.Tests.TestSupport.EvaluationStore;
-using static Bellhop.Tests.TestSupport.NotificationCooldownStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.EvaluationStore;
+using static Bellhop.Storage.Conformance.Checks.NotificationCooldownStoreChecks;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// The evaluation of rules that watch events, each alerted once per rule name from its version's start, checked the

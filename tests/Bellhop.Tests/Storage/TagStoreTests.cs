@@ -1,6 +1,6 @@
 using Bellhop.Storage;
 using Bellhop.Tests.Jobs;
-using static Bellhop.Tests.TestSupport.TagStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.TagStoreChecks;
 
 namespace Bellhop.Tests.Storage;
 

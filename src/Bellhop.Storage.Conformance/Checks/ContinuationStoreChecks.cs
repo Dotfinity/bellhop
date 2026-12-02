@@ -1,7 +1,8 @@
+using System.Collections.Immutable;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// Continuations and chains checked the same way on every store: each store's tests call these with its own
@@ -61,13 +62,13 @@ internal static class ContinuationStoreChecks
         RemovedByRetention,
     }
 
-    public static readonly ContinuationCondition[] Conditions =
+    public static readonly ImmutableArray<ContinuationCondition> Conditions =
         [ContinuationCondition.OnSuccess, ContinuationCondition.OnFailure, ContinuationCondition.OnCompletion];
 
-    public static readonly JobState[] UnfinishedParentStates =
+    public static readonly ImmutableArray<JobState> UnfinishedParentStates =
         [JobState.Scheduled, JobState.Enqueued, JobState.Processing, JobState.Failed, JobState.Awaiting, JobState.Unroutable];
 
-    public static readonly JobState[] FinishedParentStates = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
+    public static readonly ImmutableArray<JobState> FinishedParentStates = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -352,7 +353,7 @@ internal static class ContinuationStoreChecks
         var parent = await s.CreateAsync(JobState.Enqueued);
         var before = await s.AllIdsAsync();
         var store = s.Store;
-        var later = JobNode.Start.AddDays(1);
+        var later = ConformanceTime.Start.AddDays(1);
         static NewJob Timed(JobId? parentId, TimeSpan? delay = null, DateTimeOffset? at = null) =>
             new(ContinuationStore.Name, ContinuationStore.Payload, ContinuationStore.ChildQueue, scheduledAt: at, delay: delay, parentId: parentId);
 

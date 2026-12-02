@@ -1,11 +1,12 @@
+using System.Collections.Immutable;
 using Bellhop.Jobs;
 using Bellhop.Notifications;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
-using static Bellhop.Tests.TestSupport.EvaluationStore;
-using static Bellhop.Tests.TestSupport.NotificationEvaluationStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.EvaluationStore;
+using static Bellhop.Storage.Conformance.Checks.NotificationEvaluationStoreChecks;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// A seeded random run of the alerts' moves against a store: three alerts nodes take the notification lease,
@@ -20,11 +21,11 @@ internal static class AlertEventsPropertyRun
 {
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(1);
 
-    private static readonly string[] NodeIds = ["a1", "a2", "a3"];
+    private static readonly ImmutableArray<string> NodeIds = ["a1", "a2", "a3"];
 
     // Each name's versions. Every version of a name watches one kind of event, but "fail" at 2, which a job of one
     // attempt never reaches: its edit to 1 and back moves the name between owing everything and owing nothing.
-    private static readonly IReadOnlyList<(string Name, NotificationRule[] Versions)> Names =
+    private static readonly IReadOnlyList<(string Name, ImmutableArray<NotificationRule> Versions)> Names =
     [
         ("dl", [DeadLetters("dl")]),
         ("dl-renamed", [DeadLetters("dl-renamed")]),

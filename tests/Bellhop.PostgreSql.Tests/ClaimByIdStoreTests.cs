@@ -3,7 +3,7 @@ using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Throttling;
 using Npgsql;
-using static Bellhop.Tests.TestSupport.ClaimByIdThrottleStoreChecks;
+using static Bellhop.Storage.Conformance.Checks.ClaimByIdThrottleStoreChecks;
 
 namespace Bellhop.PostgreSql.Tests;
 

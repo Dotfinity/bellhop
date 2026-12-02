@@ -5,6 +5,7 @@
     <Project Path="src/Bellhop.Dashboard/Bellhop.Dashboard.csproj" />
     <Project Path="src/Bellhop.EntityFrameworkCore/Bellhop.EntityFrameworkCore.csproj" />
     <Project Path="src/Bellhop.PostgreSql/Bellhop.PostgreSql.csproj" />
+    <Project Path="src/Bellhop.Storage.Conformance/Bellhop.Storage.Conformance.csproj" />
     <Project Path="src/Bellhop.Testing/Bellhop.Testing.csproj" />
   </Folder>
   <Folder Name="/docs/">

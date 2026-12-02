@@ -1,10 +1,11 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Bellhop.Notifications;
 using Bellhop.Storage;
 
-namespace Bellhop.Tests.TestSupport;
+namespace Bellhop.Storage.Conformance.Checks;
 
 /// <summary>
 /// The notification lease, the rules published under it and the lease-checked delivery writes, checked the same way on
@@ -271,6 +272,7 @@ internal static class NotificationStoreChecks
     /// <param name="lease">How long each take and renewal lasts.</param>
     /// <param name="pause">Waits a node for up to this long, in real time, between its operations; also moves the store's time.</param>
     /// <param name="seed">Seeds the random moments and choices.</param>
+    [SuppressMessage("ApiDesign", "RS0030:Do not use banned APIs", Justification = "Real time orders the nodes' calls against each other; the store's time is never read from it.")]
     public static async Task NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLeaseAsync(
         IJobStore store, int nodes, int steps, TimeSpan lease, Func<Random, Task> pause, int seed)
     {
