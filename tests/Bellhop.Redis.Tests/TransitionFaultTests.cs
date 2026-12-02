@@ -29,14 +29,19 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
     {
         var random = new Random(seed);
         var application = await Scope.ConnectAsync();
+        // The drops come from a generator of their own and wait for the next script call, so how many script calls a step
+        // makes (a store call reads again when its read went stale) changes neither the steps taken nor the drops made.
+        var drops = new Random(seed + 1);
         var (droppedBefore, droppedAfter) = (0, 0);
+        var (pending, next) = (Drop.None, Drop.BeforeScript);
         var armed = false;
         var hooked = HookedMultiplexer.Wrap(
             application,
             beforeScript: _ =>
             {
-                if (armed && random.NextDouble() < DropChance)
+                if (armed && pending == Drop.BeforeScript)
                 {
+                    pending = Drop.None;
                     droppedBefore++;
                     throw new RedisConnectionException(ConnectionFailureType.SocketClosed, CommandFlags.None, "The test dropped the connection before the script was sent.", null, CommandStatus.WaitingToBeSent);
                 }
@@ -45,8 +50,9 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
             },
             afterScript: async _ =>
             {
-                if (armed && random.NextDouble() < DropChance)
+                if (armed && pending == Drop.AfterScript)
                 {
+                    pending = Drop.None;
                     droppedAfter++;
                     await KillAsync(application);
                     throw new RedisConnectionException(ConnectionFailureType.SocketClosed, CommandFlags.None, "The test dropped the connection before the script's reply arrived.", null, CommandStatus.Sent);
@@ -60,6 +66,11 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
         for (var i = 0; i < Steps; i++)
         {
             var ids = await probe.JobIdsAsync();
+            if (pending == Drop.None && drops.NextDouble() < DropChance)
+            {
+                (pending, next) = (next, next == Drop.BeforeScript ? Drop.AfterScript : Drop.BeforeScript);
+            }
+
             armed = true;
             try
             {
@@ -206,5 +217,12 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
         {
             application.ConnectionRestored -= OnRestored;
         }
+    }
+
+    private enum Drop
+    {
+        None,
+        BeforeScript,
+        AfterScript,
     }
 }
