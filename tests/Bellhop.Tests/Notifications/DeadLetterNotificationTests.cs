@@ -170,9 +170,10 @@ public sealed class DeadLetterNotificationTests
     [Fact]
     [Trait("Req", "SCN-405")]
     [Trait("Req", "INV-411")]
+    [Trait("Req", "INV-412")]
     [Trait("Req", "REQ-400")]
     [Trait("Req", "TECH-12")]
-    public async Task OfTwoCombinedNodes_ADeadLetterOnTheOneWithoutTheLease_IsNotQueuedThere_SoOnlyTheHolderCreatesDeliveries()
+    public async Task OfTwoCombinedNodes_ADeadLetterOnTheOneWithoutTheLease_IsAlertedOnceByTheHolder_AndTheOtherCreatesNoDelivery()
     {
         await using var lifecycle = new AlertsLifecycle();
         await using var webhook = LifecycleWebhook.Start(lifecycle.Clock);
@@ -180,23 +181,28 @@ public sealed class DeadLetterNotificationTests
         var a2 = await lifecycle.StartCombinedAsync(DeadLetterAlerts.Alerts(webhook), queues: ["a2"], observed: true);
         (await lifecycle.LeaseAsync()).Node.Should().Be(a1.Id, "a1 started first and took the lease");
 
-        var onA1 = await a1.EnqueueSyncCrmAsync(options: new EnqueueOptions { MaxAttempts = 1, Queue = "a1" });
+        // a1's job is enqueued only once a2's is dead-lettered, so the two dead-letters happen in this order.
         var onA2 = await a2.EnqueueSyncCrmAsync(options: new EnqueueOptions { MaxAttempts = 1, Queue = "a2" });
         await lifecycle.DeadLetterAsync(a2, onA2);
-        a2.Duty().HeldLease.Should().BeNull("a2 does not hold the lease, so it has none to queue the dead-letter under");
+        a2.Duty().HeldLease.Should().BeNull("a2 does not hold the lease");
+        var onA1 = await a1.EnqueueSyncCrmAsync(options: new EnqueueOptions { MaxAttempts = 1, Queue = "a1" });
         await lifecycle.DeadLetterAsync(a1, onA1);
+        await lifecycle.RunUntilFiredAsync(onA2);
         await lifecycle.RunUntilFiredAsync(onA1);
         await lifecycle.RunPassesAsync(3);
 
         a1.Observer().DeadLettered.Should().Equal(onA1);
-        a2.Store.Firings.Should().BeEmpty("a2 tried no firing");
+        a2.Observer().DeadLettered.Should().Equal(onA2);
+        a2.Store.Firings.Should().BeEmpty("a2 evaluated no rule");
         a2.Logged("NotificationDeliveryCreated").Should().BeEmpty();
         a2.Logged("NotificationRulesEvaluated").Should().BeEmpty("only the holder evaluates the rules");
+        (await a2.Store.EvaluateNotificationRuleAsync("a-token-a2-was-never-given", EvaluationStore.Evaluation(DeadLetterAlerts.DeadLetterRule()), Ct))
+            .Should().BeNull("a write under a lease a2 does not hold is refused");
         lifecycle.Deliveries().Should().OnlyContain(d => d.Node == a1.Id, "only the lease holder creates deliveries");
+        lifecycle.DeliveriesFor(onA2).Should().ContainSingle("the holder finds a2's dead-letter in the store and alerts it once");
         lifecycle.DeliveriesFor(onA1).Should().ContainSingle();
-        lifecycle.DeliveriesFor(onA2).Should().BeEmpty("a2's dead-letter fired no rule on either node");
-        var delivery = a1.Created().Should().ContainSingle().Subject;
-        (delivery.Subject, delivery.State, delivery.Node).Should().Be((onA1.Value, NotificationDeliveryState.Pending, a1.Id));
+        a1.Created().Select(d => (d.Subject, d.State, d.Node)).Should().Equal(
+            (onA2.Value, NotificationDeliveryState.Pending, a1.Id), (onA1.Value, NotificationDeliveryState.Pending, a1.Id));
     }
 
     [Fact]
