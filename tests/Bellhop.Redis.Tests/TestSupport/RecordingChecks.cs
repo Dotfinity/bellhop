@@ -1,0 +1,402 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+
+namespace Bellhop.Redis.Tests.TestSupport;
+
+/// <summary>
+/// The rules the store's commands follow, checked on what the server's MONITOR recorded: the command baseline and the
+/// features never used (TECH-54, TECH-55), the unique keys and concurrency counters of the layout (TECH-56), declared keys
+/// of one hash tag (TECH-58), the call's time from one TIME in ARGV[1] (TECH-59) and loading by EVALSHA, with EVAL only
+/// after NOSCRIPT (TECH-61).
+/// </summary>
+/// <remarks>
+/// A line counts as the store's when its connection's client name, which the client library sends as it connects, is one
+/// the test gave the store; a command a script ran counts as the store's when the store ran the script. Every other
+/// client of the shared server is left out.
+/// </remarks>
+internal static class RecordingChecks
+{
+    /// <summary>The key the client library reads as it connects, to break ties between primaries.</summary>
+    public const string TieBreakerKey = "__Booksleeve_TieBreak";
+
+    /// <summary>The channel the client library subscribes to, to hear of a new primary.</summary>
+    public const string ConfigurationChannel = "__Booksleeve_MasterChanged";
+
+    /// <summary>How long before the TIME line the time in ARGV[1] may be: the reply and the line's time come from two reads of the clock.</summary>
+    public const long TimeSlackMicroseconds = 2_000;
+
+    /// <summary>TECH-54's data commands, ZRANGE for paging (TECH-66) and PUBLISH: what a script may run.</summary>
+    public static IReadOnlySet<string> ScriptCommands { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "SET", "GET", "DEL", "INCR", "DECR", "EXPIRE", "PTTL",
+        "HSET", "HGET", "HMGET", "HGETALL", "HINCRBY", "HDEL",
+        "LPUSH", "RPUSH", "RPOP", "LMOVE", "LREM", "LRANGE", "LLEN",
+        "ZADD", "ZREM", "ZSCORE", "ZCARD", "ZRANGEBYSCORE", "ZRANGE", "ZREMRANGEBYSCORE", "ZPOPMIN", "ZRANK",
+        "SADD", "SREM", "SMEMBERS", "SISMEMBER",
+        "PUBLISH",
+    };
+
+    /// <summary>What the store itself may send: the script commands, and the rest of TECH-54 with open question 1's additions.</summary>
+    public static IReadOnlySet<string> StoreCommands { get; } = new HashSet<string>(ScriptCommands, StringComparer.Ordinal)
+    {
+        "BLMOVE", "SUBSCRIBE", "EVAL", "EVALSHA", "MULTI", "EXEC", "TIME", "HELLO", "INFO",
+    };
+
+    /// <summary>What the client library sends of its own to connect, keep the connection alive and find the topology.</summary>
+    public static IReadOnlySet<string> ConnectionCommands { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "AUTH", "HELLO", "PING", "ECHO", "INFO", "QUIT", "ROLE", "SENTINEL", "UNSUBSCRIBE",
+    };
+
+    /// <summary>TECH-55's commands, never sent, directly or in a script.</summary>
+    public static IReadOnlySet<string> NeverUsed { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "FUNCTION", "FCALL", "FCALL_RO",
+        "XADD", "XREAD", "XREADGROUP", "XRANGE", "XREVRANGE", "XLEN", "XGROUP", "XACK", "XCLAIM", "XAUTOCLAIM", "XDEL",
+        "XTRIM", "XINFO", "XPENDING", "XSETID",
+        "HEXPIRE", "HPEXPIRE", "HEXPIREAT", "HPEXPIREAT", "HTTL", "HPTTL", "HPERSIST", "HEXPIRETIME", "HPEXPIRETIME",
+        "HGETEX", "HSETEX", "HGETDEL",
+        "KEYS", "ZRANGEBYLEX", "SELECT", "WAIT", "WAITAOF", "MSET", "MSETNX", "PSUBSCRIBE",
+    };
+
+    private static readonly HashSet<string> FirstKeyCommands = new(StringComparer.Ordinal)
+    {
+        "SET", "GET", "INCR", "DECR", "EXPIRE", "PTTL",
+        "HSET", "HGET", "HMGET", "HGETALL", "HINCRBY", "HDEL",
+        "LPUSH", "RPUSH", "RPOP", "LREM", "LRANGE", "LLEN",
+        "ZADD", "ZREM", "ZSCORE", "ZCARD", "ZRANGEBYSCORE", "ZRANGE", "ZREMRANGEBYSCORE", "ZPOPMIN", "ZRANK",
+        "SADD", "SREM", "SMEMBERS", "SISMEMBER",
+    };
+
+    private static readonly HashSet<string> UniqueKeyCommands = new(StringComparer.Ordinal) { "SET", "GET", "DEL", "PTTL", "EXPIRE" };
+
+    /// <summary>
+    /// Names each line's client: an address carries the name its connection set, from the line that set it on; a line
+    /// before any name on its address takes the first name set there. A command a script ran carries the name of the
+    /// connection that ran the script, the line before it that a client sent.
+    /// </summary>
+    public static IReadOnlyList<AttributedLine> Attribute(IReadOnlyList<MonitorLine> lines)
+    {
+        var namings = new Dictionary<string, List<(int Index, string Name)>>(StringComparer.Ordinal);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (!lines[i].IsLua && NameSet(lines[i]) is { } name)
+            {
+                if (!namings.TryGetValue(lines[i].Client, out var list))
+                {
+                    namings[lines[i].Client] = list = [];
+                }
+
+                list.Add((i, name));
+            }
+        }
+
+        var attributed = new List<AttributedLine>(lines.Count);
+        var lastClientLine = -1;
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i];
+            if (line.IsLua)
+            {
+                attributed.Add(new AttributedLine(line, lastClientLine < 0 ? null : attributed[lastClientLine].Name, lastClientLine));
+                continue;
+            }
+
+            string? name = null;
+            if (namings.TryGetValue(line.Client, out var list))
+            {
+                var index = i;
+                name = list.LastOrDefault(n => n.Index <= index).Name ?? list[0].Name;
+            }
+
+            attributed.Add(new AttributedLine(line, name, -1));
+            lastClientLine = i;
+        }
+
+        return attributed;
+    }
+
+    /// <summary>Everything the store's lines break, each with the line; empty when it followed every rule.</summary>
+    /// <param name="lines">The recording, every client's lines in the order the server ran them.</param>
+    /// <param name="isStore">Whether a client name is one of the store's.</param>
+    /// <param name="rules">The store's prefix, layout and scripts.</param>
+    public static IReadOnlyList<string> Violations(IReadOnlyList<MonitorLine> lines, Func<string, bool> isStore, RecordingRules rules)
+    {
+        var attributed = Attribute(lines);
+        var violations = new List<string>();
+        var unique = rules.Layout.UniqueKey.ToRegex(rules.KeyPrefix);
+        var counter = rules.Layout.ConcurrencyCounter.ToRegex(rules.KeyPrefix);
+        var lastTime = new Dictionary<string, long>(StringComparer.Ordinal);
+        var lastScriptCall = new Dictionary<string, MonitorLine>(StringComparer.Ordinal);
+        var inMulti = new HashSet<string>(StringComparer.Ordinal);
+
+        for (var i = 0; i < attributed.Count; i++)
+        {
+            var (line, name, parent) = attributed[i];
+            if (name is null || !isStore(name))
+            {
+                continue;
+            }
+
+            void Fail(string rule) => violations.Add($"{rule} [{name}] {line.Text}");
+
+            if (line.Database != 0)
+            {
+                Fail($"TECH-54: the command ran on database {line.Database}; the store uses database 0 only.");
+            }
+
+            if (line.IsLua)
+            {
+                CheckScriptCommand(line, attributed, parent, Fail);
+                CheckKeys(line, KeysOf(line), rules.KeyPrefix, unique, counter, inScript: true, Fail);
+                continue;
+            }
+
+            if (CommandProblem(line) is { } problem)
+            {
+                Fail(problem);
+            }
+
+            switch (line.Command)
+            {
+                case "TIME":
+                    lastTime[line.Client] = line.Microseconds;
+                    break;
+                case "MULTI":
+                    inMulti.Add(line.Client);
+                    break;
+                case "EXEC":
+                    inMulti.Remove(line.Client);
+                    break;
+                case "EVAL" or "EVALSHA":
+                    if (inMulti.Contains(line.Client))
+                    {
+                        Fail("TECH-54: a script ran between MULTI and EXEC.");
+                    }
+
+                    CheckScriptCall(i, attributed, lastTime, lastScriptCall, rules, Fail);
+                    lastScriptCall[line.Client] = line;
+                    break;
+            }
+
+            if (!IsConnectionManagement(line))
+            {
+                CheckKeys(line, KeysOf(line), rules.KeyPrefix, unique, counter, inScript: false, Fail);
+            }
+        }
+
+        return violations;
+    }
+
+    /// <summary>The keys a command names: the first argument of a one-key command, both lists of LMOVE, every argument of DEL, a script's KEYS.</summary>
+    public static IReadOnlyList<string> KeysOf(MonitorLine line)
+    {
+        var arguments = line.Arguments;
+        return line.Command switch
+        {
+            _ when FirstKeyCommands.Contains(line.Command) && arguments.Count > 1 => [arguments[1]],
+            "LMOVE" or "BLMOVE" => [.. arguments.Skip(1).Take(2)],
+            "DEL" => [.. arguments.Skip(1)],
+            "EVAL" or "EVALSHA" => DeclaredKeys(line) ?? [],
+            _ => [],
+        };
+    }
+
+    /// <summary>A script call's KEYS, or null when its key count cannot be read.</summary>
+    public static IReadOnlyList<string>? DeclaredKeys(MonitorLine line) =>
+        line.Arguments.Count > 2
+        && int.TryParse(line.Arguments[2], NumberStyles.None, CultureInfo.InvariantCulture, out var count)
+        && line.Arguments.Count >= 3 + count
+            ? [.. line.Arguments.Skip(3).Take(count)]
+            : null;
+
+    private static string? NameSet(MonitorLine line)
+    {
+        if (line.Command == "CLIENT" && line.Subcommand == "SETNAME" && line.Arguments.Count == 3)
+        {
+            return line.Arguments[2];
+        }
+
+        if (line.Command == "HELLO")
+        {
+            for (var i = 1; i < line.Arguments.Count - 1; i++)
+            {
+                if (line.Arguments[i].Equals("SETNAME", StringComparison.OrdinalIgnoreCase))
+                {
+                    return line.Arguments[i + 1];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether the client library sent the command of its own, to connect, keep alive or find the topology.</summary>
+    public static bool IsConnectionManagement(MonitorLine line) =>
+        ConnectionCommands.Contains(line.Command)
+        || (line.Command == "CLIENT" && line.Subcommand is "SETNAME" or "SETINFO" or "ID")
+        || (line.Command == "CLUSTER" && line.Subcommand is "NODES" or "SLOTS" or "SHARDS")
+        || (line.Command == "CONFIG" && line.Subcommand == "GET")
+        || (line.Command == "SUBSCRIBE" && line.Arguments.Skip(1).All(c => c == ConfigurationChannel))
+        || (line.Command == "GET" && line.Arguments.Count == 2 && line.Arguments[1] == TieBreakerKey);
+
+    /// <summary>Why the store may not send the command, or null when it may.</summary>
+    private static string? CommandProblem(MonitorLine line)
+    {
+        var command = line.Command;
+        if (NeverUsed.Contains(command) || (command == "CLIENT" && line.Subcommand == "TRACKING"))
+        {
+            return $"TECH-55: the store never uses {command}{(command == "CLIENT" ? " TRACKING" : "")}.";
+        }
+
+        if (command == "CONFIG" && line.Subcommand == "SET" && line.Arguments.Skip(2).Any(a => a.Equals("notify-keyspace-events", StringComparison.OrdinalIgnoreCase)))
+        {
+            return "TECH-55: the store never changes notify-keyspace-events.";
+        }
+
+        if (command == "SUBSCRIBE" && line.Arguments.Skip(1).Any(c => c.StartsWith("__keyspace@", StringComparison.Ordinal) || c.StartsWith("__keyevent@", StringComparison.Ordinal)))
+        {
+            return "TECH-55: the store never subscribes to keyspace notifications.";
+        }
+
+        if (command == "SCRIPT")
+        {
+            return "TECH-61: the store loads a script only by EVAL after the server answered NOSCRIPT, never with SCRIPT.";
+        }
+
+        if (command == "SET" && SetProblem(line) is { } set)
+        {
+            return set;
+        }
+
+        return StoreCommands.Contains(command) || IsConnectionManagement(line)
+            ? null
+            : $"TECH-54: {command} is not in the store's command baseline.";
+    }
+
+    private static string? SetProblem(MonitorLine line)
+    {
+        var options = line.Arguments.Skip(3).Select(a => a.ToUpperInvariant()).ToList();
+        return options.Contains("NX") && options.Contains("PX") && !options.Any(o => o is "XX" or "EX" or "EXAT" or "PXAT" or "KEEPTTL" or "GET")
+            ? null
+            : "TECH-54: SET is sent only with NX and PX.";
+    }
+
+    private static void CheckScriptCommand(MonitorLine line, IReadOnlyList<AttributedLine> attributed, int parent, Action<string> fail)
+    {
+        if (parent < 0 || attributed[parent].Line.Command is not ("EVAL" or "EVALSHA"))
+        {
+            fail("TECH-58: a script command follows no EVAL or EVALSHA of the store.");
+        }
+
+        if (line.Command == "TIME")
+        {
+            fail("TECH-59: a script never reads TIME; the call's time is ARGV[1].");
+        }
+        else if (NeverUsed.Contains(line.Command))
+        {
+            fail($"TECH-55: the store never uses {line.Command}, in a script or out of one.");
+        }
+        else if (!ScriptCommands.Contains(line.Command))
+        {
+            fail($"TECH-54: a script runs only data commands of the baseline, not {line.Command}.");
+        }
+        else if (line.Command == "SET" && SetProblem(line) is { } set)
+        {
+            fail(set);
+        }
+    }
+
+    private static void CheckScriptCall(
+        int index,
+        IReadOnlyList<AttributedLine> attributed,
+        Dictionary<string, long> lastTime,
+        Dictionary<string, MonitorLine> lastScriptCall,
+        RecordingRules rules,
+        Action<string> fail)
+    {
+        var line = attributed[index].Line;
+        var keys = DeclaredKeys(line);
+        if (keys is null)
+        {
+            fail("TECH-58: the script call's key count cannot be read.");
+            return;
+        }
+
+        if (keys.Count == 0)
+        {
+            fail("TECH-58: a script is called with no KEYS; every key it touches is declared.");
+        }
+        else if (keys.Select(HashSlots.Tag).Distinct(StringComparer.Ordinal).Count() > 1)
+        {
+            fail($"TECH-58: the script's KEYS have different hash tags: {string.Join(", ", keys)}.");
+        }
+
+        // ARGV[1] is the store call's time, read with TIME on the same connection just before.
+        var time = line.Arguments.Count > 3 + keys.Count ? line.Arguments[3 + keys.Count] : null;
+        if (time is null || !Regex.IsMatch(time, "^[0-9]+$") || !long.TryParse(time, NumberStyles.None, CultureInfo.InvariantCulture, out var now))
+        {
+            fail($"TECH-59: ARGV[1] is \"{time}\", not the call's time as a decimal string of microseconds.");
+        }
+        else if (!lastTime.TryGetValue(line.Client, out var read))
+        {
+            fail("TECH-59: no TIME was sent on the connection before the script call.");
+        }
+        else if (now < read - TimeSlackMicroseconds || now > line.Microseconds)
+        {
+            fail($"TECH-59: ARGV[1] is {now}, not the reply of the TIME sent before the call at {read}.");
+        }
+
+        var sha = line.Command == "EVALSHA"
+            ? line.Arguments[1].ToLowerInvariant()
+            : Sha1Of(line.Bytes[1]);
+        if (!rules.Scripts.ContainsKey(sha))
+        {
+            fail($"TECH-61: the script {sha} is not one of the store's.");
+        }
+
+        if (line.Command == "EVAL"
+            && !(lastScriptCall.TryGetValue(line.Client, out var before)
+                && before.Command == "EVALSHA"
+                && before.Arguments[1].Equals(sha, StringComparison.OrdinalIgnoreCase)
+                && before.Arguments.Skip(2).SequenceEqual(line.Arguments.Skip(2), StringComparer.Ordinal)))
+        {
+            fail("TECH-61: EVAL sends a script's source only right after an EVALSHA of the same script and arguments, which the server answered with NOSCRIPT.");
+        }
+
+        for (var child = index + 1; child < attributed.Count && attributed[child].Line.IsLua; child++)
+        {
+            foreach (var key in KeysOf(attributed[child].Line).Where(k => !keys.Contains(k, StringComparer.Ordinal)))
+            {
+                fail($"TECH-58: the script touched {key}, which is not in its KEYS ({attributed[child].Line.Text}).");
+            }
+        }
+    }
+
+#pragma warning disable CA5350 // Redis names a cached script by the SHA1 of its source.
+    private static string Sha1Of(byte[] source) => Convert.ToHexStringLower(SHA1.HashData(source));
+#pragma warning restore CA5350
+
+    private static void CheckKeys(
+        MonitorLine line, IReadOnlyList<string> keys, string prefix, Regex unique, Regex counter, bool inScript, Action<string> fail)
+    {
+        foreach (var key in keys)
+        {
+            if (!key.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                fail($"TECH-68: the key {key} does not start with the store's prefix \"{prefix}\".");
+            }
+
+            if (unique.IsMatch(key) && !UniqueKeyCommands.Contains(line.Command))
+            {
+                fail($"TECH-56: the unique key {key} is written by {line.Command}; unique keys are written only with SET NX PX.");
+            }
+
+            if (counter.IsMatch(key) && !inScript && line.Command is not ("GET" or "EVAL" or "EVALSHA"))
+            {
+                fail($"TECH-56: the concurrency counter {key} is changed by {line.Command} outside a script.");
+            }
+        }
+    }
+}

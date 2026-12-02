@@ -1,0 +1,177 @@
+using System.Net.Sockets;
+using System.Text;
+
+namespace Bellhop.Redis.Tests.TestSupport;
+
+/// <summary>
+/// Records every command the server receives, from every client, in the order the server ran them: a connection of its
+/// own, on a raw socket, that sends AUTH and MONITOR and then reads MONITOR's lines until it is disposed.
+/// </summary>
+/// <remarks>
+/// Lines arrive a little after the commands ran; <see cref="RedisServer.SyncAsync"/> sends a marker and waits for it, so
+/// every command that completed before the call is recorded by the time it returns.
+/// </remarks>
+internal sealed class MonitorRecorder : IAsyncDisposable
+{
+    private readonly TcpClient _client;
+    private readonly List<MonitorLine> _lines = [];
+    private readonly Lock _gate = new();
+    private readonly CancellationTokenSource _stop = new();
+    private Task _reading = Task.CompletedTask;
+    private Exception? _failure;
+
+    private MonitorRecorder(TcpClient client) => _client = client;
+
+    /// <summary>How many lines it has recorded.</summary>
+    public int Count
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _lines.Count;
+            }
+        }
+    }
+
+    /// <summary>Connects, authenticates when a password is given, and starts MONITOR.</summary>
+    public static async Task<MonitorRecorder> StartAsync(string host, int port, string? password, CancellationToken ct)
+    {
+        var client = new TcpClient { NoDelay = true };
+        try
+        {
+            await client.ConnectAsync(host, port, ct);
+            var recorder = new MonitorRecorder(client);
+            var stream = client.GetStream();
+            var reader = new StreamReader(stream, Encoding.Latin1, detectEncodingFromByteOrderMarks: false, bufferSize: 1 << 16);
+            if (password is not null)
+            {
+                await SendAsync(stream, ct, "AUTH", password);
+                await ExpectOkAsync(reader, "AUTH", ct);
+            }
+
+            await SendAsync(stream, ct, "MONITOR");
+            await ExpectOkAsync(reader, "MONITOR", ct);
+            recorder._reading = Task.Run(() => recorder.ReadAsync(reader), CancellationToken.None);
+            return recorder;
+        }
+        catch
+        {
+            client.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>The lines recorded from <paramref name="index"/> on.</summary>
+    /// <exception cref="InvalidOperationException">The recorder stopped reading: the recording is not whole.</exception>
+    public IReadOnlyList<MonitorLine> Since(int index)
+    {
+        lock (_gate)
+        {
+            if (_failure is not null)
+            {
+                throw new InvalidOperationException("The MONITOR recorder stopped reading, so the recording is not whole.", _failure);
+            }
+
+            return _lines.Skip(index).ToList();
+        }
+    }
+
+    /// <summary>Waits until a line from <paramref name="from"/> on matches, and returns the index after it.</summary>
+    /// <exception cref="TimeoutException">No such line was recorded within 30 seconds.</exception>
+    public async Task<int> WaitForAsync(Func<MonitorLine, bool> match, int from, CancellationToken ct)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        var next = from;
+        while (true)
+        {
+            lock (_gate)
+            {
+                if (_failure is not null)
+                {
+                    throw new InvalidOperationException("The MONITOR recorder stopped reading.", _failure);
+                }
+
+                for (; next < _lines.Count; next++)
+                {
+                    if (match(_lines[next]))
+                    {
+                        return next + 1;
+                    }
+                }
+            }
+
+            if (DateTime.UtcNow > deadline)
+            {
+                throw new TimeoutException("MONITOR did not report the awaited command within 30 seconds.");
+            }
+
+            await Task.Delay(2, ct);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        _client.Dispose();
+        try
+        {
+            await _reading;
+        }
+        catch (Exception exception) when (exception is IOException or ObjectDisposedException or OperationCanceledException or SocketException)
+        {
+        }
+
+        _stop.Dispose();
+    }
+
+    private async Task ReadAsync(StreamReader reader)
+    {
+        try
+        {
+            while (await reader.ReadLineAsync(_stop.Token) is { } line)
+            {
+                if (MonitorLine.Parse(line) is { } parsed)
+                {
+                    lock (_gate)
+                    {
+                        _lines.Add(parsed);
+                    }
+                }
+            }
+
+            if (!_stop.IsCancellationRequested)
+            {
+                throw new IOException("The server closed the MONITOR connection.");
+            }
+        }
+        catch (Exception exception) when (!_stop.IsCancellationRequested)
+        {
+            lock (_gate)
+            {
+                _failure = exception;
+            }
+        }
+    }
+
+    private static async Task SendAsync(NetworkStream stream, CancellationToken ct, params string[] arguments)
+    {
+        var command = new StringBuilder();
+        command.Append('*').Append(arguments.Length).Append("\r\n");
+        foreach (var argument in arguments)
+        {
+            command.Append('$').Append(Encoding.UTF8.GetByteCount(argument)).Append("\r\n").Append(argument).Append("\r\n");
+        }
+
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(command.ToString()), ct);
+    }
+
+    private static async Task ExpectOkAsync(StreamReader reader, string command, CancellationToken ct)
+    {
+        var reply = await reader.ReadLineAsync(ct);
+        if (reply != "+OK")
+        {
+            throw new InvalidOperationException($"The server answered {command} with \"{reply}\" rather than OK.");
+        }
+    }
+}

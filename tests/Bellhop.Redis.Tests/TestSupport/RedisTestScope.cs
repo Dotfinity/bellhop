@@ -1,0 +1,170 @@
+using Bellhop.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using StackExchange.Redis;
+
+namespace Bellhop.Redis.Tests.TestSupport;
+
+/// <summary>
+/// One test's share of the server: a key prefix of its own, and client names of its own for every connection the test
+/// gives a store, so its commands can be told apart in the server's recording while other tests run. Disposing it
+/// disposes what it created, then checks the store's recorded commands (<see cref="RecordingChecks"/>) and the keys under
+/// its prefix (<see cref="KeyLayout"/>), and removes the keys.
+/// </summary>
+internal sealed class RedisTestScope : IAsyncDisposable
+{
+    /// <summary>The prefix a store uses when none is configured.</summary>
+    public const string DefaultPrefix = "bellhop:";
+
+    private readonly RedisServer _server;
+    private readonly List<IAsyncDisposable> _owned = [];
+    private readonly int _start;
+    private int _connections;
+
+    private RedisTestScope(RedisServer server, string prefix, int start)
+    {
+        _server = server;
+        Prefix = prefix;
+        Stem = $"bt-{Guid.NewGuid():N}";
+        _start = start;
+    }
+
+    /// <summary>The key prefix of the test's stores: unique to the test, or <see cref="DefaultPrefix"/>.</summary>
+    public string Prefix { get; }
+
+    /// <summary>The start of every client name the scope gives a connection.</summary>
+    public string Stem { get; }
+
+    public RedisServer Server => _server;
+
+    /// <summary>
+    /// A scope with a prefix of its own, or with the default prefix, whose keys are removed first: a test on the default
+    /// prefix runs in <see cref="ServerWideTests"/>, so no other test has keys there.
+    /// </summary>
+    public static async Task<RedisTestScope> CreateAsync(RedisServer server, bool defaultPrefix = false)
+    {
+        var prefix = defaultPrefix ? DefaultPrefix : $"bt-{Guid.NewGuid():N}:";
+        if (defaultPrefix)
+        {
+            await DeleteKeysAsync(server, prefix);
+        }
+
+        return new RedisTestScope(server, prefix, server.Recorder.Count);
+    }
+
+    /// <summary>The server's connection string with a client name of the scope's own, new at each call.</summary>
+    /// <param name="settings">More settings, such as <c>defaultDatabase=0</c>, appended as they are.</param>
+    public string ConnectionString(string? settings = null)
+    {
+        var name = $"{Stem}-{Interlocked.Increment(ref _connections)}";
+        return $"{_server.ConnectionString},name={name}{(settings is null ? "" : "," + settings)}";
+    }
+
+    /// <summary>A multiplexer of the scope, as an application opens one; disposed with the scope.</summary>
+    public async Task<ConnectionMultiplexer> ConnectAsync(string? settings = null)
+    {
+        var multiplexer = await ConnectionMultiplexer.ConnectAsync(ConnectionString(settings));
+        _owned.Add(multiplexer);
+        return multiplexer;
+    }
+
+    /// <summary>A store under the scope's prefix that opens its own multiplexer; disposed with the scope. Does no I/O.</summary>
+    public RedisJobStore CreateStore(
+        string namespaceName = StoreNamespace.Default,
+        TimeProvider? clock = null,
+        ILoggerFactory? loggerFactory = null,
+        string? settings = null) =>
+        Own(new RedisJobStore(new RedisConnection(ConnectionString(settings)), Options(), clock ?? new FakeTimeProvider(), loggerFactory ?? NullLoggerFactory.Instance, namespaceName));
+
+    /// <summary>A store under the scope's prefix on the given multiplexer, which it borrows; disposed with the scope.</summary>
+    public RedisJobStore CreateStore(
+        IConnectionMultiplexer multiplexer, string namespaceName = StoreNamespace.Default, TimeProvider? clock = null, ILoggerFactory? loggerFactory = null) =>
+        Own(new RedisJobStore(new RedisConnection(multiplexer), Options(), clock ?? new FakeTimeProvider(), loggerFactory ?? NullLoggerFactory.Instance, namespaceName));
+
+    /// <summary>The store options with the scope's prefix.</summary>
+    public RedisStoreOptions Options() => new() { KeyPrefix = Prefix };
+
+    /// <summary>Disposes <paramref name="disposable"/> with the scope, before the checks.</summary>
+    public T Own<T>(T disposable)
+        where T : IAsyncDisposable
+    {
+        _owned.Add(disposable);
+        return disposable;
+    }
+
+    /// <summary>Every key under the scope's prefix, read with SCAN.</summary>
+    public async Task<IReadOnlyList<string>> KeysAsync() => await KeysAsync(_server, Prefix);
+
+    /// <summary>The recorded commands of the scope's connections so far, with the commands their scripts ran.</summary>
+    public async Task<IReadOnlyList<MonitorLine>> RecordedAsync()
+    {
+        var end = await _server.SyncAsync();
+        return [.. RecordingChecks.Attribute(Window(end)).Where(l => IsScopes(l.Name)).Select(l => l.Line)];
+    }
+
+    /// <summary>What the scope's stores did against the rules: their recorded commands, then the keys under the prefix.</summary>
+    public async Task<IReadOnlyList<string>> ViolationsAsync()
+    {
+        var end = await _server.SyncAsync();
+        var violations = RecordingChecks.Violations(Window(end), IsScopes, Rules(Prefix)).ToList();
+        var keys = new List<(string, string)>();
+        foreach (var key in await KeysAsync())
+        {
+            keys.Add((key, (await _server.AdminDatabase.KeyTypeAsync(key)).ToString().ToLowerInvariant()));
+        }
+
+        violations.AddRange(KeyLayout.Document.Violations(keys, Prefix));
+        return violations;
+    }
+
+    /// <summary>The rules of the store's scripts and layout, for keys under <paramref name="prefix"/>.</summary>
+    public static RecordingRules Rules(string prefix) =>
+        new(prefix, KeyLayout.Document, RedisScripts.All.ToDictionary(s => s.Sha1, s => s.Source, StringComparer.Ordinal));
+
+    public async ValueTask DisposeAsync()
+    {
+        for (var i = _owned.Count - 1; i >= 0; i--)
+        {
+            await _owned[i].DisposeAsync();
+        }
+
+        try
+        {
+            var violations = await ViolationsAsync();
+            if (violations.Count > 0)
+            {
+                throw new InvalidOperationException(
+                    $"The test's store broke {violations.Count} rule(s) of the Redis store:{Environment.NewLine}{string.Join(Environment.NewLine, violations)}");
+            }
+        }
+        finally
+        {
+            await DeleteKeysAsync(_server, Prefix);
+        }
+    }
+
+    private bool IsScopes(string? name) => name is not null && name.StartsWith(Stem + "-", StringComparison.Ordinal);
+
+    private IReadOnlyList<MonitorLine> Window(int end) => [.. _server.Recorder.Since(_start).Take(end - _start)];
+
+    private static async Task<IReadOnlyList<string>> KeysAsync(RedisServer server, string prefix)
+    {
+        var keys = new List<string>();
+        await foreach (var key in server.AdminServer.KeysAsync(0, prefix + "*", pageSize: 500))
+        {
+            keys.Add(key.ToString());
+        }
+
+        return keys;
+    }
+
+    private static async Task DeleteKeysAsync(RedisServer server, string prefix)
+    {
+        var keys = await KeysAsync(server, prefix);
+        if (keys.Count > 0)
+        {
+            await server.AdminDatabase.KeyDeleteAsync([.. keys.Select(k => (RedisKey)k)]);
+        }
+    }
+}

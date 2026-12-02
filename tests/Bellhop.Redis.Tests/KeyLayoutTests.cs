@@ -1,0 +1,114 @@
+namespace Bellhop.Redis.Tests;
+
+/// <summary>
+/// The key-layout document, docs/redis-key-layout.md: it carries the layout version the store expects, lays out every
+/// structure of the data model with its type and score, and the layout check that every Redis test runs reads it right.
+/// </summary>
+public sealed class KeyLayoutTests
+{
+    private static KeyLayout Layout => KeyLayout.Document;
+
+    [Fact]
+    [Trait("Req", "TECH-56")]
+    public void Document_CarriesTheLayoutVersionTheStoreExpects()
+    {
+        Layout.Version.Should().Be(LayoutMigrations.ExpectedVersion);
+        RedisJobStore.MigrationScript.Should().StartWith("docs/redis-key-layout.md").And.Contain("Migrating by hand");
+        File.ReadAllText(RepositoryFiles.KeyLayoutDocument).Should().Contain("## Migrating by hand")
+            .And.Contain($"| {LayoutMigrations.ExpectedVersion} |", "the document gives the command of every layout version");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-56")]
+    [InlineData("<prefix>{<namespace>}:job:<id>", "hash", "one job")]
+    [InlineData("<prefix>{<namespace>}:queue:<queue>:ready", "list", "ready to claim")]
+    [InlineData("<prefix>{<namespace>}:queue:<queue>:working:<node>", "list", "claimed")]
+    [InlineData("<prefix>{<namespace>}:scheduled", "sorted set", "score: the job's due time")]
+    [InlineData("<prefix>{<namespace>}:retry", "sorted set", "score: the time of the job's next attempt")]
+    [InlineData("<prefix>{<namespace>}:leases", "sorted set", "score: the deadline of the job's lease")]
+    [InlineData("<prefix>{<namespace>}:state:<state>", "sorted set", "score: the job's creation time")]
+    [InlineData("<prefix>{<namespace>}:queue:<queue>:jobs", "sorted set", "score: the job's creation time")]
+    [InlineData("<prefix>{<namespace>}:name:<name>:jobs", "sorted set", "score: the job's creation time")]
+    [InlineData("<prefix>{<namespace>}:tag:<tag>", "set", "jobs with the tag")]
+    [InlineData("<prefix>{<namespace>}:recurring:<name>", "hash", "definition")]
+    [InlineData("<prefix>{<namespace>}:recurring", "sorted set", "score: the job's NextRunAt")]
+    [InlineData("<prefix>{<namespace>}:nodes", "sorted set", "score: the node's last heartbeat")]
+    [InlineData("<prefix>{<namespace>}:unique:<key>", "string", "written only with SET NX PX")]
+    [InlineData("<prefix>{<namespace>}:generation", "hash", "`marker`")]
+    [InlineData("<prefix>{<namespace>}:reset", "hash", "unacknowledged-reset record")]
+    [InlineData("<prefix>{_shared}:store", "hash", "the layout version")]
+    [InlineData("<prefix>{_shared}:migration-lock", "string", "SET NX PX 30000")]
+    [InlineData("<prefix>{_shared}:concurrency:<key>", "string", "changed only inside scripts")]
+    public void Document_LaysOutEveryStructureOfTheDataModel_WithItsTypeAndScore(string pattern, string type, string holds)
+    {
+        var row = Layout.Patterns.Should().ContainSingle(p => p.Pattern == pattern).Subject;
+
+        row.Type.Should().Be(type);
+        row.Holds.Should().Contain(holds);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-56")]
+    [Trait("Req", "TECH-58")]
+    public void EveryPattern_HasTheHashTagAfterThePrefix_AndOnlyThoseBraces()
+    {
+        Layout.Patterns.Should().OnlyContain(p =>
+            (p.Pattern.StartsWith("<prefix>{<namespace>}:", StringComparison.Ordinal) || p.Pattern.StartsWith("<prefix>{_shared}:", StringComparison.Ordinal))
+            && p.Pattern.Count(c => c == '{') == 1 && p.Pattern.Count(c => c == '}') == 1);
+        Layout.Patterns.Select(p => p.Pattern).Should().OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-56")]
+    [Trait("Req", "TECH-68")]
+    public void KeysTheStoreComposes_MatchTheirRows()
+    {
+        var keys = new RedisKeys("orders:", "billing");
+
+        Layout.Match(keys.Store.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}:store");
+        Layout.Match(keys.MigrationLock.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}:migration-lock");
+        Layout.Match(keys.Namespace("job:42").ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{<namespace>}:job:<id>");
+        Layout.Match(keys.Namespace("queue:emails:working:node-1").ToString(), "orders:").Select(p => p.Pattern)
+            .Should().Equal("<prefix>{<namespace>}:queue:<queue>:working:<node>");
+        Layout.Match(keys.Shared("concurrency:imports").ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}:concurrency:<key>");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-56")]
+    [Trait("Req", "TECH-68")]
+    [InlineData("p:{default}:job:1", "hash", null)]
+    [InlineData("p:{default}:nodes", "zset", null)]
+    [InlineData("p:{_shared}:store", "hash", null)]
+    [InlineData("p:{default}:job:1", "string", "is a string, but docs/redis-key-layout.md gives hash")]
+    [InlineData("p:{default}:jobs", "hash", "matches no pattern")]
+    [InlineData("p:{Default}:job:1", "hash", "matches no pattern")]
+    [InlineData("p:{_other}:store", "hash", "matches no pattern")]
+    [InlineData("q:{default}:job:1", "hash", "matches no pattern")]
+    [InlineData("p:{default}:job:", "hash", "matches no pattern")]
+    [InlineData("p:{default}:job:{x}", "hash", "matches no pattern")]
+    [InlineData("p:{default}:store", "hash", "matches no pattern")]
+    public void LayoutCheck_AcceptsADocumentedKeyOfItsType_AndRefusesEveryOther(string key, string type, string? problem)
+    {
+        var violations = Layout.Violations([(key, type)], "p:");
+
+        if (problem is null)
+        {
+            violations.Should().BeEmpty();
+        }
+        else
+        {
+            violations.Should().ContainSingle().Which.Should().StartWith($"TECH-56: the key {key} ").And.Contain(problem);
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-56")]
+    public void DocumentWithoutTheTableOrTheVersion_IsRefused()
+    {
+        FluentActions.Invoking(() => KeyLayout.Parse("**Layout version 1**\n\nno table")).Should().Throw<InvalidDataException>().WithMessage("*no table*");
+        FluentActions.Invoking(() => KeyLayout.Parse("| Pattern | Type | Score or value | Written by |\n|---|---|---|---|\n| `a` | hash | x | y |"))
+            .Should().Throw<InvalidDataException>().WithMessage("*Layout version*");
+        KeyLayout.Parse("**Layout version 3**\n\n| Pattern | Type | Score or value | Written by |\n|---|---|---|---|\n| `<prefix>{_shared}:a` | set | x | y |\n\nafter")
+            .Patterns.Should().ContainSingle().Which.RedisType.Should().Be("set");
+    }
+}
