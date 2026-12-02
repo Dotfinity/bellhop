@@ -19,7 +19,7 @@ internal sealed class RedisTestScope : IAsyncDisposable
 
     private readonly RedisServer _server;
     private readonly List<IAsyncDisposable> _owned = [];
-    private readonly int _start;
+    private int _start;
     private int _connections;
 
     private RedisTestScope(RedisServer server, string prefix, int start)
@@ -100,14 +100,21 @@ internal sealed class RedisTestScope : IAsyncDisposable
     public async Task<IReadOnlyList<MonitorLine>> RecordedAsync()
     {
         var end = await _server.SyncAsync();
-        return [.. RecordingChecks.Attribute(Window(end)).Where(l => IsScopes(l.Name)).Select(l => l.Line)];
+        return [.. RecordingChecks.Attribute(Window(end), await ListedNamesAsync()).Where(l => IsScopes(l.Name)).Select(l => l.Line)];
+    }
+
+    /// <summary>Every client's recorded commands since the scope began, each with its client's name.</summary>
+    public async Task<IReadOnlyList<AttributedLine>> AllRecordedAsync()
+    {
+        var end = await _server.SyncAsync();
+        return RecordingChecks.Attribute(Window(end), await ListedNamesAsync());
     }
 
     /// <summary>What the scope's stores did against the rules: their recorded commands, then the keys under the prefix.</summary>
     public async Task<IReadOnlyList<string>> ViolationsAsync()
     {
         var end = await _server.SyncAsync();
-        var violations = RecordingChecks.Violations(Window(end), IsScopes, Rules(Prefix)).ToList();
+        var violations = RecordingChecks.Violations(Window(end), IsScopes, Rules(Prefix), await ListedNamesAsync()).ToList();
         var keys = new List<(string, string)>();
         foreach (var key in await KeysAsync())
         {
@@ -143,6 +150,24 @@ internal sealed class RedisTestScope : IAsyncDisposable
             await DeleteKeysAsync(_server, Prefix);
         }
     }
+
+    /// <summary>
+    /// Starts the window over on the server's new recorder, after the server restarted: what was recorded before is
+    /// gone with the old recorder, so a test checks it before the restart.
+    /// </summary>
+    public void RecorderRestarted() => _start = 0;
+
+    /// <summary>The names of the scope's open connections by address, as the server lists them.</summary>
+    private async Task<IReadOnlyDictionary<string, string>> ListedNamesAsync() =>
+        (await _server.AdminServer.ClientListAsync())
+            .Where(c => IsScopes(c.Name) && c.Address is not null)
+            .ToDictionary(c => Format(c.Address!), c => c.Name!, StringComparer.Ordinal);
+
+    private static string Format(System.Net.EndPoint address) => address switch
+    {
+        System.Net.IPEndPoint ip => $"{ip.Address}:{ip.Port}",
+        _ => address.ToString() ?? "",
+    };
 
     private bool IsScopes(string? name) => name is not null && name.StartsWith(Stem + "-", StringComparison.Ordinal);
 

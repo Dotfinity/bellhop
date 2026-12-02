@@ -14,6 +14,7 @@ namespace Bellhop.Redis.Tests.TestSupport;
 internal sealed class RedisHost : IAsyncDisposable
 {
     private bool _started;
+    private bool _disposed;
 
     private RedisHost(IHost host, CapturingLoggerProvider logs, FakeTimeProvider clock)
     {
@@ -84,6 +85,12 @@ internal sealed class RedisHost : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
         if (_started)
         {
             await Host.StopAsync(CancellationToken.None);

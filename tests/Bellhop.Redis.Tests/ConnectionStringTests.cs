@@ -1,0 +1,80 @@
+namespace Bellhop.Redis.Tests;
+
+/// <summary>
+/// The store keeps its keys in database 0 only (TECH-54, open question 2): a connection string naming another default
+/// database fails the start, saying so without repeating the connection string and its password; database 0 named or
+/// left out is accepted; and on the application's multiplexer the store uses database 0 whatever its default.
+/// </summary>
+public sealed class ConnectionStringTests(RedisServer server) : RedisTest(server)
+{
+    [Theory]
+    [Trait("Req", "TECH-54")]
+    [InlineData(1)]
+    [InlineData(15)]
+    public async Task ConnectionStringNamingAnotherDatabase_FailsTheStart_WithoutRepeatingThePassword(int database)
+    {
+        var connectionString = Scope.ConnectionString($"defaultDatabase={database}");
+        await using var host = RedisHost.Create(b => b.UseRedis(connectionString, o => o.KeyPrefix = Scope.Prefix).AddClient());
+
+        var failure = await host.TryStartAsync();
+
+        var refusal = Chain(failure!).OfType<ArgumentException>().Should().ContainSingle().Subject;
+        refusal.ParamName.Should().Be("connectionString");
+        refusal.Message.Should().StartWith(
+            $"The Redis connection string given to UseRedis sets defaultDatabase={database}, but the Bellhop store keeps its keys in database 0 only");
+        SecretScan.Find(failure!.ToString()).Should().BeEmpty("the connection string's password is never put in a message");
+        (await Scope.RecordedAsync()).Should().BeEmpty("the store refused the connection string before it connected");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-54")]
+    public void ConnectionNamingAnotherDatabase_IsRefusedWhenTheStoreIsCreated()
+    {
+        var refusal = FluentActions.Invoking(() => new RedisConnection($"127.0.0.1:1,password={SecretScan.CanaryPassword},defaultDatabase=2"))
+            .Should().Throw<ArgumentException>().Which;
+
+        refusal.Message.Should().Contain("defaultDatabase=2").And.NotContain(SecretScan.CanaryPassword);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-54")]
+    [InlineData("defaultDatabase=0")]
+    [InlineData(null)]
+    public async Task ConnectionStringNamingDatabaseZeroOrNone_IsAccepted(string? setting)
+    {
+        await using var host = RedisHost.Create(b => b.UseRedis(Scope.ConnectionString(setting), o => o.KeyPrefix = Scope.Prefix).AddClient());
+
+        (await host.TryStartAsync()).Should().BeNull();
+
+        (await Server.AdminDatabase.HashGetAsync(Scope.Prefix + "{_shared}:store", "layout")).ToString().Should().Be("1");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-54")]
+    [Trait("Req", "TECH-53")]
+    public async Task ApplicationsMultiplexerWithAnotherDefaultDatabase_TheStoreStillUsesDatabaseZero()
+    {
+        var application = await Scope.ConnectAsync("defaultDatabase=3");
+        var store = Scope.CreateStore(application);
+
+        await store.MigrateAsync(Ct);
+
+        (await Server.AdminDatabase.HashGetAsync(Scope.Prefix + "{_shared}:store", "layout")).ToString().Should().Be("1");
+        var inThree = new List<string>();
+        await foreach (var key in Server.AdminServer.KeysAsync(3, Scope.Prefix + "*"))
+        {
+            inThree.Add(key.ToString());
+        }
+
+        inThree.Should().BeEmpty("nothing is written to the multiplexer's default database");
+        (await Scope.RecordedAsync()).Should().NotBeEmpty().And.OnlyContain(l => l.Database == 0);
+    }
+
+    private static IEnumerable<Exception> Chain(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            yield return current;
+        }
+    }
+}

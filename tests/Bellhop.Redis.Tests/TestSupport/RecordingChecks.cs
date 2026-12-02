@@ -76,7 +76,12 @@ internal static class RecordingChecks
     /// before any name on its address takes the first name set there. A command a script ran carries the name of the
     /// connection that ran the script, the line before it that a client sent.
     /// </summary>
-    public static IReadOnlyList<AttributedLine> Attribute(IReadOnlyList<MonitorLine> lines)
+    /// <param name="lines">The recording.</param>
+    /// <param name="known">
+    /// Names by address from the server's client list, for a connection that set its name before the recording began,
+    /// as one that reconnected while the recorder was not yet listening.
+    /// </param>
+    public static IReadOnlyList<AttributedLine> Attribute(IReadOnlyList<MonitorLine> lines, IReadOnlyDictionary<string, string>? known = null)
     {
         var namings = new Dictionary<string, List<(int Index, string Name)>>(StringComparer.Ordinal);
         for (var i = 0; i < lines.Count; i++)
@@ -109,6 +114,10 @@ internal static class RecordingChecks
                 var index = i;
                 name = list.LastOrDefault(n => n.Index <= index).Name ?? list[0].Name;
             }
+            else if (known?.TryGetValue(line.Client, out var listed) == true)
+            {
+                name = listed;
+            }
 
             attributed.Add(new AttributedLine(line, name, -1));
             lastClientLine = i;
@@ -121,9 +130,11 @@ internal static class RecordingChecks
     /// <param name="lines">The recording, every client's lines in the order the server ran them.</param>
     /// <param name="isStore">Whether a client name is one of the store's.</param>
     /// <param name="rules">The store's prefix, layout and scripts.</param>
-    public static IReadOnlyList<string> Violations(IReadOnlyList<MonitorLine> lines, Func<string, bool> isStore, RecordingRules rules)
+    /// <param name="known">Names by address from the server's client list, as <see cref="Attribute"/> takes them.</param>
+    public static IReadOnlyList<string> Violations(
+        IReadOnlyList<MonitorLine> lines, Func<string, bool> isStore, RecordingRules rules, IReadOnlyDictionary<string, string>? known = null)
     {
-        var attributed = Attribute(lines);
+        var attributed = Attribute(lines, known);
         var violations = new List<string>();
         var unique = rules.Layout.UniqueKey.ToRegex(rules.KeyPrefix);
         var counter = rules.Layout.ConcurrencyCounter.ToRegex(rules.KeyPrefix);
