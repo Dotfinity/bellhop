@@ -9,8 +9,10 @@
 -- erased starts again above the time of every number given before it (create-jobs, Parts/occur.lua).
 -- The run's unique key: a job that took it during the pause, Scheduled, Enqueued, Awaiting or Unroutable, is cancelled
 -- with reason DuplicateAfterReset (Parts/cancel.lua, after Parts/resolve.lua and Parts/outcome.lua, both coming before
--- it) and the run takes the key; a holder that is finished or gone gives it up; a Processing or Failed holder, which
--- cannot have been claimed while claims were paused, keeps it, and the run's record is re-created without it.
+-- it) and the run takes the key; a holder that is finished or gone gives it up; a Processing or Failed holder, still
+-- active and not one to cancel, keeps it, and the run is not re-created (REFUSED), as any run whose record is gone: two
+-- active jobs never hold one key. Such a holder was claimed while the store was Ready, after an erasure outside a reset
+-- (a delete by hand or an eviction) took the run's record, before the reset that let the run re-assert.
 -- Not re-created: the history, which stays empty until the run ends; the run's batch, parent and continuation condition,
 -- whose structures the reset erased; its progress, cancellation request and detachments; its rate-limit start; and the
 -- secondary index entries other than its tags and correlation id.
@@ -44,7 +46,8 @@
 -- transition; b+2 and b+3 the KEYS positions of the state's index and its finished set; b+4 the state's expiry in
 -- whole seconds.
 -- Returns {the generation read, the reply}. The reply is 'PRESENT', having changed nothing but the marker, when the
--- job's hash exists; 'REFUSED', likewise, when the conditions do not hold; for 'run', 'STALE', likewise, when the key's
+-- job's hash exists; 'REFUSED', likewise, when the conditions do not hold or, for 'run', a Processing or Failed job
+-- holds the run's unique key; for 'run', 'STALE', likewise, when the key's
 -- holder, or the continuations or batches the store read, have changed; otherwise, for 'run', {the lease's new
 -- deadline, the cancellation}: {} when it cancelled no holder, or {the holder's id, the reply of cancel.job}; for
 -- 'outcome', the minimal record's fields and values.
@@ -115,6 +118,9 @@ if uk > 0 then
     holderState = redis.call('HGET', KEYS[hk], 'state')
   end
 end
+if holderState == '2' or holderState == '4' then
+  return { g, 'REFUSED' }
+end
 
 -- A holder that never ran yields the key: it is cancelled; the store must have read it as a stored job.
 local cancels = holderState == '0' or holderState == '1' or holderState == '7' or holderState == '8'
@@ -169,7 +175,7 @@ if cancels then
   local reply = cancel.job(cancel.read(tonumber(ARGV[b + 17])), ARGV[b + 18])
   cancelled = { holder, reply }
 end
-if uk > 0 and (holder == '' or holder == id or holderState ~= '2' and holderState ~= '4') then
+if uk > 0 then
   -- SET is allowed only with NX and PX, so DEL then SET NX with a PX of a hundred years stands for a plain SET.
   redis.call('DEL', KEYS[uk])
   redis.call('SET', KEYS[uk], id, 'NX', 'PX', '3155760000000')

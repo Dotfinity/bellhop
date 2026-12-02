@@ -36,7 +36,8 @@ internal sealed partial class RedisJobStore
     /// Re-creates the record of a remembered run whose job's hash a lease renewal or progress write found missing, with
     /// the recreate-run script's mode 'run': its lease is renewed by <paramref name="leaseDuration"/> microseconds, or
     /// kept for 0. A job that took the run's unique key during the pause is cancelled with reason DuplicateAfterReset in
-    /// the same script. Reads the key's holder again while other calls change what was read before the script runs.
+    /// the same script; a Processing or Failed holder keeps the key and the script refuses the re-creation, as two active
+    /// jobs never hold one key. Reads the key's holder again while other calls change what was read before the script runs.
     /// </summary>
     private async Task<RunRecreation> RecreateRunAsync(
         IDatabase database, long now, string leaseToken, RedisRun run, long leaseDuration, CancellationToken ct)

@@ -12,7 +12,8 @@ namespace Bellhop.Redis.Tests;
 /// record a reset erased, against a real server: the record comes back as Processing in every structure a Processing job
 /// is in, with its lease; it does not while the marker is present and unflagged, once the lease has passed by the server's
 /// clock, or for a run the store does not remember; and a job that took the run's unique key during the pause is
-/// cancelled with reason DuplicateAfterReset in the same script when it never ran, so no two active jobs hold the key.
+/// cancelled with reason DuplicateAfterReset in the same script when it never ran, while one that is Processing or Failed
+/// refuses the re-creation, so no two active jobs hold the key.
 /// Every write is checked against the script rules, the key layout and the running counters after each test.
 /// </summary>
 public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), IDisposable
@@ -236,7 +237,7 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
     [Trait("Req", "SCN-508")]
     [Trait("Req", "TECH-130")]
     [MemberData(nameof(Holders))]
-    public async Task ARecreatedRecordsUniqueKey_IsTakenFromAHolderThatNeverRan_ByCancellingIt_AndKeptByOneThatRan(string write, string holder)
+    public async Task ARecreatedRecordsUniqueKey_IsTakenFromAHolderThatNeverRan_ByCancellingIt_AndAnActiveHolderRefusesTheRecreation(string write, string holder)
     {
         var store = Scope.CreateStore(loggerFactory: Factory);
         var client = Scope.CreateStore();
@@ -248,9 +249,10 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
         var cancels = holder is "Scheduled" or "Enqueued" or "Awaiting" or "Unroutable";
         var keeps = holder is "Processing" or "Failed";
 
-        (await WriteAsync(write, store, job, token)).Written.Should().BeTrue(holder);
+        (await WriteAsync(write, store, job, token)).Written.Should().Be(!keeps, holder);
 
-        (await store.GetJobAsync(job, Ct))!.State.Should().Be(JobState.Processing);
+        var state = (await store.GetJobAsync(job, Ct))?.State;
+        state.Should().Be(keeps ? null : JobState.Processing, "an active holder refuses the run's re-creation");
         (await Server.AdminDatabase.StringGetAsync(store.Keys.Unique(Unique))).Should().Be(keeps ? other!.Value : job.Value, holder);
         var duplicates = _logs.Entries.Where(e => e.EventId.Name == "DuplicateCancelledAfterReset").ToList();
         if (cancels)
@@ -275,10 +277,47 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
             }
         }
 
-        if (!keeps)
+        (await ResetRuns.ActiveHoldersAsync(Scope, Unique)).Should().Equal([keeps ? other!.Value : job.Value], "no two active jobs hold one unique key");
+        _logs.Entries.Where(e => e.EventId.Name == "RunRecordRecreated").Should().HaveCount(keeps ? 0 : 1);
+    }
+
+    /// <summary>
+    /// A run's record erased outside a reset (an operator's delete or an eviction) frees its unique key for a second job,
+    /// claimed while the store is Ready; after a later flush both runs re-assert. The first to renew re-creates its record
+    /// and takes the key; the second finds it held by a Processing job and is refused, as a run whose record is gone.
+    /// </summary>
+    [Theory]
+    [Trait("Req", "INV-100")]
+    [Trait("Req", "REQ-534")]
+    [Trait("Req", "REQ-522")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TwoRunsOfOneUniqueKey_ReassertingAfterAFlush_OnlyTheFirstIsRecreated(bool deletedRunFirst)
+    {
+        var first = Scope.CreateStore(loggerFactory: Factory);
+        var second = Scope.CreateStore(loggerFactory: Factory);
+        var deleted = (await first.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: Unique), "client", Ct)).JobId;
+        var deletedToken = (await first.ClaimJobByIdAsync(deleted, Node, Lease, Ct)).Claimed!.LeaseToken;
+        await Server.AdminDatabase.KeyDeleteAsync(first.Keys.Job(deleted));
+        var later = (await second.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, uniqueKey: Unique), "client", Ct)).JobId;
+        var laterToken = (await second.ClaimJobByIdAsync(later, "node-2", Lease, Ct)).Claimed!.LeaseToken;
+        await Scope.FlushAsync();
+        (RedisJobStore Store, JobId Job, string Token)[] runs = [(first, deleted, deletedToken), (second, later, laterToken)];
+        if (!deletedRunFirst)
         {
-            (await ResetRuns.ActiveHoldersAsync(Scope, Unique)).Should().Equal([job.Value], "no two active jobs hold one unique key");
+            Array.Reverse(runs);
         }
+
+        var renewed = await runs[0].Store.RenewLeaseAsync(runs[0].Job, runs[0].Token, Lease, Ct);
+        var refused = await runs[1].Store.RenewLeaseAsync(runs[1].Job, runs[1].Token, Lease, Ct);
+
+        renewed.Should().NotBeNull("the first run to re-assert re-creates its record and takes the key");
+        refused.Should().BeNull("the key is held by a Processing job, so the second run is treated as one whose record is gone");
+        (await runs[0].Store.GetJobAsync(runs[0].Job, Ct))!.State.Should().Be(JobState.Processing);
+        (await runs[1].Store.GetJobAsync(runs[1].Job, Ct)).Should().BeNull("a refused re-creation writes nothing");
+        (await Server.AdminDatabase.StringGetAsync(first.Keys.Unique(Unique))).Should().Be(runs[0].Job.Value);
+        (await ResetRuns.ActiveHoldersAsync(Scope, Unique)).Should().Equal([runs[0].Job.Value], "no two active jobs hold one unique key");
+        _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "RunRecordRecreated").Which.Value("JobId").Should().Be(runs[0].Job.Value);
     }
 
     [Fact]
