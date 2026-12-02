@@ -23,9 +23,9 @@ public sealed class SqlServerServer : IAsyncLifetime
     public const string ImageVariable = "BELLHOP_SQLSERVER_IMAGE";
     public const string DefaultImage = "mcr.microsoft.com/mssql/server:2025-latest";
 
-    // The server starts in a few seconds on a warm machine, but recovering its system databases can take half a minute
-    // on a busy one.
-    private static readonly TimeSpan StartTimeout = TimeSpan.FromMinutes(2);
+    // The server starts in a few seconds on a warm machine, but recovering its system databases can take much longer on
+    // one busy with the rest of the gate.
+    private static readonly TimeSpan StartTimeout = TimeSpan.FromMinutes(3);
 
     private string? _container;
 
@@ -38,20 +38,35 @@ public sealed class SqlServerServer : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         var ct = TestContext.Current.CancellationToken;
-        if (Environment.GetEnvironmentVariable(ConnectionVariable) is { Length: > 0 } given)
+        var waited = Stopwatch.StartNew();
+        try
         {
-            ConnectionString = given;
-        }
-        else
-        {
-            ConnectionString = await StartContainerAsync(ct);
-        }
+            if (Environment.GetEnvironmentVariable(ConnectionVariable) is { Length: > 0 } given)
+            {
+                ConnectionString = given;
+                await WaitUntilReadyAsync(waited, ct);
+            }
+            else
+            {
+                await StartContainerAsync(waited, ct);
+            }
 
-        await WaitUntilReadyAsync(ct);
-        await using var connection = new SqlConnection(ConnectionString);
-        await connection.OpenAsync(ct);
-        await using var command = new SqlCommand("SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int)", connection);
-        MajorVersion = (int)(await command.ExecuteScalarAsync(ct))!;
+            await using var connection = new SqlConnection(ConnectionString);
+            await connection.OpenAsync(ct);
+            await using var command = new SqlCommand("SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int)", connection);
+            MajorVersion = (int)(await command.ExecuteScalarAsync(ct))!;
+        }
+        catch
+        {
+            // Without --rm a container that failed would stay behind, whether or not xUnit disposes a fixture that
+            // failed to start.
+            if (_container is not null)
+            {
+                await RemoveContainerAsync();
+            }
+
+            throw;
+        }
     }
 
     /// <summary>Creates an empty database for one test; disposing it drops the database.</summary>
@@ -85,11 +100,21 @@ public sealed class SqlServerServer : IAsyncLifetime
         SqlConnection.ClearAllPools();
         if (_container is not null)
         {
-            await DockerAsync(CancellationToken.None, "rm", "--force", "--volumes", _container);
+            await RemoveContainerAsync();
         }
     }
 
-    private async Task<string> StartContainerAsync(CancellationToken ct)
+    // A container that stops is not replaced: the run fails with why it stopped, so the cause is found rather than hidden.
+    private async Task StartContainerAsync(Stopwatch waited, CancellationToken ct)
+    {
+        ConnectionString = await RunContainerAsync(ct);
+        if (await WaitUntilReadyAsync(waited, ct) is { } stopped)
+        {
+            throw new InvalidOperationException($"The SQL Server container for the tests stopped while it was starting. {stopped}");
+        }
+    }
+
+    private async Task<string> RunContainerAsync(CancellationToken ct)
     {
         var image = Environment.GetEnvironmentVariable(ImageVariable) is { Length: > 0 } configured ? configured : DefaultImage;
         string started;
@@ -97,7 +122,8 @@ public sealed class SqlServerServer : IAsyncLifetime
         {
             started = await DockerAsync(
                 ct,
-                "run", "--detach", "--rm",
+                // No --rm: a container that stops keeps its state and logs for the failure, and the fixture removes it.
+                "run", "--detach",
                 "--label", "bellhop-tests=sqlserver",
                 "--publish", "127.0.0.1::1433",
                 "--env", "ACCEPT_EULA=Y",
@@ -130,13 +156,15 @@ public sealed class SqlServerServer : IAsyncLifetime
     }
 
     // A pooled connection that failed would make the next opens fail at once for a while (SqlClient's pool blocking
-    // period), so each attempt opens a connection of its own.
-    private async Task WaitUntilReadyAsync(CancellationToken ct)
+    // period), so each attempt opens a connection of its own. Its timeout is SqlClient's default: on a loaded machine
+    // Docker's port proxy and the TLS handshake alone can take seconds, and a shorter one gives up on a server that answers.
+    // Returns null once the server accepts logins, or why its container stopped.
+    private async Task<string?> WaitUntilReadyAsync(Stopwatch waited, CancellationToken ct)
     {
-        var probe = new SqlConnectionStringBuilder(ConnectionString) { Pooling = false, ConnectTimeout = 5 }.ConnectionString;
-        var waited = Stopwatch.StartNew();
+        var probe = new SqlConnectionStringBuilder(ConnectionString) { Pooling = false, ConnectTimeout = 15 }.ConnectionString;
         Exception? last = null;
-        for (var attempt = 1; waited.Elapsed < StartTimeout; attempt++)
+        string? inspectFailure = null;
+        while (waited.Elapsed < StartTimeout)
         {
             try
             {
@@ -144,36 +172,59 @@ public sealed class SqlServerServer : IAsyncLifetime
                 await connection.OpenAsync(ct);
                 await using var command = new SqlCommand("SELECT 1", connection);
                 await command.ExecuteScalarAsync(ct);
-                return;
+                return null;
             }
             catch (SqlException exception)
             {
                 last = exception;
             }
 
-            // The container is removed when the server exits, as it does when the image refuses the SA password.
-            if (_container is not null && attempt % 10 == 0 && !await IsRunningAsync(ct))
+            if (_container is not null)
             {
-                throw new InvalidOperationException("The SQL Server container for the tests stopped while it was starting.", last);
+                try
+                {
+                    if (await StoppedAsync(ct) is { } stopped)
+                    {
+                        return stopped;
+                    }
+
+                    inspectFailure = null;
+                }
+                // On a loaded machine docker itself can fail, which says nothing about the container: keep waiting.
+                catch (InvalidOperationException exception)
+                {
+                    inspectFailure = exception.Message;
+                }
             }
 
             await Task.Delay(500, ct);
         }
 
         throw new InvalidOperationException(
-            $"The SQL Server for the tests did not accept logins within {StartTimeout.TotalMinutes:0} minutes.", last);
+            $"The SQL Server for the tests did not accept logins within {StartTimeout.TotalMinutes:0} minutes." +
+            (inspectFailure is null ? "" : $" The last look at its container failed: {inspectFailure}"),
+            last);
     }
 
-    private async Task<bool> IsRunningAsync(CancellationToken ct)
+    // Null while the container runs; otherwise its state and last log lines, which never hold the SA password.
+    private async Task<string?> StoppedAsync(CancellationToken ct)
     {
-        try
+        var state = (await DockerAsync(
+            ct, "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.State.Error}}", _container!)).Trim();
+        if (state.StartsWith("running ", StringComparison.Ordinal))
         {
-            return (await DockerAsync(ct, "inspect", "--format", "{{.State.Running}}", _container!)).Trim() == "true";
+            return null;
         }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
+
+        var logs = (await DockerAsync(ct, "logs", "--tail", "30", _container!)).TrimEnd();
+        return $"Its state (status, exit code, OOM-killed, error): {state}. Its last log lines:{Environment.NewLine}{logs}";
+    }
+
+    private async Task RemoveContainerAsync()
+    {
+        var container = _container!;
+        _container = null;
+        await DockerAsync(CancellationToken.None, "rm", "--force", "--volumes", container);
     }
 
     private static async Task<string> DockerAsync(CancellationToken ct, params string[] arguments)
