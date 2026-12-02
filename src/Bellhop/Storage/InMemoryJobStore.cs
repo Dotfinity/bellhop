@@ -3068,9 +3068,11 @@ public sealed class InMemoryJobStore : IJobStore
 
             read++;
             reached = found.Position;
-            if (fires(found) && IsStored(found) && events.Delivered.Add((rule.Name, found.Key)))
+            if (fires(found) && IsStored(found) && !events.Delivered.Contains((rule.Name, found.Key)))
             {
+                // Marked only once the delivery exists, so a firing that throws leaves neither.
                 Fire(firing, found.Subject);
+                events.Delivered.Add((rule.Name, found.Key));
             }
         }
 
@@ -3120,9 +3122,10 @@ public sealed class InMemoryJobStore : IJobStore
         foreach (var node in lost)
         {
             var key = string.Create(CultureInfo.InvariantCulture, $"node:{node.Node}@{node.LastHeartbeatAt.UtcTicks}");
-            if (events.Delivered.Add((firing.Evaluation.Rule.Name, key)))
+            if (!events.Delivered.Contains((firing.Evaluation.Rule.Name, key)))
             {
                 Fire(firing, node.Node);
+                events.Delivered.Add((firing.Evaluation.Rule.Name, key));
             }
         }
 
