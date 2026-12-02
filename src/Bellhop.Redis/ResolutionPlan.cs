@@ -68,11 +68,21 @@ internal sealed class ResolutionPlan
     public int BatchNumber(string id) => _batchesById.TryGetValue(id, out var batch) ? batch.Number : 0;
 
     /// <summary>
+    /// Completes when every read the plan has started so far has, and fails as they do; for a caller that leaves the plan
+    /// unused, so no read is left unobserved.
+    /// </summary>
+    public Task WhenReadAsync() =>
+        Task.WhenAll(_parents.Select(p => (Task)p.Read).Concat(_batches.SelectMany(b => new Task[] { b.State, b.Read })));
+
+    /// <summary>
     /// Reads what was added and, a level at a time, the continuations below: false when a continuation read is gone
     /// already, as another call changed the sets meanwhile, so the caller reads again.
     /// </summary>
     public async Task<bool> CompleteAsync()
     {
+        // Every read of a level is awaited together first, so none is left unobserved when another fails or a level
+        // ends the plan early.
+        await WhenReadAsync().ConfigureAwait(false);
         var level = new List<string>();
         foreach (var parent in _parents)
         {
@@ -95,6 +105,7 @@ internal sealed class ResolutionPlan
         {
             var reads = level.Select(id => (Id: id, Fields: _database.HashGetAsync(_keys.Job(id), NodeFields), Children: _database.SortedSetRangeByRankAsync(_keys.Continuations(id))))
                 .ToList();
+            await Task.WhenAll(reads.SelectMany(r => new Task[] { r.Fields, r.Children })).ConfigureAwait(false);
             var next = new List<string>();
             foreach (var (id, fieldsRead, childrenRead) in reads)
             {

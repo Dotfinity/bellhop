@@ -279,7 +279,11 @@ internal sealed partial class RedisJobStore
         // The job's awaiting continuations are read in the same round trip as its fields.
         var plan = new ResolutionPlan(database, _keys);
         plan.AddParent(jobId.Value);
-        var fields = await database.HashGetAsync(_keys.Job(jobId), RunFields).ConfigureAwait(false);
+        var fieldsRead = database.HashGetAsync(_keys.Job(jobId), RunFields);
+
+        // Awaited together, so neither read is left unobserved when the other fails or the run is not this call's to end.
+        await Task.WhenAll(fieldsRead, plan.WhenReadAsync()).ConfigureAwait(false);
+        var fields = await fieldsRead.ConfigureAwait(false);
         if (fields[1] != leaseToken || RunEndOf(mode, jobId.Value, fields, leaseToken, middle) is not { } end)
         {
             return null;
