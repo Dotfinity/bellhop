@@ -264,3 +264,15 @@ Status: done (2026-12-02)
 - **`RedisNotifyingJobStore.WaitForWorkAsync`:** the race, the loser's cancellation, deferring to the inner wait. Also its dispose, which disposes every part and rethrows afterwards.
 - **The publish condition for each member** (decision 3). A new IJobStore member that moves jobs into Enqueued must be added to the wrapper.
 - **`RedisWakeups`:** 4304 is now logged once per outage, which changes the Redis store's logging too.
+
+### Follow-up fixes
+
+- **A wake-up lost while a throwing log line was written** (1ab267fb, branch `fix/st-063-wake-publisher` on main 96042aff).
+  - **Seen:** `RedisWakePublisherTests.ALoggerThatThrows_NeitherStopsLaterPublishes_NorFailsTheDisposal` failed in every whole Debug run of Bellhop.Redis.Tests (twice on ST-060's branch, once on main). The message was "Timed out waiting until a later write published again, though the logger threw". The test passed alone and in the Release gates.
+  - **Cause, in the product:** when a PUBLISH failed, its run logged 4330. A write made while that line was being written found the lane busy and set only `Again`. With a logger that throws, ca57393a's outer catch then released the lane and cleared `Again`, so that write's wake-up was lost. Alone, the test's second write came after the throw; under the whole project's load, the thread pool delayed the run past the write.
+  - **Fix:** `RedisWakePublisher.RunAsync` now catches around each PUBLISH of its loop. The run always goes on to `TakeAgain`, which serves a request made meanwhile or releases the lane.
+  - **Proof:**
+    - The test now holds the throwing logger's first line until its second write is made, so it takes the interleaving every time. Without the fix it failed alone in 3 of 3 runs (`artifacts/st063-followup-inject-{1,2,3}.log`).
+    - With the fix, the class passed 20 of 20 alone (`artifacts/st063-followup-class-*.log`). The whole project passed 3 of 3 in Debug, each run 1413 tests, 1410 passed, 3 skipped, 0 failed (`artifacts/st063-followup-full-{1,2,3}.log`).
+    - The Release build has 0 warnings. No gate was run, as the coordinator asked.
+  - The entry is removed from "To watch" in stories/bugs-to-fix.md.

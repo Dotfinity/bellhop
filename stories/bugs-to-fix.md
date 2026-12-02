@@ -32,16 +32,6 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - An unconfirmed guess: under load, a late connection event from StackExchange.Redis, or the 30-second timeout in the run's reconnection step.
 - **If it comes back:** first make every failure name its seed. Today only the per-seed reset count names it; a timeout thrown inside a run, and the coverage checks after the loop, do not. Wrap each seed's run so that any failure carries `seed <n>`, then replay that seed.
 
-### Redis notifications: `RedisWakePublisherTests.ALoggerThatThrows_NeitherStopsLaterPublishes_NorFailsTheDisposal`
-
-- **Seen:** twice on 2026-12-02, in both whole Debug runs of Bellhop.Redis.Tests on ST-060's branch. The logs are `.claude/worktrees/st-060/artifacts/redis-tests-full.log` and `.claude/worktrees/st-060/artifacts/redis-tests-full-2.log`.
-- **Failure:** "System.TimeoutException : Timed out waiting until a later write published again, though the logger threw." (`RedisWakePublisherTests.cs:179`), after its 10-second wait.
-- **Known:**
-  - It passed in ST-060's gate (a Release build), and its class passed 8 of 8 when run alone.
-  - ST-060 changes neither the test nor `RedisWakePublisher`. The test runs ST-063's `RedisNotifyingJobStore` over `FakePublishes` and an `InMemoryJobStore`.
-  - Not investigated. Whether ST-060's added tests make it likelier under the project's parallel load was not checked: the whole project was not run on main's commit.
-- **If it comes back:** run the whole project on main's commit to see whether it fails there too, then look at what the publisher waits for after a failed PUBLISH whose log line threw.
-
 ### PostgreSQL: `DashboardJobsTests.AShutdownRelease_IsReleasedAtShutdown_AndTheNextAttemptReusesItsNumber_AndARequeueStartsAgain`
 
 - **Seen:** ST-060's gate 1, on 2026-12-02. The log is `.claude/worktrees/st-060/artifacts/gate-final.log`.
