@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.Formats.Tar;
 using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
 using Bellhop.SqlServer.Tests.TestSupport;
 using Microsoft.Data.SqlClient;
 
@@ -17,7 +20,7 @@ namespace Bellhop.SqlServer.Tests.TestSupport;
 /// leaks the connection string. SA's default schema is dbo, so SQL that leaves out Bellhop's schema finds no table. Each
 /// test gets a database of its own (<see cref="CreateDatabaseAsync"/>).
 /// </remarks>
-public sealed class SqlServerServer : IAsyncLifetime
+public sealed partial class SqlServerServer : IAsyncLifetime
 {
     public const string ConnectionVariable = "BELLHOP_SQLSERVER";
     public const string ImageVariable = "BELLHOP_SQLSERVER_IMAGE";
@@ -216,9 +219,52 @@ public sealed class SqlServerServer : IAsyncLifetime
             return null;
         }
 
-        var logs = (await DockerAsync(ct, "logs", "--tail", "30", _container!)).TrimEnd();
-        return $"Its state (status, exit code, OOM-killed, error): {state}. Its last log lines:{Environment.NewLine}{logs}";
+        // The crash handler's own lines come last and would fill the tail, hiding the server's lines before the crash.
+        var logs = Tail(
+            (await DockerAsync(ct, "logs", "--tail", "300", _container!)).Split('\n').Where(line => !CrashHandlerLine().IsMatch(line)),
+            30);
+        return $"Its state (status, exit code, OOM-killed, error): {state}. Its last log lines, without the crash handler's:" +
+            $"{Environment.NewLine}{logs}{Environment.NewLine}The end of its error log:{Environment.NewLine}{await ErrorLogTailAsync(ct)}";
     }
+
+    // Why sqlservr stopped is in its own error log, which docker cp reads from a stopped container too, as a tar stream.
+    // SQL Server on Linux writes it in UTF-8; a byte order mark, as Windows servers write, is still honoured.
+    private async Task<string> ErrorLogTailAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var process = StartDocker("cp", $"{_container}:/var/opt/mssql/log/errorlog", "-");
+            var error = process.StandardError.ReadToEndAsync(ct);
+            var output = process.StandardOutput.BaseStream;
+            var text = "";
+            var tar = new TarReader(output, leaveOpen: true);
+            await using (tar.ConfigureAwait(false))
+            {
+                if (await tar.GetNextEntryAsync(copyData: false, ct) is { DataStream: { } data })
+                {
+                    using var reader = new StreamReader(data, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                    text = await reader.ReadToEndAsync(ct);
+                }
+            }
+
+            await output.CopyToAsync(Stream.Null, ct);
+            await process.WaitForExitAsync(ct);
+            return process.ExitCode == 0
+                ? Tail(text.Split('\n'), 60)
+                : $"(docker cp exited with {process.ExitCode}: {(await error).Trim()})";
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or IOException or InvalidDataException or FormatException)
+        {
+            return $"(it could not be read: {exception.Message})";
+        }
+    }
+
+    private static string Tail(IEnumerable<string> lines, int count) =>
+        string.Join(Environment.NewLine, lines.Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0).TakeLast(count));
+
+    // The image's crash handler stamps each of its lines with date(1)'s default format: "Wed Dec  2 14:56:35 UTC 2026".
+    [GeneratedRegex(@"^[A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} [A-Z]+ \d{4} ")]
+    private static partial Regex CrashHandlerLine();
 
     private async Task RemoveContainerAsync()
     {
@@ -228,6 +274,20 @@ public sealed class SqlServerServer : IAsyncLifetime
     }
 
     private static async Task<string> DockerAsync(CancellationToken ct, params string[] arguments)
+    {
+        using var process = StartDocker(arguments);
+        var output = process.StandardOutput.ReadToEndAsync(ct);
+        var error = process.StandardError.ReadToEndAsync(ct);
+        await process.WaitForExitAsync(ct);
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"docker {arguments[0]} exited with {process.ExitCode}: {(await error).Trim()}");
+        }
+
+        return await output;
+    }
+
+    private static Process StartDocker(params string[] arguments)
     {
         var start = new ProcessStartInfo("docker")
         {
@@ -240,15 +300,6 @@ public sealed class SqlServerServer : IAsyncLifetime
             start.ArgumentList.Add(argument);
         }
 
-        using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEndAsync(ct);
-        var error = process.StandardError.ReadToEndAsync(ct);
-        await process.WaitForExitAsync(ct);
-        if (process.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"docker {arguments[0]} exited with {process.ExitCode}: {(await error).Trim()}");
-        }
-
-        return await output;
+        return Process.Start(start)!;
     }
 }
