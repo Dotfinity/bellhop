@@ -20,10 +20,16 @@ internal static class RedisHistory
     private const int FieldCount = 9;
 
     /// <summary>The middle of an entry, which a script completes.</summary>
-    public static string Middle(JobState? from, long at, string node, JobTransitionReason reason, JobFailure? failure = null)
+    public static string Middle(JobState? from, long at, string node, JobTransitionReason reason, JobFailure? failure = null) =>
+        Pack(from is { } state ? Number((int)state) : null) + AfterFrom(at, node, reason, failure);
+
+    /// <summary>
+    /// The middle of an entry after the state the job came from, for a script that decides that state too and puts it
+    /// in front as a packed text.
+    /// </summary>
+    public static string AfterFrom(long at, string node, JobTransitionReason reason, JobFailure? failure = null)
     {
         var packed = new StringBuilder();
-        RedisText.Append(packed, from is { } state ? Number((int)state) : null);
         RedisText.Append(packed, RedisText.Integer(at));
         RedisText.Append(packed, node);
         RedisText.Append(packed, Number((int)reason));
@@ -65,6 +71,8 @@ internal static class RedisHistory
     /// <summary>The lease tokens of the claims a history records.</summary>
     public static IEnumerable<string> Tokens(IEnumerable<string> entries) =>
         entries.Select(e => RedisText.Unpack(e)).Where(f => f.Count == FieldCount && f[8] is not null).Select(f => f[8]!);
+
+    private static string Pack(string? text) => RedisText.Pack(text);
 
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 

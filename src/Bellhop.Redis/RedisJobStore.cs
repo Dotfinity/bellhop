@@ -59,6 +59,9 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     private readonly TimeProvider _timeProvider;
     private readonly RedisTimeOffset _timeOffset;
     private readonly Retention _retention;
+
+    // How long, in microseconds, a node may go without a heartbeat before its registration is removed.
+    private readonly long _staleNodeAge;
     private readonly ILogger _logger;
     private int _disposed;
 
@@ -98,6 +101,18 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
                 ]);
         }
 
+        if (options.StaleNodeAge is { } staleNodeAge && staleNodeAge <= TimeSpan.Zero)
+        {
+            throw new OptionsValidationException(
+                nameof(RedisStoreOptions),
+                typeof(RedisStoreOptions),
+                [
+                    $"{nameof(RedisStoreOptions)}.{nameof(RedisStoreOptions.StaleNodeAge)} is {staleNodeAge.ToString("c", CultureInfo.InvariantCulture)}; " +
+                    "it must be positive. Set it in UseRedis to how long a node may go without a heartbeat before its " +
+                    "registration is removed, or leave it unset for three heartbeat intervals.",
+                ]);
+        }
+
         _connection = connection;
         _keyPrefix = options.KeyPrefix;
         _keys = new RedisKeys(options.KeyPrefix, namespaceName);
@@ -106,6 +121,9 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
         _timeOffset = timeOffset ?? new RedisTimeOffset();
         bellhop ??= new BellhopOptions();
         _retention = new Retention(bellhop.RetentionSucceeded, bellhop.RetentionCancelled, bellhop.RetentionDeadLettered);
+
+        // Three heartbeat intervals: a node sends one every LeaseDuration / 3.
+        _staleNodeAge = RedisText.Microseconds(options.StaleNodeAge ?? bellhop.LeaseDuration);
         _logger = loggerFactory.CreateLogger<RedisJobStore>();
     }
 

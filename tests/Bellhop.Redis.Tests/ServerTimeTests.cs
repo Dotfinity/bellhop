@@ -132,7 +132,77 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         ["renew-lease, another token"] = (RedisScripts.RenewLease, ProcessingJob, [Job1, "{default}:leases"], [Id1, "another-token", "60000000"], ""),
         ["record-detachment, an attempt of the job"] = (RedisScripts.RecordDetachment, ProcessingJob, [Job1], [Token1, "1", "0"], "1"),
         ["record-detachment, a claim the job never had"] = (RedisScripts.RecordDetachment, ProcessingJob, [Job1], [Id1 + "-2", "2", "0"], "0"),
+        ["cancel-job, an enqueued job"] = (RedisScripts.CancelJob, EnqueuedJob, CancelKeys, [Id1, AfterFrom, "604800", "0", ""], ""),
+        ["cancel-job, a processing job"] = (RedisScripts.CancelJob, ProcessingJob, CancelKeys, [Id1, AfterFrom, "604800", "0", ""], ""),
+        ["requeue-job, a succeeded job kept for a week"] = (RedisScripts.RequeueJob, async (db, p) =>
+        {
+            await db.HashSetAsync(p + Job1, [new("seq", "1"), new("state", "3"), new("queue", "mail"), new("priority", "0"), new("attempt", "1")]);
+            await db.ListRightPushAsync(p + Job1 + ":history", "an entry");
+            await db.KeyExpireAsync(p + Job1, TimeSpan.FromDays(7));
+            await db.KeyExpireAsync(p + Job1 + ":history", TimeSpan.FromDays(7));
+            await db.SortedSetAddAsync(p + "{default}:state:succeeded", Id1, 1);
+            await db.SortedSetAddAsync(p + "{default}:finished:succeeded", Id1, 1);
+        }, RequeueKeys, [Id1, "", AfterFrom, "0", "", "", "{default}:queue:mail:wake", "{default}:wake"], ""),
+        ["requeue-job, an enqueued job"] = (RedisScripts.RequeueJob, EnqueuedJob, RequeueKeys, [Id1, "", AfterFrom, "0", "", "", "{default}:queue:mail:wake", "{default}:wake"], ""),
+        ["delete-job, an enqueued job with an index entry"] = (RedisScripts.DeleteJob, async (db, p) =>
+        {
+            await EnqueuedJob(db, p);
+            await db.SetAddAsync(p + Job1 + ":entries", "queue:mail:jobs");
+            await db.SortedSetAddAsync(p + "{default}:queue:mail:jobs", Id1, 1);
+        }, [.. DeleteKeys, "{default}:queue:mail:jobs"], [Id1, "0", "", "1", "queue:mail:jobs"], ""),
+        ["delete-job, entries the store did not read"] = (RedisScripts.DeleteJob, async (db, p) =>
+        {
+            await EnqueuedJob(db, p);
+            await db.SetAddAsync(p + Job1 + ":entries", "queue:mail:jobs");
+        }, DeleteKeys, [Id1, "0", "", "0"], "STALE"),
+        ["enqueue-jobs, a due scheduled job"] = (RedisScripts.EnqueueJobs, async (db, p) =>
+        {
+            await db.HashSetAsync(p + Job1, [new("seq", "1"), new("state", "0"), new("queue", "mail"), new("priority", "0")]);
+            await db.SortedSetAddAsync(p + "{default}:scheduled", Id1, 1);
+            await db.SortedSetAddAsync(p + "{default}:state:scheduled", Id1, 1);
+        }, EnqueueKeys, EnqueueArguments, ""),
+        ["enqueue-jobs, a job no longer scheduled"] = (RedisScripts.EnqueueJobs, EnqueuedJob, EnqueueKeys, EnqueueArguments, ""),
+        ["mark-unroutable, a job no live node can run"] = (RedisScripts.MarkUnroutable, EnqueuedJob, UnroutableKeys, ["(0", "0", "1", Id1, "5", "6", "7", "8", "9", "0", "1", Middle], ""),
+        ["mark-unroutable, a live node the store did not read"] = (RedisScripts.MarkUnroutable, async (db, p) =>
+        {
+            await EnqueuedJob(db, p);
+            await db.SortedSetAddAsync(p + "{default}:nodes", "node2", 5);
+        }, UnroutableKeys, ["(0", "0", "1", Id1, "5", "6", "7", "8", "9", "0", "1", Middle], "STALE"),
     };
+
+    private const string AfterFrom = "16:1796193056000000" + "5:node1" + "2:13" + "~~~";
+
+    private static string[] CancelKeys =>
+    [
+        Job1, Job1 + ":history", "{default}:scheduled", "{default}:retry", Ready, Priorities, "{default}:enqueued", "{default}:unroutable:PlainJob",
+        "{default}:state:scheduled", "{default}:state:enqueued", "{default}:state:failed", "{default}:state:awaiting", "{default}:state:unroutable",
+        "{default}:state:cancelled", "{default}:finished:cancelled", "{default}:cancel-requested", Job1 + ":result", Job1 + ":log",
+    ];
+
+    private static string[] RequeueKeys =>
+    [
+        Job1, Job1 + ":history", Job1 + ":result", Job1 + ":log", Ready, Priorities, "{default}:enqueued", "{default}:state:enqueued",
+        "{default}:state:succeeded", "{default}:state:dead-lettered", "{default}:state:cancelled", "{default}:finished:succeeded",
+        "{default}:finished:dead-lettered", "{default}:finished:cancelled",
+    ];
+
+    private static string[] DeleteKeys =>
+    [
+        Job1, Job1 + ":history", Job1 + ":entries", Job1 + ":log", Job1 + ":result", "{default}:scheduled", "{default}:retry", Ready, Priorities,
+        "{default}:enqueued", "{default}:unroutable:PlainJob", "{default}:state:scheduled", "{default}:state:enqueued", "{default}:state:processing",
+        "{default}:state:succeeded", "{default}:state:failed", "{default}:state:dead-lettered", "{default}:state:cancelled", "{default}:state:awaiting",
+        "{default}:state:unroutable", "{default}:finished:succeeded", "{default}:finished:dead-lettered", "{default}:finished:cancelled",
+        "{default}:cancel-requested", Job1,
+    ];
+
+    private static string[] EnqueueKeys =>
+        ["{default}:state:enqueued", "{default}:enqueued", Job1, Job1 + ":history", Ready, Priorities, "{default}:scheduled", "{default}:state:scheduled"];
+
+    private static RedisValue[] EnqueueArguments =>
+        ["1", "2", "1", "{default}:wake", "7", Id1, "0", "3", "4", "5", "6", "7", "8", "1", "", "0", "{default}:queue:mail:wake", Middle];
+
+    private static string[] UnroutableKeys =>
+        ["{default}:nodes", "{default}:enqueued", "{default}:state:enqueued", "{default}:state:unroutable", Job1, Job1 + ":history", Ready, Priorities, "{default}:unroutable:PlainJob"];
 
     private const string Id1 = "0000000000000000001";
     private const string Job1 = "{default}:job:" + Id1;

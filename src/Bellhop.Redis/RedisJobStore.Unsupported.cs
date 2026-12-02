@@ -12,27 +12,7 @@ namespace Bellhop.Redis;
 internal sealed partial class RedisJobStore
 {
     /// <inheritdoc/>
-    public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<JobCancellation?> CancelJobAsync(JobId jobId, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<JobRequeue?> RequeueJobAsync(JobId jobId, string node, JobState? requiredState, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
     public Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<JobDeletion?> DeleteJobAsync(JobId jobId, string node, CancellationToken ct) =>
         throw NotRunningJobs();
 
     /// <inheritdoc/>
@@ -53,14 +33,6 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     public Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<JobId>> ReturnUnroutableJobsAsync(NodeHeartbeat heartbeat, int maxCount, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<JobInfo>> MarkUnroutableJobsAsync(TimeSpan unroutableAfter, TimeSpan nodeLostAfter, int maxCount, string node, CancellationToken ct) =>
         throw NotRunningJobs();
 
     /// <inheritdoc/>

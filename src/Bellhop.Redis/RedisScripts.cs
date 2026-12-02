@@ -30,8 +30,27 @@ internal static class RedisScripts
     /// <summary>Records an attempt's detachment.</summary>
     public static RedisScript RecordDetachment { get; } = Load("record-detachment");
 
+    /// <summary>Cancels a job, or records the request of a processing one's cancellation.</summary>
+    public static RedisScript CancelJob { get; } = Load("cancel-job");
+
+    /// <summary>Requeues a finished job.</summary>
+    public static RedisScript RequeueJob { get; } = Load("requeue-job");
+
+    /// <summary>Deletes a job that is not processing, with every key of it.</summary>
+    public static RedisScript DeleteJob { get; } = Load("delete-job");
+
+    /// <summary>Moves due and returning Unroutable jobs into Enqueued.</summary>
+    public static RedisScript EnqueueJobs { get; } = Load("enqueue-jobs");
+
+    /// <summary>Marks Unroutable the enqueued jobs no live node has a handler for.</summary>
+    public static RedisScript MarkUnroutable { get; } = Load("mark-unroutable");
+
     /// <summary>Every script, for the checks that read them all.</summary>
-    public static IReadOnlyList<RedisScript> All { get; } = [MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment];
+    public static IReadOnlyList<RedisScript> All { get; } =
+    [
+        MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, DeleteJob,
+        EnqueueJobs, MarkUnroutable,
+    ];
 
     private static RedisScript Load(string name, bool spansSharedTag = false)
     {
