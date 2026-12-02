@@ -233,23 +233,19 @@ internal static class JobLogStoreChecks
         JobLogLine WriterLine(int writer, int n) => Line($"writer {writer} line {n:D2}", category: "Concurrent");
         var size = WriterLine(0, 0).Size;
         var limit = (100 * size) + (size / 2);
-        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        var writers = Enumerable.Range(0, Writers).Select(w => Task.Run(
-            async () =>
+        var outcomes = await RaceGate.RunAsync(
+            Writers,
+            async w =>
             {
-                await start.Task;
-                var outcomes = new List<JobLogAppendOutcome>();
+                var appended = new List<JobLogAppendOutcome>();
                 for (var batch = 0; batch < Batches; batch++)
                 {
-                    outcomes.Add(await AppendAsync(store, id, claim.LeaseToken, limit, false, WriterLine(w, 2 * batch), WriterLine(w, (2 * batch) + 1)));
+                    appended.Add(await AppendAsync(store, id, claim.LeaseToken, limit, false, WriterLine(w, 2 * batch), WriterLine(w, (2 * batch) + 1)));
                 }
 
-                return outcomes;
-            },
-            Ct)).ToList();
-        start.SetResult();
-        var outcomes = await Task.WhenAll(writers);
+                return appended;
+            });
 
         var log = (await store.GetJobLogAsync(id, Ct))!;
         log.Lines.Should().HaveCount(100, "lines are stored until the first that does not fit, and no line after it");

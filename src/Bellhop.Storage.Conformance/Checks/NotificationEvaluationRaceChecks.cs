@@ -117,7 +117,7 @@ internal static class NotificationEvaluationRaceChecks
             var rule = DeadLetters($"round-{round}");
             var before = await DeadLetterAsync(s.Store);
             await s.SettleAsync();
-            var starts = await AtOnceAsync(4, n => stores[n % stores.Count].EvaluateNotificationRuleAsync(lease.Token, Evaluation(rule), Ct));
+            var starts = await RaceGate.RunAsync(4, n => stores[n % stores.Count].EvaluateNotificationRuleAsync(lease.Token, Evaluation(rule), Ct));
             starts.Count(r => r!.Started).Should().Be(1, "round {0}: one of the first evaluations made at once recorded the version", round);
             starts.Should().OnlyContain(r => r!.Deliveries.Count == 0, "round {0}: job {1} is before the start", round, before);
 
@@ -128,7 +128,7 @@ internal static class NotificationEvaluationRaceChecks
             }
 
             await s.SettleAsync();
-            var results = await AtOnceAsync(4, n => stores[n % stores.Count].EvaluateNotificationRuleAsync(lease.Token, Evaluation(rule, maxFirings: 1 + (n % 2)), Ct));
+            var results = await RaceGate.RunAsync(4, n => stores[n % stores.Count].EvaluateNotificationRuleAsync(lease.Token, Evaluation(rule, maxFirings: 1 + (n % 2)), Ct));
             results.SelectMany(r => Subjects(r!)).Should().BeEquivalentTo(
                 ids.Select(id => id.Value).Take(results.Sum(r => r!.Deliveries.Count)), "round {0}: no event was delivered twice", round);
             while ((await s.EvaluateAsync(lease, rule)).More)
@@ -138,22 +138,5 @@ internal static class NotificationEvaluationRaceChecks
             (await s.DeliveriesAsync()).Where(d => d.Rule == rule.Name).Select(d => d.Subject).Should().BeEquivalentTo(
                 ids.Select(id => id.Value), "round {0}: every event after the start is delivered once", round);
         }
-    }
-
-    /// <summary>Starts the calls together behind one gate, each on a thread of its own, and returns their results.</summary>
-    private static async Task<T[]> AtOnceAsync<T>(int count, Func<int, Task<T>> call)
-    {
-        using var go = new ManualResetEventSlim();
-        var calls = Enumerable.Range(0, count)
-            .Select(n => Task.Run(
-                async () =>
-                {
-                    go.Wait(Ct);
-                    return await call(n);
-                },
-                Ct))
-            .ToList();
-        go.Set();
-        return await Task.WhenAll(calls);
     }
 }

@@ -667,7 +667,7 @@ internal static class NotificationCooldownStoreChecks
         for (var round = 0; round < rounds; round++)
         {
             var subject = $"job-{round}";
-            var created = await AtOnceAsync(2, n => stores[(round + n) % stores.Count].CreateRuleNotificationDeliveryAsync(lease.Token, Firing(subject, 1000), Ct));
+            var created = await RaceGate.RunAsync(2, n => stores[(round + n) % stores.Count].CreateRuleNotificationDeliveryAsync(lease.Token, Firing(subject, 1000), Ct));
 
             created.Select(d => Kind(d!)).Should().BeEquivalentTo([Pending, Duplicate], "round {0}: the two firings took turns", round);
         }
@@ -689,7 +689,7 @@ internal static class NotificationCooldownStoreChecks
             var cap = 1 + (round % 5);
             var firings = round % 2 == 0 ? cap + 1 : 2 * cap + 1;
             var rule = $"rule-{round}";
-            var created = await AtOnceAsync(firings, n => stores[n % stores.Count].CreateRuleNotificationDeliveryAsync(lease.Token, Firing($"job-{n}", cap, rule), Ct));
+            var created = await RaceGate.RunAsync(firings, n => stores[n % stores.Count].CreateRuleNotificationDeliveryAsync(lease.Token, Firing($"job-{n}", cap, rule), Ct));
 
             created.Count(d => Kind(d!) == Pending).Should().Be(cap, "round {0}: {1} firings at once against a cap of {2}", round, firings, cap);
             created.Count(d => Kind(d!) == Capped).Should().Be(firings - cap, "round {0}", round);
@@ -715,7 +715,7 @@ internal static class NotificationCooldownStoreChecks
             }
 
             await passTime(Cooldown);
-            var calls = await AtOnceAsync(
+            var calls = await RaceGate.RunAsync(
                 (Rules * 3) + 3,
                 async n => n < Rules * 3
                     ? (Fired: await stores[n % stores.Count].CreateRuleNotificationDeliveryAsync(lease.Token, Firing($"c{n / Rules}", 1, rules[n % Rules]), Ct), Digests: (IReadOnlyList<NotificationDelivery>?)null)
@@ -787,22 +787,5 @@ internal static class NotificationCooldownStoreChecks
         var written = await store.UpdateNotificationDeliveryAsync(lease.Token, update, Ct);
         written.Should().NotBeNull("delivery {0} is pending and {1} holds the lease", update.Id, lease.Node);
         return written!;
-    }
-
-    /// <summary>Starts the calls together behind one gate, each on a thread of its own, and returns their results.</summary>
-    private static async Task<T[]> AtOnceAsync<T>(int count, Func<int, Task<T>> call)
-    {
-        using var go = new ManualResetEventSlim();
-        var calls = Enumerable.Range(0, count)
-            .Select(n => Task.Run(
-                async () =>
-                {
-                    go.Wait(Ct);
-                    return await call(n);
-                },
-                Ct))
-            .ToList();
-        go.Set();
-        return await Task.WhenAll(calls);
     }
 }

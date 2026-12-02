@@ -72,18 +72,8 @@ internal static class RecurringTriggerChecks
             reads.Select(r => r.Version).Distinct().Should().ContainSingle("round {0}: every node read the job as it is stored", round);
             var due = reads[0].NextRunAt!.Value;
 
-            using var go = new ManualResetEventSlim();
-            var writes = reads
-                .Select((read, c) => Task.Run(
-                    async () =>
-                    {
-                        go.Wait(Ct);
-                        return await nodes[c % nodes.Count].WriteRecurringJobAsync(TriggerOf(read), $"node-{c}", Ct);
-                    },
-                    Ct))
-                .ToList();
-            go.Set();
-            var results = await Task.WhenAll(writes);
+            var results = await RaceGate.RunAsync(
+                reads.Count, c => nodes[c % nodes.Count].WriteRecurringJobAsync(TriggerOf(reads[c]), $"node-{c}", Ct));
 
             var landed = results.OfType<RecurringJobWriteResult>().Should()
                 .ContainSingle("round {0}: of the triggers prepared from one version, exactly one lands", round).Subject;
@@ -177,18 +167,8 @@ internal static class RecurringTriggerChecks
             (await store.StartWaitingOccurrencesAsync(10, "node-x", Ct)).Should().BeEmpty("round {0}: the started job is unfinished", round);
             await SucceedAsync(store, running);
 
-            using var go = new ManualResetEventSlim();
-            var calls = Enumerable.Range(0, callers)
-                .Select(c => Task.Run(
-                    async () =>
-                    {
-                        go.Wait(Ct);
-                        return await nodes[c % nodes.Count].StartWaitingOccurrencesAsync(10, $"node-{c}", Ct);
-                    },
-                    Ct))
-                .ToList();
-            go.Set();
-            var decisions = (await Task.WhenAll(calls)).SelectMany(d => d).ToList();
+            var decisions = (await RaceGate.RunAsync(callers, c => nodes[c % nodes.Count].StartWaitingOccurrencesAsync(10, $"node-{c}", Ct)))
+                .SelectMany(d => d).ToList();
 
             var decision = decisions.Should()
                 .ContainSingle("round {0}: the earlier occurrence starts once, and the later one waits for its job", round).Subject;
@@ -228,25 +208,20 @@ internal static class RecurringTriggerChecks
             await conformance.PassTimeAsync(retention * 2, Ct);
             kept = await MissAsync(store);
 
-            using var go = new ManualResetEventSlim();
-            var calls = Enumerable.Range(0, callers)
-                .Select(c => Task.Run(
-                    async () =>
+            var removals = await RaceGate.RunAsync(
+                callers,
+                async c =>
+                {
+                    var removed = 0;
+                    while (await nodes[c % nodes.Count].RemoveExpiredRecurringMissesAsync(retention, 3, Ct) is > 0 and var count)
                     {
-                        go.Wait(Ct);
-                        var removed = 0;
-                        while (await nodes[c % nodes.Count].RemoveExpiredRecurringMissesAsync(retention, 3, Ct) is > 0 and var count)
-                        {
-                            removed += count;
-                        }
+                        removed += count;
+                    }
 
-                        return removed;
-                    },
-                    Ct))
-                .ToList();
-            go.Set();
+                    return removed;
+                });
 
-            (await Task.WhenAll(calls)).Sum().Should().Be(recorded.Count, "round {0}: each expired record is removed once", round);
+            removals.Sum().Should().Be(recorded.Count, "round {0}: each expired record is removed once", round);
             (await store.GetRecurringMissesAsync(0, 1000, Ct)).Select(m => m.Id).Should().Equal([kept.Value], "round {0}: the record not yet expired stays", round);
         }
     }

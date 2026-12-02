@@ -162,30 +162,14 @@ internal static class JobIndexChecks
         for (var round = 0; round < rounds; round++)
         {
             var (id, value) = (Id(round), $"race-{round}");
-            var added = await RaceAsync(callers, c => nodes[c % nodes.Count].AddAsync(id, Index, value, Ct));
+            var added = await RaceGate.RunAsync(callers, c => nodes[c % nodes.Count].AddAsync(id, Index, value, Ct));
             added.Count(a => a).Should().Be(1, "round {0}: exactly one add finds the entry absent", round);
             (await store.CountAsync(Index, value, Ct)).Should().Be(1, "round {0}: the entry is held once", round);
 
-            var removed = await RaceAsync(callers, c => nodes[c % nodes.Count].RemoveAsync(id, Index, value, Ct));
+            var removed = await RaceGate.RunAsync(callers, c => nodes[c % nodes.Count].RemoveAsync(id, Index, value, Ct));
             removed.Count(r => r).Should().Be(1, "round {0}: exactly one remove finds the entry", round);
             (await store.CountAsync(Index, value, Ct)).Should().Be(0, "round {0}", round);
         }
-    }
-
-    private static async Task<T[]> RaceAsync<T>(int callers, Func<int, Task<T>> call)
-    {
-        using var go = new ManualResetEventSlim();
-        var calls = Enumerable.Range(0, callers)
-            .Select(c => Task.Run(
-                async () =>
-                {
-                    go.Wait(Ct);
-                    return await call(c);
-                },
-                Ct))
-            .ToList();
-        go.Set();
-        return await Task.WhenAll(calls);
     }
 
     private static async Task<List<IReadOnlyList<JobId>>> PagesAsync(IJobStore store, int size)

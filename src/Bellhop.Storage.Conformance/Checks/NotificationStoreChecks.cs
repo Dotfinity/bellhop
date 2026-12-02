@@ -245,18 +245,7 @@ internal static class NotificationStoreChecks
     {
         for (var round = 0; round < rounds; round++)
         {
-            using var go = new ManualResetEventSlim();
-            var takes = Enumerable.Range(0, nodes)
-                .Select(n => Task.Run(
-                    async () =>
-                    {
-                        go.Wait(Ct);
-                        return await store.TakeNotificationLeaseAsync($"a{n}", LongLease, Ct);
-                    },
-                    Ct))
-                .ToList();
-            go.Set();
-            var taken = (await Task.WhenAll(takes)).OfType<NotificationLease>().ToList();
+            var taken = (await RaceGate.RunAsync(nodes, n => store.TakeNotificationLeaseAsync($"a{n}", LongLease, Ct))).OfType<NotificationLease>().ToList();
 
             taken.Should().ContainSingle("round {0}: one node takes a free lease", round);
             (await store.ReleaseNotificationLeaseAsync(taken[0].Token, Ct)).Should().BeTrue();
@@ -696,19 +685,13 @@ internal static class NotificationStoreChecks
 
         for (var round = 0; round < rounds; round++)
         {
-            using var go = new ManualResetEventSlim();
-            var calls = Enumerable.Range(0, requests)
-                .Select(n => Task.Run(
-                    async () =>
-                    {
-                        go.Wait(Ct);
-                        var rule = rules[n % rules.Length];
-                        return (Rule: rule, Delivery: await stores[n % stores.Count].RequestNotificationTestAsync(rule, $"dash-{n}", Ct));
-                    },
-                    Ct))
-                .ToList();
-            go.Set();
-            var answers = await Task.WhenAll(calls);
+            var answers = await RaceGate.RunAsync(
+                requests,
+                async n =>
+                {
+                    var rule = rules[n % rules.Length];
+                    return (Rule: rule, Delivery: await stores[n % stores.Count].RequestNotificationTestAsync(rule, $"dash-{n}", Ct));
+                });
 
             answers.Should().OnlyContain(a => a.Delivery != null, "round {0}: every rule is published", round);
             foreach (var rule in rules)

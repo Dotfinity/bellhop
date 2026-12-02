@@ -43,7 +43,7 @@ internal static class UniqueKeyRaceChecks
         var holders = new HashSet<JobId>();
         for (var round = 0; round < rounds; round++)
         {
-            var answers = await RaceAsync(callers, c => nodes[c % nodes.Count].CreateJobAsync(Keyed(Policies[c % Policies.Length]), $"node-{c}", Ct));
+            var answers = await RaceGate.RunAsync(callers, c => nodes[c % nodes.Count].CreateJobAsync(Keyed(Policies[c % Policies.Length]), $"node-{c}", Ct));
 
             var holder = answers.Where(a => a.Outcome == JobCreationOutcome.Created).Should()
                 .ContainSingle("round {0}: one create stores the job, though the key was free", round).Subject.JobId;
@@ -68,7 +68,7 @@ internal static class UniqueKeyRaceChecks
         var store = nodes[0];
         for (var round = 0; round < rounds; round++)
         {
-            var answers = await RaceAsync(
+            var answers = await RaceGate.RunAsync(
                 callers, c => nodes[c % nodes.Count].CreateJobAsync(Keyed(DuplicatePolicy.ReplaceSchedule, TimeSpan.FromHours(1)), $"node-{c}", Ct));
 
             var holder = answers.Where(a => a.Outcome == JobCreationOutcome.Created).Should()
@@ -96,7 +96,7 @@ internal static class UniqueKeyRaceChecks
         await SucceedAsync(store, finished);
         for (var round = 0; round < rounds; round++)
         {
-            var answers = await RaceAsync(
+            var answers = await RaceGate.RunAsync(
                 callers,
                 async c =>
                 {
@@ -120,22 +120,6 @@ internal static class UniqueKeyRaceChecks
             await SucceedAsync(store, holder);
             finished = holder;
         }
-    }
-
-    private static async Task<T[]> RaceAsync<T>(int callers, Func<int, Task<T>> call)
-    {
-        using var go = new ManualResetEventSlim();
-        var calls = Enumerable.Range(0, callers)
-            .Select(c => Task.Run(
-                async () =>
-                {
-                    go.Wait(Ct);
-                    return await call(c);
-                },
-                Ct))
-            .ToList();
-        go.Set();
-        return await Task.WhenAll(calls);
     }
 
     private static async Task OneActiveHolderAsync(ConformanceStore conformance, JobId holder, int round)

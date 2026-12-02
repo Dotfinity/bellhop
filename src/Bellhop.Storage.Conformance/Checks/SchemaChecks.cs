@@ -42,19 +42,9 @@ internal static class SchemaChecks
         (await store.MigrateAsync(Ct)).Should().BeEmpty("the stored version is the expected one");
         for (var round = 0; round < rounds; round++)
         {
-            using var go = new ManualResetEventSlim();
-            var migrations = Enumerable.Range(0, callers)
-                .Select(c => Task.Run(
-                    async () =>
-                    {
-                        go.Wait(Ct);
-                        return await nodes[c % nodes.Count].MigrateAsync(Ct);
-                    },
-                    Ct))
-                .ToList();
-            go.Set();
+            var migrations = await RaceGate.RunAsync(callers, c => nodes[c % nodes.Count].MigrateAsync(Ct));
 
-            (await Task.WhenAll(migrations)).Should().OnlyContain(applied => applied.Count == 0, "round {0}: no node finds a migration missing", round);
+            migrations.Should().OnlyContain(applied => applied.Count == 0, "round {0}: no node finds a migration missing", round);
         }
 
         (await store.GetSchemaAsync(Ct)).Should().Be(before, "migrating a current schema changes no version");

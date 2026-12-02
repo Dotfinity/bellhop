@@ -47,25 +47,20 @@ internal static class ClaimRaceChecks
                 created.Add((await store.CreateJobAsync(Job(), Client, Ct)).JobId);
             }
 
-            using var go = new ManualResetEventSlim();
-            var drains = Enumerable.Range(0, claimers)
-                .Select(c => Task.Run(
-                    async () =>
+            var drains = await RaceGate.RunAsync(
+                claimers,
+                async c =>
+                {
+                    var node = $"worker-{c}";
+                    var claimed = new List<(string Node, ClaimedJob Claim)>();
+                    while (await nodes[c % nodes.Count].ClaimJobAsync(Claim(node), Ct) is { } claim)
                     {
-                        go.Wait(Ct);
-                        var node = $"worker-{c}";
-                        var claimed = new List<(string Node, ClaimedJob Claim)>();
-                        while (await nodes[c % nodes.Count].ClaimJobAsync(Claim(node), Ct) is { } claim)
-                        {
-                            claimed.Add((node, claim));
-                        }
+                        claimed.Add((node, claim));
+                    }
 
-                        return claimed;
-                    },
-                    Ct))
-                .ToList();
-            go.Set();
-            var claims = (await Task.WhenAll(drains)).SelectMany(c => c).ToList();
+                    return claimed;
+                });
+            var claims = drains.SelectMany(c => c).ToList();
 
             claims.Select(c => c.Claim.Job.Id).Should().OnlyHaveUniqueItems("round {0}: no job is claimed twice", round)
                 .And.BeEquivalentTo(created, "round {0}: every job of the round is claimed, and only those", round);
@@ -90,25 +85,19 @@ internal static class ClaimRaceChecks
         for (var round = 0; round < rounds; round++)
         {
             var id = (await store.CreateJobAsync(Job(), Client, Ct)).JobId;
-            using var go = new ManualResetEventSlim();
-            var calls = Enumerable.Range(0, claimers)
-                .Select(c => Task.Run(
-                    async () =>
+            var answers = await RaceGate.RunAsync(
+                claimers,
+                async c =>
+                {
+                    var (node, on) = ($"node-{c}", nodes[c % nodes.Count]);
+                    if (c % 2 == 0)
                     {
-                        go.Wait(Ct);
-                        var (node, on) = ($"node-{c}", nodes[c % nodes.Count]);
-                        if (c % 2 == 0)
-                        {
-                            var byId = await on.ClaimJobByIdAsync(id, node, Lease, Ct);
-                            return (Node: node, ById: (JobClaimByIdOutcome?)byId.Outcome, Claim: byId.Claimed);
-                        }
+                        var byId = await on.ClaimJobByIdAsync(id, node, Lease, Ct);
+                        return (Node: node, ById: (JobClaimByIdOutcome?)byId.Outcome, Claim: byId.Claimed);
+                    }
 
-                        return (Node: node, ById: null, Claim: await on.ClaimJobAsync(Claim(node), Ct));
-                    },
-                    Ct))
-                .ToList();
-            go.Set();
-            var answers = await Task.WhenAll(calls);
+                    return (Node: node, ById: null, Claim: await on.ClaimJobAsync(Claim(node), Ct));
+                });
 
             var winner = answers.Where(a => a.Claim is not null).Should().ContainSingle("round {0}: one claim gets job {1}", round, id).Subject;
             winner.Claim!.Job.Id.Should().Be(id, "round {0}: the queue holds no other enqueued job", round);
@@ -148,24 +137,19 @@ internal static class ClaimRaceChecks
                 await conformance.ExpireLeaseAsync(id, Ct);
             }
 
-            using var go = new ManualResetEventSlim();
-            var sweeps = nodes
-                .Select((node, n) => Task.Run(
-                    async () =>
+            var sweeps = await RaceGate.RunAsync(
+                nodes.Count,
+                async n =>
+                {
+                    var moved = new List<JobInfo>();
+                    while (await nodes[n].RecoverExpiredLeasesAsync(2, $"sweeper-{n}", Ct) is { Count: > 0 } recovered)
                     {
-                        go.Wait(Ct);
-                        var moved = new List<JobInfo>();
-                        while (await node.RecoverExpiredLeasesAsync(2, $"sweeper-{n}", Ct) is { Count: > 0 } recovered)
-                        {
-                            moved.AddRange(recovered);
-                        }
+                        moved.AddRange(recovered);
+                    }
 
-                        return moved;
-                    },
-                    Ct))
-                .ToList();
-            go.Set();
-            var taken = (await Task.WhenAll(sweeps)).SelectMany(m => m).ToList();
+                    return moved;
+                });
+            var taken = sweeps.SelectMany(m => m).ToList();
 
             taken.Select(j => j.Id).Should().OnlyHaveUniqueItems("round {0}: each expired job is taken back once", round)
                 .And.BeEquivalentTo(claimed.Select(c => c.Id), "round {0}: every expired job is taken back, and only those", round);
