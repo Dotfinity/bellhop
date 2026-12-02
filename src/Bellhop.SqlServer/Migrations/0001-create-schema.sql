@@ -100,7 +100,9 @@ IF OBJECT_ID(N'{schema}.jobs', N'U') IS NULL
         xact rowversion NOT NULL
     );
 
--- Claims: a namespace's waiting jobs of a queue in claim order.
+-- Claims: a namespace's waiting jobs of a queue in claim order. It includes no other column on purpose: the pick's
+-- lookup of each row in the table, with READPAST, is what passes over a job another transaction has locked by its id
+-- alone (a cancel, a requeue), which an index covering the pick's filter would never read.
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.jobs') AND name = N'jobs_enqueued_namespace')
     CREATE INDEX jobs_enqueued_namespace ON {schema}.jobs (queue, namespace, priority DESC, enqueue_order) WHERE state = 1;
 -- Promotion: scheduled jobs by scheduledAt and failed jobs by retryAt.
