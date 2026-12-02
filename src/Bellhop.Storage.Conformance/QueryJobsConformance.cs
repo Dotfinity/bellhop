@@ -103,6 +103,18 @@ public abstract class QueryJobsConformance : StoreConformance
     public Task EachSummary_HoldsWhatGetJobReads() =>
         QueryCheckAsync(QueryJobsChecks.EachSummary_HoldsWhatGetJobReadsAsync);
 
+    /// <summary>
+    /// Each summary holds the job's latest progress, read with or without criteria and through the tag and correlation id
+    /// indexes, and none for a job that never reported any.
+    /// </summary>
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-166")]
+    [Trait("Req", "REQ-308")]
+    public Task EachSummary_HoldsTheJobsLatestProgress_ReadByCriteriaOrThroughAnIndex_AndNullWithout() =>
+        QueryCheckAsync(QueryJobsChecks.EachSummary_HoldsTheJobsLatestProgress_ReadByCriteriaOrThroughAnIndex_AndNullWithoutAsync);
+
     /// <summary>Null arguments, and a cancelled token are refused.</summary>
     [Fact]
     [Trait("Req", "TECH-105")]

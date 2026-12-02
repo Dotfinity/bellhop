@@ -1,20 +1,20 @@
 using Bellhop.Jobs;
 using Bellhop.Storage;
+using Bellhop.Storage.Conformance;
 using static Bellhop.Storage.Conformance.Checks.ClaimByIdThrottleStoreChecks;
 
 namespace Bellhop.Tests.Storage;
 
 /// <summary>
 /// Claiming one given job, which Inline execution does for the job its enqueue just created, on the in-memory store. The
-/// throttle cases are shared with the PostgreSQL store, see <see cref="TestSupport.ClaimByIdThrottleStoreChecks"/>.
+/// throttle cases are the conformance suite's <see cref="ClaimByIdConformance"/>.
 /// </summary>
-public sealed class ClaimByIdStoreTests
+[Trait("Req", "TECH-43")]
+public sealed class ClaimByIdStoreTests : ClaimByIdConformance
 {
+    protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore());
+
     private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
-
-    public static TheoryData<string> EveryControl => new(Controls);
-
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static NewJob Plain(string queue = "default", int priority = 0) => new("PlainJob", "{}", queue, priority);
 
@@ -123,62 +123,4 @@ public sealed class ClaimByIdStoreTests
         await FluentActions.Awaiting(() => store.ClaimJobByIdAsync(id, "node", Lease, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         store.Job(id).State.Should().Be(JobState.Enqueued, "no failed call changed the job");
     }
-
-    [Fact]
-    [Trait("Req", "REQ-146")]
-    [Trait("Req", "INV-134")]
-    public Task ANotEnqueuedJob_AnswersNotEnqueued_ThoughEveryOtherRefusalHoldsToo_AndNothingChanges() =>
-        ANotEnqueuedJob_AnswersNotEnqueued_ThoughEveryOtherRefusalHoldsToo_AndNothingChangesAsync(new MemoryContinuationStore());
-
-    [Theory]
-    [MemberData(nameof(EveryControl))]
-    [Trait("Req", "REQ-146")]
-    [Trait("Req", "INV-108")]
-    [Trait("Req", "INV-109")]
-    [Trait("Req", "INV-134")]
-    [Trait("Req", "INV-137")]
-    public Task TheRefusals_AnswerInOrder_TheControlsThenTheKeyThenTheRate_AndNoneChangesTheJob(string control) =>
-        TheRefusals_AnswerInOrder_TheControlsThenTheKeyThenTheRate_AndNoneChangesTheJobAsync(new MemoryContinuationStore(), control);
-
-    [Theory]
-    [MemberData(nameof(EveryControl))]
-    [Trait("Req", "REQ-146")]
-    [Trait("Req", "INV-109")]
-    [Trait("Req", "INV-134")]
-    public Task ARefusedClaim_RecordsNoStart_SoTheRateStillAdmitsWhatItDidBefore(string control) =>
-        ARefusedClaim_RecordsNoStart_SoTheRateStillAdmitsWhatItDidBeforeAsync(new MemoryContinuationStore(), control);
-
-    [Fact]
-    [Trait("Req", "INV-108")]
-    [Trait("Req", "INV-134")]
-    [Trait("Req", "INV-137")]
-    public Task AKeyWithMaxTwo_AdmitsTwoHolders_OfOtherNodesAndQueues_EitherWayClaimed_ThenAnswersConcurrencyKeyHeld() =>
-        AKeyWithMaxTwo_AdmitsTwoHolders_OfOtherNodesAndQueues_EitherWayClaimed_ThenAnswersConcurrencyKeyHeldAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "INV-108")]
-    [Trait("Req", "INV-137")]
-    public Task AHolderWhoseLeaseRanOut_StillHoldsTheKey_UntilRecoveryTakesItBack() =>
-        AHolderWhoseLeaseRanOut_StillHoldsTheKey_UntilRecoveryTakesItBackAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "INV-109")]
-    [Trait("Req", "INV-134")]
-    public Task AClaimById_RecordsOneStart_WhichAFixedWindowCounts_UntilTheNextWindow() =>
-        AClaimById_RecordsOneStart_WhichAFixedWindowCounts_UntilTheNextWindowAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "INV-109")]
-    public Task AClaimById_InASlidingWindow_IsAdmittedAgain_OnlyOnceAWholeWindowHasPassedSinceTheStart() =>
-        AClaimById_InASlidingWindow_IsAdmittedAgain_OnlyOnceAWholeWindowHasPassedSinceTheStartAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "INV-109")]
-    public Task AKeyWithoutARateLimit_NeverHoldsAClaimByIdBack_AndRecordsNoStart() =>
-        AKeyWithoutARateLimit_NeverHoldsAClaimByIdBack_AndRecordsNoStartAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "INV-112")]
-    public Task ALongRunningJob_IsClaimedById_ThoughItsNodeHoldsAsManyLongRunningJobsAsItsWorkersLimit() =>
-        ALongRunningJob_IsClaimedById_ThoughItsNodeHoldsAsManyLongRunningJobsAsItsWorkersLimitAsync(new MemoryContinuationStore());
 }

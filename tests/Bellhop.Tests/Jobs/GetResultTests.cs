@@ -1,6 +1,7 @@
 using Bellhop.Jobs;
 using Bellhop.Serialization;
 using Bellhop.Storage;
+using Bellhop.Storage.Conformance;
 using Microsoft.Extensions.Logging;
 
 namespace Bellhop.Tests.Jobs;
@@ -17,14 +18,14 @@ public sealed class GetResultTests
         JobState.Scheduled, JobState.Enqueued, JobState.Processing, JobState.Failed, JobState.DeadLettered, JobState.Cancelled,
         JobState.Awaiting, JobState.Unroutable);
 
-    private static async Task<(MemoryContinuationStore Jobs, JobNode Node)> StartAsync(StoreCapabilities? capabilities = null)
+    private static async Task<(ContinuationStore Jobs, JobNode Node)> StartAsync(StoreCapabilities? capabilities = null)
     {
-        var jobs = new MemoryContinuationStore();
-        var node = await JobNode.StartAsync(new ObservedStore(jobs.Memory) { Capabilities = capabilities }, configure: b => b.AddResultJobs());
-        return (jobs, node);
+        var memory = new InMemoryConformanceStore();
+        var node = await JobNode.StartAsync(new ObservedStore(memory.Store) { Capabilities = capabilities }, configure: b => b.AddResultJobs());
+        return (new ConformanceContinuationStore(memory), node);
     }
 
-    private static async Task<JobId> SucceededWithAsync(MemoryContinuationStore jobs, StoredResult result)
+    private static async Task<JobId> SucceededWithAsync(ContinuationStore jobs, StoredResult result)
     {
         var (id, claim) = await jobs.ProcessingAsync();
         (await jobs.Store.MarkJobSucceededWithResultAsync(id, claim.LeaseToken, "runner", null, result, Ct)).Should().NotBeNull();

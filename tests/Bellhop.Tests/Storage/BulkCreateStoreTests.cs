@@ -1,92 +1,17 @@
 using Bellhop.Jobs;
 using Bellhop.Storage;
+using Bellhop.Storage.Conformance;
 
 namespace Bellhop.Tests.Storage;
 
 /// <summary>
-/// The in-memory store's bulk create. The checks are every store's, see <see cref="BulkCreateStoreChecks"/>; here the
-/// store's clock is a manual one, and the in-memory store's own atomic step is checked against concurrent claimers.
+/// The in-memory store's bulk create: it runs the conformance suite's <see cref="BulkCreateConformance"/>, and here
+/// the store's clock is checked to be read once per call and its own atomic step against concurrent claimers.
 /// </summary>
-public sealed class BulkCreateStoreTests
+[Trait("Req", "TECH-43")]
+public sealed class BulkCreateStoreTests : BulkCreateConformance
 {
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    private static (InMemoryJobStore Store, Func<Task<long>> CountJobs) NewStore()
-    {
-        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
-        return (store, async () => (await KeyHolders.AllJobsAsync(store)).Count);
-    }
-
-    [Fact]
-    [Trait("Req", "INV-102")]
-    [Trait("Req", "TECH-31")]
-    public async Task EveryJobOfTheCall_IsStoredEnqueued_WithItsSettingsAndCreatedTransition_InTheListsOrder()
-    {
-        var (store, countJobs) = NewStore();
-        await BulkCreateStoreChecks.EveryJobOfTheCall_IsStoredEnqueued_WithItsSettingsAndCreatedTransition_InTheListsOrderAsync(store, countJobs);
-    }
-
-    [Fact]
-    [Trait("Req", "INV-102")]
-    [Trait("Req", "INV-111")]
-    public async Task EqualPriorityJobsOfOneCall_AreClaimedInTheListsOrder_BetweenTheJobsEnqueuedBeforeAndAfter()
-    {
-        var (store, _) = NewStore();
-        await BulkCreateStoreChecks.EqualPriorityJobsOfOneCall_AreClaimedInTheListsOrder_BetweenTheJobsEnqueuedBeforeAndAfterAsync(store);
-    }
-
-    [Fact]
-    [Trait("Req", "INV-102")]
-    public async Task AnEmptyCall_AnswersNoCreations_AndStoresNothing()
-    {
-        var (store, countJobs) = NewStore();
-        await BulkCreateStoreChecks.AnEmptyCall_AnswersNoCreations_AndStoresNothingAsync(store, countJobs);
-    }
-
-    [Fact]
-    [Trait("Req", "INV-102")]
-    [Trait("Req", "TECH-31")]
-    public async Task ACallTheContractForbids_IsRefused_NamingTheJob_AndStoresNothing()
-    {
-        var (store, countJobs) = NewStore();
-        await BulkCreateStoreChecks.ACallTheContractForbids_IsRefused_NamingTheJob_AndStoresNothingAsync(store, countJobs);
-    }
-
-    [Fact]
-    [Trait("Req", "INV-102")]
-    [Trait("Req", "REQ-152")]
-    public async Task AHeldKeyUnderError_FailsTheWholeCall_NamingTheFirstSuchJobAndItsHolder_AndChangesNothing()
-    {
-        var (store, countJobs) = NewStore();
-        await BulkCreateStoreChecks.AHeldKeyUnderError_FailsTheWholeCall_NamingTheFirstSuchJobAndItsHolder_AndChangesNothingAsync(store, countJobs);
-    }
-
-    [Fact]
-    [Trait("Req", "INV-102")]
-    [Trait("Req", "REQ-150")]
-    public async Task AHeldKeyUnderIgnoreOrReplaceSchedule_AnswersItsHolder_AndTheRestOfTheCallIsStored()
-    {
-        var (store, countJobs) = NewStore();
-        await BulkCreateStoreChecks.AHeldKeyUnderIgnoreOrReplaceSchedule_AnswersItsHolder_AndTheRestOfTheCallIsStoredAsync(store, countJobs);
-    }
-
-    [Fact]
-    [Trait("Req", "INV-102")]
-    public async Task ACallWithACancelledToken_IsCancelled_AndStoresNothing()
-    {
-        var (store, countJobs) = NewStore();
-        await BulkCreateStoreChecks.ACallWithACancelledToken_IsCancelled_AndStoresNothingAsync(store, countJobs);
-    }
-
-    [Theory]
-    [Trait("Req", "INV-102")]
-    [InlineData(1)]
-    [InlineData(5_000)]
-    public async Task ALargeCall_IsStoredWhole_AndEachResultIsItsOwnJobsId(int count)
-    {
-        var (store, countJobs) = NewStore();
-        await BulkCreateStoreChecks.ALargeCall_IsStoredWhole_AndEachResultIsItsOwnJobsIdAsync(store, countJobs, count);
-    }
+    protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore());
 
     [Fact]
     [Trait("Req", "INV-102")]
@@ -105,7 +30,7 @@ public sealed class BulkCreateStoreTests
     [Trait("Req", "INV-102")]
     public async Task ClaimersRacingBulkCalls_NeverSeePartOfACall()
     {
-        var (store, _) = NewStore();
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         const int Calls = 60;
         const int Size = 12;
         var claim = new JobClaim("node-a", ["default"], ["PlainJob"], TimeSpan.FromMinutes(1));

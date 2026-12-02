@@ -1,6 +1,8 @@
 using Bellhop.Scheduling;
+using Bellhop.Storage.Conformance;
 using Bellhop.Tests.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Bellhop.Dashboard.Tests;
 
@@ -11,12 +13,14 @@ namespace Bellhop.Dashboard.Tests;
 internal sealed class MemoryOperateApi : OperateApi
 {
     private readonly TestApp _app;
-    private readonly MemoryQueryStore _jobs;
+    private readonly ConformanceQueryStore _jobs;
+    private readonly InMemoryConformanceStore _memory;
 
-    private MemoryOperateApi(TestApp app, MemoryQueryStore jobs)
+    private MemoryOperateApi(TestApp app, InMemoryConformanceStore memory, ConformanceQueryStore jobs)
         : base(jobs, app.Client)
     {
         _app = app;
+        _memory = memory;
         _jobs = jobs;
     }
 
@@ -26,18 +30,19 @@ internal sealed class MemoryOperateApi : OperateApi
     public TestApp App => _app;
 
     /// <summary>The store's clock, which only the test moves.</summary>
-    public ManualClock Clock => _jobs.Clock;
+    public FakeTimeProvider Clock => _memory.Clock;
 
     public static async Task<MemoryOperateApi> StartAsync()
     {
-        var jobs = new MemoryQueryStore();
+        var memory = new InMemoryConformanceStore();
+        var jobs = new ConformanceQueryStore(memory);
         var app = TestApp.Create(
             "Production",
             Map,
             b => b.UseStore(jobs.Store).AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>(),
             recordingStore: false);
         await app.StartAsync();
-        return new MemoryOperateApi(app, jobs);
+        return new MemoryOperateApi(app, memory, jobs);
     }
 
     /// <summary>Runs <paramref name="check"/> on a new app of its own.</summary>
@@ -49,7 +54,7 @@ internal sealed class MemoryOperateApi : OperateApi
 
     public override Task TickAsync()
     {
-        _jobs.Clock.Now += TimeSpan.FromSeconds(1);
+        _memory.Clock.Advance(TimeSpan.FromSeconds(1));
         return Task.CompletedTask;
     }
 

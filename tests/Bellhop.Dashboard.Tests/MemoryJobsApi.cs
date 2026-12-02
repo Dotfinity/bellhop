@@ -1,4 +1,5 @@
 using Bellhop.Jobs;
+using Bellhop.Storage.Conformance;
 using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
 
@@ -11,25 +12,28 @@ namespace Bellhop.Dashboard.Tests;
 internal sealed class MemoryJobsApi : JobsApi
 {
     private readonly TestApp _app;
-    private readonly MemoryQueryStore _jobs;
+    private readonly ConformanceQueryStore _jobs;
+    private readonly InMemoryConformanceStore _memory;
 
-    private MemoryJobsApi(TestApp app, MemoryQueryStore jobs)
+    private MemoryJobsApi(TestApp app, InMemoryConformanceStore memory, ConformanceQueryStore jobs)
         : base(jobs, app.Client, TestApp.Path)
     {
         _app = app;
+        _memory = memory;
         _jobs = jobs;
     }
 
     public static async Task<MemoryJobsApi> StartAsync()
     {
-        var jobs = new MemoryQueryStore();
+        var memory = new InMemoryConformanceStore();
+        var jobs = new ConformanceQueryStore(memory);
         var app = TestApp.Create(
             "Development",
             a => a.MapBellhopDashboard(TestApp.Path),
             b => b.UseStore(jobs.Store).AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>(),
             recordingStore: false);
         await app.StartAsync();
-        return new MemoryJobsApi(app, jobs);
+        return new MemoryJobsApi(app, memory, jobs);
     }
 
     /// <summary>Runs <paramref name="check"/> on a new app of its own.</summary>
@@ -41,7 +45,7 @@ internal sealed class MemoryJobsApi : JobsApi
 
     public override Task ExpireLeaseAsync(JobId id)
     {
-        _jobs.Clock.Now += QueryStore.Lease + TimeSpan.FromSeconds(1);
+        _memory.Clock.Advance(QueryStore.Lease + TimeSpan.FromSeconds(1));
         return Task.CompletedTask;
     }
 

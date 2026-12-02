@@ -1,4 +1,5 @@
 using Bellhop.Storage;
+using Bellhop.Storage.Conformance;
 using Bellhop.Tests.Jobs;
 using static Bellhop.Storage.Conformance.Checks.TagStoreChecks;
 
@@ -6,77 +7,13 @@ namespace Bellhop.Tests.Storage;
 
 /// <summary>
 /// The in-memory store keeps a job's tags, correlation id and parameters and files the job under each tag and its
-/// correlation id in the same write: the checks are shared with the PostgreSQL store's tests, see
-/// <see cref="TagStoreChecks"/>. The cases after them check the request the client hands every store.
+/// correlation id in the same write: it runs the conformance suite's <see cref="TagConformance"/>. The cases after it
+/// check the request the client hands every store.
 /// </summary>
-public sealed class TagStoreTests
+[Trait("Req", "TECH-43")]
+public sealed class TagStoreTests : TagConformance
 {
-    [Fact]
-    [Trait("Req", "REQ-167")]
-    [Trait("Req", "REQ-168")]
-    [Trait("Req", "TECH-32")]
-    [Trait("Req", "TECH-30")]
-    public Task EveryCreatingMember_StoresTheTagsCorrelationIdAndParameters_AndFilesTheJobUnderEach() =>
-        EveryCreatingMember_StoresTheTagsCorrelationIdAndParameters_AndFilesTheJobUnderEachAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "INV-127")]
-    [Trait("Req", "TECH-32")]
-    public Task AContinuationAndALaterChainStep_TakeTheCorrelationIdOfTheJobTheyContinue_OverTheirOwn() =>
-        AContinuationAndALaterChainStep_TakeTheCorrelationIdOfTheJobTheyContinue_OverTheirOwnAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "INV-127")]
-    public Task AContinuationOfAJobStoredWithoutACorrelationId_KeepsItsOwn() =>
-        AContinuationOfAJobStoredWithoutACorrelationId_KeepsItsOwnAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "REQ-167")]
-    [Trait("Req", "TECH-32")]
-    public Task AJobThatIsNotCreated_AsADuplicate_IsFiledUnderNothing() =>
-        AJobThatIsNotCreated_AsADuplicate_IsFiledUnderNothingAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "REQ-167")]
-    [Trait("Req", "TECH-32")]
-    public Task AddJobTag_WhileTheAttemptHoldsTheJob_StoresTheTagAfterItsOthers_AndFilesItOnce() =>
-        AddJobTag_WhileTheAttemptHoldsTheJob_StoresTheTagAfterItsOthers_AndFilesItOnceAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "REQ-167")]
-    public Task AddJobTag_WhenTheAttemptDoesNotHoldTheJob_AnswersFalse_AndChangesNothing() =>
-        AddJobTag_WhenTheAttemptDoesNotHoldTheJob_AnswersFalse_AndChangesNothingAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "REQ-167")]
-    public Task AddJobTag_RefusesAMalformedTag_AndANewTagPastTheLimit_ChangingNothing() =>
-        AddJobTag_RefusesAMalformedTag_AndANewTagPastTheLimit_ChangingNothingAsync(new MemoryContinuationStore(), MalformedTags);
-
-    [Fact]
-    [Trait("Req", "REQ-167")]
-    public Task AddJobTag_RefusesNullArguments_AndACancelledToken_ChangingNothing() =>
-        AddJobTag_RefusesNullArguments_AndACancelledToken_ChangingNothingAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "REQ-167")]
-    [Trait("Req", "REQ-168")]
-    [Trait("Req", "TECH-32")]
-    public Task TagsCorrelationIdAndEntries_OutliveAFailedAttempt_ADeadLetter_AndARequeue() =>
-        TagsCorrelationIdAndEntries_OutliveAFailedAttempt_ADeadLetter_AndARequeueAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "REQ-167")]
-    [Trait("Req", "TECH-32")]
-    [Trait("Req", "REQ-144")]
-    public Task DeletingAJob_RemovesItsIndexEntries_AndLeavesOtherJobsEntries() =>
-        DeletingAJob_RemovesItsIndexEntries_AndLeavesOtherJobsEntriesAsync(new MemoryContinuationStore());
-
-    [Fact]
-    [Trait("Req", "REQ-167")]
-    [Trait("Req", "TECH-32")]
-    [Trait("Req", "REQ-145")]
-    public Task RetentionRemovingAJob_RemovesItsIndexEntries_HandlersTagIncluded() =>
-        RetentionRemovingAJob_RemovesItsIndexEntries_HandlersTagIncludedAsync(new MemoryContinuationStore());
+    protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore());
 
     public static TheoryData<string> MalformedKinds => TagTests.MalformedKinds;
 
@@ -144,5 +81,4 @@ public sealed class TagStoreTests
     }
 
     /// <summary>One tag of each malformed kind, for the store checks, which cannot take a theory.</summary>
-    private static IReadOnlyList<string> MalformedTags => [.. TagTests.MalformedKindNames.Select(TagTests.Malformed)];
 }
