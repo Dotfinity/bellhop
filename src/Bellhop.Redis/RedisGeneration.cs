@@ -5,7 +5,7 @@ namespace Bellhop.Redis;
 /// <summary>
 /// What this node knows of its namespace's generation marker, which reveals a flush or a rollback of the server, and of
 /// the reconciliation it runs after one: whether the worker runs here, the last marker value the node saw, the value it
-/// reconciles and when its re-seeding last started.
+/// reconciles and when its re-seeding last started; and the reset it detected, until it finds the reset acknowledged.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -55,6 +55,9 @@ internal sealed class RedisGeneration
 
     // Each start of re-seeding is a new epoch; a heartbeat pass re-seeds only the epoch it began in.
     private long _epoch;
+
+    // The reset this node detected and has not yet found acknowledged: the marker value its replacement wrote.
+    private long? _remembered;
     private long _reseeded = -1;
     private int _duty;
 
@@ -114,6 +117,54 @@ internal sealed class RedisGeneration
             {
                 return _reconciling;
             }
+        }
+    }
+
+    /// <summary>
+    /// How many times this node started a reconciliation, by a reset, a first marker or a join; it only grows. A run
+    /// that kept the count of its claim learns from a larger one that the store may have been reset since.
+    /// </summary>
+    public long Epoch
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _epoch;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The reset this node detected and has not found acknowledged since, as the marker value its replacement wrote; null
+    /// when it remembers none. A reset whose reply was lost is remembered by no node.
+    /// </summary>
+    public long? RememberedReset
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _remembered;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Forgets the remembered reset, found acknowledged, when it is still <paramref name="reset"/>: a reset detected since
+    /// is kept. Returns whether it forgot.
+    /// </summary>
+    public bool ForgetReset(long reset)
+    {
+        lock (_gate)
+        {
+            if (_remembered != reset)
+            {
+                return false;
+            }
+
+            _remembered = null;
+            return true;
         }
     }
 
@@ -210,6 +261,10 @@ internal sealed class RedisGeneration
             else if (read.Reset)
             {
                 Start(marker, now);
+                if (_remembered is not { } remembered || marker > remembered)
+                {
+                    _remembered = marker;
+                }
             }
 
             // A flagged value older than the last seen comes from a reply that crossed a newer one; a worker's script
@@ -241,6 +296,7 @@ internal sealed class RedisGeneration
         {
             // The value the script judged by, which replies taken in since may have moved on.
             RedisLog.StoreWasReset(_logger, _namespace, stamp.Seen ?? 0, read.Marker!.Value, _wait);
+            RedisLog.StoreResetStateLost(_logger, _namespace, RedisText.Time(read.Marker.Value));
         }
         else
         {

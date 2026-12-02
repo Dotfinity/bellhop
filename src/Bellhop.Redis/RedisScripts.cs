@@ -127,6 +127,12 @@ internal static class RedisScripts
     /// <summary>Reads the generation marker, and advances it, or ends the reconciliation of its value.</summary>
     public static RedisScript Generation { get; } = Load("generation", spansSharedTag: false, GenerationPart);
 
+    /// <summary>
+    /// Writes the reset record again for a node that remembers the reset it detected, or records the reset an operator saw
+    /// as acknowledged.
+    /// </summary>
+    public static RedisScript ResetRecord { get; } = Load("reset-record");
+
     /// <summary>Removes expired miss records.</summary>
     public static RedisScript RemoveMisses { get; } = Load("remove-misses");
 
@@ -151,7 +157,7 @@ internal static class RedisScripts
         MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, RemoveJobs,
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
         SetIndexEntry, AddJobTag, CountJobs, WriteRecurring, DecideOccurrences, RemoveMisses, NotificationLease, PublishNotificationRules,
-        WriteNotificationDelivery, EvaluateNotificationRule, Generation,
+        WriteNotificationDelivery, EvaluateNotificationRule, Generation, ResetRecord,
     ];
 
     private static RedisScript Load(string name, bool spansSharedTag = false, params string[] parts)

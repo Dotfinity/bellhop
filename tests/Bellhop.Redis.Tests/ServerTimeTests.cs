@@ -311,6 +311,11 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             [Generation, Reset], ["advance", "5", "1", "2", "5", "1"], "2 element(s)"),
         ["generation, a clear of the value reconciled"] = (RedisScripts.Generation, (db, p) => db.HashSetAsync(p + Generation, [new("marker", "5"), new("reconciling", "5"), new("last-reset", "5")]),
             [Generation, Reset], ["clear", "5", "1", "2", "5", "1"], "2 element(s)"),
+        ["reset-record, a check that writes a missing record again"] = (RedisScripts.ResetRecord, (_, _) => Task.CompletedTask,
+            [Reset], ["check", "5"], "4 element(s)"),
+        ["reset-record, an acknowledgement of the reset recorded"] = (RedisScripts.ResetRecord,
+            (db, p) => db.HashSetAsync(p + Reset, [new("state", "unacknowledged"), new("reset", "5")]),
+            [Reset], ["acknowledge", "5"], "4 element(s)"),
         ["add-job-tag, tags changed since they were read"] = (RedisScripts.AddJobTag, async (db, p) =>
         {
             await ProcessingJob(db, p);

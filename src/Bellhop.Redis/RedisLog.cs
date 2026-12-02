@@ -119,10 +119,32 @@ internal static partial class RedisLog
     public static partial void StoreReconciled(ILogger logger, string @namespace, long marker);
 
     [LoggerMessage(EventId = 4319, EventName = "GenerationDutyFailed", Level = LogLevel.Warning,
-        Message = "This node recorded its heartbeat in the Redis store in the namespace {Namespace}, but the duty of the " +
-            "generation marker that follows it failed: ending a reconciliation that was due, or moving the marker forward. " +
-            "The heartbeat stands; the node's next claim or heartbeat runs the duty again.")]
+        Message = "This node recorded its heartbeat in the Redis store in the namespace {Namespace}, but a duty of the " +
+            "generation marker that follows it failed: ending a reconciliation that was due, moving the marker forward, " +
+            "or checking the record of a reset this node remembers. The heartbeat stands; the node runs the duty again at " +
+            "its next claim or heartbeat, and checks the record at its next heartbeat.")]
     public static partial void GenerationDutyFailed(ILogger logger, string @namespace, Exception exception);
+
+    [LoggerMessage(EventId = 4320, EventName = "StoreResetStateLost", Level = LogLevel.Error,
+        Message = "Because the Redis store in the namespace {Namespace} was reset at {ResetAt}, " +
+            "runtime-defined recurring jobs, the maintenance pause, queue pauses, runtime throttle limits and " +
+            "recurring-job pauses may have been lost and are back at their defaults: a paused code-defined recurring job " +
+            "is Active again. Nodes do not keep copies of them, so set again whatever is still needed. The reset is " +
+            "recorded in the store as unacknowledged and keeps every node that uses the store Degraded until an operator " +
+            "acknowledges it on the dashboard.")]
+    public static partial void StoreResetStateLost(ILogger logger, string @namespace, DateTimeOffset resetAt);
+
+    [LoggerMessage(EventId = 4321, EventName = "StoreResetRecordRestored", Level = LogLevel.Warning,
+        Message = "The record of the reset of the Redis store in the namespace {Namespace} at {ResetAt}, which no operator " +
+            "has acknowledged, was missing or held an older reset: the store lost data again without a reset being " +
+            "detected, or the record was deleted or evicted. This node, which detected the reset, wrote the record again " +
+            "as unacknowledged, so nodes stay Degraded until an operator acknowledges it on the dashboard.")]
+    public static partial void StoreResetRecordRestored(ILogger logger, string @namespace, DateTimeOffset resetAt);
+
+    [LoggerMessage(EventId = 4322, EventName = "StoreResetAcknowledged", Level = LogLevel.Information,
+        Message = "This node found the reset of the Redis store in the namespace {Namespace} at {ResetAt} acknowledged by " +
+            "an operator, and no longer keeps it to write its record again.")]
+    public static partial void StoreResetAcknowledged(ILogger logger, string @namespace, DateTimeOffset resetAt);
 
     [LoggerMessage(EventId = 4330, EventName = "WakeupNotPublished", Level = LogLevel.Warning,
         Message = "This node could not publish a Redis wake-up after a store write. The job store is not affected: other " +

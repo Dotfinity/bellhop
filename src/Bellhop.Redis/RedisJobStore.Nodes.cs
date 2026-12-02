@@ -20,8 +20,9 @@ internal sealed partial class RedisJobStore
     /// The node's registration is the registry's entry scored by the heartbeat's time; the heartbeat also removes every
     /// registration older than StaleNodeAge, so any node's heartbeat lets a stopped node go, and a node let go during a
     /// long pause registers again with its next heartbeat. On a worker node the call then runs the duties of the generation
-    /// marker, as a claim does; a duty that fails is logged (GenerationDutyFailed) and does not fail the recorded heartbeat,
-    /// and the next call runs it again.
+    /// marker, as a claim does, and, while the node remembers a reset it detected, checks the reset record: writes it
+    /// again when it is missing or holds an older reset, and forgets the reset once it is acknowledged. A duty that fails
+    /// is logged (GenerationDutyFailed) and does not fail the recorded heartbeat, and the next call runs it again.
     /// </remarks>
     public async Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct)
     {
@@ -50,6 +51,7 @@ internal sealed partial class RedisJobStore
         try
         {
             await RunGenerationDutiesAsync(database, now).ConfigureAwait(false);
+            await CheckResetRecordAsync(database, now).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
