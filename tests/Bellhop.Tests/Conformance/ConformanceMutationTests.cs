@@ -1,0 +1,61 @@
+using Bellhop.Storage;
+using Bellhop.Storage.Conformance;
+
+namespace Bellhop.Tests.Conformance;
+
+/// <summary>
+/// A store broken on purpose in one area fails the conformance suite: each test runs an area's suites on the in-memory
+/// store through a plain forwarding decorator, where they pass, then through the decorator that breaks the area, where at
+/// least one of their tests fails.
+/// </summary>
+public sealed class ConformanceMutationTests
+{
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "INV-103")]
+    public Task AClaimWithoutItsAtomicGuard_FailsTheClaimSuite() =>
+        BrokenStoreFailsAsync(inner => new UnguardedClaimStore(inner), typeof(ClaimConformance), typeof(ClaimByIdConformance));
+
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "INV-100")]
+    public Task AUniqueKeyCheckedByReadingFirst_FailsTheUniqueKeySuite() =>
+        BrokenStoreFailsAsync(inner => new ReadFirstUniqueKeyStore(inner), typeof(UniqueKeyConformance));
+
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "INV-212")]
+    [Trait("Req", "TECH-45")]
+    [Trait("Req", "SCN-200")]
+    public Task ATriggerWithoutTheCompareAndSet_FailsTheRecurringTriggerSuite() =>
+        BrokenStoreFailsAsync(inner => new UncheckedTriggerStore(inner), typeof(RecurringTriggerConformance));
+
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "TECH-32")]
+    public Task AnIndexThatLosesEntries_FailsTheIndexSuite() =>
+        BrokenStoreFailsAsync(inner => new LossyIndexStore(inner), typeof(JobIndexConformance));
+
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "TECH-30")]
+    public Task ParametersThatAreNotPersisted_FailTheParameterSuite() =>
+        BrokenStoreFailsAsync(inner => new ParameterDroppingStore(inner), typeof(ParameterConformance));
+
+    private static async Task BrokenStoreFailsAsync(Func<IJobStore, IJobStore> broken, params Type[] suites)
+    {
+        var sound = await ConformanceRun.RunAsync(suites, inner => new ForwardingJobStore(inner));
+        var outcomes = await ConformanceRun.RunAsync(suites, broken);
+
+        var failed = outcomes.Where(o => o.Verdict == ConformanceVerdict.Failed).ToList();
+        foreach (var failure in failed)
+        {
+            TestContext.Current.SendDiagnosticMessage(failure.ToString());
+        }
+
+        sound.Where(o => o.Verdict == ConformanceVerdict.Failed).Select(o => o.ToString()).Should()
+            .BeEmpty("the suites pass on the in-memory store behind a decorator that changes nothing, so a failure below is the breakage");
+        sound.Select(o => o.Verdict).Should().Contain(ConformanceVerdict.Passed);
+        failed.Should().NotBeEmpty("a store broken in the area of {0} fails at least one of their tests", string.Join(", ", suites.Select(s => s.Name)));
+    }
+}

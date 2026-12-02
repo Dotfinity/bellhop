@@ -34,6 +34,12 @@ public abstract class StoreConformance
     private protected static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>
+    /// Wraps each store <see cref="CreateStoreAsync"/> creates before a test uses it, so the repository's own tests can run
+    /// the suite on a store whose calls are recorded or that is broken on purpose. The wrapper owns the store it wraps.
+    /// </summary>
+    internal Func<ConformanceStore, ConformanceStore>? StoreWrapper { get; set; }
+
+    /// <summary>
     /// Skips the running test unless the store reports <paramref name="capability"/>, naming the store's type and what the
     /// test would have checked.
     /// </summary>
@@ -76,7 +82,8 @@ public abstract class StoreConformance
     /// <summary>Runs <paramref name="check"/> on a store of its own, once it reports every capability given.</summary>
     private protected async Task StoreCheckAsync(Func<ConformanceStore, Task> check, params StoreCapabilities[] needs)
     {
-        await using var store = await CreateStoreAsync(Ct).ConfigureAwait(false);
+        var created = await CreateStoreAsync(Ct).ConfigureAwait(false);
+        await using var store = StoreWrapper is { } wrap ? wrap(created) : created;
         foreach (var capability in needs)
         {
             await RequireAsync(store, capability, Ct).ConfigureAwait(false);
