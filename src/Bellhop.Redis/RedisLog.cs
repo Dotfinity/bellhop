@@ -29,7 +29,8 @@ internal static partial class RedisLog
 
     [LoggerMessage(EventId = 4304, EventName = "WakeupsNotSubscribed", Level = LogLevel.Warning,
         Message = "This node could not subscribe to the Redis wake-up channels. It finds new work by polling, and " +
-            "tries to subscribe again when it next waits for work, or, for a queue's channel, when it next claims from the queue.")]
+            "tries to subscribe again when it next waits for work, or, for a queue's channel, when it next claims from the " +
+            "queue. It logs this again only after a subscription has succeeded.")]
     public static partial void WakeupsNotSubscribed(ILogger logger, Exception exception);
 
     [LoggerMessage(EventId = 4305, EventName = "WakeupsNotUnsubscribed", Level = LogLevel.Warning,

@@ -57,6 +57,28 @@ public sealed class RedisWakeupsTests : IDisposable
 
     [Fact]
     [Trait("Req", "TECH-63")]
+    [Trait("Req", "REQ-517")]
+    public async Task AFirstSubscriptionThatKeepsFailing_IsLoggedOnce_UntilOneSucceeds_AndTheNextFailureAgain()
+    {
+        var failure = new RedisConnectionException(ConnectionFailureType.UnableToConnect, CommandFlags.None, "The test's Redis is down.", null, CommandStatus.Unknown);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            _fake.FailNextSubscribe(Controls, failure);
+        }
+
+        await using var wakeups = Create();
+
+        var waits = await WaitUntilRetriedAsync(wakeups, Controls, subscribes: 4);
+
+        await Task.WhenAll(waits).WaitAsync(Within, Ct);
+        NotSubscribedLogs().Should().ContainSingle("a failure is logged once per outage, not at every wait that tries again");
+        _fake.FailNextSubscribe(Mail, failure);
+        wakeups.Claimed(["mail"]);
+        await Polling.UntilAsync(() => Task.FromResult(NotSubscribedLogs().Count == 2), "the failure after a subscription succeeded was logged", Within);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-63")]
     public async Task AQueueWhoseSubscriptionFailed_IsSubscribedByTheNextClaim_AndTheNamespaceIsKeptUntilThen()
     {
         await using var wakeups = Create();
@@ -142,16 +164,16 @@ public sealed class RedisWakeupsTests : IDisposable
     private List<LogEntry> NotSubscribedLogs() => [.. _logs.Entries.Where(e => e.EventId.Id == 4304)];
 
     /// <summary>
-    /// Waits, and waits again until a second SUBSCRIBE of <paramref name="failing"/>, whose first one fails, was sent;
-    /// returns the waits.
+    /// Waits, and waits again until the <paramref name="subscribes"/>th SUBSCRIBE of <paramref name="failing"/>, whose
+    /// first ones fail, was sent; returns the waits.
     /// </summary>
-    private async Task<List<Task>> WaitUntilRetriedAsync(RedisWakeups wakeups, string failing)
+    private async Task<List<Task>> WaitUntilRetriedAsync(RedisWakeups wakeups, string failing, int subscribes = 2)
     {
         List<Task> waits = [];
         await Polling.UntilAsync(
             () =>
             {
-                if (_fake.Operations.Count(o => o == "SUBSCRIBE " + failing) == 2)
+                if (_fake.Operations.Count(o => o == "SUBSCRIBE " + failing) == subscribes)
                 {
                     return Task.FromResult(true);
                 }

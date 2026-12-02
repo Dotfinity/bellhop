@@ -19,7 +19,8 @@ namespace Bellhop.Redis;
 /// release at dispose) runs as one step of a chain, after the one before has ended, so no change overtakes another. A
 /// failed first subscription is undone whole and the next wait tries again; a queue whose subscription failed is tried
 /// again by the next claim from it, and the namespace's channel is kept until every claimed queue's is subscribed.
-/// Meanwhile the caller's polling bounds the waits. StackExchange.Redis subscribes again by itself when its subscription
+/// Meanwhile the caller's polling bounds the waits. A failed subscription is logged once until one succeeds, so a Redis
+/// that is down logs once, not at every wait. StackExchange.Redis subscribes again by itself when its subscription
 /// connection returns; the loss and the return are logged.
 /// </para>
 /// </remarks>
@@ -46,6 +47,9 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
     private bool _changeQueued;
     private bool _pending;
     private bool _disposed;
+
+    // Whether a subscription failed and none has succeeded since; only the first failure of such a run is logged.
+    private bool _subscribeFailing;
 
     public RedisWakeups(RedisConnection connection, RedisKeys keys, ILogger logger)
     {
@@ -203,7 +207,7 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
 
             if (!disposed)
             {
-                RedisLog.WakeupsNotSubscribed(_logger, exception);
+                NotSubscribed(exception);
             }
 
             // Undone whole, so the next try adds no second handler or event handler.
@@ -215,6 +219,8 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
 
             return;
         }
+
+        Subscribed();
 
         // Work may have arrived before anything listened.
         Wake();
@@ -242,7 +248,33 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
         catch (Exception exception)
         {
             // The failed queues stay noted and unsubscribed, so the next claim from them tries again.
-            RedisLog.WakeupsNotSubscribed(_logger, exception);
+            NotSubscribed(exception);
+            return;
+        }
+
+        Subscribed();
+    }
+
+    private void NotSubscribed(Exception exception)
+    {
+        lock (_gate)
+        {
+            if (_subscribeFailing)
+            {
+                return;
+            }
+
+            _subscribeFailing = true;
+        }
+
+        RedisLog.WakeupsNotSubscribed(_logger, exception);
+    }
+
+    private void Subscribed()
+    {
+        lock (_gate)
+        {
+            _subscribeFailing = false;
         }
     }
 
