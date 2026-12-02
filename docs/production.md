@@ -196,7 +196,7 @@ On PostgreSQL an event is read only once every transaction that began before it 
 
 **Moving the database to another cluster.** On PostgreSQL each event, and each rule's place among them, is positioned by the server's transaction ids, which belong to that server: a dump restored into another cluster, or a logical replica promoted in its place, has its own, usually lower. Each rule whose place is then ahead of every transaction on the new server is logged once per node as `NotificationEventPositionsAhead` (4003, Error), and alerts none of its once-only events until the new server's transactions pass that place, which may take very long. Nothing is alerted twice meanwhile. To start every rule afresh on the new server, with the alerts nodes stopped, run this in the Bellhop schema (`bellhop` here); events recorded before it that were not yet alerted are then never alerted, as for a new rule. It rewrites every row of the three tables, so run it when the load is low:
 
-```sql
+```
 BEGIN;
 UPDATE bellhop.job_transitions SET xact = NULL WHERE xact IS NOT NULL;
 UPDATE bellhop.jobs SET xact = NULL WHERE xact IS NOT NULL;
