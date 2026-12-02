@@ -19,6 +19,7 @@ namespace Bellhop.Dashboard.Tests.Browser;
 /// </summary>
 public sealed class JobPageBrowserTests(BrowserFixture browser)
 {
+    private const string LinkText = "Open the <b>customer</b>";
     private const string NoLogs = "No log lines were captured for this job.";
     private const string NoProgress = "No progress was reported for this job.";
     private const string Truncated =
@@ -464,6 +465,41 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
         widths[1].Should().Be(375, "the viewport is a phone's");
         widths[0].Should().BeLessThanOrEqualTo(widths[1], "the page fits a 375 px wide screen without scrolling sideways");
     }
+
+    [Fact]
+    [Trait("Req", "REQ-318")]
+    public async Task AJobWithALink_ShowsItsAnchor_WithTheRegisteredTextTheComputedUrlAndNoOpener_AndAJobWithoutShowsNone()
+    {
+        await using var host = await StartLinkedAsync();
+        var linked = await LinkedJobAsync(host, "ana+vip@example.com");
+        var other = await LinkedJobAsync(host, "bo@example.com");
+        var plain = await host.InStateAsync(JobState.Enqueued);
+        await using var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+
+        foreach (var (id, email) in new[] { (linked, "ana+vip@example.com"), (other, "bo@example.com") })
+        {
+            await page.GotoAsync(JobUrl(host, id));
+
+            var link = page.GetByTestId("job-link");
+            await Expect(link).ToHaveTextAsync(LinkText, new LocatorAssertionsToHaveTextOptions { Timeout = DashboardPages.Timeout });
+            await Expect(link).ToHaveAttributeAsync("href", "https://crm.example/customers/" + Uri.EscapeDataString(email));
+            await Expect(link).ToHaveAttributeAsync("rel", "noopener noreferrer");
+            (await link.EvaluateAsync<string>("a => a.tagName")).Should().Be("A");
+        }
+
+        await page.GotoAsync(JobUrl(host, plain));
+        await Expect(DashboardPages.Detail(page)).ToHaveAttributeAsync("data-job-id", plain.Value, DashboardPages.Attribute);
+        await Expect(page.GetByTestId("job-link")).ToHaveCountAsync(0);
+    }
+
+    /// <summary>A host whose dashboard links each welcome job to the customer it is for.</summary>
+    internal static Task<BrowserHost> StartLinkedAsync() =>
+        BrowserHost.StartAsync(dashboard: d => d.AddJobLink<SendWelcomeEmail>(LinkText, job => new Uri("https://crm.example/customers/" + Uri.EscapeDataString(job.Email))));
+
+    /// <summary>A welcome job stored for <paramref name="email"/>, whose page shows a link.</summary>
+    internal static async Task<JobId> LinkedJobAsync(BrowserHost host, string email) =>
+        (await host.Store.CreateJobAsync(new NewJob("send-welcome-email", JsonSerializer.Serialize(new SendWelcomeEmail(email)), "default"), "client", Ct)).JobId;
 
     /// <summary>The graph's node of the job itself, between its parent and batch and its children.</summary>
     private static ILocator ThisJob(IPage page) =>

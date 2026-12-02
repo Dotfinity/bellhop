@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Security.Claims;
 using Bellhop.Hosting;
@@ -34,6 +35,7 @@ internal sealed class MappedDashboard : IMappedDashboard
     private readonly ILogger _logger;
     private readonly Lock _lock = new();
     private readonly List<DashboardGrant> _grants = [];
+    private readonly Dictionary<Type, JobLinkRegistration> _jobLinks = [];
     private bool _readOnly;
     private PermissionPolicies? _policies;
     private DashboardSettings? _settings;
@@ -70,6 +72,25 @@ internal sealed class MappedDashboard : IMappedDashboard
     });
 
     public void AddGrant(DashboardGrant grant) => Configure(() => _grants.Add(grant));
+
+    public void AddJobLink(JobLinkRegistration link) => Configure(() =>
+    {
+        if (!_jobLinks.TryAdd(link.JobType, link))
+        {
+            throw new InvalidOperationException(
+                $"AddJobLink was called twice for the job type {link.JobType.FullName} on the Bellhop dashboard at " +
+                $"{DashboardPath.Display(Path)}; a job type has one link per dashboard.");
+        }
+    });
+
+    /// <summary>The link registered for jobs of <paramref name="jobType"/>; false when there is none.</summary>
+    public bool TryGetJobLink(Type jobType, [NotNullWhen(true)] out JobLinkRegistration? link)
+    {
+        lock (_lock)
+        {
+            return _jobLinks.TryGetValue(jobType, out link);
+        }
+    }
 
     public async Task<string> CheckAsync(CancellationToken ct)
     {

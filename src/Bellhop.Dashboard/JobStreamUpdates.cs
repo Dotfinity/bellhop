@@ -7,7 +7,7 @@ namespace Bellhop.Dashboard;
 /// and whenever its bytes changed; then a <c>log</c> event the first time, with every stored line, and whenever lines
 /// were added, with only those, or the log was cut. Not safe for concurrent use; a stream reads from one tick at a time.
 /// </summary>
-internal sealed class JobStreamUpdates(JobMasking texts, DashboardStoreReads reads)
+internal sealed class JobStreamUpdates(JobMasking texts, ShownJobLink? link, DashboardStoreReads reads)
 {
     private static readonly ImmutableArray<byte> JobEvent = DashboardEventStream.EventHeader("job");
     private static readonly ImmutableArray<byte> LogEvent = DashboardEventStream.EventHeader("log");
@@ -22,7 +22,7 @@ internal sealed class JobStreamUpdates(JobMasking texts, DashboardStoreReads rea
     /// </summary>
     public IReadOnlyList<(ImmutableArray<byte> Header, ReadOnlyMemory<byte> Data)>? Next(JobView view)
     {
-        if (reads.TrySerialize(writer => JobJson.WriteDetail(writer, view, DashboardJobs.MaxChildren, texts, withLog: false)) is not { } job)
+        if (reads.TrySerialize(writer => JobJson.WriteDetail(writer, view, DashboardJobs.MaxChildren, texts, link, withLog: false)) is not { } job)
         {
             return null;
         }

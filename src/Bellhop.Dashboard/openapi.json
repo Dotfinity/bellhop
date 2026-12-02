@@ -1399,7 +1399,8 @@
           "continuationCondition",
           "parent",
           "batchId",
-          "batch"
+          "batch",
+          "link"
         ],
         "properties": {
           "id": {
@@ -1580,6 +1581,17 @@
                 "type": "null"
               }
             ]
+          },
+          "link": {
+            "description": "The link AddJobLink registered for the job's type, to a page of the application's own, with the URL computed from this job; null when its type has none, the function returned none, or the URL could not be shown. Lists show no links.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -1614,7 +1626,8 @@
           "continuationCondition",
           "parent",
           "batchId",
-          "batch"
+          "batch",
+          "link"
         ],
         "properties": {
           "id": {
@@ -1792,6 +1805,17 @@
                 "type": "null"
               }
             ]
+          },
+          "link": {
+            "description": "The link AddJobLink registered for the job's type, to a page of the application's own, with the URL computed from this job; null when its type has none, the function returned none, or the URL could not be shown. Lists show no links.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -1827,6 +1851,27 @@
             "type": "integer",
             "minimum": 0,
             "description": "How many members the batch was created with."
+          }
+        }
+      },
+      "JobLink": {
+        "type": "object",
+        "description": "A link from a job to a page of the application's own.",
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "url"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "The link's text, as the application registered it."
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "An absolute http or https URL, computed from the job; it never holds a value of a [Sensitive] payload member."
           }
         }
       },

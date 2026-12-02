@@ -27,11 +27,11 @@ internal static class JobJson
     }
 
     /// <summary>
-    /// A job's detail, its free texts shown as <paramref name="texts"/> says; with its captured log unless
-    /// <paramref name="withLog"/> is false, as the job's stream sends the log in events of its own. The view's children
-    /// may hold one more than <paramref name="maxChildren"/>, which only says more follow.
+    /// A job's detail, its free texts shown as <paramref name="texts"/> says, with its <paramref name="link"/>; with its
+    /// captured log unless <paramref name="withLog"/> is false, as the job's stream sends the log in events of its own.
+    /// The view's children may hold one more than <paramref name="maxChildren"/>, which only says more follow.
     /// </summary>
-    public static void WriteDetail(Utf8JsonWriter writer, JobView view, int maxChildren, JobMasking texts, bool withLog)
+    public static void WriteDetail(Utf8JsonWriter writer, JobView view, int maxChildren, JobMasking texts, ShownJobLink? link, bool withLog)
     {
         var (job, history, log, children, parent, batch) = view;
         writer.WriteStartObject();
@@ -97,6 +97,18 @@ internal static class JobJson
         writer.WriteEndArray();
         writer.WriteBoolean("moreChildren", children.Count > maxChildren);
         WriteRelations(writer, job, parent, batch);
+        if (link is null)
+        {
+            writer.WriteNull("link");
+        }
+        else
+        {
+            writer.WriteStartObject("link");
+            writer.WriteString("text", link.Text);
+            writer.WriteString("url", link.Url);
+            writer.WriteEndObject();
+        }
+
         writer.WriteEndObject();
     }
 

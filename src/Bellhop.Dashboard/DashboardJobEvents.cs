@@ -10,8 +10,8 @@ namespace Bellhop.Dashboard;
 /// <remarks>
 /// <para>
 /// The job is read before the stream opens, so an id the detail does not show gets the detail's answer: 404 for a
-/// malformed or unknown id or another namespace's, 503 when the store cannot be read. The job's masking is worked out
-/// from that read, once, as its payload never changes.
+/// malformed or unknown id or another namespace's, 503 when the store cannot be read. The job's masking and its link
+/// are worked out from that read, once, as its payload never changes.
 /// </para>
 /// <para>
 /// The log is read again in full on every tick, as the store has no read of only the lines after a given one; only the
@@ -38,7 +38,8 @@ internal sealed class DashboardJobEvents(DashboardJobs jobs, DashboardStoreReads
                 return;
             }
 
-            var updates = new JobStreamUpdates(jobs.MaskingOf(view.Job), reads);
+            var texts = jobs.MaskingOf(view.Job);
+            var updates = new JobStreamUpdates(texts, jobs.LinkOf(view.Job, texts), reads);
             var pending = updates.Next(view);
             if (pending is null)
             {

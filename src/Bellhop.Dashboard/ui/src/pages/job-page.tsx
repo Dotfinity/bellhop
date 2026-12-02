@@ -150,6 +150,13 @@ function Summary({ job }: { job: JobDetail }) {
           <When at={job.retryAt} otherwise="No retry pending" />
         </Field>
         <Field term="Cancellation requested">{job.cancellationRequested ? "Yes" : "No"}</Field>
+        {job.link !== null && /^https?:\/\//i.test(job.link.url) && (
+          <Field term="In the application">
+            <TextLink href={job.link.url} rel="noopener noreferrer" data-testid="job-link" className="break-all">
+              {job.link.text}
+            </TextLink>
+          </Field>
+        )}
       </dl>
     </Part>
   );

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -84,6 +85,48 @@ internal sealed class PayloadMask
         catch (JsonException)
         {
             return UnreadablePayload;
+        }
+    }
+
+    /// <summary>
+    /// The payload with every sensitive member left out, name and value, so a serializer that reads it gives each its
+    /// default: a job read from it holds no sensitive value. The payload as stored when nothing is masked. False, with no
+    /// payload, where <see cref="MaskJson"/> would not show it member by member: the payload cannot be read, or a value has
+    /// a shape none of its types can have, which only the whole value could leave out.
+    /// </summary>
+    public bool TryRemoveSensitive(string payload, [NotNullWhen(true)] out string? withoutSensitive)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        withoutSensitive = null;
+        if (IsEmpty)
+        {
+            withoutSensitive = payload;
+            return true;
+        }
+
+        if (_root is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            using var output = new MemoryStream();
+            using (var writer = new Utf8JsonWriter(output))
+            {
+                if (!TryWriteWithout(writer, document.RootElement, Start()))
+                {
+                    return false;
+                }
+            }
+
+            withoutSensitive = Encoding.UTF8.GetString(output.GetBuffer(), 0, (int)output.Length);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 
@@ -192,6 +235,59 @@ internal sealed class PayloadMask
             default:
                 element.WriteTo(writer);
                 break;
+        }
+    }
+
+    // Walks as WriteMasked does; where that masks a whole value, nothing can be left out member by member.
+    private static bool TryWriteWithout(Utf8JsonWriter writer, JsonElement element, List<PayloadMaskNode> nodes)
+    {
+        if (nodes.Count == 0)
+        {
+            element.WriteTo(writer);
+            return true;
+        }
+
+        if (!Fits(element, nodes))
+        {
+            return false;
+        }
+
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var property in element.EnumerateObject())
+                {
+                    if (IsSensitive(nodes, property.Name))
+                    {
+                        continue;
+                    }
+
+                    writer.WritePropertyName(property.Name);
+                    if (!TryWriteWithout(writer, property.Value, MembersOf(nodes, property.Name)))
+                    {
+                        return false;
+                    }
+                }
+
+                writer.WriteEndObject();
+                return true;
+            case JsonValueKind.Array:
+                var items = ItemsOf(nodes, JsonTypeInfoKind.Enumerable);
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray())
+                {
+                    if (!TryWriteWithout(writer, item, items))
+                    {
+                        return false;
+                    }
+                }
+
+                writer.WriteEndArray();
+                return true;
+            default:
+                element.WriteTo(writer);
+                return true;
         }
     }
 

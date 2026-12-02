@@ -1,5 +1,7 @@
 using System.Runtime.CompilerServices;
+using Bellhop.Jobs;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Bellhop.Dashboard;
 
@@ -20,6 +22,9 @@ namespace Bellhop.Dashboard;
 /// </remarks>
 public sealed class BellhopDashboardConventionBuilder : IEndpointConventionBuilder
 {
+    /// <summary>The longest text a job link may have, in characters (<see cref="AddJobLink{TJob}"/>).</summary>
+    public const int MaxLinkTextLength = 100;
+
     internal BellhopDashboardConventionBuilder(MappedDashboard dashboard)
     {
         Dashboard = dashboard;
@@ -137,6 +142,75 @@ public sealed class BellhopDashboardConventionBuilder : IEndpointConventionBuild
         ThrowIfAnyBlank(copy, nameof(allowedValues));
         Dashboard.AddGrant(DashboardGrant.ForClaim(permission, claimType, copy));
         return this.RequireAuthorization();
+    }
+
+    /// <summary>
+    /// Shows a link on the page of each job of type <typeparamref name="TJob"/>, to a page of the application's own: for
+    /// an order job, the order. The link has <paramref name="text"/> as its text, and goes to the URL
+    /// <paramref name="url"/> computes from the job, read from its stored payload each time its page is opened, so two
+    /// jobs can link to different places. A job stored under the type's name or one of its aliases gets the link.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The page shows no link where <paramref name="url"/> returns null. It shows none either, and logs a warning, where
+    /// the payload cannot be read or <paramref name="url"/> throws (DashboardJobLinkFailed, 3017), or where the URL is
+    /// not an absolute http or https URL, or depends on a [Sensitive] member of the job's payload, whose values the
+    /// dashboard masks (DashboardJobLinkRefused, 3018, which never quotes the URL). The page still shows the rest of the
+    /// job.
+    /// </para>
+    /// <para>
+    /// For a job type with [Sensitive] members, <paramref name="url"/> is called twice: with the job as stored, and with
+    /// the job read from its payload without those members, which then have their defaults, null even where the type
+    /// does not allow it. The link is shown only when both give the same URL, so a URL computed from a [Sensitive] value,
+    /// in any encoding, is never shown. This fails closed: a function that reads a [Sensitive] member for anything, even
+    /// its length in a guard, and so throws or returns another URL without it, shows no link, and neither does one whose
+    /// URL varies from call to call, such as with a nonce or a timestamp. Side effects of the function run twice. Where
+    /// it throws, DashboardJobLinkFailed logs only the exception's type, as its message could quote a [Sensitive] value;
+    /// for other types it logs the exception. Compute the URL from members that are not [Sensitive], the same way on
+    /// every call, and without side effects.
+    /// </para>
+    /// <para>
+    /// Lists show no links: they read no payloads. HTTP jobs get none. The node that serves the dashboard reads the
+    /// payload, so it must register <typeparamref name="TJob"/> with AddBellhop, also where it runs no worker.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// app.MapBellhopDashboard("/jobs")
+    ///     .RequireAuthorization("Operators")
+    ///     .AddJobLink&lt;OrderJob&gt;("Open the order", job => new Uri($"https://shop.example/orders/{job.OrderId}"));
+    /// </code>
+    /// </example>
+    /// <typeparam name="TJob">A job type registered on this node with AddBellhop.</typeparam>
+    /// <param name="text">The link's text, shown as it is given: not blank, at most <see cref="MaxLinkTextLength"/> characters.</param>
+    /// <param name="url">Computes the URL of a job's link; null for no link.</param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="text"/> or <paramref name="url"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="text"/> is blank or longer than <see cref="MaxLinkTextLength"/>.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// <typeparamref name="TJob"/> is not a job type registered on this node, it already has a link on this dashboard, or
+    /// the host has started.
+    /// </exception>
+    public BellhopDashboardConventionBuilder AddJobLink<TJob>(string text, Func<TJob, Uri?> url)
+        where TJob : notnull
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        ArgumentNullException.ThrowIfNull(url);
+        if (text.Length > MaxLinkTextLength)
+        {
+            throw new ArgumentException($"A job link's text has at most {MaxLinkTextLength} characters; this one has {text.Length}.", nameof(text));
+        }
+
+        if (Dashboard.Services.GetService<JobRegistry>() is not { } registry || !registry.TryGet(typeof(TJob), out _))
+        {
+            throw new InvalidOperationException(
+                $"The job type {typeof(TJob).FullName} is not registered on this node, so the Bellhop dashboard at " +
+                $"{DashboardPath.Display(Dashboard.Path)} cannot read its jobs to link them. Register it with " +
+                $"AddBellhop(bellhop => bellhop.AddJob<{typeof(TJob).Name}, ...>()), also on a node that runs no worker.");
+        }
+
+        Dashboard.AddJobLink(new JobLinkRegistration(typeof(TJob), text, job => url((TJob)job)));
+        return this;
     }
 
     private static void ThrowIfNotALevel(DashboardPermission permission)

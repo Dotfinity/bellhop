@@ -61,6 +61,30 @@ public sealed class AccessibilityBrowserTests(BrowserFixture browser)
         }
     }
 
+    [Theory]
+    [InlineData("light")]
+    [InlineData("dark")]
+    [Trait("Req", "NFR-50")]
+    [Trait("Req", "REQ-318")]
+    public async Task AJobPageWithALink_FindsNoViolation(string theme)
+    {
+        await using var host = await JobPageBrowserTests.StartLinkedAsync();
+        var id = await JobPageBrowserTests.LinkedJobAsync(host, "ana@example.com");
+        await using var context = await browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ColorScheme = theme == "dark" ? ColorScheme.Dark : ColorScheme.Light,
+            ReducedMotion = ReducedMotion.Reduce,
+        });
+        var page = await context.NewPageAsync();
+        await page.GotoAsync(host.DashboardUrl + "#/jobs/" + id.Value);
+        await Expect(page.GetByTestId("job-link")).ToBeVisibleAsync(DashboardPages.Visible);
+
+        var result = await page.RunAxe(new AxeRunOptions { RunOnly = new RunOnlyOptions { Type = "tag", Values = WcagTags } });
+
+        result.Violations.Should().BeEmpty(
+            "{0}: {1}", theme, string.Join("; ", result.Violations.Select(v => $"{v.Id} ({v.Impact}): {v.Help} at {string.Join(", ", v.Nodes.Select(n => n.Html))}")));
+    }
+
     [Fact]
     [Trait("Req", "NFR-50")]
     public async Task TheScan_ReportsAViolationOnThePage_SoTheCheckAboveCanFail()

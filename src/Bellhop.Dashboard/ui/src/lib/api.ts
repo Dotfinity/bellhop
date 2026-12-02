@@ -191,6 +191,8 @@ export interface JobDetail extends Omit<JobSummary, "progress"> {
   parent: JobSummary | null;
   batchId: string | null;
   batch: JobBatch | null;
+  // A link AddJobLink registered for the job's type, to a page of the application's own.
+  link: { text: string; url: string } | null;
 }
 
 export type ContinuationConditionName = "onSuccess" | "onFailure" | "onCompletion" | "onBatchSucceeded" | "onBatchCompleted";

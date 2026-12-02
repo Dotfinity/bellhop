@@ -90,4 +90,16 @@ internal static partial class DashboardLog
             "view, and once they decide the levels its authorization requirement grants none of its own. Grant operate with " +
             "RequireRole or RequireClaim, or call ReadOnly() to say that nobody operates it.")]
     public static partial void NoOperateGrant(ILogger logger, string path);
+
+    // The exception is null where it is the application's own for a job type with [Sensitive] members: its message could
+    // quote one of their values. Its type is always given.
+    [LoggerMessage(EventId = 3017, EventName = "DashboardJobLinkFailed", Level = LogLevel.Warning,
+        Message = "The Bellhop dashboard at {Path} shows no link on the page of a {JobName} job: its payload could not be " +
+            "read, or the function given to AddJobLink threw, with {ExceptionType}.")]
+    public static partial void JobLinkFailed(ILogger logger, string path, string jobName, string exceptionType, Exception? exception);
+
+    [LoggerMessage(EventId = 3018, EventName = "DashboardJobLinkRefused", Level = LogLevel.Warning,
+        Message = "The Bellhop dashboard at {Path} shows no link on the page of a {JobName} job: the URL the function given " +
+            "to AddJobLink computed {Reason}.")]
+    public static partial void JobLinkRefused(ILogger logger, string path, string jobName, string reason);
 }

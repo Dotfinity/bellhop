@@ -13,7 +13,7 @@ namespace Bellhop.Dashboard;
 /// alias. The dashboard cannot know the type of a name this node does not register, so it shows such a job as stored: a
 /// node that serves the dashboard should register the job types it shows.
 /// </remarks>
-internal sealed class DashboardJobs(DashboardStoreReads reads, JobRegistry jobs, PayloadMasks masks)
+internal sealed class DashboardJobs(DashboardStoreReads reads, JobRegistry jobs, PayloadMasks masks, JobLinks links)
 {
     public const string IdParameter = "id";
 
@@ -59,7 +59,8 @@ internal sealed class DashboardJobs(DashboardStoreReads reads, JobRegistry jobs,
             }
 
             var texts = MaskingOf(view.Job);
-            await reads.RespondAsync(context, writer => JobJson.WriteDetail(writer, view, MaxChildren, texts, withLog: true)).ConfigureAwait(false);
+            var link = links.For(view.Job, texts);
+            await reads.RespondAsync(context, writer => JobJson.WriteDetail(writer, view, MaxChildren, texts, link, withLog: true)).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
 
@@ -93,6 +94,9 @@ internal sealed class DashboardJobs(DashboardStoreReads reads, JobRegistry jobs,
 
     /// <summary>How the dashboard shows the job's payload and free texts, by the mask of the type this node registers for it.</summary>
     public JobMasking MaskingOf(JobInfo job) => JobMasking.For(job, MaskFor(job));
+
+    /// <summary>The job's link, computed from its payload, which never changes; null when it has none or none can be shown.</summary>
+    public ShownJobLink? LinkOf(JobInfo job, JobMasking texts) => links.For(job, texts);
 
     /// <summary>The 404 of a malformed id or one that names no stored job.</summary>
     public static Task NotFoundAsync(HttpContext context) =>

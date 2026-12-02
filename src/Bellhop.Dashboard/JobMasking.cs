@@ -27,6 +27,9 @@ internal sealed class JobMasking
     /// <summary>The payload as the dashboard shows it.</summary>
     public string Payload { get; }
 
+    /// <summary>Whether the payload may hold [Sensitive] values that cannot be told apart, so every free text is withheld.</summary>
+    public bool Withheld => _withheld;
+
     /// <summary>The masking of <paramref name="job"/> by <paramref name="mask"/>, its type's.</summary>
     public static JobMasking For(JobInfo job, PayloadMask mask)
     {

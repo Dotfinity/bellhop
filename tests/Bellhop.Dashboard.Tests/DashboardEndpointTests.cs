@@ -6,6 +6,7 @@ using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Notifications;
 using Bellhop.Storage;
+using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -390,6 +391,44 @@ public sealed class DashboardEndpointTests
             .Should().BeEquivalentTo(Enum.GetValues<BatchState>().Select(BatchStateText.ToText));
         (await Json.ReadAsync(await app.GetAsync("/jobs/api/jobs/" + batch.Members[0].JobId.Value))).GetProperty("batch").ValueKind
             .Should().Be(JsonValueKind.Object, "the walk above reached the batch's schema");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-92")]
+    [Trait("Req", "REQ-318")]
+    public async Task AJobWithALinkAndOneWithout_AnswerWithTheDocumentedProperties_InTheDetailAndTheStream()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = TestApp.Create(
+            "Development",
+            a => a.MapBellhopDashboard(TestApp.Path).AddJobLink<SendWelcomeEmail>("Open the customer", job => new Uri($"https://crm.example/customers/{Uri.EscapeDataString(job.Email)}")),
+            b => b.AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>(),
+            recordingStore: false);
+        await app.StartAsync();
+        var store = app.App.Services.GetRequiredService<IJobStore>();
+        var linked = (await store.CreateJobAsync(new NewJob("send-welcome-email", "{\"Email\":\"ana@example.com\"}", "default"), "client", ct)).JobId;
+        var plain = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", ct)).JobId;
+        var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
+        var schemas = document.GetProperty("components").GetProperty("schemas");
+        var detailSchema = Resolve(
+            document.GetProperty("paths").GetProperty("/jobs/{id}").GetProperty("get").GetProperty("responses").GetProperty("200")
+                .GetProperty("content").GetProperty("application/json").GetProperty("schema"),
+            schemas);
+
+        foreach (var (id, kind) in new[] { (linked, JsonValueKind.Object), (plain, JsonValueKind.Null) })
+        {
+            var detail = await Json.ReadAsync(await app.GetAsync("/jobs/api/jobs/" + id.Value));
+            await using var stream = await app.OpenJobStreamAsync(id);
+            var job = await stream.NextEventAsync("job");
+
+            detail.GetProperty("link").ValueKind.Should().Be(kind, "the walk reaches the link's schema and its null");
+            ShouldMatch(detail, detailSchema, schemas, $"the detail of {id}");
+            ShouldMatch(job, schemas.GetProperty("JobStreamDetail"), schemas, $"the job event of {id}");
+            job.GetProperty("link").GetRawText().Should().Be(detail.GetProperty("link").GetRawText(), "the stream carries the detail's link");
+        }
+
+        var text = schemas.GetProperty("JobLink").GetProperty("properties").GetProperty("text");
+        text.GetProperty("maxLength").GetInt32().Should().Be(BellhopDashboardConventionBuilder.MaxLinkTextLength, "the document bounds the text as AddJobLink does");
     }
 
     [Fact]

@@ -277,6 +277,8 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 3014 | DashboardActionFailed | Warning | The Bellhop dashboard action {Action} of {Principal} on {Target} failed, so it may or may not have been made; check its target before running it again. |
 | 3015 | DashboardNextRunsUnavailable | Debug | The Bellhop dashboard at {Path} shows no next runs for the recurring job {RecurringJobName}: this node cannot evaluate its stored schedule. |
 | 3016 | DashboardNoOperateGrant | Warning | No request can operate the Bellhop dashboard at {Path}: its RequireRole and RequireClaim calls grant only view, and once they decide the levels its authorization requirement grants none of its own. Grant operate with RequireRole or RequireClaim, or call ReadOnly() to say that nobody operates it. |
+| 3017 | DashboardJobLinkFailed | Warning | The Bellhop dashboard at {Path} shows no link on the page of a {JobName} job: its payload could not be read, or the function given to AddJobLink threw, with {ExceptionType}. |
+| 3018 | DashboardJobLinkRefused | Warning | The Bellhop dashboard at {Path} shows no link on the page of a {JobName} job: the URL the function given to AddJobLink computed {Reason}. |
 
 ### Bellhop.PostgreSql
 
