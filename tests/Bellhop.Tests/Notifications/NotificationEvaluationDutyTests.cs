@@ -141,6 +141,73 @@ public sealed class NotificationEvaluationDutyTests
     }
 
     [Fact]
+    [Trait("Req", "INV-411")]
+    [Trait("Req", "REQ-438")]
+    public async Task ACheckStartsNoEvaluationOnceAThirdOfTheLeaseHasPassedSinceItsRenewal_StillRunsTheDigests_AndTheNextStartsWithTheFirstRuleNotReached()
+    {
+        var (store, _) = NewStore();
+        var node = JobNode.Create(store, client: false, recordTimers: true, configure: b => b.AddAlerts(a =>
+        {
+            foreach (var name in (string[])["r1", "r2", "r3", "r4"])
+            {
+                a.AddRule(NotificationEvaluationStoreChecks.DeadLetters(name));
+            }
+        }));
+        await using var started = await StartAsync(node);
+        Evaluated(node, 0).Should().Equal(["r1", "r2", "r3", "r4"]);
+
+        // A slow store: each evaluation takes 7 seconds of the node's clock, so the third ends past the 20-second budget.
+        node.Store.BeforeEvaluation = async (_, _) => await Task.Run(() => node.Clock.Advance(TimeSpan.FromSeconds(7)));
+        await RunChecksAsync(node, 1);
+        Evaluated(node, 4).Should().Equal(["r2", "r3", "r4"], "the first check reached every rule, so this one starts one further, and stops at the budget");
+        node.Store.DigestPasses.Should().Be(2, "the digests still run after the budget stopped the rules");
+        node.Logged("NotificationRulesEvaluated")[^1].Value("RuleCount").Should().Be(3);
+
+        await RunChecksAsync(node, 1);
+        Evaluated(node, 7).Should().Equal(["r1", "r2", "r3"], "the next check starts with the first rule the last one did not reach");
+    }
+
+    [Fact]
+    [Trait("Req", "INV-411")]
+    [Trait("Req", "INV-412")]
+    public async Task ARuleWithMoreToFire_IsEvaluatedAgainOnlyWhileTheChecksBudgetLasts()
+    {
+        var (store, _) = NewStore();
+        var node = JobNode.Create(store, client: false, recordTimers: true, configure: b => b.AddAlerts(a => a.AddRule(NotificationEvaluationStoreChecks.DeadLetters())));
+        await using var started = await StartAsync(node);
+        for (var n = 0; n < 500; n++)
+        {
+            await DeadLetterAsync(store);
+        }
+
+        node.Store.BeforeEvaluation = async (_, _) => await Task.Run(() => node.Clock.Advance(TimeSpan.FromSeconds(7)));
+        await RunChecksAsync(node, 1);
+
+        node.Store.Evaluations.Skip(1).Select(e => (e.Result!.Deliveries.Count, e.Result.More)).Should().Equal(
+            [(100, true), (100, true), (100, true)], "after 21 seconds of a 20-second budget no further page is read, though more wait");
+    }
+
+    [Fact]
+    [Trait("Req", "INV-411")]
+    public async Task ACheckThatReachesEveryRule_StartsTheNextCheckOneRuleFurtherOn()
+    {
+        var (store, _) = NewStore();
+        var node = JobNode.Create(store, client: false, recordTimers: true, configure: b => b.AddAlerts(a =>
+        {
+            foreach (var name in (string[])["r1", "r2", "r3"])
+            {
+                a.AddRule(NotificationEvaluationStoreChecks.DeadLetters(name));
+            }
+        }));
+        await using var started = await StartAsync(node);
+
+        await RunChecksAsync(node, 3);
+
+        Enumerable.Range(0, 4).Select(check => string.Join(" ", Evaluated(node, 3 * check).Take(3))).Should().Equal(
+            "r1 r2 r3", "r2 r3 r1", "r3 r1 r2", "r1 r2 r3");
+    }
+
+    [Fact]
     [Trait("Req", "REQ-404")]
     [Trait("Req", "REQ-60")]
     public async Task AWorkerThatStopsCleanly_RecordsTheStopInTheStore()
@@ -303,6 +370,9 @@ public sealed class NotificationEvaluationDutyTests
             await Eventually.Async(() => Checks(node) > done, "the node's notification check was done");
         }
     }
+
+    // The rules the node's evaluations named, from the one at <paramref name="skip"/> on.
+    private static IReadOnlyList<string> Evaluated(JobNode node, int skip) => [.. node.Store.Evaluations.Skip(skip).Select(e => e.Evaluation.Rule.Name)];
 
     // A check ends by starting the wait for the next one; an alerts-only node starts no other timer of that length.
     private static int Checks(JobNode node) => node.Timers!.StartsOf(Interval).Count;
