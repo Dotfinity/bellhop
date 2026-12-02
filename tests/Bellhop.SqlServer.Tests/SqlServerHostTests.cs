@@ -4,6 +4,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 
@@ -131,6 +132,28 @@ public sealed class SqlServerHostTests(SqlServerServer server)
         SecretScan.Find(failure.Which.ToString()).Should().BeEmpty("the failure never quotes the connection string");
         Leaks(logs).Should().BeEmpty();
         (await db.SnapshotAsync()).Should().BeEmpty("the store never connected");
+    }
+
+    /// <summary>
+    /// A password holding an unquoted <c>;</c> splits the string, and SqlClient reads what follows as a keyword, or as a
+    /// value of the keyword before it, which its own message quotes: the store's error says neither.
+    /// </summary>
+    [Theory]
+    [InlineData("Password=Xy7;Qz9wFragment=Wv1", "Qz9wFragment")]
+    [InlineData("Password=Xy7;Pooling=Qz9wFragment", "Qz9wFragment")]
+    [InlineData("Password=Xy7;Qz9wFragment", "Qz9wFragment")]
+    [InlineData("Password=Xy7;Connect Timeout=99999999999999999999", "99999999999999999999")]
+    [Trait("Req", "NFR-41")]
+    public void AConnectionStringSqlClientCannotRead_IsRefused_WithoutQuotingAnyPartOfIt(string tail, string fragment)
+    {
+        var connectionString = $"Server=db.invalid;Database=jobs;User ID=u;{tail}";
+
+        var refused = FluentActions.Invoking(() => new SqlServerJobStore(connectionString, new SqlServerStoreOptions(), NullLoggerFactory.Instance))
+            .Should().Throw<ArgumentException>().Which;
+
+        refused.ParamName.Should().Be("connectionString");
+        refused.ToString().Should().NotContainEquivalentOf(fragment, "a part of the string can be a part of its password");
+        refused.ToString().Should().NotContainEquivalentOf("Xy7");
     }
 
     [Fact]

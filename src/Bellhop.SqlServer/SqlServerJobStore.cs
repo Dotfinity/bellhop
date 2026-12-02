@@ -128,10 +128,9 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 ]);
         }
 
-        // Parsed before anything else exists, so a connection string that cannot be read fails here, and with
-        // SqlClient's own message, which never quotes the string.
-        var pooled = new SqlConnectionStringBuilder(connectionString);
-        var unpooled = new SqlConnectionStringBuilder(connectionString) { Pooling = false };
+        // Parsed before anything else exists, so a connection string that cannot be read fails here.
+        var pooled = ReadConnectionString(connectionString);
+        var unpooled = new SqlConnectionStringBuilder(pooled.ConnectionString) { Pooling = false };
         _connectionString = pooled.ConnectionString;
         _migrationConnectionString = unpooled.ConnectionString;
         _schema = options.Schema;
@@ -155,6 +154,29 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         _namespace = namespaceName;
         _owner = owner;
         _namespaces = owner._namespaces;
+    }
+
+    /// <summary>
+    /// Reads the connection string, refusing one SqlClient cannot read with a message of the store's own. SqlClient's
+    /// message quotes the keyword or value it refused, which can be a part of the password: a password holding an
+    /// unquoted <c>;</c> splits the string there.
+    /// </summary>
+    /// <exception cref="ArgumentException">SqlClient cannot read the connection string.</exception>
+    private static SqlConnectionStringBuilder ReadConnectionString(string connectionString)
+    {
+        try
+        {
+            return new SqlConnectionStringBuilder(connectionString);
+        }
+        catch (Exception exception) when (exception is ArgumentException or FormatException or OverflowException)
+        {
+            // SqlClient's exception is left out, as its message is what would show the string.
+            throw new ArgumentException(
+                "The SQL Server store cannot read the connection string: SqlClient refused a keyword or a value in it. The " +
+                "string is not shown, as it can hold a password; check its keywords, and quote a value that holds a ';' " +
+                "or a '=' as SqlClient's documentation describes.",
+                nameof(connectionString));
+        }
     }
 
     /// <summary>
