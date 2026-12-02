@@ -315,4 +315,135 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: done (2026-12-02)
+
+### What was built
+
+- **The generation marker's life** (`{ns}:generation`: `marker`, `reconciling` = the value being reconciled, `last-reset`):
+  - A shared Lua part, `Scripts/Parts/generation.lua`, begins every script that reads the marker: `claim-job` (both modes), `renew-lease`, `end-runs`, `write-recurring`, `decide-occurrences`, and the new `generation` script (modes `read`, `advance`, `clear`). It takes the node's last-seen value and a worker flag as the call's last three ARGV, and answers `{generation read, reply}`.
+  - For a worker, in the same script as the read: a missing marker with nothing seen writes the first marker, 0, flagged, last-reset = the call's time (REQ-528); a missing marker, or one older than the value seen (flagged or not), is replaced with max(call time, seen + 1), flagged, as value and last-reset (REQ-507). A node without the worker only reads.
+  - While the marker is missing or flagged (REQ-526): a claim claims nothing (claim by id answers `ProcessingControls`); a trigger write does not land (NextRunAt stays, the misfire policy handles the instants after the pause); `StartWaitingOccurrencesAsync` starts nothing; `CreateOccurrenceAsync` (trigger-now) throws. Enqueues are never held.
+- **The node's memory, `RedisGeneration`:** last value seen, the value it reconciles, the re-seed start (server time), an epoch per start, and stamps for calls in flight. On every reply it decides, under one lock with the store's state: a reset (ERROR 4315 `StoreWasReset`), a first marker (INFO 4316 `StoreInitialised`) or a join of a flagged value not older than the value seen (INFO 4317 `StoreReconciliationJoined`), each starting re-seeding and making the store Reconciling; otherwise it remembers the value.
+- **Duties, worker only,** at the start of each claim call and after each node heartbeat, on that call's TIME: clear the flag (REQ-509) once re-seeded for the current epoch and LeaseDuration has passed since the last re-seed start (INFO 4318 `StoreReconciled`); advance an unflagged marker by compare-and-set (REQ-527) once RecurringReconcileInterval has passed since the value seen. An idle worker's claim reads the marker every call (LIV-501). A duty failure after a recorded heartbeat logs 4319 `GenerationDutyFailed` and is retried by the next call.
+- **Core:** internal `IReseedingStore` (`WorkerStarting`, `ReseedPassStarting`, `Reseeded`). The hosted service calls `WorkerStarting` before a non-caller-driven worker starts. `HeartbeatDuty` stamps each pass before its heartbeat and reports it re-seeded once the heartbeat got through and the recurring reconcile pass returned or threw `RecurringJobsLeftException` (new, an AggregateException: every other job was reconciled). Inline execution's "could not claim" text and `JobClaimByIdOutcome.ProcessingControls`'s doc name the Redis pause.
+- **Health (REQ-508):** the store's server reading adds a Degraded reason while Reconciling.
+- **Public API:** `RedisStoreOptions.RecurringReconcileInterval` (TimeSpan, 5 minutes; not positive fails the start naming the option).
+- **Docs:** redis-key-layout (the marker, the part, the generation script, the refusals), event-ids (4315–4319, 2252's text), production (the pause, Degraded), testing (paused claims with Inline execution and the harness).
+- **Tests:** see "How it is proved".
+
+### Decisions
+
+1. **REQ-510 is the core's reconcile pass.** That pass is `HeartbeatDuty` calling `RecurringReconciler.ReconcilePassAsync`, as recurring REQ-203 has it (M1). It runs every LeaseDuration / 3 and already creates again any code-defined job missing from the store. The Redis store therefore adds no second timer, and `RecurringReconcileInterval` times only REQ-527's advance. Trade-off: AC-4's "before 5 minutes … still missing" cannot hold (see For the owner).
+2. **Open question 1, a rollback that brings back a flagged marker.** A node that finished T and reads T flagged again joins T again: it re-seeds, waits one LeaseDuration and clears the flag. No "finished" set is kept, so the flag never stays set for good (LIV-500). A reply stamped before this node finished T is not taken as such a read. Trade-off: one more pause of one LeaseDuration after such a rollback, which the marker cannot tell from no rollback.
+3. **Open question 2, TIME inside a script.** TECH-59 is kept: no script calls TIME. A REQ-507 replacement takes max(the call's TIME, the value seen + 1). That keeps it forward-only for the detecting node even when the server's clock is behind, and the node never detects its own write. An advance lands only when the call's time is above the marker. Trade-off, the residual: a rollback that lands between one node's TIME and its script can be reported a second time by a node that read a later advance. That over-reports; it never misses a loss.
+4. **Open question 3, trigger-now during the pause.** `CreateOccurrenceAsync` throws InvalidOperationException. The message says the Redis store is reconciling after a reset or on a new server and that occurrences are paused until it ends; the caller tries again then. Trade-off: the operator retries; nothing is queued for later.
+5. **Open question 4, which clock.** All three waits are timed by the server's clock: the call's TIME, plus the test offset, against marker values that are server times. These are the LeaseDuration since re-seeding started, the advance interval and the marker's age. This matches lease expiry, which is judged on the store's clock. Trade-off: the wait starts at the detecting call's TIME, a call's latency before the script set the flag.
+6. **Open question 5.** LIV-500 is built as "every code-defined recurring job that a running worker node declares": each worker re-seeds what it declares.
+7. **Open question 6.** Degraded does not fail readiness. Bellhop reports health only; ASP.NET Core's default maps Degraded to 200. Nothing changed.
+8. **Worker only.** A store writes markers, joins and runs the duties only after the hosted service calls `IReseedingStore.WorkerStarting()`, just before a worker that the caller does not drive starts. Hosting REQ-40 holds by construction. A node without the worker only reads the marker, so its claims (Inline execution) wait while the marker is missing or flagged.
+9. **Re-seeding.** A heartbeat pass stamps itself before its heartbeat. It counts as the re-seed of the latest start when its heartbeat got through and its recurring reconcile pass returned or threw `RecurringJobsLeftException`; a pass stamped before the start never counts. That exception means every other job was reconciled and only refused or unevaluable ones were left, so a permanent refusal cannot hold the pause for ever. "The queue registry" is the namespace register (`{_shared}:namespaces`): every heartbeat records it again while the store is Reconciling. `{ns}:queues` comes back with the jobs created or re-created in each queue.
+10. **Where the duties run.** They run on a worker's claim calls (every PollInterval while idle) and after its node heartbeats, on that call's TIME, one call at a time. An idle claim that runs no claim script reads the marker with the `generation` script (LIV-501). A busy node reads it through its lease renewals. The node-heartbeat script itself does not read the marker.
+11. **The pause in each script.** These are the scripts' own checks, so no node state can let a claim through:
+    - A claim claims nothing; a claim by id answers `ProcessingControls`, and Inline execution's text names the pause.
+    - A trigger write does not land: NextRunAt stays where it was, and the misfire policy handles the instants afterwards.
+    - Starting waiting occurrences starts nothing.
+    - Non-trigger recurring writes, which re-seeding needs, are never refused.
+    - A worker that is Reconciling reads only the marker in a claim. It returns no due recurring jobs and starts no waiting occurrences, so a refused trigger cannot make the trigger duty spin.
+12. **Replies decided under one lock, by stamp.** A reply's reset, first marker or join is decided, and the store made Reconciling, under one lock; the end of a reconciliation is decided the same way. Each call is stamped when it is built, for three reasons:
+    - A flagged reply that crossed this node's clear does not re-join the value.
+    - A flagged value one of this node's calls in flight may have written is not joined until that call's reply is in. Replies arrive in any order.
+    - StoreWasReset names the value the detecting call sent.
+13. **The first marker is advanced once its reconciliation ends.** The interval counts from the value seen, and 0 is long past. Trade-off: a node that saw the old marker reports the flush only if it reads within about one LeaseDuration of the first marker, which is the window REQ-528's notes accept.
+14. **A duty that fails after a recorded heartbeat** logs 4319 `GenerationDutyFailed`, and the next call retries it, so the heartbeat is not reported failed. In a claim, the duty's failure fails the claim, which the claim loop logs and backs off.
+15. **Test support** seeds an unflagged marker in every Redis test scope, so the existing suites claim as before. New tests opt out with `SeedsGeneration => false`.
+
+### How it is proved
+
+- **AC-1 (REQ-507):**
+  - `GenerationMarkerScriptTests`: every script that reads the marker, after a flush, an older marker and an older flagged marker, on a worker that saw a value, a fresh worker and a client. The recording shows the write in the same script call as the read.
+  - `ResetDetectionTests`: a reconnection, then a flush; a stopped detector; a rejoin.
+  - `ReconciliationWaitTests`: a second flush while reconciling (SCN-509).
+  - `ConcurrentGenerationReplyTests`: one store's calls crossed around a reset and a clear.
+  - `GenerationPropertyTests`: 5 seeds × no loss / flush / rollback.
+  - `RedisGenerationTests`: 52 unit cases.
+- **AC-2 (REQ-508):** `ReconcilingHealthTests`, through AddBellhopHealthCheck: Degraded while reconciling, on a new server too; Unhealthy wins on the same run; back after the clear.
+- **AC-3 (REQ-509):** `ReconciliationWaitTests`, in real time with LeaseDuration 1–3 s, waits on the server's clock: not before the wait, not before re-seeding, the restart counted from the last start, a flag another node cleared, another value left alone, a flush during the wait.
+- **AC-4 (REQ-510):** `ReconcilingHostTests`: a removed code-defined definition exists again on a worker host, never on a client-only host. The conformance concurrency tests cover two nodes reconciling at once.
+- **AC-5 (REQ-527):** `MarkerAdvanceTests`, in real time: an advance after the interval keeps last-reset and is remembered; none while not Ready, while flagged, or by a non-worker; a flag set just before the advance. The property runs show one advance per value and none while flagged.
+- **AC-6 (REQ-528), AC-11 (SCN-503):** `ResetScenarioTests` and `GenerationMarkerScriptTests`: the first marker at 0, flagged, with no StoreWasReset and no `{ns}:reset` key; claims refused until the clear, then claims run. Two workers on an empty server write one first marker.
+- **AC-7 (REQ-530):** `RedisGenerationTests`, `ResetDetectionTests`, `GenerationMarkerScriptTests`, and the property runs (exactly one StoreWasReset, every worker re-seeds).
+- **AC-8 (REQ-526):** `ClaimPauseTests`. Worker stores and a client store that never reconciles poll ready jobs, a claim by id, a due recurring job and a waiting occurrence through a removed, flagged and older marker. Nothing is claimed, created or started before the clear, and everything resumes after it; enqueues are accepted.
+- **AC-9, AC-10 (LIV-500, LIV-501):** `ReconcilingHostTests`: an idle worker writes the marker within one PollInterval; with every slot busy, the lease renewal writes it within LeaseDuration / 3; the flag is cleared and claims resume.
+- **AC-12 (SCN-505), AC-13 (SCN-506):** `ResetScenarioTests`, each test named after its scenario.
+- **Core:** `HeartbeatReseedTests` (the stamp before the heartbeat; re-seeded only after a recorded heartbeat and a pass that returned or left jobs) and `WorkerStartingTests` (only a worker the caller does not drive; never a client-only node).
+- **Must keep holding:**
+  - REQ-40: client stores and hosts write, advance and reconcile nothing.
+  - REQ-529: `ResetDetectionTests`, a reconnection while Reconciling.
+  - REQ-503 and REQ-504: `ReconciliationWaitTests`, not logged again when the store becomes Ready.
+  - TECH-62 and TECH-56: the existing claim and layout tests.
+  - NFR-41: the secret scans run over the new log lines.
+- **Mutation checks** made by the test writers, each failing the tests meant to catch it:
+  - The older-than test removed.
+  - The worker-only write removed.
+  - The epoch ignored on Reseeded.
+  - The wait removed, or `>=` changed to `>`.
+  - The claim refusal removed.
+  - An advance allowed on a flagged marker.
+  - HeartbeatDuty re-seeding on any failure.
+  - WorkerStarting called outside the worker check.
+  - The crossing rule disabled.
+  - The pause dropped from decide-occurrences.
+- **Not automated:** a real FLUSHALL, restore or failover (ST-077); a flush is emulated by deleting the scope's keys or the marker, and a rollback by writing an older marker. Also not automated: AC-8's misfire handling of the instants missed during the pause on a host, and open question 3's throw.
+
+### Verified
+
+- **Gate 1** (`bash eng/gate.sh`, tip 9477fd2b on main 53938db8): 11239 tests; 11190 passed, 46 skipped (the existing opt-in and capability skips), 3 failed. Log: `artifacts/gate-final.log`.
+  - **Mine, fixed (tests only, no `src/` change):**
+    - `ReconcilingHostTests.AWorkerWithEverySlotBusy_WritesAMissingMarker_AtItsNextLeaseRenewal`: "Expected … the HSET of the generation key … to contain a single item, but the collection is empty". The test removed the marker before its recording began, so a lease renewal that the earlier clock steps had left due could write the marker again unrecorded. Fixed in 62c0bc02: the marker is removed inside the recording. The test still proves its criterion: the one write of the marker after its removal is recorded, and it is `renew-lease`'s.
+    - `ReconciliationWaitTests.AWorkerThatReseededAtOnce_ClearsTheFlag_…`: "Expected calls … not to be empty because claims ran during the wait". Each recorded claim waits for the server's MONITOR recording to catch up, and under the gate's load the setup outlasted the 3-second wait. Fixed in 62c0bc02: the claim that proves the wait is an unrecorded call made right after the reset and re-seeding. It still shows that claims ran during the wait. The worker had already re-seeded, so only the wait could keep the flag. That claim returned nothing and left the store Reconciling, and the server's clock, read after it returned, was still before the reset's value plus LeaseDuration. Its TIME was read earlier still, so it ran inside the wait. The recorded claims that follow still show that every claim before the wait's end only reads the marker, and that the clear lands at or after it.
+    - The idle-worker test, `ReconcilingHostTests.AnIdleWorker_WritesAMissingMarker_WithinOnePollInterval`, had the same shape as the busy one. It failed once in the targeted runs below with the same message and is fixed the same way in 211c2e77; the write is still the idle claim's `generation` script.
+  - **Outside this story:** `Bellhop.PostgreSql.Tests.DashboardJobsTests.AShutdownRelease_IsReleasedAtShutdown_AndTheNextAttemptReusesItsNumber_AndARequeueStartsAgain`: "Expected (store.PromoteDueJobsAsync(10, "promoter", Ct)) {empty} to contain … "0000000000000000001"" (`JobsApiChecks.cs:476`). The branch changes nothing under PostgreSQL or the dashboard. Added to "To watch" in `stories/bugs-to-fix.md`.
+- **No second gate.** As the coordinator decided, the merge rests on gate 1 and these targeted runs on the fixed tip, 211c2e77:
+  - `ReconciliationWaitTests`, 10 runs one at a time: 7/7 each.
+  - `ReconcilingHostTests`, 10 runs one at a time: 9 of 7/7, and 1 with the idle-worker failure above. It then ran 10 more times after 211c2e77: 7/7 each. Logs: `artifacts/st060-targeted-runs.log`, `artifacts/st060-targeted-runs-2.log`.
+  - Bellhop.Redis.Tests, whole, which runs its classes in parallel (the load the two tests failed under): 1413 total, 1409 passed, 3 skipped (the capability skips), 1 failed. The failure is `RedisWakePublisherTests.ALoggerThatThrows_NeitherStopsLaterPublishes_NorFailsTheDisposal`. Log: `artifacts/redis-tests-full-2.log`.
+  - That test failed the same way in the whole run before the gate (`artifacts/redis-tests-full.log`, tip 9477fd2b) and passed in the gate. Its class passed 8/8 when run alone. ST-060 changes neither the test nor `RedisWakePublisher`, and the test runs over fakes. I could not run the whole project on main to tell whether this branch's extra load makes it likelier: switching this worktree to main's commit was refused by the session's permission check. Added to "To watch" in `stories/bugs-to-fix.md`.
+- **Every commit builds on its own:** `git rebase main --exec "dotnet build Bellhop.slnx -c Release"`, all 28 commits, each with 0 warnings and 0 errors. Log: `artifacts/commit-builds.log`.
+- **Before the gate:** Bellhop.Redis.Tests whole once (1413 total, 1409 passed, 3 skipped, 1 failed: the same `RedisWakePublisherTests` case). While building, only filtered runs, one class at a time.
+- **Reviews:**
+  - Code review (`main...HEAD`): no must-fix. The should-fix findings are fixed, each in its own commit (207b0612..e1f1b0bd, 15933e92, 9477fd2b). They were:
+    - the join and the end of a reconciliation decided apart from the store's state;
+    - a reply crossing the clear;
+    - no test of one store's concurrent calls;
+    - Inline execution's misleading reason;
+    - timing-fragile tests;
+    - a weaker claim attack than its summary.
+    So were the nits: StoreWasReset's seen value, the exception type the re-seed decision relies on, and a failing duty failing a recorded heartbeat.
+  - Security review of `main...HEAD`: nothing at confidence 8 or above. Below the threshold, and not new exposure: a Redis user who can write the namespace's keys can hold the pause, or make the scripts fail with a non-numeric marker; that access already allows FLUSHALL.
+- **Seen and unexplained:** `GenerationPropertyTests` ("flush" case) failed once in a filtered run during the review fixes, just after 28209338. Its output was not kept, so the failing seed and message are unknown. Three later runs of the class passed, and so did the two whole runs and the gate. A reading of the reset, join and clear paths found no flush-only path to zero or two resets. Added to "To watch": next time, first make every failure name its seed.
+- **Containers:** none of this story's runs leave a container behind. `docker ps` showed none after the targeted runs.
+
+### For the owner
+
+- **AC-4 (REQ-510) is not met as written.** Its criteria "before 5 minutes have passed … the removed definition is still missing" and "with 1 minute in place of 5" cannot hold. Recurring REQ-203 (M1) already has the core's reconcile pass re-create a missing code-defined job at every scheduler pass, every LeaseDuration / 3 (decision 1). A removed definition therefore comes back within about 20 s, and `RecurringReconcileInterval` times only REQ-527's advance. REQ-510's wording, or AC-4's criteria, should change with refiner-requirements: for example "within RecurringReconcileInterval" rather than "when it has passed".
+- **The spec answers to record with refiner-requirements:**
+  - Open questions 1–6: decisions 2–7.
+  - Claims by id during the pause answer ProcessingControls; a trigger-now throws.
+  - "The queue registry" is the namespace register (decision 9).
+  - The worker-only hook (decision 8).
+- **Open question 2's residual** (decision 3): a rollback landing between one node's TIME and its script can be reported a second time.
+- **TECH-130's wording, "heartbeat script":** it is read here as the run's lease renewal, which re-creates a run in ST-061. The node-heartbeat script does not read the marker, so a busy node detects a flush through its renewals, on the same interval.
+- **A server no worker has initialised pauses Inline execution and the test harness.** Both are clients or caller-driven: they never write the first marker, so on a fresh server they claim nothing until a worker node has run one reconciliation. The texts and docs/testing.md say so; the owner may want a different rule for them.
+- **The first marker (0) is advanced right after its reconciliation ends** (decision 13), so a flush that every running worker missed is reported only by a node that reads within about one LeaseDuration of the first marker.
+- **A lost reply after a reset** leaves the reset unlogged: the node joins its own value silently. ST-061's reset record, written in the same script, covers it.
+- **Decorators:** a future decorator of the store must forward `IReseedingStore`, as ST-059 asked for `IServerStore`, or the node never becomes a worker store and claims stop on a fresh server.
+- **Cluster:** the marker is one per namespace tag; per-queue markers are ST-064's.
+- **Flaky tests seen outside this story:** `RedisWakePublisherTests.ALoggerThatThrows…`, failing in 2 of 2 whole Debug runs on this branch, and `DashboardJobsTests.AShutdownRelease…` on PostgreSQL. Both are in "To watch".
+
+### Where to look hardest
+
+- `src/Bellhop.Redis/RedisGeneration.cs`: `Observe`, `Crossed`, the stamps and turns, `Finish`, and the lock order (generation, then readiness). This is where a reset could be reported twice, or a flag joined or left wrongly.
+- `src/Bellhop.Redis/RedisJobStore.Generation.cs`: `EvaluateObservedAsync` (Sending, Observe, Settled), the duties and `TryBeginDuty`.
+- `src/Bellhop.Redis/Scripts/Parts/generation.lua` and the scripts that begin with it: the ARGV-last convention, the `{g, reply}` wrapping, and STALE replies that now carry a marker write.
+- `src/Bellhop/Nodes/HeartbeatDuty.cs`: the stamp before the heartbeat and `RecurringJobsLeftException` as the re-seed signal.
+- The real-time tests (`ReconciliationWaitTests`, `MarkerAdvanceTests`, `ReconcilingHostTests`, `ResetScenarioTests`, `ReconcilingHealthTests`): they now wait on the server's clock; watch them in the next gates.

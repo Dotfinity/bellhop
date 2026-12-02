@@ -22,6 +22,33 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ## To watch
 
+### Redis: `GenerationPropertyTests.RandomRuns_ReportOneResetPerDetectedLoss_AndNoneWithout_AndAdvanceOnlyUnflaggedValuesOnce(loss: "flush")`, one unexplained failure
+
+- **Seen:** once, on 2026-12-02, in a filtered run during ST-060's review fixes (`story/st-060`), just after the commit that stamps each generation call (28209338). Its output was not kept, so the message and the failing seed are not known.
+- **Known:**
+  - Three later runs of the class passed 3 of 3, and so did two whole Bellhop.Redis.Tests runs and ST-060's gate.
+  - A reading of the reset, join and clear paths found no way for a flush run alone to give zero resets or two.
+  - The runs make no overlapping calls on one store, so the rule for crossed replies does not come into play.
+  - An unconfirmed guess: under load, a late connection event from StackExchange.Redis, or the 30-second timeout in the run's reconnection step.
+- **If it comes back:** first make every failure name its seed. Today only the per-seed reset count names it; a timeout thrown inside a run, and the coverage checks after the loop, do not. Wrap each seed's run so that any failure carries `seed <n>`, then replay that seed.
+
+### Redis notifications: `RedisWakePublisherTests.ALoggerThatThrows_NeitherStopsLaterPublishes_NorFailsTheDisposal`
+
+- **Seen:** twice on 2026-12-02, in both whole Debug runs of Bellhop.Redis.Tests on ST-060's branch. The logs are `.claude/worktrees/st-060/artifacts/redis-tests-full.log` and `.claude/worktrees/st-060/artifacts/redis-tests-full-2.log`.
+- **Failure:** "System.TimeoutException : Timed out waiting until a later write published again, though the logger threw." (`RedisWakePublisherTests.cs:179`), after its 10-second wait.
+- **Known:**
+  - It passed in ST-060's gate (a Release build), and its class passed 8 of 8 when run alone.
+  - ST-060 changes neither the test nor `RedisWakePublisher`. The test runs ST-063's `RedisNotifyingJobStore` over `FakePublishes` and an `InMemoryJobStore`.
+  - Not investigated. Whether ST-060's added tests make it likelier under the project's parallel load was not checked: the whole project was not run on main's commit.
+- **If it comes back:** run the whole project on main's commit to see whether it fails there too, then look at what the publisher waits for after a failed PUBLISH whose log line threw.
+
+### PostgreSQL: `DashboardJobsTests.AShutdownRelease_IsReleasedAtShutdown_AndTheNextAttemptReusesItsNumber_AndARequeueStartsAgain`
+
+- **Seen:** ST-060's gate 1, on 2026-12-02. The log is `.claude/worktrees/st-060/artifacts/gate-final.log`.
+- **Failure:** "Expected (store.PromoteDueJobsAsync(10, "promoter", Ct)) {empty} to contain Bellhop.Jobs.JobId { Value = "0000000000000000001" }" (`tests/Bellhop.Dashboard.Tests/JobsApiChecks.cs:476`, through `PostgresJobsApi.RunAsync`).
+- **Known:** seen once, and not investigated. ST-060 changes nothing under PostgreSQL or the dashboard. An empty promotion suggests the check ran before the released job's due time by the database's clock.
+- **If it comes back:** check whether the test waits for the job's due time by the store's clock before it promotes.
+
 ### SQL Server 2025 test container crashes while starting
 
 - **Seen:** three times on 2026-12-02.
