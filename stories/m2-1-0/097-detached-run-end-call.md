@@ -51,7 +51,7 @@ No production code changed. Three tests:
   - once the hook lifts, the next renewal is refused (`LeaseRenewalRefused`), and the core logs `HandlerLostLease` while the handler still runs;
   - on release, the end call writes the minimal record: Succeeded, or DeadLettered for the failure; one history entry, reason `RecreatedAfterReset`, the host's node; 4325 once, after 2089; the run forgotten; no `JobCompletionRefused`.
   - It replaces `RunOutcomeRecordTests.Scn510_…WhenItsHandlerEndsBeforeItsNextRenewal`, which called the store directly and carried the wrong comment that the core never ends a detached run.
-- **Conformance, every store:** `ClaimConformance.OnceAnotherNodeReclaimedAJob_EveryEndUnderTheOldTokenIsRefused_AndLeavesTheReclaimsRecordAsItWas`.
+- **Conformance, every store:** `ClaimConformance.OnceAnotherNodeReclaimedAJob_EveryWriteUnderTheOldTokenIsRefused_AndLeavesTheReclaimsRecordAsItWas`. `ConformanceMutationTests.AStaleCancelAnsweredAsWritten_FailsTheClaimSuite` shows it fails a store that answers a refused cancel as written (`StaleCancelAcceptingStore`); no other claim check sends a cancel.
   - In each round, a job is claimed on the suite's store, its lease expires and is recovered, and another node's store re-claims it.
   - Then one write under the old token, on the store that made the old claim: succeed, succeed with a result (stores with ResultStorage), retry, dead-letter, cancel, release, set progress or renew.
   - That write is refused and leaves the job (compared in full), its history (strict order) and its result as the re-claim holds them. The re-claim then renews and succeeds.
@@ -62,3 +62,47 @@ No production code changed. Three tests:
   - no lease, unique key or concurrency slot is held;
   - both stores have forgotten their runs.
   - The test's comment says it pins an open race, not a wanted outcome.
+
+### Decisions
+
+1. **Narrowed to tests, the core unchanged** (the coordinator, 2026-12-03). The owner approved sending an end call that was not being sent; it was already sent. Removing the detached run's retry, its fallback cancel and its release at shutdown, or lowering its log levels, would change M1 behaviour that ST-017, ST-018 and the jobs specs decided, so these are findings for the owner (below), not changes.
+2. **The stale-end race keeps the Redis semantics.** Mode `outcome` writes only while the job's hash is missing, so a re-claim whose record exists is never overwritten (the conformance check, on every store). The case a flush also erases the re-claim is pinned as it behaves and left to the owner; both ways out ST-061 listed change Redis semantics, and the second loses SCN-510's outcome.
+3. **SCN-510 through a host, not the store.** The test blocks the run's own calls through a hooked connection instead of pausing the host, so the core's real path (refused renewal, `LostLeaseAsync`, the handler running on, `RunJobAsync`'s end) is what records the outcome.
+4. **One round per stale write** in the conformance check (review): on Redis the first refused end forgets the run, so a single round would have met a remembered run only once.
+
+### Blast radius
+
+- **Production:** none. No runtime, event, metric, history, log or store change.
+- **`Bellhop.Storage.Conformance` (a published package):** one more public test in `ClaimConformance`, run by every suite that derives it: the in-memory store, SQLite, PostgreSQL, SQL Server (both isolation suites), Redis, the RedisNotifications decorators and the acceptance apps. A third-party store that accepts any write under a token another claim replaced now fails it, which is the point.
+- **Tests:** the Redis scenario class's private `WorkerHost` gained an optional multiplexer; one Redis test replaced; one mutation double added.
+- **Mapped, unchanged** (for the findings below): the run's end paths in `ClaimLoop` (`SucceedAsync`, `FailAsync` with its fallback `MarkJobCancelledAsync`, `CancelAsync`, all through `RecordAsync` and `EarlierTryMarkedAsync`; the shutdown check's `SettleAtShutdownAsync` with `ReleaseAsync` and `CancelAtShutdownAsync`); `InlineRunner`'s own ends (no lease to lose); what fires only after a write that lands (OnSucceeded/OnFailed/OnDeadLettered/OnCancelled, continuations, `bellhop.jobs.succeeded`/`retried`/`dead_lettered`/`interrupted`, the outcome logs); what fires at the handler's end whatever the write does (`bellhop.jobs.execution.duration`, `bellhop.jobs.failed`, the health failure rate, `JobExecutionFailed`/`JobTimedOut`); and each store's stale-token refusal: the SQL stores and the in-memory store by the token in the write's condition, Redis by the hash's `lease-token` in `EndRunAsync`, or, with the hash missing and the run remembered, mode `outcome`.
+
+### Verified
+
+- Targeted runs, one at a time, by method, after the review fixes: the SCN-510 host test 2/2 (Redis); the conformance check 1/1 on each of the in-memory store, SQLite, Redis and PostgreSQL; the race pin 1/1; the mutation test 1/1. Every touched project builds with 0 warnings.
+- Code review (`main...HEAD`): no must-fix; the four should-fix items and the nits are fixed in their own commits (9b10317a, 994fc04c, 186687b7, a84df2ea).
+- Security review (`main...HEAD`): nothing found; the diff is tests, the conformance check (constants only, store contract calls only) and story files.
+- Gate: not yet run (night; after 08:00 with the coordinator's go-ahead). SQL Server not yet run.
+
+### Spec wording for the owner (refiner-requirements)
+
+- **jobs A-20** says a node whose run lost its lease "makes no shutdown write for that job". Today it sends a release and then a cancel, both refused (finding 3). Either the code skips such runs at the shutdown check, or A-20 reads "makes no shutdown write that changes the job".
+- **REQ-191, A-18, INV-128:** consistent with today's behaviour (the refused end logs INV-128's stale-completion warning, 2034).
+- **redis REQ-521 and SCN-510's note:** hold, now proved end to end.
+
+### For the owner
+
+- **Today's handling of a detached run's end** (findings, nothing changed):
+  1. `RecordAsync` tries a lease-lost run's failed end again every PollInterval while the node's lease reckoning, counted from the last renewal that answered, has time left.
+  2. `FailAsync` follows a refused retry or timeout with `MarkJobCancelledAsync`, so a detached run's failure can make two end calls.
+  3. The shutdown check takes a lease-lost run whose handler still runs and sends a release, then a cancel, both refused, logged as `JobReleaseRefused` (A-20 above).
+  4. A refused detached end logs `JobCompletionRefused` (2034, Warning) after `HandlerLostLease` (2089) already warned; its failure still counts in `bellhop.jobs.failed`, the duration histogram and the health failure rate.
+- **2089's text** (and docs/event-ids.md) says that whatever the lease-lost handler "returns or throws is ignored". On Redis its end can be kept as a minimal record; elsewhere it is refused. Worth a wording fix.
+- **The stale-end race stays open:** when a flush erases B's live re-claim too, A's stale end writes the minimal record; B's renewal is refused and B is detached, so its handler runs on against a finished job. Ways out are ST-061's (a live run's re-creation replacing a minimal record written under an older claim number while flagged; or `outcome` refusing when the run's lease had passed before the reset, losing SCN-510's outcome in that window).
+- **A kept failure is DeadLettered while the core logs a scheduled retry** (ST-061's item, unchanged).
+
+### Where to look hardest
+
+- `tests/Bellhop.Redis.Tests/ResetRecoveryScenarioTests.cs`, the SCN-510 host test: real time, a 2 s lease, waits on the reconciliation's end and the server's clock passing the remembered lease end. Watch it in the gate.
+- `src/Bellhop.Storage.Conformance/Checks/ClaimRaceChecks.cs`, the per-round check on PostgreSQL and SQL Server, whose `ExpireLeaseAsync` moves stored times across rounds; SQL Server first runs in the gate.
+- `RunOutcomeRecordTests`' race pin: it asserts an outcome the owner may want changed.
