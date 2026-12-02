@@ -24,7 +24,7 @@ public sealed class RedisStoreContractTests
     public void RedisStore_IsReachedThroughTheStoreContractAlone()
     {
         var store = typeof(RedisJobStore);
-        store.GetInterfaces().Should().BeEquivalentTo([typeof(IJobStore), typeof(IJobIndex), typeof(IServerStore), typeof(IReseedingStore), typeof(IAsyncDisposable), typeof(IDisposable)]);
+        store.GetInterfaces().Should().BeEquivalentTo([typeof(IJobStore), typeof(IJobIndex), typeof(IServerStore), typeof(IReseedingStore), typeof(IResetRecordingStore), typeof(IAsyncDisposable), typeof(IDisposable)]);
 
         var implemented = store.GetInterfaces().SelectMany(i => store.GetInterfaceMap(i).TargetMethods).ToHashSet();
         store.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
