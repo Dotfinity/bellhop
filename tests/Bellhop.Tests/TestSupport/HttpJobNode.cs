@@ -101,7 +101,7 @@ internal sealed class HttpJobNode : IAsyncDisposable
     public async Task<JobId> EnqueueAsync(HttpRequestJob job, EnqueueOptions? options = null) =>
         (await Client.EnqueueAsync(job, options, TestContext.Current.CancellationToken)).JobId;
 
-    /// <summary>Enqueues the job and moves the node's clock on until it is in <paramref name="until"/>.</summary>
+    /// <summary>Enqueues the job and runs it until it is in <paramref name="until"/>, as <see cref="RunUntilAsync(JobId, JobState)"/> does.</summary>
     public async Task<JobId> RunAsync(HttpRequestJob job, JobState until, EnqueueOptions? options = null)
     {
         var id = await EnqueueAsync(job, options);
@@ -109,9 +109,30 @@ internal sealed class HttpJobNode : IAsyncDisposable
         return id;
     }
 
-    public Task RunUntilAsync(JobId id, JobState state) => RunUntilAsync(() => Job(id).State == state, $"job {id} is {state}");
+    /// <summary>Moves the node's clock on, while no attempt of the job runs, until it is in <paramref name="state"/>.</summary>
+    public Task RunUntilAsync(JobId id, JobState state) => RunUntilAsync([id], () => Job(id).State == state, $"job {id} is {state}");
 
-    /// <summary>Moves the node's clock on a PollInterval at a time until the condition holds, so its loops keep coming.</summary>
+    /// <summary>
+    /// Moves the node's clock on a PollInterval at a time until the condition holds, but only while none of the jobs is
+    /// processing.
+    /// </summary>
+    /// <remarks>
+    /// An attempt's timeouts, the job's and its request's, run on this clock. Moved while the attempt does real work, the
+    /// clock would let a slow attempt time out: a few hundred milliseconds pass the request's 30 seconds.
+    /// </remarks>
+    public Task RunUntilAsync(IReadOnlyCollection<JobId> ids, Func<bool> condition, string what) =>
+        Eventually.Async(condition, what, () =>
+        {
+            if (!ids.Any(id => Job(id).State == JobState.Processing))
+            {
+                Node.Clock.Advance(Node.PollInterval);
+            }
+        });
+
+    /// <summary>
+    /// Moves the node's clock on a PollInterval at a time until the condition holds, also while an attempt runs, for a
+    /// test that waits for an attempt's timeout to pass or for the node's cancellation watch to read a request.
+    /// </summary>
     public Task RunUntilAsync(Func<bool> condition, string what) =>
         Eventually.Async(condition, what, () => Node.Clock.Advance(Node.PollInterval));
 

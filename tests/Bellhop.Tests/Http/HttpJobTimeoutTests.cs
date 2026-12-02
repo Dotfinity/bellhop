@@ -117,7 +117,7 @@ public sealed class HttpJobTimeoutTests
         // The clock stands still until the request has arrived, so its timeout cannot pass on the way.
         await Eventually.Async(() => server.Requests.Count == 1, "the request reached the server");
         node.Job(id).State.Should().Be(JobState.Processing);
-        await node.RunUntilAsync(id, JobState.Failed);
+        await node.RunUntilAsync(() => node.Job(id).State == JobState.Failed, "the request timed out");
 
         var last = node.LastTransition(id);
         (last.Reason, last.Failure!.ExceptionType).Should().Be((JobTransitionReason.Failed, typeof(TimeoutException).FullName!));
@@ -137,7 +137,8 @@ public sealed class HttpJobTimeoutTests
         await node.Node.RunUntilAsync(() => server.Requests.Count == 1, "the request reached the server");
 
         await node.Client.CancelAsync(id, Ct);
-        await node.RunUntilAsync(id, JobState.Cancelled);
+        // The clock moves while the request waits, so the node's cancellation watch comes round.
+        await node.RunUntilAsync(() => node.Job(id).State == JobState.Cancelled, "the run was cancelled");
 
         node.Store.History(id).Should().NotContain(t => t.Failure != null && t.Failure.ExceptionType == typeof(TimeoutException).FullName);
         node.LastTransition(id).Reason.Should().NotBe(JobTransitionReason.Timeout);

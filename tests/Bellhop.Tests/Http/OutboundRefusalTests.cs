@@ -36,7 +36,7 @@ public sealed class OutboundRefusalTests
             ids.Add(await node.EnqueueAsync(To(url), FiveAttempts));
         }
 
-        await node.Node.RunUntilAsync(() => ids.All(id => node.Job(id).State == JobState.DeadLettered), "every job is dead-lettered");
+        await node.RunUntilAsync(ids, () => ids.All(id => node.Job(id).State == JobState.DeadLettered), "every job is dead-lettered");
         foreach (var id in ids)
         {
             AssertRefused(node, id, OutboundRule.DestinationAllowlist, "not on the destination allowlist");
@@ -230,7 +230,7 @@ public sealed class OutboundRefusalTests
             jobs.Add((await CreateDirectlyAsync(node, payload), credential));
         }
 
-        await node.Node.RunUntilAsync(() => jobs.All(j => node.Job(j.Id).State is JobState.DeadLettered or JobState.Succeeded), "every job finished");
+        await node.RunUntilAsync([.. jobs.Select(j => j.Id)], () => jobs.All(j => node.Job(j.Id).State is JobState.DeadLettered or JobState.Succeeded), "every job finished");
 
         jobs.Should().Contain(j => j.Credential).And.Contain(j => !j.Credential);
         foreach (var (id, credential) in jobs)
