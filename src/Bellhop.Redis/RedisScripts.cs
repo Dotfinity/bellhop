@@ -51,11 +51,17 @@ internal static class RedisScripts
     /// <summary>Sets, replaces or removes a throttle setting: a concurrency key's Max or a rate limit.</summary>
     public static RedisScript SetThrottle { get; } = Load("set-throttle");
 
+    /// <summary>Records a node's heartbeat and lets the stale registrations go.</summary>
+    public static RedisScript RecordHeartbeat { get; } = Load("record-heartbeat");
+
+    /// <summary>Records that a node stopped cleanly.</summary>
+    public static RedisScript RecordNodeStopped { get; } = Load("record-node-stopped");
+
     /// <summary>Every script, for the checks that read them all.</summary>
     public static IReadOnlyList<RedisScript> All { get; } =
     [
         MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, DeleteJob,
-        EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle,
+        EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped,
     ];
 
     private static RedisScript Load(string name, bool spansSharedTag = false)

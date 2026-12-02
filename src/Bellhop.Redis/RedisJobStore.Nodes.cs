@@ -1,0 +1,89 @@
+using Bellhop.Nodes;
+using Bellhop.Storage;
+using StackExchange.Redis;
+
+namespace Bellhop.Redis;
+
+// The registry of the namespace's worker nodes.
+internal sealed partial class RedisJobStore
+{
+    /// <summary>
+    /// How long a node's record and its place among the heartbeats are kept after its last heartbeat: long after the
+    /// registry let it go, so what judges lost nodes can still read when it was last seen.
+    /// </summary>
+    private static readonly TimeSpan NodeRecordKept = TimeSpan.FromDays(1);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The node's registration is the registry's entry scored by the heartbeat's time; the heartbeat also removes every
+    /// registration older than StaleNodeAge, so any node's heartbeat lets a stopped node go, and a node let go during a
+    /// long pause registers again with its next heartbeat.
+    /// </remarks>
+    public async Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(heartbeat);
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        await RedisScripts.RecordHeartbeat.EvaluateAsync(
+            database,
+            [_keys.Nodes, _keys.NodeHeartbeats, _keys.Node(heartbeat.Node)],
+            now,
+            heartbeat.Node,
+            RedisText.Pack(heartbeat.Names.Order(StringComparer.Ordinal)),
+            RedisText.Pack(heartbeat.RecurringJobs.OrderBy(j => j.Key, StringComparer.Ordinal).SelectMany(j => new[] { j.Key, j.Value })),
+            now - _staleNodeAge,
+            RetentionSeconds(NodeRecordKept),
+            now - RedisText.Microseconds(NodeRecordKept)).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task RecordNodeStoppedAsync(string node, CancellationToken ct)
+    {
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        await RedisScripts.RecordNodeStopped.EvaluateAsync(database, [_keys.Node(node)], now).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The registry's nodes of the namespace: a node whose last heartbeat is older than StaleNodeAge is not returned, also
+    /// before a heartbeat removed its registration. Every record names the namespace: no node of a release before
+    /// namespaces wrote to this store.
+    /// </remarks>
+    public async Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var nodes = await database.SortedSetRangeByScoreAsync(_keys.Nodes, now - _staleNodeAge, double.PositiveInfinity).ConfigureAwait(false);
+        var reads = nodes.Select(n => database.HashGetAllAsync(_keys.Node((string)n!))).ToList();
+        var records = new List<NodeRecord>();
+        for (var i = 0; i < nodes.Length; i++)
+        {
+            var fields = (await reads[i].ConfigureAwait(false)).ToDictionary(e => (string)e.Name!, e => (string)e.Value!, StringComparer.Ordinal);
+            if (!fields.TryGetValue(NodeFields.Heartbeat, out var heartbeat))
+            {
+                continue;
+            }
+
+            var recurring = RedisText.Unpack(fields.GetValueOrDefault(NodeFields.Recurring, ""));
+            records.Add(new NodeRecord
+            {
+                Node = (string)nodes[i]!,
+                Names = RedisText.Unpack(fields.GetValueOrDefault(NodeFields.Names, "")).Select(n => n!).ToHashSet(StringComparer.Ordinal),
+                RecurringJobs = Enumerable.Range(0, recurring.Count / 2).ToDictionary(p => recurring[2 * p]!, p => recurring[(2 * p) + 1]!, StringComparer.Ordinal),
+                Namespace = _namespace,
+                LastHeartbeatAt = RedisText.Time(RedisText.ParseInteger(heartbeat)),
+                StoppedAt = fields.TryGetValue(NodeFields.Stopped, out var stopped) ? RedisText.Time(RedisText.ParseInteger(stopped)) : null,
+            });
+        }
+
+        return [.. records.OrderBy(r => r.Node, StringComparer.Ordinal)];
+    }
+}

@@ -179,6 +179,11 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         }, ["{_shared}:throttles", "{_shared}:starts:smtp"], ["rate", "rate:smtp", "", "{_shared}:controls"], "1"),
         ["set-throttle, a Max raised"] = (RedisScripts.SetThrottle, (_, _) => Task.CompletedTask,
             ["{_shared}:throttles", "{_shared}:starts:tenant"], ["max", "max:tenant", "3", "{_shared}:controls"], "1"),
+        ["record-heartbeat, beside a stale node"] = (RedisScripts.RecordHeartbeat, (db, p) => db.SortedSetAddAsync(p + "{default}:nodes", "node2", 5),
+            ["{default}:nodes", "{default}:node-heartbeats", "{default}:node:node1"], ["node1", "8:PlainJob", "", "10", "86400", "1"], "1"),
+        ["record-node-stopped, a node with a record"] = (RedisScripts.RecordNodeStopped, (db, p) => db.HashSetAsync(p + "{default}:node:node1", "heartbeat", "5"),
+            ["{default}:node:node1"], [], "1"),
+        ["record-node-stopped, a node without one"] = (RedisScripts.RecordNodeStopped, (_, _) => Task.CompletedTask, ["{default}:node:node1"], [], "0"),
     };
 
     private const string AfterFrom = "16:1796193056000000" + "5:node1" + "2:13" + "~~~";

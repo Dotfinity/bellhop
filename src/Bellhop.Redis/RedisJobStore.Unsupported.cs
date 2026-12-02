@@ -8,19 +8,11 @@ using Bellhop.Throttling;
 
 namespace Bellhop.Redis;
 
-// The members this preview does not support yet: each throws NotSupportedException, before any I/O.
+// The members this preview does not support yet: each throws NotSupportedException, naming itself, before any I/O.
 internal sealed partial class RedisJobStore
 {
     /// <inheritdoc/>
     public Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct) =>
         throw NotRunningJobs();
 
     /// <inheritdoc/>
@@ -177,10 +169,6 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task RecordNodeStoppedAsync(string node, CancellationToken ct) =>
         throw NotRunningJobs();
 
     /// <inheritdoc/>

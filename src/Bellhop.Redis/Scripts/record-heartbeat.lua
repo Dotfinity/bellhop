@@ -1,0 +1,17 @@
+-- Records a worker node's heartbeat at the call's time, with the names and recurring jobs it reports, and removes the
+-- registrations of the namespace's nodes whose last heartbeat is older than StaleNodeAge, by the server's clock. The
+-- node's record and its place among the heartbeats are kept a day longer, for what reads a node after it was let go.
+-- KEYS[1] the node registry, KEYS[2] the node heartbeats, KEYS[3] the node's hash.
+-- ARGV[1] the call's time; ARGV[2] the node; ARGV[3] its job names, packed; ARGV[4] its recurring jobs, packed as name
+-- and hash pairs; ARGV[5] the oldest heartbeat a registration keeps; ARGV[6] how long the node's hash is kept, in whole
+-- seconds; ARGV[7] the oldest heartbeat the heartbeats keep.
+-- Returns 1.
+
+redis.call('ZADD', KEYS[1], ARGV[1], ARGV[2])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', '(' .. ARGV[5])
+redis.call('ZADD', KEYS[2], ARGV[1], ARGV[2])
+redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', '(' .. ARGV[7])
+redis.call('HSET', KEYS[3], 'heartbeat', ARGV[1], 'names', ARGV[3], 'recurring', ARGV[4])
+redis.call('HDEL', KEYS[3], 'stopped')
+redis.call('EXPIRE', KEYS[3], ARGV[6])
+return 1
