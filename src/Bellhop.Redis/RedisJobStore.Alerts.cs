@@ -106,7 +106,12 @@ internal sealed partial class RedisJobStore
         var watchesEvents = NotificationEvaluation.WatchesEvents(rule.Trigger);
         var field = VersionField(rule);
         var stored = watchesEvents ? (string?)await database.HashGetAsync(_keys.AlertVersions, field).ConfigureAwait(false) : null;
-        var namespaces = (await database.SetMembersAsync(_keys.Namespaces).ConfigureAwait(false)).Select(n => (string)n!).Order(StringComparer.Ordinal).ToList();
+        // An entry no store would record names no keys of a namespace, so it is passed over rather than read under.
+        var namespaces = (await database.SetMembersAsync(_keys.Namespaces).ConfigureAwait(false))
+            .Select(n => (string)n!)
+            .Where(StoreNamespace.IsValid)
+            .Order(StringComparer.Ordinal)
+            .ToList();
         var lostAt = now - RedisText.Microseconds(evaluation.NodeLostAfter);
 
         call.Add(leaseToken);
@@ -190,6 +195,14 @@ internal sealed partial class RedisJobStore
         {
             var parts = ((string)member!).Split(':', log == AlertLogs.Misses ? 4 : log == AlertLogs.Starts ? 6 : 3);
             var position = RedisText.ParseInteger(parts[0]);
+
+            // An event of a namespace no store would record is read past, firing nothing; its subject is its last part.
+            if (!StoreNamespace.IsValid(parts[1]))
+            {
+                checks.Add((position, parts[^1], Task.FromResult(RedisValue.Null), null, 0));
+                continue;
+            }
+
             var keys = new RedisKeys(_keyPrefix, parts[1]);
             checks.Add(log switch
             {
