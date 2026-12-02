@@ -555,6 +555,8 @@ internal sealed class BellhopHostedService(
         nodeStore.Running(store);
         if (worker is not null && !registration.IsDrivenByCaller)
         {
+            // A caller-driven worker sends no heartbeat, so it could never re-seed what a reset lost: it stays a client.
+            (store as IReseedingStore)?.WorkerStarting();
             _worker = worker;
             await worker.StartAsync(store, ct).ConfigureAwait(false);
         }

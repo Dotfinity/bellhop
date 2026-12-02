@@ -30,6 +30,10 @@ namespace Bellhop.Nodes;
 /// waiting at most <see cref="StoreCallLimit"/>, so a notification rule that watches nodes does not report it lost. A
 /// record that fails is logged and never fails the stop.
 /// </para>
+/// <para>
+/// A store that reconciles after a reset (<see cref="IReseedingStore"/>) learns of each pass that recorded the heartbeat
+/// and reconciled the recurring jobs, which re-seeds what the node owns, so it can end its pause.
+/// </para>
 /// </remarks>
 internal sealed class HeartbeatDuty(
     IOptions<BellhopOptions> options,
@@ -140,9 +144,11 @@ internal sealed class HeartbeatDuty(
         var sweepFailures = new FailureStreak(time);
         var reconcileFailures = new FailureStreak(time);
         var declared = recurring.Declared;
+        var reseeding = store as IReseedingStore;
         while (!stopping.IsCancellationRequested)
         {
             var recorded = false;
+            var pass = reseeding?.ReseedPassStarting() ?? 0;
 
             // A reload of the configuration is applied before the heartbeat, as a start is, so the record publishes it at
             // once and no other node moves the job back meanwhile; one the store fails is applied at the next pass.
@@ -253,6 +259,7 @@ internal sealed class HeartbeatDuty(
                 try
                 {
                     await reconciler.ReconcilePassAsync(store, stopping).ConfigureAwait(false);
+                    reseeding?.Reseeded(pass);
                     if (reconcileFailures.Succeeded() is > 0 and var failedReconciles)
                     {
                         BellhopLog.RecurringReconciliationRecovered(logger, failedReconciles);
@@ -264,6 +271,13 @@ internal sealed class HeartbeatDuty(
                 }
                 catch (Exception exception)
                 {
+                    // Every other job was reconciled; the jobs left behind stay so, and must not hold a reconciling store
+                    // paused for good.
+                    if (exception is AggregateException)
+                    {
+                        reseeding?.Reseeded(pass);
+                    }
+
                     if (reconcileFailures.Failed())
                     {
                         BellhopLog.RecurringReconciliationFailed(logger, reconcileFailures.Count, interval, exception);
