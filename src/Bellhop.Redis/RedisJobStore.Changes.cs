@@ -50,26 +50,10 @@ internal sealed partial class RedisJobStore
             }
 
             var call = new ScriptCall();
-            foreach (var key in (RedisKey[])
-                [
-                    _keys.Job(id), _keys.History(id), _keys.Scheduled, _keys.Retry, _keys.Ready(job.Queue, job.Priority), _keys.Priorities(job.Queue),
-                    _keys.Enqueued, _keys.Unroutable(job.Name), _keys.State(JobState.Scheduled), _keys.State(JobState.Enqueued),
-                    _keys.State(JobState.Failed), _keys.State(JobState.Awaiting), _keys.State(JobState.Unroutable), _keys.State(JobState.Cancelled),
-                    _keys.Finished(JobState.Cancelled), _keys.CancelRequested, _keys.Result(id), _keys.Log(id),
-                ])
-            {
-                call.KeyAtEnd(key);
-            }
-
-            call.Add(id);
+            var record = call.Add(0);
             call.Add(RedisHistory.AfterFrom(now, node, JobTransitionReason.Cancelled));
-            call.Add(RetentionSeconds(_retention.Cancelled));
-            call.Add(job.Priority);
-            call.Add(job.Unique is { } unique ? call.Key(_keys.Unique(unique)) : 0);
             var block = call.Add(0);
-            call.Add(parent);
-            call.Add(job.Batch is { } member ? plan.BatchNumber(member) : 0);
-            call.Add(AwaitedBy(job) is { } awaited ? call.Key(awaited) : 0);
+            call.Set(record, RedisText.Integer(AddCancelRecord(call, id, job, parent, job.Batch is { } member ? plan.BatchNumber(member) : 0)));
             call.Set(block, RedisText.Integer(plan.Write(call, now, node, RetentionSeconds(_retention.Cancelled))));
             var reply = await RedisScripts.CancelJob.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
             if (reply.IsNull)
@@ -87,6 +71,37 @@ internal sealed partial class RedisJobStore
             return new JobCancellation(
                 RedisJobRecord.From(id, parts[2])!.ToJobInfo(), StateOf(parts[0]), (long)parts[1] == 1, Resolved(parts[3]));
         }
+    }
+
+    /// <summary>
+    /// Adds a job's cancel record, as Scripts/Parts/cancel.lua reads one, to the call; returns its ARGV position.
+    /// </summary>
+    /// <param name="call">The script call.</param>
+    /// <param name="id">The job's id.</param>
+    /// <param name="job">The job's fields that name its keys.</param>
+    /// <param name="parent">The job's number among the resolution block's parents.</param>
+    /// <param name="batch">The number of the job's batch among the block's batches; 0 for none.</param>
+    private int AddCancelRecord(ScriptCall call, string id, JobKeyFields job, int parent, int batch)
+    {
+        var record = call.Add(id);
+        foreach (var key in (RedisKey[])
+            [
+                _keys.Job(id), _keys.History(id), _keys.Scheduled, _keys.Retry, _keys.Ready(job.Queue, job.Priority), _keys.Priorities(job.Queue),
+                _keys.Enqueued, _keys.Unroutable(job.Name), _keys.State(JobState.Scheduled), _keys.State(JobState.Enqueued),
+                _keys.State(JobState.Failed), _keys.State(JobState.Awaiting), _keys.State(JobState.Unroutable), _keys.State(JobState.Cancelled),
+                _keys.Finished(JobState.Cancelled), _keys.CancelRequested, _keys.Result(id), _keys.Log(id),
+            ])
+        {
+            call.Add(call.Key(key));
+        }
+
+        call.Add(RetentionSeconds(_retention.Cancelled));
+        call.Add(job.Priority);
+        call.Add(job.Unique is { } unique ? call.Key(_keys.Unique(unique)) : 0);
+        call.Add(parent);
+        call.Add(batch);
+        call.Add(AwaitedBy(job) is { } awaited ? call.Key(awaited) : 0);
+        return record;
     }
 
     /// <inheritdoc/>

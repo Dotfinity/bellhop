@@ -1,5 +1,6 @@
 -- Creates the jobs of one create call, one job, a bulk call's, a continuation, a chain or a batch, each under the
 -- namespace's next sequence number, but a job whose unique key an active job, or an earlier job of the call, holds.
+-- Parts/create.lua writes each job from its record.
 -- KEYS[1] the sequence counter; every other key at the position the arguments give.
 -- ARGV[1] the call's time; ARGV[2] the sequence number the store read (0 when none); ARGV[3] the number of id slots;
 -- ARGV[4] the KEYS position of the first slot: slot k is the job of sequence number ARGV[2] + k, and its job hash,
@@ -247,24 +248,7 @@ for j = 1, count do
         state, reason = '1', '2:22'
       end
     end
-    redis.call('HSET', KEYS[jk], 'seq', score, 'state', state, 'name', ARGV[r + 13], 'queue', ARGV[r + 14],
-      'priority', ARGV[r + 1], 'payload', ARGV[r + 15], 'created', now, 'changed', now, 'attempt', '0',
-      'max-attempts', ARGV[r + 16], 'retry-delays', ARGV[r + 17], 'timeout', ARGV[r + 18])
-    local f = r + 20
-    for _ = 1, tonumber(ARGV[r + 19]) do
-      redis.call('HSET', KEYS[jk], ARGV[f], ARGV[f + 1])
-      f = f + 2
-    end
-    local entries = tonumber(ARGV[f])
-    f = f + 1
-    for _ = 1, entries do
-      local ik = tonumber(ARGV[f])
-      redis.call('ZADD', KEYS[ik], score, id)
-      redis.call('SADD', KEYS[ek], ARGV[f + 1])
-      f = f + 2
-    end
-    local queues = tonumber(ARGV[f])
-    redis.call('SADD', KEYS[queues], ARGV[r + 14])
+    create.store(r, jk, ek, id, score, state)
 
     -- What it continues, or the batch it belongs to.
     local awaited
@@ -302,12 +286,7 @@ for j = 1, count do
       redis.call('HSET', KEYS[jk], 'scheduled', ARGV[r + 6])
     end
     if state == '1' then
-      local pk = tonumber(ARGV[r + 4])
-      local qk = tonumber(ARGV[r + 5])
-      redis.call('HSET', KEYS[jk], 'enqueued', now)
-      redis.call('RPUSH', KEYS[place], id)
-      redis.call('ZADD', KEYS[pk], int(-tonumber(ARGV[r + 1])), ARGV[r + 1])
-      redis.call('ZADD', KEYS[qk], now, id)
+      create.enqueue(r, jk, id)
       if not seen[ARGV[r + 12]] then
         seen[ARGV[r + 12]] = true
         channels[#channels + 1] = ARGV[r + 12]

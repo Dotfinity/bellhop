@@ -282,7 +282,13 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     private static RedisValue[] Resolution(string awaiting, string enqueuedIndex, string cancelled, string finishedCancelled, string enqueued, string batches, string continuations) =>
         ["0", awaiting, enqueuedIndex, cancelled, finishedCancelled, enqueued, batches, "604800", "{default}:wake", Prefix, "1", "0", Id1, continuations, "0"];
 
-    private static RedisValue[] CancelArguments => [Id1, AfterFrom, "604800", "0", "0", "11", "1", "0", "0", .. Resolution("12", "10", "14", "15", "7", "19", "20")];
+    // The cancel record of Job1 at ARGV[5], its 18 keys first in KEYS, then the resolution block at ARGV[30].
+    private static RedisValue[] CancelArguments =>
+    [
+        "5", AfterFrom, "30",
+        Id1, .. Enumerable.Range(1, 18).Select(k => (RedisValue)k.ToString(CultureInfo.InvariantCulture)), "604800", "0", "0", "1", "0", "0",
+        .. Resolution("12", "10", "14", "15", "7", "19", "20"),
+    ];
 
     private static string[] CountKeys =>
     [

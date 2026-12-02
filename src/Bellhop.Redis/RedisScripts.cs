@@ -6,6 +6,12 @@ internal static class RedisScripts
     // The part that resolves continuations and batches, which every script that finishes or removes jobs begins with.
     private const string Resolve = "resolve";
 
+    // The part that writes a new job from its record, which every script that creates jobs begins with.
+    private const string Create = "create";
+
+    // The part that cancels a job, which the scripts that cancel jobs begin with, after the resolution it uses.
+    private const string Cancel = "cancel";
+
     /// <summary>Records the next layout version while the caller holds the migration lock.</summary>
     public static RedisScript MigrateLayout { get; } = Load("migrate-layout");
 
@@ -13,7 +19,7 @@ internal static class RedisScripts
     public static RedisScript ReleaseMigrationLock { get; } = Load("release-migration-lock");
 
     /// <summary>Creates the jobs of one create call, checking their unique keys.</summary>
-    public static RedisScript CreateJobs { get; } = Load("create-jobs");
+    public static RedisScript CreateJobs { get; } = Load("create-jobs", spansSharedTag: false, Create);
 
     /// <summary>
     /// Claims the next job a claim may take, or one given job. It spans the shared tag: the processing controls, the
@@ -35,7 +41,7 @@ internal static class RedisScripts
     public static RedisScript RecordDetachment { get; } = Load("record-detachment");
 
     /// <summary>Cancels a job, resolving its continuations and batch, or records the request of a processing one's cancellation.</summary>
-    public static RedisScript CancelJob { get; } = Load("cancel-job", spansSharedTag: false, Resolve);
+    public static RedisScript CancelJob { get; } = Load("cancel-job", spansSharedTag: false, Resolve, Cancel);
 
     /// <summary>Requeues a finished job.</summary>
     public static RedisScript RequeueJob { get; } = Load("requeue-job");
