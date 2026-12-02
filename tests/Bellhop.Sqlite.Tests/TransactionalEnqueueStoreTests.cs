@@ -1,0 +1,212 @@
+using System.Diagnostics;
+using System.Reflection;
+using Bellhop.Jobs;
+using Bellhop.Storage;
+using Bellhop.Storage.Conformance.Checks;
+using Microsoft.Data.Sqlite;
+
+namespace Bellhop.Sqlite.Tests;
+
+/// <summary>
+/// The SQLite store creating a job in the application's own transaction on the store's file. The application's
+/// transaction holds SQLite's write lock from its first write until it ends; the store's reads and idle claims run
+/// beside it in write-ahead logging, and the create in it does not queue behind the store's own writers. A transaction
+/// the store cannot write through is refused before anything is written.
+/// </summary>
+public sealed class TransactionalEnqueueStoreTests
+{
+    // Well under the 30 seconds a connection waits for SQLite's write lock before it fails.
+    private static readonly TimeSpan Prompt = TimeSpan.FromSeconds(5);
+
+    private static readonly JobClaim Claim = new("worker", ["default"], ["PlainJob"], TimeSpan.FromMinutes(5));
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static NewJob Plain() => new("PlainJob", "{\"To\":\"ada\",\"Count\":1}", "default");
+
+    [Fact]
+    [Trait("Req", "INV-101")]
+    [Trait("Req", "TECH-37")]
+    public async Task WhileTheApplicationsTransactionHoldsTheWriteLock_AClaimAndAReadReturnPromptly_WithoutTheJob_WhichIsClaimedOnceItCommits()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = await MigratedStoreAsync(db);
+        await using var app = await db.OpenAsync();
+        await using var transaction = app.BeginTransaction();
+        var id = (await store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct)).JobId;
+
+        var watch = Stopwatch.StartNew();
+        var claimed = await Task.Run(() => store.ClaimJobAsync(Claim, Ct), Ct).WaitAsync(Prompt, Ct);
+        var read = await Task.Run(() => store.GetJobAsync(id, Ct), Ct).WaitAsync(Prompt, Ct);
+        var elapsed = watch.Elapsed;
+
+        (claimed, read).Should().Be(((ClaimedJob?)null, (JobInfo?)null), "the job is not there until the application commits");
+        elapsed.Should().BeLessThan(Prompt, "neither waited for the application's write lock");
+
+        await transaction.CommitAsync(Ct);
+
+        (await store.ClaimJobAsync(Claim, Ct))!.Job.Id.Should().Be(id);
+    }
+
+    [Fact]
+    [Trait("Req", "INV-101")]
+    [Trait("Req", "SCN-113")]
+    [Trait("Req", "TECH-37")]
+    public async Task AJobCreatedInATransactionThatRollsBack_LeavesNoJobNoHistoryAndNothingToClaim()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = await MigratedStoreAsync(db);
+        await using var app = await db.OpenAsync();
+        JobId id;
+        await using (var transaction = app.BeginTransaction())
+        {
+            id = (await store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct)).JobId;
+            (await RowsAsync(app, transaction, "bellhop_job_transitions")).Should().Be(1, "the job's Created transition is written in the transaction");
+            await transaction.RollbackAsync(Ct);
+        }
+
+        (await store.GetJobAsync(id, Ct)).Should().BeNull();
+        (await store.GetJobHistoryAsync(id, Ct)).Should().BeNull();
+        (await store.ClaimJobAsync(Claim, Ct)).Should().BeNull();
+        (await db.ReadAsync("SELECT (SELECT count(*) FROM \"bellhop_jobs\") || ',' || (SELECT count(*) FROM \"bellhop_job_transitions\")"))
+            .Should().Equal(["0,0"]);
+    }
+
+    [Fact]
+    [Trait("Req", "INV-101")]
+    [Trait("Req", "TECH-37")]
+    public async Task ACreateInTheTransaction_DoesNotQueueBehindAStoreWriteThatWaitsForTheTransactionsLock()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = await MigratedStoreAsync(db);
+        await using var app = await db.OpenAsync();
+        await using var transaction = app.BeginTransaction();
+        await using (var order = new SqliteCommand("CREATE TABLE orders (id INTEGER PRIMARY KEY)", app, transaction))
+        {
+            await order.ExecuteNonQueryAsync(Ct);
+        }
+
+        var outside = Task.Run(() => store.CreateJobAsync(Plain(), "client", Ct), Ct);
+        await Eventually.Async(() => WriteGateOf(store).CurrentCount == 0, "the store's write waits for SQLite's write lock under the store's write gate");
+        var inside = await Task.Run(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct), Ct).WaitAsync(Prompt, Ct);
+        outside.IsCompleted.Should().BeFalse("the store's own write still waits for the application's transaction");
+        await transaction.CommitAsync(Ct);
+        var after = await outside.WaitAsync(Prompt, Ct);
+
+        inside.Outcome.Should().Be(JobCreationOutcome.Created);
+        after.Outcome.Should().Be(JobCreationOutcome.Created);
+        (await store.GetJobAsync(inside.JobId, Ct))!.State.Should().Be(JobState.Enqueued);
+        (await store.ClaimJobAsync(Claim, Ct))!.Job.Id.Should().Be(inside.JobId, "the job of the transaction committed first, so it was enqueued first");
+    }
+
+    [Fact]
+    [Trait("Req", "INV-101")]
+    [Trait("Req", "TECH-37")]
+    public async Task ATransactionOfAnotherProvider_IsRefused_AndNothingIsWritten()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = await MigratedStoreAsync(db);
+        using var transaction = new ForeignTransaction();
+
+        var refused = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
+            .Should().ThrowAsync<ArgumentException>()
+            .WithMessage("The transaction is a Bellhop.Storage.Conformance.Checks.ForeignTransaction, but the SQLite store writes only through a SqliteTransaction*nothing was written*");
+
+        refused.Which.ParamName.Should().Be("transaction");
+        (await db.ReadAsync("SELECT count(*) FROM \"bellhop_jobs\"")).Should().Equal(["0"]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Req", "INV-101")]
+    [Trait("Req", "TECH-37")]
+    public async Task ATransactionOnAnotherFile_IsRefused_NothingIsWrittenToEither_AndTheTransactionStaysUsable(bool migrated)
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = await MigratedStoreAsync(db);
+        await using var elsewhere = SqliteTestDatabase.Create();
+        if (migrated)
+        {
+            await elsewhere.CreateStore().MigrateAsync(Ct);
+        }
+
+        await elsewhere.ExecuteAsync("CREATE TABLE orders (id INTEGER PRIMARY KEY)");
+        await using var app = await elsewhere.OpenAsync();
+        await using var transaction = app.BeginTransaction();
+
+        var refused = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
+            .Should().ThrowAsync<ArgumentException>()
+            .WithMessage("The transaction is on a connection to a different database file than the SQLite store's*nothing was written*");
+
+        refused.Which.ParamName.Should().Be("transaction");
+        await using (var order = new SqliteCommand("INSERT INTO orders VALUES (1)", app, transaction))
+        {
+            (await order.ExecuteNonQueryAsync(Ct)).Should().Be(1, "the refusal leaves the application's transaction usable");
+        }
+
+        await transaction.CommitAsync(Ct);
+        (await elsewhere.ReadAsync("SELECT count(*) FROM orders")).Should().Equal(["1"]);
+        (await db.ReadAsync("SELECT count(*) FROM \"bellhop_jobs\"")).Should().Equal(["0"]);
+        if (migrated)
+        {
+            (await elsewhere.ReadAsync("SELECT count(*) FROM \"bellhop_jobs\"")).Should().Equal(["0"]);
+        }
+    }
+
+    [Theory]
+    [InlineData("committed")]
+    [InlineData("rolled back")]
+    [InlineData("disposed")]
+    [InlineData("connection closed")]
+    [Trait("Req", "INV-101")]
+    [Trait("Req", "TECH-37")]
+    public async Task ATransactionThatIsNoLongerOpen_IsRefused_AndNothingIsWritten(string ended)
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = await MigratedStoreAsync(db);
+        await using var app = await db.OpenAsync();
+        var transaction = app.BeginTransaction();
+        switch (ended)
+        {
+            case "committed":
+                await transaction.CommitAsync(Ct);
+                break;
+            case "rolled back":
+                await transaction.RollbackAsync(Ct);
+                break;
+            case "disposed":
+                await transaction.DisposeAsync();
+                break;
+            default:
+                await app.CloseAsync();
+                break;
+        }
+
+        var refused = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
+            .Should().ThrowAsync<ArgumentException>();
+
+        refused.Which.ParamName.Should().Be("transaction");
+        refused.Which.Message.Should().Contain("nothing was written");
+        (await db.ReadAsync("SELECT count(*) FROM \"bellhop_jobs\"")).Should().Equal(["0"]);
+        await transaction.DisposeAsync();
+    }
+
+    private static async Task<SqliteJobStore> MigratedStoreAsync(SqliteTestDatabase db)
+    {
+        var store = db.CreateStore();
+        await store.MigrateAsync(Ct);
+        return store;
+    }
+
+    private static async Task<long> RowsAsync(SqliteConnection connection, SqliteTransaction transaction, string table)
+    {
+        await using var command = new SqliteCommand($"SELECT count(*) FROM \"{table}\"", connection, transaction);
+        return (long)(await command.ExecuteScalarAsync(Ct))!;
+    }
+
+    // The store's write gate, which only the store's own writes take; read to know a write of the store waits under it.
+    private static SemaphoreSlim WriteGateOf(SqliteJobStore store) =>
+        (SemaphoreSlim)(typeof(SqliteJobStore).GetField("_writeGate", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(store)
+            ?? throw new InvalidOperationException("SqliteJobStore has no _writeGate field: update the test to the store's write gate."));
+}
