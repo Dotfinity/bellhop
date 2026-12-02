@@ -16,6 +16,9 @@ internal sealed partial class RedisJobStore
     /// </summary>
     private const int MaxClaimEntries = 10 * ClaimWindow;
 
+    /// <summary>How long past its remembered lease deadline the store keeps a run that never got an end call.</summary>
+    private static readonly TimeSpan ForgottenRunAge = TimeSpan.FromDays(1);
+
     /// <inheritdoc/>
     /// <remarks>
     /// <para>
@@ -235,6 +238,10 @@ internal sealed partial class RedisJobStore
         var record = RedisJobRecord.From((string)parts[0]!, parts[1])!;
         var token = record[RedisJobFields.LeaseToken]!;
         NoteSequence(record.IntegerOf(RedisJobFields.Sequence) ?? 0);
+
+        // A run whose lease the store refused to renew, or whose end the node gave up, never gets an end call, so its
+        // memory would stay: a run a day past its lease is let go. Its outcome is then no longer kept after a reset.
+        _runs.ForgetLeasesEndedBefore(now - RedisText.Microseconds(ForgottenRunAge));
         _runs.Remember(
             token, new RedisRun(record, claimRead.Marker, claimRead.LastReset, _generation.Epoch, record.IntegerOf(RedisJobFields.LeaseExpiresAt)!.Value));
         var enqueued = record.IntegerOf(RedisJobFields.EnqueuedAt) ?? now;

@@ -6,7 +6,7 @@ namespace Bellhop.Redis;
 /// <summary>
 /// The runs this node's store claimed and has not seen end, by lease token: remembered on a claim, their deadline moved
 /// on by each renewal, and forgotten once an end of the run gets a reply. An end that throws keeps the run, as the caller
-/// may try it again.
+/// may try it again; a run that never gets an end call is forgotten long after its lease ended.
 /// </summary>
 /// <remarks>Thread-safe: claims, renewals and ends of different runs, and of one, run at once.</remarks>
 internal sealed class RedisRuns
@@ -40,4 +40,19 @@ internal sealed class RedisRuns
 
     /// <summary>Forgets the run under <paramref name="leaseToken"/>: an end of it got a reply.</summary>
     public void Forget(string leaseToken) => _runs.TryRemove(leaseToken, out _);
+
+    /// <summary>
+    /// Forgets every run whose remembered lease deadline is before <paramref name="deadline"/>, in microseconds by the
+    /// server's clock; a run renewed meanwhile is kept.
+    /// </summary>
+    public void ForgetLeasesEndedBefore(long deadline)
+    {
+        foreach (var entry in _runs)
+        {
+            if (entry.Value.LeaseExpiresAt < deadline)
+            {
+                _runs.TryRemove(entry);
+            }
+        }
+    }
 }
