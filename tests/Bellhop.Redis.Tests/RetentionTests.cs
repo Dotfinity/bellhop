@@ -7,8 +7,9 @@ namespace Bellhop.Redis.Tests;
 /// <summary>
 /// Retention on Redis: a finished job's keys get a whole-hash EXPIRE of its state's retention plus the store's grace, so
 /// the janitor removes the job first, never a hash-field TTL; a member of an open or completed batch gets none; and the
-/// janitor, RemoveExpiredJobsAsync, finds the jobs whose hashes have expired with ZRANGEBYSCORE ... LIMIT and trims their
-/// index entries with ZREM, 500 a pass by default and the count it is given otherwise, run only by nodes with the worker.
+/// janitor, RemoveExpiredJobsAsync, finds the jobs past their retention with ZRANGEBYSCORE ... LIMIT, 500 a page, removes
+/// up to the count it is given (500 from the duty) and trims the index entries of those whose hashes have expired with
+/// ZREM, which do not count, so a page of them never ends the call early; it runs only on nodes with the worker.
 /// </summary>
 public sealed class RetentionTests(RedisServer server) : RedisTest(server)
 {
@@ -79,7 +80,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
     [Fact]
     [Trait("Req", "TECH-67")]
     [Trait("Req", "REQ-514")]
-    public async Task IndexEntriesOfJobsWhoseHashesExpired_AreTrimmedByTheJanitor_500APass_TheNextPassGoingOn()
+    public async Task IndexEntriesOfJobsWhoseHashesExpired_AreTrimmedByTheJanitor_500APage_WithoutEndingTheCall()
     {
         const int jobs = 510;
         var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromSeconds(1) });
@@ -87,30 +88,43 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
         await ExpireAsync(store, ids);
         await ShouldBeListedAsync(store, jobs);
 
-        var first = await JanitorPassAsync(store, 500);
+        var pass = await JanitorPassAsync(store, 500);
 
-        first.Removal.Jobs.Should().BeEmpty("a job whose hash expired can no longer be read, so it is not returned");
-        first.Read.Should().ContainSingle("the pass reads the finished set once").Which.Should().Be(500);
-        await ShouldBeListedAsync(store, jobs - 500);
-
-        var second = await JanitorPassAsync(store, 500);
-
-        second.Read.Should().ContainSingle().Which.Should().Be(500);
+        pass.Removal.Jobs.Should().BeEmpty("a job whose hash expired can no longer be read, so it is not returned");
+        pass.Read.Should().Equal([500, 500], "the trims do not count against the call's count, so it reads the next page");
         await ShouldBeListedAsync(store, 0);
         (await Scope.KeysAsync()).Where(k => k.Contains(":job:", StringComparison.Ordinal)).Should().BeEmpty("nothing of the expired jobs is left");
     }
 
     [Fact]
     [Trait("Req", "TECH-67")]
-    public async Task AJanitorPassGivenACount_TrimsThatMany()
+    [Trait("Req", "REQ-514")]
+    public async Task JobsBehindAPageOfJobsWhoseHashesExpired_AreRemovedAndReturnedByTheSameCall_SoAShortReturnMeansNoMore()
+    {
+        var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromSeconds(1) });
+        await ExpireAsync(store, await SucceedAsync(store, 510));
+        var live = await SucceedAsync(store, 5);
+        Scope.PassTime(TimeSpan.FromSeconds(2));
+
+        var pass = await JanitorPassAsync(store, 500);
+
+        pass.Removal.Jobs.Select(j => j.Id).Should().BeEquivalentTo(live, "the jobs after the trimmed page are past their retention too");
+        await ShouldBeListedAsync(store, 0);
+        var next = await JanitorPassAsync(store, 500, trims: false);
+        next.Removal.Jobs.Should().BeEmpty("the first call returned fewer than its count because no more had expired");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-67")]
+    public async Task AJanitorPassGivenACount_RemovesThatMany()
     {
         var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromSeconds(1) });
         var ids = await SucceedAsync(store, 12);
-        await ExpireAsync(store, ids);
+        Scope.PassTime(TimeSpan.FromSeconds(2));
 
         var pass = await JanitorPassAsync(store, 7);
 
-        pass.Read.Should().ContainSingle().Which.Should().Be(7);
+        pass.Removal.Jobs.Select(j => j.Id).Should().Equal(ids.Take(7), "the call removes the jobs that finished first, up to its count");
         await ShouldBeListedAsync(store, 5);
     }
 
@@ -141,15 +155,22 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
     private static string Name(string connectionString) =>
         connectionString.Split(',').Single(p => p.StartsWith("name=", StringComparison.Ordinal))["name=".Length..];
 
-    /// <summary>Runs one janitor pass; returns what it removed and the LIMIT counts of its reads of the finished sets.</summary>
-    private async Task<(JobRemoval Removal, IReadOnlyList<long> Read)> JanitorPassAsync(RedisJobStore store, int maxCount)
+    /// <summary>
+    /// Runs one janitor pass; returns what it removed and the LIMIT counts of its reads of the finished set of succeeded
+    /// jobs. Unless <paramref name="trims"/> is false, the pass must have removed index entries with ZREM.
+    /// </summary>
+    private async Task<(JobRemoval Removal, IReadOnlyList<long> Read)> JanitorPassAsync(RedisJobStore store, int maxCount, bool trims = true)
     {
         JobRemoval? removal = null;
         var retention = TimeSpan.FromSeconds(1);
         var lines = await CallRecording.RecordAsync(Scope, async () => removal = await store.RemoveExpiredJobsAsync(retention, retention, retention, maxCount, Node, Ct));
         var sent = CallRecording.Sent(lines);
         sent.Select(l => l.Command).Should().NotContain(["KEYS", "SCAN", "SSCAN", "HSCAN", "ZSCAN"]);
-        lines.Where(l => l.Line.IsLua && l.Line.Command == "ZREM").Should().NotBeEmpty("the script trims the index entries with ZREM");
+        if (trims)
+        {
+            lines.Where(l => l.Line.IsLua && l.Line.Command == "ZREM").Should().NotBeEmpty("the script trims the index entries with ZREM");
+        }
+
         return (removal!, [.. sent.Where(l => l.Command == "ZRANGEBYSCORE" && l.Arguments[1] == store.Keys.Finished(JobState.Succeeded).ToString()).Select(CallRecording.Limit)]);
     }
 
