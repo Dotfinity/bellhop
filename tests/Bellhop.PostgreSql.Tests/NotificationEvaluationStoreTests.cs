@@ -302,6 +302,15 @@ public sealed class NotificationEvaluationStoreTests(PostgresServer server)
     }
 
     [Fact]
+    [Trait("Req", "REQ-403")]
+    [Trait("Req", "TECH-31")]
+    public async Task ALateStartWhoseOccurrenceIsNoLongerStored_FiresNothing()
+    {
+        await using var store = await PostgresEvaluationStore.CreateAsync(server);
+        await NotificationEvaluationStoreChecks.ALateStartWhoseOccurrenceIsNoLongerStored_FiresNothingAsync(store);
+    }
+
+    [Fact]
     [Trait("Req", "REQ-402")]
     [Trait("Req", "TECH-31")]
     public async Task AFailureRate_CountsOnlyTheAttemptsThatEndedAfterTheStoresFirstEvaluationOfOne()

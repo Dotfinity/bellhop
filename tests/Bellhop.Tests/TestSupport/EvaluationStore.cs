@@ -47,6 +47,12 @@ internal abstract class EvaluationStore : IAsyncDisposable
     public abstract Task PassTimeAsync(TimeSpan time);
 
     /// <summary>
+    /// Drops every stored occurrence of the recurring job, keeping their jobs, as no member of the store does: what a rule
+    /// finds when an occurrence it would judge is gone.
+    /// </summary>
+    public abstract Task RemoveOccurrencesAsync(string recurringName);
+
+    /// <summary>
     /// Waits until an evaluation can see every write the store committed before this call. A store that positions events
     /// by what has ended (PostgreSQL's transaction horizon) overrides it; one that sees them at once does nothing.
     /// </summary>

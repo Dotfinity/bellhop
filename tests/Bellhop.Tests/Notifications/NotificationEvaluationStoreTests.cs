@@ -222,6 +222,12 @@ public sealed class NotificationEvaluationStoreTests
     public Task AHolderBoundToOneNamespace_AlertsWhatHappensInAnother_WhileItsOwnReadsStillDoNotSeeIt() =>
         NotificationConditionStoreChecks.AHolderBoundToOneNamespace_AlertsWhatHappensInAnother_WhileItsOwnReadsStillDoNotSeeItAsync(new MemoryEvaluationStore());
 
+    [Fact]
+    [Trait("Req", "REQ-403")]
+    [Trait("Req", "TECH-31")]
+    public Task ALateStartWhoseOccurrenceIsNoLongerStored_FiresNothing() =>
+        NotificationEvaluationStoreChecks.ALateStartWhoseOccurrenceIsNoLongerStored_FiresNothingAsync(new MemoryEvaluationStore());
+
     [Theory]
     [Trait("Req", "REQ-403")]
     [Trait("Req", "TECH-31")]

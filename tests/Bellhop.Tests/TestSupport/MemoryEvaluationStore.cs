@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Reflection;
 using Bellhop.Storage;
 
 namespace Bellhop.Tests.TestSupport;
@@ -21,6 +23,15 @@ internal sealed class MemoryEvaluationStore : EvaluationStore
     public override Task PassTimeAsync(TimeSpan time)
     {
         Clock.Now += time;
+        return Task.CompletedTask;
+    }
+
+    // The store keeps a recurring job's occurrences in a private map, which no member ever shrinks.
+    public override Task RemoveOccurrencesAsync(string recurringName)
+    {
+        var occurrences = (IDictionary)typeof(InMemoryJobStore).GetField("_occurrences", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(Memory)!;
+        occurrences.Contains(recurringName).Should().BeTrue("{0} has occurrences", recurringName);
+        occurrences.Remove(recurringName);
         return Task.CompletedTask;
     }
 

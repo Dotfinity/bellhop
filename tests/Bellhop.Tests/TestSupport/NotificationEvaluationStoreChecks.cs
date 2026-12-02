@@ -571,6 +571,27 @@ internal static class NotificationEvaluationStoreChecks
     }
 
     /// <summary>
+    /// An occurrence whose job was created late, but which is no longer stored when the rule reads the start, fires
+    /// nothing: its lateness is judged from the occurrence.
+    /// </summary>
+    public static async Task ALateStartWhoseOccurrenceIsNoLongerStored_FiresNothingAsync(EvaluationStore s)
+    {
+        var lease = await s.LeaseAsync();
+        var late = Late(TimeSpan.FromMinutes(5));
+        await s.StartAsync(lease, late);
+        await AddRecurringAsync(s.Store, Recurring("tardy", (await s.NowAsync()).AddMinutes(10)));
+        await s.PassTimeAsync(TimeSpan.FromMinutes(20));
+        var read = await ReadRecurringAsync(s.Store, "tardy");
+        var written = await WriteAsync(s.Store, RecurringJobWrite.Trigger(read, read.NextRunAt!.Value.AddHours(1), null, [Occurrence("tardy", read.NextRunAt.Value)], null));
+        var job = written.Occurrences.Single().Job!.Id;
+
+        await s.RemoveOccurrencesAsync("tardy");
+
+        (await s.EvaluateAsync(lease, late)).Deliveries.Should().BeEmpty("the occurrence job {0} started about 10 minutes late, but its occurrence is gone", job);
+        (await s.Store.GetJobAsync(job, Ct)).Should().NotBeNull("only the occurrence was removed");
+    }
+
+    /// <summary>
     /// An active recurring job whose stored next run is more than the tolerance in the past, as when no worker runs its
     /// trigger, fires the rule as a condition; one within the tolerance, and a paused one, do not; and while the subject
     /// cooldown is open the condition records nothing more.

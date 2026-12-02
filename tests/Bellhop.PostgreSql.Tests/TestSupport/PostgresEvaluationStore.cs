@@ -57,6 +57,9 @@ internal sealed class PostgresEvaluationStore : EvaluationStore
             $$
             """);
 
+    public override Task RemoveOccurrencesAsync(string recurringName) =>
+        Db.ExecuteAsync($"DELETE FROM bellhop.recurring_occurrences WHERE name = '{recurringName}'");
+
     /// <summary>
     /// Takes a transaction id after every write so far committed, and waits until no transaction at or below it runs: an
     /// evaluation's horizon is then past every row those writes inserted.
