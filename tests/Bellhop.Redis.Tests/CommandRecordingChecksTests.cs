@@ -272,6 +272,7 @@ public sealed class CommandRecordingChecksTests
         { "EVALSHA between MULTI and EXEC", "TECH-54: a script ran between MULTI and EXEC" },
         { "no TIME before the script", "TECH-59: no TIME was sent on the connection before the script call" },
         { "a TIME on another connection only", "TECH-59: no TIME was sent on the connection before the script call" },
+        { "a TIME on the address's earlier connection only", "TECH-59: no TIME was sent on the connection before the script call" },
         { "ARGV[1] older than the TIME", "TECH-59: ARGV[1] is" },
         { "ARGV[1] after every TIME", "TECH-59: ARGV[1] is" },
         { "ARGV[1] later than the call beyond the slack", "TECH-59: ARGV[1] is" },
@@ -328,7 +329,7 @@ public sealed class CommandRecordingChecksTests
 
     [Fact]
     [Trait("Req", "TECH-54")]
-    public void ClientName_IsTakenFromHelloOrClientSetname_AndAppliesToTheAddressesEarlierLinesToo()
+    public void ClientName_IsTakenFromHelloOrClientSetname_AndAppliesToTheConnectionsEarlierLinesToo()
     {
         List<MonitorLine> lines =
         [
@@ -344,6 +345,65 @@ public sealed class CommandRecordingChecksTests
 
         RecordingChecks.Attribute(lines).Select(l => (l.Name, l.Parent)).Should().Equal(
             ("store-1", -1), ("store-1", -1), ("store-2", -1), ("store-2", -1), ("store-2", -1), ("store-2", 4), ("renamed", -1), ("renamed", -1));
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-54")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AddressReusedByANewConnection_ItsLinesAreNeverGivenTheNameOfAnotherConnectionThere(bool listed)
+    {
+        // The server gives a closed connection's address to a new one; MONITOR shows each new connection's AUTH.
+        List<MonitorLine> lines =
+        [
+            MonitorLine.Of(1, Store, "GET", "named-before-the-recording"),
+            MonitorLine.Of(2, Store, "AUTH", "(redacted)"),
+            MonitorLine.Of(3, Store, "HELLO", "3"),
+            MonitorLine.Of(4, Store, "CLIENT", "SETNAME", "store-1"),
+            MonitorLine.Of(5, Store, "EVALSHA", MigrateSha, "1", Lock, "5"),
+            MonitorLine.Of(6, "lua", "GET", Lock),
+            MonitorLine.Of(7, Store, "AUTH", "(redacted)"),
+            MonitorLine.Of(8, Store, "GET", "named-out-of-sight"),
+        ];
+        var known = listed ? new Dictionary<string, string>(StringComparer.Ordinal) { [Store] = "store-2" } : null;
+
+        var attributed = RecordingChecks.Attribute(lines, known);
+
+        var last = listed ? "store-2" : null;
+        attributed.Select(l => l.Name).Should().Equal(
+            [null, "store-1", "store-1", "store-1", "store-1", "store-1", last, last],
+            "a line takes only its own connection's name, and the listed name is that of the address's last connection");
+        attributed.Select(l => l.Connection).Should().Equal(0, 1, 1, 1, 1, 1, 2, 2);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-59")]
+    [Trait("Req", "TECH-68")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnotherClientsLines_OnAnAddressTheStoresConnectionHadOrTakesOver_AreNotTheStores(bool otherFirst)
+    {
+        // Another test's store, under its own prefix, migrating with no TIME on the address in the recording; its
+        // connection either closed before the store's connection took the address, or took it after the store's closed,
+        // and its name is not in the recording.
+        const string OtherHash = "q:{_shared}:store";
+        List<MonitorLine> other =
+        [
+            MonitorLine.Of(T + 1000, Store, "HGET", OtherHash, "layout"),
+            MonitorLine.Of(T + 1100, Store, "EVALSHA", MigrateSha, "2", OtherHash, "q:{_shared}:migration-lock", Now, Token, "0", "1"),
+            MonitorLine.Of(T + 1101, "lua", "HGET", OtherHash, "layout"),
+        ];
+        var lines = Migration();
+        if (otherFirst)
+        {
+            lines.InsertRange(0, [.. other, MonitorLine.Of(T + 2000, Store, "AUTH", "(redacted)")]);
+        }
+        else
+        {
+            lines.AddRange([MonitorLine.Of(T + 9000, Store, "AUTH", "(redacted)"), .. other]);
+        }
+
+        Check(lines).Should().BeEmpty();
     }
 
     [Fact]
@@ -424,6 +484,15 @@ public sealed class CommandRecordingChecksTests
             case "no TIME before the script": lines.RemoveAll(l => l.Command == "TIME"); break;
             case "a TIME on another connection only":
                 lines[lines.FindIndex(l => l.Command == "TIME")] = MonitorLine.Of(T + 6000, Other, "TIME");
+                break;
+            case "a TIME on the address's earlier connection only":
+                // The store's connection reconnects on the same address between the TIME and the script call.
+                lines.InsertRange(lines.FindIndex(l => l.Command == "TIME") + 1,
+                [
+                    MonitorLine.Of(T + 6100, Store, "AUTH", "(redacted)"),
+                    MonitorLine.Of(T + 6101, Store, "HELLO", "3"),
+                    MonitorLine.Of(T + 6102, Store, "CLIENT", "SETNAME", "store-1"),
+                ]);
                 break;
             case "ARGV[1] older than the TIME": ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(T + 6000 - RecordingChecks.TimeSlackMicroseconds - 1), Token, "0", "1"); break;
             case "ARGV[1] after every TIME":

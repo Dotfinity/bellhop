@@ -130,14 +130,14 @@ internal sealed class RedisTestScope : IAsyncDisposable
     public async Task<IReadOnlyList<MonitorLine>> RecordedAsync()
     {
         var end = await _server.SyncAsync();
-        return [.. RecordingChecks.Attribute(Window(end), await ListedNamesAsync()).Where(l => IsScopes(l.Name)).Select(l => l.Line)];
+        return [.. RecordingChecks.Attribute(Window(end), await ListedNamesAsync(end)).Where(l => IsScopes(l.Name)).Select(l => l.Line)];
     }
 
     /// <summary>Every client's recorded commands since the scope began, each with its client's name.</summary>
     public async Task<IReadOnlyList<AttributedLine>> AllRecordedAsync()
     {
         var end = await _server.SyncAsync();
-        return RecordingChecks.Attribute(Window(end), await ListedNamesAsync());
+        return RecordingChecks.Attribute(Window(end), await ListedNamesAsync(end));
     }
 
     /// <summary>
@@ -147,7 +147,7 @@ internal sealed class RedisTestScope : IAsyncDisposable
     public async Task<IReadOnlyList<string>> ViolationsAsync()
     {
         var end = await _server.SyncAsync();
-        var violations = RecordingChecks.Violations(Window(end), IsScopes, Rules(Prefix, [.. _offsets]), await ListedNamesAsync()).ToList();
+        var violations = RecordingChecks.Violations(Window(end), IsScopes, Rules(Prefix, [.. _offsets]), await ListedNamesAsync(end)).ToList();
         var keys = new List<(string, string)>();
         foreach (var key in await KeysAsync())
         {
@@ -204,11 +204,22 @@ internal sealed class RedisTestScope : IAsyncDisposable
     /// </summary>
     public void RecorderRestarted() => _start = _server.ReopenScope(_start);
 
-    /// <summary>The names of the scope's open connections by address, as the server lists them.</summary>
-    private async Task<IReadOnlyDictionary<string, string>> ListedNamesAsync() =>
-        (await _server.AdminServer.ClientListAsync())
-            .Where(c => IsScopes(c.Name) && c.Address is not null)
+    /// <summary>
+    /// The names of the scope's open connections by address, as the server lists them after the window that ends at
+    /// <paramref name="end"/>. An address a connection started on after the window is left out: the connection there may
+    /// have taken it from a closed one whose lines are in the window.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, string>> ListedNamesAsync(int end)
+    {
+        var listed = await _server.AdminServer.ClientListAsync();
+        var started = _server.Recorder.Range(end, await _server.SyncAsync())
+            .Where(RecordingChecks.StartsConnection)
+            .Select(l => l.Client)
+            .ToHashSet(StringComparer.Ordinal);
+        return listed
+            .Where(c => IsScopes(c.Name) && c.Address is not null && !started.Contains(Format(c.Address)))
             .ToDictionary(c => Format(c.Address!), c => c.Name!, StringComparer.Ordinal);
+    }
 
     private static string Format(System.Net.EndPoint address) => address switch
     {

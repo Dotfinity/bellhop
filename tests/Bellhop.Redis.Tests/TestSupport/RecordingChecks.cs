@@ -84,29 +84,48 @@ internal static class RecordingChecks
     private const int QuotedLineLength = 2_000;
 
     /// <summary>
-    /// Names each line's client: an address carries the name its connection set, from the line that set it on; a line
-    /// before any name on its address takes the first name set there. A command a script ran carries the name of the
-    /// connection that ran the script, the line before it that a client sent.
+    /// Names each line's client by its connection. An address's lines belong to one connection up to a line that starts
+    /// another (<see cref="StartsConnection"/>): once a connection closes, the server may give its address to a new one,
+    /// of another client. A connection carries the name it set, from the line that set it on; its lines before that take
+    /// the first name it set when its start is in the recording, as they are its handshake. A connection that set no
+    /// name in the recording takes the name the server lists for its address only when it is the address's last one;
+    /// any other line is left unnamed, never given the name of another connection on its address. A command a script ran
+    /// carries the name and connection of the line that ran the script, the line before it that a client sent.
     /// </summary>
     /// <param name="lines">The recording.</param>
     /// <param name="known">
-    /// Names by address from the server's client list, for a connection that set its name before the recording began,
-    /// as one that reconnected while the recorder was not yet listening.
+    /// Names by address from the server's client list after the recording, for a connection that set its name before the
+    /// recording began, as one that reconnected while the recorder was not yet listening.
     /// </param>
     public static IReadOnlyList<AttributedLine> Attribute(IReadOnlyList<MonitorLine> lines, IReadOnlyDictionary<string, string>? known = null)
     {
-        var namings = new Dictionary<string, List<(int Index, string Name)>>(StringComparer.Ordinal);
+        var connections = new List<Connection>();
+        var current = new Dictionary<string, int>(StringComparer.Ordinal);
+        var connectionOf = new int[lines.Count];
         for (var i = 0; i < lines.Count; i++)
         {
-            if (!lines[i].IsLua && NameSet(lines[i]) is { } name)
+            var line = lines[i];
+            if (line.IsLua)
             {
-                if (!namings.TryGetValue(lines[i].Client, out var list))
-                {
-                    namings[lines[i].Client] = list = [];
-                }
-
-                list.Add((i, name));
+                connectionOf[i] = -1;
+                continue;
             }
+
+            // A client that fails AUTH may send it again: AUTH or HELLO after nothing but AUTH is the same handshake.
+            if (!current.TryGetValue(line.Client, out var id) || (StartsConnection(line) && !connections[id].AuthOnly))
+            {
+                current[line.Client] = id = connections.Count;
+                connections.Add(new Connection(StartsConnection(line)));
+            }
+
+            var connection = connections[id];
+            connection.AuthOnly &= line.Command == "AUTH";
+            if (NameSet(line) is { } name)
+            {
+                connection.Namings.Add((i, name));
+            }
+
+            connectionOf[i] = id;
         }
 
         var attributed = new List<AttributedLine>(lines.Count);
@@ -116,27 +135,37 @@ internal static class RecordingChecks
             var line = lines[i];
             if (line.IsLua)
             {
-                attributed.Add(new AttributedLine(line, lastClientLine < 0 ? null : attributed[lastClientLine].Name, lastClientLine));
+                attributed.Add(lastClientLine < 0
+                    ? new AttributedLine(line, null, -1, -1)
+                    : new AttributedLine(line, attributed[lastClientLine].Name, lastClientLine, attributed[lastClientLine].Connection));
                 continue;
             }
 
+            var id = connectionOf[i];
+            var connection = connections[id];
             string? name = null;
-            if (namings.TryGetValue(line.Client, out var list))
+            if (connection.Namings.Count > 0)
             {
                 var index = i;
-                name = list.LastOrDefault(n => n.Index <= index).Name ?? list[0].Name;
+                name = connection.Namings.LastOrDefault(n => n.Index <= index).Name ?? (connection.Started ? connection.Namings[0].Name : null);
             }
-            else if (known?.TryGetValue(line.Client, out var listed) == true)
+            else if (current[line.Client] == id && known?.TryGetValue(line.Client, out var listed) == true)
             {
                 name = listed;
             }
 
-            attributed.Add(new AttributedLine(line, name, -1));
+            attributed.Add(new AttributedLine(line, name, -1, id));
             lastClientLine = i;
         }
 
         return attributed;
     }
+
+    /// <summary>
+    /// Whether the line is the first a client library sends on a new connection: AUTH, which MONITOR shows redacted, on a
+    /// server with a password, or HELLO, first without one and right after AUTH with one.
+    /// </summary>
+    public static bool StartsConnection(MonitorLine line) => !line.IsLua && line.Command is "AUTH" or "HELLO";
 
     /// <summary>Everything the store's lines break, each with the line; empty when it followed every rule.</summary>
     /// <param name="lines">The recording, every client's lines in the order the server ran them.</param>
@@ -150,13 +179,13 @@ internal static class RecordingChecks
         var violations = new List<string>();
         var unique = rules.Layout.UniqueKey.ToRegex(rules.KeyPrefix);
         var counter = rules.Layout.ConcurrencyCounter.ToRegex(rules.KeyPrefix);
-        var times = new Dictionary<string, List<long>>(StringComparer.Ordinal);
-        var unanswered = new Dictionary<string, List<MonitorLine>>(StringComparer.Ordinal);
-        var inMulti = new HashSet<string>(StringComparer.Ordinal);
+        var times = new Dictionary<int, List<long>>();
+        var unanswered = new Dictionary<int, List<MonitorLine>>();
+        var inMulti = new HashSet<int>();
 
         for (var i = 0; i < attributed.Count; i++)
         {
-            var (line, name, parent) = attributed[i];
+            var (line, name, parent, connection) = attributed[i];
             if (name is null || !isStore(name))
             {
                 continue;
@@ -194,23 +223,23 @@ internal static class RecordingChecks
             {
                 case "TIME":
                     // Kept in order, so a script call finds a TIME near its ARGV[1] by binary search.
-                    var sent = Of(times, line.Client);
+                    var sent = Of(times, connection);
                     var at = sent.BinarySearch(line.Microseconds);
                     sent.Insert(at < 0 ? ~at : at, line.Microseconds);
                     break;
                 case "MULTI":
-                    inMulti.Add(line.Client);
+                    inMulti.Add(connection);
                     break;
                 case "EXEC":
-                    inMulti.Remove(line.Client);
+                    inMulti.Remove(connection);
                     break;
                 case "EVAL" or "EVALSHA":
-                    if (inMulti.Contains(line.Client))
+                    if (inMulti.Contains(connection))
                     {
                         Fail("TECH-54: a script ran between MULTI and EXEC.");
                     }
 
-                    CheckScriptCall(i, attributed, Of(times, line.Client), Of(unanswered, line.Client), rules, Fail);
+                    CheckScriptCall(i, attributed, Of(times, connection), Of(unanswered, connection), rules, Fail);
                     break;
             }
 
@@ -435,11 +464,11 @@ internal static class RecordingChecks
         }
     }
 
-    private static List<T> Of<T>(Dictionary<string, List<T>> lists, string client)
+    private static List<T> Of<T>(Dictionary<int, List<T>> lists, int connection)
     {
-        if (!lists.TryGetValue(client, out var list))
+        if (!lists.TryGetValue(connection, out var list))
         {
-            lists[client] = list = [];
+            lists[connection] = list = [];
         }
 
         return list;
@@ -469,5 +498,16 @@ internal static class RecordingChecks
                 fail($"TECH-56: the concurrency counter {key} is changed by {line.Command} outside a script.");
             }
         }
+    }
+
+    /// <summary>One connection's share of the recording: whether its start is in it, and the names it set there.</summary>
+    private sealed class Connection(bool started)
+    {
+        public bool Started { get; } = started;
+
+        /// <summary>Whether it has sent nothing but AUTH so far.</summary>
+        public bool AuthOnly { get; set; } = true;
+
+        public List<(int Index, string Name)> Namings { get; } = [];
     }
 }
