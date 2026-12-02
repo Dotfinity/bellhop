@@ -94,6 +94,46 @@ public sealed class CommandRecordingChecksTests
         Check(lines).Should().ContainSingle(v => v.StartsWith("TECH-61: EVAL sends", StringComparison.Ordinal), "one EVALSHA answers one EVAL");
     }
 
+    [Theory]
+    [Trait("Req", "TECH-54")]
+    [Trait("Req", "TECH-55")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SelectAndCommandsOnAnotherDatabase_AreTheApplicationsOnAMultiplexerTheStoreBorrows_AndTheStoresOnItsOwn(bool borrowed)
+    {
+        var lines = Migration();
+        lines[1] = MonitorLine.Of(2, Store, "CLIENT", "SETNAME", borrowed ? "store-1" + RedisTestScope.ApplicationSuffix : "store-1");
+        lines.InsertRange(2,
+        [
+            MonitorLine.Of(3, Store, "SELECT", "3"),
+            MonitorLine.Of(4, Store, "GET", "the-applications-key").OnDatabase(3),
+            MonitorLine.Of(5, Store, "SELECT", "0").OnDatabase(3),
+        ]);
+
+        var violations = Check(lines);
+
+        if (borrowed)
+        {
+            violations.Should().BeEmpty("the client library switches the shared connection's database around the store's commands");
+        }
+        else
+        {
+            violations.Should().Contain(v => v.StartsWith("TECH-55: the store never uses SELECT", StringComparison.Ordinal))
+                .And.Contain(v => v.StartsWith("TECH-54: the command ran on database 3", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-54")]
+    public void StoresCommandBreakingARule_OnAMultiplexerItBorrows_StillFails()
+    {
+        var lines = Migration();
+        lines[1] = MonitorLine.Of(2, Store, "CLIENT", "SETNAME", "store-1" + RedisTestScope.ApplicationSuffix);
+        lines.Add(MonitorLine.Of(T + 9000, Store, "KEYS", Prefix + "*"));
+
+        Check(lines).Should().ContainSingle().Which.Should().StartWith("TECH-55: the store never uses KEYS");
+    }
+
     [Fact]
     [Trait("Req", "TECH-54")]
     [Trait("Req", "TECH-55")]

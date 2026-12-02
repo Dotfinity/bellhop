@@ -155,6 +155,14 @@ internal static class RecordingChecks
                 continue;
             }
 
+            // On a multiplexer the store borrows, the client library sends SELECT to switch between the application's
+            // database and database 0, and what runs on another database is the application's own: the store uses
+            // database 0 only, so only those lines are its.
+            if (!line.IsLua && rules.IsBorrowed?.Invoke(name) == true && (line.Command == "SELECT" || line.Database != 0))
+            {
+                continue;
+            }
+
             void Fail(string rule) => violations.Add($"{rule} [{name}] {line.Text}");
 
             if (line.Database != 0)

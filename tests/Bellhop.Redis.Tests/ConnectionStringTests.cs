@@ -96,6 +96,28 @@ public sealed class ConnectionStringTests(RedisServer server) : RedisTest(server
         (await Scope.RecordedAsync()).Should().NotBeEmpty().And.OnlyContain(l => l.Database == 0);
     }
 
+    [Fact]
+    [Trait("Req", "TECH-54")]
+    [Trait("Req", "TECH-53")]
+    public async Task ApplicationUsingAnotherDatabaseOnTheMultiplexerItShares_TheClientLibrarySwitchesDatabases_AndTheStoreStaysOnZero()
+    {
+        var application = await Scope.ConnectAsync("defaultDatabase=3");
+        var key = Scope.Stem + "-the-applications-key";
+        var store = Scope.CreateStore(application);
+
+        await application.GetDatabase().StringSetAsync(key, "the application's");
+        await store.MigrateAsync(Ct);
+        var read = await application.GetDatabase().StringGetAsync(key);
+
+        read.ToString().Should().Be("the application's");
+        var recorded = await Scope.RecordedAsync();
+        recorded.Should().Contain(l => l.Command == "SELECT", "the client library switches the shared connection between the two databases");
+        recorded.Where(l => !l.IsLua && RecordingChecks.KeysOf(l).Any(k => k.StartsWith(Scope.Prefix, StringComparison.Ordinal)))
+            .Should().NotBeEmpty().And.OnlyContain(l => l.Database == 0, "the store's own commands run on database 0");
+        (await Server.AdminDatabase.HashGetAsync(Scope.Prefix + "{_shared}:store", "layout")).ToString().Should().Be("1");
+        await Server.Admin.GetDatabase(3).KeyDeleteAsync(key);
+    }
+
     private static IEnumerable<Exception> Chain(Exception exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)

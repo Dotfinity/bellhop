@@ -17,6 +17,9 @@ internal sealed class RedisTestScope : IAsyncDisposable
     /// <summary>The prefix a store uses when none is configured.</summary>
     public const string DefaultPrefix = "bellhop:";
 
+    /// <summary>The end of the client name of an application's multiplexer, which a store borrows.</summary>
+    public const string ApplicationSuffix = "-app";
+
     private readonly RedisServer _server;
     private readonly List<IAsyncDisposable> _owned = [];
     private int _start;
@@ -55,16 +58,21 @@ internal sealed class RedisTestScope : IAsyncDisposable
 
     /// <summary>The server's connection string with a client name of the scope's own, new at each call.</summary>
     /// <param name="settings">More settings, such as <c>defaultDatabase=0</c>, appended as they are.</param>
-    public string ConnectionString(string? settings = null)
+    public string ConnectionString(string? settings = null) => ConnectionString(settings, "");
+
+    private string ConnectionString(string? settings, string suffix)
     {
-        var name = $"{Stem}-{Interlocked.Increment(ref _connections)}";
+        var name = $"{Stem}-{Interlocked.Increment(ref _connections)}{suffix}";
         return $"{_server.ConnectionString},name={name}{(settings is null ? "" : "," + settings)}";
     }
 
-    /// <summary>A multiplexer of the scope, as an application opens one; disposed with the scope.</summary>
+    /// <summary>
+    /// A multiplexer of the scope, as an application opens one, which a store may borrow; disposed with the scope. Its
+    /// client name ends in <see cref="ApplicationSuffix"/>.
+    /// </summary>
     public async Task<ConnectionMultiplexer> ConnectAsync(string? settings = null)
     {
-        var multiplexer = await ConnectionMultiplexer.ConnectAsync(ConnectionString(settings));
+        var multiplexer = await ConnectionMultiplexer.ConnectAsync(ConnectionString(settings, ApplicationSuffix));
         _owned.Add(multiplexer);
         return multiplexer;
     }
@@ -127,7 +135,11 @@ internal sealed class RedisTestScope : IAsyncDisposable
 
     /// <summary>The rules of the store's scripts and layout, for keys under <paramref name="prefix"/>.</summary>
     public static RecordingRules Rules(string prefix) =>
-        new(prefix, KeyLayout.Document, RedisScripts.All.ToDictionary(s => s.Sha1, s => s.Source, StringComparer.Ordinal));
+        new(
+            prefix,
+            KeyLayout.Document,
+            RedisScripts.All.ToDictionary(s => s.Sha1, s => s.Source, StringComparer.Ordinal),
+            name => name.EndsWith(ApplicationSuffix, StringComparison.Ordinal));
 
     public async ValueTask DisposeAsync()
     {
