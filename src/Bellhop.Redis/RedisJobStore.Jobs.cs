@@ -251,7 +251,7 @@ internal sealed partial class RedisJobStore
             call.Add(value);
         }
 
-        var entries = new List<string> { RedisKeys.QueueJobsEntry(job.Queue), RedisKeys.NameJobsEntry(job.Name) };
+        var entries = new List<string> { RedisKeys.AllJobsEntry, RedisKeys.QueueJobsEntry(job.Queue), RedisKeys.NameJobsEntry(job.Name) };
         entries.AddRange(job.Tags.Select(tag => RedisKeys.IndexEntry(IJobIndex.TagIndex, tag)));
         if (job.CorrelationId is { } correlationId)
         {

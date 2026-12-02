@@ -64,6 +64,46 @@ internal sealed class RedisJobRecord
         return new RedisJobRecord(id, fields);
     }
 
+    /// <summary>The job of an HMGET reply: the values of <paramref name="fields"/>, in order; null when the hash has no state.</summary>
+    public static RedisJobRecord? From(string id, IReadOnlyList<RedisValue> fields, RedisValue[] values)
+    {
+        var read = new Dictionary<string, string>(fields.Count, StringComparer.Ordinal);
+        for (var i = 0; i < fields.Count; i++)
+        {
+            if (!values[i].IsNull)
+            {
+                read[(string)fields[i]!] = (string)values[i]!;
+            }
+        }
+
+        return read.ContainsKey(RedisJobFields.State) ? new RedisJobRecord(id, read) : null;
+    }
+
+    /// <summary>The job as a list reports it, from the fields <see cref="SummaryFields"/> names.</summary>
+    public JobSummary ToJobSummary() => new()
+    {
+        Id = new JobId(Id),
+        Name = Name,
+        State = State,
+        Queue = Queue,
+        Priority = Priority,
+        CreatedAt = TimeOf(RedisJobFields.CreatedAt)!.Value,
+        ScheduledAt = TimeOf(RedisJobFields.ScheduledAt),
+        RetryAt = TimeOf(RedisJobFields.RetryAt),
+        Attempt = (int)(IntegerOf(RedisJobFields.Attempt) ?? 0),
+        MaxAttempts = (int)IntegerOf(RedisJobFields.MaxAttempts)!.Value,
+        ParentId = this[RedisJobFields.ParentId] is { } parent ? new JobId(parent) : null,
+        Progress = Progress(),
+    };
+
+    /// <summary>The fields <see cref="ToJobSummary"/> reads: no payload, parameters or tags.</summary>
+    public static IReadOnlyList<RedisValue> SummaryFields { get; } =
+    [
+        RedisJobFields.Name, RedisJobFields.State, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.CreatedAt,
+        RedisJobFields.ScheduledAt, RedisJobFields.RetryAt, RedisJobFields.Attempt, RedisJobFields.MaxAttempts, RedisJobFields.ParentId,
+        RedisJobFields.Progress, RedisJobFields.ProgressMessage, RedisJobFields.ProgressAttempt, RedisJobFields.ProgressAt,
+    ];
+
     /// <summary>The job as the store reports it.</summary>
     public JobInfo ToJobInfo()
     {

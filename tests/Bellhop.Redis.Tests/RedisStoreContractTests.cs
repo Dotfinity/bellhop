@@ -64,6 +64,8 @@ public sealed class RedisStoreContractTests
         nameof(IJobIndex.RemoveAsync),
         nameof(IJobIndex.QueryAsync),
         nameof(IJobIndex.CountAsync),
+        nameof(IJobStore.QueryJobsAsync),
+        nameof(IJobStore.QueryDeadLetteredJobsAsync),
     };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

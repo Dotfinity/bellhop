@@ -147,6 +147,12 @@ internal sealed class RedisKeys
     /// <summary>The recorded starts of a rate-limit key, by time.</summary>
     public RedisKey Starts(string key) => Shared("starts:" + RedisText.Part(key));
 
+    /// <summary>The rest of the name of the index of every job of the namespace, as the job's entries set records it.</summary>
+    public const string AllJobsEntry = "jobs";
+
+    /// <summary>The index of every job of the namespace, by sequence.</summary>
+    public RedisKey AllJobs => Namespace(AllJobsEntry);
+
     /// <summary>The rest of the name of a queue's index, as the job's entries set records it.</summary>
     public static string QueueJobsEntry(string queue) => $"queue:{RedisText.Part(queue)}:jobs";
 

@@ -12,10 +12,6 @@ namespace Bellhop.Redis;
 internal sealed partial class RedisJobStore
 {
     /// <inheritdoc/>
-    public Task<IReadOnlyList<JobId>> QueryDeadLetteredJobsAsync(DeadLetterQuery query, JobIndexPage page, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
     public Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct) =>
         throw NotRunningJobs();
 
@@ -69,10 +65,6 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     public Task<JobCounts> GetJobCountsAsync(TimeSpan window, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<JobSummary>> QueryJobsAsync(JobQuery query, JobIndexPage page, CancellationToken ct) =>
         throw NotRunningJobs();
 
     /// <inheritdoc/>

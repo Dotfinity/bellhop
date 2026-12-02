@@ -46,6 +46,7 @@ The rows of the job lifecycle structures were refined by the change that first w
 | `<prefix>{<namespace>}:cancel-requested` | sorted set | the processing jobs whose cancellation was requested; score: the job's sequence number | the cancel script, and the scripts that end a run |
 | `<prefix>{<namespace>}:state:<state>` | sorted set | index of the jobs in the state (`scheduled`, `enqueued`, `processing`, `succeeded`, `failed`, `dead-lettered`, `cancelled`, `awaiting` or `unroutable`); score: the job's sequence number | job lifecycle scripts |
 | `<prefix>{<namespace>}:finished:<state>` | sorted set | the jobs in a finished state (`succeeded`, `cancelled` or `dead-lettered`), which retention removes; score: the time the job entered the state | job lifecycle scripts |
+| `<prefix>{<namespace>}:jobs` | sorted set | index of every job of the namespace, which the jobs list pages through when a query names no other index; score: the job's sequence number | job lifecycle scripts |
 | `<prefix>{<namespace>}:queue:<queue>:jobs` | sorted set | index of the queue's jobs; score: the job's sequence number | job lifecycle scripts |
 | `<prefix>{<namespace>}:name:<name>:jobs` | sorted set | index of the jobs of a job name; score: the job's sequence number | job lifecycle scripts |
 | `<prefix>{<namespace>}:unroutable:<name>` | sorted set | the Unroutable jobs of a job name; score: the job's sequence number | job lifecycle scripts |
@@ -100,6 +101,10 @@ A job's sequence number is taken by INCR of the namespace's sequence counter. It
 ### Retention
 
 When a job becomes Succeeded, Cancelled or DeadLettered, the script that moves it gives its hash, history, log and result the same expiry, the retention of that state in whole seconds, rounded up; any later change of state sets them again. A requeue out of a finished state writes those keys anew without an expiry. A member of a batch gets no expiry: the batch's removal removes it. The job's entries set and its entry in `finished:<state>` never expire, so the retention pass finds the job by the time it finished, removes it whole, and trims the index sets that still list a job whose hash has expired. Removal never waits for an expiry to fire.
+
+### Lists
+
+The jobs list and the dead letters to requeue are read from the index sets, never with KEYS or SCAN. A page reads one set, the one of the query's index criteria (state, names, queue, tag, correlation id) with the fewest entries by ZCARD, or `jobs` when the query has none; the names of a query read as one set, the union of their indexes. It reads the set in bounded `ZRANGE ... BYSCORE [REV] LIMIT` steps of at most a page, from the sequence number of the page's cursor, reads the hashes of the jobs a step names, and checks every other criterion on them: the state, names, queue, parent and times on the hash, a tag or correlation id by the job's score in its set. Steps go on until the page is full or the set ends. A job id's ordinal order is its sequence order, so a cursor that is not a stored id still starts the page at the right place.
 
 ## Script rules
 
