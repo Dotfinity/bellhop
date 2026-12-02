@@ -314,6 +314,20 @@ public sealed class CommandRecordingChecksTests
 
     [Fact]
     [Trait("Req", "TECH-54")]
+    [Trait("Req", "TECH-63")]
+    public void SubscribeAndUnsubscribeOfTheStoresWakeChannels_Pass()
+    {
+        var lines = Migration();
+        lines.Add(MonitorLine.Of(500, Store, "SUBSCRIBE", "bellhop:{_shared}:controls"));
+        lines.Add(MonitorLine.Of(501, Store, "SUBSCRIBE", "bellhop:{default}:wake"));
+        lines.Add(MonitorLine.Of(502, Store, "SUBSCRIBE", "bellhop:{default}:queue:mail:wake"));
+        lines.Add(MonitorLine.Of(503, Store, "UNSUBSCRIBE", "bellhop:{default}:wake"));
+
+        Check(lines).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-54")]
     public void ClientName_IsTakenFromHelloOrClientSetname_AndAppliesToTheAddressesEarlierLinesToo()
     {
         List<MonitorLine> lines =

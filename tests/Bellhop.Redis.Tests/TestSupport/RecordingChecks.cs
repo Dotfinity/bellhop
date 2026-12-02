@@ -44,11 +44,11 @@ internal static class RecordingChecks
 
     /// <summary>
     /// What the store itself may send: the script commands, and the rest of the baseline with the additions the store
-    /// needs (TIME, HELLO and INFO, BLMOVE).
+    /// needs (TIME, HELLO and INFO, BLMOVE, and SUBSCRIBE and UNSUBSCRIBE of its wake channels).
     /// </summary>
     public static IReadOnlySet<string> StoreCommands { get; } = new HashSet<string>(ScriptCommands, StringComparer.Ordinal)
     {
-        "BLMOVE", "SUBSCRIBE", "EVAL", "EVALSHA", "MULTI", "EXEC", "TIME", "HELLO", "INFO",
+        "BLMOVE", "SUBSCRIBE", "UNSUBSCRIBE", "EVAL", "EVALSHA", "MULTI", "EXEC", "TIME", "HELLO", "INFO",
     };
 
     /// <summary>What the client library sends of its own to connect, keep the connection alive and find the topology.</summary>
