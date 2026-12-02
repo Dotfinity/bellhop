@@ -112,7 +112,11 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
     public Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct) => _inner.MigrateAsync(ct);
 
     /// <inheritdoc/>
-    /// <remarks>The inner store's, with <see cref="StoreCapabilities.PushNotifications"/>: the wake-ups end the waits for work.</remarks>
+    /// <remarks>
+    /// The inner store's, with <see cref="StoreCapabilities.PushNotifications"/>: the wake-ups end the waits for work. A
+    /// job created in the application's own transaction (<see cref="CreateJobInTransactionAsync"/>) is the exception: it
+    /// wakes no node, and is found at the next poll.
+    /// </remarks>
     public async Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct) =>
         await _inner.GetCapabilitiesAsync(ct).ConfigureAwait(false) | StoreCapabilities.PushNotifications;
 
@@ -122,9 +126,9 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
 
     /// <inheritdoc/>
     /// <remarks>
-    /// Publishes nothing: the job becomes visible only when the application commits, which Bellhop does not see, and a
-    /// signal sent now would reach the other nodes before they can see the job. It is found at their next poll, within
-    /// PollInterval, as without Redis.
+    /// Publishes nothing, though <see cref="GetCapabilitiesAsync"/> reports push notifications: the job becomes visible
+    /// only when the application commits, which Bellhop does not see, and a signal sent now would reach the other nodes
+    /// before they can see the job. It is found at their next poll, within PollInterval, as without Redis.
     /// </remarks>
     public Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct) =>
         _inner.CreateJobInTransactionAsync(job, transaction, node, ct);

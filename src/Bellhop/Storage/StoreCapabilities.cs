@@ -14,6 +14,10 @@ public enum StoreCapabilities
     TransactionalEnqueue = 1,
 
     /// <summary>The store wakes idle workers when work arrives, so they need not wait for the next poll.</summary>
+    /// <remarks>
+    /// A store that does not see the commit of the application's own transaction, such as a SQL store with Redis
+    /// notifications, may not wake them for a job created inside one: the next poll finds that job.
+    /// </remarks>
     PushNotifications = 2,
 
     /// <summary>The store keeps the results of jobs that produce one.</summary>
