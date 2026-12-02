@@ -212,7 +212,7 @@ internal sealed partial class RedisJobStore
             return false;
         }
 
-        RedisLog.RunOutcomeRecreated(_logger, run.JobId, claim.Name, state, _namespace);
+        RedisLog.RunOutcomeRecreated(_logger, run.JobId, claim.Name, _namespace, state);
         return true;
     }
 
