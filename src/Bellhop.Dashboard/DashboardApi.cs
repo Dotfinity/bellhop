@@ -40,7 +40,8 @@ internal static class DashboardApi
             services.GetRequiredService<IOptions<BellhopOptions>>(),
             services.GetRequiredService<ILoggerFactory>().CreateLogger(MappedDashboard.LogCategory),
             stopping);
-        var events = new DashboardEvents(overview, time, stopping);
+        var streams = new DashboardEventStream(time, stopping);
+        var events = new DashboardEvents(overview, streams);
         var node = services.GetRequiredService<NodeStore>();
         var registry = services.GetRequiredService<JobRegistry>();
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(MappedDashboard.LogCategory);

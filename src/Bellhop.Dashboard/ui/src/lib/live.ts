@@ -7,8 +7,105 @@ export type Transport = "connecting" | "stream" | "polling";
 
 export const pollIntervalMs = 2000;
 
-// The server sends the overview as soon as a stream opens, so a stream with nothing in it this long is buffered.
+// The server sends a stream's first event as soon as it opens, so a stream with nothing in it this long is buffered.
 export const firstEventTimeoutMs = 10000;
+
+// What a live page reads: a stream and its events, and the JSON API read that replaces it when streams do not work.
+export interface LiveFeed<T> {
+  streamUrl: string;
+  // Each event the page takes, by name, given its data. One that throws, on data it cannot use, makes the page poll.
+  events: Record<string, (data: string) => void>;
+  // One read while polling, and what the page does with its answer, or with its failure, which says whether to read
+  // again. Neither is called once the feed is closed.
+  read: (signal: AbortSignal) => Promise<T>;
+  polled: (data: T) => void;
+  pollFailed: (error: Error) => boolean;
+  // The page starts polling, and keeps what it shows until the first read answers.
+  polling: () => void;
+}
+
+// Opens the feed's stream, or polls where it does not work; returns what closes it.
+export function openLiveFeed<T>(feed: LiveFeed<T>): () => void {
+  let stopped = false;
+  let source: EventSource | null = null;
+  let polling = false;
+  let pollTimer: number | undefined;
+  let firstEventTimer: number | undefined;
+  const aborts = new AbortController();
+
+  const poll = async () => {
+    let again = true;
+    try {
+      const data = await feed.read(aborts.signal);
+      if (!stopped) {
+        feed.polled(data);
+      }
+    } catch (error) {
+      if (!stopped && !aborts.signal.aborted) {
+        again = feed.pollFailed(error instanceof Error ? error : new Error(String(error)));
+      }
+    } finally {
+      if (!stopped && again) {
+        pollTimer = window.setTimeout(poll, pollIntervalMs);
+      }
+    }
+  };
+
+  const fallBack = () => {
+    window.clearTimeout(firstEventTimer);
+    if (source) {
+      source.close();
+      source = null;
+    }
+
+    if (!stopped && !polling) {
+      polling = true;
+      feed.polling();
+      void poll();
+    }
+  };
+
+  if (typeof window.EventSource !== "function") {
+    fallBack();
+  } else {
+    let received = false;
+    source = new EventSource(feed.streamUrl);
+    firstEventTimer = window.setTimeout(fallBack, firstEventTimeoutMs);
+    for (const [name, handle] of Object.entries(feed.events)) {
+      source.addEventListener(name, (event) => {
+        window.clearTimeout(firstEventTimer);
+        received = true;
+        try {
+          handle((event as MessageEvent<string>).data);
+        } catch {
+          fallBack();
+        }
+      });
+    }
+
+    // The server ends every stream after a few minutes, so access is checked again, and EventSource reconnects. A
+    // stream that never worked, a reconnect the server refuses, or one that brings nothing in time means streams do
+    // not work here (a proxy that refuses or buffers them), and polling keeps the page live instead.
+    source.addEventListener("error", () => {
+      if (!received || source?.readyState === EventSource.CLOSED) {
+        fallBack();
+        return;
+      }
+
+      received = false;
+      window.clearTimeout(firstEventTimer);
+      firstEventTimer = window.setTimeout(fallBack, firstEventTimeoutMs);
+    });
+  }
+
+  return () => {
+    stopped = true;
+    aborts.abort();
+    window.clearTimeout(pollTimer);
+    window.clearTimeout(firstEventTimer);
+    source?.close();
+  };
+}
 
 export interface LiveOverview {
   overview: Overview | null;
@@ -19,84 +116,26 @@ export interface LiveOverview {
 export function useLiveOverview(): LiveOverview {
   const [state, setState] = useState<LiveOverview>({ overview: null, transport: "connecting", error: null });
 
-  useEffect(() => {
-    let stopped = false;
-    let source: EventSource | null = null;
-    let polling = false;
-    let pollTimer: number | undefined;
-    let firstEventTimer: number | undefined;
-    const aborts = new AbortController();
-
-    const poll = async () => {
-      try {
-        const overview = await fetchOverview(aborts.signal);
-        if (!stopped) {
-          setState({ overview, transport: "polling", error: null });
-        }
-      } catch (error) {
-        if (!stopped && !aborts.signal.aborted) {
-          setState((s) => ({ ...s, transport: "polling", error: error instanceof Error ? error.message : String(error) }));
-        }
-      } finally {
-        if (!stopped) {
-          pollTimer = window.setTimeout(poll, pollIntervalMs);
-        }
-      }
-    };
-
-    const fallBack = () => {
-      window.clearTimeout(firstEventTimer);
-      if (source) {
-        source.close();
-        source = null;
-      }
-
-      if (!stopped && !polling) {
-        polling = true;
-        setState((s) => ({ ...s, transport: "polling" }));
-        void poll();
-      }
-    };
-
-    if (typeof window.EventSource !== "function") {
-      fallBack();
-    } else {
-      let received = false;
-      source = new EventSource(eventsUrl);
-      firstEventTimer = window.setTimeout(fallBack, firstEventTimeoutMs);
-      source.addEventListener("overview", (event) => {
-        window.clearTimeout(firstEventTimer);
-        received = true;
-        try {
-          const overview = JSON.parse((event as MessageEvent<string>).data) as Overview;
-          setState({ overview, transport: "stream", error: null });
-        } catch {
-          fallBack();
-        }
-      });
-      // The server ends every stream after a few minutes, so access is checked again, and EventSource reconnects. A
-      // stream that never worked, a reconnect the server refuses, or one that brings nothing in time means streams do
-      // not work here (a proxy that refuses or buffers them), and polling keeps the page live instead.
-      source.addEventListener("error", () => {
-        if (!received || source?.readyState === EventSource.CLOSED) {
-          fallBack();
-          return;
-        }
-
-        received = false;
-        window.clearTimeout(firstEventTimer);
-        firstEventTimer = window.setTimeout(fallBack, firstEventTimeoutMs);
-      });
-    }
-
-    return () => {
-      stopped = true;
-      aborts.abort();
-      window.clearTimeout(pollTimer);
-      window.clearTimeout(firstEventTimer);
-      source?.close();
-    };
-  }, []);
+  useEffect(
+    () =>
+      openLiveFeed({
+        streamUrl: eventsUrl,
+        events: {
+          overview: (data) => {
+            const overview = JSON.parse(data) as Overview;
+            setState({ overview, transport: "stream", error: null });
+          },
+        },
+        read: fetchOverview,
+        polled: (overview) => setState({ overview, transport: "polling", error: null }),
+        pollFailed: (error) => {
+          setState((s) => ({ ...s, transport: "polling", error: error.message }));
+          return true;
+        },
+        polling: () => setState((s) => ({ ...s, transport: "polling" })),
+      }),
+    [],
+  );
 
   return state;
 }
