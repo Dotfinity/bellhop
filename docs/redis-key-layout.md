@@ -213,6 +213,21 @@ The store publishes on these channels and its nodes subscribe to them, with SUBS
 
 A node subscribes to the wake channels of the queues it has claimed from, or, until its first claim, to its namespace's, and to the controls channel.
 
+## Notifications for SQL stores
+
+`UseRedisNotifications` adds Redis wake-ups to a store that keeps its jobs elsewhere, such as the PostgreSQL, SQL Server or SQLite store. It uses two of the channels above, under its own `KeyPrefix` (`bellhop:` by default) and the node's namespace, and every node subscribes to both:
+
+| Channel | Published when |
+|---|---|
+| `<prefix>{<namespace>}:wake` | a store write made a job Enqueued: a job created, promoted, handed back at shutdown, requeued, returned from Unroutable or taken back from an expired lease, or a continuation, batch continuation or recurring occurrence the write released or started |
+| `<prefix>{_shared}:controls` | a queue resumed, a queue's concurrency limit changed, the maintenance pause turned off, or a concurrency key's Max or a rate limit changed |
+
+The message is `1`, and receivers ignore what it holds: a message only makes a node claim from its store at once rather than at its next poll, and the claim reads the store as a poll does. A job created in the application's own transaction publishes nothing, as Bellhop does not see the commit, so the next poll finds it; nor does a run that ends while holding a concurrency key or a slot of a queue's limit, as the PostgreSQL store's NOTIFY does not either. Queue channels are not used: a node does not know the queues of every job a write moved.
+
+On Redis the mode sends only PUBLISH, SUBSCRIBE and UNSUBSCRIBE, besides StackExchange.Redis's own commands when it connects: no TIME, no script, and no key is ever read or written. A multiplexer Bellhop opens from a connection string has no tie-breaker key, so its connect sends no GET either; a multiplexer the application gives is used as the application configured it. Pub/sub belongs to no database, so the connection string's `defaultDatabase` does not matter.
+
+The channels are the Redis store's, so an installation that keeps its jobs in Redis under the same prefix and namespace and the nodes of this mode wake each other, each such wake costing one claim that finds nothing. A distinct `KeyPrefix` keeps them apart.
+
 ## Commands
 
 The store sends only these commands, directly or inside its scripts, on database 0:
