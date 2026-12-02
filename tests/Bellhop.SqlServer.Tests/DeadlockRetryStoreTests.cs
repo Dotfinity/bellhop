@@ -82,6 +82,7 @@ public sealed class DeadlockRetryStoreTests(SqlServerServer server)
                         "the next session waits behind the run's insert");
                 }
 
+                await ExecuteAsync(holder, holding, HoldTheEndOfJobs);
                 await ExecuteAsync(holder, holding, HoldJobs);
                 if (next is null)
                 {
@@ -147,6 +148,12 @@ public sealed class DeadlockRetryStoreTests(SqlServerServer server)
     // Shared range locks over every key of job_transitions' clustered index, the end of the range included: any insert waits
     // for them, and sessions that hold them do not wait for each other.
     private const string HoldTransitionInserts = "SELECT COUNT(*) FROM bellhop.job_transitions WITH (HOLDLOCK, ROWLOCK, INDEX(1));";
+
+    // The range past the newest job, the run's own included (read without a lock), so no job can be added after it. Taken
+    // before HoldJobs waits on the run's job: once the deadlock lets that scan go on, the run's next try could otherwise add
+    // its job past the scan's end before the scan locks it, and be made a victim twice in one round.
+    private const string HoldTheEndOfJobs =
+        "SELECT COUNT(*) FROM bellhop.jobs WITH (UPDLOCK, HOLDLOCK, ROWLOCK, INDEX(1)) WHERE id > (SELECT MAX(id) FROM bellhop.jobs WITH (NOLOCK));";
 
     // Update and range locks over every key of jobs: waits for the run's written job, and once granted keeps the run's next
     // try from writing one.
