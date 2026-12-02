@@ -92,18 +92,20 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
     }
 
     /// <summary>
-    /// Every job of the default schema, in the order they were created, read through <paramref name="store"/> a few at a
-    /// time: the suite reads every job back after each step of its random runs, and after calls of thousands of jobs.
+    /// Every job of the default schema's default namespace, in the order they were created, read through
+    /// <paramref name="store"/> a few at a time: the suite reads every job back after each step of its random runs, and
+    /// after calls of thousands of jobs.
     /// </summary>
     /// <param name="connection">An open session on the store's database, for the jobs' ids.</param>
-    /// <param name="store">Reads each job.</param>
+    /// <param name="store">Reads each job; bound to the default namespace.</param>
     /// <param name="ct">Cancels the reads.</param>
     public static async Task<IReadOnlyList<JobInfo>> AllJobsAsync(NpgsqlConnection connection, IJobStore store, CancellationToken ct)
     {
         var ids = new List<long>();
-        await using (var command = new NpgsqlCommand("SELECT id FROM bellhop.jobs ORDER BY id", connection))
-        await using (var reader = await command.ExecuteReaderAsync(ct))
+        await using (var command = new NpgsqlCommand("SELECT id FROM bellhop.jobs WHERE namespace = @namespace ORDER BY id", connection))
         {
+            command.Parameters.AddWithValue("namespace", StoreNamespace.Default);
+            await using var reader = await command.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
                 ids.Add(reader.GetInt64(0));
@@ -203,7 +205,7 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
         var now = await Store.GetUtcNowAsync(ct);
         if (now <= expires)
         {
-            await ExecuteAsync($"UPDATE bellhop.jobs SET lease_expires_at = lease_expires_at - {Interval(expires - now)} WHERE id = {Number(id)}", ct);
+            await ExecuteAsync($"UPDATE bellhop.jobs SET lease_expires_at = lease_expires_at - {Interval(expires - now)} WHERE id = @id", ct, Id(id));
         }
     }
 
@@ -221,21 +223,27 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
         var old = history[^1].At + age;
         if (now < old)
         {
-            var (by, number) = (Interval(old - now), Number(id));
+            var by = Interval(old - now);
             await ExecuteAsync(
                 $"""
-                UPDATE bellhop.job_transitions SET at = at - {by} WHERE job_id = {number};
-                UPDATE bellhop.jobs SET created_at = created_at - {by} WHERE id = {number};
+                UPDATE bellhop.job_transitions SET at = at - {by} WHERE job_id = @id;
+                UPDATE bellhop.jobs SET created_at = created_at - {by} WHERE id = @id;
                 """,
-                ct);
+                ct,
+                Id(id));
         }
     }
 
     public override Task SetJobStateAsync(JobId id, JobState state, CancellationToken ct) =>
         UpdateJobAsync(id, FormattableString.Invariant($"state = {(int)state}"), ct);
 
+    // Cut to the microsecond the column keeps, as the suite's TimeResolution says, rather than leaving the rounding to Npgsql.
     public override Task SetJobCreatedAtAsync(JobId id, DateTimeOffset createdAt, CancellationToken ct) =>
-        UpdateJobAsync(id, string.Create(CultureInfo.InvariantCulture, $"created_at = '{createdAt.UtcDateTime:yyyy-MM-dd HH:mm:ss.ffffff}+00'"), ct);
+        UpdateJobAsync(
+            id,
+            "created_at = @createdAt",
+            ct,
+            new NpgsqlParameter("createdAt", new DateTimeOffset(createdAt.UtcTicks - (createdAt.UtcTicks % TimeSpan.TicksPerMicrosecond), TimeSpan.Zero)));
 
     public override async Task RemoveOccurrencesAsync(string recurringName, CancellationToken ct)
     {
@@ -265,25 +273,33 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
     public override async Task<IReadOnlyList<JobInfo>> ReadAllJobsAsync(CancellationToken ct)
     {
         await using var connection = await _sql.OpenConnectionAsync(ct);
-        return await AllJobsAsync(connection, _store, ct);
+        return await AllJobsAsync(connection, Store, ct);
     }
 
     protected override async ValueTask DisposeAsyncCore()
     {
-        foreach (var connection in _connections)
+        // The database is dropped also when releasing what used it fails, or each failing test would leave one behind.
+        try
         {
-            await connection.DisposeAsync();
+            foreach (var connection in _connections)
+            {
+                await connection.DisposeAsync();
+            }
+
+            // Each provider disposes the store it created.
+            foreach (var services in _opened)
+            {
+                await services.DisposeAsync();
+            }
+
+            await _services.DisposeAsync();
+            await _sql.DisposeAsync();
+        }
+        finally
+        {
+            await _database.DisposeAsync();
         }
 
-        // Each provider disposes the store it created.
-        foreach (var services in _opened)
-        {
-            await services.DisposeAsync();
-        }
-
-        await _services.DisposeAsync();
-        await _sql.DisposeAsync();
-        await _database.DisposeAsync();
         await base.DisposeAsyncCore();
     }
 
@@ -305,7 +321,7 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
 
     private static string Interval(TimeSpan time) => $"interval '{Microseconds(time)} microseconds'";
 
-    private static string Number(JobId id) => long.Parse(id.Value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
+    private static NpgsqlParameter Id(JobId id) => new("id", long.Parse(id.Value, CultureInfo.InvariantCulture));
 
     private IJobStore Open(string connectionString, ILoggerFactory? loggerFactory, string namespaceName)
     {
@@ -318,9 +334,10 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
         return services.GetRequiredService<IJobStore>();
     }
 
-    private async Task ExecuteAsync(string sql, CancellationToken ct)
+    private async Task ExecuteAsync(string sql, CancellationToken ct, params NpgsqlParameter[] parameters)
     {
         await using var command = _sql.CreateCommand(sql);
+        command.Parameters.AddRange(parameters);
         await command.ExecuteNonQueryAsync(ct);
     }
 
@@ -331,11 +348,12 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
         return (T)(await command.ExecuteScalarAsync(ct) ?? throw new InvalidOperationException($"\"{sql}\" returned no row."));
     }
 
-    private async Task UpdateJobAsync(JobId id, string set, CancellationToken ct)
+    private async Task UpdateJobAsync(JobId id, string set, CancellationToken ct, params NpgsqlParameter[] parameters)
     {
         var updated = await ScalarAsync<long>(
-            $"WITH updated AS (UPDATE bellhop.jobs SET {set} WHERE id = {Number(id)} RETURNING 1) SELECT count(*) FROM updated",
-            ct);
+            $"WITH updated AS (UPDATE bellhop.jobs SET {set} WHERE id = @id RETURNING 1) SELECT count(*) FROM updated",
+            ct,
+            [Id(id), .. parameters]);
         if (updated == 0)
         {
             throw new InvalidOperationException($"The store has no job {id}.");
