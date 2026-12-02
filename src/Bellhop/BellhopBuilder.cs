@@ -77,6 +77,23 @@ public sealed class BellhopBuilder
     }
 
     /// <summary>
+    /// Uses the store the factory creates, as <see cref="UseStore(Func{IServiceProvider, IJobStore})"/> does, for a store
+    /// package whose default <see cref="BellhopOptions.PayloadHardLimit"/> is lower than the core's: it replaces the
+    /// default only, so a limit set in configuration or code still wins.
+    /// </summary>
+    /// <param name="factory">Creates the store from the application's services.</param>
+    /// <param name="description">Names the store in the error a second store configuration throws.</param>
+    /// <param name="defaultPayloadHardLimit">The store's default hard limit, in bytes.</param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="InvalidOperationException">A store is already configured.</exception>
+    internal BellhopBuilder UseStore(Func<IServiceProvider, IJobStore> factory, string description, long defaultPayloadHardLimit)
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        _registration.UseStore(factory, description, defaultPayloadHardLimit);
+        return this;
+    }
+
+    /// <summary>
     /// Uses the given store. Nodes share an <see cref="InMemoryJobStore"/> by being given the same instance. The
     /// application owns the instance and disposes it. Bellhop uses one store: configuring a second one throws.
     /// </summary>

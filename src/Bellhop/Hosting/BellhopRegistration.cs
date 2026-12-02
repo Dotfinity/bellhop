@@ -18,6 +18,7 @@ internal sealed class BellhopRegistration
     private string? _storeDescription;
     private ServiceDescriptor? _storeService;
     private ServiceDescriptor? _indexService;
+    private long? _storePayloadHardLimit;
     private readonly List<IMappedDashboard> _dashboards = [];
     private bool _dashboardsTaken;
 
@@ -107,6 +108,30 @@ internal sealed class BellhopRegistration
 
         _storeFactory = factory;
         _storeDescription = description;
+    }
+
+    /// <summary>
+    /// Uses the store the factory creates, with its own default for <see cref="BellhopOptions.PayloadHardLimit"/>, which
+    /// a store that keeps payloads in memory sets lower than the core's 1 MB.
+    /// </summary>
+    public void UseStore(Func<IServiceProvider, IJobStore> factory, string description, long defaultPayloadHardLimit)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(defaultPayloadHardLimit, 1);
+        UseStore(factory, description);
+        _storePayloadHardLimit = defaultPayloadHardLimit;
+    }
+
+    /// <summary>
+    /// Sets the configured store's defaults on the options. It runs before the configuration binding and every code
+    /// configuration, so a configured value wins, and reads the store when the options are built, so the order of the
+    /// registration calls does not matter.
+    /// </summary>
+    public void ApplyStoreDefaults(BellhopOptions options)
+    {
+        if (_storePayloadHardLimit is { } limit)
+        {
+            options.PayloadHardLimit = limit;
+        }
     }
 
     /// <summary>

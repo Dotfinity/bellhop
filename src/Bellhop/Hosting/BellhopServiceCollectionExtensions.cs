@@ -96,6 +96,10 @@ public static class BellhopServiceCollectionExtensions
             services,
             static (configuration, options) => configuration.GetSection(BellhopOptions.SectionName).Bind(options),
             registration.OptionsInCode);
+
+        // Ahead of the configuration binding, which CodeOverConfiguration put first, so a configured value wins over it.
+        services.Insert(0, ServiceDescriptor.Singleton<IConfigureOptions<BellhopOptions>>(
+            new ConfigureOptions<BellhopOptions>(registration.ApplyStoreDefaults)));
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<BellhopOptions>, BellhopOptionsValidator>());
 
         services.AddHostedService<BellhopHostedService>();

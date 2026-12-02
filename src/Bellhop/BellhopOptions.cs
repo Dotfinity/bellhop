@@ -103,6 +103,10 @@ public sealed class BellhopOptions
     /// The payload size, in bytes, above which creating a job fails with <see cref="JobPayloadTooLargeException"/> and
     /// stores nothing; 1 MB (1,048,576 bytes) by default. The size is the UTF-8 length of the serialized payload.
     /// </summary>
+    /// <remarks>
+    /// A store may lower the default: the Redis store's is 256 KB (262,144 bytes), as it keeps every payload in the
+    /// server's memory. A value set in configuration or code applies on every store.
+    /// </remarks>
     public long PayloadHardLimit { get; set; } = 1024 * 1024;
 
     /// <summary>
