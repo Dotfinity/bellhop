@@ -7,8 +7,8 @@ namespace Bellhop.Redis.Tests;
 
 /// <summary>
 /// The layout version is the Redis store's schema version: nodes migrate it under a lock key set with NX and an expiry
-/// (TECH-126), so of many nodes migrating at once one records it, a lock whose holder died expires, and a migration that
-/// lost its lock records nothing; and the startup rules of the schema apply to it (hosting REQ-22, REQ-23, REQ-43).
+/// so of many nodes migrating at once one records it, a lock whose holder died expires, and a migration that lost its
+/// lock records nothing; and the startup rules of the schema apply to it.
 /// </summary>
 public sealed class LayoutMigrationTests(RedisServer server) : RedisTest(server)
 {

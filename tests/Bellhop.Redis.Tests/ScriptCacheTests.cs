@@ -1,7 +1,7 @@
 namespace Bellhop.Redis.Tests;
 
 /// <summary>
-/// The store calls each script by EVALSHA, and loads it by EVAL only when the server answers NOSCRIPT (TECH-61): after
+/// The store calls each script by EVALSHA, and loads it by EVAL only when the server answers NOSCRIPT: after
 /// SCRIPT FLUSH the next call loads each script once with no error reaching the caller, and later calls use EVALSHA alone.
 /// It runs alone, as SCRIPT FLUSH empties the cache every test shares.
 /// </summary>

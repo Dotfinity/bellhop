@@ -5,7 +5,7 @@ namespace Bellhop.Redis.Tests;
 /// <summary>
 /// The Redis store's capability set on a running server: no transactional enqueue, so an application's transaction is
 /// refused and writes nothing, and push notifications, result storage and namespaces, the same on every read and node.
-/// The checks of the conformance suite (TECH-105) that need no job-lifecycle script run here against the store; the
+/// The checks of the conformance suite that need no job-lifecycle script run here against the store; the
 /// whole suite runs once the lifecycle scripts exist.
 /// </summary>
 public sealed class CapabilityTests(RedisServer server) : RedisTest(server)

@@ -6,9 +6,8 @@ namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>
 /// The rules the store's commands follow, checked on what the server's MONITOR recorded: the command baseline and the
-/// features never used (TECH-54, TECH-55), the unique keys and concurrency counters of the layout (TECH-56), declared keys
-/// of one hash tag (TECH-58), the call's time from one TIME in ARGV[1] (TECH-59) and loading by EVALSHA, with EVAL only
-/// after NOSCRIPT (TECH-61).
+/// features never used, the unique keys and concurrency counters of the layout, declared keys of one hash tag, the
+/// call's time from a TIME in ARGV[1], and loading by EVALSHA, with EVAL only after NOSCRIPT.
 /// </summary>
 /// <remarks>
 /// A line counts as the store's when its connection's client name, which the client library sends as it connects, is one
@@ -29,7 +28,7 @@ internal static class RecordingChecks
     /// </summary>
     public const long TimeSlackMicroseconds = 250_000;
 
-    /// <summary>TECH-54's data commands, ZRANGE for paging (TECH-66) and PUBLISH: what a script may run.</summary>
+    /// <summary>The baseline's data commands, ZRANGE for paging and PUBLISH: what a script may run.</summary>
     public static IReadOnlySet<string> ScriptCommands { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         "SET", "GET", "DEL", "INCR", "DECR", "EXPIRE", "PTTL",
@@ -40,7 +39,10 @@ internal static class RecordingChecks
         "PUBLISH",
     };
 
-    /// <summary>What the store itself may send: the script commands, and the rest of TECH-54 with open question 1's additions.</summary>
+    /// <summary>
+    /// What the store itself may send: the script commands, and the rest of the baseline with the additions the store
+    /// needs (TIME, HELLO and INFO, BLMOVE).
+    /// </summary>
     public static IReadOnlySet<string> StoreCommands { get; } = new HashSet<string>(ScriptCommands, StringComparer.Ordinal)
     {
         "BLMOVE", "SUBSCRIBE", "EVAL", "EVALSHA", "MULTI", "EXEC", "TIME", "HELLO", "INFO",
@@ -52,7 +54,7 @@ internal static class RecordingChecks
         "AUTH", "HELLO", "PING", "ECHO", "INFO", "QUIT", "ROLE", "SENTINEL", "UNSUBSCRIBE",
     };
 
-    /// <summary>TECH-55's commands, never sent, directly or in a script.</summary>
+    /// <summary>The commands of the features never used, never sent, directly or in a script.</summary>
     public static IReadOnlySet<string> NeverUsed { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         "FUNCTION", "FCALL", "FCALL_RO",

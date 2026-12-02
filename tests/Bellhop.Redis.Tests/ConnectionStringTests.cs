@@ -1,7 +1,7 @@
 namespace Bellhop.Redis.Tests;
 
 /// <summary>
-/// The store keeps its keys in database 0 only (TECH-54, open question 2): a connection string naming another default
+/// The store keeps its keys in database 0 only: a connection string naming another default
 /// database fails the start, saying so without repeating the connection string and its password; database 0 named or
 /// left out is accepted; and on the application's multiplexer the store uses database 0 whatever its default.
 /// </summary>

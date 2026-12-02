@@ -4,7 +4,7 @@ namespace Bellhop.Redis.Tests;
 
 /// <summary>
 /// After the server restarts, empty and with an empty script cache, the store reconnects and its next call loads the
-/// scripts again by EVAL after NOSCRIPT, with no error reaching the caller (TECH-61). The restart is of a container of
+/// scripts again by EVAL after NOSCRIPT, with no error reaching the caller. The restart is of a container of
 /// this class's own; the server the other tests share is never restarted.
 /// </summary>
 public sealed class ServerRestartTests(DedicatedRedisServer server) : IClassFixture<DedicatedRedisServer>

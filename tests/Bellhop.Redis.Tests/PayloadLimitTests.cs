@@ -6,7 +6,7 @@ using Microsoft.Extensions.Options;
 namespace Bellhop.Redis.Tests;
 
 /// <summary>
-/// The Redis store lowers the default payload hard limit to 256 KB (REQ-513): a payload just over it is refused naming
+/// The Redis store lowers the default payload hard limit to 256 KB: a payload just over it is refused naming
 /// the size and the limit, with nothing sent and no key written, while a configured limit, in configuration or code and
 /// whatever the order of the calls, applies in its place.
 /// </summary>

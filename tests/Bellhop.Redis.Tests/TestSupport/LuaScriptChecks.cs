@@ -2,8 +2,8 @@ namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>
 /// The static checks of a script's source: every <c>redis.call</c> and <c>redis.pcall</c> names a command of the
-/// baseline as a string literal and none of the features never used (TECH-54, TECH-55), never TIME (TECH-59), gives every
-/// key as an element of KEYS (TECH-58), and the source keeps to the common subset of Lua 5.1 and 5.4 (TECH-60).
+/// baseline as a string literal and none of the features never used, never TIME, gives every key as an element of
+/// KEYS, and the source keeps to the common subset of Lua 5.1 and 5.4.
 /// </summary>
 internal static class LuaScriptChecks
 {

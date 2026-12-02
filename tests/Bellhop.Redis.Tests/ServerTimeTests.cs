@@ -5,10 +5,10 @@ using StackExchange.Redis;
 namespace Bellhop.Redis.Tests;
 
 /// <summary>
-/// The store's time is the server's clock, read with one TIME per store call and passed to its scripts in ARGV[1]
-/// (TECH-59), whatever the node's clock says; so a script is deterministic: run twice on the same data with the same
-/// KEYS and ARGV, it makes the same writes and returns the same reply. The recording check after every test holds each
-/// script call's ARGV[1] to the TIME sent before it.
+/// The store's time is the server's clock, read with one TIME per store call and passed to its scripts in ARGV[1],
+/// whatever the node's clock says; so a script is deterministic: run twice on the same data with the same KEYS and
+/// ARGV, it makes the same writes and returns the same reply. The recording check after every test holds each script
+/// call's ARGV[1] to a TIME sent before it.
 /// </summary>
 public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
 {
