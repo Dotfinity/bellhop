@@ -87,7 +87,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 53 | [ST-053 Ship Roslyn analyzers for job names, handlers, payloads and cron literals](completed/m2-1-0/053-analyzers.md) | m2-1-0 | M2 | ST-003, ST-012, ST-037 | 25 | done (2026-11-21) |
 | 54 | [ST-054 Publish the store conformance suite](completed/m2-1-0/054-conformance-suite.md) | m2-1-0 | M2 | ST-039, ST-040, ST-041, ST-043, ST-045, ST-046, ST-047, ST-052 | 30 | done (2026-12-02) |
 | 55 | [ST-055 Store jobs in SQL Server](m2-1-0/055-sqlserver-store.md) | m2-1-0 | M2 | ST-054 | 31 | not started |
-| 56 | [ST-056 Store jobs in SQLite for a single node](m2-1-0/056-sqlite-store.md) | m2-1-0 | M2 | ST-054 | 31 | not started |
+| 56 | [ST-056 Store jobs in SQLite for a single node](completed/m2-1-0/056-sqlite-store.md) | m2-1-0 | M2 | ST-054 | 31 | done (2026-12-02) |
 | 57 | [ST-057 Connect the Redis store and lay out its data model and scripts](completed/m2-1-0/057-redis-store-model.md) | m2-1-0 | M2 | ST-054 | 31 | done (2026-12-02) |
 | 58 | [ST-058 Run the job lifecycle on Redis with one script per transition](m2-1-0/058-redis-job-scripts.md) | m2-1-0 | M2 | ST-057 | 32 | not started |
 | 59 | [ST-059 Detect the Redis server and disclose its durability](m2-1-0/059-redis-server-detection.md) | m2-1-0 | M2 | ST-058 | 33 | not started |
