@@ -89,19 +89,22 @@ internal sealed class RedisTestScope : IAsyncDisposable
     }
 
     /// <summary>A store under the scope's prefix that opens its own multiplexer; disposed with the scope. Does no I/O.</summary>
+    /// <param name="bellhop">The node's options, for the retention of finished jobs; the defaults when null.</param>
     public RedisJobStore CreateStore(
         string namespaceName = StoreNamespace.Default,
         TimeProvider? clock = null,
         ILoggerFactory? loggerFactory = null,
         string? settings = null,
-        TimeSpan? staleNodeAge = null) =>
+        TimeSpan? staleNodeAge = null,
+        BellhopOptions? bellhop = null) =>
         Own(new RedisJobStore(
             new RedisConnection(ConnectionString(settings)),
             new RedisStoreOptions { KeyPrefix = Prefix, StaleNodeAge = staleNodeAge },
             clock ?? new FakeTimeProvider(),
             loggerFactory ?? NullLoggerFactory.Instance,
             namespaceName,
-            timeOffset: TimeOffset));
+            bellhop,
+            TimeOffset));
 
     /// <summary>A store under the scope's prefix on the given multiplexer, which it borrows; disposed with the scope.</summary>
     public RedisJobStore CreateStore(

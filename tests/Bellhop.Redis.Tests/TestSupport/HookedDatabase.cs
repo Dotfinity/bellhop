@@ -3,7 +3,10 @@ using StackExchange.Redis;
 
 namespace Bellhop.Redis.Tests.TestSupport;
 
-/// <summary>A database of <see cref="HookedMultiplexer"/>: runs its hooks before each single-field HGET and each script call, then forwards them.</summary>
+/// <summary>
+/// A database of <see cref="HookedMultiplexer"/>: runs its hooks before each single-field HGET and each script call, then
+/// forwards them, and its hook after each script call that completed.
+/// </summary>
 #pragma warning disable CA1852 // DispatchProxy derives the proxy type from it at run time.
 internal class HookedDatabase : DispatchProxy
 #pragma warning restore CA1852
@@ -11,14 +14,17 @@ internal class HookedDatabase : DispatchProxy
     private IDatabase _target = null!;
     private Func<RedisKey, Task>? _beforeHashGet;
     private Func<RedisKey[], Task>? _beforeScript;
+    private Func<RedisKey[], Task>? _afterScript;
 
-    public static IDatabase Wrap(IDatabase target, Func<RedisKey, Task>? beforeHashGet, Func<RedisKey[], Task>? beforeScript)
+    public static IDatabase Wrap(
+        IDatabase target, Func<RedisKey, Task>? beforeHashGet, Func<RedisKey[], Task>? beforeScript, Func<RedisKey[], Task>? afterScript = null)
     {
         var proxy = Create<IDatabase, HookedDatabase>();
         var hooked = (HookedDatabase)(object)proxy;
         hooked._target = target;
         hooked._beforeHashGet = beforeHashGet;
         hooked._beforeScript = beforeScript;
+        hooked._afterScript = afterScript;
         return proxy;
     }
 
@@ -55,6 +61,12 @@ internal class HookedDatabase : DispatchProxy
             await _beforeScript((RedisKey[]?)args[1] ?? []);
         }
 
-        return await (Task<RedisResult>)HookedMultiplexer.Forward(_target, method, args)!;
+        var reply = await (Task<RedisResult>)HookedMultiplexer.Forward(_target, method, args)!;
+        if (_afterScript is not null)
+        {
+            await _afterScript((RedisKey[]?)args[1] ?? []);
+        }
+
+        return reply;
     }
 }

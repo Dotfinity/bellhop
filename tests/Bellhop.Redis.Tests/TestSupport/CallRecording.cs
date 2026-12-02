@@ -1,0 +1,51 @@
+namespace Bellhop.Redis.Tests.TestSupport;
+
+/// <summary>What a scope's stores sent to the server during one call, as MONITOR recorded it.</summary>
+internal static class CallRecording
+{
+    /// <summary>The commands that change data, which a store sends only inside its scripts.</summary>
+    public static IReadOnlySet<string> WriteCommands { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "SET", "DEL", "INCR", "DECR", "EXPIRE", "HSET", "HINCRBY", "HDEL", "LPUSH", "RPUSH", "RPOP", "LMOVE", "BLMOVE", "LREM",
+        "ZADD", "ZREM", "ZREMRANGEBYSCORE", "ZPOPMIN", "SADD", "SREM", "PUBLISH",
+    };
+
+    /// <summary>
+    /// Runs <paramref name="call"/> and returns the lines the scope's connections sent while it ran, with the commands
+    /// their scripts ran; a script's command has as its parent the index, in the returned lines, of the call that ran it.
+    /// </summary>
+    public static async Task<IReadOnlyList<AttributedLine>> RecordAsync(RedisTestScope scope, Func<Task> call)
+    {
+        var before = (await scope.AllRecordedAsync()).Count;
+        await call();
+        var all = await scope.AllRecordedAsync();
+        var mine = new List<AttributedLine>();
+        var positions = new Dictionary<int, int>();
+        for (var i = before; i < all.Count; i++)
+        {
+            if (all[i].Name?.StartsWith(scope.Stem + "-", StringComparison.Ordinal) == true)
+            {
+                positions[i] = mine.Count;
+                mine.Add(all[i] with { Parent = all[i].Parent >= 0 && positions.TryGetValue(all[i].Parent, out var parent) ? parent : -1 });
+            }
+        }
+
+        return mine;
+    }
+
+    /// <summary>The commands a client sent of the lines, without those the client library sends of its own.</summary>
+    public static IReadOnlyList<MonitorLine> Sent(IReadOnlyList<AttributedLine> lines) =>
+        [.. lines.Select(l => l.Line).Where(l => !l.IsLua && !RecordingChecks.IsConnectionManagement(l))];
+
+    /// <summary>The script calls the client sent of the lines: EVALSHA, or EVAL after NOSCRIPT.</summary>
+    public static IReadOnlyList<MonitorLine> Scripts(IReadOnlyList<AttributedLine> lines) =>
+        [.. Sent(lines).Where(l => l.Command is "EVALSHA" or "EVAL")];
+
+    /// <summary>The name of the store's script a script call ran, by its SHA1 or its source.</summary>
+    public static string ScriptName(MonitorLine line) =>
+        RedisScripts.All.Single(s => line.Command == "EVALSHA" ? s.Sha1 == line.Arguments[1] : s.Source == line.Arguments[1]).Name;
+
+    /// <summary>The call's time, ARGV[1], of a script call.</summary>
+    public static long Time(MonitorLine line) =>
+        long.Parse(line.Arguments[3 + int.Parse(line.Arguments[2], System.Globalization.CultureInfo.InvariantCulture)], System.Globalization.CultureInfo.InvariantCulture);
+}
