@@ -84,6 +84,7 @@ redis.call('RPUSH', KEYS[5], id)
 redis.call('ZADD', KEYS[6], int(-tonumber(ARGV[5])), ARGV[5])
 redis.call('ZADD', KEYS[7], now, id)
 if ARGV[6] == '1' then
+  -- SET is allowed only with NX and PX, so DEL then SET NX with a PX of a hundred years stands for a plain SET.
   redis.call('DEL', KEYS[15])
   redis.call('SET', KEYS[15], id, 'NX', 'PX', '3155760000000')
 end

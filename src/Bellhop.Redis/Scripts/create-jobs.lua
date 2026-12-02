@@ -310,6 +310,7 @@ for j = 1, count do
     local unique = tonumber(ARGV[r + 7])
     if unique > 0 and state ~= '6' then
       -- A key a finished or deleted job left behind is free; the key lives as long as its job holds it.
+      -- SET is allowed only with NX and PX, so DEL then SET NX with a PX of a hundred years stands for a plain SET.
       redis.call('DEL', KEYS[unique])
       redis.call('SET', KEYS[unique], id, 'NX', 'PX', '3155760000000')
     end
