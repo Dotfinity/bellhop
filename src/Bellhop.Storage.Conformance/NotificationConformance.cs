@@ -102,7 +102,7 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "TECH-51")]
     [Trait("Req", "TECH-12")]
     public Task ManyNodesRacingForAFreeLease_AreEachTimeWonByExactlyOne() =>
-        StoreCheckAsync(s => NotificationStoreChecks.ManyNodesRacingForAFreeLease_AreEachTimeWonByExactlyOneAsync(s.Store, nodes: 16, RaceRounds));
+        StoreCheckAsync(s => NotificationStoreChecks.ManyNodesRacingForAFreeLease_AreEachTimeWonByExactlyOneAsync(s.Store, nodes: 16, RaceRoundCount));
 
     /// <summary>
     /// Nodes writing at random moments land only the writes of the take that holds the lease, in seeded runs of three nodes
@@ -115,7 +115,7 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "TECH-12")]
     public async Task NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLease()
     {
-        for (var seed = 1; seed <= RandomRuns; seed++)
+        for (var seed = 1; seed <= RandomRunCount; seed++)
         {
             await StoreCheckAsync(s => NotificationStoreChecks.NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLeaseAsync(
                 s.Store, nodes: 3, steps: 300, Lease, time => s.PassTimeAsync(time, Ct), seed));
@@ -195,7 +195,7 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "TECH-51")]
     [Trait("Req", "TECH-12")]
     public Task ConcurrentTestRequestsForOneRule_CreateExactlyOneTestDelivery() =>
-        StoreCheckAsync(async s => await NotificationStoreChecks.ConcurrentTestRequestsForOneRule_CreateExactlyOneTestDeliveryAsync(await NodesAsync(s, 4), requests: 32, RaceRounds));
+        StoreCheckAsync(async s => await NotificationStoreChecks.ConcurrentTestRequestsForOneRule_CreateExactlyOneTestDeliveryAsync(await NodesAsync(s, 4), requests: 32, RaceRoundCount));
 
     /// <summary>Latest deliveries are read newest first of every state or of one up to the count.</summary>
     [Fact]

@@ -23,7 +23,7 @@ public abstract class RecurringTriggerConformance : StoreConformance
     [Trait("Req", "TECH-45")]
     [Trait("Req", "REQ-216")]
     public Task TriggersFromManyNodesForOneDueInstant_LandOnce_WithOneOccurrenceAndOneJob() =>
-        StoreCheckAsync(async s => await TriggersFromManyNodesForOneDueInstant_LandOnce_WithOneOccurrenceAndOneJobAsync(s, await NodesAsync(s, 4), callers: 8, RaceRounds));
+        StoreCheckAsync(async s => await TriggersFromManyNodesForOneDueInstant_LandOnce_WithOneOccurrenceAndOneJobAsync(s, await NodesAsync(s, 4), callers: 8, RaceRoundCount));
 
     /// <summary>A trigger, a pause and a removal from a stale read lose and change nothing, even once the next instant is due.</summary>
     [Fact]
@@ -58,7 +58,7 @@ public abstract class RecurringTriggerConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     public Task ManyNodesStartingWaitingOccurrencesAtOnce_StartEachOnce_InTheOrderTheyWereCreated() =>
         StoreCheckAsync(async s =>
-            await ManyNodesStartingWaitingOccurrencesAtOnce_StartEachOnce_InTheOrderTheyWereCreatedAsync(s, await NodesAsync(s, 4), callers: 8, RaceRounds));
+            await ManyNodesStartingWaitingOccurrencesAtOnce_StartEachOnce_InTheOrderTheyWereCreatedAsync(s, await NodesAsync(s, 4), callers: 8, RaceRoundCount));
 
     /// <summary>
     /// Expired miss records removed from several nodes at once are removed once each, and a record not yet expired stays.
@@ -69,5 +69,5 @@ public abstract class RecurringTriggerConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     public Task ManyNodesRemovingExpiredMissesAtOnce_RemoveEachOnce_AndKeepTheOnesNotExpired() =>
         StoreCheckAsync(async s =>
-            await ManyNodesRemovingExpiredMissesAtOnce_RemoveEachOnce_AndKeepTheOnesNotExpiredAsync(s, await NodesAsync(s, 4), callers: 8, missesPerRound: 6, RaceRounds));
+            await ManyNodesRemovingExpiredMissesAtOnce_RemoveEachOnce_AndKeepTheOnesNotExpiredAsync(s, await NodesAsync(s, 4), callers: 8, missesPerRound: 6, RaceRoundCount));
 }

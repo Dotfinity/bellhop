@@ -20,7 +20,7 @@ public abstract class ClaimConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     public Task ManyClaimersDrainingOneQueue_ClaimEveryJobExactlyOnce_UnderATokenOfItsOwn() =>
         StoreCheckAsync(async s =>
-            await ManyClaimersDrainingOneQueue_ClaimEveryJobExactlyOnce_UnderATokenOfItsOwnAsync(await NodesAsync(s, 4), claimers: 8, jobsPerRound: 12, RaceRounds));
+            await ManyClaimersDrainingOneQueue_ClaimEveryJobExactlyOnce_UnderATokenOfItsOwnAsync(await NodesAsync(s, 4), claimers: 8, jobsPerRound: 12, RaceRoundCount));
 
     /// <summary>
     /// Many callers on several nodes claim one enqueued job at once, by its id or from its queue, round after round: exactly
@@ -32,7 +32,7 @@ public abstract class ClaimConformance : StoreConformance
     [Trait("Req", "REQ-146")]
     [Trait("Req", "TECH-31")]
     public Task ManyCallersClaimingOneJob_ByIdOrFromItsQueue_GiveItToExactlyOne() =>
-        StoreCheckAsync(async s => await ManyCallersClaimingOneJob_ByIdOrFromItsQueue_GiveItToExactlyOneAsync(await NodesAsync(s, 4), claimers: 8, RaceRounds));
+        StoreCheckAsync(async s => await ManyCallersClaimingOneJob_ByIdOrFromItsQueue_GiveItToExactlyOneAsync(await NodesAsync(s, 4), claimers: 8, RaceRoundCount));
 
     /// <summary>
     /// A lease that still lasts is never taken back; once leases end, recovery on every node at once takes each job back
@@ -45,7 +45,7 @@ public abstract class ClaimConformance : StoreConformance
     [Trait("Req", "REQ-132")]
     [Trait("Req", "REQ-133")]
     public Task ExpiredLeases_AreTakenBackOnce_ByRecoveryOnManyNodesAtOnce_AndLiveOnesNever() =>
-        StoreCheckAsync(async s => await ExpiredLeases_AreTakenBackOnce_ByRecoveryOnManyNodesAtOnce_AndLiveOnesNeverAsync(s, await NodesAsync(s, 4), jobsPerRound: 4, RaceRounds));
+        StoreCheckAsync(async s => await ExpiredLeases_AreTakenBackOnce_ByRecoveryOnManyNodesAtOnce_AndLiveOnesNeverAsync(s, await NodesAsync(s, 4), jobsPerRound: 4, RaceRoundCount));
 
     /// <summary>
     /// Once recovery took a job back, its old lease token no longer renews, completes, fails or releases it, and the next

@@ -26,11 +26,11 @@ public abstract class BatchPropertyConformance : StoreConformance
         const int steps = 150;
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
 
-        await RandomCases.ForAllAsync(RandomRuns, random => ContinuationCheckAsync(s => new BatchPropertyRun(s, random, seen).RunAsync(steps)));
+        await RandomCases.ForAllAsync(RandomRunCount, random => ContinuationCheckAsync(s => new BatchPropertyRun(s, random, seen).RunAsync(steps)));
 
         // Each move must come up often enough to be tested; the bound grows with the steps run, at the rate per step that
         // 40 runs of 150 steps are held to.
-        var least = RandomRuns * steps / 1_200;
+        var least = RandomRunCount * steps / 1_200;
         foreach (var what in BatchPropertyRun.Moves)
         {
             seen.GetValueOrDefault(what).Should().BeGreaterThan(

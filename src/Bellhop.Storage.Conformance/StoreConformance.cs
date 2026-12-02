@@ -33,6 +33,12 @@ public abstract class StoreConformance
     /// <summary>The cancellation of the running test, which every call of the suite takes.</summary>
     private protected static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    /// <summary><see cref="RaceRounds"/>, failing the test when it is below one: a race check of no rounds proves nothing.</summary>
+    private protected int RaceRoundCount => AtLeastOne(RaceRounds, nameof(RaceRounds));
+
+    /// <summary><see cref="RandomRuns"/>, failing the test when it is below one: a property check of no runs proves nothing.</summary>
+    private protected int RandomRunCount => AtLeastOne(RandomRuns, nameof(RandomRuns));
+
     /// <summary>
     /// Wraps each store <see cref="CreateStoreAsync"/> creates before a test uses it, so the repository's own tests can run
     /// the suite on a store whose calls are recorded or that is broken on purpose. The wrapper owns the store it wraps.
@@ -114,5 +120,15 @@ public abstract class StoreConformance
         }
 
         return nodes;
+    }
+
+    private int AtLeastOne(int value, string property)
+    {
+        if (value < 1)
+        {
+            Assert.Fail($"{GetType().Name} sets {property} to {value}; it must be 1 or more for the checks that read it to check anything.");
+        }
+
+        return value;
     }
 }

@@ -131,5 +131,5 @@ public abstract class QueryJobsConformance : StoreConformance
     [Trait("Req", "REQ-308")]
     [Trait("Req", "TECH-32")]
     public Task ForGeneratedJobs_EachCriterion_ReadsTheJobsTheStoresDataMatches() =>
-        RandomCases.ForAllAsync(RandomRuns, random => QueryCheckAsync(s => QueryJobsChecks.EachCriterion_ReadsTheJobsTheStoresDataMatchesAsync(s, random)));
+        RandomCases.ForAllAsync(RandomRunCount, random => QueryCheckAsync(s => QueryJobsChecks.EachCriterion_ReadsTheJobsTheStoresDataMatchesAsync(s, random)));
 }

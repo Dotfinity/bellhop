@@ -272,7 +272,7 @@ public abstract class NotificationCooldownConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     [Trait("Req", "TECH-51")]
     public Task TwoFiringsAtOnceForOneRuleAndSubject_GiveOnePendingAndOneDuplicate() =>
-        StoreCheckAsync(async s => await NotificationCooldownStoreChecks.TwoFiringsAtOnceForOneRuleAndSubject_GiveOnePendingAndOneDuplicateAsync(await NodesAsync(s, 2), RaceRounds));
+        StoreCheckAsync(async s => await NotificationCooldownStoreChecks.TwoFiringsAtOnceForOneRuleAndSubject_GiveOnePendingAndOneDuplicateAsync(await NodesAsync(s, 2), RaceRoundCount));
 
     /// <summary>
     /// More firings at once than the cap leaves room for, each for a subject of its own, round after round on a rule of
@@ -285,7 +285,7 @@ public abstract class NotificationCooldownConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     [Trait("Req", "TECH-51")]
     public Task MoreFiringsAtOnceThanTheCap_ForDifferentSubjects_GiveExactlyTheCapPending() =>
-        StoreCheckAsync(async s => await NotificationCooldownStoreChecks.MoreFiringsAtOnceThanTheCap_ForDifferentSubjects_GiveExactlyTheCapPendingAsync(await NodesAsync(s, 4), RaceRounds));
+        StoreCheckAsync(async s => await NotificationCooldownStoreChecks.MoreFiringsAtOnceThanTheCap_ForDifferentSubjects_GiveExactlyTheCapPendingAsync(await NodesAsync(s, 4), RaceRoundCount));
 
     /// <summary>
     /// Digest passes at once with firings, on rules whose cooldowns ended with deliveries capped: each rule cooldown gets
@@ -298,5 +298,5 @@ public abstract class NotificationCooldownConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     [Trait("Req", "TECH-51")]
     public Task DigestPassesAtOnceWithFirings_CreateEachRuleCooldownsDigestOnce() =>
-        StoreCheckAsync(async s => await NotificationCooldownStoreChecks.DigestPassesAtOnceWithFirings_CreateEachRuleCooldownsDigestOnceAsync(await NodesAsync(s, 3), PassTime(s), RaceRounds));
+        StoreCheckAsync(async s => await NotificationCooldownStoreChecks.DigestPassesAtOnceWithFirings_CreateEachRuleCooldownsDigestOnceAsync(await NodesAsync(s, 3), PassTime(s), RaceRoundCount));
 }

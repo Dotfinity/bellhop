@@ -55,5 +55,5 @@ public abstract class JobIndexConformance : StoreConformance
     [Trait("Req", "TECH-32")]
     [Trait("Req", "TECH-31")]
     public Task ManyCallersAddingOrRemovingOneEntryAtOnce_ChangeItOnce() =>
-        StoreCheckAsync(async s => await ManyCallersAddingOrRemovingOneEntryAtOnce_ChangeItOnceAsync(await NodesAsync(s, 4), callers: 8, RaceRounds));
+        StoreCheckAsync(async s => await ManyCallersAddingOrRemovingOneEntryAtOnce_ChangeItOnceAsync(await NodesAsync(s, 4), callers: 8, RaceRoundCount));
 }

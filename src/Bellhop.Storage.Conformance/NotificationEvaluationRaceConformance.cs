@@ -34,7 +34,7 @@ public abstract class NotificationEvaluationRaceConformance : StoreConformance
     [Trait("Req", "INV-413")]
     [Trait("Req", "REQ-403")]
     public Task TwoVersionsOfOneName_AlternatingAsTheLeaseMoves_DeliverEachEventOnce() =>
-        EvaluationCheckAsync(s => NotificationEvaluationRaceChecks.TwoVersionsOfOneName_AlternatingAsTheLeaseMoves_DeliverEachEventOnceAsync(s, RaceRounds));
+        EvaluationCheckAsync(s => NotificationEvaluationRaceChecks.TwoVersionsOfOneName_AlternatingAsTheLeaseMoves_DeliverEachEventOnceAsync(s, RaceRoundCount));
 
     /// <summary>Evaluations at once deliver each event once, and start a version once.</summary>
     [Fact]
@@ -53,7 +53,7 @@ public abstract class NotificationEvaluationRaceConformance : StoreConformance
             }
 
             await NotificationEvaluationRaceChecks.EvaluationsAtOnce_DeliverEachEventOnce_AndStartAVersionOnceAsync(
-                new ConformanceEvaluationStore(store), stores, RaceRounds);
+                new ConformanceEvaluationStore(store), stores, RaceRoundCount);
         });
 
     /// <summary>Seeded random runs of lease handovers, pauses, crashes and rule edits deliver each event once per rule name, and everything a version owes once it is configured for good.</summary>
@@ -67,14 +67,14 @@ public abstract class NotificationEvaluationRaceConformance : StoreConformance
     {
         const int steps = 200;
         var seen = new Dictionary<string, int>();
-        for (var seed = 0; seed < RandomRuns; seed++)
+        for (var seed = 0; seed < RandomRunCount; seed++)
         {
             await EvaluationCheckAsync(s => AlertEventsPropertyRun.RunAsync(s, seed, steps, seen));
         }
 
         // Each move must come up often enough to be tested; the bounds grow with the steps run, at the rates per step that
         // 40 runs of 200 steps are held to.
-        var total = RandomRuns * steps;
+        var total = RandomRunCount * steps;
         var summary = string.Join(", ", seen.OrderBy(m => m.Key, StringComparer.Ordinal).Select(m => $"{m.Key}: {m.Value}"));
         foreach (var move in new[] { "refused for its token", "version started", "page full", "dead-lettered again", "missed", "crashed", "removed", "paused past the lease" })
         {

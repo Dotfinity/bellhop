@@ -21,7 +21,7 @@ public abstract class UniqueKeyConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     public Task ManyCreatesWithOneKey_StoreOneJob_EveryOtherAnswerNamesIt_AndTheKeyIsFreeOnceItFinishes() =>
         StoreCheckAsync(async s =>
-            await ManyCreatesWithOneKey_StoreOneJob_EveryOtherAnswerNamesIt_AndTheKeyIsFreeOnceItFinishesAsync(s, await NodesAsync(s, 4), callers: 12, RaceRounds));
+            await ManyCreatesWithOneKey_StoreOneJob_EveryOtherAnswerNamesIt_AndTheKeyIsFreeOnceItFinishesAsync(s, await NodesAsync(s, 4), callers: 12, RaceRoundCount));
 
     /// <summary>
     /// Many schedules with one key under ReplaceSchedule on several nodes at once store one scheduled job, and every other
@@ -33,7 +33,7 @@ public abstract class UniqueKeyConformance : StoreConformance
     [Trait("Req", "REQ-151")]
     public Task ManySchedulesWithOneKeyUnderReplaceSchedule_StoreOneScheduledJob_AndEveryOtherAnswerReschedulesIt() =>
         StoreCheckAsync(async s =>
-            await ManySchedulesWithOneKeyUnderReplaceSchedule_StoreOneScheduledJob_AndEveryOtherAnswerReschedulesItAsync(s, await NodesAsync(s, 4), callers: 12, RaceRounds));
+            await ManySchedulesWithOneKeyUnderReplaceSchedule_StoreOneScheduledJob_AndEveryOtherAnswerReschedulesItAsync(s, await NodesAsync(s, 4), callers: 12, RaceRoundCount));
 
     /// <summary>
     /// Requeues of a finished job holding a key and creates with its key, on several nodes at once, make exactly one job
@@ -45,5 +45,5 @@ public abstract class UniqueKeyConformance : StoreConformance
     [Trait("Req", "INV-129")]
     [Trait("Req", "REQ-150")]
     public Task RequeuesAndCreatesWithOneKeyAtOnce_MakeExactlyOneJobActive() =>
-        StoreCheckAsync(async s => await RequeuesAndCreatesWithOneKeyAtOnce_MakeExactlyOneJobActiveAsync(s, await NodesAsync(s, 4), callers: 12, RaceRounds));
+        StoreCheckAsync(async s => await RequeuesAndCreatesWithOneKeyAtOnce_MakeExactlyOneJobActiveAsync(s, await NodesAsync(s, 4), callers: 12, RaceRoundCount));
 }
