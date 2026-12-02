@@ -19,18 +19,21 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
     // The suite's test cases (facts and theory rows) as the repository's runs of it count them, on each store.
     private const int SuiteCases = 409;
 
-    private static readonly string[] InMemorySkips =
-    [
-        "CapabilityTests.AJobCreatedInATransaction_ExistsOnlyOnceTheTransactionCommits",
-        "CapabilityTests.AJobCreatedInATransactionThatRollsBack_LeavesNothing_AndItsKeyIsFree",
-        "CapabilityTests.AWaitForWork_EndsWhenAnotherNodeCreatesAJob",
-    ];
-
-    private static readonly string[] PostgresSkips =
-    [
-        "CapabilityTests.CreatingInATransaction_WithoutTheCapability_IsNotSupported_AndStoresNothing",
-        "CapabilityTests.AWaitForWork_WithoutPushNotifications_EndsOnlyWhenItIsCancelled",
-    ];
+    // Each store's skips: the capability checks that do not apply to it.
+    private static readonly Dictionary<string, string[]> Skips = new(StringComparer.Ordinal)
+    {
+        ["InMemory"] =
+        [
+            "CapabilityTests.AJobCreatedInATransaction_ExistsOnlyOnceTheTransactionCommits",
+            "CapabilityTests.AJobCreatedInATransactionThatRollsBack_LeavesNothing_AndItsKeyIsFree",
+            "CapabilityTests.AWaitForWork_EndsWhenAnotherNodeCreatesAJob",
+        ],
+        ["Postgres"] =
+        [
+            "CapabilityTests.CreatingInATransaction_WithoutTheCapability_IsNotSupported_AndStoresNothing",
+            "CapabilityTests.AWaitForWork_WithoutPushNotifications_EndsOnlyWhenItIsCancelled",
+        ],
+    };
 
     private static CancellationToken Ct => AcceptanceRun.Ct;
 
@@ -53,18 +56,31 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
         resolved.Should().AllSatisfy(p => p.Version.Should().Be(apps.Version, "{0} is the packed one", p.Id));
         await File.WriteAllTextAsync(Path.Combine(records, "packages.txt"), await app.ListPackagesAsync(), Ct);
 
-        // A suite added to the package later fails here until the app runs it on both stores.
+        await using var postgres = await ClockedPostgres.StartAsync();
+        await RequireSuitePassesAsync(apps, app, postgres, records, new Dictionary<string, string>(), ["InMemory", "Postgres"]);
+    }
+
+    /// <summary>
+    /// Runs the conformance app's tests of <paramref name="stores"/>, the PostgreSQL ones on <paramref name="postgres"/>,
+    /// with <paramref name="variables"/> added to its environment, and fails unless the app runs every suite of the
+    /// package on each of those stores and every test passes, with the only skips the capability checks that do not
+    /// apply to the store. The run's output and results are kept in <paramref name="records"/>.
+    /// </summary>
+    internal static async Task RequireSuitePassesAsync(
+        DemoApps apps, BuiltApp app, ClockedPostgres postgres, string records, IReadOnlyDictionary<string, string> variables, IReadOnlyList<string> stores)
+    {
+        // A suite added to the package later fails here until the app runs it on every store.
         var packed = Path.Combine(app.Environment["NUGET_PACKAGES"], Suites.ToLowerInvariant(), apps.Version.ToLowerInvariant(), "lib", "net10.0", $"{Suites}.dll");
         var suites = PublicSuites(packed);
         suites.Should().NotBeEmpty();
         var classes = AppClasses(app.Assembly);
-        foreach (var store in new[] { "InMemory", "Postgres" })
+        foreach (var store in stores)
         {
             classes.Where(c => c.Store == store).Select(c => c.Suite).Should().BeEquivalentTo(suites, "the app runs every suite of the package once on {0}", store);
         }
 
-        await using var postgres = await ClockedPostgres.StartAsync();
-        var (failure, output) = await RunAsync(app, postgres.ConnectionString(), Path.Combine(records, "results.xml"));
+        var environment = new Dictionary<string, string>(variables) { ["BELLHOP_CONFORMANCE_POSTGRES"] = postgres.ConnectionString() };
+        var (failure, output) = await RunAsync(app, environment, stores, Path.Combine(records, "results.xml"));
         var results = File.Exists(Path.Combine(records, "results.xml")) ? await File.ReadAllTextAsync(Path.Combine(records, "results.xml"), Ct) : "";
 
         // Only whether they hold it is shown: a message with the text would show the password.
@@ -77,24 +93,32 @@ public sealed class ConformanceSuiteFromPackagesTests(DemoApps apps)
         tests.Where(t => t.Result == "Fail").Select(t => $"{t.Store}.{t.Name}: {t.Reason}").Should().BeEmpty("every test passes on each store");
         failure.Should().BeNull("the run ends with success");
 
-        foreach (var (store, skips) in new[] { ("InMemory", InMemorySkips), ("Postgres", PostgresSkips) })
+        tests.Select(t => t.Store).Distinct().Should().BeEquivalentTo(stores, "the run runs the tests of those stores only");
+        foreach (var store in stores)
         {
             var run = tests.Where(t => t.Store == store).ToList();
             run.Should().HaveCountGreaterThanOrEqualTo(SuiteCases, "{0} runs every case of the suite that the repository's runs do", store);
-            run.Where(t => t.Result == "Skip").Select(t => t.Name).Should().BeEquivalentTo(skips, "{0} skips only the checks of capabilities it does not have, or has", store);
+            run.Where(t => t.Result == "Skip").Select(t => t.Name).Should().BeEquivalentTo(Skips[store], "{0} skips only the checks of capabilities it does not have, or has", store);
             run.Select(t => t.Class).Distinct().Should().BeEquivalentTo(classes.Where(c => c.Store == store).Select(c => c.Class), "every class of {0} runs tests", store);
         }
     }
 
     // The test project's own results file; a failed run's output comes back with the failure, as it holds the failures.
-    private static async Task<(Exception? Failure, string Output)> RunAsync(BuiltApp app, string server, string results)
+    // Each store's tests are in the namespace AcceptanceConformance.<store>.
+    private static async Task<(Exception? Failure, string Output)> RunAsync(
+        BuiltApp app, IReadOnlyDictionary<string, string> variables, IReadOnlyList<string> stores, string results)
     {
-        var environment = new Dictionary<string, string>(app.Environment) { ["BELLHOP_CONFORMANCE_POSTGRES"] = server };
+        var environment = new Dictionary<string, string>(app.Environment);
+        foreach (var (name, value) in variables)
+        {
+            environment[name] = value;
+        }
+
         try
         {
             var output = await CommandLine.RunAsync(
                 CommandLine.DotNet,
-                [app.Assembly, "-noAutoReporters", "-noColor", "-noLogo", "-result-xml", results],
+                [app.Assembly, "-noAutoReporters", "-noColor", "-noLogo", "-result-xml", results, .. stores.SelectMany(s => new[] { "-namespace", $"{App}.{s}" })],
                 app.Directory,
                 environment,
                 TimeSpan.FromMinutes(20));

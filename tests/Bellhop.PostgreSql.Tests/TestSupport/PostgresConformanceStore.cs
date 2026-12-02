@@ -55,14 +55,30 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
     /// <param name="database">Drops the database; disposed last, also when the migration fails.</param>
     /// <param name="loggerFactory">Gives the stores their loggers, for what they log; none when null.</param>
     /// <param name="ct">Cancels the migration.</param>
+    public static Task<PostgresConformanceStore> CreateAsync(
+        string connectionString, IAsyncDisposable database, ILoggerFactory? loggerFactory, CancellationToken ct) =>
+        CreateAsync(connectionString, database, loggerFactory, migrate: true, ct);
+
+    /// <summary>Puts the store on a database, migrating its schema first when <paramref name="migrate"/> is true.</summary>
+    /// <param name="connectionString">The database's connection string.</param>
+    /// <param name="database">Drops the database; disposed last, also when the migration fails.</param>
+    /// <param name="loggerFactory">Gives the stores their loggers, for what they log; none when null.</param>
+    /// <param name="migrate">
+    /// False for a database that already holds a schema, such as a copy of one a node of an earlier release created: the
+    /// store then runs on it as it is, as a node with AutoMigrate off does.
+    /// </param>
+    /// <param name="ct">Cancels the migration.</param>
     public static async Task<PostgresConformanceStore> CreateAsync(
-        string connectionString, IAsyncDisposable database, ILoggerFactory? loggerFactory, CancellationToken ct)
+        string connectionString, IAsyncDisposable database, ILoggerFactory? loggerFactory, bool migrate, CancellationToken ct)
     {
         var services = Services(connectionString, loggerFactory, StoreNamespace.Default);
         var sql = NpgsqlDataSource.Create(connectionString);
         try
         {
-            await services.GetRequiredService<IJobStore>().MigrateAsync(ct);
+            if (migrate)
+            {
+                await services.GetRequiredService<IJobStore>().MigrateAsync(ct);
+            }
         }
         catch
         {

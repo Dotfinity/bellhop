@@ -1,0 +1,102 @@
+using System.Diagnostics;
+
+namespace Bellhop.Acceptance.Tests.TestSupport;
+
+/// <summary>
+/// The packages of the build before the one under test, packed from the commit that <see cref="Variable"/> names, by
+/// default <c>HEAD~1</c>: before a release is published there is no earlier package to install, so the adjacent build
+/// stands in for it. They carry the version suffix <see cref="Suffix"/>, so no restore can take them for the packages
+/// under test, or those for them.
+/// </summary>
+/// <param name="Reference">The git reference packed, as given.</param>
+/// <param name="Commit">The commit it resolved to.</param>
+/// <param name="SameTreeAsHead">Whether that commit's files are HEAD's, so both builds come from one source.</param>
+/// <param name="Version">The version of every package packed.</param>
+/// <param name="Directory">The folder holding the .nupkg files.</param>
+/// <param name="PackTime">How long checking the commit out and packing it took.</param>
+internal sealed record PreviousPackages(string Reference, string Commit, bool SameTreeAsHead, string Version, string Directory, TimeSpan PackTime)
+{
+    public const string Variable = "BELLHOP_PREVIOUS_REF";
+
+    public const string DefaultReference = "HEAD~1";
+
+    public const string Suffix = "previous.1";
+
+    /// <summary>
+    /// Checks the commit out into a temporary git worktree of its own, packs every package of its solution into
+    /// <paramref name="output"/>, and removes the worktree, also when the pack fails.
+    /// </summary>
+    public static async Task<PreviousPackages> PackAsync(string output)
+    {
+        var started = Stopwatch.StartNew();
+        var reference = Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } configured ? configured : DefaultReference;
+        string commit;
+        try
+        {
+            commit = (await GitAsync("rev-parse", "--verify", "--end-of-options", $"{reference}^{{commit}}")).Trim();
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new InvalidOperationException(
+                $"{Variable} names {reference}, which is no commit of this clone. A shallow clone needs the commit fetched: " +
+                $"CI checks out with fetch-depth 2 for {DefaultReference}.",
+                exception);
+        }
+
+        var sameTree = (await GitAsync("rev-parse", $"{commit}^{{tree}}")).Trim() == (await GitAsync("rev-parse", "HEAD^{tree}")).Trim();
+
+        // Outside the repository and the acceptance apps' folder, so no build file or NuGet config above it applies.
+        var source = Path.Combine(Path.GetTempPath(), "bellhop-previous-" + Guid.NewGuid().ToString("N"));
+        await GitAsync("worktree", "add", "--detach", source, commit);
+        try
+        {
+            await CommandLine.RunAsync(
+                CommandLine.DotNet,
+                ["pack", "Bellhop.slnx", "-c", "Release", "-o", output, $"-p:VersionSuffix={Suffix}", "--disable-build-servers", "-nologo"],
+                source,
+                timeout: TimeSpan.FromMinutes(20));
+        }
+        finally
+        {
+            await RemoveWorktreeAsync(source);
+        }
+
+        var packages = System.IO.Directory.GetFiles(output, "*.nupkg").Select(PackageInfo.Read).ToList();
+        var bellhop = packages.SingleOrDefault(p => p.Id == "Bellhop")
+            ?? throw new InvalidOperationException($"Packing {reference} ({commit}) made no Bellhop package.");
+        var versions = packages.Select(p => p.Version).Distinct().ToList();
+        if (versions.Count != 1 || !bellhop.Version.EndsWith("-" + Suffix, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"Packing {reference} ({commit}) made versions {string.Join(", ", versions)}, not one version ending in -{Suffix}.");
+        }
+
+        return new PreviousPackages(reference, commit, sameTree, bellhop.Version, output, started.Elapsed);
+    }
+
+    // Teardown: the test's token may be cancelled by now, and a worktree left behind stays registered in the clone.
+    private static async Task RemoveWorktreeAsync(string source)
+    {
+        try
+        {
+            await CommandLine.RunAsync("git", ["worktree", "remove", "--force", source], Repository.Root, timeout: TimeSpan.FromMinutes(2), ct: CancellationToken.None);
+        }
+        catch (InvalidOperationException)
+        {
+            // A file still held open keeps git from deleting the folder: delete what it can, and forget the worktree.
+            try
+            {
+                System.IO.Directory.Delete(source, recursive: true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // In the temp folder; the prune below still unregisters it.
+            }
+
+            await CommandLine.RunAsync("git", ["worktree", "prune"], Repository.Root, timeout: TimeSpan.FromMinutes(2), ct: CancellationToken.None);
+        }
+    }
+
+    private static Task<string> GitAsync(params string[] arguments) =>
+        CommandLine.RunAsync("git", arguments, Repository.Root, timeout: TimeSpan.FromMinutes(5));
+}

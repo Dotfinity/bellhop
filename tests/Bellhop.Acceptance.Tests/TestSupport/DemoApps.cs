@@ -19,7 +19,8 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// page's split-process web API, which registers the client instead of the worker. <see cref="FromPage"/> is built
 /// apart from them, as a reader with only the page would build it: <c>dotnet new web</c>, the page's commands, and the
 /// files the page shows at the paths it names. <see cref="Conformance"/>, a store author's test project that runs the
-/// conformance suite, is built apart too, with the PostgreSQL adapter's sources from the PostgreSQL tests.
+/// conformance suite, is built apart too, with the PostgreSQL adapter's sources from the PostgreSQL tests. The worker app
+/// is also built a second time, in a run folder of its own, against the previous build's packages.
 /// </remarks>
 public sealed partial class DemoApps : IAsyncDisposable
 {
@@ -59,6 +60,8 @@ public sealed partial class DemoApps : IAsyncDisposable
     private Task<IReadOnlyDictionary<string, BuiltApp>>? _apps;
     private Task<BuiltApp>? _fromPage;
     private Task<BuiltApp>? _conformance;
+    private Task<(PreviousPackages, BuiltApp)>? _previous;
+    private string? _previousRoot;
 
     public static string AppsSource => Path.Combine(Repository.Root, "tests", "Bellhop.Acceptance.Tests", "Apps");
 
@@ -104,6 +107,19 @@ public sealed partial class DemoApps : IAsyncDisposable
     }
 
     /// <summary>
+    /// The worker app built against the packages of the build before this one (<see cref="PreviousPackages"/>), packed
+    /// and built the first time a test asks for it, in a run folder of its own: a failed pack or build fails only the
+    /// tests that run it.
+    /// </summary>
+    internal Task<(PreviousPackages Packages, BuiltApp Worker)> GetPreviousWorkerAsync()
+    {
+        lock (_lock)
+        {
+            return _previous ??= Task.Run(BuildPreviousWorkerAsync);
+        }
+    }
+
+    /// <summary>
     /// Sets the page project's connection string as the page does, with its <c>dotnet user-secrets set</c> command and
     /// <paramref name="connectionString"/> in place of the page's placeholder.
     /// </summary>
@@ -140,19 +156,22 @@ public sealed partial class DemoApps : IAsyncDisposable
     public ValueTask DisposeAsync()
     {
         _packages?.Dispose();
-        if (_root is not null && Directory.Exists(_root))
+        foreach (var root in new[] { _root, _previousRoot })
         {
-            try
+            if (root is not null && Directory.Exists(root))
             {
-                Directory.Delete(_root, recursive: true);
-            }
-            catch (IOException)
-            {
-                // A build server can still hold a file; the directory is in the temp folder.
-            }
-            catch (UnauthorizedAccessException)
-            {
-                // As above.
+                try
+                {
+                    Directory.Delete(root, recursive: true);
+                }
+                catch (IOException)
+                {
+                    // A build server can still hold a file; the directory is in the temp folder.
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    // As above.
+                }
             }
         }
 
@@ -168,27 +187,51 @@ public sealed partial class DemoApps : IAsyncDisposable
             {
                 _packages = new PackedPackages();
                 Version = _packages.Packages.Values.Single(p => p.Id == "Bellhop").Version;
-                // Only this user may write it (mode 0700 on Unix). Its own global.json and Directory.Build.targets, and
-                // Directory.Build.props' ImportDirectoryPackagesProps, stop the SDK and MSBuild from reading such files above it.
-                var root = Directory.CreateTempSubdirectory("bellhop-acceptance-").FullName;
-                _root = root;
-                CopyDirectory(AppsSource, root);
-                File.Copy(Path.Combine(Repository.Root, ".editorconfig"), Path.Combine(root, ".editorconfig"));
-                File.Copy(Path.Combine(Repository.Root, "global.json"), Path.Combine(root, "global.json"));
-                await File.WriteAllTextAsync(Path.Combine(root, "Directory.Build.targets"), "<Project />\n", AcceptanceRun.Ct);
-                await File.WriteAllTextAsync(Path.Combine(root, "nuget.config"), NuGetConfig(_packages.Directory), AcceptanceRun.Ct);
-                await File.WriteAllTextAsync(
-                    Path.Combine(root, "Versions.props"),
-                    VersionsProps(Version, PackageVersion("Microsoft.Extensions.Hosting"), PackageVersion("xunit.v3")),
-                    AcceptanceRun.Ct);
-                _environment = new Dictionary<string, string>
-                {
-                    ["NUGET_PACKAGES"] = Path.Combine(root, "packages"),
-                    ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
-                    ["DOTNET_NOLOGO"] = "1",
-                };
+                _root = Directory.CreateTempSubdirectory("bellhop-acceptance-").FullName;
+                _environment = await PrepareRootAsync(_root, _packages.Directory, Version);
             });
         }
+    }
+
+    // The apps' sources in the run folder, with the files that build them against the packages in packagesDirectory, and
+    // the environment the folder's dotnet commands run with. Only this user may write the folder (mode 0700 on Unix). Its
+    // own global.json and Directory.Build.targets, and Directory.Build.props' ImportDirectoryPackagesProps, stop the SDK
+    // and MSBuild from reading such files above it.
+    private static async Task<Dictionary<string, string>> PrepareRootAsync(string root, string packagesDirectory, string version)
+    {
+        CopyDirectory(AppsSource, root);
+        File.Copy(Path.Combine(Repository.Root, ".editorconfig"), Path.Combine(root, ".editorconfig"));
+        File.Copy(Path.Combine(Repository.Root, "global.json"), Path.Combine(root, "global.json"));
+        await File.WriteAllTextAsync(Path.Combine(root, "Directory.Build.targets"), "<Project />\n", AcceptanceRun.Ct);
+        await File.WriteAllTextAsync(Path.Combine(root, "nuget.config"), NuGetConfig(packagesDirectory), AcceptanceRun.Ct);
+        await File.WriteAllTextAsync(
+            Path.Combine(root, "Versions.props"),
+            VersionsProps(version, PackageVersion("Microsoft.Extensions.Hosting"), PackageVersion("xunit.v3")),
+            AcceptanceRun.Ct);
+        return new Dictionary<string, string>
+        {
+            ["NUGET_PACKAGES"] = Path.Combine(root, "packages"),
+            ["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1",
+            ["DOTNET_NOLOGO"] = "1",
+        };
+    }
+
+    // This tree's worker app, built against the previous build's packages: so its sources must use only what both offer.
+    private async Task<(PreviousPackages, BuiltApp)> BuildPreviousWorkerAsync()
+    {
+        var root = Directory.CreateTempSubdirectory("bellhop-acceptance-previous-").FullName;
+        _previousRoot = root;
+        var packages = await PreviousPackages.PackAsync(Path.Combine(root, "previous-packages"));
+        var environment = await PrepareRootAsync(Path.Combine(root, "apps"), packages.Directory, packages.Version);
+        var directory = Path.Combine(root, "apps", Worker);
+        var project = Path.Combine(directory, "AcceptanceWorker.csproj");
+        await CommandLine.RunAsync(
+            CommandLine.DotNet,
+            ["build", project, "-c", "Release", "--disable-build-servers", "-nologo"],
+            directory,
+            environment,
+            TimeSpan.FromMinutes(10));
+        return (packages, new BuiltApp("PreviousWorker", directory, project, Path.Combine(directory, "bin", "Release", "net10.0", "AcceptanceWorker.dll"), environment));
     }
 
     private async Task<BuiltApp> BuildFromPageAsync()

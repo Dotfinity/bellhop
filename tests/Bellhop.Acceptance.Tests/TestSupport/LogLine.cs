@@ -10,6 +10,9 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// <param name="State">The message's values by name, as text.</param>
 internal sealed record LogLine(int EventId, string Level, string Category, string Message, IReadOnlyDictionary<string, string> State)
 {
+    /// <summary>The exception the line was logged with, as the formatter wrote it, with its stack trace; null for none.</summary>
+    public string? Error { get; init; }
+
     public bool IsBellhop => Category.StartsWith("Bellhop.", StringComparison.Ordinal) && !Category.StartsWith("Bellhop.Docs.", StringComparison.Ordinal);
 
     /// <summary>The line as the JSON formatter wrote it, or null when it is not one of its lines.</summary>
@@ -38,7 +41,10 @@ internal sealed record LogLine(int EventId, string Level, string Category, strin
                 root.GetProperty("LogLevel").GetString()!,
                 root.GetProperty(nameof(Category)).GetString()!,
                 root.TryGetProperty(nameof(Message), out var message) ? message.GetString() ?? "" : "",
-                state);
+                state)
+            {
+                Error = root.TryGetProperty("Exception", out var error) ? error.GetString() : null,
+            };
         }
         catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {

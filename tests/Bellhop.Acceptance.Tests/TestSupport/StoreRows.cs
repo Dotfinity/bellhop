@@ -52,6 +52,10 @@ internal sealed class StoreRows(string connectionString)
             null,
             reader => new NodeRow(reader.GetString(0), reader.GetFieldValue<string[]>(1), Time(reader, 2)!.Value));
 
+    /// <summary>The schema version the store records in its state row.</summary>
+    public async Task<int> SchemaVersionAsync() =>
+        (await ReadAsync("SELECT schema_version FROM bellhop.store_state", null, reader => reader.GetInt32(0))).Single();
+
     /// <summary>Waits until the job is in <paramref name="state"/>, and returns its row.</summary>
     public Task<JobRow> UntilStateAsync(string jobId, JobState state, TimeSpan? timeout = null) =>
         Poll.UntilAsync(() => JobAsync(jobId), job => job.State == state, $"job {jobId} is {state}", timeout);

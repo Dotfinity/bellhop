@@ -104,6 +104,14 @@ internal sealed class AcceptanceCluster : IAsyncDisposable
     public Task<NodeProcess> StartNodeAsync(string app, string name, IEnumerable<string>? arguments = null, bool ready = true) =>
         StartAsync(app, name, new Dictionary<string, string> { ["ConnectionStrings__Bellhop"] = ConnectionString }, arguments, ready);
 
+    /// <summary>
+    /// Starts a worker service or console app built elsewhere, such as against another build's packages, on the
+    /// cluster's database or on <paramref name="connectionString"/>'s, and waits for its ready line unless
+    /// <paramref name="ready"/> is false.
+    /// </summary>
+    public Task<NodeProcess> StartNodeAsync(BuiltApp app, string name, IEnumerable<string>? arguments = null, string? connectionString = null, bool ready = true) =>
+        StartAsync(app, name, new Dictionary<string, string> { ["ConnectionStrings__Bellhop"] = connectionString ?? ConnectionString }, arguments, ready);
+
     /// <summary>A client for a web app's endpoints that carries the Admins' bearer token.</summary>
     public HttpClient AdminClient(NodeProcess web)
     {
@@ -148,10 +156,12 @@ internal sealed class AcceptanceCluster : IAsyncDisposable
         }
     }
 
-    private async Task<NodeProcess> StartAsync(string app, string name, IReadOnlyDictionary<string, string> environment, IEnumerable<string>? arguments, bool ready = true)
+    private async Task<NodeProcess> StartAsync(string app, string name, IReadOnlyDictionary<string, string> environment, IEnumerable<string>? arguments, bool ready = true) =>
+        await StartAsync(await _apps.GetAsync(app), name, environment, arguments, ready);
+
+    private async Task<NodeProcess> StartAsync(BuiltApp app, string name, IReadOnlyDictionary<string, string> environment, IEnumerable<string>? arguments, bool ready)
     {
-        var built = await _apps.GetAsync(app);
-        var node = await NodeProcess.StartAsync(built, name, Records, environment, arguments, ready);
+        var node = await NodeProcess.StartAsync(app, name, Records, environment, arguments, ready);
         _processes.Add(node);
         return node;
     }
