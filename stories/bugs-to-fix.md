@@ -35,6 +35,13 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - The fixture does not replace a crashed container, on purpose. Since ST-063 (636333bd), its message includes the last 60 lines of SQL Server's own errorlog.
 - **If it comes back:** read the errorlog lines in the failure message for the cause before deciding on a fix.
 
+### Core: `Notifications.ChannelHttpClientTests.AWebhookChannel_SendsThroughTheRegistrationItNames_AndEveryHandlerOfIt_WhichAloneAddsCredentials(type: Teams)`
+
+- **Seen:** ST-059's gate 1, on 2026-12-02. The log is `.claude/worktrees/st-059/artifacts/gate-final.log`.
+- **Failure:** "Expected (delivery.State, delivery.Attempts) to be (Sent, 1), but found (Pending, 1)" (`ChannelHttpClientTests.cs:39`).
+- **Known:** seen once, and not investigated. The pattern (the attempt counted, the state not yet Sent) suggests the test reads the delivery between the attempt's write and the state's write. That is the "write after the asserted event" shape ST-094 fixed elsewhere.
+- **If it comes back:** prove the cause with a delay injected between the two writes, then make the test wait on the state it asserts.
+
 ### SQL Server: `LoneStatementDeadlockTests`, one unexplained failure
 
 - **Seen:** during the ST-055 follow-up (`fix/st-055-deadlocks`), on 2026-12-02. The test failed once in 40 runs while it was first being looped, and its output was not kept.
