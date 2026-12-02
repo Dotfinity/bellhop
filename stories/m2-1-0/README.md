@@ -31,7 +31,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 55 | [ST-055 Store jobs in SQL Server](../completed/m2-1-0/055-sqlserver-store.md) | ST-054 | 31 | done (2026-12-02) |
 | 56 | [ST-056 Store jobs in SQLite for a single node](../completed/m2-1-0/056-sqlite-store.md) | ST-054 | 31 | done (2026-12-02) |
 | 57 | [ST-057 Connect the Redis store and lay out its data model and scripts](../completed/m2-1-0/057-redis-store-model.md) | ST-054 | 31 | done (2026-12-02) |
-| 58 | [ST-058 Run the job lifecycle on Redis with one script per transition](058-redis-job-scripts.md) | ST-057 | 32 | not started |
+| 58 | [ST-058 Run the job lifecycle on Redis with one script per transition](../completed/m2-1-0/058-redis-job-scripts.md) | ST-057 | 32 | done (2026-12-02) |
 | 59 | [ST-059 Detect the Redis server and disclose its durability](059-redis-server-detection.md) | ST-058 | 33 | not started |
 | 60 | [ST-060 Detect a Redis flush or reset and pause while reconciling](060-redis-reset-detection.md) | ST-059 | 34 | not started |
 | 61 | [ST-061 Keep runs, unique keys and the reset record consistent across a Redis reset](061-redis-reset-recovery.md) | ST-060, ST-034 | 35 | not started |

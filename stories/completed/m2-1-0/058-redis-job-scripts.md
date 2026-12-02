@@ -189,4 +189,99 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: done (2026-12-02)
+
+### What was built
+
+- **The Redis store runs every IJobStore member.** `RedisJobStore.Unsupported.cs` is gone. The store is split into partial files by area (Jobs, Claims, Runs, Changes, Removals, Batches, Continuations, Recurring, Logs, Index, Queries, Nodes, Sweeps, Controls, Notifications, Alerts, Conditions), with helpers `ScriptCall`, `RedisText`, `RedisJobIds`, `RedisJobRecord`, `RedisHistory`, `ResolutionPlan`, `ReadyLists` and `RedisWakeups`.
+- **Every write is one Lua script** (TECH-57): 26 new scripts (28 in all) under `src/Bellhop.Redis/Scripts` and 7 shared parts under `Scripts/Parts` (create, cancel, resolve, outcome, occur, notify, alert). A part is prepended to the script that uses it; the SHA1 covers the whole source. A store call sends one TIME, then reads, then its script.
+- **Public API:** one new member, `RedisStoreOptions.StaleNodeAge` (`TimeSpan?`, null by default = three heartbeat intervals = `Bellhop:LeaseDuration`, 60 s unless configured; a value that is not positive fails the start, naming the option). No other public type or member changed. No package or dependency changed; the csproj embeds `Scripts/Parts/*.lua` too.
+- **Core:** unchanged. No IJobStore member was added.
+- **Log events:** Bellhop.Redis 4302–4305 (`WakeupsLost`, `WakeupsRestored`, `WakeupsNotSubscribed`, `WakeupsNotUnsubscribed`), in docs/event-ids.md.
+- **docs/redis-key-layout.md** (still layout version 1, as the doc allows before the first release) now lays out every job lifecycle key, field, score and channel, the spanning scripts, the shared parts, the read-first pattern and the documented exceptions to the "short" rule.
+- **Docs:** UseRedis's remarks and docs/store-conformance.md say the store runs the whole lifecycle and passes the suite.
+- **Tests (`tests/Bellhop.Redis.Tests`, 983 cases):** every conformance suite class has a Redis subclass; story tests below; test support gained the spanning-script and clock-offset rules, `JobProbe`, `CallRecording`, `RunningCounters` (counter invariant at the end of every test), `FakeSubscriptions`, `DeafSubscriber`, hooks after a script, and connection-aware MONITOR attribution.
+
+### Decisions
+
+1. **Scripts that span the shared tag (the Cluster question ST-057 raised).** Queue pauses and limits, the maintenance pause, concurrency counters and maxes, rate limits, notification and alert state and the namespace register are shared by every namespace (NamespaceConformance requires it) and live under `{_shared}`. A transition that must check or change them atomically with a namespace's keys is one script whose KEYS hold both tags: `claim-job`, `end-runs`, `write-recurring`, `decide-occurrences`, and, only on a store's first call, `create-jobs` and `record-heartbeat` (the namespace register). They are declared in `RedisScripts`; `RedisScript` refuses two tags for any other script, and the recording rule accepts `{ns}` + `{_shared}` only for a declared script.
+   - Options considered: (a) declared two-tag scripts, atomic on one primary, cross-slot on Cluster; (b) a reservation protocol across two scripts (admission on `{_shared}` with expiring reservations, then the claim), Cluster-ready but more round trips and a window where a slot is held by no job; (c) per-namespace copies of shared state, which cannot hold a counter shared by namespaces.
+   - Chosen: (a). It is atomic now and never silently non-atomic. It leaves Cluster cheapest to fix: every key is declared, so ST-062 can give a store one tag on Cluster with no script change, or rewrite only the six named scripts.
+2. **Scripts cannot name keys, so every write reads first.** TECH-58 and the static checks require every key as `KEYS[x]`. The store reads what decides the keys (sequence, unique-key holder, candidates, a run's queue and owner, continuations), and the script re-checks it or answers `STALE`; the store reads again with the same TIME, at most 50 times. Trade-off: two round trips per write, and a re-read under contention.
+3. **No MULTI.** StackExchange.Redis sends SELECT 0 inside every transaction, which TECH-55 forbids. Multi-key reads are pipelined, so a read is not one snapshot; the script re-checks what matters.
+4. **Ids without a shared counter.** A per-namespace `sequence`; the id is the 19-digit sequence in the default namespace and `<19 digits>-<namespace>` elsewhere, so ids are unique store-wide, ordinal order is creation order, and default ids look like PostgreSQL's. A create names 16 spare id slots, so 16 creates can race without a re-read. Batch ids follow the same form from `batch-sequence`.
+5. **Open question 1 (claims from lists).** Per queue and priority a FIFO list `queue:<q>:ready:<priority>` and a `queue:<q>:priorities` sorted set; the claim LREMs the job, LPUSHes it onto `queue:<q>:working:<node>` and ZADDs it to `leases` (TECH-62). The store reads candidates in windows of 100, leaving out what it can rule out (a paused queue or one at its limit, names without a handler, a second job of one concurrency key, long-running at the node's limit); while the script finds none and the lists hold more, it calls again with the same TIME, up to 1,000 entries per claim. Trade-off: more than 1,000 unclaimable entries ahead of a claimable job hide it from the claim until they drain.
+6. **Open question 2 (tags and two filters).** Every index (state, queue, name, tags, the IJobIndex, `jobs`) is a sorted set scored by the job's sequence, not its creation time: strict, and paged with `ZRANGE ... BYSCORE [REV] LIMIT`. Tags became sorted sets (`index:tag:<t>`). A query pages the smallest of its index sets (by ZCARD) and checks the other filters on each page's job hashes, until the page is full or the set ends. Trade-off: a selective pair of large filters takes many bounded round trips. IJobIndex ids the store never issued are scored below every sequence by their first ten characters.
+7. **Open question 3 (TTL after a requeue out of a terminal state).** TECH-54 has no PERSIST, so the requeue script reads the job's hash, history, log and result, deletes them and writes them back without a TTL, in the same script.
+8. **Open question 4 (caps).** The jobs-wide CapturedLogLimit and ResultSizeLimit; no lower Redis default.
+9. **Open question 5 (StaleNodeAge).** It follows a configured LeaseDuration (three heartbeat intervals = LeaseDuration), 60 s by default, and is the option `RedisStoreOptions.StaleNodeAge`.
+10. **Open question 6 (who removes).** Every worker's heartbeat script removes registrations older than StaleNodeAge by the server's clock, and reads leave stale nodes out too; a removed node registers again at its next heartbeat.
+11. **Open question 7 (what node-lost rules read).** The registry (`nodes`) drops a node after StaleNodeAge, which is what GetNodesAsync, Unroutable marking and the orphan rules read. `node:<node>` and `node-heartbeats` are kept 31 days, and the lost-node alert reads them with NodeLostAfter.
+   - Trade-off: GetNodesAsync no longer returns a lost node between StaleNodeAge and NodeLostAfter, where its contract says "live or lost". NotificationEvaluationConformance reads a node 12 minutes after its last heartbeat, so the conformance adapter runs with StaleNodeAge = 1 day; `StaleNodeTests` prove the removal instead.
+12. **Open question 8 (janitor batch).** The 500 is the retention duty's CleanupBatchSize, passed to RemoveExpiredJobsAsync as maxCount; no new option.
+13. **Open question 9 (bulk enqueue).** One TIME and one script for the whole CreateJobsAsync call, because the contract is all or nothing (5,000 jobs in about 1.5 s). Trade-off: that loop is bounded by the call's size, not 500 (documented).
+14. **Retention (TECH-67, REQ-514).** A finished job's hash, history, log and result get one EXPIRE of the state's retention plus a grace of one hour, in the transition's script, re-applied on every state change; none while active. The janitor (`finished:<state>` read with ZRANGEBYSCORE ... LIMIT) normally removes jobs at their retention, so removals are logged, counted and cancel continuations on time; EXPIRE is the safety net when no worker cleans. A job whose hash already expired is trimmed from every index through its `entries` set and does not count against maxCount (up to 10 trimming pages per call). Batch members get no EXPIRE while their batch is open or completed; `batches:finished` is scored by the time the batch last finished. Trade-off: the EXPIRE is retention + 1 h rather than the retention AC-8 names; ZCARD counts include an expired job until the janitor trims it.
+15. **Wake-ups (TECH-63).** Channels `{ns}:queue:<q>:wake`, `{ns}:wake` and `{_shared}:controls`. A store subscribes to the queues it has claimed from, and to the namespace channel until it has claimed (a waiter that never claimed knows no queue). Controls that may admit claims publish on the controls channel. News that arrives while no call waits completes the next wait; a lost subscription logs 4302 and is restored. No blocking pops.
+16. **Namespace register.** `{_shared}:namespaces` is written inside a store's first create, recurring write or heartbeat (those calls then carry the key), so every transition stays one script. Alert conditions are read from every registered namespace.
+17. **Alert events.** Logged atomically by the transitions (dead letters and failed attempts in end-runs, misses in write-recurring, occurrence starts in decide-occurrences), only while a rule version reads the log, trimmed past what every reader has read, and capped at the newest 100,000 per log.
+18. **Script length.** Loops are bounded at 500 except where one call or one job or batch bounds them; the layout doc lists each exception (bulk create, a chain or batch create, a resolution tree, a batch's removal, a requeue's rewrite, a trigger's occurrences, mark-unroutable's live nodes).
+19. **Test clock.** The server's clock cannot be moved, so the store takes an internal time offset (zero in production), shared by a test scope's stores, added to every TIME reading. The conformance adapter's PassTimeAsync advances it; the TECH-59 rule accepts the TIME reply plus an offset the scope used.
+
+### How it is proved
+
+- **AC-1, AC-2 (REQ-533, REQ-515):** `StaleNodeTests` (7): configured age kept/removed both sides; the 60 s default and 30 s with LeaseDuration 30 s; a removed node leaves GetNodesAsync and its jobs turn Unroutable; heartbeats within the age never remove; a remover's clock a day ahead removes nothing; a non-positive age fails the start naming the option.
+- **AC-3 (REQ-514):** `LogAndResultExpiryTests` (6): seeded random lifecycles, 3 seeds × 150 steps, log/result/history PTTL equal to the hash's after every step; a 30-day dead letter; the expiry set inside the one script; the truncation mark and a dropped result.
+- **AC-4 (TECH-57):** `TransitionScriptTests` (23): each transition one TIME and one script, no write outside it, a fresh store's first enqueue included. `TransitionFaultTests` (3 seeds): drops before and after scripts on two nodes, every job in exactly its state's structures after each step. The conformance concurrency tests for unique keys, concurrency keys and recurring triggers pass.
+- **AC-5 (TECH-62, INV-103):** `ClaimLeaseTests`: ready → working list → lease score; renewal; recovery by the server's clock; 6 claimers on 3 stores over 48 jobs; claims past full windows of blocked jobs.
+- **AC-6 (TECH-63):** `WakeupTests` (4): a 1-day PollInterval host woken by another node's enqueue; a deaf subscription still claims at PollInterval; only the queue's channel; an ACL user with `-blmove` runs the lifecycle. `RedisWakeupsTests` (6) for the subscription races.
+- **AC-7 (TECH-66):** `JobListReadTests`: over 2,000 jobs, each filtered page is one bounded ZRANGE plus the page's HMGETs; no KEYS or SCAN family.
+- **AC-8 (TECH-67):** `RetentionTests`: an EXPIRE per state, no hash-field TTL, batch members kept, the janitor's 500 a pass and maxCount, trims past expired hashes in one call, finished batches read by finish time, a client-only host runs no janitor.
+- **Must keep holding:** the full conformance suite on Redis (TECH-105, INV-103, INV-100, TECH-45, TECH-32, TECH-70); `BulkRoundTripTests` (NFR-17: TIME, a GET and one script for 1 or 1,000 jobs); `RecurringScaleTests` (NFR-14: one bounded ZRANGEBYSCORE per poll over 1,000 definitions); `LayoutCompatibilityTests` (NFR-18 within layout 1: a field a later release adds survives every transition); `MemoryFootprintTests` (NFR-13: a worker's heap with 10,000 stored jobs within 768 KB of its baseline). ST-057's recording, layout and static script checks run over every new script (TECH-54/55/58–61).
+- **Not automated:** NFR-15/16 query inspections (ST-075); REQ-515 for Starting and Draining host states is proved at the store level (a registration holds no node state); NFR-18's two-release run (no earlier release had a Redis store).
+
+### Verified
+
+- **Gate 1** (`bash eng/gate.sh`, tip 19e47ad4 on main 5c0ea0a0): 9931 tests, 9886 passed, 42 skipped, 3 failed. Log: `artifacts/gate-final.log`.
+  - **Mine, fixed:** `Bellhop.StaticState.Tests` `NoStaticStateTests.EveryBellhopAssembly_HoldsNoMutableStaticField` found 21 static fields in Bellhop.Redis with values that could be changed (the store's field lists, the finished and active states, the script parts and the list of scripts). Fixed in cc962db8: they are ImmutableArray and FrozenSet now.
+  - **Outside this story, out of scope and handed on by the coordinator:**
+    - `Bellhop.SqlServer.Tests` `RecurringScaleTests.APoll_ReadsTheDueJobsWithOneRequest`: "Expected (recording.ReadAsync()) to contain a single item because one poll is one statement, but the collection is empty" (RecurringScaleTests.cs:77). Handed to the SQL Server fix.
+    - `Bellhop.PostgreSql.Tests` `ThrottleRaceTests.AMaxLoweredAndRaisedWhileTwoNodesClaim_JudgesEveryLaterClaimByTheNewMax_AndStopsNoRunningJob`: "claims were made under several Maxes, three holding the key at once under a raised one, but found False" (ThrottleRaceTests.cs:205). Handled separately by the coordinator.
+  - The branch changes only src/Bellhop.Redis, tests/Bellhop.Redis.Tests and docs.
+- **No second gate.** As the coordinator decided, the merge rests on gate 1 plus these targeted runs on the tip, cc962db8:
+  - Bellhop.Redis.Tests, whole, on Redis 7.2.17: 983 total, 980 passed, 3 skipped (capability-gated, as on PostgreSQL). Log: `artifacts/tip-redis-tests.log`.
+  - Bellhop.StaticState.Tests, whole: 46 passed. Log: `artifacts/tip-staticstate-tests.log`.
+  - Bellhop.Packaging.Tests, the classes that cover Bellhop.Redis (ShippedPackagesTests, DependencyAuditTests, AnalyzerPackageTests), against a fresh Release pack, as the gate runs them: 113 passed. Log: `artifacts/tip-packaging-tests.log`.
+- **Every commit builds on its own:** `git rebase main --exec "dotnet build Bellhop.slnx -c Release"` over all 62 commits, each with 0 warnings and 0 errors. Log: `artifacts/commit-builds.log`.
+- **Before the gate,** the whole of Bellhop.Redis.Tests also passed on Valkey 8.1 (983 total, 980 passed, 3 skipped). Log: `artifacts/redis-tests-valkey81.log`.
+- **While building,** only filtered runs per class.
+- **Reviews:**
+  - Code review: two must-fix findings fixed (retention stopping after one pass once hashes expire on their own; claims starving behind 100 blocked entries), and the should-fix ones (finished batches re-read each run, the wake-up subscription races, a write before STALE in evaluate-notification-rule, the counter invariant, SetJobStateAsync's guard, layout doc drift, ct between round trips, unobserved pipelined reads, Lua number formatting), each in its own commit.
+  - Security review of `main...HEAD`: no finding at confidence 8 or above. Two cheap notes were taken: digest subjects are packed instead of NUL-joined, and namespaces read back from the register are validated.
+  - Two flaky test-support rules found on the way were fixed: MONITOR stamping a script line before the TIME reply it carries, and MONITOR attribution when a new connection reuses a closed one's address.
+- **Containers:** every redis, valkey and alpine container the runs started is removed.
+
+### For the owner
+
+- **The spec answers to record with refiner-requirements:** decisions 1, 5–14 and 16 (open questions 1–9 and the Cluster question).
+- **Cluster (ST-062, ST-064).** Six scripts span `{_shared}` (decision 1). On Cluster they are cross-slot. The cheapest fix is one tag per store on Cluster; the alternative is a reservation protocol for those scripts only.
+- **REQ-515 against the GetNodesAsync contract.** The contract says it returns live or lost nodes, and the suite reads a node 12 minutes after its last heartbeat; REQ-515 removes it after 60 s. The Redis conformance adapter runs with StaleNodeAge = 1 day. Either the contract or REQ-533's default should move.
+- **AC-8's EXPIRE is retention + 1 hour** (decision 14), so the janitor, not EXPIRE, removes jobs while a worker runs.
+- **Claim bound:** 1,000 ready entries per claim (decision 5).
+- **Loops beyond 500** (decision 18): bulk creates, chains, batches and resolution trees are one script each, as their contracts require.
+- **The first write in a namespace spans `{_shared}`** (decision 16), and the register never shrinks.
+- **`MarkUnroutableJobsAsync`** pages through every enqueued job older than UnroutableAfter on each sweep when all are routable; worth a look in ST-075.
+- **TIME during a reconnect** still surfaces StackExchange.Redis's `InvalidOperationException` (ST-057's owner item).
+- **Last outcomes are per namespace**, and a namespace reads none while another namespace holds the recurring name.
+- **Alert rule versions are never removed**, so a version edited away keeps its log at the 100,000 cap.
+- The st058-core agent wrote one agent memory note (`redis-store-pitfalls.md`) under the st-057 worktree's `.claude/agent-memory/csharp-code-writer/`; it is not part of this branch.
+
+### Where to look hardest
+
+- `src/Bellhop.Redis/Scripts/claim-job.lua` with `RedisJobStore.Claims.cs` and `ReadyLists.cs`: throttles, the fixed-window arithmetic, the windows.
+- `src/Bellhop.Redis/Scripts/end-runs.lua`, `Parts/resolve.lua` (re-scoring of finished batches), `Parts/cancel.lua`: counters, outcomes, continuation and batch resolution.
+- `create-jobs.lua`: the slot arithmetic and the namespace register.
+- `remove-jobs.lua` with `RedisJobStore.Removals.cs`: the two janitor loops' skip arithmetic.
+- `evaluate-notification-rule.lua`, `Parts/notify.lua`, `RedisJobStore.Alerts.cs`, `RedisJobStore.Conditions.cs`.
+- `RedisWakeups.cs`: the serialized subscription chain and dispose.
+- `tests/Bellhop.Redis.Tests/TestSupport/RecordingChecks.cs`: the spanning rule, the offset and slack in the TIME rule, connection-aware attribution.
+- `docs/redis-key-layout.md`: it becomes the persisted format NFR-20 freezes.
