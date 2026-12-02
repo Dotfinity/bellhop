@@ -79,18 +79,28 @@ public class RedisServer : IAsyncLifetime
             // A server the suite was given is never restarted; the tests that need it skip.
             return;
         }
-        else
-        {
-            ConnectionString = await StartContainerAsync(ct);
-        }
 
-        _admin = await ConnectAdminAsync(ct);
-        _recorder = await StartRecorderAsync(ct);
-        var info = await AdminServer.InfoAsync("server");
-        var server = info.SelectMany(g => g).ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase);
-        Software = server.TryGetValue("server_name", out var name) && server.TryGetValue("valkey_version", out var valkey)
-            ? $"{name} {valkey}"
-            : $"redis {server.GetValueOrDefault("redis_version")}";
+        try
+        {
+            if (ConnectionString.Length == 0)
+            {
+                ConnectionString = await StartContainerAsync(ct);
+            }
+
+            _admin = await ConnectAdminAsync(ct);
+            _recorder = await StartRecorderAsync(ct);
+            var info = await AdminServer.InfoAsync("server");
+            var server = info.SelectMany(g => g).ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase);
+            Software = server.TryGetValue("server_name", out var name) && server.TryGetValue("valkey_version", out var valkey)
+                ? $"{name} {valkey}"
+                : $"redis {server.GetValueOrDefault("redis_version")}";
+        }
+        catch
+        {
+            // A fixture that fails to start may never be disposed: nothing it started is left running.
+            await DisposeAsync();
+            throw;
+        }
     }
 
     /// <summary>
@@ -129,16 +139,19 @@ public class RedisServer : IAsyncLifetime
         if (_recorder is not null)
         {
             await _recorder.DisposeAsync();
+            _recorder = null;
         }
 
         if (_admin is not null)
         {
             await _admin.DisposeAsync();
+            _admin = null;
         }
 
         if (_container is not null)
         {
             await Docker.RemoveAsync(_container);
+            _container = null;
         }
 
         GC.SuppressFinalize(this);

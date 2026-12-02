@@ -37,6 +37,19 @@ internal static class Docker
         }
 
         using var process = Process.Start(start)!;
+
+        // A cancelled run leaves no docker process behind.
+        using var kill = ct.Register(() =>
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+                // It had already exited.
+            }
+        });
         var output = process.StandardOutput.ReadToEndAsync(ct);
         var error = process.StandardError.ReadToEndAsync(ct);
         if (input is not null)
