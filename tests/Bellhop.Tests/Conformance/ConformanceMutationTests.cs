@@ -18,6 +18,12 @@ public sealed class ConformanceMutationTests
 
     [Fact]
     [Trait("Req", "TECH-105")]
+    [Trait("Req", "INV-128")]
+    public Task AStaleCancelAnsweredAsWritten_FailsTheClaimSuite() =>
+        BrokenStoreFailsAsync(inner => new StaleCancelAcceptingStore(inner), typeof(ClaimConformance));
+
+    [Fact]
+    [Trait("Req", "TECH-105")]
     [Trait("Req", "INV-100")]
     public Task AUniqueKeyCheckedByReadingFirst_FailsTheUniqueKeySuite() =>
         BrokenStoreFailsAsync(inner => new ReadFirstUniqueKeyStore(inner), typeof(UniqueKeyConformance));
