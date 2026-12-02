@@ -242,6 +242,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     public async Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        ThrowIfDisposed();
         await using var connection = new SqliteConnection(_migrationConnectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
 
@@ -340,6 +341,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         ArgumentNullException.ThrowIfNull(transaction);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
+        ThrowIfDisposed();
         var connection = await RequireStoreTransactionAsync(transaction, ct).ConfigureAwait(false);
         var sqlite = (SqliteTransaction)transaction;
 
@@ -2311,6 +2313,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// <summary>
     /// Releases the store's pooled connections, and with them the file, for it and every store <see cref="ForNamespace"/>
     /// gave. Every call after the first does nothing, and so does every call on a store <see cref="ForNamespace"/> gave.
+    /// A call that would open a connection afterwards throws <see cref="ObjectDisposedException"/>; one already running
+    /// ends as it would have, and its connection is closed when it is returned.
     /// </summary>
     public ValueTask DisposeAsync()
     {
@@ -2327,20 +2331,24 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         }
 
         // Closes the idle connections of this connection string; one in use is closed when it is returned.
-        using (var connection = new SqliteConnection(_connectionString))
-        {
-            SqliteConnection.ClearPool(connection);
-        }
+        using var connection = new SqliteConnection(_connectionString);
+        SqliteConnection.ClearPool(connection);
 
-        _writeGate.Dispose();
+        // The write gate is left undisposed: a write in flight releases it when it ends, and a disposed gate would throw
+        // from that release, hiding the write's own outcome. It holds no OS handle: its wait handle is never asked for.
     }
+
+    /// <exception cref="ObjectDisposedException">The store that owns the pool was disposed.</exception>
+    private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(Volatile.Read(ref _owner._disposed) != 0, this);
 
     /// <summary>The store's time: its clock read once, with a zero offset.</summary>
     internal DateTimeOffset Now() => _timeProvider.GetUtcNow().ToUniversalTime();
 
     /// <summary>Opens a connection from the store's pool, with foreign keys on.</summary>
+    /// <exception cref="ObjectDisposedException">The store was disposed: a connection opened now would refill the pool.</exception>
     private async Task<SqliteConnection> OpenConnectionAsync(CancellationToken ct)
     {
+        ThrowIfDisposed();
         var connection = new SqliteConnection(_connectionString);
         try
         {
