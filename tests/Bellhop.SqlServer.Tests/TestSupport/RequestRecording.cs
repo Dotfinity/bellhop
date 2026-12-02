@@ -62,8 +62,14 @@ internal sealed class RequestRecording : IAsyncDisposable
     /// The requests recorded so far, in the order they completed (the ring buffer's), as the event's name and its statement: a marker batch is
     /// sent on the recorded application's connection string, and the requests are read once it has been recorded.
     /// </summary>
+    /// <remarks>
+    /// The marker is sent only once no request of the application runs: SQL Server writes a request's completed event after
+    /// it has sent the last of its response, so a caller can hold the response, and the marker can complete, while that
+    /// event is still to come, and the request would be read as never made.
+    /// </remarks>
     public async Task<IReadOnlyList<(string Event, string Statement)>> ReadAsync()
     {
+        await Polling.UntilAsync(async () => await RunningRequestsAsync() == 0, "the recorded application's requests have ended");
         await using (var connection = new SqlConnection(_connectionString))
         {
             await connection.OpenAsync(Ct);
@@ -81,6 +87,21 @@ internal sealed class RequestRecording : IAsyncDisposable
 
     public async ValueTask DisposeAsync() =>
         await AdminAsync($"IF EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'{_name}') DROP EVENT SESSION [{_name}] ON SERVER;", CancellationToken.None);
+
+    private async Task<int> RunningRequestsAsync()
+    {
+        await using var connection = new SqlConnection(_adminConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new SqlCommand(
+            """
+            SELECT COUNT(*) FROM sys.dm_exec_requests AS r
+            JOIN sys.dm_exec_sessions AS s ON s.session_id = r.session_id
+            WHERE s.program_name = @application
+            """,
+            connection);
+        command.Parameters.Add(new SqlParameter("@application", SqlDbType.NVarChar, 128) { Value = new SqlConnectionStringBuilder(_connectionString).ApplicationName });
+        return (int)(await command.ExecuteScalarAsync(Ct))!;
+    }
 
     private async Task<IReadOnlyList<(string Event, string Statement)>> ReadRecordedAsync()
     {
