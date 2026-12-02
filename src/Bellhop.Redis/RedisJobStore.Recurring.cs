@@ -68,6 +68,7 @@ internal sealed partial class RedisJobStore
         var name = occurrence.RecurringJobName;
         for (var read = 1; ; read++)
         {
+            ct.ThrowIfCancellationRequested();
             var plan = new ResolutionPlan(database, _keys);
             var occurrences = await ReadOccurrencesAsync(database, name, plan).ConfigureAwait(false);
             if (await plan.CompleteAsync().ConfigureAwait(false))
@@ -113,7 +114,9 @@ internal sealed partial class RedisJobStore
                 break;
             }
 
-            decisions.AddRange(await StartTurnAsync(database, now, name, maxCount - decisions.Count, node).ConfigureAwait(false));
+            // Once a turn has started or skipped occurrences the call goes on, as its caller must learn of them.
+            var turnCt = decisions.Count == 0 ? ct : CancellationToken.None;
+            decisions.AddRange(await StartTurnAsync(database, now, name, maxCount - decisions.Count, node, turnCt).ConfigureAwait(false));
         }
 
         return decisions;
@@ -279,6 +282,12 @@ internal sealed partial class RedisJobStore
         var removed = 0;
         for (var pass = 1; removed < maxCount; pass++)
         {
+            // Once records are removed the call goes on, as its caller must learn how many.
+            if (removed == 0)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
+
             var take = Math.Min(maxCount - removed, MaxMissesPerScript);
             var expired = await database.SortedSetRangeByScoreAsync(_keys.MissTimes, double.NegativeInfinity, before, Exclude.Stop, take: take)
                 .ConfigureAwait(false);
@@ -423,10 +432,12 @@ internal sealed partial class RedisJobStore
     /// Starts the earliest waiting occurrence of one recurring job when nothing before it holds it back, or skips its
     /// waiting occurrences when the job is no longer stored, in one decide-occurrences script call.
     /// </summary>
-    private async Task<IReadOnlyList<OccurrenceDecision>> StartTurnAsync(IDatabase database, long now, string name, int maxCount, string node)
+    private async Task<IReadOnlyList<OccurrenceDecision>> StartTurnAsync(
+        IDatabase database, long now, string name, int maxCount, string node, CancellationToken ct)
     {
         for (var read = 1; ; read++)
         {
+            ct.ThrowIfCancellationRequested();
             var plan = new ResolutionPlan(database, _keys);
             var occurrences = await ReadOccurrencesAsync(database, name, plan).ConfigureAwait(false);
             NewJob? first = null;

@@ -34,7 +34,7 @@ internal sealed partial class RedisJobStore
 
         // A continuation has no time to reschedule, so a held key returns its holder whatever the policy.
         var planned = new PlannedJob(job, ContinuationCode, null, 'i') { Condition = condition, Continues = parentId.Value };
-        var reply = await CreateAsync(database, now, [planned], null, node).ConfigureAwait(false);
+        var reply = await CreateAsync(database, now, [planned], null, node, ct).ConfigureAwait(false);
         return reply.IsNoParent ? null : Creation(reply.Outcomes[0], withState: true);
     }
 
@@ -77,7 +77,7 @@ internal sealed partial class RedisJobStore
                 ContinuesStep = i,
             })
             .ToList();
-        var reply = await CreateAsync(database, now, planned, null, node).ConfigureAwait(false);
+        var reply = await CreateAsync(database, now, planned, null, node, ct).ConfigureAwait(false);
         if (reply.RefusedAt is { } refused)
         {
             return

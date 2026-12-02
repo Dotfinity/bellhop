@@ -60,6 +60,12 @@ internal sealed partial class RedisJobStore
             var skip = 0;
             while (removed.Count < maxCount && trimming < MaxTrimmingPages)
             {
+                // Once jobs are removed the call goes on, as its caller must learn of them; trimmed ones it never learns of.
+                if (removed.Count == 0 && resolved.Count == 0 && batches.Count == 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                }
+
                 var ids = await database.SortedSetRangeByScoreAsync(
                     _keys.Finished(FinishedStates[s]), double.NegativeInfinity, before[s], Exclude.Stop, skip: skip, take: MaxJobsPerScript).ConfigureAwait(false);
                 if (ids.Length == 0)
@@ -113,6 +119,12 @@ internal sealed partial class RedisJobStore
         var skip = 0;
         while (removals.Count < maxCount)
         {
+            // Once batches are removed the call goes on, as its caller must learn of them.
+            if (removals.Count == 0)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
+
             var page = await database.SortedSetRangeByScoreAsync(
                 _keys.FinishedBatches, double.NegativeInfinity, finishedBefore, Exclude.Stop, skip: skip, take: BatchPage).ConfigureAwait(false);
             foreach (var entry in page)
@@ -153,10 +165,11 @@ internal sealed partial class RedisJobStore
     /// Deletes one job through the remove-jobs script, reading its entries and what its removal resolves again while
     /// other calls change them first.
     /// </summary>
-    private async Task<JobDeletion?> DeleteAsync(IDatabase database, long now, string id, string node)
+    private async Task<JobDeletion?> DeleteAsync(IDatabase database, long now, string id, string node, CancellationToken ct)
     {
         for (var read = 1; ; read++)
         {
+            ct.ThrowIfCancellationRequested();
             var plan = new ResolutionPlan(database, _keys);
             var parent = plan.AddParent(id);
             var fieldsRead = database.HashGetAsync(_keys.Job(id), KeyFields);

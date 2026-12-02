@@ -110,6 +110,7 @@ internal sealed partial class RedisJobStore
         RedisKey[] keys = [_keys.Job(jobId), _keys.Namespace(entry), _keys.Entries(jobId.Value)];
         for (var read = 1; ; read++)
         {
+            ct.ThrowIfCancellationRequested();
             var fields = await database.HashGetAsync(_keys.Job(jobId), TagFields).ConfigureAwait(false);
             if (fields[0] != Processing || fields[1] != leaseToken)
             {

@@ -27,6 +27,12 @@ internal sealed partial class RedisJobStore
         var promoted = new List<JobId>();
         for (var pass = 1; promoted.Count < maxCount; pass++)
         {
+            // Once jobs are promoted the call goes on, as its caller must learn of them.
+            if (promoted.Count == 0)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
+
             var take = Math.Min(maxCount - promoted.Count, MaxJobsPerScript);
             var scheduled = database.SortedSetRangeByScoreWithScoresAsync(_keys.Scheduled, double.NegativeInfinity, now, skip: 0, take: take);
             var retried = database.SortedSetRangeByScoreWithScoresAsync(_keys.Retry, double.NegativeInfinity, now, skip: 0, take: take);
@@ -118,6 +124,12 @@ internal sealed partial class RedisJobStore
         var marked = new List<JobInfo>();
         for (var read = 1; ; read++)
         {
+            // Once jobs are marked the call goes on, as its caller must learn of them.
+            if (marked.Count == 0)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
+
             var (bound, exclude) = LiveBound(now, nodeLostAfter);
             var live = await database.SortedSetRangeByScoreWithScoresAsync(_keys.Nodes, bound, double.PositiveInfinity, exclude).ConfigureAwait(false);
             var names = await Task.WhenAll(live.Select(n => database.HashGetAsync(_keys.Node((string)n.Element!), NodeFields.Names))).ConfigureAwait(false);

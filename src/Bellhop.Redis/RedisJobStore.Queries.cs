@@ -99,7 +99,7 @@ internal sealed partial class RedisJobStore
             }
 
             return summaries;
-        }).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -169,7 +169,7 @@ internal sealed partial class RedisJobStore
             }
 
             return matched;
-        }).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -209,12 +209,19 @@ internal sealed partial class RedisJobStore
     /// <paramref name="match"/> keeps, until <paramref name="size"/> are kept or the sets end.
     /// </summary>
     private async Task<List<T>> PageAsync<T>(
-        IDatabase database, RedisKey[] driver, bool descending, long bound, int size, Func<IReadOnlyList<string>, Task<T?[]>> match)
+        IDatabase database,
+        RedisKey[] driver,
+        bool descending,
+        long bound,
+        int size,
+        Func<IReadOnlyList<string>, Task<T?[]>> match,
+        CancellationToken ct)
         where T : class
     {
         var kept = new List<T>(size);
         while (true)
         {
+            ct.ThrowIfCancellationRequested();
             var reads = await Task.WhenAll(driver.Select(key => RangeBySequenceAsync(database, key, descending, bound, size))).ConfigureAwait(false);
             var read = reads.SelectMany(r => r)
                 .Distinct(StringComparer.Ordinal)

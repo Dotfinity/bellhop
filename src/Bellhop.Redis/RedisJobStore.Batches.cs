@@ -51,7 +51,7 @@ internal sealed partial class RedisJobStore
                 BatchRole = "c",
             }))
             .ToList();
-        var reply = await CreateAsync(database, now, planned, batch.Name, node).ConfigureAwait(false);
+        var reply = await CreateAsync(database, now, planned, batch.Name, node, ct).ConfigureAwait(false);
         var count = batch.Members.Count;
         if (reply.RefusedAt is { } refused)
         {

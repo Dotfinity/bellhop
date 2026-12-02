@@ -115,6 +115,7 @@ internal sealed partial class RedisJobStore
             node,
             RedisHistory.Middle(JobState.Processing, now, node, reason, failure),
             parameters,
+            ct,
             retryAt: retryAt,
             refusedByCancellation: retryAt is not null || reason == JobTransitionReason.Timeout).ConfigureAwait(false);
     }
@@ -132,7 +133,7 @@ internal sealed partial class RedisJobStore
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         return await EndRunAsync(
-            database, now, jobId, leaseToken, "cancel", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Cancelled, failure), parameters)
+            database, now, jobId, leaseToken, "cancel", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Cancelled, failure), parameters, ct)
             .ConfigureAwait(false);
     }
 
@@ -147,7 +148,7 @@ internal sealed partial class RedisJobStore
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         return await EndRunAsync(
-            database, now, jobId, leaseToken, "release", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Shutdown), null)
+            database, now, jobId, leaseToken, "release", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Shutdown), null, ct)
             .ConfigureAwait(false) is not null;
     }
 
@@ -171,6 +172,10 @@ internal sealed partial class RedisJobStore
         var batches = new List<BatchInfo>();
         for (var pass = 1; recovered.Count < maxCount; pass++)
         {
+            // Once a pass has taken jobs back the call goes on, as its caller must learn of them.
+            var untouched = recovered.Count == 0 && resolved.Count == 0 && batches.Count == 0;
+            var passCt = untouched ? ct : CancellationToken.None;
+            passCt.ThrowIfCancellationRequested();
             var take = Math.Min(maxCount - recovered.Count, MaxJobsPerScript);
             var expired = await database.SortedSetRangeByScoreAsync(_keys.Leases, double.NegativeInfinity, now, Exclude.Stop, skip: 0, take: take)
                 .ConfigureAwait(false);
@@ -189,7 +194,7 @@ internal sealed partial class RedisJobStore
                 }
             }
 
-            var reply = ends.Count == 0 ? null : await EndRunsAsync(database, now, ends, node).ConfigureAwait(false);
+            var reply = ends.Count == 0 ? null : await EndRunsAsync(database, now, ends, node, passCt).ConfigureAwait(false);
             var moved = reply is null ? [] : (RedisResult[])reply[0]!;
             recovered.AddRange(moved.Select(m => (RedisResult[])m!).Select(m => RedisJobRecord.From((string)m[0]!, m[1])!.ToJobInfo()));
             if (reply is not null)
@@ -254,7 +259,7 @@ internal sealed partial class RedisJobStore
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         return await EndRunAsync(
-            database, now, jobId, leaseToken, "succeed", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Succeeded), parameters, result)
+            database, now, jobId, leaseToken, "succeed", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Succeeded), parameters, ct, result)
             .ConfigureAwait(false);
     }
 
@@ -272,6 +277,7 @@ internal sealed partial class RedisJobStore
         string node,
         string middle,
         IReadOnlyDictionary<string, string>? parameters,
+        CancellationToken ct,
         StoredResult? result = null,
         long? retryAt = null,
         bool refusedByCancellation = false)
@@ -290,7 +296,7 @@ internal sealed partial class RedisJobStore
         }
 
         var reply = await EndRunsAsync(
-            database, now, [end with { Parameters = parameters, Result = result, RetryAt = retryAt, RefusedByCancellation = refusedByCancellation }], node, plan)
+            database, now, [end with { Parameters = parameters, Result = result, RetryAt = retryAt, RefusedByCancellation = refusedByCancellation }], node, ct, plan)
             .ConfigureAwait(false);
         return ((RedisResult[])reply[0]!).Length == 0 ? null : Resolved(reply[1]);
     }
@@ -319,10 +325,12 @@ internal sealed partial class RedisJobStore
     /// Runs the end-runs script for the ends, with what their jobs' ends may resolve, read first and read again while
     /// other calls change it before the script runs.
     /// </summary>
-    private async Task<RedisResult[]> EndRunsAsync(IDatabase database, long now, IReadOnlyList<RunEnd> ends, string node, ResolutionPlan? started = null)
+    private async Task<RedisResult[]> EndRunsAsync(
+        IDatabase database, long now, IReadOnlyList<RunEnd> ends, string node, CancellationToken ct, ResolutionPlan? started = null)
     {
         for (var read = 1; ; read++)
         {
+            ct.ThrowIfCancellationRequested();
             var plan = read == 1 && started is not null ? started : new ResolutionPlan(database, _keys);
             var parents = ends.Select(e => plan.AddParent(e.Id)).ToList();
             foreach (var end in ends)

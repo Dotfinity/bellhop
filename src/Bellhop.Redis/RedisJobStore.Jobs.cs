@@ -133,7 +133,7 @@ internal sealed partial class RedisJobStore
     private async Task<IReadOnlyList<JobCreation>> StoreJobsAsync(
         IDatabase database, long now, IReadOnlyList<PlannedJob> jobs, string node, CancellationToken ct)
     {
-        var reply = await CreateAsync(database, now, jobs, null, node).ConfigureAwait(false);
+        var reply = await CreateAsync(database, now, jobs, null, node, ct).ConfigureAwait(false);
         if (reply.RefusedAt is { } refused)
         {
             var job = jobs[refused].Job;
@@ -147,11 +147,13 @@ internal sealed partial class RedisJobStore
     /// Runs the create script for the jobs and, when given, the batch they belong to: reads the sequences, the unique
     /// keys' holders, and the jobs the new ones continue, and reads them again while other calls change them first.
     /// </summary>
-    private async Task<CreateReply> CreateAsync(IDatabase database, long now, IReadOnlyList<PlannedJob> jobs, string? batch, string node)
+    private async Task<CreateReply> CreateAsync(
+        IDatabase database, long now, IReadOnlyList<PlannedJob> jobs, string? batch, string node, CancellationToken ct)
     {
         var extended = batch is not null || jobs.Any(j => j.Continues is not null || j.ContinuesStep > 0);
         for (var read = 1; ; read++)
         {
+            ct.ThrowIfCancellationRequested();
             var sequence = database.StringGetAsync(_keys.Sequence);
             var batchSequence = batch is null ? null : database.StringGetAsync(_keys.BatchSequence);
             var holders = jobs.Select(j => j.Job.UniqueKey is { } key ? database.StringGetAsync(_keys.Unique(key)) : null).ToList();

@@ -29,6 +29,7 @@ internal sealed partial class RedisJobStore
         var id = jobId.Value;
         for (var read = 1; ; read++)
         {
+            ct.ThrowIfCancellationRequested();
             var plan = new ResolutionPlan(database, _keys);
             var parent = plan.AddParent(id);
             var fields = await database.HashGetAsync(_keys.Job(jobId), KeyFields).ConfigureAwait(false);
@@ -157,6 +158,7 @@ internal sealed partial class RedisJobStore
         var id = jobId.Value;
         for (var read = 1; ; read++)
         {
+            ct.ThrowIfCancellationRequested();
             var fields = await database.HashGetAsync(_keys.Job(jobId), KeyFields).ConfigureAwait(false);
             if (fields[0].IsNull)
             {
@@ -240,7 +242,7 @@ internal sealed partial class RedisJobStore
 
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
-        return await DeleteAsync(database, now, jobId.Value, node).ConfigureAwait(false);
+        return await DeleteAsync(database, now, jobId.Value, node, ct).ConfigureAwait(false);
     }
 
     /// <summary>
