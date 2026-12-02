@@ -8,7 +8,8 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// The application's multiplexer, as a store borrows it, with hooks the test runs before every single-field HGET (the
 /// read of the layout version a migration makes after it took the lock and before it records the version, the one point
 /// where a test can change what the store finds next), before every script call and after every script call that
-/// completed. Everything else goes to the real multiplexer.
+/// completed; and, when asked, a <see cref="DeafSubscriber"/> for its subscriber. Everything else goes to the real
+/// multiplexer.
 /// </summary>
 /// <remarks>A <see cref="DispatchProxy"/>, which forwards each call through reflection; for tests only.</remarks>
 #pragma warning disable CA1852 // DispatchProxy derives the proxy type from it at run time.
@@ -19,17 +20,20 @@ internal class HookedMultiplexer : DispatchProxy
     private Func<RedisKey, Task>? _beforeHashGet;
     private Func<RedisKey[], Task>? _beforeScript;
     private Func<RedisKey[], Task>? _afterScript;
+    private bool _deaf;
 
     /// <summary>
     /// Wraps <paramref name="target"/>: <paramref name="beforeHashGet"/> gets the hash's key, <paramref name="beforeScript"/>
     /// and <paramref name="afterScript"/> the script call's KEYS; a hook before that throws fails the call without
-    /// sending it, a hook after that throws fails the call whose script ran, as a reply lost on the way does.
+    /// sending it, a hook after that throws fails the call whose script ran, as a reply lost on the way does. With
+    /// <paramref name="deaf"/>, no message published to what it subscribes to reaches the subscriber's handlers.
     /// </summary>
     public static IConnectionMultiplexer Wrap(
         IConnectionMultiplexer target,
         Func<RedisKey, Task>? beforeHashGet = null,
         Func<RedisKey[], Task>? beforeScript = null,
-        Func<RedisKey[], Task>? afterScript = null)
+        Func<RedisKey[], Task>? afterScript = null,
+        bool deaf = false)
     {
         var proxy = Create<IConnectionMultiplexer, HookedMultiplexer>();
         var hooked = (HookedMultiplexer)(object)proxy;
@@ -37,6 +41,7 @@ internal class HookedMultiplexer : DispatchProxy
         hooked._beforeHashGet = beforeHashGet;
         hooked._beforeScript = beforeScript;
         hooked._afterScript = afterScript;
+        hooked._deaf = deaf;
         return proxy;
     }
 
@@ -57,8 +62,11 @@ internal class HookedMultiplexer : DispatchProxy
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
     {
         var result = Forward(_target, targetMethod!, args);
-        return targetMethod!.Name == nameof(IConnectionMultiplexer.GetDatabase)
-            ? HookedDatabase.Wrap((IDatabase)result!, _beforeHashGet, _beforeScript, _afterScript)
-            : result;
+        return targetMethod!.Name switch
+        {
+            nameof(IConnectionMultiplexer.GetDatabase) => HookedDatabase.Wrap((IDatabase)result!, _beforeHashGet, _beforeScript, _afterScript),
+            nameof(IConnectionMultiplexer.GetSubscriber) when _deaf => DeafSubscriber.Wrap((ISubscriber)result!),
+            _ => result,
+        };
     }
 }
