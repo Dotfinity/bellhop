@@ -3,11 +3,12 @@
 -- the lease set and the counts of its queue, concurrency key and node, and enters the structures of its new state; a
 -- finished job gives up its unique key, resolves its awaiting continuations and moves its batch (Parts/resolve.lua),
 -- records its occurrence's outcome (Parts/outcome.lua), and, unless its batch keeps it, expires with every key of it
--- after its state's retention. A dead-letter and a failed attempt are logged for the alert rules that watch them, and,
--- while failure rates are counted, a success or failed attempt is counted for its job name (Parts/alert.lua).
+-- after its state's expiry: its retention plus a grace, so the retention pass removes it first. A dead-letter and a
+-- failed attempt are logged for the alert rules that watch them, and, while failure rates are counted, a success or
+-- failed attempt is counted for its job name (Parts/alert.lua).
 -- KEYS: at the positions the arguments give; the processing controls, running counts, concurrency counters, alert
 -- logs and failure-rate counts are store-wide keys, the rest the namespace's.
--- ARGV[1] the call's time; ARGV[2] the number of jobs; ARGV[3] to ARGV[5] the retention, in whole seconds, of
+-- ARGV[1] the call's time; ARGV[2] the number of jobs; ARGV[3] to ARGV[5] the expiry, in whole seconds, of
 -- Succeeded, Cancelled and DeadLettered jobs; ARGV[6] to ARGV[21] the KEYS positions of the lease set, the Processing
 -- index, the running counts, the LongRunning counts, the cancel-requested set, the processing controls, the Enqueued,
 -- Succeeded, Failed, DeadLettered and Cancelled indexes, the finished sets of Succeeded, DeadLettered and Cancelled
@@ -40,7 +41,7 @@ end
 
 local now = ARGV[1]
 local count = tonumber(ARGV[2])
-local retention = { ['3'] = ARGV[3], ['6'] = ARGV[4], ['5'] = ARGV[5] }
+local expiry = { ['3'] = ARGV[3], ['6'] = ARGV[4], ['5'] = ARGV[5] }
 local lk = tonumber(ARGV[6])
 local pk = tonumber(ARGV[7])
 local rc = tonumber(ARGV[8])
@@ -229,10 +230,10 @@ for j = 1, count do
       if not (b > 0 and resolve.keeps(b)) then
         local sk = tonumber(ARGV[r + 8])
         local gk = tonumber(ARGV[r + 9])
-        redis.call('EXPIRE', KEYS[jk], retention[target])
-        redis.call('EXPIRE', KEYS[hk], retention[target])
-        redis.call('EXPIRE', KEYS[sk], retention[target])
-        redis.call('EXPIRE', KEYS[gk], retention[target])
+        redis.call('EXPIRE', KEYS[jk], expiry[target])
+        redis.call('EXPIRE', KEYS[hk], expiry[target])
+        redis.call('EXPIRE', KEYS[sk], expiry[target])
+        redis.call('EXPIRE', KEYS[gk], expiry[target])
       end
     end
 

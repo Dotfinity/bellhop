@@ -5,10 +5,10 @@ using StackExchange.Redis;
 namespace Bellhop.Redis.Tests;
 
 /// <summary>
-/// Retention on Redis: a finished job's keys get a whole-hash EXPIRE of its state's retention, never a hash-field TTL;
-/// a member of an open or completed batch gets none; and the janitor, RemoveExpiredJobsAsync, finds the jobs whose hashes
-/// have expired with ZRANGEBYSCORE ... LIMIT and trims their index entries with ZREM, 500 a pass by default and the
-/// count it is given otherwise, run only by nodes with the worker.
+/// Retention on Redis: a finished job's keys get a whole-hash EXPIRE of its state's retention plus the store's grace, so
+/// the janitor removes the job first, never a hash-field TTL; a member of an open or completed batch gets none; and the
+/// janitor, RemoveExpiredJobsAsync, finds the jobs whose hashes have expired with ZRANGEBYSCORE ... LIMIT and trims their
+/// index entries with ZREM, 500 a pass by default and the count it is given otherwise, run only by nodes with the worker.
 /// </summary>
 public sealed class RetentionTests(RedisServer server) : RedisTest(server)
 {
@@ -25,7 +25,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
     [Fact]
     [Trait("Req", "TECH-67")]
     [Trait("Req", "TECH-55")]
-    public async Task EachFinishedState_GivesTheJobHashAnExpiryOfItsRetention_AndNoHashFieldTtlIsEverSent()
+    public async Task EachFinishedState_GivesTheJobHashAnExpiryOfItsRetentionPlusTheGrace_AndNoHashFieldTtlIsEverSent()
     {
         var retention = new BellhopOptions
         {
@@ -84,7 +84,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
         const int jobs = 510;
         var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromSeconds(1) });
         var ids = await SucceedAsync(store, jobs);
-        await UntilExpiredAsync(store, ids);
+        await ExpireAsync(store, ids);
         await ShouldBeListedAsync(store, jobs);
 
         var first = await JanitorPassAsync(store, 500);
@@ -106,7 +106,7 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
     {
         var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromSeconds(1) });
         var ids = await SucceedAsync(store, 12);
-        await UntilExpiredAsync(store, ids);
+        await ExpireAsync(store, ids);
 
         var pass = await JanitorPassAsync(store, 7);
 
@@ -171,13 +171,17 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
         return ids;
     }
 
-    /// <summary>Waits, in real time, until the server has expired every job's hash: EXPIRE runs on its own clock.</summary>
-    private async Task UntilExpiredAsync(RedisJobStore store, IReadOnlyList<JobId> ids)
+    /// <summary>
+    /// Passes the jobs' retention and removes the keys their expiry removes, as the server does once the grace has passed
+    /// too: the expiry runs on the server's own clock, which a test cannot move.
+    /// </summary>
+    private async Task ExpireAsync(RedisJobStore store, IReadOnlyList<JobId> ids)
     {
-        await Polling.UntilAsync(async () => !await Admin.KeyExistsAsync(store.Keys.Job(ids[^1])), "the last job's hash expired", TimeSpan.FromSeconds(10));
+        Scope.PassTime(TimeSpan.FromSeconds(2));
         foreach (var id in ids)
         {
-            (await Admin.KeyExistsAsync(store.Keys.Job(id))).Should().BeFalse();
+            (await Admin.KeyTimeToLiveAsync(store.Keys.Job(id))).Should().NotBeNull("the finished job's hash expires");
+            await Admin.KeyDeleteAsync([store.Keys.Job(id.Value), store.Keys.History(id.Value), store.Keys.Log(id.Value), store.Keys.Result(id.Value)]);
         }
     }
 
@@ -198,7 +202,8 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
     private async Task ShouldExpireInAsync(RedisJobStore store, JobId id, TimeSpan retention)
     {
         var ttl = await Admin.KeyTimeToLiveAsync(store.Keys.Job(id));
-        ttl.Should().NotBeNull().And.BeCloseTo(retention, TimeSpan.FromSeconds(30), $"the hash of a job finished as {(await store.GetJobAsync(id, Ct))!.State} expires after that state's retention");
+        ttl.Should().NotBeNull().And.BeCloseTo(
+            retention + RedisJobStore.ExpiryGrace, TimeSpan.FromSeconds(30), $"the hash of a job finished as {(await store.GetJobAsync(id, Ct))!.State} expires after that state's retention and the grace");
     }
 
     private static async Task<(JobId Id, string Token)> ClaimNewAsync(RedisJobStore store)

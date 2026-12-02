@@ -79,7 +79,7 @@ internal sealed partial class RedisJobStore
                 var decision = call.Add(0);
                 call.Set(block, RedisText.Integer(AddOccurrenceBlock(call, occurrences, now, node, creating: 1)));
                 call.Set(decision, RedisText.Integer(AddDecision(call, occurrence, now, node)));
-                call.Set(resolution, RedisText.Integer(plan.Write(call, now, node, RetentionSeconds(_retention.Cancelled))));
+                call.Set(resolution, RedisText.Integer(plan.Write(call, now, node, ExpirySeconds(_retention.Cancelled))));
                 var reply = await RedisScripts.DecideOccurrences.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
                 if (!IsStale(reply))
                 {
@@ -415,7 +415,7 @@ internal sealed partial class RedisJobStore
             call.Set(miss, RedisText.Integer(record));
         }
 
-        call.Set(resolution, RedisText.Integer(plan.Write(call, now, node, RetentionSeconds(_retention.Cancelled))));
+        call.Set(resolution, RedisText.Integer(plan.Write(call, now, node, ExpirySeconds(_retention.Cancelled))));
         return call;
     }
 
@@ -452,7 +452,7 @@ internal sealed partial class RedisJobStore
                     call.Set(record, RedisText.Integer(AddOccurrenceJob(call, first, now, node)));
                 }
 
-                call.Set(resolution, RedisText.Integer(plan.Write(call, now, node, RetentionSeconds(_retention.Cancelled))));
+                call.Set(resolution, RedisText.Integer(plan.Write(call, now, node, ExpirySeconds(_retention.Cancelled))));
                 var reply = await RedisScripts.DecideOccurrences.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
                 if (!IsStale(reply))
                 {
@@ -522,7 +522,7 @@ internal sealed partial class RedisJobStore
         call.Add(RedisHistory.AfterFrom(now, node, JobTransitionReason.Superseded));
         call.Add(call.Key(_keys.State(JobState.Cancelled)));
         call.Add(call.Key(_keys.Finished(JobState.Cancelled)));
-        call.Add(RetentionSeconds(_retention.Cancelled));
+        call.Add(ExpirySeconds(_retention.Cancelled));
         var alerts = call.Add(0);
         call.Add(read.Waiting.Count);
         foreach (var id in read.Waiting)

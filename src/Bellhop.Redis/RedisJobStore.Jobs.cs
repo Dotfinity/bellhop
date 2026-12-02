@@ -248,7 +248,7 @@ internal sealed partial class RedisJobStore
             call.Add(call.Key(_keys.State(JobState.Awaiting)));
             call.Add(call.Key(_keys.State(JobState.Cancelled)));
             call.Add(call.Key(_keys.Finished(JobState.Cancelled)));
-            call.Add(RetentionSeconds(_retention.Cancelled));
+            call.Add(ExpirySeconds(_retention.Cancelled));
             call.Add(RedisText.Pack(RedisText.Integer(now), node));
             call.Add(batch is null ? "" : "1");
             call.Add(batch ?? "");

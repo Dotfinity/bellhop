@@ -3,7 +3,7 @@
 -- store reads those structures first and passes its read as a block of ARGV; resolve.read takes the block's position,
 -- and resolve.verify, called before the script writes anything, answers false when the structures have changed since.
 -- The block: b the number n of continuations read; b+1 to b+6 the KEYS positions of the Awaiting, Enqueued and
--- Cancelled indexes, the finished set of Cancelled jobs, the enqueued set and the finished batches; b+7 the retention of
+-- Cancelled indexes, the finished set of Cancelled jobs, the enqueued set and the finished batches; b+7 the expiry of
 -- Cancelled jobs in whole seconds; b+8 the namespace's wake channel; b+9 the time and the node of the transitions it
 -- records, packed; b+10 the number p of parents; b+11 the number of batches; then n continuations, p parents and the
 -- batches, each a record:
@@ -28,7 +28,7 @@ function resolve.read(b)
   g.finishedCancelled = tonumber(ARGV[b + 4])
   g.enqueuedSet = tonumber(ARGV[b + 5])
   g.finishedBatches = tonumber(ARGV[b + 6])
-  g.retention = ARGV[b + 7]
+  g.expiry = ARGV[b + 7]
   g.channel = ARGV[b + 8]
   g.prefix = ARGV[b + 9]
   local a = b + 12
@@ -127,8 +127,8 @@ local function resolveMove(i, to, reason)
     if uk > 0 and redis.call('GET', KEYS[uk]) == node.id then
       redis.call('DEL', KEYS[uk])
     end
-    redis.call('EXPIRE', KEYS[jk], g.retention)
-    redis.call('EXPIRE', KEYS[hk], g.retention)
+    redis.call('EXPIRE', KEYS[jk], g.expiry)
+    redis.call('EXPIRE', KEYS[hk], g.expiry)
   end
   g.jobs[#g.jobs + 1] = { node.id, redis.call('HGETALL', KEYS[jk]) }
 end

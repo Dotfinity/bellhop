@@ -40,7 +40,7 @@ internal sealed partial class RedisJobStore
             RedisText.Pack(heartbeat.Names.Order(StringComparer.Ordinal)),
             RedisText.Pack(heartbeat.RecurringJobs.OrderBy(j => j.Key, StringComparer.Ordinal).SelectMany(j => new[] { j.Key, j.Value })),
             now - _staleNodeAge,
-            RetentionSeconds(NodeRecordKept),
+            WholeSeconds(NodeRecordKept),
             now - RedisText.Microseconds(NodeRecordKept),
             records ? _namespace : "").ConfigureAwait(false);
         NamespaceRecorded();

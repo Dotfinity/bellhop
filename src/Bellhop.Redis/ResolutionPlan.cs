@@ -124,8 +124,8 @@ internal sealed class ResolutionPlan
     /// <param name="call">The script call.</param>
     /// <param name="now">The call's time.</param>
     /// <param name="node">The node the transitions it records are made by.</param>
-    /// <param name="cancelledRetention">The retention of Cancelled jobs, in whole seconds.</param>
-    public int Write(ScriptCall call, long now, string node, long cancelledRetention)
+    /// <param name="cancelledExpiry">The expiry of Cancelled jobs, their retention plus the grace, in whole seconds.</param>
+    public int Write(ScriptCall call, long now, string node, long cancelledExpiry)
     {
         var start = call.Add(_nodes.Count);
         call.Add(call.Key(_keys.State(JobState.Awaiting)));
@@ -134,7 +134,7 @@ internal sealed class ResolutionPlan
         call.Add(call.Key(_keys.Finished(JobState.Cancelled)));
         call.Add(call.Key(_keys.Enqueued));
         call.Add(call.Key(_keys.FinishedBatches));
-        call.Add(cancelledRetention);
+        call.Add(cancelledExpiry);
         call.Add(_keys.NamespaceChannelName);
         call.Add(RedisText.Pack(RedisText.Integer(now), node));
         call.Add(_parents.Count);

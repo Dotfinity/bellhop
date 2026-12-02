@@ -12,7 +12,7 @@
 -- KEYS position of the register of namespaces, or '0' when the store recorded its namespace already; ARGV[10] the
 -- namespace; ARGV[10 + j] the ARGV position r of job j's record.
 -- The extension: x to x+2 the KEYS positions of the Awaiting and Cancelled indexes and the finished set of Cancelled
--- jobs; x+3 the retention of Cancelled jobs in whole seconds; x+4 the time and the node of the transitions, packed;
+-- jobs; x+3 the expiry of Cancelled jobs in whole seconds; x+4 the time and the node of the transitions, packed;
 -- x+5 '1' when the call creates a batch; x+6 its name; x+7 the KEYS position of the batch sequence counter; x+8 the
 -- batch sequence number the store read; x+9 the number of batch id slots; x+10 the KEYS position of the first: batch
 -- slot k is the batch of sequence number x+8 + k, whose hash, members and continuations are at x+10 + 3 * (k - 1) and

@@ -6,7 +6,7 @@
 -- A cancel record, at ARGV position c: c the job's id; c+1 to c+18 the KEYS positions of its hash, its history, the
 -- scheduled set, the retry set, its ready list, its queue's priorities, the enqueued set, the Unroutable set of its
 -- name, the Scheduled, Enqueued, Failed, Awaiting and Unroutable indexes, the Cancelled index, the finished set of
--- Cancelled jobs, the cancel-requested set, its result and its log; c+19 the retention of Cancelled jobs in whole
+-- Cancelled jobs, the cancel-requested set, its result and its log; c+19 the expiry of Cancelled jobs in whole
 -- seconds; c+20 its priority; c+21 the KEYS position of its unique key, or '0'; c+22 and c+23 its numbers among the
 -- resolution block's parents and batches ('0' for none); c+24 the KEYS position of the set of awaiting continuations
 -- that lists it, its parent's or its batch's, or '0' when it continues nothing; c+25 to c+27 the KEYS positions of its
@@ -23,7 +23,7 @@ function cancel.read(c)
     enqueuedIndex = tonumber(ARGV[c + 10]), failedIndex = tonumber(ARGV[c + 11]), awaitingIndex = tonumber(ARGV[c + 12]),
     unroutableIndex = tonumber(ARGV[c + 13]), cancelledIndex = tonumber(ARGV[c + 14]), finished = tonumber(ARGV[c + 15]),
     requested = tonumber(ARGV[c + 16]), result = tonumber(ARGV[c + 17]), log = tonumber(ARGV[c + 18]),
-    retention = ARGV[c + 19], priority = ARGV[c + 20], uk = tonumber(ARGV[c + 21]), parent = tonumber(ARGV[c + 22]),
+    expiry = ARGV[c + 19], priority = ARGV[c + 20], uk = tonumber(ARGV[c + 21]), parent = tonumber(ARGV[c + 22]),
     batch = tonumber(ARGV[c + 23]), awaited = tonumber(ARGV[c + 24]), occurrences = tonumber(ARGV[c + 25]),
     active = tonumber(ARGV[c + 26]), outcome = tonumber(ARGV[c + 27]),
   }
@@ -122,15 +122,15 @@ function cancel.job(j, after)
   end
   -- A member stays while its batch is open or completed: the batch's removal removes it.
   if not (b > 0 and resolve.keeps(b)) then
-    redis.call('EXPIRE', KEYS[jk], j.retention)
-    redis.call('EXPIRE', KEYS[hk], j.retention)
+    redis.call('EXPIRE', KEYS[jk], j.expiry)
+    redis.call('EXPIRE', KEYS[hk], j.expiry)
     local sk = j.result
     local gk = j.log
     if sk > 0 then
-      redis.call('EXPIRE', KEYS[sk], j.retention)
+      redis.call('EXPIRE', KEYS[sk], j.expiry)
     end
     if gk > 0 then
-      redis.call('EXPIRE', KEYS[gk], j.retention)
+      redis.call('EXPIRE', KEYS[gk], j.expiry)
     end
   end
 

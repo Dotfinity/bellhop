@@ -54,7 +54,7 @@ internal sealed partial class RedisJobStore
             call.Add(RedisHistory.AfterFrom(now, node, JobTransitionReason.Cancelled));
             var block = call.Add(0);
             call.Set(record, RedisText.Integer(AddCancelRecord(call, id, job, parent, job.Batch is { } member ? plan.BatchNumber(member) : 0)));
-            call.Set(block, RedisText.Integer(plan.Write(call, now, node, RetentionSeconds(_retention.Cancelled))));
+            call.Set(block, RedisText.Integer(plan.Write(call, now, node, ExpirySeconds(_retention.Cancelled))));
             var reply = await RedisScripts.CancelJob.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
             if (reply.IsNull)
             {
@@ -95,7 +95,7 @@ internal sealed partial class RedisJobStore
             call.Add(call.Key(key));
         }
 
-        call.Add(RetentionSeconds(_retention.Cancelled));
+        call.Add(ExpirySeconds(_retention.Cancelled));
         call.Add(job.Priority);
         call.Add(job.Unique is { } unique ? call.Key(_keys.Unique(unique)) : 0);
         call.Add(parent);

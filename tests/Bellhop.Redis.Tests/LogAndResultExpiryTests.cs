@@ -7,7 +7,8 @@ namespace Bellhop.Redis.Tests;
 
 /// <summary>
 /// A job's captured log and result live exactly as long as its hash: none has an expiry while the hash has none, each
-/// gets the hash's expiry, in the same script, whenever a state change sets it, and none is left once the hash is gone.
+/// gets the hash's expiry, its state's retention plus the store's grace, in the same script, whenever a state change sets
+/// it, and none is left once the hash is gone.
 /// The log stops at its limit with the truncation mark, and a result dropped for its size is stored as the mark alone.
 /// </summary>
 public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(server)
@@ -101,7 +102,8 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
         (await store.MarkJobFailedAsync(id, token, Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct)).Should().NotBeNull();
 
         var ttls = await probe.TtlsAsync(id.Value);
-        ttls.Hash.Should().BeInRange((long)(TimeSpan.FromDays(30) - TimeSpan.FromMinutes(1)).TotalMilliseconds, (long)TimeSpan.FromDays(30).TotalMilliseconds);
+        var expiry = TimeSpan.FromDays(30) + RedisJobStore.ExpiryGrace;
+        ttls.Hash.Should().BeInRange((long)(expiry - TimeSpan.FromMinutes(1)).TotalMilliseconds, (long)expiry.TotalMilliseconds);
         (ttls.Log, ttls.History).Should().Be((ttls.Hash, ttls.Hash), "the log expires with the dead letter, not earlier");
     }
 
@@ -171,7 +173,10 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
         return (id, (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!.LeaseToken);
     }
 
-    /// <summary>The call sent one script, which gave each of the job's keys named the state's retention, and nothing else an expiry.</summary>
+    /// <summary>
+    /// The call sent one script, which gave each of the job's keys named the state's retention plus the grace, and nothing
+    /// else an expiry.
+    /// </summary>
     private static void ShouldExpire(IReadOnlyList<AttributedLine> call, RedisJobStore store, string id, TimeSpan retention, params string[] keys)
     {
         CallRecording.ScriptCalls(CallRecording.Sent(call)).Should().ContainSingle("the state change is one script");
@@ -186,7 +191,7 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
             _ => store.Keys.Result(id),
         }).Select(k => k.ToString());
         expires.Select(l => l.Line.Arguments[1]).Should().BeEquivalentTo(named);
-        expires.Should().OnlyContain(l => l.Line.Arguments[2] == ((long)Math.Ceiling(retention.TotalSeconds)).ToString(CultureInfo.InvariantCulture));
+        expires.Should().OnlyContain(l => l.Line.Arguments[2] == ((long)Math.Ceiling((retention + RedisJobStore.ExpiryGrace).TotalSeconds)).ToString(CultureInfo.InvariantCulture));
     }
 
     private async Task TakeAsync(RedisJobStore store, Step step, List<JobInfo> jobs, Dictionary<string, string> tokens, Random random)

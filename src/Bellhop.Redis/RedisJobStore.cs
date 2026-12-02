@@ -40,6 +40,15 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     /// <summary>Where an operator finds the command that records each layout version by hand.</summary>
     public const string MigrationScript = "docs/redis-key-layout.md, under \"Migrating by hand\"";
 
+    /// <summary>
+    /// How much longer than its state's retention a finished job's keys live before the server expires them.
+    /// </summary>
+    /// <remarks>
+    /// A running janitor removes the job at its retention, logged, counted and with its continuations cancelled on time;
+    /// the expiry is only the safety net for a store no worker cleans.
+    /// </remarks>
+    internal static readonly TimeSpan ExpiryGrace = TimeSpan.FromHours(1);
+
     private const string LayoutField = "layout";
 
     // What a script answers when what the store read to name its keys changed before it ran; the store reads again.

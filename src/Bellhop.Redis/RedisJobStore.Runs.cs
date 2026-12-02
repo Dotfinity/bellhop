@@ -347,9 +347,9 @@ internal sealed partial class RedisJobStore
     {
         var call = new ScriptCall();
         call.Add(ends.Count);
-        call.Add(RetentionSeconds(_retention.Succeeded));
-        call.Add(RetentionSeconds(_retention.Cancelled));
-        call.Add(RetentionSeconds(_retention.DeadLettered));
+        call.Add(ExpirySeconds(_retention.Succeeded));
+        call.Add(ExpirySeconds(_retention.Cancelled));
+        call.Add(ExpirySeconds(_retention.DeadLettered));
         call.Add(call.Key(_keys.Leases));
         call.Add(call.Key(_keys.State(JobState.Processing)));
         call.Add(call.Key(_keys.Running));
@@ -450,7 +450,7 @@ internal sealed partial class RedisJobStore
             }
         }
 
-        call.Set(block, RedisText.Integer(plan.Write(call, now, node, RetentionSeconds(_retention.Cancelled))));
+        call.Set(block, RedisText.Integer(plan.Write(call, now, node, ExpirySeconds(_retention.Cancelled))));
         call.Set(alerts, RedisText.Integer(AddAlertBlock(call)));
         call.Add(call.Key(_keys.AlertEvents(AlertLogs.DeadLetters)));
         call.Add(call.Key(_keys.AlertReaders(AlertLogs.DeadLetters)));
@@ -477,8 +477,11 @@ internal sealed partial class RedisJobStore
                 [.. batches.Select(b => (RedisResult[])b!).Select(b => BatchRecord((string)b[0]!, b[1]))]);
     }
 
-    /// <summary>A retention in whole seconds, rounded up, as EXPIRE takes it.</summary>
-    private static long RetentionSeconds(TimeSpan retention) => (retention.Ticks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond;
+    /// <summary>The expiry of a job finished in a state with <paramref name="retention"/>, in whole seconds as EXPIRE takes it.</summary>
+    private static long ExpirySeconds(TimeSpan retention) => WholeSeconds(retention + ExpiryGrace);
+
+    /// <summary>A span in whole seconds, rounded up.</summary>
+    private static long WholeSeconds(TimeSpan span) => (span.Ticks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond;
 
     private static void RequireParameters(IReadOnlyDictionary<string, string>? parameters)
     {

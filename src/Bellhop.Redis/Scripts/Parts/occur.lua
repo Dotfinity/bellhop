@@ -12,7 +12,7 @@
 -- positions after it; o+11 what follows the zero-padded sequence number in an id; o+12 the namespace's wake channel;
 -- o+13 and o+14 the ends of the Cancelled transitions, after the state the job came from, of a job cancelled for a later
 -- occurrence (reason Cancelled) and of an Unroutable one superseded (reason Superseded); o+15 and o+16 the KEYS
--- positions of the Cancelled index and the finished set of Cancelled jobs; o+17 the retention of Cancelled jobs in
+-- positions of the Cancelled index and the finished set of Cancelled jobs; o+17 the expiry of Cancelled jobs in
 -- whole seconds; o+18 the ARGV position a of the alert block (Parts/alert.lua), followed by a+2 to a+5 the KEYS
 -- positions of the occurrence starts' log and its readers and the misses' log and its readers; o+19 the number of
 -- waiting occurrences the store read, then their ids, oldest first; then the number
@@ -62,7 +62,7 @@ function occur.read(o, creating)
   g.superseded = ARGV[o + 14]
   g.cancelledIndex = tonumber(ARGV[o + 15])
   g.finishedCancelled = tonumber(ARGV[o + 16])
-  g.retention = ARGV[o + 17]
+  g.expiry = ARGV[o + 17]
   g.alertBlock = tonumber(ARGV[o + 18])
   alert.read(g.alertBlock)
   local a = o + 19
@@ -182,7 +182,7 @@ local function occurStart(id, scheduled, r, cancellations)
     job = {
       id = job, jk = jk, hk = hk, ready = tonumber(ARGV[r + 3]), priorities = tonumber(ARGV[r + 4]),
       enqueued = tonumber(ARGV[r + 5]), enqueuedIndex = ik, cancelledIndex = g.cancelledIndex, finished = g.finishedCancelled,
-      result = 0, log = 0, retention = g.retention, priority = ARGV[r + 1], uk = 0, parent = 0, batch = 0, awaited = 0,
+      result = 0, log = 0, expiry = g.expiry, priority = ARGV[r + 1], uk = 0, parent = 0, batch = 0, awaited = 0,
       occurrences = g.ok, active = g.ak, outcome = g.uk,
     },
   }

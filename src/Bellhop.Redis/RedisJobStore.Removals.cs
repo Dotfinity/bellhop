@@ -385,7 +385,7 @@ internal sealed partial class RedisJobStore
             }
         }
 
-        call.Set(block, RedisText.Integer(plan.Write(call, now, node, RetentionSeconds(_retention.Cancelled))));
+        call.Set(block, RedisText.Integer(plan.Write(call, now, node, ExpirySeconds(_retention.Cancelled))));
         return call;
     }
 
