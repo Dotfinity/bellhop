@@ -7,15 +7,21 @@
 -- (Parts/occur.lua) and the resolution block (Parts/resolve.lua); for 'create', ARGV[5] the ARGV position of the
 -- decision record; for 'start', ARGV[5] the KEYS position of the recurring job's hash, ARGV[6] the most occurrences to
 -- skip, and ARGV[7] the ARGV position of the create record of the earliest waiting occurrence's job, or '0' when the
--- store read none waiting.
--- Returns 'STALE', having changed nothing, when what the store read has changed; otherwise the decisions.
+-- store read none waiting. Last, the arguments of the generation part (Parts/generation.lua), which runs first.
+-- Returns {the generation read, the decisions' reply}. The decisions' reply is 'RECONCILING', having changed nothing but
+-- the generation marker, while the marker is missing or flagged as reconciling; 'STALE', having changed nothing but the
+-- marker, when what the store read has changed; otherwise the decisions.
 
+local g = generation.read()
+if generation.paused(g) then
+  return { g, 'RECONCILING' }
+end
 if not occur.read(tonumber(ARGV[3]), 1) then
-  return 'STALE'
+  return { g, 'STALE' }
 end
 resolve.read(tonumber(ARGV[4]))
 if not resolve.verify() then
-  return 'STALE'
+  return { g, 'STALE' }
 end
 
 local reply = {}
@@ -37,4 +43,4 @@ end
 
 resolve.publish()
 occur.publish()
-return reply
+return { g, reply }

@@ -24,6 +24,7 @@ internal sealed partial class RedisJobStore
     private static readonly RedisValue Processing = ((int)JobState.Processing).ToString(CultureInfo.InvariantCulture);
 
     /// <inheritdoc/>
+    /// <remarks>The script reads the generation marker first, and a worker's script replaces a missing or older one.</remarks>
     public async Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -33,8 +34,14 @@ internal sealed partial class RedisJobStore
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
-        var reply = await RedisScripts.RenewLease.EvaluateAsync(
-            database, [_keys.Job(jobId), _keys.Leases], now, jobId.Value, leaseToken, RedisText.Microseconds(leaseDuration)).ConfigureAwait(false);
+        var call = new ScriptCall();
+        call.Key(_keys.Job(jobId));
+        call.Key(_keys.Leases);
+        call.Add(jobId.Value);
+        call.Add(leaseToken);
+        call.Add(RedisText.Microseconds(leaseDuration));
+        AddGeneration(call);
+        var (_, reply) = Observe(await RedisScripts.RenewLease.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false), now);
         return reply.IsNull ? null : RedisText.Time(RedisText.ParseInteger((string)reply!));
     }
 
@@ -344,8 +351,10 @@ internal sealed partial class RedisJobStore
 
             if (await plan.CompleteAsync().ConfigureAwait(false))
             {
-                var reply = await RedisScripts.EndRuns.EvaluateAsync(database, EndRunsCall(now, ends, node, plan, parents, out var arguments), now, arguments)
-                    .ConfigureAwait(false);
+                var (_, reply) = Observe(
+                    await RedisScripts.EndRuns.EvaluateAsync(database, EndRunsCall(now, ends, node, plan, parents, out var arguments), now, arguments)
+                        .ConfigureAwait(false),
+                    now);
                 if (!IsStale(reply))
                 {
                     return (RedisResult[])reply!;
@@ -469,6 +478,7 @@ internal sealed partial class RedisJobStore
         call.Add(call.Key(_keys.AlertReaders(AlertLogs.DeadLetters)));
         call.Add(call.Key(_keys.RateTotals));
         call.Add(now - RedisText.Microseconds(NotificationRule.MaxDuration));
+        AddGeneration(call);
         arguments = call.Arguments;
         return call.Keys;
     }

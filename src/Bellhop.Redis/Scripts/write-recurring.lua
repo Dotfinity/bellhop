@@ -20,10 +20,13 @@
 -- the ARGV position of each, in order; ARGV[23 + n] the number of the job's fields, then each field and its value.
 -- The miss record, at ARGV position m: m to m+3 the KEYS positions of the miss sequence counter, the misses by id, the
 -- misses by the time they were recorded and the misses' records; m+4 the recurring job's name, the instants missed and
--- dropped, packed; m+5 the number of the first decisions it records.
--- Returns 'HELD' when another namespace holds the name of an added job; 0 when this namespace does; nil when a write
--- lost; 'STALE', having changed nothing, when what the store read has changed; otherwise {the new version, or '' for a
--- removal, the decisions, {the miss's id and time} or {}}.
+-- dropped, packed; m+5 the number of the first decisions it records. Last, the arguments of the generation part
+-- (Parts/generation.lua), which runs first: a trigger lands only while the generation marker is there and not flagged
+-- as reconciling.
+-- Returns {the generation read, the write's reply}. The write's reply is 'HELD' when another namespace holds the name of
+-- an added job; 0 when this namespace does; none when a write lost; 'STALE', having changed nothing but the generation
+-- marker, when what the store read has changed; otherwise {the new version, or '' for a removal, the decisions, {the
+-- miss's id and time} or {}}.
 
 local now = ARGV[1]
 local name = ARGV[3]
@@ -34,36 +37,37 @@ local vk = tonumber(ARGV[8])
 local rk = tonumber(ARGV[9])
 local decisions = tonumber(ARGV[22])
 
+local g = generation.read()
 local stored = redis.call('HGET', KEYS[jk], 'version')
 if ARGV[2] == 'add' then
   local holder = redis.call('HGET', KEYS[rk], name)
   if holder and holder ~= ARGV[4] then
-    return 'HELD'
+    return { g, 'HELD' }
   end
   if stored then
-    return 0
+    return { g, 0 }
   end
 else
   if stored ~= ARGV[11] then
-    return nil
+    return { g }
   end
   if ARGV[12] ~= '' and tonumber(now) >= tonumber(ARGV[12]) then
-    return nil
+    return { g }
   end
   if ARGV[13] == '1' then
     local ck = tonumber(ARGV[10])
-    if redis.call('HGET', KEYS[ck], 'maintenance') == '1' or tonumber(ARGV[14]) > tonumber(now) then
-      return nil
+    if redis.call('HGET', KEYS[ck], 'maintenance') == '1' or tonumber(ARGV[14]) > tonumber(now) or generation.paused(g) then
+      return { g }
     end
   end
 end
 
 if not occur.read(tonumber(ARGV[18]), decisions) then
-  return 'STALE'
+  return { g, 'STALE' }
 end
 resolve.read(tonumber(ARGV[19]))
 if not resolve.verify() then
-  return 'STALE'
+  return { g, 'STALE' }
 end
 
 local registry = tonumber(ARGV[21])
@@ -126,4 +130,4 @@ end
 
 resolve.publish()
 occur.publish()
-return { version, replies, miss }
+return { g, { version, replies, miss } }

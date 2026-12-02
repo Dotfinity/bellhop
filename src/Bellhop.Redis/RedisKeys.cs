@@ -75,6 +75,12 @@ internal sealed class RedisKeys
     /// <summary>The namespace's worker nodes by latest heartbeat, kept after the registry lets a node go.</summary>
     public RedisKey NodeHeartbeats => Namespace("node-heartbeats");
 
+    /// <summary>
+    /// The namespace's generation hash: the forward-only marker that reveals a flush or a rollback, its reconciling flag
+    /// and the time of the last reset.
+    /// </summary>
+    public RedisKey Generation => Namespace("generation");
+
     /// <summary>The number of LongRunning jobs each node of the namespace is processing, by node id.</summary>
     public RedisKey LongRunning => Namespace("long-running");
 

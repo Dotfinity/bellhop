@@ -33,6 +33,13 @@ internal sealed partial class RedisJobStore
     /// it may not take ahead of one it may hide that one from this claim; the next claim, after one of them is taken,
     /// reads past it.
     /// </para>
+    /// <para>
+    /// The script claims nothing while the namespace's generation marker is missing or flagged as reconciling, and a
+    /// worker's script replaces a missing or older one in the same step. On a worker node the call first runs the duties
+    /// of the marker: it ends a reconciliation that is due, or advances a marker unchanged for RecurringReconcileInterval;
+    /// while the store is Reconciling it reads only the marker, and a call that ran no script that reads it reads it with
+    /// the generation script, so an idle worker reads the marker every PollInterval.
+    /// </para>
     /// </remarks>
     public async Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct)
     {
@@ -43,6 +50,17 @@ internal sealed partial class RedisJobStore
         _wakeups.Claimed(queues);
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var read = await RunGenerationDutiesAsync(database, now).ConfigureAwait(false);
+        if (_readiness.State == RedisStoreState.Reconciling)
+        {
+            if (!read)
+            {
+                await ReadGenerationAsync(database, now).ConfigureAwait(false);
+            }
+
+            return null;
+        }
+
         var controls = database.HashGetAsync(
             _keys.Processing,
             [ControlFields.Maintenance, .. queues.SelectMany(q => new RedisValue[] { ControlFields.Paused(q), ControlFields.Limit(q) })]);
@@ -53,6 +71,7 @@ internal sealed partial class RedisJobStore
         var counts = await running.ConfigureAwait(false);
         if (flags[0] == "1")
         {
+            await ReadIdleGenerationAsync(database, now, read).ConfigureAwait(false);
             return null;
         }
 
@@ -97,13 +116,21 @@ internal sealed partial class RedisJobStore
             }
 
             var call = ClaimCall("next", claim.Node, claim.LeaseDuration, claim.LongRunningLimit, now, candidates);
-            var reply = await RedisScripts.ClaimJob.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
+            var (generation, reply) = Observe(await RedisScripts.ClaimJob.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false), now);
+            read = true;
             if (!reply.IsNull)
             {
                 return Claimed(reply, now);
             }
+
+            // The pause holds for every candidate.
+            if (generation.Paused)
+            {
+                return null;
+            }
         }
 
+        await ReadIdleGenerationAsync(database, now, read).ConfigureAwait(false);
         return null;
     }
 
@@ -128,16 +155,17 @@ internal sealed partial class RedisJobStore
         var candidate = new Candidate(
             jobId.Value, (string)fields[1]!, (int)RedisText.ParseInteger((string)fields[2]!), (string?)fields[3], (string?)fields[4], fields[5] == "1");
         var call = ClaimCall("id", node, leaseDuration, null, now, [candidate]);
-        var reply = await RedisScripts.ClaimJob.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
+        var (_, reply) = Observe(await RedisScripts.ClaimJob.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false), now);
         if (reply.Resp2Type == ResultType.Array)
         {
             return new JobClaimById(Claimed(reply, now));
         }
 
+        // The pause after a reset stops every claim of the store, as a processing control does.
         return new JobClaimById((string?)reply switch
         {
             "NOT_ENQUEUED" => JobClaimByIdOutcome.NotEnqueued,
-            "CONTROLS" => JobClaimByIdOutcome.ProcessingControls,
+            ReconcilingReply or "CONTROLS" => JobClaimByIdOutcome.ProcessingControls,
             "KEY_HELD" => JobClaimByIdOutcome.ConcurrencyKeyHeld,
             "RATE_REACHED" => JobClaimByIdOutcome.RateLimitReached,
             var other => throw new InvalidOperationException($"The claim script answered \"{other}\", which is no claim's outcome."),
@@ -183,7 +211,17 @@ internal sealed partial class RedisJobStore
             call.Add(candidate.IsLongRunning ? "1" : "");
         }
 
+        AddGeneration(call);
         return call;
+    }
+
+    /// <summary>On a worker, reads the marker when the claim ran no script that reads it.</summary>
+    private async Task ReadIdleGenerationAsync(IDatabaseAsync database, long now, bool read)
+    {
+        if (!read && _generation.IsWorker)
+        {
+            await ReadGenerationAsync(database, now).ConfigureAwait(false);
+        }
     }
 
     /// <summary>The job a claim script claimed, with its token and how long it waited since it last entered Enqueued.</summary>

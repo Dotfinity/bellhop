@@ -30,10 +30,11 @@
 -- no attempt; r+28 the KEYS position of the job name's failure-rate counts; r+29 the number of parameters that replace
 -- the job's,
 -- or '-' to keep them, then each key's field and its value; then the result: '' for none, 'json' with the JSON and its
--- size, or 'dropped' with its size.
--- Returns 'STALE', having changed nothing, when the continuations or batches the store read have changed; otherwise
--- {moved, resolved}: moved holds, for each job whose run it ended, {id} and, for 'recover', {id, fields and values};
--- resolved holds the jobs and the batches the ends resolved, each as {id, fields and values}.
+-- size, or 'dropped' with its size. Last, the arguments of the generation part (Parts/generation.lua), which runs first.
+-- Returns {the generation read, the ends' reply}. The ends' reply is 'STALE', having changed nothing but the generation
+-- marker, when the continuations or batches the store read have changed; otherwise {moved, resolved}: moved holds, for
+-- each job whose run it ended, {id} and, for 'recover', {id, fields and values}; resolved holds the jobs and the batches
+-- the ends resolved, each as {id, fields and values}.
 
 local function int(n)
   return string.format('%.0f', n)
@@ -54,9 +55,10 @@ local yk = tonumber(ARGV[20])
 local qk = tonumber(ARGV[21])
 local runKeys = { succeeded = tonumber(ARGV[24]), failed = tonumber(ARGV[25]) }
 
+local g = generation.read()
 resolve.read(tonumber(ARGV[26]))
 if not resolve.verify() then
-  return 'STALE'
+  return { g, 'STALE' }
 end
 
 local a = tonumber(ARGV[27])
@@ -250,4 +252,4 @@ if controls then
   redis.call('PUBLISH', ARGV[23], '1')
 end
 
-return { moved, resolve.reply() }
+return { g, { moved, resolve.reply() } }

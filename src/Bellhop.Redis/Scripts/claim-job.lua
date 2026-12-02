@@ -11,9 +11,10 @@
 -- ARGV[15] the number of candidates; then 13 arguments per candidate: its id, queue and priority, the KEYS positions of
 -- its hash, history, ready list, queue's priorities and the node's working list for its queue, of its concurrency
 -- counter and its rate-limit starts ('0' without a key), its concurrency key and rate-limit key ('' without one), and
--- '1' for a LongRunning job.
--- Returns {id, the job's fields and values} for the job it claimed; otherwise nil for 'next', and for 'id' the first
--- refusal of 'NOT_ENQUEUED', 'CONTROLS', 'KEY_HELD' and 'RATE_REACHED'.
+-- '1' for a LongRunning job; last, the arguments of the generation part (Parts/generation.lua).
+-- Returns {the generation read, the claim's reply}. The claim's reply is {id, the job's fields and values} for the job it
+-- claimed; otherwise none for 'next', and for 'id' the first refusal of 'RECONCILING', while the generation marker is
+-- missing or flagged as reconciling, 'NOT_ENQUEUED', 'CONTROLS', 'KEY_HELD' and 'RATE_REACHED'.
 
 local function int(n)
   return string.format('%.0f', n)
@@ -133,29 +134,37 @@ local function claim(c, rate)
   return { id, redis.call('HGETALL', KEYS[jk]) }
 end
 
+local g = generation.read()
+if generation.paused(g) then
+  if mode == 'id' then
+    return { g, 'RECONCILING' }
+  end
+  return { g }
+end
+
 local maintenance = redis.call('HGET', KEYS[pc], 'maintenance') == '1'
 
 if mode == 'id' then
   local c = 16
   local jk = tonumber(ARGV[c + 3])
   if redis.call('HGET', KEYS[jk], 'state') ~= '1' then
-    return 'NOT_ENQUEUED'
+    return { g, 'NOT_ENQUEUED' }
   end
   if maintenance or not queueAdmits(ARGV[c + 1]) then
-    return 'CONTROLS'
+    return { g, 'CONTROLS' }
   end
   if not keyAdmits(tonumber(ARGV[c + 8]), ARGV[c + 10]) then
-    return 'KEY_HELD'
+    return { g, 'KEY_HELD' }
   end
   local rate = rateOf(ARGV[c + 11])
   if not rateAdmits(tonumber(ARGV[c + 9]), rate) then
-    return 'RATE_REACHED'
+    return { g, 'RATE_REACHED' }
   end
-  return claim(c, rate)
+  return { g, claim(c, rate) }
 end
 
 if maintenance then
-  return nil
+  return { g }
 end
 
 local longRunning = nil
@@ -172,9 +181,9 @@ for i = 1, count do
     end
     local rate = rateOf(ARGV[c + 11])
     if admits and rateAdmits(tonumber(ARGV[c + 9]), rate) then
-      return claim(c, rate)
+      return { g, claim(c, rate) }
     end
   end
 end
 
-return nil
+return { g }

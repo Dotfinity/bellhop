@@ -19,7 +19,8 @@ internal sealed partial class RedisJobStore
     /// <remarks>
     /// The node's registration is the registry's entry scored by the heartbeat's time; the heartbeat also removes every
     /// registration older than StaleNodeAge, so any node's heartbeat lets a stopped node go, and a node let go during a
-    /// long pause registers again with its next heartbeat.
+    /// long pause registers again with its next heartbeat. On a worker node the call then runs the duties of the generation
+    /// marker, as a claim does.
     /// </remarks>
     public async Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct)
     {
@@ -28,7 +29,8 @@ internal sealed partial class RedisJobStore
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
-        var records = RecordsNamespace;
+        // A reset may have emptied the register of namespaces, so every heartbeat records it again while reconciling.
+        var records = RecordsNamespace || _readiness.State == RedisStoreState.Reconciling;
         RedisKey[] keys = records
             ? [_keys.Nodes, _keys.NodeHeartbeats, _keys.Node(heartbeat.Node), _keys.Namespaces]
             : [_keys.Nodes, _keys.NodeHeartbeats, _keys.Node(heartbeat.Node)];
@@ -44,6 +46,7 @@ internal sealed partial class RedisJobStore
             now - RedisText.Microseconds(NodeRecordKept),
             records ? _namespace : "").ConfigureAwait(false);
         NamespaceRecorded();
+        await RunGenerationDutiesAsync(database, now).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>

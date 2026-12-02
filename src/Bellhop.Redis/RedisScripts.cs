@@ -26,6 +26,10 @@ internal static class RedisScripts
     // The part that checks the notification lease and writes deliveries as the cooldowns decide.
     private const string Notify = "notify";
 
+    // The part that reads the generation marker, and replaces a missing or older one for a worker, which every script
+    // that claims, renews a lease, ends a run or writes a recurring job begins with.
+    private const string GenerationPart = "generation";
+
     /// <summary>Records the next layout version while the caller holds the migration lock.</summary>
     public static RedisScript MigrateLayout { get; } = Load("migrate-layout");
 
@@ -42,17 +46,17 @@ internal static class RedisScripts
     /// Claims the next job a claim may take, or one given job. It spans the shared tag: the processing controls, the
     /// queues' running counts, the throttles, the concurrency counters and the rate-limit starts are store-wide.
     /// </summary>
-    public static RedisScript ClaimJob { get; } = Load("claim-job", spansSharedTag: true);
+    public static RedisScript ClaimJob { get; } = Load("claim-job", spansSharedTag: true, GenerationPart);
 
     /// <summary>
     /// Ends processing runs: success, failure, cancellation, hand-back and recovery, resolving the continuations and
     /// batches of the jobs they finish. It spans the shared tag: a run that ends frees its slot in the store-wide running
     /// counts and concurrency counters, and logs its dead-letter or failed attempt in the store-wide alert logs.
     /// </summary>
-    public static RedisScript EndRuns { get; } = Load("end-runs", spansSharedTag: true, Resolve, Outcome, Alert);
+    public static RedisScript EndRuns { get; } = Load("end-runs", spansSharedTag: true, GenerationPart, Resolve, Outcome, Alert);
 
     /// <summary>Renews a processing job's lease.</summary>
-    public static RedisScript RenewLease { get; } = Load("renew-lease");
+    public static RedisScript RenewLease { get; } = Load("renew-lease", spansSharedTag: false, GenerationPart);
 
     /// <summary>Records an attempt's detachment.</summary>
     public static RedisScript RecordDetachment { get; } = Load("record-detachment");
@@ -112,13 +116,16 @@ internal static class RedisScripts
     /// start are logged in the store-wide alert logs, and a store's first write records its namespace in the store-wide
     /// register of namespaces.
     /// </summary>
-    public static RedisScript WriteRecurring { get; } = Load("write-recurring", spansSharedTag: true, Resolve, Outcome, Cancel, Create, Alert, Occur);
+    public static RedisScript WriteRecurring { get; } = Load("write-recurring", spansSharedTag: true, GenerationPart, Resolve, Outcome, Cancel, Create, Alert, Occur);
 
     /// <summary>
     /// Creates and decides one occurrence, or starts or skips a recurring job's waiting occurrences. It spans the shared
     /// tag: an occurrence's start is logged, with its lateness, in the store-wide alert logs.
     /// </summary>
-    public static RedisScript DecideOccurrences { get; } = Load("decide-occurrences", spansSharedTag: true, Resolve, Outcome, Cancel, Create, Alert, Occur);
+    public static RedisScript DecideOccurrences { get; } = Load("decide-occurrences", spansSharedTag: true, GenerationPart, Resolve, Outcome, Cancel, Create, Alert, Occur);
+
+    /// <summary>Reads the generation marker, and advances it, or ends the reconciliation of its value.</summary>
+    public static RedisScript Generation { get; } = Load("generation", spansSharedTag: false, GenerationPart);
 
     /// <summary>Removes expired miss records.</summary>
     public static RedisScript RemoveMisses { get; } = Load("remove-misses");
@@ -144,7 +151,7 @@ internal static class RedisScripts
         MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, RemoveJobs,
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
         SetIndexEntry, AddJobTag, CountJobs, WriteRecurring, DecideOccurrences, RemoveMisses, NotificationLease, PublishNotificationRules,
-        WriteNotificationDelivery, EvaluateNotificationRule,
+        WriteNotificationDelivery, EvaluateNotificationRule, Generation,
     ];
 
     private static RedisScript Load(string name, bool spansSharedTag = false, params string[] parts)

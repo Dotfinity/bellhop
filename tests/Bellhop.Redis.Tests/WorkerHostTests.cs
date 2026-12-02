@@ -36,6 +36,7 @@ public sealed class WorkerHostTests(RedisServer server) : RedisTest(server)
     [Trait("Req", "TECH-68")]
     public async Task HostInAnotherNamespace_Starts_AndRunsItsJob_WhichTheDefaultNamespaceDoesNotSee()
     {
+        await Scope.SeedGenerationAsync("billing");
         await using var host = RedisHost.Create(
             b => b.UseRedis(Scope.ConnectionString(), o => o.KeyPrefix = Scope.Prefix).AddWorker(),
             new Dictionary<string, string?> { ["Bellhop:Namespace"] = "billing" });

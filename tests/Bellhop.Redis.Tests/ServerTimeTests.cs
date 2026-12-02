@@ -150,16 +150,17 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
                 "0", "1", "10", "queue:mail:jobs", "11",
                 "0", "k", "17", "18", "0", "", "", "", "",
                 "12", "13", "14", "604800", Prefix, "", "", "15", "0", "0", "0", "16"], ""),
-        ["claim-job, the one enqueued job"] = (RedisScripts.ClaimJob, EnqueuedJob, ClaimKeys, ClaimArguments("next"), ""),
-        ["claim-job, a job claimed by id in a paused queue"] = (RedisScripts.ClaimJob, async (db, p) =>
+        ["claim-job, the one enqueued job"] = (RedisScripts.ClaimJob, Marked(EnqueuedJob), [.. ClaimKeys, Generation], [.. ClaimArguments("next"), .. Seen(ClaimKeys)], ""),
+        ["claim-job, a job claimed by id in a paused queue"] = (RedisScripts.ClaimJob, Marked(async (db, p) =>
         {
             await EnqueuedJob(db, p);
             await db.HashSetAsync(p + "{_shared}:processing", "paused:mail", "1");
-        }, ClaimKeys, ClaimArguments("id"), "CONTROLS"),
-        ["end-runs, a success"] = (RedisScripts.EndRuns, ProcessingJob, EndKeys, EndArguments("succeed", Token1), ""),
-        ["end-runs, a run under another token"] = (RedisScripts.EndRuns, ProcessingJob, EndKeys, EndArguments("succeed", "another-token"), ""),
-        ["renew-lease, the run's lease"] = (RedisScripts.RenewLease, ProcessingJob, [Job1, "{default}:leases"], [Id1, Token1, "60000000"], ""),
-        ["renew-lease, another token"] = (RedisScripts.RenewLease, ProcessingJob, [Job1, "{default}:leases"], [Id1, "another-token", "60000000"], ""),
+        }), [.. ClaimKeys, Generation], [.. ClaimArguments("id"), .. Seen(ClaimKeys)], "2 element(s)"),
+        ["claim-job, a worker's claim after a flush"] = (RedisScripts.ClaimJob, EnqueuedJob, [.. ClaimKeys, Generation], [.. ClaimArguments("next"), .. Seen(ClaimKeys, "5", "1")], "1 element(s)"),
+        ["end-runs, a success"] = (RedisScripts.EndRuns, Marked(ProcessingJob), [.. EndKeys, Generation], [.. EndArguments("succeed", Token1), .. Seen(EndKeys)], ""),
+        ["end-runs, a run under another token"] = (RedisScripts.EndRuns, Marked(ProcessingJob), [.. EndKeys, Generation], [.. EndArguments("succeed", "another-token"), .. Seen(EndKeys)], ""),
+        ["renew-lease, the run's lease"] = (RedisScripts.RenewLease, Marked(ProcessingJob), [Job1, "{default}:leases", Generation], [Id1, Token1, "60000000", "3", "", ""], ""),
+        ["renew-lease, another token"] = (RedisScripts.RenewLease, Marked(ProcessingJob), [Job1, "{default}:leases", Generation], [Id1, "another-token", "60000000", "3", "", ""], ""),
         ["record-detachment, an attempt of the job"] = (RedisScripts.RecordDetachment, ProcessingJob, [Job1], [Token1, "1", "0"], "1"),
         ["record-detachment, a claim the job never had"] = (RedisScripts.RecordDetachment, ProcessingJob, [Job1], [Id1 + "-2", "2", "0"], "0"),
         ["cancel-job, an enqueued job"] = (RedisScripts.CancelJob, EnqueuedJob, CancelKeys, CancelArguments, ""),
@@ -247,20 +248,20 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             await db.SortedSetAddAsync(p + "{default}:runs:failed", "0000000000000000002-3", 7);
         }, [.. CountKeys], ["(10"], ""),
         ["write-recurring, a job added to an empty namespace"] = (RedisScripts.WriteRecurring, (_, _) => Task.CompletedTask,
-            AddRecurringKeys, AddRecurringArguments("0"), "3 element(s)"),
+            [.. AddRecurringKeys, Generation], [.. AddRecurringArguments("0"), .. Seen(AddRecurringKeys)], "2 element(s)"),
         ["write-recurring, a store's first add, which records its namespace"] = (RedisScripts.WriteRecurring, (_, _) => Task.CompletedTask,
-            [.. AddRecurringKeys, "{_shared}:namespaces"], AddRecurringArguments("24"), "3 element(s)"),
-        ["decide-occurrences, the first occurrence, which starts"] = (RedisScripts.DecideOccurrences, (_, _) => Task.CompletedTask,
+            [.. AddRecurringKeys, "{_shared}:namespaces", Generation], [.. AddRecurringArguments("24"), "25", "", ""], "2 element(s)"),
+        ["decide-occurrences, the first occurrence, which starts"] = (RedisScripts.DecideOccurrences, Marked((_, _) => Task.CompletedTask),
             [.. OccurrenceKeys, Job1, Job1 + ":history", Job1 + ":entries", Job1 + ":continuations", "{default}:state:cancelled", "{default}:finished:cancelled",
                 "{default}:state:enqueued", Ready, Priorities, "{default}:enqueued", "{default}:queue:mail:jobs", "{default}:queues", "{default}:state:awaiting",
-                "{default}:batches:finished", .. RecurringAlertKeys],
+                "{default}:batches:finished", .. RecurringAlertKeys, Generation],
             ["create", "6", "56", "27",
                 .. OccurrenceBlock("1", "1", "8", "12", "13", "68"),
                 "2", "1", "", "packed job", "32",
                 "1", "0", "14", "15", "16", "17", "", "0", "", "0", "i", Middle, "{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "", "3000000000",
                 "0", "1", "18", "queue:mail:jobs", "19",
                 "0", "20", "14", "12", "13", "17", "21", "604800", "{default}:wake", Prefix, "0", "0",
-                .. AlertBlock("22")], "1 element(s)"),
+                .. AlertBlock("22"), "27", "", ""], "2 element(s)"),
         ["remove-misses, one expired record and one not"] = (RedisScripts.RemoveMisses, async (db, p) =>
         {
             await db.SortedSetAddAsync(p + "{default}:misses", [new("1", 1), new("2", 2)]);
@@ -302,6 +303,14 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
                 "{_shared}:alert-marks:dead-letters"],
             [LeaseToken, "events", "12:dead-letters1:0~~", "1:4:4:1796192756000000:", "dead-letters", "1796193656000000", "1000", "1000", "1796192756000000", "1",
                 "1", "e", "16", "17", "18", "5", "0", "0", "0"], "STALE"),
+        ["generation, a worker's first read of an empty server"] = (RedisScripts.Generation, (_, _) => Task.CompletedTask,
+            [Generation], ["read", "", "1", "", "1"], "2 element(s)"),
+        ["generation, a worker's read of a marker older than it saw"] = (RedisScripts.Generation, Marked((_, _) => Task.CompletedTask),
+            [Generation], ["read", "", "1", "9", "1"], "2 element(s)"),
+        ["generation, an advance of the marker the node saw"] = (RedisScripts.Generation, Marked((_, _) => Task.CompletedTask),
+            [Generation], ["advance", "5", "1", "5", "1"], "2 element(s)"),
+        ["generation, a clear of the value reconciled"] = (RedisScripts.Generation, (db, p) => db.HashSetAsync(p + Generation, [new("marker", "5"), new("reconciling", "5"), new("last-reset", "5")]),
+            [Generation], ["clear", "5", "1", "5", "1"], "2 element(s)"),
         ["add-job-tag, tags changed since they were read"] = (RedisScripts.AddJobTag, async (db, p) =>
         {
             await ProcessingJob(db, p);
@@ -310,6 +319,20 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     };
 
     private const string LeaseToken = "0000000000000000001";
+
+    private const string Generation = "{default}:generation";
+
+    // The data a set-up makes, with the generation marker at 5, unflagged.
+    private static Func<IDatabase, string, Task> Marked(Func<IDatabase, string, Task> setUp) => async (db, p) =>
+    {
+        await setUp(db, p);
+        await db.HashSetAsync(p + Generation, [new("marker", "5"), new("last-reset", "5")]);
+    };
+
+    // The generation part's arguments after the given keys: the generation hash's KEYS position, the last marker value
+    // seen and the worker flag.
+    private static RedisValue[] Seen(string[] keys, string lastSeen = "", string worker = "") =>
+        [(keys.Length + 1).ToString(CultureInfo.InvariantCulture), lastSeen, worker];
 
     private static string[] NotificationKeys =>
     [

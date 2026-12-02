@@ -57,6 +57,9 @@ internal sealed partial class RedisJobStore
     /// waiting ones and its started ones whose job is unfinished, from sets the scripts that finish, cancel or requeue
     /// those jobs keep; the store reads them first to name the keys of their jobs, and reads again when they changed.
     /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The store is reconciling after a reset or on a new server: occurrences wait until the reconciliation ends.
+    /// </exception>
     public async Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(occurrence);
@@ -81,7 +84,16 @@ internal sealed partial class RedisJobStore
                 call.Set(block, RedisText.Integer(AddOccurrenceBlock(call, occurrences, now, node, creating: 1)));
                 call.Set(decision, RedisText.Integer(AddDecision(call, occurrence, now, node)));
                 call.Set(resolution, RedisText.Integer(plan.Write(call, now, node, ExpirySeconds(_retention.Cancelled))));
-                var reply = await RedisScripts.DecideOccurrences.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
+                AddGeneration(call);
+                var (_, reply) = Observe(await RedisScripts.DecideOccurrences.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false), now);
+                if (IsReconciling(reply))
+                {
+                    throw new InvalidOperationException(
+                        $"No occurrence of the recurring job \"{name}\" was created: the Redis store is reconciling after a reset " +
+                        "or on a new server, and claims and recurring occurrences are paused until the reconciliation ends, one " +
+                        "lease duration after it started. Try again then.");
+                }
+
                 if (!IsStale(reply))
                 {
                     return DecisionOf(name, ((RedisResult[])reply!)[0]);
@@ -96,12 +108,17 @@ internal sealed partial class RedisJobStore
     /// <remarks>
     /// The names come from the namespace's set of recurring jobs with a waiting occurrence, in name order; each name's
     /// turn is one decide-occurrences script call, which starts or skips nothing when another node took the turn first.
+    /// While the store is reconciling, or the script finds the generation marker missing or flagged, nothing starts.
     /// </remarks>
     public async Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
+        if (_readiness.State == RedisStoreState.Reconciling)
+        {
+            return [];
+        }
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
@@ -116,7 +133,12 @@ internal sealed partial class RedisJobStore
 
             // Once a turn has started or skipped occurrences the call goes on, as its caller must learn of them.
             var turnCt = decisions.Count == 0 ? ct : CancellationToken.None;
-            decisions.AddRange(await StartTurnAsync(database, now, name, maxCount - decisions.Count, node, turnCt).ConfigureAwait(false));
+            if (await StartTurnAsync(database, now, name, maxCount - decisions.Count, node, turnCt).ConfigureAwait(false) is not { } turn)
+            {
+                break;
+            }
+
+            decisions.AddRange(turn);
         }
 
         return decisions;
@@ -157,12 +179,17 @@ internal sealed partial class RedisJobStore
     /// <remarks>
     /// One range read of the NextRunAt set, which holds the Active jobs that have a NextRunAt, up to the store's time and
     /// the most asked for, then the jobs' hashes in one more round trip; a job changed between the two reads is left out
-    /// when it is no longer Active and due.
+    /// when it is no longer Active and due. None while the store is reconciling, as no trigger lands then: the misfire
+    /// policy handles the instants that pass meanwhile.
     /// </remarks>
     public async Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
+        if (_readiness.State == RedisStoreState.Reconciling)
+        {
+            return [];
+        }
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
@@ -176,7 +203,8 @@ internal sealed partial class RedisJobStore
     /// One write-recurring script call. Its compare-and-set is on the job's version, which every write that lands gives
     /// anew from the namespace's version counter; a trigger also reads the store-wide maintenance pause, so the script
     /// spans the shared tag. The skips of a write that stops the job, a trigger's occurrences, decided as
-    /// <see cref="CreateOccurrenceAsync"/> decides one, and the miss record are written by the same call.
+    /// <see cref="CreateOccurrenceAsync"/> decides one, and the miss record are written by the same call. A trigger loses,
+    /// as to another write, while the generation marker is missing or flagged as reconciling.
     /// </remarks>
     public async Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct)
     {
@@ -354,7 +382,7 @@ internal sealed partial class RedisJobStore
             if (await plan.CompleteAsync().ConfigureAwait(false))
             {
                 var call = WriteRecurringCall(now, write, occurrences, plan, node);
-                var reply = await RedisScripts.WriteRecurring.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
+                var (_, reply) = Observe(await RedisScripts.WriteRecurring.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false), now);
                 if (!IsStale(reply))
                 {
                     // Only a write that wins answers an array; an add of a held or stored name and a lost write wrote nothing.
@@ -425,14 +453,16 @@ internal sealed partial class RedisJobStore
         }
 
         call.Set(resolution, RedisText.Integer(plan.Write(call, now, node, ExpirySeconds(_retention.Cancelled))));
+        AddGeneration(call);
         return call;
     }
 
     /// <summary>
     /// Starts the earliest waiting occurrence of one recurring job when nothing before it holds it back, or skips its
-    /// waiting occurrences when the job is no longer stored, in one decide-occurrences script call.
+    /// waiting occurrences when the job is no longer stored, in one decide-occurrences script call; null, with nothing
+    /// changed, while the generation marker is missing or flagged as reconciling.
     /// </summary>
-    private async Task<IReadOnlyList<OccurrenceDecision>> StartTurnAsync(
+    private async Task<IReadOnlyList<OccurrenceDecision>?> StartTurnAsync(
         IDatabase database, long now, string name, int maxCount, string node, CancellationToken ct)
     {
         for (var read = 1; ; read++)
@@ -464,7 +494,13 @@ internal sealed partial class RedisJobStore
                 }
 
                 call.Set(resolution, RedisText.Integer(plan.Write(call, now, node, ExpirySeconds(_retention.Cancelled))));
-                var reply = await RedisScripts.DecideOccurrences.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
+                AddGeneration(call);
+                var (_, reply) = Observe(await RedisScripts.DecideOccurrences.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false), now);
+                if (IsReconciling(reply))
+                {
+                    return null;
+                }
+
                 if (!IsStale(reply))
                 {
                     return [.. ((RedisResult[])reply!).Select(d => DecisionOf(name, d))];

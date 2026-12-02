@@ -36,5 +36,20 @@ public sealed class RedisStoreOptions
     /// </remarks>
     public double MemoryDegradedShare { get; set; } = DefaultMemoryDegradedShare;
 
+    /// <summary>
+    /// How long, by the server's clock, the store's generation marker goes unchanged before a worker node advances it to
+    /// the server's time; 5 minutes by default. A restore or a failover brings back an older marker, which every worker
+    /// that saw a later one reports as a reset; a rollback to data less than this old is not detected.
+    /// </summary>
+    /// <remarks>
+    /// Each advance costs one write. Shorter detects rollbacks to more recent copies, longer writes less. The code-defined
+    /// recurring jobs a flush removed come back sooner, with every worker's heartbeat pass, once every LeaseDuration / 3,
+    /// so the store adds no timer of its own for them. A value that is not positive fails the host's start with a message
+    /// that names this option.
+    /// </remarks>
+    public TimeSpan RecurringReconcileInterval { get; set; } = DefaultRecurringReconcileInterval;
+
     internal const double DefaultMemoryDegradedShare = 0.8;
+
+    internal static readonly TimeSpan DefaultRecurringReconcileInterval = TimeSpan.FromMinutes(5);
 }

@@ -91,6 +91,33 @@ internal static partial class RedisLog
             "tested on it and applies no family's adjustments.")]
     public static partial void ServerNotIdentified(ILogger logger);
 
+    [LoggerMessage(EventId = 4315, EventName = "StoreWasReset", Level = LogLevel.Error,
+        Message = "The Redis store lost or rolled back its data in the namespace {Namespace}: its generation marker was " +
+            "missing, or older than the value {LastSeen} this node had seen, as after FLUSHALL, a restore from an older " +
+            "copy or a failover to a lagging replica. Jobs, runtime-defined recurring jobs, pauses and throttle settings " +
+            "written before may be gone. This node replaced the marker with {Marker} and pauses claims and recurring " +
+            "occurrences while it reconciles: it writes its registration and code-defined recurring jobs again, and claims " +
+            "resume {Wait} after that started, once running jobs have had a lease to re-assert themselves.")]
+    public static partial void StoreWasReset(ILogger logger, string @namespace, long lastSeen, long marker, TimeSpan wait);
+
+    [LoggerMessage(EventId = 4316, EventName = "StoreInitialised", Level = LogLevel.Information,
+        Message = "This node initialised the generation marker of the Redis store in the namespace {Namespace}, which " +
+            "had none: a new server, or one emptied before any running node saw its marker. Claims and recurring " +
+            "occurrences start when the reconciliation ends, {Wait} from now, once this node has written its registration " +
+            "and code-defined recurring jobs.")]
+    public static partial void StoreInitialised(ILogger logger, string @namespace, TimeSpan wait);
+
+    [LoggerMessage(EventId = 4317, EventName = "StoreReconciliationJoined", Level = LogLevel.Information,
+        Message = "The Redis store in the namespace {Namespace} is reconciling generation marker {Marker}, after a reset " +
+            "or on a new server, and this node joins in: it pauses its claims and recurring occurrences, writes its " +
+            "registration and code-defined recurring jobs again, and resumes {Wait} after that started.")]
+    public static partial void StoreReconciliationJoined(ILogger logger, string @namespace, long marker, TimeSpan wait);
+
+    [LoggerMessage(EventId = 4318, EventName = "StoreReconciled", Level = LogLevel.Information,
+        Message = "This node finished reconciling the Redis store in the namespace {Namespace} (generation marker " +
+            "{Marker}): claims and recurring occurrences resume.")]
+    public static partial void StoreReconciled(ILogger logger, string @namespace, long marker);
+
     [LoggerMessage(EventId = 4330, EventName = "WakeupNotPublished", Level = LogLevel.Warning,
         Message = "This node could not publish a Redis wake-up after a store write. The job store is not affected: other " +
             "nodes find the work it made available at their next poll, within PollInterval. The node goes on publishing " +

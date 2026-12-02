@@ -37,7 +37,7 @@ namespace Bellhop.Redis;
 /// check finds is logged.
 /// </para>
 /// </remarks>
-internal sealed partial class RedisJobStore : IJobStore, IServerStore, IAsyncDisposable, IDisposable
+internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedingStore, IAsyncDisposable, IDisposable
 {
     /// <summary>
     /// The store's default <see cref="BellhopOptions.PayloadHardLimit"/>, 256 KB: Redis keeps every payload in memory.
@@ -85,6 +85,7 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IAsyncDis
     private readonly ILogger _logger;
     private readonly RedisWakeups _wakeups;
     private readonly double _memoryDegradedShare;
+    private readonly RedisGeneration _generation;
     private int _disposed;
 
     /// <summary>Creates the store for a namespace. Does no I/O: the first call connects.</summary>
@@ -135,6 +136,19 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IAsyncDis
                 ]);
         }
 
+        if (options.RecurringReconcileInterval <= TimeSpan.Zero)
+        {
+            throw new OptionsValidationException(
+                nameof(RedisStoreOptions),
+                typeof(RedisStoreOptions),
+                [
+                    $"{nameof(RedisStoreOptions)}.{nameof(RedisStoreOptions.RecurringReconcileInterval)} is " +
+                    $"{options.RecurringReconcileInterval.ToString("c", CultureInfo.InvariantCulture)}; it must be positive. Set it in " +
+                    "UseRedis to how long the generation marker goes unchanged before a worker node advances it, or leave it " +
+                    "unset for 5 minutes.",
+                ]);
+        }
+
         // Not above 0 and at most 1, NaN included.
         if (!(options.MemoryDegradedShare > 0 && options.MemoryDegradedShare <= 1))
         {
@@ -165,6 +179,7 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IAsyncDis
         _logger = loggerFactory.CreateLogger<RedisJobStore>();
         _readiness = new RedisReadiness(connection, _logger);
         _wakeups = new RedisWakeups(connection, _keys, _logger);
+        _generation = new RedisGeneration(_logger, namespaceName, bellhop.LeaseDuration, options.RecurringReconcileInterval);
     }
 
     /// <summary>The store's key names.</summary>
@@ -175,6 +190,9 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IAsyncDis
 
     /// <summary>The gate every command but the wake-up subscriptions passes, which checks the server on each connection.</summary>
     internal RedisReadiness Readiness => _readiness;
+
+    /// <summary>What this node knows of the generation marker, and the reconciliation it runs after a reset.</summary>
+    internal RedisGeneration Generation => _generation;
 
     /// <inheritdoc/>
     /// <remarks>Read with TIME from the server that owns the namespace's keys; microsecond precision.</remarks>

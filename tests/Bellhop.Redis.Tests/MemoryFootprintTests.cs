@@ -125,6 +125,7 @@ public sealed class MemoryFootprintTests(RedisServer server)
     private async Task<long> RunAsync(string prefix, string namespaceName, string shape)
     {
         var keys = new RedisKeys(prefix, namespaceName);
+        await MarkAsync(keys);
         await using var node = RedisHost.Create(
             b => b.UseRedis(server.ConnectionString, o => o.KeyPrefix = prefix).AddWorker().AddJob<TokenJob, TokenJobHandler>(),
             new Dictionary<string, string?>
@@ -185,6 +186,7 @@ public sealed class MemoryFootprintTests(RedisServer server)
         await using var store = new RedisJobStore(
             new RedisConnection(server.ConnectionString), new RedisStoreOptions { KeyPrefix = prefix }, new FakeTimeProvider(), NullLoggerFactory.Instance, namespaceName);
         var keys = store.Keys;
+        await MarkAsync(keys);
         var template = new NewJob(Job, "{}", "default");
         string[] indexes = [keys.AllJobs.ToString(), keys.Namespace(RedisKeys.QueueJobsEntry("default")).ToString(), keys.Namespace(RedisKeys.NameJobsEntry(Job)).ToString()];
         var suffix = namespaceName == StoreNamespace.Default ? "" : "-" + namespaceName;
@@ -211,6 +213,13 @@ public sealed class MemoryFootprintTests(RedisServer server)
         await server.AdminDatabase.StringSetAsync(keys.Sequence, cloned);
         await store.CreateJobsAsync([.. Enumerable.Range(0, enqueued).Select(_ => template)], "seeder", Ct);
         (await server.AdminDatabase.SortedSetLengthAsync(keys.AllJobs)).Should().Be(succeeded + enqueued);
+    }
+
+    /// <summary>Writes the generation marker a finished reconciliation leaves, so the namespace's stores claim at once.</summary>
+    private async Task MarkAsync(RedisKeys keys)
+    {
+        var marker = (RedisValue)(await server.ServerMicrosecondsAsync()).ToString(CultureInfo.InvariantCulture);
+        await server.AdminDatabase.HashSetAsync(keys.Generation, [new("marker", marker), new("last-reset", marker)]);
     }
 
     private Task CloneAsync(
