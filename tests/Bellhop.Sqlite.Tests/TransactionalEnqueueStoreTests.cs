@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Reflection;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Storage.Conformance.Checks;
@@ -86,8 +85,13 @@ public sealed class TransactionalEnqueueStoreTests
             await order.ExecuteNonQueryAsync(Ct);
         }
 
+        var trace = await SqliteStatementTrace.AttachAsync(db.ConnectionString, connections: 2);
+        trace.StartRecording();
         var outside = Task.Run(() => store.CreateJobAsync(Plain(), "client", Ct), Ct);
-        await Eventually.Async(() => WriteGateOf(store).CurrentCount == 0, "the store's write waits for SQLite's write lock under the store's write gate");
+        await Eventually.Async(
+            () => trace.HasRun("BEGIN"),
+            "the store's write, holding the store's write gate, begins its transaction and waits for SQLite's write lock",
+            timeout: Prompt);
         var inside = await Task.Run(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct), Ct).WaitAsync(Prompt, Ct);
         outside.IsCompleted.Should().BeFalse("the store's own write still waits for the application's transaction");
         await transaction.CommitAsync(Ct);
@@ -204,9 +208,4 @@ public sealed class TransactionalEnqueueStoreTests
         await using var command = new SqliteCommand($"SELECT count(*) FROM \"{table}\"", connection, transaction);
         return (long)(await command.ExecuteScalarAsync(Ct))!;
     }
-
-    // The store's write gate, which only the store's own writes take; read to know a write of the store waits under it.
-    private static SemaphoreSlim WriteGateOf(SqliteJobStore store) =>
-        (SemaphoreSlim)(typeof(SqliteJobStore).GetField("_writeGate", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(store)
-            ?? throw new InvalidOperationException("SqliteJobStore has no _writeGate field: update the test to the store's write gate."));
 }

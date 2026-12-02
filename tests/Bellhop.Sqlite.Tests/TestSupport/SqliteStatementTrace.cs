@@ -79,6 +79,30 @@ internal sealed class SqliteStatementTrace
         }
     }
 
+    /// <summary>
+    /// Clears what was recorded and records from now on, for a test that watches with <see cref="HasRun"/> for a
+    /// statement of a call it starts after this, such as a write's BEGIN, which shows the write holds the store's write
+    /// gate and is waiting for SQLite's write lock.
+    /// </summary>
+    public void StartRecording()
+    {
+        lock (_statements)
+        {
+            _statements.Clear();
+        }
+
+        _recording = true;
+    }
+
+    /// <summary>Whether a statement starting with <paramref name="start"/> was recorded since recording last started.</summary>
+    public bool HasRun(string start)
+    {
+        lock (_statements)
+        {
+            return _statements.Exists(s => s.StartsWith(start, StringComparison.Ordinal));
+        }
+    }
+
     private void Record(object userData, string statement)
     {
         if (_recording)
