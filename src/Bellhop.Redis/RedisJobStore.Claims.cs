@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using StackExchange.Redis;
@@ -76,7 +77,7 @@ internal sealed partial class RedisJobStore
             while (candidates.Count < ClaimWindow && ready.Read < MaxClaimEntries && !ready.Ended)
             {
                 var entries = await ready.NextAsync(Math.Min(ClaimWindow - candidates.Count, MaxClaimEntries - ready.Read)).ConfigureAwait(false);
-                var reads = entries.Select(e => database.HashGetAsync(_keys.Job(e.Id), CandidateFields)).ToList();
+                var reads = entries.Select(e => database.HashGetAsync(_keys.Job(e.Id), RedisJobFields.Read(CandidateFields))).ToList();
                 for (var i = 0; i < entries.Count; i++)
                 {
                     var fields = await reads[i].ConfigureAwait(false);
@@ -143,7 +144,7 @@ internal sealed partial class RedisJobStore
         });
     }
 
-    private static readonly RedisValue[] CandidateFields =
+    private static readonly ImmutableArray<RedisValue> CandidateFields =
         [RedisJobFields.State, RedisJobFields.Name, RedisJobFields.ConcurrencyKey, RedisJobFields.RateLimitKey, RedisJobFields.LongRunning];
 
     private static readonly RedisValue Enqueued = ((int)JobState.Enqueued).ToString(System.Globalization.CultureInfo.InvariantCulture);

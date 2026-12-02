@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
@@ -8,7 +9,7 @@ namespace Bellhop.Redis;
 // The secondary index (IJobIndex), and the tags a running job's handler adds, which it files there.
 internal sealed partial class RedisJobStore
 {
-    private static readonly RedisValue[] TagFields = [RedisJobFields.State, RedisJobFields.LeaseToken, RedisJobFields.Tags];
+    private static readonly ImmutableArray<RedisValue> TagFields = [RedisJobFields.State, RedisJobFields.LeaseToken, RedisJobFields.Tags];
 
     /// <inheritdoc/>
     /// <remarks>
@@ -111,7 +112,7 @@ internal sealed partial class RedisJobStore
         for (var read = 1; ; read++)
         {
             ct.ThrowIfCancellationRequested();
-            var fields = await database.HashGetAsync(_keys.Job(jobId), TagFields).ConfigureAwait(false);
+            var fields = await database.HashGetAsync(_keys.Job(jobId), RedisJobFields.Read(TagFields)).ConfigureAwait(false);
             if (fields[0] != Processing || fields[1] != leaseToken)
             {
                 return false;

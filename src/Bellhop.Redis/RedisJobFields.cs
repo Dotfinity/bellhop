@@ -1,3 +1,7 @@
+using System.Collections.Immutable;
+using System.Runtime.InteropServices;
+using StackExchange.Redis;
+
 namespace Bellhop.Redis;
 
 /// <summary>
@@ -6,6 +10,11 @@ namespace Bellhop.Redis;
 /// </summary>
 internal static class RedisJobFields
 {
+    /// <summary>
+    /// A field list kept immutable in a static field, as the array the client takes; the client only reads it.
+    /// </summary>
+    public static RedisValue[] Read(ImmutableArray<RedisValue> fields) => ImmutableCollectionsMarshal.AsArray(fields)!;
+
     /// <summary>The job's sequence number in its namespace, which scores it in every index.</summary>
     public const string Sequence = "seq";
 

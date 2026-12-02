@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Notifications;
@@ -13,7 +14,7 @@ internal sealed partial class RedisJobStore
     /// <summary>The most jobs one script call takes back from expired leases; a call with more makes several.</summary>
     private const int MaxJobsPerScript = 500;
 
-    private static readonly RedisValue[] RunFields =
+    private static readonly ImmutableArray<RedisValue> RunFields =
     [
         RedisJobFields.State, RedisJobFields.LeaseToken, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.ConcurrencyKey,
         RedisJobFields.UniqueKey, RedisJobFields.LeaseOwner, RedisJobFields.LongRunning, RedisJobFields.BatchId, RedisJobFields.Condition,
@@ -184,7 +185,7 @@ internal sealed partial class RedisJobStore
                 break;
             }
 
-            var reads = expired.Select(id => database.HashGetAsync(_keys.Job((string)id!), RunFields)).ToList();
+            var reads = expired.Select(id => database.HashGetAsync(_keys.Job((string)id!), RedisJobFields.Read(RunFields))).ToList();
             var ends = new List<RunEnd>();
             for (var i = 0; i < expired.Length; i++)
             {
@@ -285,7 +286,7 @@ internal sealed partial class RedisJobStore
         // The job's awaiting continuations are read in the same round trip as its fields.
         var plan = new ResolutionPlan(database, _keys);
         plan.AddParent(jobId.Value);
-        var fieldsRead = database.HashGetAsync(_keys.Job(jobId), RunFields);
+        var fieldsRead = database.HashGetAsync(_keys.Job(jobId), RedisJobFields.Read(RunFields));
 
         // Awaited together, so neither read is left unobserved when the other fails or the run is not this call's to end.
         await Task.WhenAll(fieldsRead, plan.WhenReadAsync()).ConfigureAwait(false);

@@ -490,7 +490,7 @@ internal sealed partial class RedisJobStore
             ? []
             : await database.HashGetAsync(_keys.Occurrences(name), [.. active.Select(id => (RedisValue)id)]).ConfigureAwait(false);
         var jobIds = records.Select(r => r.IsNull ? null : RedisOccurrences.JobOf((string)r!)).ToList();
-        var fieldReads = jobIds.Select(id => id is null ? null : database.HashGetAsync(_keys.Job(id), KeyFields)).ToList();
+        var fieldReads = jobIds.Select(id => id is null ? null : database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(KeyFields))).ToList();
         var entries = new List<ActiveOccurrence>(active.Count);
         for (var i = 0; i < active.Count; i++)
         {

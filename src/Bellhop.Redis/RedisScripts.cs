@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 namespace Bellhop.Redis;
 
 /// <summary>The store's scripts, read once from the resources embedded in this assembly.</summary>
@@ -137,7 +139,7 @@ internal static class RedisScripts
     public static RedisScript EvaluateNotificationRule { get; } = Load("evaluate-notification-rule", spansSharedTag: false, Notify);
 
     /// <summary>Every script, for the checks that read them all.</summary>
-    public static IReadOnlyList<RedisScript> All { get; } =
+    public static ImmutableArray<RedisScript> All { get; } =
     [
         MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, RemoveJobs,
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
@@ -148,7 +150,7 @@ internal static class RedisScripts
     private static RedisScript Load(string name, bool spansSharedTag = false, params string[] parts)
     {
         var source = string.Concat(parts.Select(part => Read($"Bellhop.Redis.ScriptParts.{part}.lua"))) + Read($"Bellhop.Redis.Scripts.{name}.lua");
-        return new RedisScript(name, source, spansSharedTag, parts);
+        return new RedisScript(name, source, spansSharedTag, [.. parts]);
     }
 
     private static string Read(string resource)

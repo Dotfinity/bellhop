@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using StackExchange.Redis;
@@ -18,13 +19,13 @@ internal sealed partial class RedisJobStore
     private const int MaxTrimmingPages = 10;
 
     // The fields KeyFieldsOf reads, then the time of the latest transition.
-    private static readonly RedisValue[] ExpiryFields =
+    private static readonly ImmutableArray<RedisValue> ExpiryFields =
     [
         RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.Name, RedisJobFields.UniqueKey, RedisJobFields.ParentId,
         RedisJobFields.Condition, RedisJobFields.BatchId, RedisJobFields.State, RedisJobFields.Recurring, RedisJobFields.ChangedAt,
     ];
 
-    private static readonly JobState[] FinishedStates = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
+    private static readonly ImmutableArray<JobState> FinishedStates = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
 
     /// <inheritdoc/>
     /// <remarks>
@@ -172,7 +173,7 @@ internal sealed partial class RedisJobStore
             ct.ThrowIfCancellationRequested();
             var plan = new ResolutionPlan(database, _keys);
             var parent = plan.AddParent(id);
-            var fieldsRead = database.HashGetAsync(_keys.Job(id), KeyFields);
+            var fieldsRead = database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(KeyFields));
             var entriesRead = database.SetMembersAsync(_keys.Entries(id));
             var fields = await fieldsRead.ConfigureAwait(false);
             var entries = (await entriesRead.ConfigureAwait(false)).Select(e => (string)e!).ToList();
@@ -221,7 +222,7 @@ internal sealed partial class RedisJobStore
     {
         for (var read = 1; ; read++)
         {
-            var fieldReads = ids.Select(id => database.HashGetAsync(_keys.Job(id), ExpiryFields)).ToList();
+            var fieldReads = ids.Select(id => database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(ExpiryFields))).ToList();
             var jobs = new JobKeyFields?[ids.Count];
             var expired = new bool[ids.Count];
             for (var i = 0; i < ids.Count; i++)
@@ -302,7 +303,7 @@ internal sealed partial class RedisJobStore
     /// </summary>
     private static bool Expired(JobKeyFields job, RedisValue[] fields, long[] before)
     {
-        var state = Array.IndexOf(FinishedStates, job.State);
+        var state = FinishedStates.IndexOf(job.State);
         return state >= 0 && RedisText.ParseInteger((string)fields[^1]!) < before[state];
     }
 
@@ -326,7 +327,7 @@ internal sealed partial class RedisJobStore
             var stored = 0;
             for (var first = 0; first < members.Count; first += BatchPage)
             {
-                var chunk = members.Skip(first).Take(BatchPage).Select(id => database.HashGetAsync(_keys.Job(id), ExpiryFields)).ToList();
+                var chunk = members.Skip(first).Take(BatchPage).Select(id => database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(ExpiryFields))).ToList();
                 for (var c = 0; c < chunk.Count; c++)
                 {
                     var fields = await chunk[c].ConfigureAwait(false);

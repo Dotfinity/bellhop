@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using StackExchange.Redis;
@@ -7,7 +8,7 @@ namespace Bellhop.Redis;
 // The job lists: a page of the jobs that match a query, newest first, and of the dead letters to requeue, oldest first.
 internal sealed partial class RedisJobStore
 {
-    private static readonly RedisValue[] DeadLetterFields = [RedisJobFields.State, RedisJobFields.Name, RedisJobFields.Queue, RedisJobFields.ChangedAt];
+    private static readonly ImmutableArray<RedisValue> DeadLetterFields = [RedisJobFields.State, RedisJobFields.Name, RedisJobFields.Queue, RedisJobFields.ChangedAt];
 
     /// <inheritdoc/>
     /// <remarks>
@@ -149,7 +150,7 @@ internal sealed partial class RedisJobStore
         var deadLettered = ((int)JobState.DeadLettered).ToString(System.Globalization.CultureInfo.InvariantCulture);
         return await PageAsync(database, driver, descending: false, bound, page.Size, async ids =>
         {
-            var hashes = ids.Select(id => database.HashGetAsync(_keys.Job(id), DeadLetterFields)).ToList();
+            var hashes = ids.Select(id => database.HashGetAsync(_keys.Job(id), RedisJobFields.Read(DeadLetterFields))).ToList();
             var filed = ids.Select(id => membership is { } key ? database.SortedSetScoreAsync(key, id) : Task.FromResult<double?>(0)).ToList();
             var matched = new JobId?[ids.Count];
             for (var i = 0; i < ids.Count; i++)

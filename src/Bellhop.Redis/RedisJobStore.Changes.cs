@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
@@ -11,7 +12,7 @@ internal sealed partial class RedisJobStore
     // The start of an entry that records a run's outcome rather than an index set.
     private const string RunEntryPrefix = "run:";
 
-    private static readonly RedisValue[] KeyFields =
+    private static readonly ImmutableArray<RedisValue> KeyFields =
     [
         RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.Name, RedisJobFields.UniqueKey, RedisJobFields.ParentId,
         RedisJobFields.Condition, RedisJobFields.BatchId, RedisJobFields.State, RedisJobFields.Recurring,
@@ -32,7 +33,7 @@ internal sealed partial class RedisJobStore
             ct.ThrowIfCancellationRequested();
             var plan = new ResolutionPlan(database, _keys);
             var parent = plan.AddParent(id);
-            var fields = await database.HashGetAsync(_keys.Job(jobId), KeyFields).ConfigureAwait(false);
+            var fields = await database.HashGetAsync(_keys.Job(jobId), RedisJobFields.Read(KeyFields)).ConfigureAwait(false);
             if (fields[0].IsNull)
             {
                 return null;
@@ -159,7 +160,7 @@ internal sealed partial class RedisJobStore
         for (var read = 1; ; read++)
         {
             ct.ThrowIfCancellationRequested();
-            var fields = await database.HashGetAsync(_keys.Job(jobId), KeyFields).ConfigureAwait(false);
+            var fields = await database.HashGetAsync(_keys.Job(jobId), RedisJobFields.Read(KeyFields)).ConfigureAwait(false);
             if (fields[0].IsNull)
             {
                 return null;
