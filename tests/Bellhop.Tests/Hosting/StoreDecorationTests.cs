@@ -185,6 +185,38 @@ public sealed class StoreDecorationTests
         given.Disposals.Should().Be(0, "the application owns a store it gave to UseStore");
     }
 
+    [Theory]
+    [Trait("Req", "REQ-516")]
+    [Trait("Req", "REQ-15")]
+    [InlineData("before AddBellhop")]
+    [InlineData("after AddBellhop")]
+    public async Task AStoreTheApplicationRegisteredItself_FailsTheStart_RatherThanGoUnwrapped(string order)
+    {
+        var registered = new DisposableJobStore();
+        var builder = HostingTesting.Builder();
+        if (order == "before AddBellhop")
+        {
+            builder.Services.AddSingleton<IJobStore>(registered);
+        }
+
+        builder.Services.AddBellhop(bellhop => bellhop
+            .DecorateStore((_, store, owns) => new Wrapper(store, owns), "the test's wrapper")
+            .AddWorker());
+        if (order != "before AddBellhop")
+        {
+            builder.Services.AddSingleton<IJobStore>(registered);
+        }
+
+        using var host = builder.Build();
+
+        var thrown = await FluentActions.Awaiting(() => host.StartAsync(Ct)).Should().ThrowAsync<InvalidOperationException>();
+
+        thrown.Which.Message.Should().Be(
+            "Bellhop is configured to wrap its store with the test's wrapper, but the IJobStore service is " +
+            $"{typeof(DisposableJobStore).FullName}, which the application registered in its services itself, so Bellhop " +
+            "never created the store and could not wrap it. Give the store to UseStore instead of registering IJobStore.");
+    }
+
     private static Wrapper Enqueued(ConcurrentQueue<Wrapper> wrappers, Wrapper wrapper)
     {
         wrappers.Enqueue(wrapper);

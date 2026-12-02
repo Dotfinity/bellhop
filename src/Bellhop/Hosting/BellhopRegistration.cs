@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Bellhop.Jobs;
 using Bellhop.Notifications;
 using Bellhop.Storage;
@@ -22,6 +23,9 @@ internal sealed class BellhopRegistration
     private IJobStore? _storeInstance;
     private Func<IServiceProvider, IJobStore, bool, IJobStore>? _decorate;
     private string? _decorationDescription;
+
+    // Each wrapper the decoration created, with the store it wraps; a wrapper's entry lives as long as the wrapper.
+    private readonly ConditionalWeakTable<IJobStore, IJobStore> _wrapped = [];
     private readonly List<IMappedDashboard> _dashboards = [];
     private bool _dashboardsTaken;
 
@@ -63,12 +67,6 @@ internal sealed class BellhopRegistration
 
     /// <summary>Whether a store was given with UseStore or UseInMemoryStore, rather than left to the in-memory default.</summary>
     public bool HasConfiguredStore => _storeFactory is not null;
-
-    /// <summary>
-    /// Whether the store the node uses wraps the in-memory default, which the node then warns about as it does about the
-    /// default itself.
-    /// </summary>
-    public bool DecoratesInMemoryDefault { get; private set; }
 
     /// <summary>
     /// Registers the store as IJobStore and IJobIndex, unless the application registered them itself. The container
@@ -150,6 +148,26 @@ internal sealed class BellhopRegistration
     }
 
     /// <summary>
+    /// Refuses the store the node resolved when the store is to be wrapped and <paramref name="store"/> is no wrapper
+    /// the decoration created: the application registered IJobStore itself, so Bellhop never created the store, and the
+    /// wrapper would silently be left out.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The decoration was not applied to <paramref name="store"/>.</exception>
+    public void RequireDecorated(IJobStore store)
+    {
+        if (_decorate is not null && !_wrapped.TryGetValue(store, out _))
+        {
+            throw new InvalidOperationException(
+                $"Bellhop is configured to wrap its store with {_decorationDescription}, but the IJobStore service is " +
+                $"{store.GetType().FullName}, which the application registered in its services itself, so Bellhop never " +
+                "created the store and could not wrap it. Give the store to UseStore instead of registering IJobStore.");
+        }
+    }
+
+    /// <summary>Whether <paramref name="store"/> is a wrapper the decoration created around an in-memory store.</summary>
+    public bool WrapsInMemoryStore(IJobStore store) => _wrapped.TryGetValue(store, out var inner) && inner is InMemoryJobStore;
+
+    /// <summary>
     /// Sets the configured store's defaults on the options. It runs before the configuration binding and every code
     /// configuration, so a configured value wins, and reads the store when the options are built, so the order of the
     /// registration calls does not matter.
@@ -199,13 +217,7 @@ internal sealed class BellhopRegistration
             ? CreateInMemoryStore(services)
             : _storeFactory(services) ?? throw new InvalidOperationException(
                 "The store factory given to UseStore returned null; it must return the store.");
-        if (_decorate is null)
-        {
-            return store;
-        }
-
-        DecoratesInMemoryDefault = _storeFactory is null;
-        return Decorate(services, store, ownsStore: true);
+        return _decorate is null ? store : Decorate(services, store, ownsStore: true);
     }
 
     /// <summary>A new in-memory store, bound to the node's namespace.</summary>
@@ -244,8 +256,10 @@ internal sealed class BellhopRegistration
     {
         try
         {
-            return _decorate!(services, store, ownsStore) ?? throw new InvalidOperationException(
+            var wrapper = _decorate!(services, store, ownsStore) ?? throw new InvalidOperationException(
                 $"Bellhop could not wrap its store with {_decorationDescription}: the wrapper's factory returned null.");
+            _wrapped.AddOrUpdate(wrapper, store);
+            return wrapper;
         }
         catch when (ownsStore)
         {
