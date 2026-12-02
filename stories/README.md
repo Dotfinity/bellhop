@@ -127,7 +127,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 93 | [ST-093 Stop a node that the host stops twice, or disposes while it stops, without an ObjectDisposedException](completed/m1-core-preview/093-node-shutdown-dispose-race.md) | m1-core-preview | M1 | ST-035 | 24 | done (2026-11-21) |
 | 94 | [ST-094 Make the gate pass on a correct tree: fix the tests that fail intermittently](completed/m2-1-0/094-flaky-tests.md) | m2-1-0 | M2 | ST-043 | 28 | done (2026-11-29) |
 | 95 | [ST-095 Stop Bellhop.Tests freezing under the gate's load, when tests hold pool threads](completed/m2-1-0/095-thread-pool-freeze.md) | m2-1-0 | M2 | ST-094 | 28 | done (2026-11-30) |
-| 96 | [ST-096 Make the core tests independent of the tests running beside them](m2-1-0/096-cross-test-flakes.md) | m2-1-0 | M2 | ST-095 | 31 | not started |
+| 96 | [ST-096 Make the core tests independent of the tests running beside them](completed/m2-1-0/096-cross-test-flakes.md) | m2-1-0 | M2 | ST-095 | 31 | done (2026-12-02) |
 <!-- refiner-stories:end order -->
 
 ## Deferred
