@@ -13,10 +13,12 @@ public sealed partial class CitedTestsTests
 
     [Fact]
     [Trait("Req", "NFR-25")]
-    public void EveryTestTheConceptsPageCites_IsATestMethodOfThatClassUnderTests()
+    public void EveryTestTheConceptsPageCites_IsATestMethodOfThatClass_UnderTestsOrInTheConformanceSuite()
     {
         var citations = Citations(Repository.Read(Page));
-        var sources = Repository.CSharpFiles("tests").Select(Repository.Read).ToList();
+        // A store test the suite runs on every store is declared on its suite class, under src/, and cited by that name.
+        var sources = Repository.CSharpFiles("tests").Concat(Repository.CSharpFiles(Path.Combine("src", "Bellhop.Storage.Conformance")))
+            .Select(Repository.Read).ToList();
 
         var missing = citations
             .Where(cited => !sources.Any(source => Declares(source, cited.Class, cited.Method)))
@@ -24,7 +26,7 @@ public sealed partial class CitedTestsTests
             .ToList();
 
         citations.Should().HaveCountGreaterThan(20, "each concept names the tests that prove it");
-        missing.Should().BeEmpty($"every test {Page} cites must exist under tests/");
+        missing.Should().BeEmpty($"every test {Page} cites must exist under tests/ or in the conformance suite");
     }
 
     [Fact]
