@@ -70,10 +70,14 @@ public sealed class TestDatabase : IAsyncDisposable
     }
 
     /// <summary>Runs SQL in a session of its own, as a DBA applying a script with sqlcmd would.</summary>
+    /// <remarks>
+    /// With no time limit, as sqlcmd's own: a test's setup, such as seeding thousands of rows, can outlast SqlClient's
+    /// 30 s default on a machine busy with the rest of the gate. The test's token still ends it.
+    /// </remarks>
     public async Task ExecuteAsync(string sql)
     {
         await using var connection = await OpenAsync();
-        await using var command = new SqlCommand(sql, connection);
+        await using var command = new SqlCommand(sql, connection) { CommandTimeout = 0 };
         await command.ExecuteNonQueryAsync(Ct);
     }
 
