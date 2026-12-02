@@ -20,6 +20,7 @@ internal class HookedMultiplexer : DispatchProxy
     private Func<RedisKey, Task>? _beforeHashGet;
     private Func<RedisKey[], Task>? _beforeScript;
     private Func<RedisKey[], Task>? _afterScript;
+    private Func<RedisKey[], RedisResult, Task>? _afterReply;
     private Func<string, IReadOnlyList<object>, RedisResult, RedisResult>? _rewrite;
     private bool _deaf;
 
@@ -29,7 +30,8 @@ internal class HookedMultiplexer : DispatchProxy
     /// sending it, a hook after that throws fails the call whose script ran, as a reply lost on the way does. With
     /// <paramref name="deaf"/>, no message published to what it subscribes to reaches the subscriber's handlers.
     /// <paramref name="rewrite"/> gets the command, its arguments and the reply of every ExecuteAsync that completed, on a
-    /// database or a server, and gives the reply the caller sees.
+    /// database or a server, and gives the reply the caller sees. <paramref name="afterReply"/> gets the KEYS and the reply
+    /// of every script call that completed, after <paramref name="afterScript"/>, and holds the reply back while it runs.
     /// </summary>
     public static IConnectionMultiplexer Wrap(
         IConnectionMultiplexer target,
@@ -37,7 +39,8 @@ internal class HookedMultiplexer : DispatchProxy
         Func<RedisKey[], Task>? beforeScript = null,
         Func<RedisKey[], Task>? afterScript = null,
         bool deaf = false,
-        Func<string, IReadOnlyList<object>, RedisResult, RedisResult>? rewrite = null)
+        Func<string, IReadOnlyList<object>, RedisResult, RedisResult>? rewrite = null,
+        Func<RedisKey[], RedisResult, Task>? afterReply = null)
     {
         var proxy = Create<IConnectionMultiplexer, HookedMultiplexer>();
         var hooked = (HookedMultiplexer)(object)proxy;
@@ -47,6 +50,7 @@ internal class HookedMultiplexer : DispatchProxy
         hooked._afterScript = afterScript;
         hooked._deaf = deaf;
         hooked._rewrite = rewrite;
+        hooked._afterReply = afterReply;
         return proxy;
     }
 
@@ -69,7 +73,7 @@ internal class HookedMultiplexer : DispatchProxy
         var result = Forward(_target, targetMethod!, args);
         return targetMethod!.Name switch
         {
-            nameof(IConnectionMultiplexer.GetDatabase) => HookedDatabase.Wrap((IDatabase)result!, _beforeHashGet, _beforeScript, _afterScript, _rewrite),
+            nameof(IConnectionMultiplexer.GetDatabase) => HookedDatabase.Wrap((IDatabase)result!, _beforeHashGet, _beforeScript, _afterScript, _rewrite, _afterReply),
             nameof(IConnectionMultiplexer.GetSubscriber) when _deaf => DeafSubscriber.Wrap((ISubscriber)result!),
             nameof(IConnectionMultiplexer.GetServer) when _rewrite is not null => HookedServer.Wrap((IServer)result!, _rewrite),
             nameof(IConnectionMultiplexer.GetServers) when _rewrite is not null => ((IServer[])result!).Select(s => HookedServer.Wrap(s, _rewrite)).ToArray(),

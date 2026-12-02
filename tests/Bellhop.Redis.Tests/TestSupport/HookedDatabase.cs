@@ -5,7 +5,7 @@ namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>
 /// A database of <see cref="HookedMultiplexer"/>: runs its hooks before each single-field HGET and each script call, then
-/// forwards them, its hook after each script call that completed, and its rewrite of each ExecuteAsync reply.
+/// forwards them, its hooks after each script call that completed, and its rewrite of each ExecuteAsync reply.
 /// </summary>
 #pragma warning disable CA1852 // DispatchProxy derives the proxy type from it at run time.
 internal class HookedDatabase : DispatchProxy
@@ -15,6 +15,7 @@ internal class HookedDatabase : DispatchProxy
     private Func<RedisKey, Task>? _beforeHashGet;
     private Func<RedisKey[], Task>? _beforeScript;
     private Func<RedisKey[], Task>? _afterScript;
+    private Func<RedisKey[], RedisResult, Task>? _afterReply;
     private Func<string, IReadOnlyList<object>, RedisResult, RedisResult>? _rewrite;
 
     public static IDatabase Wrap(
@@ -22,7 +23,8 @@ internal class HookedDatabase : DispatchProxy
         Func<RedisKey, Task>? beforeHashGet,
         Func<RedisKey[], Task>? beforeScript,
         Func<RedisKey[], Task>? afterScript = null,
-        Func<string, IReadOnlyList<object>, RedisResult, RedisResult>? rewrite = null)
+        Func<string, IReadOnlyList<object>, RedisResult, RedisResult>? rewrite = null,
+        Func<RedisKey[], RedisResult, Task>? afterReply = null)
     {
         var proxy = Create<IDatabase, HookedDatabase>();
         var hooked = (HookedDatabase)(object)proxy;
@@ -31,6 +33,7 @@ internal class HookedDatabase : DispatchProxy
         hooked._beforeScript = beforeScript;
         hooked._afterScript = afterScript;
         hooked._rewrite = rewrite;
+        hooked._afterReply = afterReply;
         return proxy;
     }
 
@@ -83,6 +86,11 @@ internal class HookedDatabase : DispatchProxy
         if (_afterScript is not null)
         {
             await _afterScript((RedisKey[]?)args[1] ?? []);
+        }
+
+        if (_afterReply is not null)
+        {
+            await _afterReply((RedisKey[]?)args[1] ?? [], reply);
         }
 
         return reply;
