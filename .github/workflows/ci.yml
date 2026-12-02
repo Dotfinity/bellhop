@@ -92,3 +92,26 @@ jobs:
         env:
           BELLHOP_POSTGRES_IMAGE: postgres:${{ matrix.postgres }}-alpine
         run: dotnet test --project tests/Bellhop.EntityFrameworkCore.Tests -c "$CONFIGURATION"
+
+  # The chaos tests (a node killed mid-job, a node's clock skewed from the database's, nodes started at the same moment),
+  # run as the acceptance run runs them: the apps built outside the repository against the packed packages, PostgreSQL
+  # in Docker.
+  acceptance:
+    name: Chaos acceptance tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: NFR-57 chaos tests against the packed packages
+        env:
+          BELLHOP_ACCEPTANCE: "1"
+        run: dotnet test --project tests/Bellhop.Acceptance.Tests -c "$CONFIGURATION" -- --filter-trait "Req=NFR-57"
