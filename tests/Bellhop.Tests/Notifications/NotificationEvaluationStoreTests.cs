@@ -228,6 +228,26 @@ public sealed class NotificationEvaluationStoreTests
     public Task ALateStartWhoseOccurrenceIsNoLongerStored_FiresNothing() =>
         NotificationEvaluationStoreChecks.ALateStartWhoseOccurrenceIsNoLongerStored_FiresNothingAsync(new MemoryEvaluationStore());
 
+    [Fact]
+    [Trait("Req", "INV-412")]
+    [Trait("Req", "TECH-31")]
+    public async Task AnEventWhoseDeliveryCannotBeCreated_IsNotMarked_SoALaterEvaluationAlertsIt()
+    {
+        var s = new MemoryEvaluationStore();
+        s.Clock.Now = DateTimeOffset.MaxValue - TimeSpan.FromDays(10);
+        var lease = await s.LeaseAsync();
+        await s.StartAsync(lease, DeadLetters());
+        var id = await DeadLetterAsync(s.Store);
+
+        // Its cooldown would end past the latest representable time, so the delivery cannot be created.
+        var tooLong = DeadLetters() with { Cooldown = NotificationRule.MaxDuration };
+        await FluentActions.Awaiting(() => s.Store.EvaluateNotificationRuleAsync(lease.Token, Evaluation(tooLong), Ct))
+            .Should().ThrowAsync<ArgumentOutOfRangeException>();
+        (await s.DeliveriesAsync()).Should().BeEmpty();
+
+        Subjects(await s.EvaluateAsync(lease, DeadLetters())).Should().Equal([id.Value], "the failed firing left job {0}'s dead-letter unmarked", id);
+    }
+
     [Theory]
     [Trait("Req", "REQ-403")]
     [Trait("Req", "TECH-31")]
