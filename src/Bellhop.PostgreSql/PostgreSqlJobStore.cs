@@ -1781,7 +1781,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One transaction, on the lease row's FOR UPDATE lock. Events are found through migration 15's partial indexes and
+    /// One transaction, on the lease row's FOR UPDATE lock. Events are found through migration 16's partial indexes and
     /// positioned by their inserting transaction's id; one is read only once every transaction below it has ended, so an
     /// open write transaction anywhere on the server delays, and never loses, the events after it. Failure rates are
     /// counted from the store's first evaluation of a failure rate on, in whole minutes, so a window's start may be up to a

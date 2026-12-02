@@ -10,7 +10,7 @@ namespace Bellhop.PostgreSql;
 /// <summary>
 /// The PostgreSQL store's notification lease, published rules and deliveries, in the tables migration 5 adds, the
 /// delivery columns of migration 11, the cooldowns of migration 14 and the rule versions and event marks of migration
-/// 15. Every decision about time is made by the database's clock, <c>now()</c>.
+/// 16. Every decision about time is made by the database's clock, <c>now()</c>.
 /// </summary>
 /// <remarks>
 /// <para>

@@ -1742,7 +1742,9 @@ public sealed class InMemoryJobStore : IJobStore
     /// <inheritdoc/>
     /// <remarks>
     /// This store logs the events from the moment a version of a rule that watches them is recorded, and drops them
-    /// once every such version has read past them. A condition is read from every namespace's jobs, nodes and recurring
+    /// once every such version has read past them. Versions are never removed, so one that is edited away and never
+    /// evaluated again keeps every later event of its trigger logged for the life of the process, and the delivered
+    /// marks only grow. A condition is read from every namespace's jobs, nodes and recurring
     /// jobs at each evaluation; a failure rate is counted exactly over the window from the jobs' histories, so a removed
     /// job's attempts no longer count.
     /// </remarks>
