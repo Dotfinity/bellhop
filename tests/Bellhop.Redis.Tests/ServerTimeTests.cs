@@ -173,6 +173,12 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             await EnqueuedJob(db, p);
             await db.SetAddAsync(p + Job1 + ":entries", "queue:mail:jobs");
         }, RemoveKeys, RemoveArguments("delete", "", [], [], []), "STALE"),
+        ["remove-jobs, a succeeded job past its retention"] = (RedisScripts.RemoveJobs, async (db, p) =>
+        {
+            await db.HashSetAsync(p + Job1, [new("seq", "1"), new("state", "3"), new("name", "PlainJob"), new("queue", "mail"), new("priority", "0"), new("changed", "5")]);
+            await db.SortedSetAddAsync(p + "{default}:state:succeeded", Id1, 1);
+            await db.SortedSetAddAsync(p + "{default}:finished:succeeded", Id1, 5);
+        }, RemoveKeys, RemoveArguments("expired", "10", [], [], []), ""),
         ["enqueue-jobs, a due scheduled job"] = (RedisScripts.EnqueueJobs, async (db, p) =>
         {
             await db.HashSetAsync(p + Job1, [new("seq", "1"), new("state", "0"), new("queue", "mail"), new("priority", "0")]);

@@ -73,6 +73,7 @@ public sealed class RedisStoreContractTests
         nameof(IJobStore.CreateChainAsync),
         nameof(IJobStore.CreateBatchAsync),
         nameof(IJobStore.GetBatchAsync),
+        nameof(IJobStore.RemoveExpiredJobsAsync),
         nameof(IJobStore.RemoveExpiredBatchesAsync),
     };
 

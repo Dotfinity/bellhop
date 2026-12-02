@@ -4,8 +4,8 @@ using StackExchange.Redis;
 
 namespace Bellhop.Redis;
 
-// Removing jobs whole: a deletion, and retention's removal of finished batches with their members, both through the
-// remove-jobs script.
+// Removing jobs whole: a deletion, retention's removal of expired jobs, and of finished batches with their members, all
+// through the remove-jobs script.
 internal sealed partial class RedisJobStore
 {
     // How many finished batches one read of the finished set takes.
@@ -19,6 +19,61 @@ internal sealed partial class RedisJobStore
     ];
 
     private static readonly JobState[] FinishedStates = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The janitor of the retention the job's expiry also keeps: it finds the jobs in the sets of finished jobs, scored by
+    /// the time they finished, with ZRANGEBYSCORE ... LIMIT, so it never waits for an expiry to fire. Each job is removed
+    /// with every key and index entry of it, and a job whose hash has already expired has its index entries trimmed
+    /// through its entries set; those count against <paramref name="maxCount"/> but are not returned, as the job cannot
+    /// be read any more. Members of a batch that is open or completed are passed over.
+    /// </remarks>
+    public async Task<JobRemoval> RemoveExpiredJobsAsync(
+        TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(succeededRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(cancelledRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(deadLetteredRetention, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var before = Before(now, succeededRetention, deadLetteredRetention, cancelledRetention);
+        var removed = new List<JobInfo>();
+        var resolved = new List<JobInfo>();
+        var batches = new List<BatchInfo>();
+        var budget = maxCount;
+        for (var s = 0; s < FinishedStates.Length && budget > 0; s++)
+        {
+            // Jobs passed over stay at the front of the set, so the next read starts after them.
+            var skip = 0;
+            while (budget > 0)
+            {
+                var take = Math.Min(budget, MaxJobsPerScript);
+                var ids = await database.SortedSetRangeByScoreAsync(
+                    _keys.Finished(FinishedStates[s]), double.NegativeInfinity, before[s], Exclude.Stop, skip: skip, take: take).ConfigureAwait(false);
+                if (ids.Length == 0)
+                {
+                    break;
+                }
+
+                var pass = await RemoveExpiredAsync(database, now, node, [.. ids.Select(i => (string)i!)], before).ConfigureAwait(false);
+                removed.AddRange(pass.Removed);
+                resolved.AddRange(pass.Resolved.Jobs);
+                batches.AddRange(pass.Resolved.Batches);
+                budget -= pass.Removed.Count + pass.Trimmed;
+                skip += ids.Length - pass.Removed.Count - pass.Trimmed;
+                if (ids.Length < take)
+                {
+                    break;
+                }
+            }
+        }
+
+        return new JobRemoval(removed, resolved.Count == 0 && batches.Count == 0 ? ResolvedContinuations.None : new ResolvedContinuations(resolved, batches));
+    }
 
     /// <inheritdoc/>
     /// <remarks>
@@ -120,6 +175,72 @@ internal sealed partial class RedisJobStore
             }
 
             RequireAnotherRead(read, "delete the job");
+        }
+    }
+
+    /// <summary>
+    /// Removes the expired jobs among <paramref name="ids"/>, in one script call, passing over the members of batches
+    /// that keep them; reads again while other calls change what it read first.
+    /// </summary>
+    private async Task<ExpiredPass> RemoveExpiredAsync(IDatabase database, long now, string node, IReadOnlyList<string> ids, long[] before)
+    {
+        for (var read = 1; ; read++)
+        {
+            var plan = new ResolutionPlan(database, _keys);
+            var parents = ids.Select(plan.AddParent).ToList();
+            var fieldReads = ids.Select(id => database.HashGetAsync(_keys.Job(id), KeyFields)).ToList();
+            var entryReads = ids.Select(id => database.SetMembersAsync(_keys.Entries(id))).ToList();
+            var jobs = new JobKeyFields?[ids.Count];
+            var entries = new List<string>[ids.Count];
+            for (var i = 0; i < ids.Count; i++)
+            {
+                var fields = await fieldReads[i].ConfigureAwait(false);
+                jobs[i] = fields[0].IsNull ? null : KeyFieldsOf(fields);
+                entries[i] = [.. (await entryReads[i].ConfigureAwait(false)).Select(e => (string)e!)];
+                if (jobs[i]?.Batch is { } batch)
+                {
+                    plan.AddBatch(batch);
+                }
+            }
+
+            if (!await plan.CompleteAsync().ConfigureAwait(false))
+            {
+                RequireAnotherRead(read, "remove expired jobs");
+                continue;
+            }
+
+            // A member of a stored batch that has not succeeded is kept for the batch's removal.
+            var states = await Task.WhenAll(ids.Select((_, i) => jobs[i]?.Batch is { } batch && plan.BatchNumber(batch) > 0
+                ? database.HashGetAsync(_keys.Batch(batch), RedisJobFields.State)
+                : Task.FromResult(RedisValue.Null))).ConfigureAwait(false);
+            var records = new List<Removal>();
+            for (var i = 0; i < ids.Count; i++)
+            {
+                if (!states[i].IsNull && states[i] != RedisText.Integer((int)BatchState.Succeeded))
+                {
+                    continue;
+                }
+
+                var member = jobs[i]?.Batch is { } batch ? plan.BatchNumber(batch) : 0;
+                records.Add(new Removal(ids[i], jobs[i], entries[i], parents[i], member));
+            }
+
+            if (records.Count == 0)
+            {
+                return new ExpiredPass([], ResolvedContinuations.None, 0);
+            }
+
+            var call = RemoveCall("expired", now, node, plan, records, before, 0);
+            var reply = await RedisScripts.RemoveJobs.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
+            if (IsStale(reply))
+            {
+                RequireAnotherRead(read, "remove expired jobs");
+                continue;
+            }
+
+            var parts = (RedisResult[])reply!;
+            var removed = ((RedisResult[])parts[0]!).Select(r => (RedisResult[])r!).Select(r => RedisJobRecord.From((string)r[0]!, r[1])!.ToJobInfo()).ToList();
+            return new ExpiredPass(removed, Resolved(parts[1]), (int)(long)parts[2]);
         }
     }
 
@@ -277,6 +398,9 @@ internal sealed partial class RedisJobStore
 
     /// <summary>A job a remove-jobs call removes: what the store read of it, null when its hash had expired, and its plan numbers.</summary>
     private sealed record Removal(string Id, JobKeyFields? Job, IReadOnlyList<string> Entries, int Parent, int Batch);
+
+    /// <summary>What one expired pass removed, resolved, and trimmed of jobs whose hash had expired.</summary>
+    private sealed record ExpiredPass(IReadOnlyList<JobInfo> Removed, ResolvedContinuations Resolved, int Trimmed);
 
     /// <summary>A batch's removal, or why there is none: kept, or more members than the call may still remove.</summary>
     private sealed record BatchOutcome(BatchRemoval? Removal, bool TooLarge)

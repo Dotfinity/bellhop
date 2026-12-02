@@ -1,14 +1,15 @@
 -- Removes jobs whole, with every key of them and their place in every structure and index, cancelling their awaiting
 -- continuations with reason ParentRemoved, and those below with ParentCancelled (Parts/resolve.lua), and moving the
--- batch of a member it removes. Two modes: 'delete' removes one job in any state but Processing; 'batch' removes a
--- finished batch with its members once every member's retention has passed, cancelling its awaiting batch
--- continuations with reason BatchRemoved.
+-- batch of a member it removes. Three modes: 'delete' removes one job in any state but Processing; 'expired' removes
+-- the finished jobs whose retention has passed and whose batch does not keep them, and trims what a job whose hash has
+-- expired left in the indexes; 'batch' removes a finished batch with its members once every member's retention has
+-- passed, cancelling its awaiting batch continuations with reason BatchRemoved.
 -- KEYS: at the positions the arguments give.
 -- ARGV[1] the call's time; ARGV[2] the mode; ARGV[3] the ARGV position of the resolution block; ARGV[4] to ARGV[19] the
 -- KEYS positions of the scheduled, retry, enqueued and cancel-requested sets, the indexes of the nine states in the
 -- order of their values, and the finished sets of Succeeded, DeadLettered and Cancelled jobs; ARGV[20] to ARGV[22] for
--- 'batch', the times before which a job must have become Succeeded, DeadLettered or Cancelled for its retention to have
--- passed; ARGV[23] for 'batch', the batch's number in the resolution block; ARGV[24] the number of
+-- 'expired' and 'batch', the times before which a job must have become Succeeded, DeadLettered or Cancelled for its
+-- retention to have passed; ARGV[23] for 'batch', the batch's number in the resolution block; ARGV[24] the number of
 -- jobs; ARGV[24 + j] the ARGV position r of job j's record.
 -- A record: r the id; r+1 to r+10 the KEYS positions of the job's hash, history, entries set, log, result and
 -- continuations, its ready list, its queue's priorities, the Unroutable set of its name and its unique key, each of the
@@ -19,7 +20,9 @@
 -- the KEYS position of that set.
 -- Returns 'STALE', having changed nothing, when an entries set, the members of the batch, or the continuations or
 -- batches the store read have changed. 'delete' returns nil when there is no such job, otherwise {'DELETED' or
--- 'PROCESSING', its fields and values as the call found them, the jobs and batches the removal resolved}. 'batch' returns 'KEPT' when the batch is gone, open, or holds a member
+-- 'PROCESSING', its fields and values as the call found them, the jobs and batches the removal resolved}. 'expired'
+-- returns {the jobs removed as {id, fields and values as found}, the jobs and batches resolved, the number of jobs whose
+-- hash had expired and whose entries it trimmed}. 'batch' returns 'KEPT' when the batch is gone, open, or holds a member
 -- whose retention has not passed, otherwise {'REMOVED', the batch's fields and values, its members as {id, fields and
 -- values}, the jobs resolved}.
 
@@ -131,6 +134,26 @@ if mode == 'delete' then
   remove(r, state)
   resolve.publish()
   return { 'DELETED', all, resolve.reply() }
+end
+
+if mode == 'expired' then
+  local removed = {}
+  local trimmed = 0
+  for j = 1, count do
+    local r = tonumber(ARGV[24 + j])
+    local jk = tonumber(ARGV[r + 1])
+    local fields = redis.call('HMGET', KEYS[jk], 'state', 'changed')
+    local b = tonumber(ARGV[r + 13])
+    if not fields[1] then
+      remove(r, nil)
+      trimmed = trimmed + 1
+    elseif expired(fields) and not (b > 0 and resolve.keeps(b)) then
+      removed[#removed + 1] = { ARGV[r], redis.call('HGETALL', KEYS[jk]) }
+      remove(r, fields[1])
+    end
+  end
+  resolve.publish()
+  return { removed, resolve.reply(), trimmed }
 end
 
 -- 'batch'

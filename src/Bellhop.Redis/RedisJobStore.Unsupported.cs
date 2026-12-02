@@ -33,10 +33,6 @@ internal sealed partial class RedisJobStore
 
 
     /// <inheritdoc/>
-    public Task<JobRemoval> RemoveExpiredJobsAsync(TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
     public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
         throw NotRunningJobs();
 
