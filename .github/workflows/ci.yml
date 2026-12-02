@@ -93,6 +93,32 @@ jobs:
           BELLHOP_POSTGRES_IMAGE: postgres:${{ matrix.postgres }}-alpine
         run: dotnet test --project tests/Bellhop.EntityFrameworkCore.Tests -c "$CONFIGURATION"
 
+  # The Redis store's tests on Redis 7.2 and Valkey 8.1 with no module loaded. The build job runs them on Redis 7.2, the
+  # default of tests/Bellhop.Redis.Tests; Docker on the runner starts each server, and the Lua 5.1 and 5.4 compilers.
+  redis:
+    name: Redis ${{ matrix.server }} store tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        server: ["redis:7.2.17-alpine", "valkey/valkey:8.1-alpine"]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: TECH-52 TECH-54 TECH-55 TECH-56 TECH-58 TECH-59 TECH-60 TECH-61 TECH-68 TECH-70 TECH-126 tests on ${{ matrix.server }}
+        env:
+          BELLHOP_REDIS_IMAGE: ${{ matrix.server }}
+        run: dotnet test --project tests/Bellhop.Redis.Tests -c "$CONFIGURATION"
+
   # The chaos tests (a node killed mid-job, a node's clock skewed from the database's, nodes started at the same moment),
   # run as the acceptance run runs them: the apps built outside the repository against the packed packages, PostgreSQL
   # in Docker. It also runs the store conformance suite from the packages, as a store author's test project does, on the
