@@ -112,7 +112,7 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
         {
             return ValidateOptionsResult.Fail(
                 $"{Hard} is {options.PayloadHardLimit}; it must be at least 1. Give a size in bytes, or remove it for the " +
-                "store's default: 1 MB, or 256 KB on the Redis store.");
+                "store's default.");
         }
 
         if (options.PayloadSoftLimit > options.PayloadHardLimit)
