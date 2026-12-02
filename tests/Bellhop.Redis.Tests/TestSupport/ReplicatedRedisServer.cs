@@ -263,7 +263,17 @@ public sealed class ReplicatedRedisServer : IAsyncLifetime
         await Polling.UntilAsync(
             async () =>
             {
-                var (up, down) = (await InfoAsync(primary), await InfoAsync(replica));
+                // A failover closes the servers' client connections, the admin ones among them, until the client reconnects.
+                IReadOnlyDictionary<string, string> up, down;
+                try
+                {
+                    (up, down) = (await InfoAsync(primary), await InfoAsync(replica));
+                }
+                catch (Exception exception) when (exception is RedisConnectionException or RedisTimeoutException)
+                {
+                    return false;
+                }
+
                 return up.GetValueOrDefault("role") == "master" && up.GetValueOrDefault("connected_slaves") == "1"
                     && down.GetValueOrDefault("role") == "slave" && down.GetValueOrDefault("master_link_status") == "up";
             },

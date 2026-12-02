@@ -182,12 +182,19 @@ public sealed class ServerCheckEdgeTests(RedisServer server) : RedisTest(server)
             await Server.AdminServer.ExecuteAsync("CLIENT", "KILL", "ID", client.Id);
         }
 
+        // The client raises the change for the loss and again for the return, on its own threads: one that lands after a
+        // call starts another generation, which the next call settles the same way.
         await Reconnections.UntilConnectingAsync(store);
-        await store.GetSchemaAsync(Ct);
+        await Polling.UntilAsync(
+            async () =>
+            {
+                await store.GetSchemaAsync(Ct);
+                return store.Readiness.State == RedisStoreState.Ready;
+            },
+            "the store was ready again after a call");
 
-        store.Readiness.State.Should().Be(RedisStoreState.Ready);
-        (await Scope.RecordedAsync()).Skip(before).Where(RecordingChecks.IsDetection).Select(l => string.Join(' ', l.Arguments))
-            .Should().Equal(["HELLO"], "the same connection is recognised by its id, role and socket count");
+        var checks = (await Scope.RecordedAsync()).Skip(before).Where(RecordingChecks.IsDetection).Select(l => string.Join(' ', l.Arguments)).ToList();
+        checks.Should().NotBeEmpty().And.AllBe("HELLO", "the same connection is recognised by its id, role and socket count");
         logs.Entries.Should().HaveCount(logged, "nothing about the server changed, so nothing is logged again");
     }
 
