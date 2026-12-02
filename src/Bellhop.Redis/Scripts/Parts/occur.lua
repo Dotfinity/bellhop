@@ -14,8 +14,9 @@
 -- occurrence (reason Cancelled) and of an Unroutable one superseded (reason Superseded); o+15 and o+16 the KEYS
 -- positions of the Cancelled index and the finished set of Cancelled jobs; o+17 the expiry of Cancelled jobs in
 -- whole seconds; o+18 the ARGV position a of the alert block (Parts/alert.lua), followed by a+2 to a+5 the KEYS
--- positions of the occurrence starts' log and its readers and the misses' log and its readers; o+19 the number of
--- waiting occurrences the store read, then their ids, oldest first; then the number
+-- positions of the occurrence starts' log and its readers and the misses' log and its readers; o+19 the number a
+-- missing job or occurrence counter starts from, never below the call's time, so after a flush no new id is below one
+-- given before it; o+20 the number of waiting occurrences the store read, then their ids, oldest first; then the number
 -- of active occurrences it read, then for each, oldest first, its id and the ARGV position of its job's cancel record
 -- (Parts/cancel.lua), or '0' when its job is not stored.
 -- A decision record, at ARGV position d: d the overlap policy (0 Skip, 1 Queue, 2 Allow, 3 CancelPrevious); d+1 the most
@@ -64,8 +65,9 @@ function occur.read(o, creating)
   g.finishedCancelled = tonumber(ARGV[o + 16])
   g.expiry = ARGV[o + 17]
   g.alertBlock = tonumber(ARGV[o + 18])
+  g.start = ARGV[o + 19]
   alert.read(g.alertBlock)
-  local a = o + 19
+  local a = o + 20
   local count = tonumber(ARGV[a])
   for i = 1, count do
     g.waiting[i] = ARGV[a + i]
@@ -88,12 +90,21 @@ function occur.read(o, creating)
   end
   if creating > 0 then
     local sk = g.jobSequence
-    local current = tonumber(redis.call('GET', KEYS[sk]) or '0')
+    local current = tonumber(redis.call('GET', KEYS[sk]) or g.start)
     if current < g.base or current + creating > g.base + g.slots then
       return false
     end
   end
   return true
+end
+
+-- The next number of the counter at KEYS position k, which starts from the block's start when it is missing. SET is
+-- allowed only with NX and PX, so SET NX with a PX of a hundred years stands for a plain SET; INCR keeps the expiry.
+local function occurNext(k)
+  if not redis.call('GET', KEYS[k]) then
+    redis.call('SET', KEYS[k], occur.start, 'NX', 'PX', '3155760000000')
+  end
+  return redis.call('INCR', KEYS[k])
 end
 
 local function occurWake(channel)
@@ -146,7 +157,7 @@ end
 local function occurStart(id, scheduled, r, cancellations)
   local g = occur
   local qk = g.jobSequence
-  local seq = redis.call('INCR', KEYS[qk])
+  local seq = occurNext(qk)
   local job = string.format('%019d', seq) .. g.suffix
   local score = string.format('%.0f', seq)
   local jk = g.first + 4 * (seq - g.base - 1)
@@ -202,7 +213,7 @@ function occur.decide(d)
   end
   local sk = g.sk
   local ok = g.ok
-  local id = string.format('%.0f', redis.call('INCR', KEYS[sk]))
+  local id = string.format('%.0f', occurNext(sk))
   if policy == '2' or policy == '3' or not occurBlocked(tonumber(id)) then
     local cancellations = {}
     if policy == '3' then

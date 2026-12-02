@@ -234,6 +234,7 @@ internal sealed partial class RedisJobStore
         var parts = (RedisResult[])reply!;
         var record = RedisJobRecord.From((string)parts[0]!, parts[1])!;
         var token = record[RedisJobFields.LeaseToken]!;
+        NoteSequence(record.IntegerOf(RedisJobFields.Sequence) ?? 0);
         _runs.Remember(
             token, new RedisRun(record, claimRead.Marker, claimRead.LastReset, _generation.Epoch, record.IntegerOf(RedisJobFields.LeaseExpiresAt)!.Value));
         var enqueued = record.IntegerOf(RedisJobFields.EnqueuedAt) ?? now;

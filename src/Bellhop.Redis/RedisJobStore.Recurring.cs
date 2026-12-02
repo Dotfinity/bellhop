@@ -73,7 +73,7 @@ internal sealed partial class RedisJobStore
         {
             ct.ThrowIfCancellationRequested();
             var plan = new ResolutionPlan(database, _keys);
-            var occurrences = await ReadOccurrencesAsync(database, name, plan).ConfigureAwait(false);
+            var occurrences = await ReadOccurrencesAsync(database, name, plan, now).ConfigureAwait(false);
             if (await plan.CompleteAsync().ConfigureAwait(false))
             {
                 var call = new ScriptCall();
@@ -378,7 +378,7 @@ internal sealed partial class RedisJobStore
         {
             ct.ThrowIfCancellationRequested();
             var plan = new ResolutionPlan(database, _keys);
-            var occurrences = await ReadOccurrencesAsync(database, write.Name, plan).ConfigureAwait(false);
+            var occurrences = await ReadOccurrencesAsync(database, write.Name, plan, now).ConfigureAwait(false);
             if (await plan.CompleteAsync().ConfigureAwait(false))
             {
                 var call = WriteRecurringCall(now, write, occurrences, plan, node);
@@ -469,7 +469,7 @@ internal sealed partial class RedisJobStore
         {
             ct.ThrowIfCancellationRequested();
             var plan = new ResolutionPlan(database, _keys);
-            var occurrences = await ReadOccurrencesAsync(database, name, plan).ConfigureAwait(false);
+            var occurrences = await ReadOccurrencesAsync(database, name, plan, now).ConfigureAwait(false);
             NewJob? first = null;
             if (occurrences.Waiting.Count > 0)
             {
@@ -514,9 +514,10 @@ internal sealed partial class RedisJobStore
     /// <summary>
     /// Reads what decides a recurring job's next occurrence: its waiting occurrences, its started ones whose job is
     /// unfinished with the fields of those jobs that name their keys, added to the plan as jobs a cancellation may
-    /// resolve, and the job sequence number, from which the store names the keys of the jobs the call may create.
+    /// resolve, and the job sequence number, from which the store names the keys of the jobs the call may create, or, when
+    /// it read none, the number a missing counter starts from at <paramref name="now"/>.
     /// </summary>
-    private async Task<OccurrencesRead> ReadOccurrencesAsync(IDatabase database, string name, ResolutionPlan plan)
+    private async Task<OccurrencesRead> ReadOccurrencesAsync(IDatabase database, string name, ResolutionPlan plan, long now)
     {
         var sequence = database.StringGetAsync(_keys.Sequence);
         var waiting = database.SortedSetRangeByRankAsync(_keys.WaitingOccurrences(name));
@@ -537,11 +538,13 @@ internal sealed partial class RedisJobStore
         }
 
         var based = await sequence.ConfigureAwait(false);
+        var start = SequenceStart(now);
         return new OccurrencesRead(
             name,
             [.. (await waiting.ConfigureAwait(false)).Select(v => (string)v!)],
             entries,
-            based.IsNull ? 0 : RedisText.ParseInteger((string)based!));
+            based.IsNull ? start : NoteSequence(RedisText.ParseInteger((string)based!)),
+            start);
     }
 
     /// <summary>
@@ -571,6 +574,7 @@ internal sealed partial class RedisJobStore
         call.Add(call.Key(_keys.Finished(JobState.Cancelled)));
         call.Add(ExpirySeconds(_retention.Cancelled));
         var alerts = call.Add(0);
+        call.Add(read.Start);
         call.Add(read.Waiting.Count);
         foreach (var id in read.Waiting)
         {
@@ -674,8 +678,11 @@ internal sealed partial class RedisJobStore
         public MissedInstants? Missed { get; init; }
     }
 
-    /// <summary>What the store read of a recurring job's occurrences, and the job sequence number, for one decision call.</summary>
-    private sealed record OccurrencesRead(string Name, IReadOnlyList<string> Waiting, IReadOnlyList<ActiveOccurrence> Active, long JobBase);
+    /// <summary>
+    /// What the store read of a recurring job's occurrences, and the job sequence number, for one decision call, with the
+    /// number a missing job or occurrence counter starts from.
+    /// </summary>
+    private sealed record OccurrencesRead(string Name, IReadOnlyList<string> Waiting, IReadOnlyList<ActiveOccurrence> Active, long JobBase, long Start);
 
     /// <summary>
     /// A started occurrence whose job was unfinished when read: its id, and its job's id and fields that name its keys,

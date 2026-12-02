@@ -136,7 +136,7 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             await db.HashSetAsync(p + Job1, "state", "1");
         }, ["{default}:sequence", Job2, Job2 + ":history", Job2 + ":entries", Job2 + ":continuations",
             "{default}:state:enqueued", Ready, Priorities, "{default}:enqueued", "{default}:unique:order-7", Job1, "{default}:queues"],
-            ["1", "1", "2", "1", "", "{default}:wake", "0", "0", "default", "12",
+            ["1", "1", "2", "1", "", "{default}:wake", "0", "0", "default", "1", "13",
                 "1", "0", "6", "7", "8", "9", "", "10", Id1, "11", "i", Middle, "{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "0", "3000000000", "0", "0", "12"], ""),
         ["create-jobs, a continuation of a succeeded job"] = (RedisScripts.CreateJobs, async (db, p) =>
         {
@@ -145,7 +145,7 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         }, ["{default}:sequence", Job2, Job2 + ":history", Job2 + ":entries", Job2 + ":continuations", "{default}:state:enqueued", Ready, Priorities,
             "{default}:enqueued", "{default}:queue:mail:jobs", "{default}:queues", "{default}:state:awaiting", "{default}:state:cancelled",
             "{default}:finished:cancelled", "{default}:batch-sequence", "{default}:batches:finished", Job1, Job1 + ":continuations"],
-            ["1", "1", "2", "1", "", "{default}:wake", "45", "0", "default", "12",
+            ["1", "1", "2", "1", "", "{default}:wake", "46", "0", "default", "1", "13",
                 "p", "0", "6", "7", "8", "9", "", "0", "", "0", "i", Middle, "{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "0", "3000000000",
                 "0", "1", "10", "queue:mail:jobs", "11",
                 "0", "k", "17", "18", "0", "", "", "", "",
@@ -255,9 +255,9 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             [.. OccurrenceKeys, Job1, Job1 + ":history", Job1 + ":entries", Job1 + ":continuations", "{default}:state:cancelled", "{default}:finished:cancelled",
                 "{default}:state:enqueued", Ready, Priorities, "{default}:enqueued", "{default}:queue:mail:jobs", "{default}:queues", "{default}:state:awaiting",
                 "{default}:batches:finished", .. RecurringAlertKeys, Generation, Reset],
-            ["create", "6", "56", "27",
-                .. OccurrenceBlock("1", "1", "8", "12", "13", "68"),
-                "2", "1", "", "packed job", "32",
+            ["create", "6", "57", "28",
+                .. OccurrenceBlock("1", "1", "8", "12", "13", "69"),
+                "2", "1", "", "packed job", "33",
                 "1", "0", "14", "15", "16", "17", "", "0", "", "0", "i", Middle, "{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "", "3000000000",
                 "0", "1", "18", "queue:mail:jobs", "19",
                 "0", "20", "14", "12", "13", "17", "21", "604800", "{default}:wake", Prefix, "0", "0",
@@ -364,37 +364,37 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     private static string[] RecreateKeys =>
     [
         Job1, Job1 + ":history", Job1 + ":entries", "{default}:leases", "{default}:state:processing", "{default}:queue:mail:working:node1",
-        "{_shared}:running", "{default}:long-running", "{default}:queues", "{default}:sequence", "{default}:jobs", "{default}:queue:mail:jobs",
+        "{_shared}:running", "{default}:long-running", "{default}:queues", "{default}:jobs", "{default}:queue:mail:jobs",
         "{default}:name:PlainJob:jobs", "{default}:state:awaiting", "{default}:state:enqueued", "{default}:state:cancelled",
         "{default}:finished:cancelled", "{default}:enqueued", "{default}:batches:finished",
     ];
 
     // The 'run' call of Job1 as its claim read it under marker 5, its lease far ahead: no key, no occurrence and nothing
-    // to cancel; the fields at ARGV[35], the index entries at ARGV[54], the empty resolution block at ARGV[61].
+    // to cancel; the fields at ARGV[33], the index entries at ARGV[52], the empty resolution block at ARGV[59].
     private static RedisValue[] RecreateArguments =>
     [
-        "run", Id1, "5", "5", "", "1", "2", "3", "35", "54", "13",
-        "9007199254740000", "60000000", "4", "5", "6", "7", "mail", "0", "8", "node1", "", "9", "10", "0", "0", "0", "0", "", "0", "0", AfterFrom, "61",
+        "run", Id1, "5", "5", "", "1", "2", "3", "33", "52", "13",
+        "9007199254740000", "60000000", "4", "5", "6", "7", "mail", "0", "8", "node1", "", "9", "0", "0", "0", "", "0", "0", AfterFrom, "59",
         "9", "seq", "1", "name", "PlainJob", "queue", "mail", "priority", "0", "claims", "1", "lease-owner", "node1", "lease-token", Token1,
         "attempt", "1", "max-attempts", "3",
-        "3", "11", "jobs", "12", "queue:mail:jobs", "13", "name:PlainJob:jobs",
-        "0", "14", "15", "16", "17", "18", "19", "604800", "{default}:wake", Prefix, "0", "0",
+        "3", "10", "jobs", "11", "queue:mail:jobs", "12", "name:PlainJob:jobs",
+        "0", "13", "14", "15", "16", "17", "18", "604800", "{default}:wake", Prefix, "0", "0",
     ];
 
     private static string[] OutcomeKeys =>
     [
-        Job1, Job1 + ":history", Job1 + ":entries", "{default}:state:succeeded", "{default}:finished:succeeded", "{default}:sequence",
+        Job1, Job1 + ":history", Job1 + ":entries", "{default}:state:succeeded", "{default}:finished:succeeded",
         "{default}:jobs", "{default}:queue:mail:jobs", "{default}:name:PlainJob:jobs",
     ];
 
-    // The 'outcome' call of Job1's success as its claim read it under marker 5: the fields at ARGV[19], the index entries
-    // at ARGV[34].
+    // The 'outcome' call of Job1's success as its claim read it under marker 5: the fields at ARGV[18], the index entries
+    // at ARGV[33].
     private static RedisValue[] OutcomeArguments =>
     [
-        "outcome", Id1, "5", "5", "", "1", "2", "3", "19", "34", "13",
-        "3", Middle, "4", "5", "6", "604800",
+        "outcome", Id1, "5", "5", "", "1", "2", "3", "18", "33", "13",
+        "3", Middle, "4", "5", "604800",
         "7", "seq", "1", "name", "PlainJob", "queue", "mail", "priority", "0", "claims", "1", "attempt", "1", "max-attempts", "3",
-        "3", "7", "jobs", "8", "queue:mail:jobs", "9", "name:PlainJob:jobs",
+        "3", "6", "jobs", "7", "queue:mail:jobs", "8", "name:PlainJob:jobs",
     ];
 
     private static string[] CancelKeys =>
@@ -460,7 +460,7 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     // One enqueued job of "mail" with a further field and an index entry; the register of namespaces at KEYS[registry], or "0".
     private static RedisValue[] CreateOneArguments(string registry) =>
     [
-        "0", "1", "2", "1", "", "{default}:wake", "0", registry, "default", "12",
+        "0", "1", "2", "1", "", "{default}:wake", "0", registry, "default", "0", "13",
         "1", "0", "6", "7", "8", "9", "", "0", "", "0", "i", Middle, "{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "0", "3000000000",
         "1", "tracestate", "vendor=1", "1", "10", "queue:mail:jobs", "11",
     ];
@@ -474,9 +474,9 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     // An add of "nightly" into an empty namespace; the register of namespaces at KEYS[registry], or "0".
     private static RedisValue[] AddRecurringArguments(string registry) =>
     [
-        "add", "nightly", "default", "1", "2", "3", "4", "5", "0", "", "", "", "", "1", "1796193056000000", "4", "28", "49", "0", registry, "0",
+        "add", "nightly", "default", "1", "2", "3", "4", "5", "0", "", "", "", "", "1", "1796193056000000", "4", "28", "50", "0", registry, "0",
         "2", "state", "0", "next-run", "1796193056000000",
-        .. OccurrenceBlock("6", "0", "0", "13", "14", "61"),
+        .. OccurrenceBlock("6", "0", "0", "13", "14", "62"),
         "0", "15", "16", "13", "14", "17", "18", "604800", "{default}:wake", Prefix, "0", "0",
         .. AlertBlock("19"),
     ];
@@ -491,14 +491,15 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     ];
 
     // The occurrence block of "nightly" with nothing waiting or active: its seven keys from KEYS[first] on, the number of
-    // id slots and the KEYS position of the first, and the positions of the Cancelled index and finished set.
+    // id slots and the KEYS position of the first, and the positions of the Cancelled index and finished set; a missing
+    // counter starts from 0.
     private static RedisValue[] OccurrenceBlock(string first, string slots, string firstSlot, string cancelled, string finished, string alerts)
     {
         var k = int.Parse(first, CultureInfo.InvariantCulture);
         return
         [
             "nightly", .. Enumerable.Range(k, 7).Select(i => (RedisValue)i.ToString(CultureInfo.InvariantCulture)), "0", slots, firstSlot, "",
-            "{default}:wake", AfterFrom, AfterFrom, cancelled, finished, "604800", alerts, "0", "0",
+            "{default}:wake", AfterFrom, AfterFrom, cancelled, finished, "604800", alerts, "0", "0", "0",
         ];
     }
 

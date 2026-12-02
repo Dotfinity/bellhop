@@ -132,11 +132,9 @@ internal sealed partial class RedisJobStore
         call.Add(owner);
         call.Add(claim[RedisJobFields.LongRunning] == "1" ? "1" : "");
         call.Add(call.Key(_keys.Queues));
-        call.Add(call.Key(_keys.Sequence));
         var recurring = claim[RedisJobFields.Recurring];
         call.Add(recurring is null ? 0 : call.Key(_keys.Occurrences(recurring)));
         call.Add(recurring is null ? 0 : call.Key(_keys.ActiveOccurrences(recurring)));
-        call.Add(recurring is null ? 0 : call.Key(_keys.OccurrenceSequence));
         call.Add(claim[RedisJobFields.UniqueKey] is { } unique ? call.Key(_keys.Unique(unique)) : 0);
         var other = holder is not null && holder != id ? holder : null;
         call.Add(holder ?? "");
@@ -186,7 +184,6 @@ internal sealed partial class RedisJobStore
         call.Add(RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.RecreatedAfterReset, failure));
         call.Add(call.Key(_keys.State(state)));
         call.Add(call.Key(_keys.Finished(state)));
-        call.Add(call.Key(_keys.Sequence));
         call.Add(ExpirySeconds(state switch
         {
             JobState.Succeeded => _retention.Succeeded,

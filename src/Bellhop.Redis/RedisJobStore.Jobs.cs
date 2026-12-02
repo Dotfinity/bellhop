@@ -189,9 +189,11 @@ internal sealed partial class RedisJobStore
                 }
             }
 
+            var start = SequenceStart(now);
             var call = CreateCall(
                 now,
-                based.IsNull ? 0 : RedisText.ParseInteger((string)based!),
+                start,
+                based.IsNull ? start : NoteSequence(RedisText.ParseInteger((string)based!)),
                 jobs,
                 reads,
                 node,
@@ -217,6 +219,14 @@ internal sealed partial class RedisJobStore
             }
 
             NamespaceRecorded();
+            foreach (var result in results)
+            {
+                if (result.StartsWith('c') && result.IndexOf(':', StringComparison.Ordinal) is > 0 and var colon && _ids.TrySequence(result[(colon + 1)..], out var created))
+                {
+                    NoteSequence(created);
+                }
+            }
+
             return batch is null
                 ? new CreateReply(results)
                 : new CreateReply([.. results.Take(results.Count - 2)], BatchId: results[^2], BatchState: (BatchState)RedisText.ParseInteger(results[^1]));
@@ -224,7 +234,7 @@ internal sealed partial class RedisJobStore
     }
 
     private ScriptCall CreateCall(
-        long now, long based, IReadOnlyList<PlannedJob> jobs, IReadOnlyList<JobRead> reads, string node, bool extended, string? batch, long batchBased)
+        long now, long start, long based, IReadOnlyList<PlannedJob> jobs, IReadOnlyList<JobRead> reads, string node, bool extended, string? batch, long batchBased)
     {
         var call = new ScriptCall();
         call.Key(_keys.Sequence);
@@ -240,6 +250,7 @@ internal sealed partial class RedisJobStore
         var extension = call.Add(0);
         call.Add(NamespaceRegistration(call));
         call.Add(_namespace);
+        call.Add(start);
         var records = call.NextArgument;
         for (var i = 0; i < jobs.Count; i++)
         {
