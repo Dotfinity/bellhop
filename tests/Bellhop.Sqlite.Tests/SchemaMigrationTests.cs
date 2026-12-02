@@ -1,0 +1,141 @@
+using Bellhop.Storage;
+
+namespace Bellhop.Sqlite.Tests;
+
+/// <summary>
+/// The store creating its tables in a SQLite file with the embedded migrations. Migration 1 is the first, so a file with
+/// no Bellhop tables (version 0) is the only earlier schema there is.
+/// </summary>
+public sealed class SchemaMigrationTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    [Trait("Req", "TECH-46")]
+    public async Task NewFile_ReportsVersionZero_NamingTheScriptCall_WithoutCreatingAnyTable()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = db.CreateStore(o => o.TablePrefix = "orders_jobs");
+
+        var schema = await store.GetSchemaAsync(Ct);
+
+        schema.Should().Be(new StoreSchema(
+            0,
+            1,
+            "BellhopSchema.GetScript(\"sqlite\", fromVersion: 0, tablePrefix: \"orders_jobs\") in the Bellhop.Sqlite package",
+            minimumVersion: 1));
+        (await db.SnapshotAsync()).Should().BeEmpty("reading the version creates nothing");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-46")]
+    [Trait("Req", "TECH-127")]
+    public async Task FromVersionZero_NewFile_AppliesMigrationOne_AndTheSchemaReadsVersionOne()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = db.CreateStore();
+
+        var applied = await store.MigrateAsync(Ct);
+
+        applied.Should().ContainSingle().Which.Version.Should().Be(1);
+        applied[0].Description.Should().NotBeNullOrWhiteSpace();
+        var schema = await store.GetSchemaAsync(Ct);
+        (schema.StoredVersion, schema.ExpectedVersion, schema.MinimumVersion).Should().Be((1, 1, 1));
+        schema.MigrationScript.Should().Contain("fromVersion: 1, tablePrefix: \"bellhop\"");
+        (await db.SnapshotAsync()).Should().Contain("state version=1 maintenance=0");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-46")]
+    public async Task DefaultPrefix_EveryTableAndIndexNameStartsWithBellhop()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = db.CreateStore();
+
+        await store.MigrateAsync(Ct);
+
+        var names = await db.ObjectNamesAsync();
+        names.Should().OnlyContain(n => n.StartsWith("bellhop_", StringComparison.Ordinal));
+        names.Should().Contain(
+            [
+                "bellhop_store_state", "bellhop_counters", "bellhop_jobs", "bellhop_job_transitions", "bellhop_job_index",
+                "bellhop_job_log_lines", "bellhop_batches", "bellhop_queues", "bellhop_throttles", "bellhop_nodes",
+                "bellhop_recurring_jobs", "bellhop_recurring_occurrences", "bellhop_notification_lease",
+                "bellhop_notification_deliveries", "bellhop_jobs_unique_key",
+            ]);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-46")]
+    public async Task CustomPrefix_CreatesTheSameSchemaUnderThatPrefix_AndNothingUnderBellhop()
+    {
+        await using var reference = SqliteTestDatabase.Create();
+        await reference.CreateStore().MigrateAsync(Ct);
+        await using var db = SqliteTestDatabase.Create();
+
+        await db.CreateStore(o => o.TablePrefix = "orders_jobs").MigrateAsync(Ct);
+
+        (await db.ObjectNamesAsync()).Should().OnlyContain(n => n.StartsWith("orders_jobs_", StringComparison.Ordinal));
+        (await db.SnapshotAsync("orders_jobs")).Select(l => l.Replace("orders_jobs_", "bellhop_", StringComparison.Ordinal))
+            .Should().Equal(await reference.SnapshotAsync(), "the schema is the same, under another prefix");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-46")]
+    public async Task TwoPrefixesInOneFile_EachMigratesItsOwnTables_AndLeavesTheOthersAlone()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var first = db.CreateStore();
+        await first.MigrateAsync(Ct);
+        var before = await db.SnapshotAsync();
+
+        var applied = await db.CreateStore(o => o.TablePrefix = "orders").MigrateAsync(Ct);
+
+        applied.Select(m => m.Version).Should().Equal([1], "the version is read from the prefix's own tables");
+        (await db.SnapshotAsync()).Where(l => !l.Contains(" orders_", StringComparison.Ordinal))
+            .Should().Equal(before, "the bellhop tables are untouched");
+        (await first.GetSchemaAsync(Ct)).StoredVersion.Should().Be(1);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-46")]
+    [Trait("Req", "TECH-127")]
+    public async Task MigratedFile_MigratingAgain_AppliesNothing_AndLeavesTheSchemaUnchanged()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = db.CreateStore();
+        await store.MigrateAsync(Ct);
+        var once = await db.SnapshotAsync();
+
+        var again = await store.MigrateAsync(Ct);
+        var fromAnotherStore = await db.CreateStore().MigrateAsync(Ct);
+
+        again.Should().BeEmpty();
+        fromAnotherStore.Should().BeEmpty();
+        (await db.SnapshotAsync()).Should().Equal(once);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-46")]
+    public async Task Migrating_TurnsOnWriteAheadLogging_WhichStaysSetInTheFile()
+    {
+        await using var db = SqliteTestDatabase.Create();
+
+        await db.CreateStore().MigrateAsync(Ct);
+
+        (await db.ReadAsync("PRAGMA journal_mode")).Should().Equal("wal");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-46")]
+    public async Task MigrationWithACancelledToken_Throws_AndCreatesNothing()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await FluentActions.Awaiting(() => db.CreateStore().MigrateAsync(cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+
+        File.Exists(db.FilePath).Should().BeFalse();
+    }
+}
