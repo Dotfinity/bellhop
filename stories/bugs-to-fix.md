@@ -32,6 +32,16 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - An unconfirmed guess: under load, a late connection event from StackExchange.Redis, or the 30-second timeout in the run's reconnection step.
 - **If it comes back:** first make every failure name its seed. Today only the per-seed reset count names it; a timeout thrown inside a run, and the coverage checks after the loop, do not. Wrap each seed's run so that any failure carries `seed <n>`, then replay that seed.
 
+### Redis: `NotificationConformanceTests.DueDeliveries_ArePendingOnesDueByTheStoresClock_EarliestDueFirstThenById_UpToTheCount`
+
+- **Seen:** once, on 2026-12-03, in a whole Bellhop.Redis.Tests run on ST-061's branch (`story/st-061`, tip 440cab5f's parent). The log is `.claude/worktrees/st-061/artifacts/st061-redis-tests-full.log`.
+- **Failure:** "Expected (DueIdsAsync(store, 10)) to be equal to {3L, 4L} because only pending deliveries that are due are read; sent, failed and suppressed ones never, but found empty collection." This is the check's first read of due deliveries (`NotificationStoreChecks.cs`).
+- **Known:**
+  - ST-061 changes nothing under notifications.
+  - The class passed 20/20 in a filtered run right after, and the check passed in ST-061's gate and in a second whole run.
+  - An empty first read suggests the deliveries' due time was after the store's clock at the read, under the whole project's load.
+- **If it comes back:** compare the due time the create wrote with the TIME the read used; check whether the conformance store's time offset is applied to both.
+
 ### PostgreSQL: `DashboardJobsTests.AShutdownRelease_IsReleasedAtShutdown_AndTheNextAttemptReusesItsNumber_AndARequeueStartsAgain`
 
 - **Seen:** ST-060's gate 1, on 2026-12-02. The log is `.claude/worktrees/st-060/artifacts/gate-final.log`.

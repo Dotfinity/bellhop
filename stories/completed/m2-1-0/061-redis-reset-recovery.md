@@ -305,4 +305,212 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: done (2026-12-03)
+
+### What was built
+
+- **The reset record** (`{ns}:reset`: `state` unacknowledged or acknowledged, `reset` = the marker value the replacement wrote, `acknowledged-at`):
+  - Written by `Scripts/Parts/generation.lua` in the same step as a REQ-507 replacement, and only there. A first marker (REQ-528) or a join (REQ-530) writes none. The part's arguments are now four, last: the generation hash's and the record's KEYS positions, the value seen, the worker flag.
+  - A later detected reset overwrites it as unacknowledged (one record per namespace, redis A-34).
+  - `Scripts/reset-record.lua`:
+    - `check`: a worker that remembers a reset runs it after each node heartbeat. It re-writes a missing or older record (4321 `StoreResetRecordRestored`), forgets the reset once it finds it acknowledged (4322 `StoreResetAcknowledged`), and otherwise changes nothing.
+    - `acknowledge`: for the dashboard.
+  - The detecting node logs 4320 `StoreResetStateLost` (Error) right after StoreWasReset and remembers the reset. A lost reply leaves the record and no memory.
+- **Health (REQ-524):** the store's server reading adds a Degraded reason while the record is unacknowledged, on every node using the store, worker or not. The health data gains `redis.unacknowledged_reset`. Unhealthy still wins when the store cannot be reached.
+- **The layout version after a flush:** a FLUSHALL erased `{_shared}:store`'s `layout` field, and health then reported the schema Unhealthy for good. A worker now records the layout version again when a reconciliation starts (`restore-layout.lua`, HGET then HSET inside the script, never over a present value). It retries at its next duty until it succeeds once per epoch, and logs a failure as 4326 `LayoutVersionNotRestored`.
+- **The run memory (`RedisRuns`/`RedisRun`):**
+  - Each claim is remembered by lease token: the claim's HGETALL, the marker and last-reset value the claim read, the node's reconciliation epoch, and the lease deadline, which every renewal moves later.
+  - It is forgotten when an end gets a reply.
+  - It is pruned, at most once a minute on claims, of runs whose lease ended more than a day ago.
+- **resetSinceClaim:** `generation.resetSince` in the part, decided in the script that acts on it, after the part's read (which may itself have written). It holds when the marker is missing or flagged, older than at the claim, or its last-reset is later than at the claim; when the node's epoch moved since the claim (`learned`); or when this read wrote.
+- **Re-creation (REQ-522, REQ-534):**
+  - `renew-lease` and `set-job-progress` answer MISSING when the job's hash is gone. The store then runs `recreate-run.lua` mode `run`, which re-checks everything atomically:
+    - the hash is still missing;
+    - the marker is missing or flagged, and resetSinceClaim holds;
+    - the run's lease deadline has not passed by the server's TIME.
+  - It then re-creates the record as Processing from the claim, under the run's token, with its lease renewed. It also re-creates every structure a Processing job is in: the lease set, the Processing index, the working list, the queue's running count, the concurrency counter, the LongRunning count, the occurrence's record and active set, the namespace's queues, and the index entries.
+  - The unique key:
+    - A Scheduled, Enqueued, Awaiting or Unroutable holder is cancelled with the new reason `DuplicateAfterReset` in the same script (4324), and the run takes the key.
+    - A finished or missing holder gives the key up.
+    - An active holder (Processing or Failed) refuses the re-creation (decision 6).
+    - The store pre-reads the holder, and the script answers STALE when it changed.
+  - A progress write is retried once on the re-created record. Each re-creation logs 4323 `RunRecordRecreated`.
+- **The minimal outcome record (REQ-521):** an end (success, failure or cancellation, not release) that finds the hash missing runs `recreate-run.lua` mode `outcome`. While the hash is still missing and resetSinceClaim holds, it writes the job in its outcome's state with one history entry from Processing, the finishing node, the new reason `RecreatedAfterReset` and a failure's details. It also writes the state index, the finished set, the index entries and the state's expiry. It logs 4325 `RunOutcomeRecreated`; otherwise the end is refused (INV-128). An end whose hash a flush erases between the store's read and end-runs is read again and takes the same path.
+- **Sequences after a flush:** a missing job or occurrence counter starts from max(the call's TIME in µs, the store's highest seen sequence + 1, the last marker value seen), passed to the script, so a job enqueued during the pause never takes a running job's id (decision 9).
+- **Core:** public `JobTransitionReason.DuplicateAfterReset = 25` and `RecreatedAfterReset = 26`. Internal `IResetRecordingStore`, `StoreReset`, `StoreResetAcknowledgement` and `StoreResetAcknowledgementOutcome`.
+- **Dashboard (REQ-525):**
+  - `GET {path}/api/store/reset` (View) answers `{"reset": null | {resetAt, acknowledged, acknowledgedAt}}`.
+  - `POST {path}/api/store/reset/acknowledge` (Operate, audited as "acknowledge store reset") takes `{"resetAt": ISO}` and answers:
+    - 200 when acknowledged or already acknowledged;
+    - 404 when none is recorded;
+    - 409 when another reset is recorded;
+    - 409 NotSupported on a store that records no resets;
+    - 400 for a bad body.
+  - The Overview shows a warning banner while a reset is unacknowledged, with what may have been lost and an Acknowledge button (with a confirm prompt) for operate users. It also adds UI labels for the two new reasons. openapi.json and ui/dist were updated.
+- **Docs:** redis-key-layout (the record, the part's arguments, reset-record, recreate-run, restore-layout, MISSING, `sequence` and `occurrence-sequence`), event-ids (4320–4326), production (acknowledging, Degraded until then, what re-creation and the minimal record keep and lose).
+
+### Decisions
+
+1. **Open question 1, the minimal record.**
+   - State: Succeeded for a success, DeadLettered for any failure, Cancelled for a cancellation.
+     - A failure is never retried: no retry schedule survives the reset, and the record is rebuilt from what the node read at its claim.
+   - Marking: the single history entry, from Processing, carries the new reason `RecreatedAfterReset`, which the dashboard and the JSON API show as "Recreated after a store reset".
+     - Trade-off: the failure's own reason (Failed, Timeout, AttemptsExhausted) gives way to it. Its message and type are kept.
+   - Retention: as for any job in that state.
+   - Not kept: a success's result, continuations, batches, alert events and failure-rate counts.
+   - A release (a shutdown hand-back) writes nothing. Trade-off: a job whose record a reset erased while its node shut down is lost.
+2. **Open question 2, the dashboard.**
+   - Routes: GET `/api/store/reset` (View) and POST `/api/store/reset/acknowledge` (Operate).
+   - The Overview page shows the banner and the Acknowledge button.
+   - Acknowledging when there is no record answers 404. Acknowledging a reset that is already acknowledged answers 200 (idempotent).
+3. **Open question 3.** The acknowledgement names the reset it acknowledges (`resetAt`, to the microsecond).
+   - Another recorded reset answers 409, and nothing is acknowledged.
+   - Trade-off: an operator whose page is stale must look again before acknowledging. Nothing is ever acknowledged unseen.
+4. **Open question 4.** A worker that remembers a reset reads the record after each of its node heartbeats (LeaseDuration / 3), so the record comes back within one heartbeat interval.
+   - Trade-off: one more small script call per heartbeat, and only while the node remembers a reset.
+5. **Open question 5, event names.**
+   - 4320 StoreResetStateLost (Error, REQ-523)
+   - 4321 StoreResetRecordRestored (Warning)
+   - 4322 StoreResetAcknowledged (Information)
+   - 4323 RunRecordRecreated (Warning)
+   - 4324 DuplicateCancelledAfterReset (Warning; it never logs the unique key's value)
+   - 4325 RunOutcomeRecreated (Warning, REQ-521)
+   - 4326 LayoutVersionNotRestored (Warning)
+6. **An active holder refuses the re-creation.**
+   - A Processing or Failed job holding the run's unique key cannot be cancelled under REQ-534. Re-creating beside it would break INV-100, and the tests reached that state: a run's record was deleted outside a reset, and a job with the same key was claimed before a flush.
+   - Trade-off: of two runs of one key, only the first to re-assert keeps its record; the other loses its lease.
+7. **Re-creation is two calls in one store call.**
+   - The hot path stays light: `renew-lease` and `set-job-progress` only answer MISSING.
+   - `recreate-run` then re-checks every condition atomically and does the re-creation and the duplicate's cancel in one script.
+   - This is how TECH-130's "the heartbeat script shall … re-create … and cancel in the same script" is read.
+8. **The node keeps each run it claimed.**
+   - The store contract's renewal takes only the job id and the lease token, so the Redis store remembers what it needs from the claim's own reply. No core contract changed.
+   - The memory is pruned, at most once a minute, of runs whose lease ended more than a day ago.
+     - Why a day: the core does not always send an end. A run whose renewal is refused is detached, and an end that keeps failing is abandoned, so without a bound such entries would stay for the process's life. A day is far beyond any lease and any end's retry window.
+     - Trade-off: a run that finishes more than a day after its lease ran out gets no minimal record and is refused as a stale token.
+9. **The sequences after a flush.**
+   - A flush erased `sequence` and `occurrence-sequence`, so the first job enqueued in the pause took a running job's id (SCN-508 failed), and a new occurrence counted as earlier than a running one.
+   - A missing counter now starts from max(the call's TIME in µs, the store's highest seen sequence + 1, the last marker value seen). The store computes the value and sends it, and names its id slots from it.
+   - Ids still have 19 digits (below 2^53 until the year 2255), so their order is unchanged.
+   - Trade-off: a new namespace's first id is a time, not 1.
+   - Not covered: a rollback that restores a lower counter. `batch-sequence` and `recurring-version` also restart; no surviving run holds them.
+10. **The layout version after a flush.** A worker records it again when a reconciliation starts, never over a present value, once per epoch, and retries at its next duty after a failure.
+    - Without it, a FLUSHALL left every node Unhealthy ("schema version 0") until a restart, and REQ-508's and REQ-524's Degraded never showed.
+    - No HSETNX: it is not in TECH-55's command baseline, so the script uses HGET then HSET.
+11. **Health data.** `redis.unacknowledged_reset` (ISO 8601) is shown while the reset is unacknowledged. Reasons are joined with "; ", in the order memory, reconciling, reset.
+12. **The cancelled duplicate raises no job event on the node.** The renewal's contract has nowhere to report it. It is visible in its state, in its history with DuplicateAfterReset, and in warning 4324. docs/production.md says so.
+
+### Inspection (AC-14)
+
+- The only C# use of the generation key is `AddGeneration`, which hands it to a script.
+- Every script that reads the marker begins with `Parts/generation.lua`: claim-job, renew-lease, end-runs, write-recurring, decide-occurrences, generation and recreate-run.
+- No worker code reads the marker key any other way. `set-job-progress` reads no marker; its MISSING answer leads to recreate-run, which does.
+
+### How it is proved
+
+- **AC-1 (REQ-524):**
+  - `ResetHealthTests`, through AddBellhopHealthCheck: Degraded after the reconciliation ends; Unhealthy wins while the store is unreachable, then Degraded again; Healthy after HealthyAfterPasses once acknowledged; nothing held Degraded on a new server (SCN-503).
+  - The lost-reply case keeps every node Degraded, the client-only one included.
+  - `FlushallScenarioTests` checks the same after a real flush of the scope's keys, and `LayoutRestoreTests` checks the layout restore's failure and retry.
+- **AC-2 and AC-11 (REQ-534, SCN-508):**
+  - `RunRecreationTests`' holder table, through both the renewal and the progress write: Scheduled, Enqueued, Awaiting and Unroutable holders are cancelled with DuplicateAfterReset; finished or missing holders give the key up; an active holder refuses; a holder changed since the pre-read gives STALE and a re-read.
+  - `ResetRecoveryScenarioTests.Scn508…` samples the holders between every step.
+  - `RunOutcomeWarningTests` checks the namespace key of 4324 and 4325.
+- **AC-3 (REQ-521):**
+  - `RunOutcomeRecordTests`: each end mode; each resetSinceClaim case on its own; refusals after an operator's delete, including under the first marker; release writes nothing; an end after a re-creation is normal; a flush between the end's read and its script; the case of a lease expired during the reconciliation that ships (see For the owner).
+  - `ResetRecoveryPropertyTests`: the minimal record exactly when the test's own count of resets since the claim is above zero.
+- **AC-4, AC-9, AC-10, AC-12 and AC-13 (REQ-522, SCN-504, SCN-507, SCN-509, SCN-510):**
+  - `RunRecreationTests`: every structure checked against the key layout; the marker-state table; the lease guard; a run the store does not remember.
+  - `ResetRecoveryScenarioTests`, one test per scenario; SCN-509's and SCN-510's impossible steps never happen.
+  - `ResetConcurrencyTests`: 2 or 3 workers × 1 or 2 flushes, holding a queue limit, a concurrency key, a unique key and an overlap-Skip occurrence.
+  - `SequenceRestartPropertyTests`, and `RecurringOccurrenceTests`' occurrence numbering after a flush.
+- **AC-5 (REQ-523):**
+  - `GenerationMarkerScriptTests`: every script that reads the marker writes the record in the replacement's own call; first markers and clients write none.
+  - `ResetRecordScriptTests` covers rollbacks and joins; `ResetMemoryTests` covers the 4315-then-4320 logs, memory, the lost reply and forgetting.
+  - `FlushallScenarioTests` (SCN-500) shows that a paused code-defined recurring job is Active again.
+- **AC-6 (REQ-525, INV-301):**
+  - `DashboardStoreResetTests` (27): every outcome, the 400s, refusals for view, no-permission and anonymous with the record unchanged, the audit log, and a reset after an acknowledgement.
+  - `StoreResetBannerBrowserTests` and the accessibility cases.
+  - The every-endpoint access run now walks the acknowledgement.
+- **AC-7 (REQ-532):** `ResetRecordScriptTests`' `check` table, `ResetMemoryTests`, and `ResetHealthTests`: written back while a running node remembers it; never after the acknowledgement or once the remembering node stopped.
+- **AC-8 (SCN-500):** `FlushallScenarioTests`.
+- **AC-14 (TECH-130):**
+  - The script tables above, with `ServerTimeTests`' determinism cases for every new script.
+  - The inspection in the section above.
+  - `RedisRunsTests` covers the run memory and its prune.
+- **Must keep holding:** INV-100 in every re-creation case and in the property test at every step; INV-301 in the dashboard access runs; ST-060's suites green.
+- **Mutation checks:** the script and store tests killed 55 mutations; the dashboard tests killed 10 route, access and logic mutations. The scenario and health tests made none: edits under `src/` were refused there by the session's permission check.
+
+### Verified
+
+- **Gate** (`bash eng/gate.sh`, tip 440cab5f on main 46a2cfea; log `artifacts/gate-final.log`): 11414 tests, 11364 passed, 46 skipped (the existing capability and opt-in skips), 4 failed. All four were in this branch and are fixed:
+  - `NoStaticStateTests.EveryBellhopAssembly_HoldsNoMutableStaticField`: `RedisJobStore.NotRecreated` was a static HashSet, which is mutable state. Fixed in 3203b145 (FrozenSet).
+  - `ResetHealthTests.WithNoRunningNodeThatRemembersTheReset_…("acknowledged")`, timed out waiting for the first node to detect. A call already in flight on the second host could detect the reset first. Fixed in bc2b9c35: the detector is whichever node remembers the reset. The lost-reply test had the same race, and both of its workers now drop the detecting reply.
+  - `ResetHealthTests.AfterTheDetectingReplyWasLost_…`, where n2's later runs were Unhealthy with "0 worker nodes have sent a heartbeat". StaleNodeAge defaults to LeaseDuration (1 s here), so nodes dropped out during health runs that move no clock. Fixed in bf68323b: the class's hosts use NodeLostAfter as StaleNodeAge. No assertion changed.
+  - `ClaimPauseTests.WorkersPollingThroughALoss_…("missing")`, ST-060's test: under load the client's first round outlasted the 1 s pause. Fixed in 594df547: the workers report re-seeded only once the client has run every script it attacks with, so the pause lasts until the attack is made. Assertions unchanged. Nothing on this branch shortens the pause.
+- **No second gate.** As the coordinator decided, the merge rests on the gate above, the targeted runs and the whole run below.
+  - Targeted runs, Release and filtered (`artifacts/st061-gatefix-runs.log`):
+    - ClaimPauseTests 5 × 3/3, and 10/10 with ReconcilingHostTests in parallel.
+    - ResetHealthTests 5 × 7/7, and 14/14 with ReconcilingHostTests.
+    - NoStaticStateTests 46/46; RunRecreationTests 43/43.
+  - Bellhop.Redis.Tests whole on bc2b9c35 (`artifacts/st061-redis-tests-full-2.log`): 1549 total, 1546 passed, 3 skipped (the capability skips), 0 failed.
+- **Before the gate:** Bellhop.Redis.Tests whole once on 440cab5f's parent (`artifacts/st061-redis-tests-full.log`): 1549 total, 1536 passed, 3 skipped, 10 failed.
+  - 9 were ST-060 tests that counted every Lua HSET or script call and now also saw the reset-record and restore-layout writes. Fixed in 440cab5f: they look at the generation hash's writes and the generation script's call.
+  - The 10th, `NotificationConformanceTests.DueDeliveries_…`, is outside this branch. It passed alone, in the gate and in the second whole run; it is in "To watch".
+- **While building:** only filtered runs, one class at a time.
+- **Every commit builds on its own:** `git rebase main --exec "dotnet build Bellhop.slnx -c Release -m:4"`, all 42 commits, each with 0 warnings and 0 errors. Log: `artifacts/st061-commit-builds.log`.
+- **Reviews:**
+  - Code review (`main...HEAD`): no must-fix. The should-fix items and nits are fixed, each in its own commit (4f374fcd..acf5f52f):
+    - an outcome lost to a flush between the end's read and its script;
+    - the layout restore's failure path untested;
+    - the duplicate's cancel and the kept failure undocumented;
+    - spec ids in test comments;
+    - a stale log size on re-created records;
+    - pruning on every claim;
+    - "a later reset";
+    - stale "nothing but the marker" headers;
+    - the occurrence numbering untested.
+  - Two should-fix items are owner decisions; see the first two items of For the owner.
+  - Security review of `main...HEAD`: nothing at confidence 8 or above. Below the threshold and not new exposure: the run memory's size (only this node's claims fill it, and it is pruned), and the store-wide counters recreate-run touches (the claim's own keys).
+- **Bugs the tests found, each fixed in its own commit with a regression test:**
+  - 4324 and 4325 logged the namespace as "@namespace": the generator's struct path keys an @-prefixed parameter by its raw name (28c7aaef).
+  - A FLUSHALL erased the layout version, leaving every node Unhealthy (0ec400de).
+  - Re-creation beside an active holder broke INV-100 (c2184cad).
+  - A job enqueued during the pause took a running job's id (99388b14).
+- **Containers:** no container of this story's runs is left; `docker ps` shows none.
+
+### For the owner
+
+- **A stale run's end can write the terminal record ahead of a live re-claim.**
+  - Scenario: node A's lease on job J expired and B re-claimed J; then a flush; then A's handler ends before B's next heartbeat. A's end finds the record missing and the store reset since its claim, so it writes J's minimal outcome. B's renewal then finds a finished job and is detached.
+  - Mode `outcome` checks no lease, by design: REQ-521 keeps an expired run's outcome.
+  - ST-097, which makes detached runs send their end call, makes this likelier.
+  - Possible ways out: a live run's re-creation replaces a minimal record written under an older claim number while the marker is flagged; or `outcome` refuses while flagged when the run's lease had passed before the reset (which loses SCN-510's outcome in that window). Copied into ST-097.
+- **A failure kept as a minimal record is DeadLettered, while the core logs that a retry was scheduled.**
+  - The store contract has no way to tell the core the end was recorded as DeadLettered, so the core's JobRetryScheduled log and failed-attempt path run; the dead-letter hooks and alerts do not.
+  - Warning 4325 and docs/production.md say what was kept.
+  - A contract change would fix it.
+- **AC-3 / SCN-510 (REQ-521) is met only in part.**
+  - It holds when the handler of a run whose lease expired during the reconciliation ends before the run's next renewal tick: the end call finds the record missing and the minimal outcome is written (`RunOutcomeRecordTests.Scn510_…`).
+  - It does not hold when a renewal comes first. The store refuses it, the core (ClaimLoop, ST-018) detaches the run, and no end call is ever made, so the outcome is lost.
+  - Ways out: the core sends one end call after a detached run finishes, or the spec changes. The owner chose the first as **ST-097**, which closes this gap and replaces the partial-case test.
+- **The spec answers to record with refiner-requirements:** open questions 1–5 (decisions 1–5), the refusal beside an active holder (decision 6), and the two-call re-creation (decision 7).
+- **Open question 6** (which slot holds the record under ShardByQueue) is untouched: the record shares the namespace's tag. It still blocks ST-064. ST-064 will also need the store-wide running and concurrency counters judged per tag: a partial loss of one slot that leaves those counters would count a re-created run twice.
+- **Not covered after a reset:**
+  - a rollback that restores a lower `sequence` (ids can repeat; NFR-31's windows, ST-073);
+  - `batch-sequence` and `recurring-version` restarting at 1 (no surviving run holds them);
+  - a release of a run whose record was erased (the job is lost).
+- **A new namespace's first job id is now a time in microseconds, not 1** (decision 9).
+- **Rolling upgrades:** once a second layout version exists, an older node's restore after a flush records its own, lower version, and newer nodes report it until a restart migrates.
+- **The run memory's one-day horizon** (decision 8).
+- **A detached run's memory:** the core detaches a run whose renewal is refused and never ends it, so the store keeps that run until the horizon. ST-097 changes this.
+- **Decorators:** a future decorator of the Redis store must forward `IResetRecordingStore`, as it must `IServerStore` and `IReseedingStore`, or the dashboard shows no reset and acknowledges nothing.
+
+### Where to look hardest
+
+- `src/Bellhop.Redis/Scripts/recreate-run.lua`: the order of the checks before any write, the holder branches (cancel, take, refuse, STALE), and mode `outcome`'s missing lease check (For the owner).
+- `src/Bellhop.Redis/RedisJobStore.Recreation.cs`, `RecreateRunCall`'s argument positions against the header; and `RedisJobStore.Runs.cs`, `EndRunAsync`'s loop and when it forgets a run.
+- `src/Bellhop.Redis/RedisJobStore.Sequences.cs` and the start value in `create-jobs.lua` and `Parts/occur.lua`: both sides must name the same ids.
+- `src/Bellhop.Redis/Scripts/Parts/generation.lua`: the record in the `reset` branch and `generation.resetSince`.
+- `src/Bellhop.Redis/RedisJobStore.Generation.cs`, `RestoreLayoutAsync` on the detecting call's path; and `RedisJobStore.Reset.cs`, `CheckResetRecordAsync`.
+- The real-time tests (`ResetHealthTests`, `ResetRecoveryScenarioTests`, `FlushallScenarioTests`, `ClaimPauseTests`): watch them in the next gates.
