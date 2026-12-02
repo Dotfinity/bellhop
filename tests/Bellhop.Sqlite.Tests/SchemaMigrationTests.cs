@@ -126,6 +126,25 @@ public sealed class SchemaMigrationTests
         (await db.ReadAsync("PRAGMA journal_mode")).Should().Equal("wal");
     }
 
+    // SQLite keeps a file opened without locking (a file: URI with nolock=1) out of write-ahead logging, which needs its
+    // locks: asked for it, SQLite answers with the journal mode that stays in force, without an error.
+    [Fact]
+    [Trait("Req", "TECH-46")]
+    [Trait("Req", "TECH-42")]
+    public async Task WriteAheadLoggingRefusedBySqlite_Migrating_ThrowsInvalidOperationException_NamingTheMode_AndAppliesNothing()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var path = db.FilePath.Replace('\\', '/');
+        var store = db.CreateStore(connectionString: $"Data Source=file:{path}?nolock=1");
+
+        var refused = await FluentActions.Awaiting(() => store.MigrateAsync(Ct)).Should().ThrowExactlyAsync<InvalidOperationException>();
+
+        refused.Which.Message.Should().Contain("journal mode stayed \"delete\"").And.Contain("Nothing was migrated")
+            .And.NotContain(path).And.NotContain(Path.GetFileName(db.Directory), "the message names no part of the connection string");
+        (await db.SnapshotAsync()).Should().BeEmpty("no migration was applied");
+        (await db.ReadAsync("PRAGMA journal_mode")).Should().Equal("delete");
+    }
+
     [Fact]
     [Trait("Req", "TECH-46")]
     public async Task MigrationWithACancelledToken_Throws_AndCreatesNothing()
