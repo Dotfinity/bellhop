@@ -12,9 +12,10 @@ namespace Bellhop.Redis.Tests;
 /// The pause while the generation marker is missing or flagged, attacked by three worker stores that poll ready jobs and
 /// a due recurring job, heartbeat and re-seed as a node's duties do, and by a client store, which never reconciles itself
 /// and so reaches the claim, trigger and occurrence-start scripts throughout; in real time with LeaseDuration lowered to
-/// one second. Whether the marker is removed, flagged or rolled back to an older value, the server's recording shows no
-/// job claimed, no occurrence created and no waiting occurrence started before the flag is cleared, all resume after it,
-/// and enqueues made during the pause, with a unique key or without, are accepted.
+/// one second. The workers' re-seeding ends only once the client has run each of those scripts, so the pause outlasts the
+/// client's first round however slowly it runs. Whether the marker is removed, flagged or rolled back to an older value,
+/// the server's recording shows no job claimed, no occurrence created and no waiting occurrence started before the flag
+/// is cleared, all resume after it, and enqueues made during the pause, with a unique key or without, are accepted.
 /// </summary>
 public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
 {
@@ -107,6 +108,7 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
     /// <summary>
     /// A worker node's work, in a loop until the attack is over: a heartbeat pass stamped before its heartbeat and re-seeded
     /// after it, a claim, and a trigger of each due recurring job its store reads, which a Reconciling store reads none of.
+    /// A pass re-seeds only once the client has attacked: until then no worker can clear the flag.
     /// </summary>
     private static async Task PollAsync(RedisJobStore store, string node, Polls polls, IReadOnlyList<RedisJobStore> workers, CancellationToken ct)
     {
@@ -115,7 +117,11 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
             ct.ThrowIfCancellationRequested();
             var pass = store.ReseedPassStarting();
             await store.RecordHeartbeatAsync(new NodeHeartbeat(node, ["PlainJob"]), ct);
-            store.Reseeded(pass);
+            if (polls.ClientAttacked)
+            {
+                store.Reseeded(pass);
+            }
+
             if (await store.ClaimJobAsync(new JobClaim(node, ["default"], ["PlainJob"], Lease), ct) is { } job)
             {
                 polls.Claimed.Add(job.Job.Id);
@@ -145,19 +151,26 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
                 polls.Claimed.Add(byId.Job.Id);
             }
 
-            await TriggerAsync(client, "client", polls, ct);
+            var triggered = await TriggerAsync(client, "client", polls, ct);
             foreach (var decision in await client.StartWaitingOccurrencesAsync(10, "client", ct))
             {
                 polls.Started.Add(decision);
+            }
+
+            if (triggered)
+            {
+                polls.ClientAttacked = true;
             }
 
             await Task.Delay(50, ct);
         }
     }
 
-    private static async Task TriggerAsync(RedisJobStore store, string node, Polls polls, CancellationToken ct)
+    /// <summary>Triggers each due recurring job the store reads; returns whether it read any, and so wrote.</summary>
+    private static async Task<bool> TriggerAsync(RedisJobStore store, string node, Polls polls, CancellationToken ct)
     {
-        foreach (var read in await store.GetDueRecurringJobsAsync(10, ct))
+        var due = await store.GetDueRecurringJobsAsync(10, ct);
+        foreach (var read in due)
         {
             var write = RecurringJobWrite.Trigger(read, read.NextRunAt!.Value.AddHours(1), null, [Occurrence(Recurring, read.NextRunAt, OverlapPolicy.Allow)], null);
             if (await store.WriteRecurringJobAsync(write, node, ct) is { } written)
@@ -165,6 +178,8 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
                 polls.Triggers.Add(written);
             }
         }
+
+        return due.Count > 0;
     }
 
     private async Task LoseAsync(string loss, long seen)
@@ -219,11 +234,20 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
     /// <summary>What the pollers claimed, triggered and started, shared between them.</summary>
     private sealed class Polls
     {
+        private bool _clientAttacked;
+
         public ConcurrentBag<JobId> Claimed { get; } = [];
 
         public ConcurrentBag<RecurringJobWriteResult> Triggers { get; } = [];
 
         public ConcurrentBag<OccurrenceDecision> Started { get; } = [];
+
+        /// <summary>Whether the client has run a claim, a claim by id, a trigger and a start of the waiting occurrences.</summary>
+        public bool ClientAttacked
+        {
+            get => Volatile.Read(ref _clientAttacked);
+            set => Volatile.Write(ref _clientAttacked, value);
+        }
 
         /// <summary>Every job claimed, the trigger landed, the waiting occurrence started and every worker Ready.</summary>
         public bool Over(IReadOnlyList<RedisJobStore> workers) =>
