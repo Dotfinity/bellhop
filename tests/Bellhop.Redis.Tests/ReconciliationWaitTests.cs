@@ -33,17 +33,29 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
         var leaseDuration = TimeSpan.FromSeconds(3);
         var lease = RedisText.Microseconds(leaseDuration);
         using var factory = Factory();
-        var store = await ResetWorkerAsync(factory, leaseDuration);
-        var reset = await Scope.GenerationAsync();
+        var store = Scope.CreateStore(loggerFactory: factory, bellhop: new BellhopOptions { LeaseDuration = leaseDuration });
+        store.WorkerStarting();
+        (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull();
         var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
-        var warnings = ServerWarnings();
+
+        // Unrecorded calls, so the claim that proves the wait follows the reset within a few round trips even on a busy
+        // machine, where each recorded call waits for the server's recording to catch up.
+        await Scope.RemoveGenerationAsync();
+        (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull("the claim that finds the marker gone replaces it and claims nothing");
         store.Reseeded(store.ReseedPassStarting());
+        (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull("a claim during the wait claims nothing");
+        var duringWait = await Server.ServerMicrosecondsAsync();
+        var reset = await Scope.GenerationAsync();
+        _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Should().ContainSingle();
+        duringWait.Should().BeLessThan(reset.Marker!.Value + lease, "the claim after re-seeding ran during the wait");
+        store.Readiness.State.Should().Be(RedisStoreState.Reconciling, "a re-seeded worker keeps the flag until the wait is over");
+        var warnings = ServerWarnings();
 
         var calls = await ClaimUntilReadyAsync(store);
 
         calls.Where(c => c.Mode == "clear").Should().ContainSingle().Which.Time.Should().BeGreaterThanOrEqualTo(reset.Marker!.Value + lease);
-        calls.Where(c => c.Time < reset.Marker!.Value + lease).Should().NotBeEmpty("claims ran during the wait")
-            .And.AllSatisfy(c => c.Mode.Should().Be("read", "a claim during the wait reads the marker and claims nothing"));
+        calls.Where(c => c.Time < reset.Marker!.Value + lease)
+            .Should().AllSatisfy(c => c.Mode.Should().Be("read", "a claim during the wait reads the marker and claims nothing"));
         (await Scope.GenerationAsync()).Should().Be(reset with { Reconciling = null }, "the clear removes the flag and changes nothing else");
         _logs.Entries.Where(e => e.EventId.Name == "StoreReconciled").Should().ContainSingle().Which.Value("Marker").Should().Be(reset.Marker);
         Claimed.Should().Equal([job], "the call that cleared the flag went on to claim the job; none before it claimed");

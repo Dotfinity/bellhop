@@ -50,11 +50,15 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         await host.StartAsync();
         await host.Client.EnqueueAsync(new HeldJob(), ct: Ct);
         await DriveUntilAsync(host, () => Task.FromResult(hold.Started.Task.IsCompleted), "the held job started");
-        await Scope.RemoveGenerationAsync();
         var step = TimeSpan.FromMilliseconds(50);
 
+        // Removed inside the recording: a renewal the earlier steps left due can run at once and write the marker again.
         var elapsed = TimeSpan.Zero;
-        var lines = await CallRecording.RecordAsync(Scope, async () => elapsed = await StepUntilMarkerAsync(host, step));
+        var lines = await CallRecording.RecordAsync(Scope, async () =>
+        {
+            await Scope.RemoveGenerationAsync();
+            elapsed = await StepUntilMarkerAsync(host, step);
+        });
         hold.Release.SetResult();
 
         elapsed.Should().BeLessThanOrEqualTo((TimeSpan.FromSeconds(1) / 3) + step, "the lease is renewed every LeaseDuration / 3, the HeartbeatInterval");
