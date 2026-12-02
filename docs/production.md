@@ -63,7 +63,58 @@ app.MapBellhopDashboard("/jobs")
 
 View shows every job's arguments, parameters and failure stack traces. Allow anonymous viewers only where everyone who can reach the dashboard may see that, and keep secrets and personal data out of job arguments: pass ids, as `SendWelcomeEmail(UserId)` does.
 
-Every page holds a Server-Sent Events stream open for live updates, one connection per open tab. Browsers allow only six connections to one origin over HTTP/1.1, so serve the dashboard over HTTP/2 (Kestrel and most proxies do over HTTPS) if operators keep many tabs open.
+Every page holds a Server-Sent Events stream open for live updates, and a job's page holds a second one for the job, so an open tab holds one connection, or two on a job's page. Browsers allow only six connections to one origin over HTTP/1.1, so serve the dashboard over HTTP/2 (Kestrel and most proxies do over HTTPS) if operators keep many tabs open.
+
+## The job page
+
+A job's page stays live while it is open. It reads the job over a Server-Sent Events stream of its own, `GET {path}/api/jobs/{id}/events`, which the server reads from the store once per `PollInterval` (1 second by default), so a captured line or a progress report shows within one interval of being stored, also when the job runs on another node. Where the browser has no EventSource, a proxy refuses or buffers the stream, or nothing arrives within 10 seconds, the page reads `GET {path}/api/jobs/{id}` every 2 seconds instead. When the job is deleted or removed by retention, the page says the job is not found.
+
+The search box above the captured log shows only the lines that contain its text, in any letter case, in their message, category, property names and values, or exception. It runs in the page, over every captured line of the job, which the page holds whole (a log is at most `CapturedLogLimit`, 256 KB by default), including the lines that arrive while it is open. Lines are masked before they leave the server, so searching for a `[Sensitive]` value finds nothing.
+
+The jobs list shows each job's progress as a bar with its percentage, and reads its page again every 2 seconds while it shows a processing job. A list shows only the fraction; the progress message is on the job's page, masked with the job's own values.
+
+The Relations section shows the job's direct relations: its parent, and whether the job continues it (on success, on failure or on completion) or was created by it; its batch, as one node with its name, state and member count, however many members it has; and its first 50 children, with a link to the jobs list filtered by parent for the rest. Each job shows its state, which updates while the page is open. A parent or batch that is no longer stored shows its id. The rest of a chain is a link away, on the parent's or a child's page.
+
+### Links to the application
+
+`AddJobLink<TJob>(text, url)` puts a link on the page of each job of a type, to a page of the application's own. The function computes the URL from the job, read from its payload. Here each order review links to its order:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/ReviewOrder.cs#job-link-job -->
+```csharp
+[JobName("review-order")]
+public sealed record ReviewOrder(Guid OrderId, [Sensitive] string CardToken) : IJob;
+
+public sealed class ReviewOrderHandler : IJobHandler<ReviewOrder>
+{
+    public Task HandleAsync(ReviewOrder job, JobContext ctx, CancellationToken ct) => Task.CompletedTask;
+}
+```
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/JobLinks.cs#job-link -->
+```csharp
+builder.Services.AddBellhop(bellhop => bellhop.AddJob<ReviewOrder, ReviewOrderHandler>());
+
+var app = builder.Build();
+app.MapBellhopDashboard("/jobs")
+    .RequireAuthorization("Operators")
+    .AddJobLink<ReviewOrder>("Open the order", job => new Uri($"https://shop.example/orders/{job.OrderId}"));
+```
+
+- **Only an absolute http or https URL is shown.** A function that returns null shows no link.
+- **A function that throws, or a payload that cannot be read**, shows no link and logs event 3017. A URL that is not http or https, or that depends on a `[Sensitive]` member, shows no link and logs event 3018, which never quotes the URL. The rest of the page is shown either way.
+- **Lists show no links**, and HTTP jobs get none.
+- **The node that serves the dashboard reads the payload**, so it must register the job type with `AddBellhop`, also when it runs no worker. `AddJobLink` throws for a type the node does not register, for a second link to one type on one dashboard, and once the host has started.
+
+For a job type with `[Sensitive]` members, such as `ReviewOrder`'s `CardToken`, the function runs twice: with the job as stored, and with those members at their defaults, null even where the type does not allow it. The link is shown only when both calls give the same URL, so no `[Sensitive]` value reaches a link, in any encoding. This fails closed:
+
+- A function that reads a `[Sensitive]` member for anything, even its length in a guard, shows no link (event 3018).
+- A URL that changes from call to call, such as one with a nonce or a timestamp, is never shown.
+- Side effects of the function run twice.
+- When the function throws, event 3017 logs only the exception's type, as its message could quote a `[Sensitive]` value.
+
+So compute the URL from the job's other members, the same way on every call, and without side effects.
+
+Proved by `JobEventsTests.ALineAHandlerWritesOnAWorkerNode_ReachesADashboardOnlyNodesStream_OnePollIntervalAfterTheStoreHoldsIt`, `JobEventsTests.AStreamThatCannotOpen_AnswersExactlyAsTheJobsDetail_BeforeAnyStreamByte`, `JobPageBrowserTests.WhileThePageIsOpen_ALineWrittenAndAProgressReported_ShowWithoutAReload`, `JobPageBrowserTests.TheSearch_ShowsOnlyTheLinesContainingTheText_WithoutCase_InTheirMessageCategoryPropertiesOrException_AndSaysHowMany`, `JobPageBrowserTests.SearchingForAnUnmaskedSensitiveValue_FindsNothing_WhileTheLineShowsTheMaskInItsPlace`, `JobsPageBrowserTests.AJobWithProgress_ShowsABarAtItsFractionWithThePercentage_AndAJobWithoutShowsNone`, `DashboardJobsTests.EverySummary_ShowsOnlyTheProgressFraction_AndNullWithout_WhileTheDetailShowsItsWholeReportOnce`, `DashboardJobsTests.TheDetail_ShowsEachJobsConditionParentAndBatch_AndNoJobItIsNotRelatedTo`, `JobPageBrowserTests.TheRelations_ShowTheParentAndBatchAboveTheJob_AndItsChildrenBelow_EachWithItsState_AndNoOtherJob`, `JobPageBrowserTests.ARelatedJobsStateChange_ShowsInTheGraphWithoutAReload`, `JobLinkTests.JobsOfALinkedType_LinkWhereEachComputes_UnderItsNameOrAnAlias_WhileOtherTypesHttpJobsAndListsShowNone`, `JobLinkTests.AUrlThatIsNotAnAbsoluteHttpOrHttpsUrl_ShowsNoLink_AndIsRefusedWithAReason_ThatNeverQuotesIt`, `JobLinkTests.AUrlThatDependsOnASensitiveValue_InAnyForm_OrChangesFromCallToCall_ShowsNoLink_AndIsRefused_WithoutLoggingTheFunctionsException` and `JobLinkTests.AFunctionThatThrowsQuotingASensitiveValue_ForATypeWithMarkedMembers_IsWarnedOfWithItsTypeOnly_AndTheValueIsLoggedNowhere`.
 
 ## PostgreSQL
 
