@@ -11,7 +11,7 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// One test's share of the server: a key prefix of its own, and client names of its own for every connection the test
 /// gives a store, so its commands can be told apart in the server's recording while other tests run. Disposing it
 /// disposes what it created, then checks the store's recorded commands (<see cref="RecordingChecks"/>) and the keys under
-/// its prefix (<see cref="KeyLayout"/>), and removes the keys.
+/// its prefix (<see cref="KeyLayout"/>) with the running counters (<see cref="RunningCounters"/>), and removes the keys.
 /// </summary>
 internal sealed class RedisTestScope : IAsyncDisposable
 {
@@ -140,7 +140,10 @@ internal sealed class RedisTestScope : IAsyncDisposable
         return RecordingChecks.Attribute(Window(end), await ListedNamesAsync());
     }
 
-    /// <summary>What the scope's stores did against the rules: their recorded commands, then the keys under the prefix.</summary>
+    /// <summary>
+    /// What the scope's stores did against the rules: their recorded commands, then the keys under the prefix, then the
+    /// running counters against the Processing jobs they count.
+    /// </summary>
     public async Task<IReadOnlyList<string>> ViolationsAsync()
     {
         var end = await _server.SyncAsync();
@@ -152,6 +155,7 @@ internal sealed class RedisTestScope : IAsyncDisposable
         }
 
         violations.AddRange(KeyLayout.Document.Violations(keys, Prefix));
+        violations.AddRange(await RunningCounters.ViolationsAsync(_server.AdminDatabase, keys, Prefix));
         return violations;
     }
 
