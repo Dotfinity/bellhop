@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text;
+using Bellhop.Jobs;
 using Bellhop.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -90,13 +92,15 @@ public sealed class PayloadLimitTests(RedisServer server) : RedisTest(server)
 
     [Fact]
     [Trait("Req", "REQ-513")]
-    public async Task PayloadOfExactly256Kb_PassesTheLimit_AndReachesTheStore()
+    public async Task PayloadOfExactly256Kb_PassesTheLimit_AndIsStored()
     {
         await using var host = RedisHost.Create(b => b.UseRedis(Scope.ConnectionString(), o => o.KeyPrefix = Scope.Prefix).AddClient());
         await host.StartAsync();
 
-        // The store creates no job yet: it is the store's own refusal, not the payload limit's, that ends the call.
-        await FluentActions.Awaiting(() => host.Client.EnqueueAsync(Payloads.Blob(Limit), ct: Ct))
-            .Should().ThrowAsync<NotSupportedException>().WithMessage("The Redis store (Bellhop.Redis) does not support CreateJobAsync yet*");
+        var id = (await host.Client.EnqueueAsync(Payloads.Blob(Limit), ct: Ct)).JobId;
+
+        var job = await host.Store.GetJobAsync(id, Ct);
+        job!.State.Should().Be(JobState.Enqueued);
+        ((long)Encoding.UTF8.GetByteCount(job.Payload)).Should().Be(Limit, "the job is stored with its whole payload");
     }
 }
