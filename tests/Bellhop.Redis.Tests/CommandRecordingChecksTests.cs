@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace Bellhop.Redis.Tests;
@@ -14,6 +15,11 @@ public sealed class CommandRecordingChecksTests
     private const string Token = "token-1";
     private const string StoreHash = Prefix + "{_shared}:store";
     private const string Lock = Prefix + "{_shared}:migration-lock";
+
+    /// <summary>A server time in microseconds, as MONITOR stamps lines.</summary>
+    private const long T = 1_796_193_056_000_000;
+
+    private static readonly string Now = Time(T + 5999);
 
     private static RecordingRules Rules => RedisTestScope.Rules(Prefix);
 
@@ -39,6 +45,53 @@ public sealed class CommandRecordingChecksTests
         lines.Insert(evalsha + 1, MonitorLine.Of(call.Microseconds + 1, Store, ["EVAL", RedisScripts.MigrateLayout.Source, .. call.Arguments.Skip(2)]));
 
         Check(lines).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-59")]
+    [Trait("Req", "TECH-61")]
+    public void StoreCallsInterleavedOnOneConnection_EachWithItsOwnTimeAndItsOwnNoscriptReload_Pass()
+    {
+        // Call a reads TIME, call b reads TIME, then each runs its script, and the server answers both with NOSCRIPT.
+        var (a, b) = (Time(T + 1000), Time(T + 900_000));
+        var release = RedisScripts.ReleaseMigrationLock;
+        List<MonitorLine> lines =
+        [
+            MonitorLine.Of(T, Store, "CLIENT", "SETNAME", "store-1"),
+            MonitorLine.Of(T + 1001, Store, "TIME"),
+            MonitorLine.Of(T + 900_001, Store, "TIME"),
+            MonitorLine.Of(T + 950_000, Store, "EVALSHA", release.Sha1, "1", Lock, a, "token-a"),
+            MonitorLine.Of(T + 950_100, Store, "EVALSHA", release.Sha1, "1", Lock, b, "token-b"),
+            MonitorLine.Of(T + 950_200, Store, "EVAL", release.Source, "1", Lock, a, "token-a"),
+            MonitorLine.Of(T + 950_201, "lua", "GET", Lock),
+            MonitorLine.Of(T + 950_300, Store, "EVAL", release.Source, "1", Lock, b, "token-b"),
+            MonitorLine.Of(T + 950_301, "lua", "GET", Lock),
+        ];
+
+        Check(lines).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-59")]
+    public void ScriptCallAfterAServerStall_WithinTheSlack_Passes()
+    {
+        var lines = Migration();
+        var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
+        lines[evalsha] = lines[evalsha] with { Microseconds = T + 6000 + RecordingChecks.TimeSlackMicroseconds - 1 };
+
+        Check(lines).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-61")]
+    public void SecondEvalOfTheSameCall_AfterOneEvalsha_Fails()
+    {
+        var lines = Migration();
+        var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
+        var eval = MonitorLine.Of(lines[evalsha].Microseconds + 1, Store, ["EVAL", RedisScripts.MigrateLayout.Source, .. lines[evalsha].Arguments.Skip(2)]);
+        lines.InsertRange(evalsha + 1, [eval, eval with { Microseconds = eval.Microseconds + 1 }]);
+
+        Check(lines).Should().ContainSingle(v => v.StartsWith("TECH-61: EVAL sends", StringComparison.Ordinal), "one EVALSHA answers one EVAL");
     }
 
     [Fact]
@@ -105,6 +158,7 @@ public sealed class CommandRecordingChecksTests
         { "no TIME before the script", "TECH-59: no TIME was sent on the connection before the script call" },
         { "a TIME on another connection only", "TECH-59: no TIME was sent on the connection before the script call" },
         { "ARGV[1] older than the TIME", "TECH-59: ARGV[1] is" },
+        { "ARGV[1] after every TIME", "TECH-59: ARGV[1] is" },
         { "ARGV[1] later than the call", "TECH-59: ARGV[1] is" },
         { "ARGV[1] not an integer", "TECH-59: ARGV[1] is \"1.79e15\"" },
         { "TIME in a script", "TECH-59: a script never reads TIME" },
@@ -116,8 +170,8 @@ public sealed class CommandRecordingChecksTests
         { "a Streams command in a script", "TECH-55: the store never uses XADD, in a script or out of one" },
         { "EVAL in a script", "TECH-54: a script runs only data commands of the baseline, not EVAL" },
         { "SET without NX in a script", "TECH-54: SET is sent only with NX and PX" },
-        { "EVAL with no EVALSHA before it", "TECH-61: EVAL sends a script's source only right after an EVALSHA" },
-        { "EVAL after an EVALSHA of other arguments", "TECH-61: EVAL sends a script's source only right after an EVALSHA" },
+        { "EVAL with no EVALSHA before it", "TECH-61: EVAL sends a script's source only after an EVALSHA" },
+        { "EVAL after an EVALSHA of other arguments", "TECH-61: EVAL sends a script's source only after an EVALSHA" },
         { "EVALSHA of a script that is not the store's", "TECH-61: the script" },
     };
 
@@ -176,6 +230,8 @@ public sealed class CommandRecordingChecksTests
         MonitorLine.Parse("+OK").Should().BeNull();
     }
 
+    private static string Time(long microseconds) => microseconds.ToString(CultureInfo.InvariantCulture);
+
     private static IReadOnlyList<string> Check(IReadOnlyList<MonitorLine> lines) =>
         RecordingChecks.Violations(lines, n => n.StartsWith("store-", StringComparison.Ordinal), Rules);
 
@@ -184,16 +240,16 @@ public sealed class CommandRecordingChecksTests
     [
         MonitorLine.Of(1, Store, "HELLO", "3"),
         MonitorLine.Of(2, Store, "CLIENT", "SETNAME", "store-1"),
-        MonitorLine.Of(5000, Store, "SET", Lock, Token, "NX", "PX", "30000"),
-        MonitorLine.Of(6000, Store, "TIME"),
-        MonitorLine.Of(6500, Store, "HGET", StoreHash, "layout"),
-        MonitorLine.Of(7000, Store, "EVALSHA", MigrateSha, "2", StoreHash, Lock, "5999", Token, "0", "1"),
-        MonitorLine.Of(7001, "lua", "GET", Lock),
-        MonitorLine.Of(7002, "lua", "HGET", StoreHash, "layout"),
-        MonitorLine.Of(7003, "lua", "HSET", StoreHash, "layout", "1"),
-        MonitorLine.Of(8000, Store, "EVALSHA", RedisScripts.ReleaseMigrationLock.Sha1, "1", Lock, "5999", Token),
-        MonitorLine.Of(8001, "lua", "GET", Lock),
-        MonitorLine.Of(8002, "lua", "DEL", Lock),
+        MonitorLine.Of(T + 5000, Store, "SET", Lock, Token, "NX", "PX", "30000"),
+        MonitorLine.Of(T + 6000, Store, "TIME"),
+        MonitorLine.Of(T + 6500, Store, "HGET", StoreHash, "layout"),
+        MonitorLine.Of(T + 7000, Store, "EVALSHA", MigrateSha, "2", StoreHash, Lock, Now, Token, "0", "1"),
+        MonitorLine.Of(T + 7001, "lua", "GET", Lock),
+        MonitorLine.Of(T + 7002, "lua", "HGET", StoreHash, "layout"),
+        MonitorLine.Of(T + 7003, "lua", "HSET", StoreHash, "layout", "1"),
+        MonitorLine.Of(T + 8000, Store, "EVALSHA", RedisScripts.ReleaseMigrationLock.Sha1, "1", Lock, Now, Token),
+        MonitorLine.Of(T + 8001, "lua", "GET", Lock),
+        MonitorLine.Of(T + 8002, "lua", "DEL", Lock),
     ];
 
     private static List<MonitorLine> Broken(string broken)
@@ -201,7 +257,7 @@ public sealed class CommandRecordingChecksTests
         var lines = Migration();
         var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
         var call = lines[evalsha];
-        void Add(params string[] arguments) => lines.Add(MonitorLine.Of(9000, Store, arguments));
+        void Add(params string[] arguments) => lines.Add(MonitorLine.Of(T + 9000, Store, arguments));
         void ReplaceCall(params string[] arguments) => lines[evalsha] = MonitorLine.Of(call.Microseconds, Store, arguments);
         void AddInScript(params string[] arguments) => lines.Insert(evalsha + 1, MonitorLine.Of(call.Microseconds + 1, "lua", arguments));
 
@@ -227,34 +283,38 @@ public sealed class CommandRecordingChecksTests
             case "SET without PX": Add("SET", Lock, Token, "NX"); break;
             case "SET with EX": Add("SET", Lock, Token, "NX", "EX", "30"); break;
             case "SET without NX": Add("SET", Lock, Token, "PX", "30000"); break;
-            case "a command on database 1": lines.Add(MonitorLine.Of(9000, Store, "HGET", StoreHash, "layout").OnDatabase(1)); break;
+            case "a command on database 1": lines.Add(MonitorLine.Of(T + 9000, Store, "HGET", StoreHash, "layout").OnDatabase(1)); break;
             case "a key outside the prefix": Add("GET", "other:x"); break;
             case "a unique key written by HSET": Add("HSET", Prefix + "{default}:unique:order-7", "f", "v"); break;
             case "a unique key written by INCR": Add("INCR", Prefix + "{default}:unique:order-7"); break;
             case "a concurrency counter changed outside a script": Add("INCR", Prefix + "{_shared}:concurrency:k"); break;
             case "EVALSHA between MULTI and EXEC":
                 lines.Insert(evalsha, MonitorLine.Of(call.Microseconds - 1, Store, "MULTI"));
-                lines.Add(MonitorLine.Of(9000, Store, "EXEC"));
+                lines.Add(MonitorLine.Of(T + 9000, Store, "EXEC"));
                 break;
             case "no TIME before the script": lines.RemoveAll(l => l.Command == "TIME"); break;
             case "a TIME on another connection only":
-                lines[lines.FindIndex(l => l.Command == "TIME")] = MonitorLine.Of(6000, Other, "TIME");
+                lines[lines.FindIndex(l => l.Command == "TIME")] = MonitorLine.Of(T + 6000, Other, "TIME");
                 break;
-            case "ARGV[1] older than the TIME": ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Lock, "3999", Token, "0", "1"); break;
-            case "ARGV[1] later than the call": ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Lock, "7001", Token, "0", "1"); break;
+            case "ARGV[1] older than the TIME": ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(T + 6000 - RecordingChecks.TimeSlackMicroseconds - 1), Token, "0", "1"); break;
+            case "ARGV[1] after every TIME":
+                lines.Insert(evalsha, MonitorLine.Of(T + 6900, Store, "TIME"));
+                lines[evalsha + 1] = MonitorLine.Of(T + 600_000, Store, ["EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(T + 6900 + RecordingChecks.TimeSlackMicroseconds + 1), Token, "0", "1"]);
+                break;
+            case "ARGV[1] later than the call": ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(T + 7001), Token, "0", "1"); break;
             case "ARGV[1] not an integer": ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Lock, "1.79e15", Token, "0", "1"); break;
             case "TIME in a script": AddInScript("TIME"); break;
             case "a script touching an undeclared key": AddInScript("GET", Prefix + "{_shared}:other"); break;
             case "a script moving to an undeclared list": AddInScript("LMOVE", Lock, Prefix + "{_shared}:elsewhere", "LEFT", "RIGHT"); break;
-            case "KEYS of two hash tags": ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Prefix + "{default}:x", "5999", Token, "0", "1"); break;
-            case "a script with no KEYS": ReplaceCall("EVALSHA", MigrateSha, "0", "5999", Token, "0", "1"); break;
+            case "KEYS of two hash tags": ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Prefix + "{default}:x", Now, Token, "0", "1"); break;
+            case "a script with no KEYS": ReplaceCall("EVALSHA", MigrateSha, "0", Now, Token, "0", "1"); break;
             case "a script command after no script call": lines.Insert(4, MonitorLine.Of(6001, "lua", "GET", Lock)); break;
             case "a Streams command in a script": AddInScript("XADD", Lock, "*", "f", "v"); break;
             case "EVAL in a script": AddInScript("EVAL", "return 1", "0"); break;
             case "SET without NX in a script": AddInScript("SET", Lock, "x", "PX", "100"); break;
             case "EVAL with no EVALSHA before it": ReplaceCall(["EVAL", RedisScripts.MigrateLayout.Source, .. call.Arguments.Skip(2)]); break;
             case "EVAL after an EVALSHA of other arguments":
-                lines.Insert(evalsha + 1, MonitorLine.Of(call.Microseconds + 1, Store, ["EVAL", RedisScripts.MigrateLayout.Source, "2", StoreHash, Lock, "5999", "another-token", "0", "1"]));
+                lines.Insert(evalsha + 1, MonitorLine.Of(call.Microseconds + 1, Store, ["EVAL", RedisScripts.MigrateLayout.Source, "2", StoreHash, Lock, Now, "another-token", "0", "1"]));
                 break;
             case "EVALSHA of a script that is not the store's": ReplaceCall(["EVALSHA", new string('0', 40), .. call.Arguments.Skip(2)]); break;
             default: throw new ArgumentOutOfRangeException(nameof(broken), broken, "No such broken rule.");

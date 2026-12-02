@@ -69,7 +69,7 @@ public sealed class CommandRecordingTests(RedisServer server) : RedisTest(server
             .And.Contain("TECH-54: SET is sent only with NX and PX")
             .And.Contain($"TECH-68: the key outside-the-prefix-{scope.Stem} does not start with the store's prefix")
             .And.Contain("TECH-59: no TIME was sent on the connection before the script call")
-            .And.Contain("TECH-61: EVAL sends a script's source only right after an EVALSHA")
+            .And.Contain("TECH-61: EVAL sends a script's source only after an EVALSHA")
             .And.Contain($"TECH-58: the script touched {scope.Prefix}{{default}}:ax, which is not in its KEYS")
             .And.Contain($"TECH-56: the key {scope.Prefix}{{default}}:unexpected matches no pattern of docs/redis-key-layout.md");
         (await scope.KeysAsync()).Should().BeEmpty("the scope removes its keys even when the checks fail");

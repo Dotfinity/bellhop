@@ -23,8 +23,11 @@ internal static class RecordingChecks
     /// <summary>The channel the client library subscribes to, to hear of a new primary.</summary>
     public const string ConfigurationChannel = "__Booksleeve_MasterChanged";
 
-    /// <summary>How long before the TIME line the time in ARGV[1] may be: the reply and the line's time come from two reads of the clock.</summary>
-    public const long TimeSlackMicroseconds = 2_000;
+    /// <summary>
+    /// How far ARGV[1] may be from the time MONITOR gives a TIME line: the reply and the line's time are two reads of the
+    /// clock, and a server that stalls between them must not fail a test that keeps the rule.
+    /// </summary>
+    public const long TimeSlackMicroseconds = 250_000;
 
     /// <summary>TECH-54's data commands, ZRANGE for paging (TECH-66) and PUBLISH: what a script may run.</summary>
     public static IReadOnlySet<string> ScriptCommands { get; } = new HashSet<string>(StringComparer.Ordinal)
@@ -138,8 +141,8 @@ internal static class RecordingChecks
         var violations = new List<string>();
         var unique = rules.Layout.UniqueKey.ToRegex(rules.KeyPrefix);
         var counter = rules.Layout.ConcurrencyCounter.ToRegex(rules.KeyPrefix);
-        var lastTime = new Dictionary<string, long>(StringComparer.Ordinal);
-        var lastScriptCall = new Dictionary<string, MonitorLine>(StringComparer.Ordinal);
+        var times = new Dictionary<string, List<long>>(StringComparer.Ordinal);
+        var unanswered = new Dictionary<string, List<MonitorLine>>(StringComparer.Ordinal);
         var inMulti = new HashSet<string>(StringComparer.Ordinal);
 
         for (var i = 0; i < attributed.Count; i++)
@@ -172,7 +175,7 @@ internal static class RecordingChecks
             switch (line.Command)
             {
                 case "TIME":
-                    lastTime[line.Client] = line.Microseconds;
+                    Of(times, line.Client).Add(line.Microseconds);
                     break;
                 case "MULTI":
                     inMulti.Add(line.Client);
@@ -186,8 +189,7 @@ internal static class RecordingChecks
                         Fail("TECH-54: a script ran between MULTI and EXEC.");
                     }
 
-                    CheckScriptCall(i, attributed, lastTime, lastScriptCall, rules, Fail);
-                    lastScriptCall[line.Client] = line;
+                    CheckScriptCall(i, attributed, Of(times, line.Client), Of(unanswered, line.Client), rules, Fail);
                     break;
             }
 
@@ -322,8 +324,8 @@ internal static class RecordingChecks
     private static void CheckScriptCall(
         int index,
         IReadOnlyList<AttributedLine> attributed,
-        Dictionary<string, long> lastTime,
-        Dictionary<string, MonitorLine> lastScriptCall,
+        List<long> times,
+        List<MonitorLine> evalshas,
         RecordingRules rules,
         Action<string> fail)
     {
@@ -344,19 +346,20 @@ internal static class RecordingChecks
             fail($"TECH-58: the script's KEYS have different hash tags: {string.Join(", ", keys)}.");
         }
 
-        // ARGV[1] is the store call's time, read with TIME on the same connection just before.
+        // ARGV[1] is the store call's time, read with a TIME on the same connection before the call. Calls of several
+        // store calls may interleave on one connection, so it is the reply of any earlier TIME there, not of the last.
         var time = line.Arguments.Count > 3 + keys.Count ? line.Arguments[3 + keys.Count] : null;
         if (time is null || !Regex.IsMatch(time, "^[0-9]+$") || !long.TryParse(time, NumberStyles.None, CultureInfo.InvariantCulture, out var now))
         {
             fail($"TECH-59: ARGV[1] is \"{time}\", not the call's time as a decimal string of microseconds.");
         }
-        else if (!lastTime.TryGetValue(line.Client, out var read))
+        else if (times.Count == 0)
         {
             fail("TECH-59: no TIME was sent on the connection before the script call.");
         }
-        else if (now < read - TimeSlackMicroseconds || now > line.Microseconds)
+        else if (now > line.Microseconds || !times.Any(t => Math.Abs(now - t) <= TimeSlackMicroseconds))
         {
-            fail($"TECH-59: ARGV[1] is {now}, not the reply of the TIME sent before the call at {read}.");
+            fail($"TECH-59: ARGV[1] is {now}, not the reply of a TIME sent on the connection before the call (TIME at {string.Join(", ", times)}).");
         }
 
         var sha = line.Command == "EVALSHA"
@@ -367,13 +370,25 @@ internal static class RecordingChecks
             fail($"TECH-61: the script {sha} is not one of the store's.");
         }
 
-        if (line.Command == "EVAL"
-            && !(lastScriptCall.TryGetValue(line.Client, out var before)
-                && before.Command == "EVALSHA"
-                && before.Arguments[1].Equals(sha, StringComparison.OrdinalIgnoreCase)
-                && before.Arguments.Skip(2).SequenceEqual(line.Arguments.Skip(2), StringComparer.Ordinal)))
+        // An EVAL answers one earlier EVALSHA of the same script, KEYS and ARGV on the connection, which got NOSCRIPT;
+        // other calls may come between them when store calls interleave.
+        if (line.Command == "EVALSHA")
         {
-            fail("TECH-61: EVAL sends a script's source only right after an EVALSHA of the same script and arguments, which the server answered with NOSCRIPT.");
+            evalshas.Add(line);
+        }
+        else
+        {
+            var answered = evalshas.FindIndex(e =>
+                e.Arguments[1].Equals(sha, StringComparison.OrdinalIgnoreCase)
+                && e.Arguments.Skip(2).SequenceEqual(line.Arguments.Skip(2), StringComparer.Ordinal));
+            if (answered < 0)
+            {
+                fail("TECH-61: EVAL sends a script's source only after an EVALSHA of the same script and arguments, which the server answered with NOSCRIPT.");
+            }
+            else
+            {
+                evalshas.RemoveAt(answered);
+            }
         }
 
         for (var child = index + 1; child < attributed.Count && attributed[child].Line.IsLua; child++)
@@ -383,6 +398,16 @@ internal static class RecordingChecks
                 fail($"TECH-58: the script touched {key}, which is not in its KEYS ({attributed[child].Line.Text}).");
             }
         }
+    }
+
+    private static List<T> Of<T>(Dictionary<string, List<T>> lists, string client)
+    {
+        if (!lists.TryGetValue(client, out var list))
+        {
+            lists[client] = list = [];
+        }
+
+        return list;
     }
 
 #pragma warning disable CA5350 // Redis names a cached script by the SHA1 of its source.
