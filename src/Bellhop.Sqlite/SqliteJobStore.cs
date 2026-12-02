@@ -60,9 +60,9 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     // SQLite's result code for a database whose lock another connection holds.
     private const int SqliteBusy = 5;
 
-    // How long one attempt at the migration's write lock waits, in seconds, the least Microsoft.Data.Sqlite's busy
-    // handling takes. It waits synchronously, so the attempts are kept short and ct is checked between them.
-    private const int MigrationLockAttemptSeconds = 1;
+    // How long one attempt at SQLite's write lock waits, in seconds, the least Microsoft.Data.Sqlite's busy handling
+    // takes. It waits synchronously and ignores ct, so the attempts are kept short and ct is checked between them.
+    private const int WriteLockAttemptSeconds = 1;
 
     // The savepoint a transactional enqueue writes its job under, in the application's transaction.
     private const string CreateJobSavepoint = "bellhop_create_job";
@@ -243,16 +243,25 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         await using var connection = new SqliteConnection(_migrationConnectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
 
+        // Logged once per call, when another connection holds the lock the migration waits for.
+        var waitLogged = false;
+        void LogWait()
+        {
+            if (!waitLogged)
+            {
+                SqliteLog.MigrationLockWaiting(_logger, _tablePrefix);
+                waitLogged = true;
+            }
+        }
+
         // Turning on write-ahead logging needs the file to itself, so it waits for the write lock as a migration does.
-        var waitLogged = await RunUnderMigrationLockAsync(connection, SqliteStoreSql.WriteAheadLogging, waitLogged: false, ct)
-            .ConfigureAwait(false);
+        TakeWriteLock(connection, static c => Execute(c, SqliteStoreSql.WriteAheadLogging), attempts: 0, LogWait, ct);
 
         var stored = await ReadStoredVersionAsync(connection, ct).ConfigureAwait(false);
         var applied = new List<SchemaMigration>();
         foreach (var migration in EmbeddedMigrations.After(stored))
         {
-            waitLogged = await RunUnderMigrationLockAsync(connection, SqliteStoreSql.BeginImmediate, waitLogged, ct)
-                .ConfigureAwait(false);
+            TakeWriteLock(connection, static c => Execute(c, SqliteStoreSql.BeginImmediate), attempts: 0, LogWait, ct);
 
             // A failure leaves the transaction open; closing the connection, which is not pooled, rolls it back.
             if (await ReadStoredVersionAsync(connection, ct).ConfigureAwait(false) < migration.Version)
@@ -2329,9 +2338,16 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// returns, unless it discarded the scope; rolls back when it throws.
     /// </summary>
     /// <remarks>
-    /// The write lock is the correctness: what <paramref name="write"/> reads cannot change before it commits. While
-    /// another connection holds the lock, such as the application's transaction of a transactional enqueue, beginning
-    /// waits for it up to the connection's command timeout, then fails with SQLite's busy error.
+    /// <para>
+    /// The write lock is the correctness: what <paramref name="write"/> reads cannot change before it commits.
+    /// </para>
+    /// <para>
+    /// While another connection holds the lock, such as an application's transaction that a transactional enqueue wrote
+    /// to and has not yet committed or rolled back, the write waits for it in one-second attempts, ending early when
+    /// <paramref name="ct"/> is cancelled, for up to the connection string's Default Timeout (30 seconds unless set; 0
+    /// waits until cancelled), then fails with SQLite's busy error. It holds the gate meanwhile, so the node's other
+    /// writes wait behind it.
+    /// </para>
     /// </remarks>
     internal async Task<T> WriteAsync<T>(Func<Scope, Task<T>> write, CancellationToken ct)
     {
@@ -2340,7 +2356,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         try
         {
             await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var transaction = connection.BeginTransaction(deferred: false);
+            await using var transaction = TakeWriteLock(
+                connection, static c => c.BeginTransaction(deferred: false), WriteLockAttempts(connection), waiting: null, ct);
             var scope = new Scope(this, connection, transaction, Now());
             var result = await write(scope).ConfigureAwait(false);
             if (scope.Discarded)
@@ -2383,33 +2400,55 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Runs a statement of a migration that needs SQLite's write lock (beginning its write transaction, or turning on
-    /// write-ahead logging), waiting for the lock for as long as it takes, or until <paramref name="ct"/> is cancelled.
-    /// Logs once per call, when another connection holds the lock.
+    /// Runs <paramref name="take"/>, which needs SQLite's write lock (beginning a write transaction, or turning on
+    /// write-ahead logging), in attempts of <see cref="WriteLockAttemptSeconds"/> each while another connection holds the
+    /// lock, checking <paramref name="ct"/> between them: Microsoft.Data.Sqlite's own wait for the lock is a synchronous
+    /// loop that ignores it.
     /// </summary>
-    /// <returns>Whether the wait was logged, by this attempt or an earlier one of the call.</returns>
-    private async Task<bool> RunUnderMigrationLockAsync(SqliteConnection connection, string sql, bool waitLogged, CancellationToken ct)
+    /// <param name="connection">The connection that takes the lock.</param>
+    /// <param name="take">The statement that takes the lock, run on <paramref name="connection"/>.</param>
+    /// <param name="attempts">How many attempts are made before SQLite's busy error is thrown; 0 for no limit.</param>
+    /// <param name="waiting">Called after each attempt that found the lock held.</param>
+    /// <param name="ct">Ends the wait between two attempts.</param>
+    private static T TakeWriteLock<T>(
+        SqliteConnection connection, Func<SqliteConnection, T> take, int attempts, Action? waiting, CancellationToken ct)
     {
-        while (true)
+        // Commands take the connection's timeout as their own; the caller's statements keep the configured one.
+        var timeout = connection.DefaultTimeout;
+        connection.DefaultTimeout = WriteLockAttemptSeconds;
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            try
+            for (var attempt = 1; ; attempt++)
             {
-                await using var command = connection.CreateCommand();
-                command.CommandText = sql;
-                command.CommandTimeout = MigrationLockAttemptSeconds;
-                await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-                return waitLogged;
-            }
-            catch (SqliteException exception) when (exception.SqliteErrorCode == SqliteBusy)
-            {
-                if (!waitLogged)
+                ct.ThrowIfCancellationRequested();
+                try
                 {
-                    SqliteLog.MigrationLockWaiting(_logger, _tablePrefix);
-                    waitLogged = true;
+                    return take(connection);
+                }
+                catch (SqliteException exception) when (exception.SqliteErrorCode == SqliteBusy && (attempts == 0 || attempt < attempts))
+                {
+                    waiting?.Invoke();
                 }
             }
         }
+        finally
+        {
+            connection.DefaultTimeout = timeout;
+        }
+    }
+
+    /// <summary>
+    /// How many attempts an ordinary write makes at the write lock: as many as fit in the connection string's Default
+    /// Timeout, the busy wait its owner configured; 0, no limit, when that is 0.
+    /// </summary>
+    private static int WriteLockAttempts(SqliteConnection connection) =>
+        connection.DefaultTimeout <= 0 ? 0 : (connection.DefaultTimeout + WriteLockAttemptSeconds - 1) / WriteLockAttemptSeconds;
+
+    private static int Execute(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return command.ExecuteNonQuery();
     }
 
     /// <summary>The stored schema version; 0 when the version table does not exist yet.</summary>
