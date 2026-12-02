@@ -28,9 +28,11 @@ namespace Bellhop.Redis;
 /// The client raises its events on other threads and in no fixed order, so one reconnection can start several
 /// generations, and a call between the events would check the same connection twice. Each check therefore starts with
 /// the bare HELLO, whose <c>id</c> is the server's id for the connection: on the server the last check passed on, with
-/// the same id and the same count of sockets the client has opened to it, the store is ready again with nothing else
-/// sent and nothing logged. The socket count tells a reconnection from the same id handed out again after a server
-/// restart. A server that answers HELLO with no id gets the full check.
+/// the same id, the same role and the same count of sockets the client has opened to it, the store is ready again with
+/// nothing else sent and nothing logged. The socket count tells a reconnection from the same id handed out again after a
+/// server restart, and the role a REPLICAOF and back on a connection that stayed open. A server that answers HELLO with
+/// no id or no role gets the full check, and so does the first check after the store found its server demoted or
+/// disconnected, as that is a change of roles.
 /// </para>
 /// <para>
 /// One window stays open: a call sent between a new connection and the first event the client raises for it reaches
@@ -214,8 +216,10 @@ internal sealed class RedisReadiness : IDisposable
                         return ready;
                     }
 
-                    // Demoted or disconnected with no event yet, as after a REPLICAOF: another connection, checked again.
+                    // Demoted or disconnected with no event yet, as after a REPLICAOF: another connection, checked in full
+                    // again, since a server promoted back on the same open connection answers HELLO as it did before.
                     NextGeneration();
+                    _lastPassed = null;
                 }
 
                 if (_check is not { } current || current.Generation != _generation || current.Task.IsFaulted || current.Task.IsCanceled)
@@ -316,7 +320,11 @@ internal sealed class RedisReadiness : IDisposable
 
         // Read after HELLO: a reconnection between the two shows as another count, and the full check follows.
         var connection = new CheckedConnection(
-            multiplexer, target, RedisServerProbe.Field(hello, "id"), target.GetCounters().Interactive.SocketCount);
+            multiplexer,
+            target,
+            RedisServerProbe.Field(hello, "id"),
+            RedisServerProbe.Field(hello, "role"),
+            target.GetCounters().Interactive.SocketCount);
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -495,19 +503,26 @@ internal sealed class RedisReadiness : IDisposable
     /// <summary>The check that runs for a generation.</summary>
     private sealed record Check(long Generation, Task<CheckedConnection?> Task);
 
-    /// <summary>A connection a check ran on, named by its server, the server's id for it and the client's socket count.</summary>
+    /// <summary>
+    /// A connection a check ran on, named by its server, the server's id for it, the role HELLO gave and the client's
+    /// socket count.
+    /// </summary>
     /// <param name="Multiplexer">The multiplexer the connection belongs to.</param>
     /// <param name="Server">The server the check ran on.</param>
     /// <param name="ConnectionId">HELLO's <c>id</c>; null when the server gave none.</param>
+    /// <param name="Role">HELLO's <c>role</c>; null when the server gave none.</param>
     /// <param name="Sockets">How many sockets the client had opened to the server, reconnections included.</param>
-    private sealed record CheckedConnection(IConnectionMultiplexer Multiplexer, IServer Server, string? ConnectionId, long Sockets)
+    private sealed record CheckedConnection(
+        IConnectionMultiplexer Multiplexer, IServer Server, string? ConnectionId, string? Role, long Sockets)
     {
         public bool IsSameAs(CheckedConnection? other) =>
             ConnectionId is not null
+            && Role is not null
             && other is not null
             && ReferenceEquals(Multiplexer, other.Multiplexer)
             && Equals(Server.EndPoint, other.Server.EndPoint)
             && ConnectionId == other.ConnectionId
+            && string.Equals(Role, other.Role, StringComparison.OrdinalIgnoreCase)
             && Sockets == other.Sockets;
     }
 }
