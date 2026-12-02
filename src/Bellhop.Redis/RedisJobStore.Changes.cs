@@ -25,7 +25,7 @@ internal sealed partial class RedisJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var id = jobId.Value;
         for (var read = 1; ; read++)
@@ -124,7 +124,7 @@ internal sealed partial class RedisJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var requested = await database.SortedSetRangeByRankAsync(_keys.CancelRequested).ConfigureAwait(false);
         var reads = requested
             .Select(id => database.HashGetAsync(_keys.Job((string)id!), [RedisJobFields.State, RedisJobFields.LeaseOwner, RedisJobFields.CancellationRequested]))
@@ -154,7 +154,7 @@ internal sealed partial class RedisJobStore
         JobRequeue.RequireFinished(requiredState, nameof(requiredState));
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var id = jobId.Value;
         for (var read = 1; ; read++)
@@ -241,7 +241,7 @@ internal sealed partial class RedisJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         return await DeleteAsync(database, now, jobId.Value, node, ct).ConfigureAwait(false);
     }

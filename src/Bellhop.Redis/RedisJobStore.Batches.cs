@@ -39,7 +39,7 @@ internal sealed partial class RedisJobStore
         }
 
         ct.ThrowIfCancellationRequested();
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
 
         // No job of a batch has a time to reschedule, so only DuplicatePolicy.Error differs from ignoring the held key.
@@ -80,7 +80,7 @@ internal sealed partial class RedisJobStore
             return null;
         }
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var fields = await database.HashGetAllAsync(_keys.Batch(batchId)).ConfigureAwait(false);
         return fields.Length == 0 ? null : BatchRecord(batchId, fields.ToDictionary(e => (string)e.Name!, e => (string)e.Value!, StringComparer.Ordinal));
     }

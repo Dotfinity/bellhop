@@ -24,7 +24,7 @@ public sealed class RedisStoreContractTests
     public void RedisStore_IsReachedThroughTheStoreContractAlone()
     {
         var store = typeof(RedisJobStore);
-        store.GetInterfaces().Should().BeEquivalentTo([typeof(IJobStore), typeof(IJobIndex), typeof(IAsyncDisposable), typeof(IDisposable)]);
+        store.GetInterfaces().Should().BeEquivalentTo([typeof(IJobStore), typeof(IJobIndex), typeof(IServerStore), typeof(IAsyncDisposable), typeof(IDisposable)]);
 
         var implemented = store.GetInterfaces().SelectMany(i => store.GetInterfaceMap(i).TargetMethods).ToHashSet();
         store.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
@@ -79,7 +79,8 @@ public sealed class RedisStoreContractTests
         capabilities.Should().Be(StoreCapabilities.PushNotifications | StoreCapabilities.ResultStorage | StoreCapabilities.Namespaces);
         capabilities.HasFlag(StoreCapabilities.TransactionalEnqueue).Should().BeFalse("no Redis server joins the application's SQL transaction");
         typeof(RedisStoreOptions).GetProperties().Select(p => p.Name).Should().Equal(
-            [nameof(RedisStoreOptions.KeyPrefix), nameof(RedisStoreOptions.StaleNodeAge)], "no option touches the capabilities");
+            [nameof(RedisStoreOptions.KeyPrefix), nameof(RedisStoreOptions.StaleNodeAge), nameof(RedisStoreOptions.MemoryDegradedShare)],
+            "no option touches the capabilities");
     }
 
     [Theory]

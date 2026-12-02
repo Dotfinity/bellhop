@@ -419,6 +419,158 @@ public sealed class CommandRecordingChecksTests
         MonitorLine.Parse("+OK").Should().BeNull();
     }
 
+    [Fact]
+    [Trait("Req", "TECH-54")]
+    [Trait("Req", "TECH-69")]
+    public void ServerCheckOnTheStoresConnection_HelloInfoTheTrivialScriptAndConfigGet_Passes()
+    {
+        var lines = Migration();
+        lines.InsertRange(2, Detection(3));
+
+        Check(lines).Should().BeEmpty("the server check needs no TIME, keys or EVALSHA before its EVAL");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-54")]
+    [Trait("Req", "TECH-69")]
+    public void InfoReadThroughAScript_RunsInfoInTheScript_AndPasses()
+    {
+        var lines = Migration();
+        lines.InsertRange(2,
+        [
+            MonitorLine.Of(3, Store, "HELLO"),
+            MonitorLine.Of(4, Store, "EVAL", RecordingChecks.InfoScript, "0"),
+            MonitorLine.Of(5, "lua", "INFO"),
+            MonitorLine.Of(6, Store, "EVAL", RecordingChecks.ProbeScript, "0"),
+        ]);
+
+        Check(lines).Should().BeEmpty();
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-54")]
+    [Trait("Req", "TECH-61")]
+    [Trait("Req", "TECH-69")]
+    [InlineData("a command in the trivial script", "TECH-69: the server check's script ran GET")]
+    [InlineData("a write in the INFO script", "TECH-69: the server check's script ran SET")]
+    [InlineData("another keyless script", "TECH-61: EVAL sends a script's source only after an EVALSHA")]
+    [InlineData("the trivial script with a key", "TECH-61: EVAL sends a script's source only after an EVALSHA")]
+    public void ServerCheckThatBreaksARule_Fails(string broken, string expected)
+    {
+        var lines = Migration();
+        lines.AddRange(broken switch
+        {
+            "a command in the trivial script" =>
+                [MonitorLine.Of(T + 9000, Store, "EVAL", RecordingChecks.ProbeScript, "0"), MonitorLine.Of(T + 9001, "lua", "GET", Lock)],
+            "a write in the INFO script" =>
+                [MonitorLine.Of(T + 9000, Store, "EVAL", RecordingChecks.InfoScript, "0"), MonitorLine.Of(T + 9001, "lua", "SET", Lock, "x", "NX", "PX", "1")],
+            "another keyless script" => [MonitorLine.Of(T + 9000, Store, "EVAL", "return 2", "0")],
+            "the trivial script with a key" => [MonitorLine.Of(T + 9000, Store, "EVAL", RecordingChecks.ProbeScript, "1", Lock)],
+            _ => throw new ArgumentOutOfRangeException(nameof(broken), broken, "No such broken rule."),
+        });
+
+        Check(lines).Should().Contain(v => v.StartsWith(expected, StringComparison.Ordinal), broken);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-54")]
+    [Trait("Req", "TECH-69")]
+    public void HelloWithNoArgument_IsTheStoresServerCheck_NotTheStartOfAConnection()
+    {
+        List<MonitorLine> lines =
+        [
+            MonitorLine.Of(1, Store, "AUTH", "(redacted)"),
+            MonitorLine.Of(2, Store, "HELLO", "3", "AUTH", "(redacted)", "(redacted)", "SETNAME", "store-1"),
+            MonitorLine.Of(3, Store, "HELLO"),
+            MonitorLine.Of(4, Store, "INFO"),
+            MonitorLine.Of(5, Store, "GET", Lock),
+        ];
+
+        var attributed = RecordingChecks.Attribute(lines);
+
+        attributed.Select(l => (l.Name, l.Connection)).Should().Equal(
+            ("store-1", 0), ("store-1", 0), ("store-1", 0), ("store-1", 0), ("store-1", 0));
+        lines.Select(RecordingChecks.StartsConnection).Should().Equal(true, true, false, false, false);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-69")]
+    public void IsDetection_TellsTheStoresServerChecksFromTheClientLibrarysAndTheStoresOtherCommands()
+    {
+        List<(MonitorLine Line, bool Detection)> cases =
+        [
+            (MonitorLine.Of(1, Store, "HELLO"), true),
+            (MonitorLine.Of(1, Store, "hello"), true),
+            (MonitorLine.Of(1, Store, "HELLO", "3"), false),
+            (MonitorLine.Of(1, Store, "INFO"), true),
+            (MonitorLine.Of(1, Store, "INFO", "replication"), false),
+            (MonitorLine.Of(1, Store, "EVAL", RecordingChecks.ProbeScript, "0"), true),
+            (MonitorLine.Of(1, Store, "EVAL", RecordingChecks.InfoScript, "0"), true),
+            (MonitorLine.Of(1, Store, "EVAL", RecordingChecks.ProbeScript, "1", Lock), false),
+            (MonitorLine.Of(1, Store, "EVAL", RedisScripts.MigrateLayout.Source, "0"), false),
+            (MonitorLine.Of(1, Store, "EVALSHA", MigrateSha, "0"), false),
+            (MonitorLine.Of(1, Store, "CONFIG", "GET", "maxmemory-policy"), true),
+            (MonitorLine.Of(1, Store, "CONFIG", "GET", "appendonly"), true),
+            (MonitorLine.Of(1, Store, "CONFIG", "GET", "maxmemory"), false),
+            (MonitorLine.Of(1, Store, "CONFIG", "SET", "appendonly", "yes"), false),
+            (MonitorLine.Of(1, "lua", "INFO"), false),
+        ];
+
+        cases.Select(c => RecordingChecks.IsDetection(c.Line)).Should().Equal(cases.Select(c => c.Detection));
+        RecordingChecks.ProbeScript.Should().Be(RedisServerProbe.ProbeScript);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-69")]
+    public void WithoutDetection_DropsTheServerChecksAndTheCommandsTheirScriptsRan_AndKeepsTheRest()
+    {
+        List<MonitorLine> lines =
+        [
+            MonitorLine.Of(1, Store, "HELLO"),
+            MonitorLine.Of(2, Store, "EVAL", RecordingChecks.InfoScript, "0"),
+            MonitorLine.Of(3, "lua", "INFO"),
+            MonitorLine.Of(4, Store, "EVAL", RecordingChecks.ProbeScript, "0"),
+            MonitorLine.Of(5, Store, "TIME"),
+            MonitorLine.Of(6, Store, "EVALSHA", MigrateSha, "1", Lock, "6"),
+            MonitorLine.Of(7, "lua", "GET", Lock),
+            MonitorLine.Of(8, Store, "INFO"),
+        ];
+
+        RecordingChecks.WithoutDetection(lines).Select(l => l.Microseconds).Should().Equal(5, 6, 7);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-69")]
+    public void Checks_KeepEachCheckOfAConnection_AndLeaveOutABareHelloThatNoInfoFollows()
+    {
+        List<MonitorLine> lines =
+        [
+            MonitorLine.Of(1, Store, "HELLO"),
+            MonitorLine.Of(2, Store, "INFO"),
+            MonitorLine.Of(3, Store, "EVAL", RecordingChecks.ProbeScript, "0"),
+            MonitorLine.Of(4, Store, "HELLO"),
+            MonitorLine.Of(5, Store, "GET", Lock),
+            MonitorLine.Of(6, Store, "HELLO"),
+            MonitorLine.Of(7, Store, "EVAL", RecordingChecks.InfoScript, "0"),
+            MonitorLine.Of(8, "lua", "INFO"),
+            MonitorLine.Of(9, Store, "EVAL", RecordingChecks.ProbeScript, "0"),
+            MonitorLine.Of(10, Store, "HELLO"),
+        ];
+
+        RecordingChecks.Checks(lines).Should().Equal(
+            "HELLO", "INFO", "EVAL return 1 0", "HELLO", "EVAL " + RecordingChecks.InfoScript + " 0", "EVAL return 1 0");
+    }
+
+    /// <summary>The store's server check on one connection, as its own multiplexer sends it, from <paramref name="at"/> on.</summary>
+    private static IEnumerable<MonitorLine> Detection(long at) =>
+    [
+        MonitorLine.Of(at, Store, "HELLO"),
+        MonitorLine.Of(at + 1, Store, "INFO"),
+        MonitorLine.Of(at + 2, Store, "EVAL", RecordingChecks.ProbeScript, "0"),
+        MonitorLine.Of(at + 3, Store, "CONFIG", "GET", "maxmemory-policy"),
+        MonitorLine.Of(at + 4, Store, "CONFIG", "GET", "appendonly"),
+    ];
+
     private static string Time(long microseconds) => microseconds.ToString(CultureInfo.InvariantCulture);
 
     private static IReadOnlyList<string> Check(IReadOnlyList<MonitorLine> lines) =>

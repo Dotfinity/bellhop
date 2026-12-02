@@ -48,7 +48,7 @@ internal sealed partial class RedisJobStore
             total += size;
         }
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         RedisKey[] keys = [_keys.Job(jobId), _keys.Log(jobId.Value)];
         var start = 0;
@@ -96,7 +96,7 @@ internal sealed partial class RedisJobStore
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var state = database.HashGetAsync(_keys.Job(jobId), RedisJobFields.State);
         var list = database.ListRangeAsync(_keys.Log(jobId.Value));
         if ((await state.ConfigureAwait(false)).IsNull)
@@ -118,7 +118,7 @@ internal sealed partial class RedisJobStore
         JobProgress.Validate(fraction, message);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var reply = await RedisScripts.SetJobProgress.EvaluateAsync(
             database,

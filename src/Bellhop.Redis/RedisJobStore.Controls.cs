@@ -42,7 +42,7 @@ internal sealed partial class RedisJobStore
     {
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var fields = await database.HashGetAllAsync(_keys.Processing).ConfigureAwait(false);
         var paused = new HashSet<string>(StringComparer.Ordinal);
         var limits = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -107,7 +107,7 @@ internal sealed partial class RedisJobStore
     {
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var fields = await database.HashGetAllAsync(_keys.Throttles).ConfigureAwait(false);
         var maxes = new Dictionary<string, int>(StringComparer.Ordinal);
         var rates = new Dictionary<string, RateLimit>(StringComparer.Ordinal);
@@ -139,7 +139,7 @@ internal sealed partial class RedisJobStore
 
     private async Task<bool> SetControlAsync(string field, string value, string kind, CancellationToken ct)
     {
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.Store, ct).ConfigureAwait(false);
         var reply = await RedisScripts.SetProcessingControl.EvaluateAsync(
             database, [_keys.Processing], now, field, value, kind, _keys.ControlsChannelName).ConfigureAwait(false);
@@ -148,7 +148,7 @@ internal sealed partial class RedisJobStore
 
     private async Task<bool> SetThrottleAsync(string key, string kind, string field, string value, CancellationToken ct)
     {
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.Store, ct).ConfigureAwait(false);
         var reply = await RedisScripts.SetThrottle.EvaluateAsync(
             database, [_keys.Throttles, _keys.Starts(key)], now, kind, field, value, _keys.ControlsChannelName).ConfigureAwait(false);

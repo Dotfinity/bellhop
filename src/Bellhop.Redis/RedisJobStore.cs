@@ -29,8 +29,13 @@ namespace Bellhop.Redis;
 /// lock key set with NX and a 30-second expiry, so a node that dies while migrating frees it, and each migration
 /// checks that its node still holds the lock before it records its version.
 /// </para>
+/// <para>
+/// Every call goes through <see cref="RedisReadiness"/>, which checks the server on each connection before the first call
+/// on it: HELLO and INFO identify it, and a trivial script probes scripting. A starting node refuses a server without
+/// scripting or with an evicting maxmemory-policy; what else the check finds is logged.
+/// </para>
 /// </remarks>
-internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisposable
+internal sealed partial class RedisJobStore : IJobStore, IServerStore, IAsyncDisposable, IDisposable
 {
     /// <summary>
     /// The store's default <see cref="BellhopOptions.PayloadHardLimit"/>, 256 KB: Redis keeps every payload in memory.
@@ -64,6 +69,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     private static readonly TimeSpan MigrationLockPoll = TimeSpan.FromMilliseconds(200);
 
     private readonly RedisConnection _connection;
+    private readonly RedisReadiness _readiness;
     private readonly RedisKeys _keys;
     private readonly RedisJobIds _ids;
     private readonly string _namespace;
@@ -76,6 +82,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     private readonly long _staleNodeAge;
     private readonly ILogger _logger;
     private readonly RedisWakeups _wakeups;
+    private readonly double _memoryDegradedShare;
     private int _disposed;
 
     /// <summary>Creates the store for a namespace. Does no I/O: the first call connects.</summary>
@@ -126,7 +133,22 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
                 ]);
         }
 
+        // Not above 0 and at most 1, NaN included.
+        if (!(options.MemoryDegradedShare > 0 && options.MemoryDegradedShare <= 1))
+        {
+            throw new OptionsValidationException(
+                nameof(RedisStoreOptions),
+                typeof(RedisStoreOptions),
+                [
+                    $"{nameof(RedisStoreOptions)}.{nameof(RedisStoreOptions.MemoryDegradedShare)} is " +
+                    $"{options.MemoryDegradedShare.ToString(CultureInfo.InvariantCulture)}; it must be above 0 and at most 1. " +
+                    "Set it in UseRedis to the share of the server's maxmemory above which the health check reports " +
+                    $"Degraded, such as 0.9 for 90%, or leave it unset for {RedisStoreOptions.DefaultMemoryDegradedShare.ToString(CultureInfo.InvariantCulture)}.",
+                ]);
+        }
+
         _connection = connection;
+        _memoryDegradedShare = options.MemoryDegradedShare;
         _keyPrefix = options.KeyPrefix;
         _keys = new RedisKeys(options.KeyPrefix, namespaceName);
         _ids = new RedisJobIds(namespaceName);
@@ -139,6 +161,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
         // Three heartbeat intervals: a node sends one every LeaseDuration / 3.
         _staleNodeAge = RedisText.Microseconds(options.StaleNodeAge ?? bellhop.LeaseDuration);
         _logger = loggerFactory.CreateLogger<RedisJobStore>();
+        _readiness = new RedisReadiness(connection, _logger);
         _wakeups = new RedisWakeups(connection, _keys, _logger);
     }
 
@@ -147,6 +170,9 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
 
     /// <summary>The connection, for the checks of which multiplexer the store uses.</summary>
     internal RedisConnection Connection => _connection;
+
+    /// <summary>The gate every call passes, which checks the server on each connection.</summary>
+    internal RedisReadiness Readiness => _readiness;
 
     /// <inheritdoc/>
     /// <remarks>Read with TIME from the server that owns the namespace's keys; microsecond precision.</remarks>
@@ -165,7 +191,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     public async Task<StoreSchema> GetSchemaAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var stored = await ReadStoredVersionAsync(database).ConfigureAwait(false);
         return new StoreSchema(stored, LayoutMigrations.ExpectedVersion, MigrationScript);
     }
@@ -180,7 +206,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     public async Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var token = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
         long? now = null;
         try
@@ -257,6 +283,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
         {
             await _wakeups.DisposeAsync().ConfigureAwait(false);
+            _readiness.Dispose();
             await _connection.DisposeAsync().ConfigureAwait(false);
         }
     }
@@ -267,6 +294,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
         {
             _wakeups.Dispose();
+            _readiness.Dispose();
             _connection.Dispose();
         }
     }
@@ -278,7 +306,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     /// </summary>
     private async Task<long> ReadServerTimeAsync(RedisKey route, CancellationToken ct)
     {
-        var multiplexer = await _connection.GetMultiplexerAsync(ct).ConfigureAwait(false);
+        var multiplexer = await _readiness.GetMultiplexerAsync(ct).ConfigureAwait(false);
         var reply = await multiplexer.GetServer(route).ExecuteAsync("TIME").ConfigureAwait(false);
         var parts = (RedisResult[]?)reply;
         if (parts is not { Length: 2 }

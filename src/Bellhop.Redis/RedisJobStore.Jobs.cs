@@ -28,7 +28,7 @@ internal sealed partial class RedisJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         long? scheduledAt = null;
         if (job.ScheduledAt is { } at)
@@ -69,7 +69,7 @@ internal sealed partial class RedisJobStore
             return [];
         }
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var planned = jobs
             .Select(job => new PlannedJob(job, Code(JobState.Enqueued), null, job.DuplicatePolicy == DuplicatePolicy.Error ? 'e' : 'i'))
@@ -86,7 +86,7 @@ internal sealed partial class RedisJobStore
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         return RedisJobRecord.From(jobId.Value, await database.HashGetAllAsync(_keys.Job(jobId)).ConfigureAwait(false))?.ToJobInfo();
     }
 
@@ -100,7 +100,7 @@ internal sealed partial class RedisJobStore
         ArgumentNullException.ThrowIfNull(jobId);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var state = database.HashGetAsync(_keys.Job(jobId), RedisJobFields.State);
         var list = database.ListRangeAsync(_keys.History(jobId.Value));
         if ((await state.ConfigureAwait(false)).IsNull)

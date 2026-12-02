@@ -22,7 +22,7 @@ internal sealed partial class RedisJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var promoted = new List<JobId>();
         for (var pass = 1; promoted.Count < maxCount; pass++)
@@ -79,7 +79,7 @@ internal sealed partial class RedisJobStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var take = Math.Min(maxCount, MaxJobsPerScript);
         var reads = heartbeat.Names.Select(name => (Name: name, Ids: database.SortedSetRangeByRankAsync(_keys.Unroutable(name), 0, take - 1))).ToList();
@@ -118,7 +118,7 @@ internal sealed partial class RedisJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var middle = RedisHistory.Middle(JobState.Enqueued, now, node, JobTransitionReason.Unroutable);
         var marked = new List<JobInfo>();

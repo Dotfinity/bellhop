@@ -37,7 +37,7 @@ internal sealed partial class RedisJobStore
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var key = _keys.Index(index, value);
         if (page.After is not { } after)
         {
@@ -83,7 +83,7 @@ internal sealed partial class RedisJobStore
         RequireEntry(index, value);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         return await database.SortedSetLengthAsync(_keys.Index(index, value)).ConfigureAwait(false);
     }
 
@@ -105,7 +105,7 @@ internal sealed partial class RedisJobStore
 
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var entry = RedisKeys.IndexEntry(IJobIndex.TagIndex, tag);
         RedisKey[] keys = [_keys.Job(jobId), _keys.Namespace(entry), _keys.Entries(jobId.Value)];
@@ -149,7 +149,7 @@ internal sealed partial class RedisJobStore
         RequireEntry(index, value);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var entry = RedisKeys.IndexEntry(index, value);
         var reply = await RedisScripts.SetIndexEntry.EvaluateAsync(

@@ -38,6 +38,53 @@ internal static partial class RedisLog
             "it was disposed. The subscription ends with the multiplexer's subscription connection; until then, its messages are ignored.")]
     public static partial void WakeupsNotUnsubscribed(ILogger logger, Exception exception);
 
+    [LoggerMessage(EventId = 4306, EventName = "ServerDetected", Level = LogLevel.Information,
+        Message = "The Redis store is connected to {Server}, which it identified with HELLO and INFO, and which runs the " +
+            "trivial script it probes scripting with. Calls go through from now on; the store checks the server again " +
+            "after every lost connection or change of roles.")]
+    public static partial void ServerDetected(ILogger logger, string server);
+
+    [LoggerMessage(EventId = 4307, EventName = "ServerFamilyNotRecognised", Level = LogLevel.Warning,
+        Message = "The Redis store is connected to a server it does not recognise: it calls itself {ServerName}, version " +
+            "{ServerVersion}, and is none of Redis, Valkey, Garnet, Dragonfly, Kvrocks, KeyDB and Redict. The store works " +
+            "on it, as it runs scripts, but Bellhop is not tested on it and applies no family's adjustments.")]
+    public static partial void ServerFamilyNotRecognised(ILogger logger, string serverName, string serverVersion);
+
+    [LoggerMessage(EventId = 4308, EventName = "PersistenceWithoutAof", Level = LogLevel.Warning,
+        Message = "The Redis server {Server} writes no append-only file (AOF): it persists by snapshot only, or not at " +
+            "all, so acknowledged jobs can be lost in a crash. {Advice}")]
+    public static partial void PersistenceWithoutAof(ILogger logger, string server, string advice);
+
+    [LoggerMessage(EventId = 4309, EventName = "PersistenceUnknown", Level = LogLevel.Warning,
+        Message = "The Redis store could not read whether the server {Server} writes an append-only file (AOF): INFO has " +
+            "no aof_enabled, and CONFIG GET appendonly gave no answer. If it persists by snapshot only, or not at all, " +
+            "acknowledged jobs can be lost in a crash. {Advice}")]
+    public static partial void PersistenceUnknown(ILogger logger, string server, string advice);
+
+    [LoggerMessage(EventId = 4310, EventName = "ReplicationAsynchronous", Level = LogLevel.Information,
+        Message = "The Redis server {Server} has {Replicas} connected replicas. Replication is asynchronous, so a failover " +
+            "to a replica can drop writes the primary had acknowledged, jobs among them.")]
+    public static partial void ReplicationAsynchronous(ILogger logger, string server, int replicas);
+
+    [LoggerMessage(EventId = 4311, EventName = "ServerMayEvict", Level = LogLevel.Error,
+        Message = "The Redis server {Server}, which this running node is now connected to, has maxmemory-policy " +
+            "{Policy}: it may evict job data when it reaches maxmemory, and resets caused by eviction are not detected. " +
+            "The node keeps running; a starting node refuses such a server. Set maxmemory-policy to noeviction.")]
+    public static partial void ServerMayEvict(ILogger logger, string server, string policy);
+
+    [LoggerMessage(EventId = 4312, EventName = "EvictionPolicyUnknown", Level = LogLevel.Warning,
+        Message = "The Redis store could not read the maxmemory-policy of the server {Server}: INFO has no " +
+            "maxmemory_policy, and CONFIG GET maxmemory-policy gave no answer, as a server that restricts CONFIG or a " +
+            "multiplexer without allowAdmin refuses it. Under any policy but noeviction the server may evict job data, " +
+            "and resets caused by eviction are not detected: make sure the policy is noeviction.")]
+    public static partial void EvictionPolicyUnknown(ILogger logger, string server);
+
+    [LoggerMessage(EventId = 4313, EventName = "ScriptingUnavailable", Level = LogLevel.Error,
+        Message = "The Redis server {Server}, which this running node is now connected to, refused the trivial script " +
+            "the store probes scripting with: {Error}. The store makes every change with a script, so every store call " +
+            "fails until a server that runs scripts is back; each call checks the server again. {Advice}")]
+    public static partial void ScriptingUnavailable(ILogger logger, string server, string error, string advice);
+
     [LoggerMessage(EventId = 4330, EventName = "WakeupNotPublished", Level = LogLevel.Warning,
         Message = "This node could not publish a Redis wake-up after a store write. The job store is not affected: other " +
             "nodes find the work it made available at their next poll, within PollInterval. The node goes on publishing " +

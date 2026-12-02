@@ -25,6 +25,12 @@ internal static class RecordingChecks
     /// <summary>The channel the client library subscribes to, to hear of a new primary.</summary>
     public const string ConfigurationChannel = "__Booksleeve_MasterChanged";
 
+    /// <summary>The trivial script the store probes scripting with, sent as EVAL with no keys.</summary>
+    public const string ProbeScript = "return 1";
+
+    /// <summary>The script the store reads INFO with on a multiplexer that refuses INFO itself (one without allowAdmin).</summary>
+    public const string InfoScript = "return redis.call('INFO')";
+
     /// <summary>
     /// How far ARGV[1] may be from the time MONITOR gives a TIME line: the reply and the line's time are two reads of the
     /// clock, and a server that stalls between them must not fail a test that keeps the rule.
@@ -163,9 +169,61 @@ internal static class RecordingChecks
 
     /// <summary>
     /// Whether the line is the first a client library sends on a new connection: AUTH, which MONITOR shows redacted, on a
-    /// server with a password, or HELLO, first without one and right after AUTH with one.
+    /// server with a password, or HELLO with its protocol version, first without one and right after AUTH with one. A
+    /// HELLO with no argument is the store's server check on a connection that is already open.
     /// </summary>
-    public static bool StartsConnection(MonitorLine line) => !line.IsLua && line.Command is "AUTH" or "HELLO";
+    public static bool StartsConnection(MonitorLine line) =>
+        !line.IsLua && (line.Command == "AUTH" || (line.Command == "HELLO" && line.Arguments.Count > 1));
+
+    /// <summary>
+    /// Whether a client's line is one of the store's server checks, which it sends once per connection before any other
+    /// call, and INFO once per health-check run: HELLO and INFO with no argument, the trivial script, INFO through a
+    /// script, and CONFIG GET of maxmemory-policy or appendonly. The client library's own HELLO and INFO carry arguments.
+    /// </summary>
+    public static bool IsDetection(MonitorLine line) =>
+        !line.IsLua
+        && (line.Command is "HELLO" or "INFO" ? line.Arguments.Count == 1
+            : line.Command == "EVAL" ? line.Arguments.Count == 3 && line.Arguments[1] is ProbeScript or InfoScript && line.Arguments[2] == "0"
+            : line.Command == "CONFIG" && line.Subcommand == "GET" && line.Arguments.Count == 3
+                && line.Arguments[2].ToLowerInvariant() is "maxmemory-policy" or "appendonly");
+
+    /// <summary>
+    /// The server checks among a client's lines, as text, without a bare HELLO that no INFO follows: the store sends one
+    /// alone when a late connection event makes it ask whether its connection is still the one it checked, and finds it
+    /// is. A check of a new connection is HELLO, INFO and the trivial script.
+    /// </summary>
+    public static IReadOnlyList<string> Checks(IReadOnlyList<MonitorLine> lines)
+    {
+        var checks = lines.Where(l => !l.IsLua && IsDetection(l)).ToList();
+        return
+        [
+            .. checks.Where((l, i) => !(l.Command == "HELLO" && (i + 1 == checks.Count || !ReadsInfo(checks[i + 1]))))
+                .Select(l => string.Join(' ', l.Arguments)),
+        ];
+    }
+
+    private static bool ReadsInfo(MonitorLine line) => line.Command == "INFO" || (line.Command == "EVAL" && line.Arguments[1] == InfoScript);
+
+    /// <summary>The lines without the store's server checks (<see cref="IsDetection"/>) and the commands their scripts ran.</summary>
+    public static IReadOnlyList<MonitorLine> WithoutDetection(IReadOnlyList<MonitorLine> lines)
+    {
+        var kept = new List<MonitorLine>(lines.Count);
+        var inDetection = false;
+        foreach (var line in lines)
+        {
+            if (!line.IsLua)
+            {
+                inDetection = IsDetection(line);
+            }
+
+            if (!inDetection)
+            {
+                kept.Add(line);
+            }
+        }
+
+        return kept;
+    }
 
     /// <summary>Everything the store's lines break, each with the line; empty when it followed every rule.</summary>
     /// <param name="lines">The recording, every client's lines in the order the server ran them.</param>
@@ -237,6 +295,12 @@ internal static class RecordingChecks
                     if (inMulti.Contains(connection))
                     {
                         Fail("TECH-54: a script ran between MULTI and EXEC.");
+                    }
+
+                    // The server check's scripts are no store call: no keys, no time, sent as EVAL on every connection.
+                    if (IsDetection(line))
+                    {
+                        break;
                     }
 
                     CheckScriptCall(i, attributed, Of(times, connection), Of(unanswered, connection), rules, Fail);
@@ -351,6 +415,16 @@ internal static class RecordingChecks
         if (parent < 0 || attributed[parent].Line.Command is not ("EVAL" or "EVALSHA"))
         {
             fail("TECH-58: a script command follows no EVAL or EVALSHA of the store.");
+        }
+        else if (IsDetection(attributed[parent].Line))
+        {
+            // The server check's INFO script runs INFO and nothing else; the trivial script runs no command.
+            if (!(line.Command == "INFO" && line.Arguments.Count == 1 && attributed[parent].Line.Arguments[1] == InfoScript))
+            {
+                fail($"TECH-69: the server check's script ran {line.Command}; only its INFO script runs a command, INFO.");
+            }
+
+            return;
         }
 
         if (line.Command == "TIME")

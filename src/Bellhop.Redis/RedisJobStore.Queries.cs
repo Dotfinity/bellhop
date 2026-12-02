@@ -72,7 +72,7 @@ internal sealed partial class RedisJobStore
             sources.Add([_keys.AllJobs]);
         }
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         if (await DriverAsync(database, sources).ConfigureAwait(false) is not { } driver)
         {
             return [];
@@ -140,7 +140,7 @@ internal sealed partial class RedisJobStore
             sources.Add([tagKey]);
         }
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         if (await DriverAsync(database, sources).ConfigureAwait(false) is not { } driver)
         {
             return [];

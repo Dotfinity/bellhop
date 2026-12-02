@@ -123,7 +123,7 @@ public sealed class WakeupTests(RedisServer server) : RedisTest(server)
     // A claim reads its queues' priorities first, and runs its script only when one has a ready list.
     private static bool IsClaim(MonitorLine line) =>
         (line.Command == "ZRANGE" && line.Arguments[1].EndsWith(":priorities", StringComparison.Ordinal))
-        || (line.Command is "EVALSHA" or "EVAL" && CallRecording.ScriptName(line) == "claim-job");
+        || (line.Command is "EVALSHA" or "EVAL" && !RecordingChecks.IsDetection(line) && CallRecording.ScriptName(line) == "claim-job");
 
     /// <summary>
     /// Waits until the client has subscribed to a wake channel and then claimed, and a little longer, so its worker waits

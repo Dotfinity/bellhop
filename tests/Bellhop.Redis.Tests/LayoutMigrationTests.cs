@@ -296,7 +296,8 @@ public sealed class LayoutMigrationTests(RedisServer server) : RedisTest(server)
         await host.StartAsync();
 
         host.Logged("SchemaMigrated").Should().BeEmpty();
-        (await Scope.RecordedAsync()).Should().NotContain(l => l.Command == "EVAL" || l.Command == "EVALSHA" || l.Command == "SET", "a node on the current layout takes no lock");
+        RecordingChecks.WithoutDetection(await Scope.RecordedAsync()).Should().NotContain(
+            l => l.Command == "EVAL" || l.Command == "EVALSHA" || l.Command == "SET", "a node on the current layout takes no lock");
     }
 
     // Layout version 1 is the only one, so a layout more than one version older than the expected one cannot arise yet;

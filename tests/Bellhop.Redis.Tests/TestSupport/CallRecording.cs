@@ -33,9 +33,12 @@ internal static class CallRecording
         return mine;
     }
 
-    /// <summary>The commands a client sent of the lines, without those the client library sends of its own.</summary>
+    /// <summary>
+    /// The commands a client sent of the lines, without those the client library sends of its own and the store's server
+    /// checks, which the first call on a connection makes before its own commands.
+    /// </summary>
     public static IReadOnlyList<MonitorLine> Sent(IReadOnlyList<AttributedLine> lines) =>
-        [.. lines.Select(l => l.Line).Where(l => !l.IsLua && !RecordingChecks.IsConnectionManagement(l))];
+        [.. RecordingChecks.WithoutDetection([.. lines.Select(l => l.Line)]).Where(l => !l.IsLua && !RecordingChecks.IsConnectionManagement(l))];
 
     /// <summary>The script calls the client sent of the lines: EVALSHA, or EVAL after NOSCRIPT.</summary>
     public static IReadOnlyList<MonitorLine> Scripts(IReadOnlyList<AttributedLine> lines) =>

@@ -122,7 +122,12 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
             {
                 // Set by the constructor of every connection that borrows no multiplexer. Cloned, as the client keeps
                 // and may change the options it connects with.
-                _connecting = ConnectionMultiplexer.ConnectAsync(_configuration!.Clone());
+                var configuration = _configuration!.Clone();
+
+                // The client refuses INFO and CONFIG without allowAdmin, and the store reads the server's persistence,
+                // eviction policy and memory with them. Only the store's own code sends on this multiplexer.
+                configuration.AllowAdmin = true;
+                _connecting = ConnectionMultiplexer.ConnectAsync(configuration);
                 ObserveFailure(_connecting);
             }
 

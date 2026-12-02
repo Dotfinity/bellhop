@@ -53,7 +53,7 @@ public sealed class ScriptCacheTests(RedisServer server) : RedisTest(server)
         var scripts = RedisScripts.All.ToDictionary(s => s.Source, s => s.Sha1, StringComparer.Ordinal);
         return
         [
-            .. (await Scope.RecordedAsync()).Skip(before).Where(l => l.Command is "EVAL" or "EVALSHA")
+            .. RecordingChecks.WithoutDetection([.. (await Scope.RecordedAsync()).Skip(before)]).Where(l => l.Command is "EVAL" or "EVALSHA")
                 .Select(l => l.Command == "EVALSHA" ? $"EVALSHA {l.Arguments[1]}" : $"EVAL {scripts[l.Arguments[1]]}"),
         ];
     }

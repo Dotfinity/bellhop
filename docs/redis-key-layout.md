@@ -241,9 +241,11 @@ The store sends only these commands, directly or inside its scripts, on database
 | Sets | SADD, SREM, SMEMBERS, SISMEMBER |
 | Pub/sub | PUBLISH, SUBSCRIBE, UNSUBSCRIBE |
 | Scripts and transactions | EVAL, EVALSHA, SCRIPT LOAD, MULTI and EXEC with no EVAL or EVALSHA between them |
-| Server | TIME, once per store call; HELLO and INFO, for detecting the server |
+| Server | TIME, once per store call; HELLO, INFO, `EVAL "return 1" 0` and CONFIG GET, for checking the server (below) |
 
-StackExchange.Redis also sends commands of its own when it connects, to keep the connection alive and to discover the topology: AUTH, HELLO, CLIENT SETNAME, CLIENT SETINFO, CLIENT ID, PING, ECHO, INFO, CONFIG GET, CLUSTER NODES, CLUSTER SLOTS, CLUSTER SHARDS, SENTINEL, ROLE, SUBSCRIBE to its own configuration channel and UNSUBSCRIBE, GET of its tie-breaker key, and QUIT. Of these, the store's own code sends only TIME, and UNSUBSCRIBE of its wake channels: of the namespace's once a claim's queues are subscribed, of a channel whose SUBSCRIBE failed, and of every one at dispose.
+StackExchange.Redis also sends commands of its own when it connects, to keep the connection alive and to discover the topology: AUTH, HELLO, CLIENT SETNAME, CLIENT SETINFO, CLIENT ID, PING, ECHO, INFO, CONFIG GET, CLUSTER NODES, CLUSTER SLOTS, CLUSTER SHARDS, SENTINEL, ROLE, SUBSCRIBE to its own configuration channel and UNSUBSCRIBE, GET of its tie-breaker key, and QUIT. Of these, the store's own code sends only TIME, INFO and CONFIG GET as below, and UNSUBSCRIBE of its wake channels: of the namespace's once a claim's queues are subscribed, of a channel whose SUBSCRIBE failed, and of every one at dispose.
+
+The store checks the server on every connection before its first call on it, and again after a lost connection or a change of roles: HELLO with no argument and INFO with no argument identify the family and version and read the persistence, eviction policy and replicas, and the trivial script `return 1`, sent as EVAL and never EVALSHA, probes scripting. CONFIG GET maxmemory-policy and CONFIG GET appendonly follow only when INFO lacks `maxmemory_policy` or `aof_enabled`. Each health-check run sends one INFO, and CONFIG GET appendonly when INFO lacks `aof_enabled`. StackExchange.Redis sends INFO and CONFIG only with allowAdmin, which the store sets on the multiplexer it opens; on a multiplexer the application gives it without allowAdmin, the store sends INFO as `EVAL "return redis.call('INFO')" 0` and no CONFIG GET.
 
 The store sends no MULTI: StackExchange.Redis sends SELECT with every transaction, so reads that must agree are made in one script or checked by the script that acts on them.
 

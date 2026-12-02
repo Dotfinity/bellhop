@@ -20,7 +20,7 @@ internal sealed partial class RedisJobStore
     {
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var names = await database.SetMembersAsync(_keys.RecurringJobs).ConfigureAwait(false);
         var jobs = await ReadRecurringAsync(database, names.Select(n => (string)n!)).ConfigureAwait(false);
         return [.. jobs.OrderBy(j => j.Name, StringComparer.Ordinal)];
@@ -37,7 +37,7 @@ internal sealed partial class RedisJobStore
         RecurringJobRecord.Validate(job, nameof(job));
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var reply = await WriteRecurringAsync(
             database, now, new RecurringScriptWrite("add", job.Name, null, job, RecurringOccurrenceSkipReason.Removed), "", ct).ConfigureAwait(false);
@@ -63,7 +63,7 @@ internal sealed partial class RedisJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var name = occurrence.RecurringJobName;
         for (var read = 1; ; read++)
@@ -103,7 +103,7 @@ internal sealed partial class RedisJobStore
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var names = (await database.SetMembersAsync(_keys.RecurringWaiting).ConfigureAwait(false)).Select(n => (string)n!).Order(StringComparer.Ordinal);
         var decisions = new List<OccurrenceDecision>();
@@ -128,7 +128,7 @@ internal sealed partial class RedisJobStore
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         return RedisOccurrences.All(recurringJobName, await database.HashGetAllAsync(_keys.Occurrences(recurringJobName)).ConfigureAwait(false));
     }
 
@@ -145,7 +145,7 @@ internal sealed partial class RedisJobStore
         ArgumentNullException.ThrowIfNull(recurringJobName);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var holder = database.HashGetAsync(_keys.RecurringNames, recurringJobName);
         var outcome = database.HashGetAllAsync(_keys.Outcome(recurringJobName));
         var held = await holder.ConfigureAwait(false);
@@ -164,7 +164,7 @@ internal sealed partial class RedisJobStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var names = await database.SortedSetRangeByScoreAsync(_keys.RecurringDue, double.NegativeInfinity, now, take: maxCount).ConfigureAwait(false);
         var jobs = await ReadRecurringAsync(database, names.Select(n => (string)n!)).ConfigureAwait(false);
@@ -191,7 +191,7 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var read = write.Read;
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var reply = await WriteRecurringAsync(
             database,
@@ -244,7 +244,7 @@ internal sealed partial class RedisJobStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var ids = await database.SortedSetRangeByScoreAsync(_keys.Misses, after, double.PositiveInfinity, Exclude.Start, take: maxCount).ConfigureAwait(false);
         if (ids.Length == 0)
         {
@@ -276,7 +276,7 @@ internal sealed partial class RedisJobStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var before = now - RedisText.Microseconds(retention);
         var removed = 0;

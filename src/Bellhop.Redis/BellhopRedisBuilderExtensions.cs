@@ -26,7 +26,21 @@ namespace Bellhop;
 /// </para>
 /// <para>
 /// The store runs every part of the job lifecycle, each state change as one Lua script; docs/redis-key-layout.md
-/// lists its keys, scripts and channels. It does not yet check the server's durability and eviction settings.
+/// lists its keys, scripts and channels.
+/// </para>
+/// <para>
+/// On every connection, and again after a lost connection or a failover, the store identifies the server's family and
+/// version with HELLO and INFO and probes scripting with a trivial script before any other call; the startup summary
+/// names the server. A node does not start on a server that cannot run scripts, or whose maxmemory-policy is anything but
+/// noeviction, as eviction can silently delete job data. The store warns when the server writes no append-only file, so
+/// acknowledged jobs can be lost in a crash, and notes that replication is asynchronous when replicas are connected; a
+/// running node that reconnects to an evicting server logs an error. The health check reports the server's persistence
+/// mode and memory use, and Degraded above <see cref="RedisStoreOptions.MemoryDegradedShare"/> of its maxmemory.
+/// </para>
+/// <para>
+/// The store reads INFO and CONFIG GET, which StackExchange.Redis sends only with allowAdmin: it sets allowAdmin on the
+/// multiplexer it opens. On a multiplexer the application gives it without allowAdmin, it reads INFO through a script
+/// and cannot read CONFIG, so a setting INFO lacks is logged as unknown.
 /// </para>
 /// </remarks>
 public static class BellhopRedisBuilderExtensions

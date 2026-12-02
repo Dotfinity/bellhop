@@ -41,7 +41,7 @@ internal sealed partial class RedisJobStore
 
         var queues = claim.Queues.Distinct(StringComparer.Ordinal).ToList();
         _wakeups.Claimed(queues);
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var controls = database.HashGetAsync(
             _keys.Processing,
@@ -115,7 +115,7 @@ internal sealed partial class RedisJobStore
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         RequireRepresentable(now, leaseDuration, nameof(leaseDuration));
         var fields = await database.HashGetAsync(

@@ -29,7 +29,7 @@ internal sealed partial class RedisJobStore
             return null;
         }
 
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
 
         // A continuation has no time to reschedule, so a held key returns its holder whatever the policy.
@@ -65,7 +65,7 @@ internal sealed partial class RedisJobStore
         }
 
         ct.ThrowIfCancellationRequested();
-        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
 
         // A chain step has no time to reschedule, so only DuplicatePolicy.Error differs from ignoring the held key.

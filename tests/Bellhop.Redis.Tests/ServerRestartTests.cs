@@ -48,13 +48,13 @@ public sealed class ServerRestartTests(DedicatedRedisServer server) : IClassFixt
             "the store reconnected");
 
         var applied = await store.MigrateAsync(Ct);
-        var afterRestart = (await scope.RecordedAsync()).Where(l => l.Command is "EVAL" or "EVALSHA").Select(l => l.Command).ToList();
+        var afterRestart = RecordingChecks.WithoutDetection(await scope.RecordedAsync()).Where(l => l.Command is "EVAL" or "EVALSHA").Select(l => l.Command).ToList();
         var again = await store.MigrateAsync(Ct);
 
         applied.Select(m => m.Version).Should().Equal([1], "the store migrated the empty server again");
         afterRestart.Should().Equal(["EVALSHA", "EVAL", "EVALSHA", "EVAL"], "each script was loaded once, after the server answered NOSCRIPT");
         again.Should().BeEmpty();
-        (await scope.RecordedAsync()).Where(l => l.Command is "EVAL" or "EVALSHA").Select(l => l.Command)
+        RecordingChecks.WithoutDetection(await scope.RecordedAsync()).Where(l => l.Command is "EVAL" or "EVALSHA").Select(l => l.Command)
             .Should().Equal(["EVALSHA", "EVAL", "EVALSHA", "EVAL", "EVALSHA"], "the next call used EVALSHA alone");
         (await scope.ViolationsAsync()).Should().BeEmpty();
     }

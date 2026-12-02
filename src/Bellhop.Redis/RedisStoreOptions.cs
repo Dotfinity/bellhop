@@ -24,4 +24,17 @@ public sealed class RedisStoreOptions
     /// value that is not positive fails the host's start with a message that names this option.
     /// </remarks>
     public TimeSpan? StaleNodeAge { get; set; }
+
+    /// <summary>
+    /// The share of the server's maxmemory above which the health check reports the node Degraded, as a fraction: 0.8,
+    /// the default, for 80%. It warns before the server reaches maxmemory, where it refuses writes.
+    /// </summary>
+    /// <remarks>
+    /// The health check compares INFO's used_memory with this share of maxmemory on every run. It has no effect while the
+    /// server sets no maxmemory (0, no limit). A value that is not above 0 and at most 1 fails the host's start with a
+    /// message that names this option.
+    /// </remarks>
+    public double MemoryDegradedShare { get; set; } = DefaultMemoryDegradedShare;
+
+    internal const double DefaultMemoryDegradedShare = 0.8;
 }
