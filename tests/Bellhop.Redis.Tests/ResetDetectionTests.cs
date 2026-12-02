@@ -70,25 +70,20 @@ public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server),
         await Reconnections.KillAndReconnectAsync(Server.AdminServer, name, await store.Connection.GetMultiplexerAsync(Ct));
         store.Readiness.State.Should().Be(RedisStoreState.Connecting, "a lost connection marks the store connecting, also from Reconciling");
         await Reconnections.UntilAnsweredAsync(store);
-        await IdleClaimAsync(store);
+        var rejoinedAt = (await GenerationCallsAsync(store)).Should().ContainSingle().Which.Time;
         var joined = _logs.Entries.Where(e => e.EventId.Name == "StoreReconciliationJoined").Should().ContainSingle().Which;
         store.Readiness.State.Should().Be(RedisStoreState.Reconciling);
-        var rejoinedAt = await Server.ServerMicrosecondsAsync();
         store.Reseeded(stale);
-        await Task.Delay(LeaseDuration, Ct);
+        await UntilServerTimeAsync(rejoinedAt + LeaseMicroseconds);
         await IdleClaimAsync(store);
         var notReseeded = store.Readiness.State;
         store.Reseeded(store.ReseedPassStarting());
-        await Polling.UntilAsync(async () =>
-        {
-            await IdleClaimAsync(store);
-            return store.Readiness.State == RedisStoreState.Ready;
-        }, "the store cleared the flag");
+        var clearedAt = await ClearedAtAsync(store);
 
         joined.Value("Marker").Should().Be(reset.Marker);
         notReseeded.Should().Be(RedisStoreState.Reconciling, "the pass stamped before the rejoin re-seeded nothing of it");
         (await Scope.GenerationAsync()).Should().Be(reset with { Reconciling = null });
-        (await Server.ServerMicrosecondsAsync()).Should().BeGreaterThanOrEqualTo(rejoinedAt + LeaseMicroseconds);
+        clearedAt.Should().BeGreaterThanOrEqualTo(rejoinedAt + LeaseMicroseconds, "the wait counts from the rejoin");
         _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Should().ContainSingle("the rejoin reports nothing");
         _logs.Entries.Where(e => e.EventId.Name == "ServerDetected").Should().HaveCount(2);
         ServerWarnings().Count.Should().Be(2 * warnings, "the server's warnings are logged once per connection and not when the store leaves Reconciling");
@@ -110,17 +105,12 @@ public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server),
         var reset = await Scope.GenerationAsync();
         await detector.DisposeAsync();
 
-        await IdleClaimAsync(other);
-        var joinedAt = await Server.ServerMicrosecondsAsync();
+        var joinedAt = (await GenerationCallsAsync(other)).Should().ContainSingle().Which.Time;
         other.Reseeded(other.ReseedPassStarting());
-        await Polling.UntilAsync(async () =>
-        {
-            await IdleClaimAsync(other);
-            return other.Readiness.State == RedisStoreState.Ready;
-        }, "the other worker cleared the flag");
+        var clearedAt = await ClearedAtAsync(other);
 
         (await Scope.GenerationAsync()).Should().Be(reset with { Reconciling = null });
-        (await Server.ServerMicrosecondsAsync()).Should().BeGreaterThanOrEqualTo(joinedAt + LeaseMicroseconds - 1_000, "it waited its own LeaseDuration");
+        clearedAt.Should().BeGreaterThanOrEqualTo(joinedAt + LeaseMicroseconds, "it waited its own LeaseDuration from its join");
         _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Should().ContainSingle();
         _logs.Entries.Where(e => e.EventId.Name == "StoreReconciliationJoined").Should().ContainSingle();
     }
@@ -199,6 +189,41 @@ public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server),
 
     private static Task IdleClaimAsync(RedisJobStore store) =>
         store.ClaimJobAsync(new JobClaim(Node, ["idle"], ["PlainJob"], Lease), TestContext.Current.CancellationToken);
+
+    /// <summary>One idle claim: the call time and mode of each generation script it ran, from the server's recording.</summary>
+    private async Task<List<(long Time, string Mode)>> GenerationCallsAsync(RedisJobStore store)
+    {
+        var lines = await CallRecording.RecordAsync(Scope, () => IdleClaimAsync(store));
+        return [.. CallRecording.Scripts(lines).Where(l => CallRecording.ScriptName(l) == "generation")
+            .Select(l => (CallRecording.Time(l), l.Arguments[4 + int.Parse(l.Arguments[2], System.Globalization.CultureInfo.InvariantCulture)]))];
+    }
+
+    /// <summary>Claims until the store clears the flag; the call time of the clear that did.</summary>
+    private async Task<long> ClearedAtAsync(RedisJobStore store)
+    {
+        long? cleared = null;
+        await Polling.UntilAsync(async () =>
+        {
+            var calls = await GenerationCallsAsync(store);
+            if (store.Readiness.State == RedisStoreState.Ready)
+            {
+                cleared = calls.Single(c => c.Mode == "clear").Time;
+                return true;
+            }
+
+            await Task.Delay(50, Ct);
+            return false;
+        }, "the store cleared the flag");
+        return cleared!.Value;
+    }
+
+    private async Task UntilServerTimeAsync(long microseconds)
+    {
+        while (await Server.ServerMicrosecondsAsync() < microseconds)
+        {
+            await Task.Delay(50, Ct);
+        }
+    }
 
     private List<int> ServerWarnings() => [.. _logs.Entries.Where(e => e.EventId.Id is 4308 or 4309 or 4310).Select(e => e.EventId.Id)];
 }

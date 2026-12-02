@@ -28,15 +28,13 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         await host.StartAsync();
         var store = (RedisJobStore)host.Store;
         await Polling.UntilAsync(() => Task.FromResult(store.Generation.LastSeen is not null), "the worker's first claim read the marker");
-        await Task.Delay(300, Ct);
         await Scope.RemoveGenerationAsync();
+        var step = TimeSpan.FromMilliseconds(100);
 
-        var lines = await CallRecording.RecordAsync(Scope, async () =>
-        {
-            host.Clock.Advance(TimeSpan.FromSeconds(1));
-            await Polling.UntilAsync(async () => !(await Scope.GenerationAsync()).IsMissing, "the worker wrote a marker", TimeSpan.FromSeconds(10));
-        });
+        var elapsed = TimeSpan.Zero;
+        var lines = await CallRecording.RecordAsync(Scope, async () => elapsed = await StepUntilMarkerAsync(host, step));
 
+        elapsed.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(1) + step, "the claim loop reads the marker every PollInterval");
         Writer(lines).Should().Be("generation", "the idle claim read the marker with the generation script");
         host.Logged("StoreWasReset").Should().ContainSingle("the node had seen a marker, so the write is REQ-507's");
         (await Scope.GenerationAsync()).IsFlagged.Should().BeTrue();
@@ -52,16 +50,14 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         await host.StartAsync();
         await host.Client.EnqueueAsync(new HeldJob(), ct: Ct);
         await DriveUntilAsync(host, () => Task.FromResult(hold.Started.Task.IsCompleted), "the held job started");
-        await Task.Delay(300, Ct);
         await Scope.RemoveGenerationAsync();
+        var step = TimeSpan.FromMilliseconds(50);
 
-        var lines = await CallRecording.RecordAsync(Scope, async () =>
-        {
-            host.Clock.Advance(TimeSpan.FromSeconds(20));
-            await Polling.UntilAsync(async () => !(await Scope.GenerationAsync()).IsMissing, "the worker wrote a marker", TimeSpan.FromSeconds(10));
-        });
+        var elapsed = TimeSpan.Zero;
+        var lines = await CallRecording.RecordAsync(Scope, async () => elapsed = await StepUntilMarkerAsync(host, step));
         hold.Release.SetResult();
 
+        elapsed.Should().BeLessThanOrEqualTo((TimeSpan.FromSeconds(1) / 3) + step, "the lease is renewed every LeaseDuration / 3, the HeartbeatInterval");
         Writer(lines).Should().Be("renew-lease", "with no slot free the lease renewal is the read that finds the marker missing");
         host.Logged("StoreWasReset").Should().ContainSingle();
     }
@@ -210,6 +206,32 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
     }
 
     private static Task DriveUntilAsync(RedisHost host, Func<Task<bool>> done, string what) => DriveUntilAsync([host], done, what);
+
+    /// <summary>
+    /// Moves the host's clock on by <paramref name="step"/> at a time until the marker exists, giving the node a quarter
+    /// of a second of real time after each step to make the call it fell due for; how far the clock moved.
+    /// </summary>
+    private async Task<TimeSpan> StepUntilMarkerAsync(RedisHost host, TimeSpan step)
+    {
+        var start = host.Clock.GetUtcNow();
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        while (true)
+        {
+            host.Clock.Advance(step);
+            var settled = DateTime.UtcNow + TimeSpan.FromMilliseconds(250);
+            while (DateTime.UtcNow < settled)
+            {
+                if (!(await Scope.GenerationAsync()).IsMissing)
+                {
+                    return host.Clock.GetUtcNow() - start;
+                }
+
+                await Task.Delay(10, Ct);
+            }
+
+            DateTime.UtcNow.Should().BeBefore(deadline, "a worker writes the marker");
+        }
+    }
 
     /// <summary>Moves the hosts' clocks on a step at a time, letting real time pass between steps, until the condition holds.</summary>
     private static Task DriveUntilAsync(IReadOnlyList<RedisHost> hosts, Func<Task<bool>> done, string what) =>

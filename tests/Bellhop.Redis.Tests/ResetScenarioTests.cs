@@ -8,7 +8,7 @@ namespace Bellhop.Redis.Tests;
 /// The scenarios of a reset: a new server initialised by the first worker, without a report, and claims allowed once
 /// its reconciliation ends; a restore from an older copy reported by the worker that saw a later value; and a client-only
 /// node that saw the marker, which never starts a reconciliation when the marker goes. The node's clock is a fake the
-/// test moves to drive its loops; the reconciliation's wait, one second of LeaseDuration, passes in real time on the
+/// test moves to drive its loops; the reconciliation's wait, three seconds of LeaseDuration, passes in real time on the
 /// server's clock.
 /// </summary>
 public sealed class ResetScenarioTests(RedisServer server) : RedisTest(server)
@@ -26,12 +26,16 @@ public sealed class ResetScenarioTests(RedisServer server) : RedisTest(server)
         await Scope.RemoveGenerationAsync();
         await using var host = RedisHost.Create(
             b => b.UseRedis(Scope.ConnectionString(), o => o.KeyPrefix = Scope.Prefix).AddWorker(),
-            new Dictionary<string, string?> { ["Bellhop:LeaseDuration"] = "00:00:01" });
+            new Dictionary<string, string?> { ["Bellhop:LeaseDuration"] = "00:00:03" });
         await host.StartAsync();
         var store = (RedisJobStore)host.Store;
 
-        await DriveUntilAsync(host, async () => !(await Scope.GenerationAsync()).IsMissing, "the worker wrote the first marker");
-        var first = await Scope.GenerationAsync();
+        // The hash as the read that first saw it found it, before the reconciliation could end and an advance follow.
+        GenerationHash? first = null;
+        await DriveUntilAsync(
+            host,
+            async () => (first = await Scope.GenerationAsync()) is { IsMissing: false },
+            "the worker wrote the first marker");
         var id = (await host.Client.EnqueueAsync(new PlainJob("ada@example.com", 1), ct: Ct)).JobId;
         var flaggedWhileEnqueued = 0;
         await DriveUntilAsync(
@@ -53,7 +57,7 @@ public sealed class ResetScenarioTests(RedisServer server) : RedisTest(server)
             },
             "the job ran after the reconciliation");
 
-        (first.Marker, first.Reconciling).Should().Be((0L, 0L), "the first marker has the lowest value, flagged as reconciling");
+        (first!.Marker, first.Reconciling).Should().Be((0L, 0L), "the first marker has the lowest value, flagged as reconciling");
         first.LastReset.Should().BePositive("its last reset is the server's time");
         flaggedWhileEnqueued.Should().BePositive("the job waited while the first marker was flagged");
         var last = await Scope.GenerationAsync();

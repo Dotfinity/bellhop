@@ -26,15 +26,17 @@ public sealed class MarkerAdvanceTests(RedisServer server) : RedisTest(server), 
     [Trait("Req", "REQ-527")]
     public async Task AReadyWorker_AdvancesTheMarker_OnceTheIntervalHasPassedSinceTheValueItSaw_AndLeavesTheLastResetAsItIs()
     {
+        // Three seconds, so the store's first claim, its connection and server check included, surely reads before it.
+        var interval = TimeSpan.FromSeconds(3);
         using var factory = Factory();
-        var store = Worker(factory);
+        var store = Worker(factory, interval);
         var seeded = await Scope.GenerationAsync();
         var seen = seeded.Marker!.Value;
 
         var calls = await ClaimUntilAsync(store, c => c.Mode == "advance");
 
         var advance = calls[^1];
-        advance.Time.Should().BeGreaterThanOrEqualTo(seen + IntervalMicroseconds);
+        advance.Time.Should().BeGreaterThanOrEqualTo(seen + RedisText.Microseconds(interval));
         calls.SkipLast(1).Should().NotBeEmpty().And.AllSatisfy(c => c.Mode.Should().Be("read", "the interval had not passed"));
         (await Scope.GenerationAsync()).Should().Be(seeded with { Marker = advance.Time }, "the advance moves the value to the server's time alone");
         store.Generation.LastSeen.Should().Be(advance.Time, "the advancing node remembers the value it wrote");
@@ -179,9 +181,9 @@ public sealed class MarkerAdvanceTests(RedisServer server) : RedisTest(server), 
 
     private ILoggerFactory Factory() => LoggerFactory.Create(b => b.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
 
-    private RedisJobStore Worker(ILoggerFactory factory)
+    private RedisJobStore Worker(ILoggerFactory factory, TimeSpan? interval = null)
     {
-        var store = Scope.CreateStore(loggerFactory: factory, recurringReconcileInterval: Interval);
+        var store = Scope.CreateStore(loggerFactory: factory, recurringReconcileInterval: interval ?? Interval);
         store.WorkerStarting();
         return store;
     }

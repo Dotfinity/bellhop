@@ -59,7 +59,7 @@ public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(serve
             await Scope.RemoveGenerationAsync();
         }
 
-        await using var host = WorkerHost("00:00:01");
+        await using var host = WorkerHost("00:00:03");
         await host.StartAsync();
         var store = (RedisJobStore)host.Store;
         if (!newServer)
