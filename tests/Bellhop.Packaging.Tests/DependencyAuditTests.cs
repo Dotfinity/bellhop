@@ -282,6 +282,114 @@ public sealed class DependencyAuditTests
         DependencyAudit.SignalRViolations("Bellhop.Dashboard", Read(assets)).Should().BeEmpty();
     }
 
+    [Theory]
+    [Trait("Req", "TECH-52")]
+    [InlineData("3.4.20")]
+    [InlineData("3.4.35")]
+    [InlineData("3.5.0")]
+    [InlineData("4.0.1")]
+    public void StackExchangeRedisFrom3_4_20_WithItsOwnDependencies_InTheRedisStore_Passes(string version)
+    {
+        var assets = WithVersion(
+            Assets(
+                direct: ["StackExchange.Redis"],
+                packages: new()
+                {
+                    ["StackExchange.Redis"] = ["RESPite", "System.IO.Hashing", "Microsoft.Extensions.Logging.Abstractions"],
+                    ["RESPite"] = [],
+                    ["System.IO.Hashing"] = [],
+                    ["Microsoft.Extensions.Logging.Abstractions"] = [],
+                }),
+            "StackExchange.Redis",
+            version);
+
+        DependencyAudit.RedisClientViolations(DependencyAudit.RedisPackage, Read(assets)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-52")]
+    [InlineData("3.4.19")]
+    [InlineData("3.4.20-preview.1")]
+    [InlineData("2.8.58")]
+    public void StackExchangeRedisBelow3_4_20_InTheRedisStore_Fails(string version)
+    {
+        var assets = WithVersion(Assets(direct: ["StackExchange.Redis"], packages: new() { ["StackExchange.Redis"] = [] }), "StackExchange.Redis", version);
+
+        DependencyAudit.RedisClientViolations(DependencyAudit.RedisPackage, Read(assets)).Should().ContainSingle()
+            .Which.Should().Be($"TECH-52: Bellhop.Redis resolves StackExchange.Redis {version}, below 3.4.20.");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-52")]
+    public void RedisStoreWithoutStackExchangeRedis_Fails()
+    {
+        var assets = Assets(direct: ["Microsoft.Extensions.Logging.Abstractions"], packages: new() { ["Microsoft.Extensions.Logging.Abstractions"] = [] });
+
+        DependencyAudit.RedisClientViolations(DependencyAudit.RedisPackage, Read(assets)).Should().ContainSingle()
+            .Which.Should().Contain("does not depend on StackExchange.Redis");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-52")]
+    [InlineData("NRedisStack")]
+    [InlineData("ServiceStack.Redis")]
+    [InlineData("CSRedisCore")]
+    [InlineData("FreeRedis")]
+    [InlineData("Valkey.Glide")]
+    [InlineData("BeetleX.Redis")]
+    [InlineData("Microsoft.Extensions.Caching.StackExchangeRedis")]
+    public void AnotherRedisClientInTheRedisStore_DirectOrTransitive_Fails(string id)
+    {
+        var direct = Assets(direct: ["StackExchange.Redis", id], packages: new() { ["StackExchange.Redis"] = [], [id] = [] });
+        var transitive = Assets(
+            direct: ["StackExchange.Redis", "Some.Library"],
+            packages: new() { ["StackExchange.Redis"] = [], ["Some.Library"] = [id], [id] = [] });
+
+        foreach (var assets in new[] { direct, transitive })
+        {
+            DependencyAudit.RedisClientViolations(DependencyAudit.RedisPackage, Read(WithVersion(assets, "StackExchange.Redis", "3.4.35")))
+                .Should().ContainSingle().Which.Should().Be($"TECH-52: Bellhop.Redis depends on the Redis client {id} 1.0.0; it reaches the server through StackExchange.Redis alone.");
+        }
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-52")]
+    [InlineData("Bellhop")]
+    [InlineData("Bellhop.PostgreSql")]
+    [InlineData("Bellhop.Dashboard")]
+    public void RedisClientInAnyOtherPackage_Fails_NamingTheOnePackageThatTalksToRedis(string packageId)
+    {
+        var assets = Assets(direct: ["Some.Cache"], packages: new() { ["Some.Cache"] = ["StackExchange.Redis"], ["StackExchange.Redis"] = [] });
+
+        DependencyAudit.RedisClientViolations(packageId, Read(assets)).Should().ContainSingle()
+            .Which.Should().Be($"TECH-52: {packageId} depends on the Redis client StackExchange.Redis 1.0.0; only Bellhop.Redis talks to Redis.");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-52")]
+    public void PackageWithoutARedisClient_Passes()
+    {
+        var assets = Assets(direct: ["Npgsql"], packages: new() { ["Npgsql"] = ["System.IO.Hashing"], ["System.IO.Hashing"] = [] });
+
+        DependencyAudit.RedisClientViolations("Bellhop.PostgreSql", Read(assets)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-52")]
+    [InlineData("3.4.35", "3.4.35")]
+    [InlineData("[3.4.35, )", "3.4.35")]
+    [InlineData("[3.4.20,4.0.0)", "3.4.20")]
+    [InlineData("(3.4.20, )", "3.4.20")]
+    [InlineData("[3.4.35]", "3.4.35")]
+    [InlineData("(, 4.0.0)", null)]
+    public void LowerBound_IsTheRangesMinimum(string range, string? lower)
+    {
+        DependencyAudit.LowerBound(range).Should().Be(lower);
+    }
+
+    private static string WithVersion(string assets, string id, string version) =>
+        assets.Replace($"\"{id}/1.0.0\"", $"\"{id}/{version}\"", StringComparison.Ordinal);
+
     private static RuntimeDependencies Read(string assets) =>
         DependencyAudit.ReadRuntimeDependencies(assets, (_, _) => Microsoft);
 

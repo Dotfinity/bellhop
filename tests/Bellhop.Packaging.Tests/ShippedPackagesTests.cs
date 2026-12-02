@@ -154,6 +154,29 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
     }
 
     [Fact]
+    [Trait("Req", "TECH-52")]
+    [Trait("Req", "TECH-70")]
+    [Trait("Req", "TECH-124")]
+    [Trait("Req", "TECH-50")]
+    public void RedisStore_ShipsAsBellhopRedis_OnTheCoreAtItsOwnVersion_AndStackExchangeRedisFrom3_4_20()
+    {
+        var package = Packages.Should().ContainSingle(p => p.Id == DependencyAudit.RedisPackage).Subject;
+
+        package.Dependencies.Where(d => d.Id == "Bellhop").Should().NotBeEmpty()
+            .And.OnlyContain(d => d.VersionRange == $"[{package.Version}]", "first-party packages pin each other exactly");
+        package.Dependencies.Where(d => d.Id == DependencyAudit.RedisClient).Should().NotBeEmpty()
+            .And.OnlyContain(d => DependencyAudit.IsAtLeast(DependencyAudit.LowerBound(d.VersionRange), DependencyAudit.RedisClientMinimum));
+        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.Redis.dll", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-52")]
+    public void RedisStore_ResolvesStackExchangeRedisFrom3_4_20_AndNoOtherClient_AndNoOtherPackageDependsOnARedisClient() =>
+        Repository.PackableProjects
+            .SelectMany(p => DependencyAudit.RedisClientViolations(Path.GetFileNameWithoutExtension(p), RuntimeDependenciesOf(p)))
+            .Should().BeEmpty();
+
+    [Fact]
     [Trait("Req", "TECH-102")]
     [Trait("Req", "TECH-103")]
     [Trait("Req", "TECH-124")]

@@ -143,6 +143,75 @@ public static class DependencyAudit
             .DistinctBy(p => p.Id, StringComparer.OrdinalIgnoreCase)
             .Select(p => $"TECH-89: {packageId} depends on {p.Id} {p.Version}; the dashboard's live updates use Server-Sent Events, not SignalR.");
 
+    /// <summary>The Redis store's package, the one first-party package that may depend on a Redis client.</summary>
+    public const string RedisPackage = "Bellhop.Redis";
+
+    /// <summary>The Redis store's client library.</summary>
+    public const string RedisClient = "StackExchange.Redis";
+
+    /// <summary>The oldest StackExchange.Redis the Redis store runs on.</summary>
+    public static Version RedisClientMinimum { get; } = new(3, 4, 20);
+
+    /// <summary>
+    /// The Redis store reaches the server through StackExchange.Redis 3.4.20 or later and no other client, and no other
+    /// package depends on a Redis client at all. StackExchange.Redis's own dependencies (RESPite, System.IO.Hashing) are
+    /// no client; any id naming Redis or Valkey is one, a caching package built on a client included.
+    /// </summary>
+    public static IEnumerable<string> RedisClientViolations(string packageId, RuntimeDependencies dependencies)
+    {
+        var isRedisStore = packageId.Equals(RedisPackage, StringComparison.OrdinalIgnoreCase);
+        var clients = dependencies.Packages.Where(p => IsRedisClient(p.Id)).DistinctBy(p => (p.Id, p.Version)).ToList();
+        if (isRedisStore && !clients.Any(p => p.Id.Equals(RedisClient, StringComparison.OrdinalIgnoreCase)))
+        {
+            yield return $"TECH-52: {packageId} does not depend on {RedisClient}, the Redis store's client.";
+        }
+
+        foreach (var client in clients)
+        {
+            if (!isRedisStore)
+            {
+                yield return $"TECH-52: {packageId} depends on the Redis client {client.Id} {client.Version}; only {RedisPackage} talks to Redis.";
+            }
+            else if (!client.Id.Equals(RedisClient, StringComparison.OrdinalIgnoreCase))
+            {
+                yield return $"TECH-52: {packageId} depends on the Redis client {client.Id} {client.Version}; it reaches the server through {RedisClient} alone.";
+            }
+            else if (!IsAtLeast(client.Version, RedisClientMinimum))
+            {
+                yield return $"TECH-52: {packageId} resolves {RedisClient} {client.Version}, below {RedisClientMinimum}.";
+            }
+        }
+    }
+
+    /// <summary>The lower bound of a NuGet version range: "3.4.35" and "[3.4.35, )" both give 3.4.35; null when it has none.</summary>
+    public static string? LowerBound(string range)
+    {
+        var text = range.Trim();
+        if (text.StartsWith('(') || (text.StartsWith('[') && text.Contains(',', StringComparison.Ordinal)))
+        {
+            text = text[1..text.IndexOf(',', StringComparison.Ordinal)].Trim();
+            return text.Length == 0 ? null : text;
+        }
+
+        return text.Trim('[', ']');
+    }
+
+    /// <summary>Whether a NuGet version is at least <paramref name="minimum"/>; a prerelease of the minimum itself is not.</summary>
+    public static bool IsAtLeast(string? version, Version minimum)
+    {
+        if (version is null)
+        {
+            return false;
+        }
+
+        var release = version.Split('-', '+')[0];
+        return Version.TryParse(release, out var parsed)
+            && (parsed > minimum || (parsed == minimum && !version.Contains('-', StringComparison.Ordinal)));
+    }
+
+    private static bool IsRedisClient(string id) =>
+        id.Contains("Redis", StringComparison.OrdinalIgnoreCase) || id.Contains("Valkey", StringComparison.OrdinalIgnoreCase);
+
     public static Func<string, string, string?> AuthorsFromPackageFolders(string assetsJson)
     {
         using var document = JsonDocument.Parse(assetsJson);
