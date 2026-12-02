@@ -118,6 +118,12 @@ internal static partial class RedisLog
             "{Marker}): claims and recurring occurrences resume.")]
     public static partial void StoreReconciled(ILogger logger, string @namespace, long marker);
 
+    [LoggerMessage(EventId = 4319, EventName = "GenerationDutyFailed", Level = LogLevel.Warning,
+        Message = "This node recorded its heartbeat in the Redis store in the namespace {Namespace}, but the duty of the " +
+            "generation marker that follows it failed: ending a reconciliation that was due, or moving the marker forward. " +
+            "The heartbeat stands; the node's next claim or heartbeat runs the duty again.")]
+    public static partial void GenerationDutyFailed(ILogger logger, string @namespace, Exception exception);
+
     [LoggerMessage(EventId = 4330, EventName = "WakeupNotPublished", Level = LogLevel.Warning,
         Message = "This node could not publish a Redis wake-up after a store write. The job store is not affected: other " +
             "nodes find the work it made available at their next poll, within PollInterval. The node goes on publishing " +

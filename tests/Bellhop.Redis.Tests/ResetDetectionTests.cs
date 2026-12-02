@@ -2,6 +2,7 @@ using Bellhop.Nodes;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
+using StackExchange.Redis;
 
 namespace Bellhop.Redis.Tests;
 
@@ -10,7 +11,8 @@ namespace Bellhop.Redis.Tests;
 /// FLUSHALL would delete them: after a reconnection the first read still reports it; a reconnection while Reconciling
 /// makes the store Connecting, and the next read joins the value again and restarts the wait; a worker that joins the
 /// value of a detector that stopped clears it after its own wait; and while reconciling, heartbeats write the node's
-/// registration and its namespace in the register again. Real time, with LeaseDuration lowered to one second.
+/// registration and its namespace in the register again, and a heartbeat whose marker duty fails stands and leaves the
+/// duty to the next call. Real time, with LeaseDuration lowered to one second.
 /// </summary>
 public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server), IDisposable
 {
@@ -140,6 +142,44 @@ public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server),
 
         (await store.GetNodesAsync(Ct)).Should().ContainSingle().Which.Node.Should().Be(Node);
         (await Server.AdminDatabase.SetMembersAsync(store.Keys.Namespaces)).Select(m => (string)m!).Should().Equal(StoreNamespace.Default);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-509")]
+    public async Task AHeartbeatWhoseMarkerDutyFails_IsRecordedAndLogsTheFailure_AndTheNextCallRunsTheDutyAgain()
+    {
+        using var factory = Factory();
+        var failing = false;
+        var hooked = HookedMultiplexer.Wrap(await Scope.ConnectAsync(), beforeScript: keys =>
+            Volatile.Read(ref failing) && keys is [var only] && only == Scope.GenerationKey()
+                ? throw new RedisConnectionException(ConnectionFailureType.SocketFailure, CommandFlags.None, "The connection dropped.", null, CommandStatus.Unknown)
+                : Task.CompletedTask);
+        var store = Scope.Own(new RedisJobStore(
+            new RedisConnection(hooked), Scope.Options(), new FakeTimeProvider(), factory, StoreNamespace.Default,
+            new BellhopOptions { LeaseDuration = LeaseDuration }, Scope.TimeOffset));
+        store.WorkerStarting();
+        await IdleClaimAsync(store);
+        await Scope.RemoveGenerationAsync();
+        await IdleClaimAsync(store);
+        store.Reseeded(store.ReseedPassStarting());
+        Scope.PassTime(LeaseDuration);
+        Volatile.Write(ref failing, true);
+
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct);
+
+        var failed = _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "GenerationDutyFailed").Which;
+        (failed.EventId.Id, failed.Level).Should().Be((4319, LogLevel.Warning));
+        failed.Value("Namespace").Should().Be(StoreNamespace.Default);
+        failed.Exception.Should().BeOfType<RedisConnectionException>();
+        (await store.GetNodesAsync(Ct)).Should().ContainSingle().Which.Node.Should().Be(Node, "the heartbeat was recorded before the duty");
+        store.Readiness.State.Should().Be(RedisStoreState.Reconciling, "the clear did not run");
+
+        Volatile.Write(ref failing, false);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct);
+
+        store.Readiness.State.Should().Be(RedisStoreState.Ready);
+        _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "StoreReconciled");
+        _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "GenerationDutyFailed", "the duty ran again and passed");
     }
 
     public void Dispose() => _logs.Dispose();
