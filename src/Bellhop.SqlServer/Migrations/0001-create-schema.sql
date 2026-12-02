@@ -372,9 +372,11 @@ IF OBJECT_ID(N'{schema}.recurring_occurrences', N'U') IS NULL
 
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.recurring_occurrences') AND name = N'recurring_occurrences_name')
     CREATE INDEX recurring_occurrences_name ON {schema}.recurring_occurrences (name, id);
--- Starting waiting occurrences finds the names that have one.
+-- Starting waiting occurrences finds the names that have one. The namespace is included, so that read looks up no row:
+-- with READ_COMMITTED_SNAPSHOT off, a lookup waits for a row being written while holding this index's key, and
+-- deadlocks with a writer that then needs the key.
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.recurring_occurrences') AND name = N'recurring_occurrences_waiting')
-    CREATE INDEX recurring_occurrences_waiting ON {schema}.recurring_occurrences (name, id) WHERE state = 0;
+    CREATE INDEX recurring_occurrences_waiting ON {schema}.recurring_occurrences (name, id) INCLUDE (namespace) WHERE state = 0;
 -- The starts alert rules watch, in the order evaluations read them.
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.recurring_occurrences') AND name = N'recurring_occurrences_starts')
     CREATE INDEX recurring_occurrences_starts ON {schema}.recurring_occurrences (start_xact, id) WHERE start_xact IS NOT NULL;
