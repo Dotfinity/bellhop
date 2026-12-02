@@ -1,4 +1,5 @@
 using Bellhop.Jobs;
+using Bellhop.Notifications;
 using StackExchange.Redis;
 
 namespace Bellhop.Redis;
@@ -218,6 +219,85 @@ internal sealed class RedisKeys
 
     /// <summary>The recorded starts of a rate-limit key, by time.</summary>
     public RedisKey Starts(string key) => Shared("starts:" + RedisText.Part(key));
+
+    /// <summary>The store-wide register of namespaces: every namespace whose store wrote jobs, recurring jobs or nodes.</summary>
+    public RedisKey Namespaces => Shared("namespaces");
+
+    /// <summary>
+    /// The store-wide notification hash: the notification lease, and the counters of lease tokens, deliveries, rule
+    /// cooldowns, alert events and rule versions.
+    /// </summary>
+    public RedisKey Notifications => Shared("notifications");
+
+    /// <summary>The store-wide notification deliveries: each one's fields, by its zero-padded id.</summary>
+    public RedisKey Deliveries => Shared("notification-deliveries");
+
+    /// <summary>Every notification delivery, by id.</summary>
+    public RedisKey DeliveryIds => Shared("notification-delivery-ids");
+
+    /// <summary>The notification deliveries in a state, by id.</summary>
+    public RedisKey DeliveriesIn(NotificationDeliveryState state) => Shared("notification-deliveries:" + DeliveryStateName(state));
+
+    /// <summary>The pending notification deliveries, by the time of their next attempt.</summary>
+    public RedisKey DueDeliveries => Shared("notification-due");
+
+    /// <summary>The pending test delivery of each published rule, by rule name.</summary>
+    public RedisKey TestDeliveries => Shared("notification-tests");
+
+    /// <summary>The subject cooldowns: each rule and subject's opener and end.</summary>
+    public RedisKey SubjectCooldowns => Shared("notification-subject-cooldowns");
+
+    /// <summary>The subject cooldowns by their end, which the digest pass drops once closed.</summary>
+    public RedisKey SubjectCooldownEnds => Shared("notification-subject-cooldown-ends");
+
+    /// <summary>The rule cooldowns not yet ended by a digest pass, and each rule's latest.</summary>
+    public RedisKey RuleCooldowns => Shared("notification-rule-cooldowns");
+
+    /// <summary>The rule cooldowns not yet ended by a digest pass, by their end.</summary>
+    public RedisKey RuleCooldownEnds => Shared("notification-rule-cooldown-ends");
+
+    /// <summary>The notification rules last published.</summary>
+    public RedisKey NotificationRules => Shared("notification-rules");
+
+    /// <summary>
+    /// The fourteen keys every notification script but the lease's takes first, in the order Scripts/Parts/notify.lua
+    /// reads them.
+    /// </summary>
+    public RedisKey[] NotificationKeys =>
+    [
+        Notifications, Deliveries, DeliveryIds,
+        DeliveriesIn(NotificationDeliveryState.Pending), DeliveriesIn(NotificationDeliveryState.Sent),
+        DeliveriesIn(NotificationDeliveryState.Suppressed), DeliveriesIn(NotificationDeliveryState.Failed),
+        DueDeliveries, TestDeliveries, SubjectCooldowns, SubjectCooldownEnds, RuleCooldowns, RuleCooldownEnds, NotificationRules,
+    ];
+
+    /// <summary>The rule versions of the rules that watch events, each with how far it has read.</summary>
+    public RedisKey AlertVersions => Shared("alert-versions");
+
+    /// <summary>The log of an alert event kind: <c>dead-letters</c>, <c>misses</c>, <c>starts</c> or <c>failures:&lt;attempt&gt;</c>.</summary>
+    public RedisKey AlertEvents(string log) => Shared("alert-events:" + log);
+
+    /// <summary>The rule versions that read an alert event log, by the position each has reached in it.</summary>
+    public RedisKey AlertReaders(string log) => Shared("alert-readers:" + log);
+
+    /// <summary>The events of a log, or the lost nodes (<c>nodes</c>), delivered for each rule name.</summary>
+    public RedisKey AlertMarks(string log) => Shared("alert-marks:" + log);
+
+    /// <summary>Each job name's ended and failed attempts since failure rates began to be counted, across every namespace.</summary>
+    public RedisKey RateTotals => Shared("alert-rate-totals");
+
+    /// <summary>A job name's ended and failed attempts at the end of each minute they changed in.</summary>
+    public RedisKey Rate(string name) => Shared("alert-rate:" + RedisText.Part(name));
+
+    /// <summary>The name a delivery state goes by in key names.</summary>
+    public static string DeliveryStateName(NotificationDeliveryState state) => state switch
+    {
+        NotificationDeliveryState.Pending => "pending",
+        NotificationDeliveryState.Sent => "sent",
+        NotificationDeliveryState.Suppressed => "suppressed",
+        NotificationDeliveryState.Failed => "failed",
+        _ => throw new ArgumentOutOfRangeException(nameof(state), state, "The state is not a defined value."),
+    };
 
     /// <summary>The rest of the name of the index of every job of the namespace, as the job's entries set records it.</summary>
     public const string AllJobsEntry = "jobs";

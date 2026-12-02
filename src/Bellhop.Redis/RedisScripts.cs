@@ -18,6 +18,9 @@ internal static class RedisScripts
     // The part that decides a recurring job's occurrences, after every part it uses.
     private const string Occur = "occur";
 
+    // The part that checks the notification lease and writes deliveries as the cooldowns decide.
+    private const string Notify = "notify";
+
     /// <summary>Records the next layout version while the caller holds the migration lock.</summary>
     public static RedisScript MigrateLayout { get; } = Load("migrate-layout");
 
@@ -104,12 +107,25 @@ internal static class RedisScripts
     /// <summary>Removes expired miss records.</summary>
     public static RedisScript RemoveMisses { get; } = Load("remove-misses");
 
+    /// <summary>Takes, renews or releases the store-wide notification lease.</summary>
+    public static RedisScript NotificationLease { get; } = Load("notification-lease");
+
+    /// <summary>Records the notification rules the lease holder publishes.</summary>
+    public static RedisScript PublishNotificationRules { get; } = Load("publish-notification-rules", spansSharedTag: false, Notify);
+
+    /// <summary>
+    /// Creates, decides or updates a notification delivery, ends the rule cooldowns that ended with their digests, or
+    /// creates a test delivery.
+    /// </summary>
+    public static RedisScript WriteNotificationDelivery { get; } = Load("write-notification-delivery", spansSharedTag: false, Notify);
+
     /// <summary>Every script, for the checks that read them all.</summary>
     public static IReadOnlyList<RedisScript> All { get; } =
     [
         MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, RemoveJobs,
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
-        SetIndexEntry, AddJobTag, CountJobs, WriteRecurring, DecideOccurrences, RemoveMisses,
+        SetIndexEntry, AddJobTag, CountJobs, WriteRecurring, DecideOccurrences, RemoveMisses, NotificationLease, PublishNotificationRules,
+        WriteNotificationDelivery,
     ];
 
     private static RedisScript Load(string name, bool spansSharedTag = false, params string[] parts)

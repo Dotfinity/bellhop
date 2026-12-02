@@ -250,12 +250,38 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             await db.SortedSetAddAsync(p + "{default}:misses:recorded", [new("1", 5), new("2", 50)]);
             await db.HashSetAsync(p + "{default}:misses:records", [new("1", "a record"), new("2", "another")]);
         }, ["{default}:misses", "{default}:misses:recorded", "{default}:misses:records"], ["10", "2", "1", "2"], "1"),
+        ["notification-lease, a take of the free lease"] = (RedisScripts.NotificationLease, (_, _) => Task.CompletedTask,
+            ["{_shared}:notifications"], ["take", "node1", "1796193116000000"], "3 element(s)"),
+        ["notification-lease, a renewal under another token"] = (RedisScripts.NotificationLease, HeldLease,
+            ["{_shared}:notifications"], ["renew", "another-token", "1796193116000000"], ""),
+        ["publish-notification-rules, under the holder's token"] = (RedisScripts.PublishNotificationRules, HeldLease,
+            NotificationKeys, [LeaseToken, "packed rules", "1", "dead-letters"], "1"),
+        ["write-notification-delivery, a rule's firing under the holder's token"] = (RedisScripts.WriteNotificationDelivery, HeldLease,
+            NotificationKeys, ["fire", LeaseToken, "dead-letters", Id1, "1796193656000000", "2"], "7 element(s)"),
+        ["write-notification-delivery, a digest pass under another token"] = (RedisScripts.WriteNotificationDelivery, HeldLease,
+            NotificationKeys, ["digests", "another-token", "digest", "500"], ""),
+        ["write-notification-delivery, a test of a rule never published"] = (RedisScripts.WriteNotificationDelivery, (_, _) => Task.CompletedTask,
+            NotificationKeys, ["test", "node1", "dead-letters", "test"], ""),
         ["add-job-tag, tags changed since they were read"] = (RedisScripts.AddJobTag, async (db, p) =>
         {
             await ProcessingJob(db, p);
             await db.HashSetAsync(p + Job1, "tags", "4:team");
         }, [Job1, "{default}:index:tag:vip", Job1 + ":entries"], [Token1, "", "3:vip", Id1, "index:tag:vip"], "STALE"),
     };
+
+    private const string LeaseToken = "0000000000000000001";
+
+    private static string[] NotificationKeys =>
+    [
+        "{_shared}:notifications", "{_shared}:notification-deliveries", "{_shared}:notification-delivery-ids", "{_shared}:notification-deliveries:pending",
+        "{_shared}:notification-deliveries:sent", "{_shared}:notification-deliveries:suppressed", "{_shared}:notification-deliveries:failed",
+        "{_shared}:notification-due", "{_shared}:notification-tests", "{_shared}:notification-subject-cooldowns", "{_shared}:notification-subject-cooldown-ends",
+        "{_shared}:notification-rule-cooldowns", "{_shared}:notification-rule-cooldown-ends", "{_shared}:notification-rules",
+    ];
+
+    // The notification lease held by node1 under LeaseToken, far into the future.
+    private static Task HeldLease(IDatabase db, string prefix) =>
+        db.HashSetAsync(prefix + "{_shared}:notifications", [new("token", LeaseToken), new("node", "node1"), new("expires", "9007199254740000"), new("tokens", "1")]);
 
     private const string AfterFrom = "16:1796193056000000" + "5:node1" + "2:13" + "~~~";
 

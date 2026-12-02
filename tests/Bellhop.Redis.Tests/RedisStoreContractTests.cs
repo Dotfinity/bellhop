@@ -85,6 +85,20 @@ public sealed class RedisStoreContractTests
         nameof(IJobStore.WriteRecurringJobAsync),
         nameof(IJobStore.GetRecurringMissesAsync),
         nameof(IJobStore.RemoveExpiredRecurringMissesAsync),
+        nameof(IJobStore.TakeNotificationLeaseAsync),
+        nameof(IJobStore.RenewNotificationLeaseAsync),
+        nameof(IJobStore.ReleaseNotificationLeaseAsync),
+        nameof(IJobStore.GetNotificationLeaseAsync),
+        nameof(IJobStore.PublishNotificationRulesAsync),
+        nameof(IJobStore.GetNotificationRulesAsync),
+        nameof(IJobStore.CreateNotificationDeliveryAsync),
+        nameof(IJobStore.UpdateNotificationDeliveryAsync),
+        nameof(IJobStore.GetNotificationDeliveriesAsync),
+        nameof(IJobStore.GetDueNotificationDeliveriesAsync),
+        nameof(IJobStore.RequestNotificationTestAsync),
+        nameof(IJobStore.GetLatestNotificationDeliveriesAsync),
+        nameof(IJobStore.CreateRuleNotificationDeliveryAsync),
+        nameof(IJobStore.CreateNotificationDigestsAsync),
     };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
