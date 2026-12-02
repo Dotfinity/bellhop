@@ -15,6 +15,11 @@ namespace Bellhop.Storage.Conformance;
 /// back instead, and one whose clock can step back between two calls overrides <see cref="FreezeTimeAsync"/>.
 /// </para>
 /// <para>
+/// Moving the times a store holds moves the times it reports too, such as a creation time or a log line's time, which
+/// some checks compare with what they read before. A store that passes time so overrides <see cref="ExpireLeaseAsync"/>
+/// and <see cref="AgeAsync"/> to move only the times of the job they name.
+/// </para>
+/// <para>
 /// The suite calls the members of one instance from one test, some of them at once from the tasks of a race check.
 /// </para>
 /// </remarks>

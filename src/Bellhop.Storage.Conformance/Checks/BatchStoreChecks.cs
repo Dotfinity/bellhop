@@ -317,7 +317,11 @@ internal static class BatchStoreChecks
         var first = await SucceedAsync(s, b.Members[0]);
         (first.Batches.Count, first.Jobs.Count).Should().Be((0, 0), "a member is still unfinished");
         var (finish, node) = await PrepareEndAsync(s, b.Members[1], end);
-        (await BatchAsync(s, b.Id)).State.Should().Be(BatchState.Open, "the member has not finished yet");
+
+        // Read again once the end is prepared: preparing it may pass time, which moves a stored creation time back on a
+        // store that passes time so.
+        var open = await BatchAsync(s, b.Id);
+        open.State.Should().Be(BatchState.Open, "the member has not finished yet");
         var before = await s.Store.GetUtcNowAsync(Ct);
 
         var resolved = await finish();
@@ -325,7 +329,7 @@ internal static class BatchStoreChecks
         var succeeded = end == MemberEnd.Succeeded;
         var batch = await BatchAsync(s, b.Id);
         (batch.State, batch.Name, batch.MemberCount, batch.CreatedAt)
-            .Should().Be((succeeded ? BatchState.Succeeded : BatchState.Completed, BatchName, 2, b.CreatedAt));
+            .Should().Be((succeeded ? BatchState.Succeeded : BatchState.Completed, BatchName, 2, open.CreatedAt));
         resolved.Batches.Should().ContainSingle().Which.Should().BeEquivalentTo(batch, "the write reports the batch as it left it");
         var memberAt = IsDelete(end) ? (DateTimeOffset?)null : (await s.HistoryAsync(b.Members[1]))[^1].At;
         await ShouldBeReleasedAsync(
