@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -99,6 +100,56 @@ public sealed class NamespaceDashboardTests(PostgresServer server)
         (await setup.StoreOfB.GetRecurringJobsAsync(Ct)).Should().BeEquivalentTo(recurringBefore, "a's actions changed no recurring job of b");
         (await setup.Db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs WHERE namespace = 'b'")).Should().Be(jobsOfB, "no trigger in a created a job in b");
         (await GetAsync(a, "recurring")).Body.Should().NotContain("b-report", "a's recurring list holds none of b's");
+    }
+
+    [Fact]
+    [Trait("Req", "INV-125")]
+    [Trait("Req", "REQ-317")]
+    [Trait("Req", "TECH-37")]
+    public async Task AJobOfAsWhoseParentOrBatchIdNamesBs_ShowsNoParentOrBatch_AndNothingOfBs_InItsDetailOrStream()
+    {
+        const string BName = "zq-b-only-job";
+        const string BBatchName = "zq-b-only-batch";
+        await using var setup = await Setup.StartAsync(server);
+        var bJob = (await setup.StoreOfB.CreateJobAsync(new NewJob(BName, "{}", "default"), "client", Ct)).JobId;
+        var bBatch = (await setup.StoreOfB.CreateBatchAsync(new NewBatch(BBatchName, [new NewJob(BName, "{}", "default")], []), "client", Ct)).BatchId!;
+        (await setup.StoreOfB.GetBatchAsync(bBatch, Ct)).Should().NotBeNull("the batch id names b's batch");
+        (await setup.StoreOfA.GetBatchAsync(bBatch, Ct)).Should().BeNull("a's store does not read b's batch");
+
+        // Raw writes: a job of a's created with b's job id as its parent, and one whose row is given b's batch id.
+        var childOfBs = (await setup.StoreOfA.CreateJobAsync(
+            new NewJob(Name, "{\"App\":\"a\",\"Number\":2}", "default", parentId: bJob), "client", Ct)).JobId;
+        var inBsBatch = (await setup.StoreOfA.CreateJobAsync(new NewJob(Name, "{\"App\":\"a\",\"Number\":3}", "default"), "client", Ct)).JobId;
+        await setup.Db.ExecuteAsync($"UPDATE bellhop.jobs SET batch_id = {long.Parse(bBatch, CultureInfo.InvariantCulture)} WHERE id = {long.Parse(inBsBatch.Value, CultureInfo.InvariantCulture)}");
+        (await setup.StoreOfA.GetJobAsync(inBsBatch, Ct))!.BatchId.Should().Be(bBatch, "the row holds b's batch id");
+
+        foreach (var (id, property, value) in new[] { (childOfBs, "parent", bJob.Value), (inBsBatch, "batch", bBatch) })
+        {
+            var detail = await GetAsync(setup.A, $"jobs/{id.Value}");
+            await using var stream = await OpenJobStreamAsync(setup.A, id);
+            var job = await stream.NextEventAsync("job");
+
+            detail.Status.Should().Be(HttpStatusCode.OK, detail.Body);
+            using var shown = JsonDocument.Parse(detail.Body);
+            foreach (var (what, json) in new[] { ("detail", shown.RootElement), ("stream's job event", job) })
+            {
+                json.GetProperty(property + "Id").GetString().Should().Be(value, "the {0} keeps the id it holds", what);
+                json.GetProperty(property).ValueKind.Should().Be(JsonValueKind.Null, "the {0} shows nothing of b's {1}", what, property);
+                json.GetRawText().Should().NotContain("zq-b-", "the {0} holds no name of b's", what).And.NotContain("\"open\"", "nor b's batch state");
+            }
+        }
+
+        var bDetail = await GetAsync(setup.B, $"jobs/{(await setup.StoreOfB.QueryJobsAsync(new JobQuery(names: [BName], queue: "default"), new JobIndexPage(10), Ct))[0].Id.Value}");
+        bDetail.Body.Should().Contain(BBatchName, "b's own dashboard shows b's batch, so the names above would show if a read it");
+    }
+
+    private static async Task<EventStream> OpenJobStreamAsync(DashboardHost host, JobId id)
+    {
+        var path = $"{OperateApi.Path}/api/jobs/{id.Value}/events";
+        var request = new HttpRequestMessage(HttpMethod.Get, path);
+        OperateApi.Viewer.Apply(request);
+        var response = await host.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, Ct);
+        return await EventStream.FromAsync(response, path);
     }
 
     private static Task<(HttpStatusCode Status, string? MediaType, string Body)> GetAsync(DashboardHost host, string relative) =>

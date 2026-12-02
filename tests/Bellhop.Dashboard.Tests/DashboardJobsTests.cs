@@ -153,6 +153,19 @@ public sealed class DashboardJobsTests
     public Task TheJobStream_SendsTheJobThenEveryLine_ThenOnlyWhatChanged_AndEndsWhenTheJobIsDeleted() =>
         MemoryJobsApi.RunAsync(JobsApiChecks.TheJobStream_SendsTheJobThenEveryLine_ThenOnlyWhatChanged_AndEndsWhenTheJobIsDeletedAsync);
 
+    [Fact]
+    [Trait("Req", "REQ-317")]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "TECH-92")]
+    public Task TheDetail_ShowsEachJobsConditionParentAndBatch_AndNoJobItIsNotRelatedTo() =>
+        MemoryJobsApi.RunAsync(JobsApiChecks.TheDetail_ShowsEachJobsConditionParentAndBatch_AndNoJobItIsNotRelatedToAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-317")]
+    [Trait("Req", "REQ-315")]
+    public Task TheJobStream_ResendsTheJob_WhenItsParentAChildOrItsBatchChangesState() =>
+        MemoryJobsApi.RunAsync(JobsApiChecks.TheJobStream_ResendsTheJob_WhenItsParentAChildOrItsBatchChangesStateAsync);
+
     /// <summary>Where a summary's fraction no report can make is read, and the fraction.</summary>
     public static TheoryData<string, double> UnshownSummaryFractions => new()
     {
@@ -446,12 +459,17 @@ public sealed class DashboardJobsTests
     }
 
     /// <summary>Each place a value of the store's can be one this dashboard has no name for.</summary>
-    public static TheoryData<string> UnknownValues => ["a listed job's state", "the job's state", "a transition's reason", "an attempt's detachment", "a child's state"];
+    public static TheoryData<string> UnknownValues =>
+    [
+        "a listed job's state", "the job's state", "a transition's reason", "an attempt's detachment", "a child's state",
+        "the job's continuation condition", "its batch's state",
+    ];
 
     [Theory]
     [MemberData(nameof(UnknownValues))]
     [Trait("Req", "REQ-308")]
     [Trait("Req", "REQ-309")]
+    [Trait("Req", "REQ-317")]
     public async Task AValueTheDashboardHasNoNameFor_Answers500PointingToTheLog_AndIsLoggedOnceAsAnError_NotAsAStoreFailure(string unknown)
     {
         await using var app = await OverviewApp.StartAsync(b => b.AddClient());
@@ -472,6 +490,13 @@ public sealed class DashboardJobsTests
                 break;
             case "an attempt's detachment":
                 app.Store.ChangeHistory = history => [.. history, Transition(JobState.Processing, JobTransitionReason.Claimed, (AttemptDetachment)99)];
+                break;
+            case "the job's continuation condition":
+                app.Store.ChangeJob = job => Related(job, (ContinuationCondition)99, null);
+                break;
+            case "its batch's state":
+                app.Store.ChangeJob = job => Related(job, null, "batch-1");
+                app.Store.ChangeBatch = (batchId, _) => new BatchInfo { Id = batchId, Name = "nightly", State = (BatchState)99, CreatedAt = OverviewApp.Start, MemberCount = 1 };
                 break;
             default:
                 app.Store.ChangeSummaries = WithUnknownStates;
@@ -609,6 +634,19 @@ public sealed class DashboardJobsTests
 
     private static JobInfo WithUnknownState(JobInfo job) =>
         new() { Id = job.Id, Name = job.Name, State = UnknownState, Queue = job.Queue, Payload = job.Payload, CreatedAt = job.CreatedAt };
+
+    private static JobInfo Related(JobInfo job, ContinuationCondition? condition, string? batchId) => new()
+    {
+        Id = job.Id,
+        Name = job.Name,
+        State = job.State,
+        Queue = job.Queue,
+        Payload = job.Payload,
+        CreatedAt = job.CreatedAt,
+        ParentId = job.ParentId,
+        ContinuationCondition = condition,
+        BatchId = batchId,
+    };
 
     private static JobTransition Transition(JobState to, JobTransitionReason reason, AttemptDetachment? detachment) => new()
     {

@@ -74,6 +74,9 @@ internal sealed class BrowserHost : IAsyncDisposable
         },
     ];
 
+    /// <summary>The name of the batch the family job is a member of, with one other job.</summary>
+    public const string FamilyBatchName = "family-export";
+
     /// <summary>The message of the family job's latest progress, 0.5 in its second attempt, which holds markup.</summary>
     public const string FamilyProgressMessage = "<i>half</i> of the parts sent";
 
@@ -176,8 +179,8 @@ internal sealed class BrowserHost : IAsyncDisposable
     /// <summary>
     /// The job whose detail page every page check opens, stored on the first call through the store's own operations:
     /// it has a parent, a payload, a trace context, a parameter, an attempt that failed with an exception and one whose
-    /// lease expired, the <see cref="FamilyLog"/> they wrote and the second's progress, two children, and it is enqueued
-    /// again. Storing it moves the clock on past its lease.
+    /// lease expired, the <see cref="FamilyLog"/> they wrote and the second's progress, two children, a batch it is a member
+    /// of with one other enqueued job, and it is enqueued again. Storing it moves the clock on past its lease.
     /// </summary>
     public Task<JobFamily> FamilyAsync() => _family.Value;
 
@@ -250,8 +253,17 @@ internal sealed class BrowserHost : IAsyncDisposable
         var ct = TestContext.Current.CancellationToken;
         var queue = $"family-{Guid.NewGuid():N}";
         var parent = (await Store.CreateJobAsync(new NewJob("PlainJob", "{}", queue), "client", ct)).JobId;
-        var job = (await Store.CreateJobAsync(
-            new NewJob("PlainJob", FamilyPayload, queue, parentId: parent, traceParent: $"00-{FamilyTraceId}-b7ad6b7169203331-01"), "client", ct)).JobId;
+        var batch = await Store.CreateBatchAsync(
+            new NewBatch(
+                FamilyBatchName,
+                [
+                    new NewJob("PlainJob", FamilyPayload, queue, parentId: parent, traceParent: $"00-{FamilyTraceId}-b7ad6b7169203331-01"),
+                    new NewJob("PlainJob", "{}", queue),
+                ],
+                []),
+            "client",
+            ct);
+        var job = batch.Members[0].JobId;
         var first = (await Store.ClaimJobByIdAsync(job, "node-a", Lease, ct)).Claimed!;
         (await Store.AppendJobLogAsync(job, first.LeaseToken, new JobLogAppend { Lines = FamilyLog.Where(l => l.Attempt == 1).ToList(), Limit = LogLimit }, ct))
             .Should().Be(JobLogAppendOutcome.Appended);
@@ -270,7 +282,7 @@ internal sealed class BrowserHost : IAsyncDisposable
             children.Add((await Store.CreateJobAsync(new NewJob("PlainJob", "{}", queue, parentId: job), "node-b", ct)).JobId);
         }
 
-        return new JobFamily(parent, job, children);
+        return new JobFamily(parent, job, children, batch.BatchId!, batch.Members[1].JobId);
     }
 
     private async Task<OperatedExamples> StoreExamplesAsync()

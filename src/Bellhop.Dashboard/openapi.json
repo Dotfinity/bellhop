@@ -256,8 +256,8 @@
     "/jobs/{id}": {
       "get": {
         "operationId": "getJob",
-        "summary": "A job with its payload, parameters, trace id, state timeline, attempts, progress, captured log and children",
-        "description": "The job as the store holds it now, read for each request. The job, its history, its captured log and its children are separate reads, so a change between them can show.",
+        "summary": "A job with its payload, parameters, trace id, state timeline, attempts, progress, captured log, children, parent and batch",
+        "description": "The job as the store holds it now, read for each request. The job, its history, its captured log, its children, its parent and its batch are separate reads, so a change between them can show.",
         "parameters": [
           {
             "name": "id",
@@ -1191,6 +1191,17 @@
           "unroutable"
         ]
       },
+      "ContinuationCondition": {
+        "type": "string",
+        "description": "Which outcome releases a continuation: its parent's success, dead-lettering or either, or its batch's success or completion.",
+        "enum": [
+          "onSuccess",
+          "onFailure",
+          "onCompletion",
+          "onBatchSucceeded",
+          "onBatchCompleted"
+        ]
+      },
       "JobTransitionReason": {
         "type": "string",
         "description": "Why a job changed state.",
@@ -1384,7 +1395,11 @@
           "progress",
           "log",
           "children",
-          "moreChildren"
+          "moreChildren",
+          "continuationCondition",
+          "parent",
+          "batchId",
+          "batch"
         ],
         "properties": {
           "id": {
@@ -1525,6 +1540,46 @@
           "moreChildren": {
             "type": "boolean",
             "description": "Whether the job has more children than are listed; list them all with GET /jobs?parent={id}."
+          },
+          "continuationCondition": {
+            "description": "Which outcome of its parent releases the job, for a continuation or a chain step after the first, or which outcome of its batch, for a batch continuation; null for any other job.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContinuationCondition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parent": {
+            "description": "The job parentId names, as the jobs list shows it; null when the job has no parent or the parent is no longer stored.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "batchId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the batch the job is a member of or, for a batch continuation, of the batch it continues, kept after the batch is removed; null for any other job."
+          },
+          "batch": {
+            "description": "The batch batchId names; null when the job has none or the batch is no longer stored. Its members are not listed.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobBatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -1555,7 +1610,11 @@
           "attempts",
           "progress",
           "children",
-          "moreChildren"
+          "moreChildren",
+          "continuationCondition",
+          "parent",
+          "batchId",
+          "batch"
         ],
         "properties": {
           "id": {
@@ -1693,6 +1752,81 @@
           "moreChildren": {
             "type": "boolean",
             "description": "Whether the job has more children than are listed; list them all with GET /jobs?parent={id}."
+          },
+          "continuationCondition": {
+            "description": "Which outcome of its parent releases the job, for a continuation or a chain step after the first, or which outcome of its batch, for a batch continuation; null for any other job.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContinuationCondition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parent": {
+            "description": "The job parentId names, as the jobs list shows it; null when the job has no parent or the parent is no longer stored.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "batchId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the batch the job is a member of or, for a batch continuation, of the batch it continues, kept after the batch is removed; null for any other job."
+          },
+          "batch": {
+            "description": "The batch batchId names; null when the job has none or the batch is no longer stored. Its members are not listed.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobBatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "JobBatch": {
+        "type": "object",
+        "description": "A batch of jobs as a job's detail shows it.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "state",
+          "memberCount"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The batch's id."
+          },
+          "name": {
+            "type": "string",
+            "description": "The batch's name, as the application gave it."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "succeeded",
+              "completed"
+            ],
+            "description": "open while a member it was created with has not finished; succeeded once every one has succeeded; completed once every one has finished and at least one did not succeed."
+          },
+          "memberCount": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many members the batch was created with."
           }
         }
       },

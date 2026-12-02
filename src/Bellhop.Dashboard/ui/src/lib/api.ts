@@ -187,6 +187,19 @@ export interface JobDetail extends Omit<JobSummary, "progress"> {
   log: JobLog;
   children: JobSummary[];
   moreChildren: boolean;
+  continuationCondition: ContinuationConditionName | null;
+  parent: JobSummary | null;
+  batchId: string | null;
+  batch: JobBatch | null;
+}
+
+export type ContinuationConditionName = "onSuccess" | "onFailure" | "onCompletion" | "onBatchSucceeded" | "onBatchCompleted";
+
+export interface JobBatch {
+  id: string;
+  name: string;
+  state: "open" | "succeeded" | "completed";
+  memberCount: number;
 }
 
 // A job event of the job's stream: the detail, whose log comes in log events.

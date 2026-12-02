@@ -11,8 +11,8 @@ namespace Bellhop.Dashboard.Tests;
 /// <summary>
 /// <c>GET {path}/api/jobs/{id}/events</c> over the in-memory store on a fake clock: what it answers when it cannot open,
 /// that it sends nothing new while nothing changes, a store that returns fewer lines or only a new cut, a tick whose read
-/// hangs or fails, a value it cannot show, and lines a worker node's handler writes reaching a dashboard-only node one
-/// PollInterval after the store holds them. The behaviour both stores share is in <see cref="JobsApiChecks"/>.
+/// hangs or fails, a value it cannot show, a batch or parent removed while it is open, and lines a worker node's handler
+/// writes reaching a dashboard-only node one PollInterval after the store holds them. The behaviour both stores share is in <see cref="JobsApiChecks"/>.
 /// </summary>
 public sealed partial class JobEventsTests
 {
@@ -278,6 +278,48 @@ public sealed partial class JobEventsTests
             gates.Second.TrySetResult();
             gates.Finish.TrySetResult();
         }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-317")]
+    [Trait("Req", "REQ-315")]
+    public async Task ABatchOrParentRemovedWhileTheStreamIsOpen_SendsTheJobAgain_KeepingTheIdWithNoBatchOrParent()
+    {
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient());
+        var creation = await app.Memory.CreateBatchAsync(
+            new NewBatch(
+                "nightly-export",
+                [new NewJob("PlainJob", "{}", "batch")],
+                [new NewBatchContinuation(new NewJob("PlainJob", "{}", "default"), ContinuationCondition.OnBatchSucceeded)]),
+            "client",
+            Ct);
+        var member = creation.Members[0].JobId;
+        var continuation = creation.Continuations[0].JobId;
+        var child = (await app.Memory.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: continuation), "node-a", Ct)).JobId;
+        var run = (await app.Memory.ClaimJobByIdAsync(member, "node-a", TimeSpan.FromMinutes(1), Ct)).Claimed!;
+        (await app.Memory.MarkJobSucceededAsync(member, run.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        await using var stream = await app.App.OpenJobStreamAsync(continuation);
+        await using var childStream = await app.App.OpenJobStreamAsync(child);
+        var opened = await stream.NextEventAsync("job");
+        await stream.NextEventAsync("log");
+        (await childStream.NextEventAsync("job")).GetProperty("parent").GetProperty("id").GetString().Should().Be(continuation.Value);
+        await childStream.NextEventAsync("log");
+        opened.GetProperty("batch").GetProperty("state").GetString().Should().Be("succeeded");
+
+        app.Clock.Advance(TimeSpan.FromSeconds(2));
+        var removed = await app.Memory.RemoveExpiredBatchesAsync(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 10, "cleaner", Ct);
+        removed.Should().ContainSingle().Which.Batch.Id.Should().Be(creation.BatchId);
+        var resent = await RunUntilNextEventAsync(app, stream, "job");
+
+        (resent.GetProperty("batchId").GetString(), resent.GetProperty("batch").ValueKind).Should().Be(
+            (creation.BatchId, JsonValueKind.Null), "the batch is no longer stored, and the job keeps its id");
+
+        (await app.Memory.DeleteJobAsync(continuation, "operator", Ct)).Should().NotBeNull();
+        var orphaned = await RunUntilNextEventAsync(app, childStream, "job");
+
+        (orphaned.GetProperty("parentId").GetString(), orphaned.GetProperty("parent").ValueKind).Should().Be(
+            (continuation.Value, JsonValueKind.Null), "the parent is no longer stored, and the job keeps its id");
+        (await RunUntilEndedAsync(app, stream)).Should().BeTrue("the deleted job's own stream ends");
     }
 
     /// <summary>A job claimed through the store under a lease no test outlasts, whose run appended a line of each message.</summary>

@@ -86,7 +86,9 @@ internal sealed class DashboardJobs(DashboardStoreReads reads, JobRegistry jobs,
 
         var children = await reads.ReadAsync(
             ct => QueryAsync(store, new JobQuery(parentId: id), new JobIndexPage(MaxChildren + 1), ct), ct).ConfigureAwait(false);
-        return new JobView(job, history, log, children);
+        var parent = job.ParentId is { } parentId ? await reads.ReadAsync(ct => store.GetJobAsync(parentId, ct), ct).ConfigureAwait(false) : null;
+        var batch = job.BatchId is { } batchId ? await reads.ReadAsync(ct => store.GetBatchAsync(batchId, ct), ct).ConfigureAwait(false) : null;
+        return new JobView(job, history, log, children, parent, batch);
     }
 
     /// <summary>How the dashboard shows the job's payload and free texts, by the mask of the type this node registers for it.</summary>

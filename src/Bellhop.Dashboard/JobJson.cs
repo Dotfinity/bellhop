@@ -33,7 +33,7 @@ internal static class JobJson
     /// </summary>
     public static void WriteDetail(Utf8JsonWriter writer, JobView view, int maxChildren, JobMasking texts, bool withLog)
     {
-        var (job, history, log, children) = view;
+        var (job, history, log, children, parent, batch) = view;
         writer.WriteStartObject();
         WriteSummaryProperties(writer, Summarize(job));
         writer.WriteBoolean("cancellationRequested", job.CancellationRequested);
@@ -96,6 +96,36 @@ internal static class JobJson
 
         writer.WriteEndArray();
         writer.WriteBoolean("moreChildren", children.Count > maxChildren);
+        WriteRelations(writer, job, parent, batch);
+        writer.WriteEndObject();
+    }
+
+    // The parent is written as the jobs list writes a job, so its progress shows only as the fraction there too.
+    private static void WriteRelations(Utf8JsonWriter writer, JobInfo job, JobInfo? parent, BatchInfo? batch)
+    {
+        WriteNullable(writer, "continuationCondition", job.ContinuationCondition is { } condition ? ContinuationConditionText.ToText(condition) : null);
+        writer.WritePropertyName("parent");
+        if (parent is null)
+        {
+            writer.WriteNullValue();
+        }
+        else
+        {
+            WriteSummary(writer, Summarize(parent));
+        }
+
+        WriteNullable(writer, "batchId", job.BatchId);
+        if (batch is null)
+        {
+            writer.WriteNull("batch");
+            return;
+        }
+
+        writer.WriteStartObject("batch");
+        writer.WriteString("id", batch.Id);
+        writer.WriteString("name", batch.Name);
+        writer.WriteString("state", BatchStateText.ToText(batch.State));
+        writer.WriteNumber("memberCount", batch.MemberCount);
         writer.WriteEndObject();
     }
 
@@ -134,6 +164,7 @@ internal static class JobJson
         Attempt = job.Attempt,
         MaxAttempts = job.MaxAttempts,
         ParentId = job.ParentId,
+        Progress = job.Progress,
     };
 
     private static void WriteSummaryProperties(Utf8JsonWriter writer, JobSummary job)

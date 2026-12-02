@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Reflection;
 using System.Text.Json;
+using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Notifications;
 using Bellhop.Storage;
@@ -328,6 +329,67 @@ public sealed class DashboardEndpointTests
         ShouldMatch(detail, schemaOf("/jobs/{id}"), schemas, "a detail with children");
         var fraction = schemas.GetProperty("JobSummaryProgress").GetProperty("properties").GetProperty("fraction");
         (fraction.GetProperty("minimum").GetDouble(), fraction.GetProperty("maximum").GetDouble()).Should().Be((0, 1), "the document bounds the fraction as the dashboard does");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-92")]
+    [Trait("Req", "REQ-317")]
+    public async Task EachRelation_EveryConditionABatchAndAParentGone_AnswersWithTheDocumentedProperties_InTheDetailAndTheStream()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), recordingStore: false);
+        await app.StartAsync();
+        var store = app.App.Services.GetRequiredService<IJobStore>();
+        var parent = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", ct)).JobId;
+        var samples = new List<JobId> { parent };
+        foreach (var condition in new[] { ContinuationCondition.OnSuccess, ContinuationCondition.OnFailure, ContinuationCondition.OnCompletion })
+        {
+            samples.Add((await store.CreateContinuationAsync(new NewJob("PlainJob", "{}", "default", parentId: parent), condition, "client", ct))!.JobId);
+        }
+
+        var batch = await store.CreateBatchAsync(
+            new NewBatch(
+                "nightly-export",
+                [new NewJob("PlainJob", "{}", "batch")],
+                [
+                    new NewBatchContinuation(new NewJob("PlainJob", "{}", "default"), ContinuationCondition.OnBatchSucceeded),
+                    new NewBatchContinuation(new NewJob("PlainJob", "{}", "default"), ContinuationCondition.OnBatchCompleted),
+                ]),
+            "client",
+            ct);
+        samples.AddRange([batch.Members[0].JobId, .. batch.Continuations.Select(c => c.JobId)]);
+        var gone = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", ct)).JobId;
+        samples.Add((await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: gone), "client", ct)).JobId);
+        (await store.DeleteJobAsync(gone, "operator", ct)).Should().NotBeNull();
+        var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
+        var schemas = document.GetProperty("components").GetProperty("schemas");
+        var detailSchema = Resolve(
+            document.GetProperty("paths").GetProperty("/jobs/{id}").GetProperty("get").GetProperty("responses").GetProperty("200")
+                .GetProperty("content").GetProperty("application/json").GetProperty("schema"),
+            schemas);
+        var conditions = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var id in samples)
+        {
+            var detail = await Json.ReadAsync(await app.GetAsync("/jobs/api/jobs/" + id.Value));
+            await using var stream = await app.OpenJobStreamAsync(id);
+            var job = await stream.NextEventAsync("job");
+
+            ShouldMatch(detail, detailSchema, schemas, $"the detail of {id}");
+            ShouldMatch(job, schemas.GetProperty("JobStreamDetail"), schemas, $"the job event of {id}");
+            if (detail.GetProperty("continuationCondition").GetString() is { } condition)
+            {
+                conditions.Add(condition);
+            }
+        }
+
+        var documented = schemas.GetProperty("ContinuationCondition").GetProperty("enum").EnumerateArray().Select(v => v.GetString()).ToList();
+        conditions.Should().BeEquivalentTo(documented, "the samples show every documented condition");
+        documented.Should().BeEquivalentTo(Enum.GetValues<ContinuationCondition>().Select(ContinuationConditionText.ToText), "the document lists exactly the names the dashboard writes");
+        schemas.GetProperty("JobBatch").GetProperty("properties").GetProperty("state").GetProperty("enum").EnumerateArray().Select(v => v.GetString())
+            .Should().BeEquivalentTo(Enum.GetValues<BatchState>().Select(BatchStateText.ToText));
+        (await Json.ReadAsync(await app.GetAsync("/jobs/api/jobs/" + batch.Members[0].JobId.Value))).GetProperty("batch").ValueKind
+            .Should().Be(JsonValueKind.Object, "the walk above reached the batch's schema");
     }
 
     [Fact]

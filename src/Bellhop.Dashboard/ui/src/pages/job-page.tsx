@@ -10,6 +10,7 @@ import {
   isJobId,
   unknownJobText,
   type JobAttempt,
+  type JobBatch,
   type JobDetail,
   type JobLog,
   type JobLogLine,
@@ -85,8 +86,7 @@ function JobContent({ job }: { job: JobDetail }) {
       <Payload payload={job.payload} />
       <Parameters parameters={job.parameters} />
       <Trace traceId={job.traceId} traceParent={job.traceParent} />
-      <Parent parentId={job.parentId} />
-      <Children job={job} />
+      <Relations job={job} />
       <Timeline timeline={job.timeline} />
       <Attempts attempts={job.attempts} />
       <CapturedLog log={job.log} />
@@ -234,23 +234,148 @@ function Trace({ traceId, traceParent }: { traceId: string | null; traceParent: 
   );
 }
 
-function Parent({ parentId }: { parentId: string | null }) {
+// Words for the edge from the parent to this job.
+const parentEdges: Record<string, string> = {
+  onSuccess: "This job continues it on success",
+  onFailure: "This job continues it on failure",
+  onCompletion: "This job continues it on completion",
+};
+
+const batchStateLabels: Record<JobBatch["state"], string> = { open: "Open", succeeded: "Succeeded", completed: "Completed" };
+
+const batchStateTones: Record<string, string> = {
+  succeeded: "border-success/50 text-success",
+  completed: "border-warning/50 text-warning",
+};
+
+// The job's direct relations in three tiers: its parent and its batch above, the job, and its children below. A batch
+// is one node, however many members it has; the whole chain is walked by following the links.
+function Relations({ job }: { job: JobDetail }) {
   return (
-    <Part id="parent" title="Parent" testId="job-parent">
-      {parentId === null ? (
-        <Empty>This job has no parent.</Empty>
-      ) : (
-        <p>
-          <JobLink id={parentId} data-job-id={parentId} className="font-mono text-sm break-all" />
-        </p>
-      )}
+    <Part id="relations" title="Relations" testId="job-graph">
+      <div className="flex flex-col">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <RelationParent job={job} />
+          <RelationBatch job={job} />
+        </div>
+        <Connector />
+        <div className="flex flex-col gap-1 rounded-xl border-2 border-foreground/60 p-3">
+          <h3 className="font-medium">This job</h3>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-mono text-sm break-all">{job.id}</span>
+            <span className="break-all">{job.name}</span>
+            <StateBadge state={job.state} data-state={job.state} />
+          </div>
+        </div>
+        <Connector label="Created by this job or continuing it" />
+        <RelationChildren job={job} />
+      </div>
     </Part>
   );
 }
 
-function Children({ job }: { job: JobDetail }) {
+// A line down to the next tier, with what the edge means in words.
+function Connector({ label }: { label?: string }) {
   return (
-    <Part id="children" title="Children" testId="job-children">
+    <div className="flex items-center gap-3 pl-6">
+      <span aria-hidden="true" className="h-8 border-l-2 border-muted-foreground/60" />
+      {label !== undefined && <span className="text-sm text-muted-foreground">{label}</span>}
+    </div>
+  );
+}
+
+function RelationNode({ testId, title, children }: { testId: string; title: string; children: ReactNode }) {
+  return (
+    <div data-testid={testId} className="flex flex-col gap-1 rounded-xl border p-3">
+      <h3 className="font-medium">{title}</h3>
+      {children}
+    </div>
+  );
+}
+
+function Edge({ children }: { children: ReactNode }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      <span aria-hidden="true">↓ </span>
+      {children}
+    </p>
+  );
+}
+
+function RelationParent({ job }: { job: JobDetail }) {
+  const edge =
+    (job.continuationCondition !== null ? parentEdges[job.continuationCondition] : undefined) ?? "Created this job";
+  return (
+    <RelationNode testId="job-parent" title="Parent">
+      {job.parentId === null ? (
+        <Empty>This job has no parent.</Empty>
+      ) : job.parent === null ? (
+        <>
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-mono text-sm break-all">{job.parentId}</span>
+            <span className="text-sm text-muted-foreground">no longer stored</span>
+          </p>
+          <Edge>{edge}</Edge>
+        </>
+      ) : (
+        <>
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <JobLink id={job.parent.id} data-job-id={job.parent.id} className="font-mono text-sm break-all" />
+            <span className="break-all">{job.parent.name}</span>
+            <StateBadge state={job.parent.state} data-state={job.parent.state} />
+          </p>
+          <Edge>{edge}</Edge>
+        </>
+      )}
+    </RelationNode>
+  );
+}
+
+function RelationBatch({ job }: { job: JobDetail }) {
+  const edge =
+    job.continuationCondition === "onBatchSucceeded"
+      ? "This job continues the batch when it succeeds"
+      : job.continuationCondition === "onBatchCompleted"
+        ? "This job continues the batch when it completes"
+        : "This job is a member";
+  return (
+    <RelationNode testId="job-batch" title="Batch">
+      {job.batchId === null ? (
+        <Empty>This job is in no batch.</Empty>
+      ) : job.batch === null ? (
+        <>
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-mono text-sm break-all">{job.batchId}</span>
+            <span className="text-sm text-muted-foreground">no longer stored</span>
+          </p>
+          <Edge>{edge}</Edge>
+        </>
+      ) : (
+        <>
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="break-all">{job.batch.name}</span>
+            <Badge
+              variant="outline"
+              data-batch-state={job.batch.state}
+              className={batchStateTones[job.batch.state]}
+            >
+              {batchStateLabels[job.batch.state] ?? job.batch.state}
+            </Badge>
+            <span className="text-sm text-muted-foreground tabular-nums">
+              {job.batch.memberCount} {job.batch.memberCount === 1 ? "member" : "members"}
+            </span>
+          </p>
+          <p className="font-mono text-sm break-all text-muted-foreground">{job.batch.id}</p>
+          <Edge>{edge}</Edge>
+        </>
+      )}
+    </RelationNode>
+  );
+}
+
+function RelationChildren({ job }: { job: JobDetail }) {
+  return (
+    <RelationNode testId="job-children" title="Children">
       {job.children.length === 0 ? (
         <Empty>This job has no children.</Empty>
       ) : (
@@ -260,7 +385,7 @@ function Children({ job }: { job: JobDetail }) {
               <li key={child.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <JobLink id={child.id} data-job-id={child.id} className="font-mono text-sm break-all" />
                 <span className="break-all">{child.name}</span>
-                <StateBadge state={child.state} />
+                <StateBadge state={child.state} data-state={child.state} />
               </li>
             ))}
           </ul>
@@ -271,7 +396,7 @@ function Children({ job }: { job: JobDetail }) {
           )}
         </>
       )}
-    </Part>
+    </RelationNode>
   );
 }
 

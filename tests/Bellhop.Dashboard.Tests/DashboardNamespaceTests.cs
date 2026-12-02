@@ -89,6 +89,53 @@ public sealed class DashboardNamespaceTests
 
     [Fact]
     [Trait("Req", "INV-125")]
+    [Trait("Req", "REQ-317")]
+    public async Task AJobOfAsWhoseParentOrBatchIdNamesBs_ShowsNoParentOrBatch_AndNothingOfBs_InItsDetailOrStream()
+    {
+        const string BName = "zq-b-only-job";
+        const string BBatchName = "zq-b-only-batch";
+        var root = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        var b = root.ForNamespace("billing");
+        var bJob = (await ((IJobStore)b).CreateJobAsync(new NewJob(BName, "{}", "default"), "client", Ct)).JobId;
+        var bBatch = (await ((IJobStore)b).CreateBatchAsync(new NewBatch(BBatchName, [new NewJob(BName, "{}", "default")], []), "client", Ct)).BatchId!;
+        (await ((IJobStore)b).GetBatchAsync(bBatch, Ct)).Should().NotBeNull("the batch id names B's batch");
+        var a = new ObservedStore(root.ForNamespace("orders"));
+        await using var app = TestApp.Create(
+            "Production",
+            map => map.MapBellhopDashboard(Path).RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
+            bellhop => bellhop.UseStore(a).Configure(o => o.Namespace = "orders").AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>(),
+            recordingStore: false);
+        await app.StartAsync();
+
+        // A raw write: a job created with B's job id as its parent, and one a store double gives B's batch id.
+        var childOfBs = (await ((IJobStore)a).CreateJobAsync(new NewJob(JobName, "{\"Email\":\"a1@example.com\"}", "default", parentId: bJob), "client", Ct)).JobId;
+        var inBsBatch = await Apps.CreateAsync(a, "a2@example.com");
+        a.ChangeJob = job => job.Id != inBsBatch ? job : new JobInfo
+        {
+            Id = job.Id, Name = job.Name, State = job.State, Queue = job.Queue, Payload = job.Payload, CreatedAt = job.CreatedAt, BatchId = bBatch,
+        };
+
+        foreach (var (id, property, value) in new[] { (childOfBs, "parent", bJob.Value), (inBsBatch, "batch", bBatch) })
+        {
+            var detail = await Apps.GetAsync(app, $"jobs/{id.Value}");
+            await using var stream = await app.OpenJobStreamAsync(id, Operator);
+            var job = await stream.NextEventAsync("job");
+
+            detail.Status.Should().Be(HttpStatusCode.OK, detail.Body);
+            using var shown = JsonDocument.Parse(detail.Body);
+            foreach (var (what, json) in new[] { ("detail", shown.RootElement), ("stream's job event", job) })
+            {
+                json.GetProperty(property + "Id").GetString().Should().Be(value, "the {0} keeps the id it holds", what);
+                json.GetProperty(property).ValueKind.Should().Be(JsonValueKind.Null, "the {0} shows nothing of B's {1}", what, property);
+                json.GetRawText().Should().NotContain("zq-b-", "the {0} holds no name of B's", what);
+            }
+
+            detail.Body.Should().NotContain("billing").And.NotContain("\"open\"", "nor B's batch state");
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "INV-125")]
     public async Task AsListsFiltersAndOverview_ShowNothingOfBs_AndBsShowOnlyBs()
     {
         await using var apps = await Apps.StartAsync();

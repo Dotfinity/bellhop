@@ -466,8 +466,22 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>Thrown by GetBatchAsync instead of reading the batch.</summary>
     public Exception? BatchReadFailure { get; set; }
 
-    public Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct) =>
-        BatchReadFailure is { } failure ? Task.FromException<BatchInfo?>(failure) : inner.GetBatchAsync(batchId, ct);
+    /// <summary>
+    /// Replaces each answer GetBatchAsync reads, null included, as a store that removed the batch or holds a state this
+    /// version has no name for would; given the batch id asked for.
+    /// </summary>
+    public Func<string, BatchInfo?, BatchInfo?>? ChangeBatch { get; set; }
+
+    public async Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct)
+    {
+        if (BatchReadFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        var batch = await inner.GetBatchAsync(batchId, ct);
+        return ChangeBatch is { } change ? change(batchId, batch) : batch;
+    }
 
     /// <summary>The RemoveExpiredBatchesAsync calls that have answered or thrown.</summary>
     public int BatchCleanupCalls => Volatile.Read(ref _batchCleanupCalls);

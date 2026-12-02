@@ -817,6 +817,190 @@ internal static class JobsApiChecks
         reconnect.Should().Be(await api.GetAsync("jobs/" + id.Value), "a reconnect gets the detail's 404");
     }
 
+    // ---- The job's relations ----
+
+    public static async Task TheDetail_ShowsEachJobsConditionParentAndBatch_AndNoJobItIsNotRelatedToAsync(JobsApi api)
+    {
+        var store = api.Store;
+        var parent = await api.Jobs.CreateAsync();
+        await ClaimAsync(store, parent, "node-a");
+        var onSuccess = await ContinueAsync(store, parent, ContinuationCondition.OnSuccess);
+        var onFailure = await ContinueAsync(store, parent, ContinuationCondition.OnFailure);
+        var onCompletion = await ContinueAsync(store, parent, ContinuationCondition.OnCompletion);
+        var enqueuedByHandler = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: parent), "node-a", Ct)).JobId;
+        var batch = await BatchAsync(store, "nightly-export", members: 2);
+        var lone = await api.Jobs.CreateAsync();
+        var goneParent = await api.Jobs.CreateAsync();
+        var orphan = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: goneParent), "node-a", Ct)).JobId;
+        (await store.DeleteJobAsync(goneParent, "operator", Ct)).Should().NotBeNull();
+        JobId[] every = [parent, onSuccess, onFailure, onCompletion, enqueuedByHandler, .. batch.Members, .. batch.Continuations, lone, goneParent, orphan];
+        var parentRow = (await api.ListAsync()).GetProperty("jobs").EnumerateArray().Single(j => j.GetProperty("id").GetString() == parent.Value);
+
+        var expected = new (JobId Id, string? Condition, JobId? ParentId, bool ParentStored, bool InBatch, JobId[] Children)[]
+        {
+            (parent, null, null, false, false, [enqueuedByHandler, onCompletion, onFailure, onSuccess]),
+            (onSuccess, "onSuccess", parent, true, false, []),
+            (onFailure, "onFailure", parent, true, false, []),
+            (onCompletion, "onCompletion", parent, true, false, []),
+            (enqueuedByHandler, null, parent, true, false, []),
+            (batch.Members[0], null, null, false, true, []),
+            (batch.Members[1], null, null, false, true, []),
+            (batch.Continuations[0], "onBatchSucceeded", null, false, true, []),
+            (batch.Continuations[1], "onBatchCompleted", null, false, true, []),
+            (lone, null, null, false, false, []),
+            (orphan, null, goneParent, false, false, []),
+        };
+
+        foreach (var (id, condition, parentId, parentStored, inBatch, children) in expected)
+        {
+            var detail = await api.DetailAsync(id);
+
+            Text(detail.GetProperty("continuationCondition")).Should().Be(condition, "job {0}'s condition", id);
+            Text(detail.GetProperty("parentId")).Should().Be(parentId?.Value, "job {0}'s parent id is kept, stored or not", id);
+            if (parentStored)
+            {
+                detail.GetProperty("parent").GetRawText().Should().Be(parentRow.GetRawText(), "job {0}'s parent is shown as the jobs list shows it", id);
+            }
+            else
+            {
+                detail.GetProperty("parent").ValueKind.Should().Be(JsonValueKind.Null, "job {0} has no stored parent", id);
+            }
+
+            Text(detail.GetProperty("batchId")).Should().Be(inBatch ? batch.Id : null, "job {0}'s batch id", id);
+            if (inBatch)
+            {
+                ShouldBeBatch(detail.GetProperty("batch"), batch.Id, "nightly-export", "open", 2);
+            }
+            else
+            {
+                detail.GetProperty("batch").ValueKind.Should().Be(JsonValueKind.Null, "job {0} is in no batch", id);
+            }
+
+            ChildIds(detail).Should().Equal(children.Select(c => c.Value), "job {0}'s children, newest first", id);
+            JobId?[] related = [id, parentId, .. children];
+            var shown = TextsOutsideTheBatch(detail);
+            every.Where(j => shown.Contains(j.Value)).Should().BeEquivalentTo(
+                related.OfType<JobId>(), "the detail of {0} names only the job, its parent and its children", id);
+        }
+
+        foreach (var member in batch.Members)
+        {
+            await SucceedAsync(store, member);
+        }
+
+        ShouldBeBatch((await api.DetailAsync(batch.Members[0])).GetProperty("batch"), batch.Id, "nightly-export", "succeeded", 2);
+        ShouldBeBatch((await api.DetailAsync(batch.Continuations[1])).GetProperty("batch"), batch.Id, "nightly-export", "succeeded", 2);
+        var failing = await BatchAsync(store, "one that fails", members: 1);
+        var run = await ClaimAsync(store, failing.Members[0], "node-a");
+        (await store.MarkJobFailedAsync(failing.Members[0], run.LeaseToken, "node-a", Failure, null, JobTransitionReason.PermanentFailure, null, Ct))
+            .Should().NotBeNull();
+        ShouldBeBatch((await api.DetailAsync(failing.Members[0])).GetProperty("batch"), failing.Id, "one that fails", "completed", 1);
+    }
+
+    public static async Task TheJobStream_ResendsTheJob_WhenItsParentAChildOrItsBatchChangesStateAsync(JobsApi api)
+    {
+        var store = api.Store;
+        var parent = await api.Jobs.CreateAsync();
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: parent), "node-a", Ct)).JobId;
+        var child = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: id), "node-a", Ct)).JobId;
+        await using (var stream = await api.OpenJobStreamAsync(id))
+        {
+            (await stream.NextEventAsync("job")).GetProperty("parent").GetProperty("state").GetString().Should().Be("enqueued");
+            await stream.NextEventAsync("log");
+
+            await ClaimAsync(store, parent, "node-a");
+            var parentClaimed = await stream.NextEventAsync("job");
+
+            parentClaimed.GetProperty("parent").GetProperty("state").GetString().Should().Be("processing", "the parent's new state is sent");
+            ShouldBeTheDetailWithoutItsLog(parentClaimed, await api.DetailAsync(id));
+
+            await ClaimAsync(store, child, "node-a");
+            var childClaimed = await stream.NextEventAsync("job");
+
+            childClaimed.GetProperty("children")[0].GetProperty("state").GetString().Should().Be("processing", "the child's new state is sent");
+            ShouldBeTheDetailWithoutItsLog(childClaimed, await api.DetailAsync(id));
+        }
+
+        var batch = await BatchAsync(store, "nightly-export", members: 1);
+        await using (var stream = await api.OpenJobStreamAsync(batch.Continuations[1]))
+        {
+            (await stream.NextEventAsync("job")).GetProperty("batch").GetProperty("state").GetString().Should().Be("open");
+            await stream.NextEventAsync("log");
+
+            var run = await ClaimAsync(store, batch.Members[0], "node-a");
+            (await store.MarkJobFailedAsync(batch.Members[0], run.LeaseToken, "node-a", Failure, null, JobTransitionReason.PermanentFailure, null, Ct))
+                .Should().NotBeNull();
+
+            // The batch is read after the job in each tick, so the first event after the write shows the batch's new state.
+            (await stream.NextEventAsync("job")).GetProperty("batch").GetProperty("state").GetString().Should().Be("completed", "the batch's new state is sent");
+        }
+    }
+
+    /// <summary>Every string the detail holds but those of its batch, whose id the store may number as it numbers jobs.</summary>
+    private static HashSet<string> TextsOutsideTheBatch(JsonElement detail)
+    {
+        var texts = new HashSet<string>(StringComparer.Ordinal);
+        Collect(detail);
+        return texts;
+
+        void Collect(JsonElement element)
+        {
+            switch (element.ValueKind)
+            {
+                case JsonValueKind.String:
+                    texts.Add(element.GetString()!);
+                    break;
+                case JsonValueKind.Array:
+                    foreach (var item in element.EnumerateArray())
+                    {
+                        Collect(item);
+                    }
+
+                    break;
+                case JsonValueKind.Object:
+                    foreach (var property in element.EnumerateObject().Where(p => p.Name is not ("batch" or "batchId")))
+                    {
+                        Collect(property.Value);
+                    }
+
+                    break;
+            }
+        }
+    }
+
+    private static void ShouldBeBatch(JsonElement batch, string id, string name, string state, int members)
+    {
+        batch.EnumerateObject().Select(p => p.Name).Should().Equal(["id", "name", "state", "memberCount"], "a batch carries these and nothing else");
+        (batch.GetProperty("id").GetString(), batch.GetProperty("name").GetString(), batch.GetProperty("state").GetString(), batch.GetProperty("memberCount").GetInt32())
+            .Should().Be((id, name, state, members));
+    }
+
+    private static async Task<JobId> ContinueAsync(IJobStore store, JobId parent, ContinuationCondition condition) =>
+        (await store.CreateContinuationAsync(new NewJob("PlainJob", "{}", "default", parentId: parent), condition, "node-a", Ct))!.JobId;
+
+    /// <summary>A batch of <paramref name="members"/> plain jobs with an OnBatchSucceeded and an OnBatchCompleted continuation, in that order.</summary>
+    private static async Task<(string Id, JobId[] Members, JobId[] Continuations)> BatchAsync(IJobStore store, string name, int members)
+    {
+        var creation = await store.CreateBatchAsync(
+            new NewBatch(
+                name,
+                [.. Enumerable.Range(0, members).Select(_ => new NewJob("PlainJob", "{}", "batch"))],
+                [
+                    new NewBatchContinuation(new NewJob("PlainJob", "{}", "default"), ContinuationCondition.OnBatchSucceeded),
+                    new NewBatchContinuation(new NewJob("PlainJob", "{}", "default"), ContinuationCondition.OnBatchCompleted),
+                ]),
+            "client",
+            Ct);
+        creation.BatchId.Should().NotBeNull();
+        return (creation.BatchId!, [.. creation.Members.Select(m => m.JobId)], [.. creation.Continuations.Select(c => c.JobId)]);
+    }
+
+    private static async Task SucceedAsync(IJobStore store, JobId id)
+    {
+        var run = await ClaimAsync(store, id, "node-a");
+        (await store.MarkJobSucceededAsync(id, run.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+    }
+
     /// <summary>
     /// A job stream's job event: the job's detail as <c>GET jobs/{id}</c> answers it, every property but its log, which
     /// log events carry, byte for byte.

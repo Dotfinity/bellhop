@@ -153,5 +153,19 @@ public sealed class DashboardJobsTests(PostgresServer server)
     public Task TheJobStream_SendsTheJobThenEveryLine_ThenOnlyWhatChanged_AndEndsWhenTheJobIsDeleted() =>
         RunAsync(JobsApiChecks.TheJobStream_SendsTheJobThenEveryLine_ThenOnlyWhatChanged_AndEndsWhenTheJobIsDeletedAsync);
 
+    [Fact]
+    [Trait("Req", "REQ-317")]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "TECH-37")]
+    public Task TheDetail_ShowsEachJobsConditionParentAndBatch_AndNoJobItIsNotRelatedTo() =>
+        RunAsync(JobsApiChecks.TheDetail_ShowsEachJobsConditionParentAndBatch_AndNoJobItIsNotRelatedToAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-317")]
+    [Trait("Req", "REQ-315")]
+    [Trait("Req", "TECH-37")]
+    public Task TheJobStream_ResendsTheJob_WhenItsParentAChildOrItsBatchChangesState() =>
+        RunAsync(JobsApiChecks.TheJobStream_ResendsTheJob_WhenItsParentAChildOrItsBatchChangesStateAsync);
+
     private Task RunAsync(Func<JobsApi, Task> check) => PostgresJobsApi.RunAsync(server, check);
 }

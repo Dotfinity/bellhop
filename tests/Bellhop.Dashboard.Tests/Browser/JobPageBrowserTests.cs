@@ -192,6 +192,7 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
         await Expect(DashboardPages.Detail(page)).ToHaveAttributeAsync("data-job-id", id.Value, DashboardPages.Attribute);
         (await page.GetByTestId("job-parent").InnerTextAsync()).Should().Contain("This job has no parent.");
         (await page.GetByTestId("job-children").InnerTextAsync()).Should().Contain("This job has no children.");
+        (await page.GetByTestId("job-batch").InnerTextAsync()).Should().Contain("This job is in no batch.");
         (await page.GetByTestId("job-parameters").InnerTextAsync()).Should().Contain("This job has no parameters.");
         (await page.GetByTestId("job-attempts").InnerTextAsync()).Should().Contain("No attempt has run yet.");
         (await DashboardPages.Detail(page).InnerTextAsync()).Should().Contain("This job carries no trace context.");
@@ -298,6 +299,175 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
             polls.Should().NotBeEmpty();
         }
     }
+
+    [Fact]
+    [Trait("Req", "REQ-317")]
+    [Trait("Req", "REQ-309")]
+    public async Task TheRelations_ShowTheParentAndBatchAboveTheJob_AndItsChildrenBelow_EachWithItsState_AndNoOtherJob()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        var family = await host.FamilyAsync();
+        await using var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+        var errors = Errors(page);
+
+        await page.GotoAsync(JobUrl(host, family.Job));
+
+        var graph = page.GetByTestId("job-graph");
+        await Expect(graph).ToBeVisibleAsync(DashboardPages.Visible);
+        await Expect(graph.GetByRole(AriaRole.Heading, new LocatorGetByRoleOptions { Name = "Relations", Exact = true })).ToBeVisibleAsync();
+        var parent = page.GetByTestId("job-parent");
+        await Expect(parent.Locator($"a[data-job-id='{family.Parent.Value}']")).ToBeVisibleAsync();
+        await Expect(parent.Locator("[data-state]")).ToHaveAttributeAsync("data-state", "enqueued");
+        await Expect(parent).ToContainTextAsync("Created this job");
+        var batch = page.GetByTestId("job-batch");
+        await Expect(batch).ToContainTextAsync(BrowserHost.FamilyBatchName);
+        await Expect(batch).ToContainTextAsync(family.BatchId);
+        await Expect(batch).ToContainTextAsync("2 members");
+        await Expect(batch).ToContainTextAsync("This job is a member");
+        await Expect(batch.Locator("[data-batch-state]")).ToHaveAttributeAsync("data-batch-state", "open");
+        await Expect(batch.Locator("[data-batch-state]")).ToHaveTextAsync("Open");
+        await Expect(ThisJob(page).Locator("[data-state]")).ToHaveAttributeAsync("data-state", "enqueued");
+        await Expect(ThisJob(page)).ToContainTextAsync(family.Job.Value);
+        await Expect(ThisJob(page).Locator("a")).ToHaveCountAsync(0);
+        await Expect(graph).ToContainTextAsync("Created by this job or continuing it");
+        foreach (var child in family.Children)
+        {
+            var item = page.GetByTestId("job-children").Locator("li").Filter(new LocatorFilterOptions { Has = page.Locator($"a[data-job-id='{child.Value}']") });
+            await Expect(item.Locator("[data-state]")).ToHaveAttributeAsync("data-state", "enqueued");
+        }
+
+        (await graph.Locator("a[data-job-id]").EvaluateAllAsync<string[]>("links => links.map(a => a.dataset.jobId)")).Should().BeEquivalentTo(
+            [family.Parent.Value, .. family.Children.Select(c => c.Value)], "the graph links to the parent and the children, and to no other job, not the batch's other member");
+        (await graph.InnerTextAsync()).Should().NotContain(family.Sibling.Value, "a batch is one node; its members are not listed");
+        var parentTop = (await parent.BoundingBoxAsync())!.Y;
+        var batchTop = (await batch.BoundingBoxAsync())!.Y;
+        var jobTop = (await ThisJob(page).BoundingBoxAsync())!.Y;
+        var childrenTop = (await page.GetByTestId("job-children").BoundingBoxAsync())!.Y;
+        (parentTop < jobTop && batchTop < jobTop && jobTop < childrenTop).Should().BeTrue("the parent and the batch are above the job, its children below");
+        errors.Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-317")]
+    public async Task EachEdge_SaysHowTheJobIsRelated_AndAParentOrBatchNoLongerStored_ShowsItsIdAsSuch()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        var parent = await host.InStateAsync(JobState.Enqueued);
+        var continuations = new Dictionary<ContinuationCondition, JobId>();
+        foreach (var condition in new[] { ContinuationCondition.OnSuccess, ContinuationCondition.OnFailure, ContinuationCondition.OnCompletion })
+        {
+            continuations[condition] = (await host.Store.CreateContinuationAsync(new NewJob("PlainJob", "{}", "default", parentId: parent), condition, "client", Ct))!.JobId;
+        }
+
+        var batch = await host.Store.CreateBatchAsync(
+            new NewBatch(
+                "nightly-export",
+                [new NewJob("PlainJob", "{}", $"q-{Guid.NewGuid():N}")],
+                [
+                    new NewBatchContinuation(new NewJob("PlainJob", "{}", "default"), ContinuationCondition.OnBatchSucceeded),
+                    new NewBatchContinuation(new NewJob("PlainJob", "{}", "default"), ContinuationCondition.OnBatchCompleted),
+                ]),
+            "client",
+            Ct);
+        var gone = await host.InStateAsync(JobState.Enqueued);
+        var orphan = (await host.Store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: gone), "client", Ct)).JobId;
+        (await host.Store.DeleteJobAsync(gone, "operator", Ct)).Should().NotBeNull();
+        await using var context = await browser.NewContextAsync();
+
+        foreach (var (id, part, edge) in new (JobId, string, string)[]
+        {
+            (continuations[ContinuationCondition.OnSuccess], "job-parent", "This job continues it on success"),
+            (continuations[ContinuationCondition.OnFailure], "job-parent", "This job continues it on failure"),
+            (continuations[ContinuationCondition.OnCompletion], "job-parent", "This job continues it on completion"),
+            (batch.Continuations[0].JobId, "job-batch", "This job continues the batch when it succeeds"),
+            (batch.Continuations[1].JobId, "job-batch", "This job continues the batch when it completes"),
+            (batch.Members[0].JobId, "job-batch", "This job is a member"),
+        })
+        {
+            var page = await context.NewPageAsync();
+            await page.GotoAsync(JobUrl(host, id));
+
+            await Expect(page.GetByTestId(part)).ToContainTextAsync(edge, new LocatorAssertionsToContainTextOptions { Timeout = DashboardPages.Timeout });
+            await page.CloseAsync();
+        }
+
+        var orphanPage = await context.NewPageAsync();
+        await orphanPage.GotoAsync(JobUrl(host, orphan));
+        var goneParent = orphanPage.GetByTestId("job-parent");
+        await Expect(goneParent).ToContainTextAsync("no longer stored", new LocatorAssertionsToContainTextOptions { Timeout = DashboardPages.Timeout });
+        await Expect(goneParent).ToContainTextAsync(gone.Value);
+        await Expect(goneParent.Locator("a")).ToHaveCountAsync(0);
+
+        var member = (await host.Store.ClaimJobByIdAsync(batch.Members[0].JobId, "node-a", TimeSpan.FromHours(1), Ct)).Claimed!;
+        (await host.Store.MarkJobSucceededAsync(member.Job.Id, member.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        host.Clock.Jump(TimeSpan.FromSeconds(2));
+        (await host.Store.RemoveExpiredBatchesAsync(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), 10, "cleaner", Ct))
+            .Should().ContainSingle("the batch succeeded, past its retention");
+        var removedPage = await context.NewPageAsync();
+        await removedPage.GotoAsync(JobUrl(host, batch.Continuations[0].JobId));
+        var removed = removedPage.GetByTestId("job-batch");
+        await Expect(removed).ToContainTextAsync("no longer stored", new LocatorAssertionsToContainTextOptions { Timeout = DashboardPages.Timeout });
+        await Expect(removed).ToContainTextAsync(batch.BatchId!);
+        await Expect(removed.Locator("[data-batch-state]")).ToHaveCountAsync(0);
+        await Expect(removed).Not.ToContainTextAsync("nightly-export");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-317")]
+    [Trait("Req", "REQ-315")]
+    public async Task ARelatedJobsStateChange_ShowsInTheGraphWithoutAReload()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        var family = await host.FamilyAsync();
+        await using var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+        var navigations = Navigations(page);
+        await page.GotoAsync(JobUrl(host, family.Job));
+        var parent = page.GetByTestId("job-parent").Locator("[data-state]");
+        await Expect(parent).ToHaveAttributeAsync("data-state", "enqueued", DashboardPages.Attribute);
+
+        await host.Store.ClaimJobByIdAsync(family.Parent, "node-live", TimeSpan.FromHours(1), Ct);
+
+        await Expect(parent).ToHaveAttributeAsync("data-state", "processing", DashboardPages.Attribute);
+
+        await host.Store.ClaimJobByIdAsync(family.Children[0], "node-live", TimeSpan.FromHours(1), Ct);
+
+        var child = page.GetByTestId("job-children").Locator("li").Filter(new LocatorFilterOptions { Has = page.Locator($"a[data-job-id='{family.Children[0].Value}']") });
+        await Expect(child.Locator("[data-state]")).ToHaveAttributeAsync("data-state", "processing", DashboardPages.Attribute);
+
+        foreach (var member in new[] { family.Job, family.Sibling })
+        {
+            var run = (await host.Store.ClaimJobByIdAsync(member, "node-live", TimeSpan.FromHours(1), Ct)).Claimed!;
+            (await host.Store.MarkJobSucceededAsync(member, run.LeaseToken, "node-live", null, Ct)).Should().NotBeNull();
+        }
+
+        await Expect(page.GetByTestId("job-batch").Locator("[data-batch-state]")).ToHaveAttributeAsync("data-batch-state", "succeeded", DashboardPages.Attribute);
+        await Expect(ThisJob(page).Locator("[data-state]")).ToHaveAttributeAsync("data-state", "succeeded");
+        navigations().Should().Be(1, "the page was not reloaded");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-317")]
+    public async Task AtPhoneWidth_TheJobPageWithItsRelations_HasNoHorizontalScroll()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        var family = await host.FamilyAsync();
+        await using var context = await browser.NewContextAsync(new BrowserNewContextOptions { ViewportSize = new ViewportSize { Width = 375, Height = 812 } });
+        var page = await context.NewPageAsync();
+
+        await page.GotoAsync(JobUrl(host, family.Job));
+
+        await Expect(page.GetByTestId("job-batch").Locator("[data-batch-state]")).ToBeVisibleAsync(DashboardPages.Visible);
+        await Expect(page.GetByTestId("job-children").Locator("a[data-job-id]")).ToHaveCountAsync(family.Children.Count);
+        var widths = await page.EvaluateAsync<int[]>("() => [document.scrollingElement.scrollWidth, document.scrollingElement.clientWidth]");
+        widths[1].Should().Be(375, "the viewport is a phone's");
+        widths[0].Should().BeLessThanOrEqualTo(widths[1], "the page fits a 375 px wide screen without scrolling sideways");
+    }
+
+    /// <summary>The graph's node of the job itself, between its parent and batch and its children.</summary>
+    private static ILocator ThisJob(IPage page) =>
+        page.GetByTestId("job-graph").Locator("xpath=.//h3[normalize-space()='This job']/..");
 
     /// <summary>How the page gets the job's updates: its stream, or polling where the stream is unavailable.</summary>
     public static TheoryData<string> JobTransports => ["stream", "no EventSource", "stream refused"];
