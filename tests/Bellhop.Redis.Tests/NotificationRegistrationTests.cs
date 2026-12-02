@@ -230,14 +230,19 @@ public sealed class NotificationRegistrationTests(RedisServer server) : RedisTes
 
     [Fact]
     [Trait("Req", "REQ-516")]
-    public void AConnectionStringThatCannotBeRead_IsRefusedAtTheStart_NamingUseRedisNotifications_AndNotTheString()
+    public async Task AConnectionStringThatCannotBeRead_IsRefusedAtTheStart_NamingUseRedisNotifications_AndNotTheString()
     {
         var connectionString = $"127.0.0.1:6379,password={SecretScan.CanaryPassword},connectTimeout=soon";
+        await using var host = RedisHost.Create(b => b
+            .UseStore(new InMemoryJobStore(new FakeTimeProvider(JobNode.Start)))
+            .UseRedisNotifications(connectionString)
+            .AddWorker());
 
-        var thrown = FluentActions.Invoking(() => RedisConnection.ForNotifications(connectionString)).Should().Throw<ArgumentException>().Which;
+        var thrown = await host.TryStartAsync();
 
-        thrown.Message.Should().StartWith("The Redis connection string given to UseRedisNotifications cannot be read");
-        thrown.ToString().Should().NotContain(SecretScan.CanaryPassword);
+        thrown.Should().BeOfType<ArgumentException>()
+            .Which.Message.Should().StartWith("The Redis connection string given to UseRedisNotifications cannot be read");
+        thrown!.ToString().Should().NotContain(SecretScan.CanaryPassword);
     }
 
     [Fact]
