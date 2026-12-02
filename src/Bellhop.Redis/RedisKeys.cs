@@ -50,15 +50,18 @@ internal sealed class RedisKeys
     /// The hash tag Redis Cluster hashes a key by: the text between the first <c>{</c> and the first <c>}</c> after it,
     /// when that text is not empty; otherwise the whole key.
     /// </summary>
-    public static string HashTag(string key)
+    public static string HashTag(string key) => HashTag(key.AsSpan()).ToString();
+
+    /// <summary>As <see cref="HashTag(string)"/>, without allocating.</summary>
+    public static ReadOnlySpan<char> HashTag(ReadOnlySpan<char> key)
     {
-        var open = key.IndexOf('{', StringComparison.Ordinal);
+        var open = key.IndexOf('{');
         if (open >= 0)
         {
-            var close = key.IndexOf('}', open + 1);
-            if (close > open + 1)
+            var close = key[(open + 1)..].IndexOf('}');
+            if (close > 0)
             {
-                return key[(open + 1)..close];
+                return key.Slice(open + 1, close);
             }
         }
 

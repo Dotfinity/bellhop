@@ -1,4 +1,6 @@
+using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using StackExchange.Redis;
@@ -19,6 +21,9 @@ internal sealed class RedisScript
 {
     private const string NoScriptError = "NOSCRIPT";
 
+    // The SHA1 as EVALSHA's argument, computed once; immutable, as the scripts are shared by every store of the process.
+    private readonly ImmutableArray<byte> _hash;
+
     /// <summary>Creates a script from its source, whose line endings become <c>\n</c> so its SHA1 is the same on every checkout.</summary>
     /// <param name="name">The script's file name, without <c>.lua</c>.</param>
     /// <param name="source">The Lua source.</param>
@@ -27,8 +32,9 @@ internal sealed class RedisScript
         Name = name;
         Source = source.ReplaceLineEndings("\n");
 #pragma warning disable CA5350 // Redis names a cached script by the SHA1 of its source; nothing here relies on SHA1 for security.
-        Sha1 = Convert.ToHexStringLower(SHA1.HashData(Encoding.UTF8.GetBytes(Source)));
+        _hash = [.. SHA1.HashData(Encoding.UTF8.GetBytes(Source))];
 #pragma warning restore CA5350
+        Sha1 = Convert.ToHexStringLower(_hash.AsSpan());
     }
 
     /// <summary>The script's file name under Scripts/, without <c>.lua</c>.</summary>
@@ -57,7 +63,9 @@ internal sealed class RedisScript
 
         try
         {
-            return await database.ScriptEvaluateAsync(Convert.FromHexString(Sha1), keys, values).ConfigureAwait(false);
+            // The client only reads the array, so the immutable hash is passed without a copy; it is never default.
+            var hash = ImmutableCollectionsMarshal.AsArray(_hash)!;
+            return await database.ScriptEvaluateAsync(hash, keys, values).ConfigureAwait(false);
         }
         catch (RedisServerException exception) when (exception.Message.StartsWith(NoScriptError, StringComparison.Ordinal))
         {
@@ -75,10 +83,11 @@ internal sealed class RedisScript
             throw new ArgumentException($"The script {Name} is called with no key; every key a script touches is in its KEYS.", nameof(keys));
         }
 
-        var tag = RedisKeys.HashTag(keys[0].ToString());
+        var first = (string?)keys[0];
+        var tag = RedisKeys.HashTag(first.AsSpan());
         foreach (var key in keys)
         {
-            if (!string.Equals(RedisKeys.HashTag(key.ToString()), tag, StringComparison.Ordinal))
+            if (!RedisKeys.HashTag(((string?)key).AsSpan()).SequenceEqual(tag))
             {
                 throw new ArgumentException(
                     $"The script {Name} is called with keys of different hash tags ({keys[0]} and {key}); all keys of one call share one.",
