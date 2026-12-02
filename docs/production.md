@@ -180,7 +180,7 @@ Proved by `NotificationCooldownStoreTests.EachBranchOfTheDecision_IsTakenAsTheOp
 
 ### What each trigger watches
 
-The holder evaluates every rule at each check, in the store, across every namespace: one lease holder alerts for every application that shares the store. Up to 100 events or subjects of a rule fire per evaluation, and a rule with more is evaluated again, up to 10 times a check; the rest wait for the next check. A rule whose evaluation fails is logged as `NotificationRuleEvaluationFailed` (1079, Warning) and the other rules are evaluated.
+The holder evaluates every rule at each check, in the store, across every namespace: one lease holder alerts for every application that shares the store. Up to 100 events or subjects of a rule fire per evaluation, and a rule with more is evaluated again, up to 10 times a check; the rest wait for the next check. A rule whose evaluation fails is logged as `NotificationRuleEvaluationFailed` (1079, Warning) and the other rules are evaluated; while it keeps failing it is logged at Debug as `NotificationRuleEvaluationStillFailing` (1081) and at Warning again once a minute, and as `NotificationRuleEvaluationRecovered` (1082) once it is evaluated again.
 
 Some triggers watch **events**, each of which happens once:
 

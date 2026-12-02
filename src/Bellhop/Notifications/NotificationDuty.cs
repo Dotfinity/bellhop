@@ -79,6 +79,9 @@ internal sealed class NotificationDuty(
     // The place, among the rules, of the rule the next pass evaluates first. Only the loop uses it.
     private int _firstRule;
 
+    // The failures in a row of each rule whose evaluation is failing, by its exact name. Only the loop uses it.
+    private readonly Dictionary<string, FailureStreak> _ruleFailures = new(StringComparer.Ordinal);
+
     /// <summary>The rules the node evaluates while it holds the lease.</summary>
     /// <exception cref="InvalidOperationException">A configured rule is not valid.</exception>
     public IReadOnlyList<PublishedNotificationRule> Rules => rules.Current;
@@ -258,6 +261,10 @@ internal sealed class NotificationDuty(
         var settings = options.Value;
         var cap = settings.NotificationMaxDeliveriesPerCooldown;
         var first = _firstRule % current.Count;
+        foreach (var gone in _ruleFailures.Keys.Where(name => !current.Any(r => string.Equals(r.Rule.Name, name, StringComparison.Ordinal))).ToList())
+        {
+            _ruleFailures.Remove(gone);
+        }
         var reached = 0;
         while (reached < current.Count && !OverBudget(heldSince))
         {
@@ -333,7 +340,26 @@ internal sealed class NotificationDuty(
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !stopping.IsCancellationRequested)
         {
-            BellhopLog.NotificationRuleEvaluationFailed(logger, rule, exception);
+            if (!_ruleFailures.TryGetValue(evaluation.Rule.Name, out var streak))
+            {
+                _ruleFailures.Add(evaluation.Rule.Name, streak = new FailureStreak(time));
+            }
+
+            if (streak.Failed())
+            {
+                BellhopLog.NotificationRuleEvaluationFailed(logger, rule, streak.Count, exception);
+            }
+            else
+            {
+                BellhopLog.NotificationRuleEvaluationStillFailing(logger, rule, streak.Count, exception);
+            }
+
+            return true;
+        }
+
+        if (_ruleFailures.Remove(evaluation.Rule.Name, out var ended) && ended.Succeeded() is > 0 and var failed)
+        {
+            BellhopLog.NotificationRuleEvaluationRecovered(logger, rule, failed);
         }
 
         return true;

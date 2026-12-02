@@ -303,15 +303,24 @@ internal static partial class BellhopLog
     public static partial void NotificationRuleStarted(ILogger logger, string rule, NotificationTrigger trigger);
 
     [LoggerMessage(EventId = 1079, EventName = "NotificationRuleEvaluationFailed", Level = LogLevel.Warning,
-        Message = "Bellhop could not evaluate notification rule {Rule} on this node, which holds the notification lease. The " +
-            "other rules are evaluated; this one is evaluated again at the next notification check, which alerts the events " +
-            "it has not alerted yet.")]
-    public static partial void NotificationRuleEvaluationFailed(ILogger logger, string rule, Exception exception);
+        Message = "Bellhop could not evaluate notification rule {Rule} on this node, which holds the notification lease " +
+            "(failed checks in a row: {FailedChecks}). The other rules are evaluated; this one is evaluated again at the next " +
+            "notification check, which alerts the events it has not alerted yet. While the failures last, they are logged at " +
+            "Debug as NotificationRuleEvaluationStillFailing, and here again once a minute.")]
+    public static partial void NotificationRuleEvaluationFailed(ILogger logger, string rule, int failedChecks, Exception exception);
 
     [LoggerMessage(EventId = 1080, EventName = "NodeStopNotRecorded", Level = LogLevel.Warning,
         Message = "Bellhop could not record in the store that this node stopped cleanly, so a notification rule that watches " +
             "nodes reports it lost once {NodeLostAfter} has passed since its last heartbeat.")]
     public static partial void NodeStopNotRecorded(ILogger logger, TimeSpan nodeLostAfter, Exception exception);
+
+    [LoggerMessage(EventId = 1081, EventName = "NotificationRuleEvaluationStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not evaluate notification rule {Rule} on this node (failed checks in a row: {FailedChecks}).")]
+    public static partial void NotificationRuleEvaluationStillFailing(ILogger logger, string rule, int failedChecks, Exception exception);
+
+    [LoggerMessage(EventId = 1082, EventName = "NotificationRuleEvaluationRecovered", Level = LogLevel.Information,
+        Message = "Bellhop evaluates notification rule {Rule} again on this node, after {FailedChecks} failed checks in a row.")]
+    public static partial void NotificationRuleEvaluationRecovered(ILogger logger, string rule, int failedChecks);
 
     [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
         Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +
