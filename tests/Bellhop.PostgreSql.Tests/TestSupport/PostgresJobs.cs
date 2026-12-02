@@ -95,25 +95,7 @@ internal static class PostgresJobs
     public static async Task<IReadOnlyList<JobInfo>> AllAsync(TestDatabase db, PostgreSqlJobStore store)
     {
         await using var connection = await db.OpenAsync();
-        await using var command = new Npgsql.NpgsqlCommand("SELECT id FROM bellhop.jobs ORDER BY id", connection);
-        var ids = new List<long>();
-        await using (var reader = await command.ExecuteReaderAsync(Ct))
-        {
-            while (await reader.ReadAsync(Ct))
-            {
-                ids.Add(reader.GetInt64(0));
-            }
-        }
-
-        // Read a few at a time: the conformance suite reads every job back after each step of its random runs, and after
-        // calls of thousands of jobs.
-        var jobs = new JobInfo[ids.Count];
-        await Parallel.ForEachAsync(
-            Enumerable.Range(0, ids.Count),
-            new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = Ct },
-            async (i, ct) => jobs[i] = (await store.GetJobAsync(new JobId(ids[i].ToString("D19", CultureInfo.InvariantCulture)), ct))!);
-
-        return jobs;
+        return await PostgresConformanceStore.AllJobsAsync(connection, store, Ct);
     }
 
     /// <summary>How many jobs hold <paramref name="key"/> in an active state, read directly from the table.</summary>

@@ -3,6 +3,7 @@ using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Storage.Conformance;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
@@ -13,76 +14,131 @@ namespace Bellhop.PostgreSql.Tests.TestSupport;
 /// decides every time with now(), so time passes by moving every stored time of the schema back, and the writes no store
 /// member makes are SQL.
 /// </summary>
-internal sealed class PostgresConformanceStore : ConformanceStore
+/// <remarks>
+/// This file uses only Bellhop.PostgreSql's public API, Npgsql and a connection string: the acceptance run compiles it,
+/// with <see cref="FrozenNow"/>'s and <see cref="Polling"/>'s files, into an app built against the packed packages. So
+/// every store is created as an application creates it, with <c>UsePostgres</c>, each by a service provider of its own.
+/// </remarks>
+internal sealed partial class PostgresConformanceStore : ConformanceStore
 {
-    private readonly PostgreSqlJobStore _store;
+    private readonly string _connectionString;
+    private readonly IAsyncDisposable _database;
     private readonly ILoggerFactory? _loggerFactory;
-    private readonly List<PostgreSqlJobStore> _opened = [];
+    private readonly NpgsqlDataSource _sql;
+    private readonly ServiceProvider _services;
+    private readonly IJobStore _store;
+    private readonly List<ServiceProvider> _opened = [];
     private readonly List<NpgsqlConnection> _connections = [];
+    private readonly Dictionary<string, IJobStore> _namespaces = new(StringComparer.Ordinal);
     private FrozenNow? _frozen;
-    private PostgreSqlJobStore? _frozenStore;
+    private IJobStore? _frozenStore;
 
-    private PostgresConformanceStore(TestDatabase db, PostgreSqlJobStore store, ILoggerFactory? loggerFactory)
+    private PostgresConformanceStore(
+        string connectionString, IAsyncDisposable database, ILoggerFactory? loggerFactory, NpgsqlDataSource sql, ServiceProvider services)
     {
-        Db = db;
-        _store = store;
+        _connectionString = connectionString;
+        _database = database;
         _loggerFactory = loggerFactory;
+        _sql = sql;
+        _services = services;
+        _store = services.GetRequiredService<IJobStore>();
     }
 
-    /// <summary>The store's database, for what a test writes or reads by SQL.</summary>
-    public TestDatabase Db { get; }
-
     /// <inheritdoc/>
-    public override PostgreSqlJobStore Store => _frozenStore ?? _store;
+    public override IJobStore Store => _frozenStore ?? _store;
 
     /// <inheritdoc/>
     public override TimeSpan TimeResolution => TimeSpan.FromTicks(TimeSpan.TicksPerMicrosecond);
 
-    /// <summary>Creates a database of its own on <paramref name="server"/> and migrates the store's schema in it.</summary>
-    /// <param name="server">The suite's server.</param>
+    /// <summary>Migrates the store's schema in an empty database and puts the store on it.</summary>
+    /// <param name="connectionString">The empty database's connection string.</param>
+    /// <param name="database">Drops the database; disposed last, also when the migration fails.</param>
     /// <param name="loggerFactory">Gives the stores their loggers, for what they log; none when null.</param>
-    public static async Task<PostgresConformanceStore> CreateAsync(PostgresServer server, ILoggerFactory? loggerFactory = null)
+    /// <param name="ct">Cancels the migration.</param>
+    public static async Task<PostgresConformanceStore> CreateAsync(
+        string connectionString, IAsyncDisposable database, ILoggerFactory? loggerFactory, CancellationToken ct)
     {
-        var db = await server.CreateDatabaseAsync();
-        var store = db.CreateStore(loggerFactory: loggerFactory);
+        var services = Services(connectionString, loggerFactory, StoreNamespace.Default);
+        var sql = NpgsqlDataSource.Create(connectionString);
         try
         {
-            await store.MigrateAsync(TestContext.Current.CancellationToken);
+            await services.GetRequiredService<IJobStore>().MigrateAsync(ct);
         }
         catch
         {
-            await store.DisposeAsync();
-            await db.DisposeAsync();
+            await services.DisposeAsync();
+            await sql.DisposeAsync();
+            await database.DisposeAsync();
             throw;
         }
 
-        return new PostgresConformanceStore(db, store, loggerFactory);
+        return new PostgresConformanceStore(connectionString, database, loggerFactory, sql, services);
     }
 
-    // A view of the store, on its connections: disposing the store ends it.
+    /// <summary>
+    /// Every job of the default schema, in the order they were created, read through <paramref name="store"/> a few at a
+    /// time: the suite reads every job back after each step of its random runs, and after calls of thousands of jobs.
+    /// </summary>
+    /// <param name="connection">An open session on the store's database, for the jobs' ids.</param>
+    /// <param name="store">Reads each job.</param>
+    /// <param name="ct">Cancels the reads.</param>
+    public static async Task<IReadOnlyList<JobInfo>> AllJobsAsync(NpgsqlConnection connection, IJobStore store, CancellationToken ct)
+    {
+        var ids = new List<long>();
+        await using (var command = new NpgsqlCommand("SELECT id FROM bellhop.jobs ORDER BY id", connection))
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+            {
+                ids.Add(reader.GetInt64(0));
+            }
+        }
+
+        var jobs = new JobInfo[ids.Count];
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, ids.Count),
+            new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct },
+            async (i, token) => jobs[i] = (await store.GetJobAsync(new JobId(ids[i].ToString("D19", CultureInfo.InvariantCulture)), token))!);
+
+        return jobs;
+    }
+
+    // A store of its own, with its own connections and listener, as a node of that namespace opens one: Bellhop.PostgreSql
+    // binds no other namespace over a store's connections publicly. One per namespace and clock.
     public override Task<IJobStore> ForNamespaceAsync(string namespaceName, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        return Task.FromResult<IJobStore>(Store.ForNamespace(namespaceName));
+        if (string.Equals(namespaceName, StoreNamespace.Default, StringComparison.Ordinal))
+        {
+            return Task.FromResult(Store);
+        }
+
+        var key = $"{_frozen is not null}:{namespaceName}";
+        lock (_namespaces)
+        {
+            if (!_namespaces.TryGetValue(key, out var store))
+            {
+                store = Open(_frozen?.ConnectionString ?? _connectionString, _frozen is null ? _loggerFactory : null, namespaceName);
+                _namespaces.Add(key, store);
+            }
+
+            return Task.FromResult(store);
+        }
     }
 
     // A pool of its own, as each node has, so racing callers use separate connections and stores.
     public override Task<IJobStore> OpenNodeAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var node = _frozen?.CreateStore() ?? Db.CreateStore(loggerFactory: _loggerFactory);
-        lock (_opened)
-        {
-            _opened.Add(node);
-        }
-
-        return Task.FromResult<IJobStore>(node);
+        return Task.FromResult(_frozen is null
+            ? Open(_connectionString, _loggerFactory, StoreNamespace.Default)
+            : Open(_frozen.ConnectionString, null, StoreNamespace.Default));
     }
 
     // A connection of its own, as an application's: the suite disposes the transaction, this instance the connection.
     public override async Task<DbTransaction> BeginTransactionAsync(CancellationToken ct)
     {
-        var connection = await Db.OpenAsync();
+        var connection = await _sql.OpenConnectionAsync(ct);
         lock (_connections)
         {
             _connections.Add(connection);
@@ -91,10 +147,8 @@ internal sealed class PostgresConformanceStore : ConformanceStore
         return await connection.BeginTransactionAsync(ct);
     }
 
-    public override Task PassTimeAsync(TimeSpan time, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        return Db.ExecuteAsync(
+    public override Task PassTimeAsync(TimeSpan time, CancellationToken ct) =>
+        ExecuteAsync(
             $$"""
             DO $$
             DECLARE t record;
@@ -109,8 +163,8 @@ internal sealed class PostgresConformanceStore : ConformanceStore
                 END LOOP;
             END
             $$
-            """);
-    }
+            """,
+            ct);
 
     // The Docker VM's clock can step back a few milliseconds between two statements, so a store whose now() is frozen
     // takes over; passing time still moves the stored times back.
@@ -119,8 +173,8 @@ internal sealed class PostgresConformanceStore : ConformanceStore
         ct.ThrowIfCancellationRequested();
         if (_frozen is null)
         {
-            _frozen = await FrozenNow.InstallAsync(Db);
-            _frozenStore = _frozen.CreateStore();
+            _frozen = await FrozenNow.InstallAsync(_connectionString, ct);
+            _frozenStore = Open(_frozen.ConnectionString, null, StoreNamespace.Default);
         }
     }
 
@@ -133,7 +187,7 @@ internal sealed class PostgresConformanceStore : ConformanceStore
         var now = await Store.GetUtcNowAsync(ct);
         if (now <= expires)
         {
-            await Db.ExecuteAsync($"UPDATE bellhop.jobs SET lease_expires_at = lease_expires_at - {Interval(expires - now)} WHERE id = {PostgresJobs.Number(id)}");
+            await ExecuteAsync($"UPDATE bellhop.jobs SET lease_expires_at = lease_expires_at - {Interval(expires - now)} WHERE id = {Number(id)}", ct);
         }
     }
 
@@ -151,32 +205,27 @@ internal sealed class PostgresConformanceStore : ConformanceStore
         var old = history[^1].At + age;
         if (now < old)
         {
-            var (by, number) = (Interval(old - now), PostgresJobs.Number(id));
-            await Db.ExecuteAsync(
+            var (by, number) = (Interval(old - now), Number(id));
+            await ExecuteAsync(
                 $"""
                 UPDATE bellhop.job_transitions SET at = at - {by} WHERE job_id = {number};
                 UPDATE bellhop.jobs SET created_at = created_at - {by} WHERE id = {number};
-                """);
+                """,
+                ct);
         }
     }
 
-    public override Task SetJobStateAsync(JobId id, JobState state, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        return UpdateJobAsync(id, FormattableString.Invariant($"state = {(int)state}"));
-    }
+    public override Task SetJobStateAsync(JobId id, JobState state, CancellationToken ct) =>
+        UpdateJobAsync(id, FormattableString.Invariant($"state = {(int)state}"), ct);
 
-    public override Task SetJobCreatedAtAsync(JobId id, DateTimeOffset createdAt, CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        return UpdateJobAsync(id, string.Create(CultureInfo.InvariantCulture, $"created_at = '{createdAt.UtcDateTime:yyyy-MM-dd HH:mm:ss.ffffff}+00'"));
-    }
+    public override Task SetJobCreatedAtAsync(JobId id, DateTimeOffset createdAt, CancellationToken ct) =>
+        UpdateJobAsync(id, string.Create(CultureInfo.InvariantCulture, $"created_at = '{createdAt.UtcDateTime:yyyy-MM-dd HH:mm:ss.ffffff}+00'"), ct);
 
     public override async Task RemoveOccurrencesAsync(string recurringName, CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        var removed = await Db.ScalarAsync<long>(
-            $"WITH removed AS (DELETE FROM bellhop.recurring_occurrences WHERE name = '{recurringName.Replace("'", "''", StringComparison.Ordinal)}' RETURNING 1) SELECT count(*) FROM removed");
+        var removed = await ScalarAsync<long>(
+            $"WITH removed AS (DELETE FROM bellhop.recurring_occurrences WHERE name = '{recurringName.Replace("'", "''", StringComparison.Ordinal)}' RETURNING 1) SELECT count(*) FROM removed",
+            ct);
         if (removed == 0)
         {
             throw new InvalidOperationException($"The recurring job {recurringName} has no occurrences.");
@@ -190,17 +239,16 @@ internal sealed class PostgresConformanceStore : ConformanceStore
     /// </summary>
     public override async Task SettleAsync(CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        var after = await Db.ScalarAsync<long>("SELECT txid_current()");
+        var after = await ScalarAsync<long>("SELECT txid_current()", ct);
         await Polling.UntilAsync(
-            async () => await Db.ScalarAsync<long>("SELECT txid_snapshot_xmin(txid_current_snapshot())") > after,
+            async () => await ScalarAsync<long>("SELECT txid_snapshot_xmin(txid_current_snapshot())", ct) > after,
             $"every transaction up to {after} on the server has ended");
     }
 
-    public override Task<IReadOnlyList<JobInfo>> ReadAllJobsAsync(CancellationToken ct)
+    public override async Task<IReadOnlyList<JobInfo>> ReadAllJobsAsync(CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        return PostgresJobs.AllAsync(Db, _store);
+        await using var connection = await _sql.OpenConnectionAsync(ct);
+        return await AllJobsAsync(connection, _store, ct);
     }
 
     protected override async ValueTask DisposeAsyncCore()
@@ -210,19 +258,28 @@ internal sealed class PostgresConformanceStore : ConformanceStore
             await connection.DisposeAsync();
         }
 
-        foreach (var node in _opened)
+        // Each provider disposes the store it created.
+        foreach (var services in _opened)
         {
-            await node.DisposeAsync();
+            await services.DisposeAsync();
         }
 
-        if (_frozenStore is not null)
-        {
-            await _frozenStore.DisposeAsync();
-        }
-
-        await _store.DisposeAsync();
-        await Db.DisposeAsync();
+        await _services.DisposeAsync();
+        await _sql.DisposeAsync();
+        await _database.DisposeAsync();
         await base.DisposeAsyncCore();
+    }
+
+    private static ServiceProvider Services(string connectionString, ILoggerFactory? loggerFactory, string namespaceName)
+    {
+        var services = new ServiceCollection();
+        if (loggerFactory is not null)
+        {
+            services.AddSingleton(loggerFactory);
+        }
+
+        services.AddBellhop(bellhop => bellhop.UsePostgres(connectionString).Configure(options => options.Namespace = namespaceName));
+        return services.BuildServiceProvider();
     }
 
     // A second more than asked, as now() can step back a little between two statements.
@@ -231,10 +288,36 @@ internal sealed class PostgresConformanceStore : ConformanceStore
 
     private static string Interval(TimeSpan time) => $"interval '{Microseconds(time)} microseconds'";
 
-    private async Task UpdateJobAsync(JobId id, string set)
+    private static string Number(JobId id) => long.Parse(id.Value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
+
+    private IJobStore Open(string connectionString, ILoggerFactory? loggerFactory, string namespaceName)
     {
-        var updated = await Db.ScalarAsync<long>(
-            $"WITH updated AS (UPDATE bellhop.jobs SET {set} WHERE id = {PostgresJobs.Number(id)} RETURNING 1) SELECT count(*) FROM updated");
+        var services = Services(connectionString, loggerFactory, namespaceName);
+        lock (_opened)
+        {
+            _opened.Add(services);
+        }
+
+        return services.GetRequiredService<IJobStore>();
+    }
+
+    private async Task ExecuteAsync(string sql, CancellationToken ct)
+    {
+        await using var command = _sql.CreateCommand(sql);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    private async Task<T> ScalarAsync<T>(string sql, CancellationToken ct)
+    {
+        await using var command = _sql.CreateCommand(sql);
+        return (T)(await command.ExecuteScalarAsync(ct) ?? throw new InvalidOperationException($"\"{sql}\" returned no row."));
+    }
+
+    private async Task UpdateJobAsync(JobId id, string set, CancellationToken ct)
+    {
+        var updated = await ScalarAsync<long>(
+            $"WITH updated AS (UPDATE bellhop.jobs SET {set} WHERE id = {Number(id)} RETURNING 1) SELECT count(*) FROM updated",
+            ct);
         if (updated == 0)
         {
             throw new InvalidOperationException($"The store has no job {id}.");
