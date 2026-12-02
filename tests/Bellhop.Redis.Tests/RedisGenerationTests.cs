@@ -117,6 +117,62 @@ public sealed class RedisGenerationTests : IDisposable
     }
 
     [Fact]
+    [Trait("Req", "REQ-523")]
+    public void AReset_IsRemembered_AndLoggedAsStateLostRightAfterStoreWasReset_ANewerResetReplacingIt_AndAnOlderOneNot()
+    {
+        var generation = Remembering(worker: true, Seen, reconciling: null);
+        generation.RememberedReset.Should().BeNull("nothing was reset yet");
+
+        generation.Observe(Read(Newer, Newer, reset: true), Now, generation.Arguments()).Should().BeTrue();
+
+        generation.RememberedReset.Should().Be(Newer);
+        var logged = _logs.Entries.ToList();
+        logged.Select(e => e.EventId.Id).Should().Equal(4315, 4320);
+        var lost = logged[1];
+        (lost.EventId.Name, lost.Level).Should().Be(("StoreResetStateLost", LogLevel.Error));
+        lost.Value("Namespace").Should().Be("orders");
+        lost.Value("ResetAt").Should().Be(RedisText.Time(Newer));
+
+        generation.Observe(Read(Newer + 5, Newer + 5, reset: true), Now + 1, generation.Arguments()).Should().BeTrue();
+        generation.RememberedReset.Should().Be(Newer + 5, "a newer reset replaces the one remembered");
+
+        generation.Observe(Read(Newer + 2, Newer + 2, reset: true), Now + 2, generation.Arguments());
+        generation.RememberedReset.Should().Be(Newer + 5, "a reply that crossed the newer one does not take its place");
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-523")]
+    [Trait("Req", "REQ-528")]
+    [Trait("Req", "REQ-530")]
+    [InlineData("initialised")]
+    [InlineData("joined")]
+    public void AFirstMarkerOrAJoin_RemembersNoReset_AndLogsNoStateLost(string start)
+    {
+        var generation = Remembering(worker: true, start == "joined" ? Seen : null, reconciling: null);
+
+        generation.Observe(start == "joined" ? Read(Newer, Newer) : Read(0, 0, initialised: true), Now, generation.Arguments()).Should().BeTrue();
+
+        generation.RememberedReset.Should().BeNull();
+        _logs.Entries.Should().NotContain(e => e.EventId.Id == 4320);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-523")]
+    [Trait("Req", "REQ-532")]
+    public void ForgetReset_ForgetsOnlyTheResetStillRemembered()
+    {
+        var generation = Remembering(worker: true, Seen, reconciling: null);
+        generation.Observe(Read(Newer, Newer, reset: true), Now, generation.Arguments());
+
+        generation.ForgetReset(Newer - 1).Should().BeFalse("a reset detected since the record was read is kept");
+        generation.RememberedReset.Should().Be(Newer);
+
+        generation.ForgetReset(Newer).Should().BeTrue();
+        generation.RememberedReset.Should().BeNull();
+        generation.ForgetReset(Newer).Should().BeFalse("it is forgotten once");
+    }
+
+    [Fact]
     [Trait("Req", "REQ-507")]
     [Trait("Req", "REQ-509")]
     public void EachRuleThatApplies_StartsANewEpoch_AndAPassStampedBeforeIt_DoesNotCountAsReseeded()
