@@ -1,0 +1,265 @@
+using System.Globalization;
+using Bellhop.Jobs;
+using Bellhop.Storage;
+using Microsoft.Extensions.Logging;
+
+namespace Bellhop.Redis.Tests;
+
+/// <summary>
+/// The end of a reconciliation, in real time with LeaseDuration lowered to one second and the node's and the server's
+/// clocks in step: a worker clears the flag on the value it reconciles only once it re-seeded for its latest start and
+/// one LeaseDuration has passed since that start; a second detection restarts the wait; it leaves a value another node
+/// wrote alone and joins it, makes no write when another node cleared first, and applies a reset instead when the clear
+/// finds the marker gone. The store becomes Ready without the server's warnings logged again.
+/// </summary>
+public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(server), IDisposable
+{
+    private const string Node = "node-1";
+
+    private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(1);
+    private static readonly long LeaseMicroseconds = RedisText.Microseconds(LeaseDuration);
+    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+
+    private readonly CapturingLoggerProvider _logs = new();
+
+    [Fact]
+    [Trait("Req", "REQ-509")]
+    [Trait("Req", "REQ-503")]
+    [Trait("Req", "REQ-504")]
+    [Trait("Req", "REQ-526")]
+    public async Task AWorkerThatReseededAtOnce_ClearsTheFlag_OnlyOnceOneLeaseDurationHasPassedSinceItsStart_ThenClaims()
+    {
+        using var factory = Factory();
+        var store = await ResetWorkerAsync(factory);
+        var reset = await Scope.GenerationAsync();
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        var warnings = ServerWarnings();
+        store.Reseeded(store.ReseedPassStarting());
+
+        var calls = await ClaimUntilReadyAsync(store);
+
+        calls.Where(c => c.Mode == "clear").Should().ContainSingle().Which.Time.Should().BeGreaterThanOrEqualTo(reset.Marker!.Value + LeaseMicroseconds);
+        calls.Where(c => c.Time < reset.Marker!.Value + LeaseMicroseconds).Should().NotBeEmpty("claims ran during the wait")
+            .And.AllSatisfy(c => c.Mode.Should().Be("read", "a claim during the wait reads the marker and claims nothing"));
+        (await Scope.GenerationAsync()).Should().Be(reset with { Reconciling = null }, "the clear removes the flag and changes nothing else");
+        _logs.Entries.Where(e => e.EventId.Name == "StoreReconciled").Should().ContainSingle().Which.Value("Marker").Should().Be(reset.Marker);
+        Claimed.Should().Equal([job], "the call that cleared the flag went on to claim the job; none before it claimed");
+        ServerWarnings().Should().Equal(warnings, "the server's warnings are logged after a connection only, never when the store leaves Reconciling");
+        _logs.Entries.Where(e => e.EventId.Name == "ServerDetected").Should().ContainSingle("the store checked the server once, on its one connection");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-509")]
+    public async Task AWorkerThatHasNotReseeded_KeepsTheFlag_WhateverTimePasses_AndClearsAtTheFirstCallAfterReseeding()
+    {
+        using var factory = Factory();
+        var store = await ResetWorkerAsync(factory);
+        var reset = await Scope.GenerationAsync();
+
+        await Task.Delay(LeaseDuration * 1.5, Ct);
+        var waited = await ClaimAsync(store);
+
+        waited.Mode.Should().Be("read");
+        waited.Time.Should().BeGreaterThan(reset.Marker!.Value + LeaseMicroseconds);
+        store.Readiness.State.Should().Be(RedisStoreState.Reconciling, "re-seeding has not finished");
+        (await Scope.GenerationAsync()).IsFlagged.Should().BeTrue();
+
+        store.Reseeded(store.ReseedPassStarting());
+        var cleared = await ClaimAsync(store);
+
+        cleared.Mode.Should().Be("clear");
+        store.Readiness.State.Should().Be(RedisStoreState.Ready);
+        (await Scope.GenerationAsync()).IsFlagged.Should().BeFalse();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-509")]
+    [Trait("Req", "REQ-507")]
+    [Trait("Req", "SCN-509")]
+    public async Task ASecondFlushDuringTheWait_IsDetectedAgain_AndTheWaitCountsFromTheLastStart()
+    {
+        // Two seconds, so the restarted wait outlasts the first one's end by a margin a busy machine keeps.
+        var leaseDuration = TimeSpan.FromSeconds(2);
+        var lease = RedisText.Microseconds(leaseDuration);
+        using var factory = Factory();
+        var store = await ResetWorkerAsync(factory, leaseDuration);
+        var first = (await Scope.GenerationAsync()).Marker!.Value;
+        var stale = store.ReseedPassStarting();
+        store.Reseeded(stale);
+        await Task.Delay(leaseDuration / 2, Ct);
+
+        await Scope.RemoveGenerationAsync();
+        var detected = await ClaimAsync(store);
+        var second = await Scope.GenerationAsync();
+        store.Reseeded(stale);
+        var waited = await ClaimUntilAsync(store, c => c.Time >= first + lease + (lease / 10));
+        store.Reseeded(store.ReseedPassStarting());
+        var calls = await ClaimUntilReadyAsync(store);
+
+        waited[^1].Time.Should().BeLessThan(detected.Time + lease, "the node re-seeded for the second start after the first start's wait was over and before the second's");
+        detected.Mode.Should().Be("read");
+        second.Should().Be(new GenerationHash(detected.Time, detected.Time, detected.Time), "the second flush is replaced as the first was");
+        _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Select(e => e.Value("Marker")).Should().Equal(first, detected.Time);
+        waited.Should().AllSatisfy(c => c.Mode.Should().Be("read", "neither the first start's wait nor a pass stamped before the second start ends it"));
+        calls.Where(c => c.Mode == "clear").Should().ContainSingle().Which.Time.Should().BeGreaterThanOrEqualTo(detected.Time + lease);
+        (await Scope.GenerationAsync()).Should().Be(second with { Reconciling = null });
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-509")]
+    [Trait("Req", "REQ-530")]
+    public async Task AnotherValueFlaggedDuringTheWait_IsLeftAlone_AndJoined_WhichRestartsTheWait()
+    {
+        using var factory = Factory();
+        var store = await ResetWorkerAsync(factory);
+        var first = (await Scope.GenerationAsync()).Marker!.Value;
+        store.Reseeded(store.ReseedPassStarting());
+        var another = first + 10;
+        await Scope.WriteGenerationAsync(another, another, another);
+
+        var joined = await ClaimAsync(store);
+        store.Reseeded(store.ReseedPassStarting());
+        var calls = await ClaimUntilReadyAsync(store);
+
+        joined.Mode.Should().Be("read");
+        _logs.Entries.Where(e => e.EventId.Name == "StoreReconciliationJoined").Should().ContainSingle().Which.Value("Marker").Should().Be(another);
+        _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Should().ContainSingle("joining another node's value reports nothing");
+        calls.Where(c => c.Mode == "clear").Should().ContainSingle().Which.Time.Should().BeGreaterThanOrEqualTo(joined.Time + LeaseMicroseconds);
+        (await Scope.GenerationAsync()).Should().Be(new GenerationHash(another, null, another), "the node cleared the value it joined, not its own");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-509")]
+    public async Task AFlagAnotherNodeAlreadyCleared_IsLeftAsItIs_AndTheStoreBecomesReady()
+    {
+        using var factory = Factory();
+        var store = await ResetWorkerAsync(factory);
+        var reset = await Scope.GenerationAsync();
+        store.Reseeded(store.ReseedPassStarting());
+        await Server.AdminDatabase.HashDeleteAsync(Scope.GenerationKey(), "reconciling");
+        await Task.Delay(LeaseDuration, Ct);
+
+        var lines = await CallRecording.RecordAsync(Scope, () => store.ClaimJobAsync(Claim(), Ct));
+
+        lines.Where(l => l.Line.IsLua && l.Line.Command is "HSET" or "HDEL").Should().BeEmpty("the clear found nothing to clear");
+        store.Readiness.State.Should().Be(RedisStoreState.Ready);
+        (await Scope.GenerationAsync()).Should().Be(reset with { Reconciling = null });
+        _logs.Entries.Where(e => e.EventId.Name == "StoreReconciled").Should().ContainSingle();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-509")]
+    [Trait("Req", "REQ-507")]
+    public async Task AClearThatFindsTheMarkerGone_ReplacesIt_InsteadOfClearing_AndTheStoreStaysReconciling()
+    {
+        using var factory = Factory();
+        var store = await ResetWorkerAsync(factory);
+        store.Reseeded(store.ReseedPassStarting());
+        await Task.Delay(LeaseDuration, Ct);
+        await Scope.RemoveGenerationAsync();
+
+        var lines = await CallRecording.RecordAsync(Scope, () => store.ClaimJobAsync(Claim(), Ct));
+
+        var call = CallRecording.Scripts(lines)[^1];
+        Mode(call).Should().Be("clear");
+        var time = CallRecording.Time(call);
+        (await Scope.GenerationAsync()).Should().Be(new GenerationHash(time, time, time));
+        _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Should().HaveCount(2);
+        _logs.Entries.Where(e => e.EventId.Name == "StoreReconciled").Should().BeEmpty();
+        store.Readiness.State.Should().Be(RedisStoreState.Reconciling, "the new reset starts a wait of its own");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-509")]
+    [Trait("Req", "REQ-40")]
+    public async Task AStoreWithoutTheWorker_NeverClearsAFlag()
+    {
+        await Scope.WriteGenerationAsync(1_000, 1_000, 1_000);
+        var client = Scope.CreateStore(bellhop: new BellhopOptions { LeaseDuration = LeaseDuration });
+        var job = (await client.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        client.Reseeded(client.ReseedPassStarting());
+        await Task.Delay(LeaseDuration * 1.2, Ct);
+
+        var lines = await CallRecording.RecordAsync(Scope, async () =>
+        {
+            (await client.ClaimJobAsync(Claim(), Ct)).Should().BeNull();
+            (await client.ClaimJobByIdAsync(job, Node, Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.ProcessingControls);
+        });
+
+        CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().NotContain("generation");
+        (await Scope.GenerationAsync()).Should().Be(new GenerationHash(1_000, 1_000, 1_000));
+        client.Readiness.State.Should().Be(RedisStoreState.Ready);
+    }
+
+    public void Dispose() => _logs.Dispose();
+
+    private ILoggerFactory Factory() => LoggerFactory.Create(b => b.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
+
+    private static JobClaim Claim() => new(Node, ["default"], ["PlainJob"], Lease);
+
+    /// <summary>A worker store that saw the seeded marker, then replaced it after it went: Reconciling, not re-seeded yet.</summary>
+    private async Task<RedisJobStore> ResetWorkerAsync(ILoggerFactory factory, TimeSpan? leaseDuration = null)
+    {
+        var store = Scope.CreateStore(loggerFactory: factory, bellhop: new BellhopOptions { LeaseDuration = leaseDuration ?? LeaseDuration });
+        store.WorkerStarting();
+        await ClaimAsync(store);
+        await Scope.RemoveGenerationAsync();
+        await ClaimAsync(store);
+        store.Readiness.State.Should().Be(RedisStoreState.Reconciling);
+        _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Should().ContainSingle();
+        return store;
+    }
+
+    /// <summary>
+    /// One claim, which runs one generation script first: its call time and mode, and the job the claim took after it, which
+    /// only a call that ended the reconciliation may take.
+    /// </summary>
+    private async Task<(long Time, string Mode)> ClaimAsync(RedisJobStore store)
+    {
+        ClaimedJob? claimed = null;
+        var lines = await CallRecording.RecordAsync(Scope, async () => claimed = await store.ClaimJobAsync(Claim(), Ct));
+        var calls = CallRecording.ScriptCalls(CallRecording.Sent(lines));
+        calls[0].Should().Be("generation", "a worker's claim reads the marker first while reconciling or idle");
+        if (store.Readiness.State == RedisStoreState.Reconciling)
+        {
+            calls.Should().ContainSingle("a claim while reconciling reads the marker and nothing else");
+        }
+
+        if (claimed is not null)
+        {
+            Claimed.Add(claimed.Job.Id);
+        }
+
+        var call = CallRecording.Scripts(lines).First(l => CallRecording.ScriptName(l) == "generation");
+        return (CallRecording.Time(call), Mode(call));
+    }
+
+    /// <summary>The jobs the claims that ended a reconciliation took.</summary>
+    private List<JobId> Claimed { get; } = [];
+
+    private async Task<List<(long Time, string Mode)>> ClaimUntilAsync(RedisJobStore store, Func<(long Time, string Mode), bool> done)
+    {
+        var calls = new List<(long Time, string Mode)>();
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        while (true)
+        {
+            var call = await ClaimAsync(store);
+            calls.Add(call);
+            if (done(call))
+            {
+                return calls;
+            }
+
+            DateTime.UtcNow.Should().BeBefore(deadline, "the condition holds within 30 seconds");
+            await Task.Delay(100, Ct);
+        }
+    }
+
+    private Task<List<(long Time, string Mode)>> ClaimUntilReadyAsync(RedisJobStore store) =>
+        ClaimUntilAsync(store, _ => store.Readiness.State == RedisStoreState.Ready);
+
+    /// <summary>The generation script's mode, its ARGV[2].</summary>
+    private static string Mode(MonitorLine call) => call.Arguments[4 + int.Parse(call.Arguments[2], CultureInfo.InvariantCulture)];
+
+    private List<int> ServerWarnings() => [.. _logs.Entries.Where(e => e.EventId.Id is 4308 or 4309 or 4310).Select(e => e.EventId.Id)];
+}
