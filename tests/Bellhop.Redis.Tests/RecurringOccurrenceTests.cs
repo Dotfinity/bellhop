@@ -7,8 +7,8 @@ namespace Bellhop.Redis.Tests;
 /// <summary>
 /// The Redis store's occurrence decisions beyond the conformance suite's: CancelPrevious and the superseding of an
 /// Unroutable job in the script that starts an occurrence, the last outcome recorded by the scripts that finish, cancel
-/// or skip, a requeued job in the way again, and the skips of a pause and of a removal. Each test runs under a prefix of
-/// its own, whose commands and keys the scope checks.
+/// or skip, a requeued job in the way again, the skips of a pause and of a removal, and the numbers of an occurrence
+/// created after a flush. Each test runs under a prefix of its own, whose commands and keys the scope checks.
 /// </summary>
 public sealed class RecurringOccurrenceTests(RedisServer server) : RedisTest(server)
 {
@@ -137,6 +137,28 @@ public sealed class RecurringOccurrenceTests(RedisServer server) : RedisTest(ser
 
         started.Select(d => (d.Occurrence.Id, d.Occurrence.SkipReason)).Should().Equal((waiting.Occurrence.Id, RecurringOccurrenceSkipReason.Removed));
         (await store.GetRecurringJobsAsync(Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-522")]
+    [Trait("Req", "TECH-130")]
+    public async Task AfterAFlush_ANewOccurrenceAndItsJob_AreNumberedAboveTheOccurrenceOfARunThatSurvived()
+    {
+        var store = Scope.CreateStore();
+        store.WorkerStarting();
+        var started = await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Allow), Node, Ct);
+        var job = started.Job!.Id;
+        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        await Scope.FlushAsync();
+        (await store.RenewLeaseAsync(job, token, Lease, Ct)).Should().NotBeNull("the run re-created its record, occurrence and all");
+        var generation = await Scope.GenerationAsync();
+        await Scope.WriteGenerationAsync(generation.Marker!.Value, null, generation.LastReset!.Value);
+
+        var next = await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Allow), Node, Ct);
+
+        next.Occurrence.Id.Should().BeGreaterThan(started.Occurrence.Id, "the erased occurrence counter starts again above every id given before");
+        string.CompareOrdinal(next.Job!.Id.Value, job.Value).Should().BePositive("so does the job sequence");
+        (await store.GetJobAsync(job, Ct))!.State.Should().Be(JobState.Processing, "the surviving run keeps its occurrence");
     }
 
     private async Task<IJobStore> StoreAsync() => (await RedisConformanceStore.CreateAsync(Scope)).Store;
