@@ -1258,8 +1258,9 @@ internal static partial class BellhopLog
     [LoggerMessage(EventId = 2252, EventName = "InlineReleasedJobNotClaimed", Level = LogLevel.Warning,
         Message = "Job {JobId} (\"{JobName}\") in queue \"{Queue}\" was enqueued by another job's outcome, or deferred " +
             "behind its concurrency key, but Inline execution could not claim it to run it in this call: the maintenance " +
-            "pause is on, or the queue is paused or at its concurrency limit. It stays enqueued for a worker or the test " +
-            "harness's drain, as it would wait in production.")]
+            "pause is on, the queue is paused or at its concurrency limit, or the store pauses claims, as a Redis store does " +
+            "while it reconciles after a reset or until a worker node has initialised it. It stays enqueued for a worker or " +
+            "the test harness's drain, as it would wait in production.")]
     public static partial void InlineReleasedJobNotClaimed(ILogger logger, JobId jobId, string jobName, string queue);
 
     [LoggerMessage(EventId = 2253, EventName = "InlineRunsTooDeep", Level = LogLevel.Warning,

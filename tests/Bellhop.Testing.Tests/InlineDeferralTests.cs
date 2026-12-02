@@ -306,7 +306,7 @@ public sealed class InlineDeferralTests
         var logged = log.Logged(2150).Should().ContainSingle().Subject;
         (logged.Level, logged.EventId.Name, logged.Value("JobId"), logged.Value("Queue"), logged.Value("Reason"))
             .Should().Be((LogLevel.Warning, "InlineJobNotClaimed", (object?)harness.Jobs<ScriptedJob>()[0].Id, (object?)"held",
-                (object?)"the maintenance pause is on, or the queue is paused or at its concurrency limit"));
+                (object?)"the maintenance pause is on, the queue is paused or at its concurrency limit, or the store pauses claims, as a Redis store does while it reconciles after a reset or until a worker node has initialised it"));
     }
 
     [Fact]

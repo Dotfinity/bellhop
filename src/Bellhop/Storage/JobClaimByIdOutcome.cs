@@ -19,7 +19,8 @@ public enum JobClaimByIdOutcome
 
     /// <summary>
     /// Nothing was claimed: the maintenance pause is on, or the job's queue is paused or already has as many jobs
-    /// processing as its concurrency limit.
+    /// processing as its concurrency limit, or the store pauses every claim, as a Redis store does while it reconciles
+    /// after a reset or until a worker node has initialised it.
     /// </summary>
     ProcessingControls = 2,
 

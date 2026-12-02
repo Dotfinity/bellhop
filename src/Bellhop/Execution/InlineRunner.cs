@@ -207,7 +207,7 @@ internal sealed class InlineRunner(
                 return null;
             case JobClaimByIdOutcome.ProcessingControls or JobClaimByIdOutcome.NotEnqueued when step.Created:
                 var reason = outcome == JobClaimByIdOutcome.ProcessingControls
-                    ? "the maintenance pause is on, or the queue is paused or at its concurrency limit"
+                    ? "the maintenance pause is on, the queue is paused or at its concurrency limit, or the store pauses claims, as a Redis store does while it reconciles after a reset or until a worker node has initialised it"
                     : "it is no longer enqueued, as another node claimed it first or it was cancelled or deleted";
                 BellhopLog.InlineJobNotClaimed(logger, job.Id, job.Name, job.Queue, reason);
                 return new InvalidOperationException(
