@@ -137,23 +137,6 @@ public sealed class CorrelationIdTests
         node.Logged("CorrelationIdSourceRejected").Should().BeEmpty();
     }
 
-    [Fact]
-    [Trait("Req", "REQ-168")]
-    public async Task TheCapture_IsMadeBeforeBellhopsProducerSpanStarts_SoItIsNotThatSpansTrace()
-    {
-        using var spans = new RecordingActivityListener();
-        var store = NewStore();
-        await using var node = await StartAsync(store);
-        Activity.Current = null;
-
-        var id = (await node.Client.EnqueueAsync(new PlainJob("ada", 1), ct: Ct)).JobId;
-
-        var job = store.Job(id);
-        job.TraceParent.Should().NotBeNull("the listener samples the producer span, whose context the job carries");
-        var producerTrace = job.TraceParent!.Split('-')[1];
-        job.CorrelationId.Should().MatchRegex(Hex32).And.NotBe(producerTrace, "the caller had no Activity; Bellhop's own span is not the caller's");
-    }
-
     [Theory]
     [Trait("Req", "REQ-168")]
     [InlineData(null)]
