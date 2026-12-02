@@ -59,7 +59,7 @@ internal sealed class DashboardJobs(DashboardStoreReads reads, JobRegistry jobs,
             }
 
             var texts = MaskingOf(view.Job);
-            var link = links.For(view.Job, texts);
+            var link = LinkOf(view.Job, texts);
             await reads.RespondAsync(context, writer => JobJson.WriteDetail(writer, view, MaxChildren, texts, link, withLog: true)).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }

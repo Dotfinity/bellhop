@@ -47,7 +47,7 @@ internal static class DashboardApi
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(MappedDashboard.LogCategory);
         var reads = new DashboardStoreReads(dashboard.Path, node, time, logger, stopping);
         var actions = new DashboardActions(reads, node, services, logger);
-        var links = new JobLinks(dashboard, registry, services.GetRequiredService<JobPayloads>(), services.GetRequiredService<PayloadMasks>(), logger);
+        var links = new JobLinks(dashboard, registry, services.GetRequiredService<JobPayloads>(), services.GetRequiredService<PayloadMasks>(), time, logger);
         var jobs = new DashboardJobs(reads, registry, services.GetRequiredService<PayloadMasks>(), links);
         var jobEvents = new DashboardJobEvents(jobs, reads, streams, services.GetRequiredService<IOptions<BellhopOptions>>());
         var recurring = new DashboardRecurring(

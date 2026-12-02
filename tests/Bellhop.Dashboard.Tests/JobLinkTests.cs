@@ -12,6 +12,7 @@ using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Bellhop.Dashboard.Tests;
 
@@ -24,6 +25,9 @@ namespace Bellhop.Dashboard.Tests;
 public sealed class JobLinkTests
 {
     private const string OrderText = "Open the order";
+    private const string DependsOnSensitive = "depends on a [Sensitive] member of the job's payload";
+    private const string ContainsSensitiveText = "contains text equal to the value of a [Sensitive] member of the job's payload";
+    private const string CannotReadWithout = "cannot be checked: the job cannot be read without its [Sensitive] members";
     private const string AccountText = "See the account";
     private const string Key = "lnk-key-4471";
     private const string Password = "lnk pw/9";
@@ -100,6 +104,18 @@ public sealed class JobLinkTests
         again.Should().Throw<InvalidOperationException>().WithMessage($"AddJobLink was called twice for the job type {typeof(OpenJob).FullName}*");
         elsewhere.Should().NotThrow("a job type has one link per dashboard");
         first!.AddJobLink<SensitiveJob>(AccountText, _ => null).Should().BeSameAs(first, "another type has a link of its own");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-318")]
+    public async Task AddJobLink_ForTheBuiltInHttpJob_Throws()
+    {
+        BellhopDashboardConventionBuilder? dashboard = null;
+        await using var app = TestApp.Create("Development", a => dashboard = a.MapBellhopDashboard(TestApp.Path), b => b.AddClient().AddHttpJobs(), recordingStore: false);
+
+        var add = () => dashboard!.AddJobLink<HttpRequestJob>("Open the hook", job => job.Url);
+
+        add.Should().Throw<InvalidOperationException>().WithMessage($"{typeof(HttpRequestJob).FullName} is the built-in HTTP job, which gets no job link*");
     }
 
     [Fact]
@@ -248,7 +264,7 @@ public sealed class JobLinkTests
         SecretScan.Find(ResponseTexts.Of(body) + ResponseTexts.Of(job.GetRawText()), secrets).Should().BeEmpty("no [Sensitive] value is shown ({0})", label);
         var refused = app.Logged("DashboardJobLinkRefused");
         refused.Should().HaveCount(2, "the detail and the stream's open each computed the link").And.OnlyContain(
-            e => e.EventId.Id == 3018 && (string?)e.Value("Reason") == "holds the value of a [Sensitive] member of the job's payload");
+            e => e.EventId.Id == 3018 && (string?)e.Value("Reason") == DependsOnSensitive);
         SecretScan.Find(string.Join('\n', LogTexts(app)), secrets).Should().BeEmpty("nor is one logged ({0})", label);
     }
 
@@ -265,7 +281,7 @@ public sealed class JobLinkTests
 
         detail.GetProperty("link").ValueKind.Should().Be(JsonValueKind.Null, "the URL holds the password as lnk+pw%2F9");
         body.Should().NotContain(WebUtility.UrlEncode(Password));
-        app.Logged("DashboardJobLinkRefused").Should().ContainSingle().Which.Value("Reason").Should().Be("holds the value of a [Sensitive] member of the job's payload");
+        app.Logged("DashboardJobLinkRefused").Should().ContainSingle().Which.Value("Reason").Should().Be(DependsOnSensitive);
     }
 
     /// <summary>A URL computed from a [Sensitive] value in a form no search for the value finds, or that is computed anew on each call.</summary>
@@ -288,7 +304,7 @@ public sealed class JobLinkTests
         detail.GetProperty("link").ValueKind.Should().Be(JsonValueKind.Null, label);
         job.GetProperty("link").ValueKind.Should().Be(JsonValueKind.Null, "the stream shows no link either ({0})", label);
         app.Logged("DashboardJobLinkRefused").Should().HaveCount(2, "the detail and the stream's open each refused it ({0})", label).And.OnlyContain(
-            e => e.EventId.Id == 3018 && (string?)e.Value("Reason") == "holds the value of a [Sensitive] member of the job's payload");
+            e => e.EventId.Id == 3018 && (string?)e.Value("Reason") == DependsOnSensitive);
         app.Logged("DashboardJobLinkFailed").Should().BeEmpty("a function that cannot compute the URL without the values is refused, not failed ({0})", label);
         string[] forms = [Key, Password, Base64(Key), Sha256(Password), Sha256(Password).ToUpperInvariant(), "zq-no-key"];
         SecretScan.Find(ResponseTexts.Of(body) + ResponseTexts.Of(job.GetRawText()) + string.Join('\n', LogTexts(app)), forms)
@@ -331,7 +347,7 @@ public sealed class JobLinkTests
     [Fact]
     [Trait("Req", "REQ-318")]
     [Trait("Req", "INV-124")]
-    public async Task ATypeThatCannotBeBuiltWithoutItsSensitiveMember_ShowsNoLink_AndWarnsThatItsLinkFailed()
+    public async Task ATypeThatCannotBeBuiltWithoutItsSensitiveMember_ShowsNoLink_AndIsRefusedAsUncheckable_WithNothingOfThePayloadLogged()
     {
         var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
         await using var app = await StartAsync(store);
@@ -340,13 +356,13 @@ public sealed class JobLinkTests
         var (detail, body) = await DetailAndBodyAsync(app, id);
 
         detail.GetProperty("link").ValueKind.Should().Be(JsonValueKind.Null, "the job cannot be read without its [Sensitive] member, so the URL cannot be checked");
-        var failed = app.Logged("DashboardJobLinkFailed").Should().ContainSingle().Subject;
-        (failed.EventId.Id, failed.Level, failed.Value("JobName")).Should().Be((3017, LogLevel.Warning, (object?)nameof(TokenJob)));
-        failed.Value("ExceptionType").Should().Be(typeof(JobPayloadException).FullName);
-        failed.Exception.Should().BeOfType<JobPayloadException>("the log says why the payload without the values could not be read, which quotes none")
-            .Which.ToString().Should().NotContain("zq-token-5521");
-        app.Logged("DashboardJobLinkRefused").Should().BeEmpty();
+        var refused = app.Logged("DashboardJobLinkRefused").Should().ContainSingle().Subject;
+        (refused.EventId.Id, refused.Level, refused.Value("JobName")).Should().Be((3018, LogLevel.Warning, (object?)nameof(TokenJob)));
+        refused.Value("Reason").Should().Be(CannotReadWithout);
+        refused.Exception.Should().BeNull();
+        app.Logged("DashboardJobLinkFailed").Should().BeEmpty("the stored payload was read; the type's own rules refuse the one without the values");
         body.Should().NotContain("zq-token-5521");
+        LogTexts(app).Should().NotContain(t => t.Contains("zq-token-5521", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -364,6 +380,72 @@ public sealed class JobLinkTests
         ShouldLink(detail, AccountText, "https://bank.example/users/visible-user");
         ShouldLink(await stream.NextEventAsync("job"), AccountText, "https://bank.example/users/visible-user");
         LinkWarnings(app).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-318")]
+    [Trait("Req", "INV-124")]
+    public async Task AUrlOfOtherMembersOnly_ThatHoldsAShortSensitiveValuesTextByChance_ShowsNoLink_AndIsRefusedForItsText()
+    {
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await using var app = await StartAsync(store);
+        var payload = JsonSerializer.Serialize(new SensitiveJob("user", "visible-name", Key, 42, new SensitiveLogin("user-42", Password)));
+        var id = (await store.CreateJobAsync(new NewJob(SensitiveJob.StoredName, payload, "default"), "client", Ct)).JobId;
+
+        var (detail, body) = await DetailAndBodyAsync(app, id);
+
+        detail.GetProperty("link").ValueKind.Should().Be(JsonValueKind.Null, "the URL holds 42, the account number's text, although it was computed from the user alone");
+        var refused = app.Logged("DashboardJobLinkRefused").Should().ContainSingle().Subject;
+        (refused.EventId.Id, refused.Level, refused.Value("Reason")).Should().Be((3018, LogLevel.Warning, (object?)ContainsSensitiveText));
+        body.Should().NotContain("bank.example");
+        app.Logged("DashboardJobLinkFailed").Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-318")]
+    [Trait("Req", "INV-124")]
+    public async Task ALinkThatCannotBeShown_IsWarnedOfOncePerTypeEventAndCause_ThenLoggedAtDebug_UntilAMinuteHasPassed()
+    {
+        var clock = new FakeTimeProvider(JobNode.Start);
+        var store = new InMemoryJobStore(clock);
+        await using var app = await StartAsync(store, clock: clock);
+        var throws = await OpenAsync(store, "throws");
+        var unreadable = (await store.CreateJobAsync(new NewJob(nameof(OpenJob), "not JSON", "default"), "client", Ct)).JobId;
+        var notHttp = await OpenAsync(store, "url:mailto:ops@example.com");
+        var sensitiveThrows = await SensitiveAsync(store, "throws quoting the key", SensitiveJob.StoredName);
+        var dependsOn = await SensitiveAsync(store, "raw key", SensitiveJob.StoredName);
+
+        await DetailAsync(app, throws);
+        await DetailAsync(app, throws);
+        clock.Advance(JobLinkWarnings.RepeatedWarningInterval - TimeSpan.FromTicks(1));
+        await DetailAsync(app, throws);
+
+        Levels(app, "DashboardJobLinkFailed").Should().Equal(
+            [LogLevel.Warning, LogLevel.Debug, LogLevel.Debug], "a repeat within a minute of the warning is logged at Debug");
+
+        clock.Advance(TimeSpan.FromTicks(1));
+        await DetailAsync(app, throws);
+        await DetailAsync(app, throws);
+
+        Levels(app, "DashboardJobLinkFailed").Should().Equal(
+            [LogLevel.Warning, LogLevel.Debug, LogLevel.Debug, LogLevel.Warning, LogLevel.Debug], "a minute after the warning, the next is a warning again");
+        app.Logged("DashboardJobLinkFailed").Should().OnlyContain(e => e.EventId.Id == 3017 && (string?)e.Value("ExceptionType") == typeof(InvalidOperationException).FullName);
+
+        foreach (var (id, eventName, what) in new[]
+        {
+            (unreadable, "DashboardJobLinkFailed", "the same type and event, for another cause"),
+            (sensitiveThrows, "DashboardJobLinkFailed", "the same event and cause, for another type"),
+            (notHttp, "DashboardJobLinkRefused", "the same type, for another event"),
+            (dependsOn, "DashboardJobLinkRefused", "another type and reason"),
+        })
+        {
+            var before = app.Logged(eventName).Count;
+
+            await DetailAsync(app, id);
+            await DetailAsync(app, id);
+
+            Levels(app, eventName).Skip(before).Should().Equal([LogLevel.Warning, LogLevel.Debug], "{0} has a warning of its own, then Debug", what);
+        }
     }
 
     [Fact]
@@ -422,7 +504,7 @@ public sealed class JobLinkTests
         Volatile.Read(ref calls).Should().Be(2, "each detail request computes it");
     }
 
-    private static async Task<TestApp> StartAsync(InMemoryJobStore store, Action<BellhopBuilder>? configure = null)
+    private static async Task<TestApp> StartAsync(InMemoryJobStore store, Action<BellhopBuilder>? configure = null, TimeProvider? clock = null)
     {
         var visits = 0;
         var app = TestApp.Create(
@@ -456,6 +538,14 @@ public sealed class JobLinkTests
                 b.UseStore(store).AddClient().AddSensitiveJobs(new SensitiveScript()).AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>()
                     .AddJob<TokenJob, NoopHandler<TokenJob>>();
                 configure?.Invoke(b);
+            },
+            (services, _) =>
+            {
+                // Before AddBellhop, which only adds a clock when none is registered.
+                if (clock is not null)
+                {
+                    services.AddSingleton(clock);
+                }
             },
             recordingStore: false);
         await app.StartAsync();
@@ -492,6 +582,8 @@ public sealed class JobLinkTests
         using var document = JsonDocument.Parse(body);
         return (document.RootElement.Clone(), body);
     }
+
+    private static List<LogLevel> Levels(TestApp app, string eventName) => [.. app.Logged(eventName).Select(e => e.Level)];
 
     private static List<LogEntry> LinkWarnings(TestApp app) => [.. app.Logged("DashboardJobLinkFailed"), .. app.Logged("DashboardJobLinkRefused")];
 

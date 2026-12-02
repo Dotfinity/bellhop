@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Bellhop.Http;
 using Bellhop.Jobs;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -152,11 +153,12 @@ public sealed class BellhopDashboardConventionBuilder : IEndpointConventionBuild
     /// </summary>
     /// <remarks>
     /// <para>
-    /// The page shows no link where <paramref name="url"/> returns null. It shows none either, and logs a warning, where
-    /// the payload cannot be read or <paramref name="url"/> throws (DashboardJobLinkFailed, 3017), or where the URL is
-    /// not an absolute http or https URL, or depends on a [Sensitive] member of the job's payload, whose values the
-    /// dashboard masks (DashboardJobLinkRefused, 3018, which never quotes the URL). The page still shows the rest of the
-    /// job.
+    /// The page shows no link where <paramref name="url"/> returns null. It shows none either, and logs why, where the
+    /// payload cannot be read or <paramref name="url"/> throws (DashboardJobLinkFailed, 3017), or where the URL is not an
+    /// absolute http or https URL, depends on a [Sensitive] member of the job's payload, or contains text equal to the
+    /// value of one (DashboardJobLinkRefused, 3018, which never quotes the URL). The page still shows the rest of the
+    /// job. Each is logged as a warning the first time for the job type and cause, and again at most once a minute, at
+    /// Debug in between, as a link is computed on every view of a job's page.
     /// </para>
     /// <para>
     /// For a job type with [Sensitive] members, <paramref name="url"/> is called twice: with the job as stored, and with
@@ -170,7 +172,13 @@ public sealed class BellhopDashboardConventionBuilder : IEndpointConventionBuild
     /// every call, and without side effects.
     /// </para>
     /// <para>
-    /// Lists show no links: they read no payloads. HTTP jobs get none. The node that serves the dashboard reads the
+    /// The URL is also searched for the text of each [Sensitive] value, and refused where it holds one: a short value,
+    /// such as a two-digit number, can appear in a URL computed only from other members, whose link is then not shown.
+    /// Where the function branches on a [Sensitive] member, whether a link shows can tell a viewer whether that member
+    /// holds its default.
+    /// </para>
+    /// <para>
+    /// Lists show no links: they read no payloads. The built-in HTTP job gets none. The node that serves the dashboard reads the
     /// payload, so it must register <typeparamref name="TJob"/> with AddBellhop, also where it runs no worker.
     /// </para>
     /// </remarks>
@@ -188,8 +196,8 @@ public sealed class BellhopDashboardConventionBuilder : IEndpointConventionBuild
     /// <exception cref="ArgumentNullException"><paramref name="text"/> or <paramref name="url"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="text"/> is blank or longer than <see cref="MaxLinkTextLength"/>.</exception>
     /// <exception cref="InvalidOperationException">
-    /// <typeparamref name="TJob"/> is not a job type registered on this node, it already has a link on this dashboard, or
-    /// the host has started.
+    /// <typeparamref name="TJob"/> is not a job type registered on this node, or is the built-in HTTP job, it already has a
+    /// link on this dashboard, or the host has started.
     /// </exception>
     public BellhopDashboardConventionBuilder AddJobLink<TJob>(string text, Func<TJob, Uri?> url)
         where TJob : notnull
@@ -201,12 +209,19 @@ public sealed class BellhopDashboardConventionBuilder : IEndpointConventionBuild
             throw new ArgumentException($"A job link's text has at most {MaxLinkTextLength} characters; this one has {text.Length}.", nameof(text));
         }
 
-        if (Dashboard.Services.GetService<JobRegistry>() is not { } registry || !registry.TryGet(typeof(TJob), out _))
+        if (Dashboard.Services.GetService<JobRegistry>() is not { } registry || !registry.TryGet(typeof(TJob), out var registration))
         {
             throw new InvalidOperationException(
                 $"The job type {typeof(TJob).FullName} is not registered on this node, so the Bellhop dashboard at " +
                 $"{DashboardPath.Display(Dashboard.Path)} cannot read its jobs to link them. Register it with " +
                 $"AddBellhop(bellhop => bellhop.AddJob<{typeof(TJob).Name}, ...>()), also on a node that runs no worker.");
+        }
+
+        if (registration.Name == HttpRequestJob.JobName)
+        {
+            throw new InvalidOperationException(
+                $"{typeof(TJob).FullName} is the built-in HTTP job, which gets no job link: its payload is a request, " +
+                "masked on its own terms, not a job of the application's.");
         }
 
         Dashboard.AddJobLink(new JobLinkRegistration(typeof(TJob), text, job => url((TJob)job)));

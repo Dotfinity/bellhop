@@ -92,14 +92,15 @@ internal static partial class DashboardLog
     public static partial void NoOperateGrant(ILogger logger, string path);
 
     // The exception is null where it is the application's own for a job type with [Sensitive] members: its message could
-    // quote one of their values. Its type is always given.
-    [LoggerMessage(EventId = 3017, EventName = "DashboardJobLinkFailed", Level = LogLevel.Warning,
+    // quote one of their values. Its type is always given. Warning, then Debug for a while (JobLinkWarnings).
+    [LoggerMessage(EventId = 3017, EventName = "DashboardJobLinkFailed",
         Message = "The Bellhop dashboard at {Path} shows no link on the page of a {JobName} job: its payload could not be " +
             "read, or the function given to AddJobLink threw, with {ExceptionType}.")]
-    public static partial void JobLinkFailed(ILogger logger, string path, string jobName, string exceptionType, Exception? exception);
+    public static partial void JobLinkFailed(ILogger logger, LogLevel level, string path, string jobName, string exceptionType, Exception? exception);
 
-    [LoggerMessage(EventId = 3018, EventName = "DashboardJobLinkRefused", Level = LogLevel.Warning,
+    // Warning, then Debug for a while (JobLinkWarnings).
+    [LoggerMessage(EventId = 3018, EventName = "DashboardJobLinkRefused",
         Message = "The Bellhop dashboard at {Path} shows no link on the page of a {JobName} job: the URL the function given " +
             "to AddJobLink computed {Reason}.")]
-    public static partial void JobLinkRefused(ILogger logger, string path, string jobName, string reason);
+    public static partial void JobLinkRefused(ILogger logger, LogLevel level, string path, string jobName, string reason);
 }

@@ -101,9 +101,9 @@ app.MapBellhopDashboard("/jobs")
 ```
 
 - **Only an absolute http or https URL is shown.** A function that returns null shows no link.
-- **A function that throws, or a payload that cannot be read**, shows no link and logs event 3017. A URL that is not http or https, or that depends on a `[Sensitive]` member, shows no link and logs event 3018, which never quotes the URL. The rest of the page is shown either way.
+- **A function that throws, or a payload that cannot be read**, shows no link and logs event 3017. A URL that is not http or https, that depends on a `[Sensitive]` member, or that contains text equal to the value of one, shows no link and logs event 3018, which never quotes the URL. The rest of the page is shown either way. A link is computed on every view of a job's page, so each event is a warning the first time for a job type and cause, and again at most once a minute, and at Debug in between.
 - **Lists show no links**, and HTTP jobs get none.
-- **The node that serves the dashboard reads the payload**, so it must register the job type with `AddBellhop`, also when it runs no worker. `AddJobLink` throws for a type the node does not register, for a second link to one type on one dashboard, and once the host has started.
+- **The node that serves the dashboard reads the payload**, so it must register the job type with `AddBellhop`, also when it runs no worker. `AddJobLink` throws for a type the node does not register, for the built-in HTTP job, for a second link to one type on one dashboard, and once the host has started.
 
 For a job type with `[Sensitive]` members, such as `ReviewOrder`'s `CardToken`, the function runs twice: with the job as stored, and with those members at their defaults, null even where the type does not allow it. The link is shown only when both calls give the same URL, so no `[Sensitive]` value reaches a link, in any encoding. This fails closed:
 
@@ -111,6 +111,9 @@ For a job type with `[Sensitive]` members, such as `ReviewOrder`'s `CardToken`, 
 - A URL that changes from call to call, such as one with a nonce or a timestamp, is never shown.
 - Side effects of the function run twice.
 - When the function throws, event 3017 logs only the exception's type, as its message could quote a `[Sensitive]` value.
+- A job that cannot be read without its `[Sensitive]` members, such as one whose member is `required`, shows no link (event 3018).
+- The URL is also searched for the text of each `[Sensitive]` value, so a short value, such as a two-digit number, refuses a URL that holds the same digits by chance.
+- Where the function branches on a `[Sensitive]` member, whether a link shows can tell a viewer whether that member holds its default.
 
 So compute the URL from the job's other members, the same way on every call, and without side effects.
 

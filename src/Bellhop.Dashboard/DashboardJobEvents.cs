@@ -47,14 +47,14 @@ internal sealed class DashboardJobEvents(DashboardJobs jobs, DashboardStoreReads
                 return;
             }
 
-            await streams.RunAsync(context, options.Value.PollInterval, async (writer, ct) =>
+            await streams.RunAsync(context, options.Value.PollInterval, async (writer, tickCt) =>
             {
                 // The first tick sends what the read before the stream opened found.
                 var events = pending;
                 pending = null;
                 if (events is null)
                 {
-                    var current = await jobs.ReadAsync(reads.CurrentStore(), id, ct).ConfigureAwait(false);
+                    var current = await jobs.ReadAsync(reads.CurrentStore(), id, tickCt).ConfigureAwait(false);
                     events = current is null ? null : updates.Next(current);
                     if (events is null)
                     {
