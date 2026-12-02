@@ -48,7 +48,7 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
                 if (armed && random.NextDouble() < DropChance)
                 {
                     droppedAfter++;
-                    await KillAsync(application.ClientName);
+                    await KillAsync(application);
                     throw new RedisConnectionException(ConnectionFailureType.SocketClosed, CommandFlags.None, "The test dropped the connection before the script's reply arrived.", null, CommandStatus.Sent);
                 }
             });
@@ -65,7 +65,7 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
             {
                 await TakeAsync(store, probe, ids, random);
             }
-            catch (Exception exception) when (exception is RedisConnectionException or RedisTimeoutException)
+            catch (Exception exception) when (IsDrop(exception))
             {
                 failed++;
             }
@@ -156,12 +156,55 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
         }
     }
 
-    /// <summary>Kills, from the admin connection, every connection of the client name: the store's multiplexer reconnects on its next command.</summary>
-    private async Task KillAsync(string clientName)
+    // How a dropped connection reaches the caller: as the client's connection failure or timeout, or, while the client
+    // reconfigures after it reconnected, as its finding no server for the key.
+    private static bool IsDrop(Exception exception) =>
+        exception is RedisConnectionException or RedisTimeoutException
+        || (exception is InvalidOperationException && exception.Source == typeof(IConnectionMultiplexer).Assembly.GetName().Name);
+
+    private static bool Serves(ConnectionMultiplexer application)
     {
-        foreach (var client in (await Server.AdminServer.ClientListAsync()).Where(c => c.Name == clientName))
+        try
         {
-            await Server.AdminServer.ExecuteAsync("CLIENT", "KILL", "ID", client.Id);
+            return application.GetServer((RedisKey)"{default}").IsConnected;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Kills, from the admin connection, every connection of the multiplexer, and waits until it has reconnected, so the
+    /// next step starts on a connection again: the fault under test is the drop around the script.
+    /// </summary>
+    private async Task KillAsync(ConnectionMultiplexer application)
+    {
+        var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnRestored(object? sender, ConnectionFailedEventArgs e)
+        {
+            if (e.ConnectionType == ConnectionType.Interactive)
+            {
+                restored.TrySetResult();
+            }
+        }
+
+        application.ConnectionRestored += OnRestored;
+        try
+        {
+            foreach (var client in (await Server.AdminServer.ClientListAsync()).Where(c => c.Name == application.ClientName))
+            {
+                await Server.AdminServer.ExecuteAsync("CLIENT", "KILL", "ID", client.Id);
+            }
+
+            await restored.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+            // The restored connection serves keys only once its handshake is done: until then GetServer throws.
+            await Polling.UntilAsync(() => Task.FromResult(Serves(application)), "the multiplexer serves keys again", TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            application.ConnectionRestored -= OnRestored;
         }
     }
 }
