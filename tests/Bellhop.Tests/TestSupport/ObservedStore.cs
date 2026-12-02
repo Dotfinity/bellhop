@@ -51,6 +51,8 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _jobReads;
     private int _notificationLeaseCalls;
     private int _dueDeliveryReads;
+    private int _digestPasses;
+    private int _stopRecords;
     private int _bulkCreateCalls;
     private int _resultReads;
     private Exception? _schemaFailure;
@@ -1273,6 +1275,27 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// <summary>The rules' firings that reached this store, each with the inner store's answer, or null when it failed or refused it.</summary>
     public ConcurrentQueue<(NotificationFiring Firing, NotificationDelivery? Created)> Firings { get; } = new();
 
+    /// <summary>
+    /// Called with the lease token and each rule's evaluation before it reaches the inner store: it may change the store, as
+    /// another node would meanwhile, or throw instead of evaluating.
+    /// </summary>
+    public Func<string, NotificationEvaluation, Task>? BeforeEvaluation { get; set; }
+
+    /// <summary>The rules' evaluations that reached the inner store, each with its answer, in order.</summary>
+    public ConcurrentQueue<(NotificationEvaluation Evaluation, NotificationEvaluationResult? Result)> Evaluations { get; } = new();
+
+    /// <summary>How many digest passes reached the inner store.</summary>
+    public int DigestPasses => Volatile.Read(ref _digestPasses);
+
+    /// <summary>Makes each record of a clean stop fail with this exception.</summary>
+    public Exception? StopRecordFailure { get; set; }
+
+    /// <summary>True makes each record of a clean stop wait until its call is cancelled, as a store that hangs.</summary>
+    public bool HoldStopRecords { get; set; }
+
+    /// <summary>How many records of a clean stop reached this store.</summary>
+    public int StopRecords => Volatile.Read(ref _stopRecords);
+
     public async Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
     {
         Interlocked.Increment(ref _notificationLeaseCalls);
@@ -1391,10 +1414,16 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return injected is null ? created : throw injected;
     }
 
-    public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct) =>
-        NotificationFailure is { } failure
-            ? Task.FromException<IReadOnlyList<NotificationDelivery>?>(failure)
-            : inner.CreateNotificationDigestsAsync(leaseToken, ct);
+    public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct)
+    {
+        if (NotificationFailure is { } failure)
+        {
+            return Task.FromException<IReadOnlyList<NotificationDelivery>?>(failure);
+        }
+
+        Interlocked.Increment(ref _digestPasses);
+        return inner.CreateNotificationDigestsAsync(leaseToken, ct);
+    }
 
     // Each delivery an evaluation created is recorded as the firing the store made for it, so Firings holds every one.
     public async Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct)
@@ -1404,7 +1433,13 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             throw failure;
         }
 
+        if (BeforeEvaluation is { } before)
+        {
+            await before(leaseToken, evaluation);
+        }
+
         var result = await inner.EvaluateNotificationRuleAsync(leaseToken, evaluation, ct);
+        Evaluations.Enqueue((evaluation, result));
         foreach (var created in result?.Deliveries ?? [])
         {
             Firings.Enqueue((
@@ -1421,7 +1456,21 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return result;
     }
 
-    public Task RecordNodeStoppedAsync(string node, CancellationToken ct) => inner.RecordNodeStoppedAsync(node, ct);
+    public async Task RecordNodeStoppedAsync(string node, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _stopRecords);
+        if (StopRecordFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        if (HoldStopRecords)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+        }
+
+        await inner.RecordNodeStoppedAsync(node, ct);
+    }
 
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         AfterControlAsync(CallAsync(() => inner.SetConcurrencyKeyMaxAsync(key, max, ct), null));
