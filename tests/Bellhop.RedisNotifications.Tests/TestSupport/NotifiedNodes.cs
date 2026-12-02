@@ -42,22 +42,10 @@ internal static class NotifiedNodes
     /// <summary>Waits until the job succeeded in the store, in real time; the nodes' clocks are not moved.</summary>
     public static async Task<JobInfo> UntilSucceededAsync(IJobStore store, JobId id)
     {
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-        while (true)
-        {
-            var job = await store.GetJobAsync(id, Ct);
-            if (job?.State == JobState.Succeeded)
-            {
-                return job;
-            }
-
-            if (DateTime.UtcNow > deadline)
-            {
-                throw new TimeoutException($"Job {id} did not succeed; it is {job?.State.ToString() ?? "gone"}.");
-            }
-
-            await Task.Delay(10, Ct);
-        }
+        JobInfo? job = null;
+        await Polling.UntilAsync(
+            async () => (job = await store.GetJobAsync(id, Ct))?.State == JobState.Succeeded, $"job {id} succeeded", TimeSpan.FromSeconds(30));
+        return job!;
     }
 
     /// <summary>The node that claimed the job's last attempt, as its history records it.</summary>
