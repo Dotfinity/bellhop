@@ -79,7 +79,8 @@ public sealed class LayoutMigrationTests(RedisServer server) : RedisTest(server)
     [Trait("Req", "TECH-126")]
     public async Task LockLeftByAHolderThatDied_MakesTheMigrationWait_LoggingOnce_ThenMigrateOnceItExpires()
     {
-        await Server.AdminDatabase.ExecuteAsync("SET", Lock, "a-node-that-died", "PX", "600");
+        // Held long enough that the store certainly finds it held, then made to expire as a dead holder's lock would.
+        await Server.AdminDatabase.ExecuteAsync("SET", Lock, "a-node-that-died", "PX", "60000");
         var logs = new CapturingLoggerProvider();
         using var factory = LoggerFactory.Create(b => b.AddProvider(logs).AddProvider(new SecretScanningLoggerProvider()).SetMinimumLevel(LogLevel.Trace));
         var clock = new FakeTimeProvider();
@@ -87,7 +88,16 @@ public sealed class LayoutMigrationTests(RedisServer server) : RedisTest(server)
 
         var migrate = store.MigrateAsync(Ct);
         await Eventually.Async(() => logs.Entries.Any(e => e.EventId.Id == 4300), "the store waits for the lock");
+        await Polling.UntilAsync(
+            async () =>
+            {
+                clock.Advance(Poll);
+                return (await Scope.RecordedAsync()).Count(l => l.Command == "SET") >= 3;
+            },
+            "the store tried to take the lock again");
         migrate.IsCompleted.Should().BeFalse("the lock is held");
+        (await Server.AdminDatabase.HashGetAsync(StoreHash, "layout")).IsNull.Should().BeTrue("nothing is migrated while another node holds the lock");
+        await Server.AdminDatabase.ExecuteAsync("PEXPIRE", Lock, "1");
         await AdvanceUntilAsync(migrate, clock);
 
         (await migrate).Select(m => m.Version).Should().Equal(1);
