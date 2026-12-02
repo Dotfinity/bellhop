@@ -29,7 +29,10 @@ internal sealed record PreviousPackages(string Reference, string Commit, bool Sa
     public static async Task<PreviousPackages> PackAsync(string output)
     {
         var started = Stopwatch.StartNew();
-        var reference = Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } configured ? configured : DefaultReference;
+        // A push that creates a branch has no commit before it, which GitHub gives as forty zeros.
+        var reference = Environment.GetEnvironmentVariable(Variable) is { Length: > 0 } configured && configured.Trim('0').Length > 0
+            ? configured
+            : DefaultReference;
         string commit;
         try
         {
@@ -39,7 +42,7 @@ internal sealed record PreviousPackages(string Reference, string Commit, bool Sa
         {
             throw new InvalidOperationException(
                 $"{Variable} names {reference}, which is no commit of this clone. A shallow clone needs the commit fetched: " +
-                $"CI checks out with fetch-depth 2 for {DefaultReference}.",
+                "CI checks out the full history for it.",
                 exception);
         }
 
