@@ -22,6 +22,19 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ## To watch
 
+### SQL Server 2025 test container crashes while starting
+
+- **Seen:** three times on 2026-12-02.
+  - ST-055's gate 1: every SQL Server test failed.
+  - ST-063's gate 1: 830 tests of Bellhop.RedisNotifications.Tests failed. The log is `.claude/worktrees/st-063/artifacts/gate-final.log`.
+  - A targeted run of the ST-055 follow-up.
+- **Failure:** "The SQL Server container for the tests stopped while it was starting … exited 1 false", with sqlservr core-dumping ("Dump already generated: /var/opt/mssql/log/core.sqlservr…"). It is not killed for memory: the machine has 63 GB and 24 CPUs.
+- **Known:**
+  - In the last two cases, other SQL Server containers were starting or running at the same time, so starts at once are the main suspect. That is not proven.
+  - A rerun passes.
+  - The fixture does not replace a crashed container, on purpose. Since ST-063 (636333bd), its message includes the last 60 lines of SQL Server's own errorlog.
+- **If it comes back:** read the errorlog lines in the failure message for the cause before deciding on a fix.
+
 ### SQL Server: `LoneStatementDeadlockTests`, one unexplained failure
 
 - **Seen:** during the ST-055 follow-up (`fix/st-055-deadlocks`), on 2026-12-02. The test failed once in 40 runs while it was first being looped, and its output was not kept.
