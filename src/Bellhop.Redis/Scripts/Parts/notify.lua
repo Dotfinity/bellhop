@@ -7,7 +7,7 @@
 -- A delivery is the field of its id, zero-padded to 19 digits, in the deliveries hash: its state (0 Pending, 1 Sent,
 -- 2 Suppressed, 3 Failed), attempts, creation, last write and next attempt times, its flags ('t' a test, 'd' a digest,
 -- 'c' suppressed by the cap) and the rule cooldown it was created Pending in, or '', separated by colons; beside it the
--- fields <id>:rule, <id>:subject, <id>:node, <id>:error and, for a digest, <id>:digest.
+-- fields <id>:rule, <id>:subject, <id>:node, <id>:error and, for a digest, <id>:digest, packed.
 -- A subject cooldown is the field of its rule and subject, separated by a NUL, in the subject cooldowns hash: the
 -- delivery that opened it and its end. A rule cooldown is the field of its id in the rule cooldowns hash: its end, the
 -- deliveries created Pending in it, those of them still pending, the deliveries its cap suppressed and their distinct
@@ -18,6 +18,14 @@ local notify = { sep = string.char(0) }
 
 local function notifyInt(n)
   return string.format('%.0f', n)
+end
+
+-- A text packed as the store's RedisText.Pack packs one: its length as .NET counts it, in UTF-16 code units, a colon
+-- and the text. That is a unit per byte that begins a character, and one more per four-byte character.
+local function notifyPack(text)
+  local _, continuing = string.gsub(text, '[\128-\191]', '')
+  local _, astral = string.gsub(text, '[\240-\247]', '')
+  return notifyInt(#text - continuing + astral) .. ':' .. text
 end
 
 -- The parts of a record, split at its colons.
@@ -198,12 +206,12 @@ function notify.digests(subject, node, max)
       local rule = redis.call('HGET', KEYS[12], cid .. ':rule')
       local subjects = c and tonumber(c[5]) or 0
       if c and rule and tonumber(c[4]) > 0 then
-        local listed = {}
+        local listed = { notifyPack(c[4]), notifyPack(c[5]) }
         for n = 1, math.min(subjects, 100) do
-          listed[n] = redis.call('HGET', KEYS[12], cid .. ':s:' .. n)
+          listed[n + 2] = notifyPack(redis.call('HGET', KEYS[12], cid .. ':s:' .. n))
         end
         local id = notify.create(rule, subject, '0', 'd', node, '')
-        redis.call('HSET', KEYS[2], id .. ':digest', c[4] .. ':' .. c[5] .. notify.sep .. table.concat(listed, notify.sep))
+        redis.call('HSET', KEYS[2], id .. ':digest', table.concat(listed))
         digests[#digests + 1] = notify.reply(id)
       end
       for n = 1, subjects do

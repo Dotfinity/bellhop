@@ -11,9 +11,6 @@ namespace Bellhop.Redis;
 /// </summary>
 internal static class RedisNotificationRecords
 {
-    /// <summary>What separates the texts of a digest's field; no stored text holds a NUL.</summary>
-    private const char Separator = '\0';
-
     /// <summary>A delivery's id as the store's keys and fields name it: zero-padded to 19 digits, so ordinal order is id order.</summary>
     public static string Id(long id) => id.ToString("D19", CultureInfo.InvariantCulture);
 
@@ -111,17 +108,17 @@ internal static class RedisNotificationRecords
         }),
     ];
 
-    /// <summary>A digest from its field: the deliveries and distinct subjects the cap suppressed, then the subjects listed.</summary>
+    /// <summary>
+    /// A digest from its field, packed: the deliveries and distinct subjects the cap suppressed, then the subjects listed.
+    /// </summary>
     private static NotificationDigest Digest(string field)
     {
-        var texts = field.Split(Separator);
-        var counts = texts[0].Split(':');
-        var subjects = (int)RedisText.ParseInteger(counts[1]);
+        var texts = RedisText.Unpack(field);
         return new NotificationDigest
         {
-            SuppressedDeliveries = (int)RedisText.ParseInteger(counts[0]),
-            SuppressedSubjects = subjects,
-            Subjects = subjects == 0 ? [] : texts[1..],
+            SuppressedDeliveries = (int)RedisText.ParseInteger(texts[0]!),
+            SuppressedSubjects = (int)RedisText.ParseInteger(texts[1]!),
+            Subjects = [.. texts.Skip(2).Select(s => s!)],
         };
     }
 }
