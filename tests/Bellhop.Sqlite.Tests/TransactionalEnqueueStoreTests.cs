@@ -14,6 +14,12 @@ namespace Bellhop.Sqlite.Tests;
 /// </summary>
 public sealed class TransactionalEnqueueStoreTests
 {
+    // Each job's rows: in the jobs table, its history and its index entries.
+    private const string JobRowCounts = """
+        SELECT (SELECT count(*) FROM "bellhop_jobs") || ',' || (SELECT count(*) FROM "bellhop_job_transitions") || ','
+            || (SELECT count(*) FROM "bellhop_job_index")
+        """;
+
     // Well under the 30 seconds a connection waits for SQLite's write lock before it fails.
     private static readonly TimeSpan Prompt = TimeSpan.FromSeconds(5);
 
@@ -194,6 +200,69 @@ public sealed class TransactionalEnqueueStoreTests
         refused.Which.Message.Should().Contain("nothing was written");
         (await db.ReadAsync("SELECT count(*) FROM \"bellhop_jobs\"")).Should().Equal(["0"]);
         await transaction.DisposeAsync();
+    }
+
+    // A job's statements are its row, then its Created transition, then its index entries: a failure at the second or
+    // the third leaves the earlier ones written in the application's transaction unless the store rolls them back.
+    [Theory]
+    [InlineData("bellhop_job_transitions")]
+    [InlineData("bellhop_job_index")]
+    [Trait("Req", "INV-101")]
+    [Trait("Req", "TECH-33")]
+    public async Task AJobWriteFailingPartway_Throws_AndTheApplicationCommitsItsOwnRows_WithNothingOfTheJob(string failingTable)
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = await MigratedStoreAsync(db);
+        await using var app = await db.OpenAsync();
+        await using var transaction = app.BeginTransaction();
+        await ExecuteAsync(app, transaction, "CREATE TABLE orders (id INTEGER PRIMARY KEY)");
+        await ExecuteAsync(app, transaction, "INSERT INTO orders VALUES (1)");
+        // On the application's connection only, so the store's own connections write the table as usual.
+        await ExecuteAsync(
+            app, transaction, $"CREATE TEMP TRIGGER refuse AFTER INSERT ON main.\"{failingTable}\" BEGIN SELECT RAISE(ABORT, 'refused by the test'); END");
+
+        var failure = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Tagged(), transaction, "client", Ct))
+            .Should().ThrowAsync<SqliteException>();
+        await ExecuteAsync(app, transaction, "INSERT INTO orders VALUES (2)");
+        await transaction.CommitAsync(Ct);
+
+        failure.Which.Message.Should().Contain("refused by the test", "the failure of the job's write is the one thrown");
+        (await db.ReadAsync("SELECT count(*) FROM orders")).Should().Equal(["2"], "the application's rows, before and after the call, are kept");
+        (await db.ReadAsync(JobRowCounts)).Should().Equal(["0,0,0"], "no row of the failed job's write was committed with the application's");
+    }
+
+    [Fact]
+    [Trait("Req", "INV-101")]
+    [Trait("Req", "TECH-33")]
+    public async Task TwoJobsCreatedInTheApplicationsTransaction_AreKeptWithItsOwnRows_WhenItCommits()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = await MigratedStoreAsync(db);
+        await using var app = await db.OpenAsync();
+        await using var transaction = app.BeginTransaction();
+        await ExecuteAsync(app, transaction, "CREATE TABLE orders (id INTEGER PRIMARY KEY)");
+        await ExecuteAsync(app, transaction, "INSERT INTO orders VALUES (1)");
+
+        var first = await store.CreateJobInTransactionAsync(Tagged(), transaction, "client", Ct);
+        var second = await store.CreateJobInTransactionAsync(Tagged(), transaction, "client", Ct);
+        await ExecuteAsync(app, transaction, "INSERT INTO orders VALUES (2)");
+        await transaction.CommitAsync(Ct);
+
+        (await db.ReadAsync("SELECT count(*) FROM orders")).Should().Equal(["2"]);
+        (await db.ReadAsync(JobRowCounts)).Should().Equal(["2,2,2"], "each job's row, Created transition and tag entry");
+        foreach (var id in new[] { first.JobId, second.JobId })
+        {
+            (await store.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Enqueued);
+            (await store.GetJobHistoryAsync(id, Ct)).Should().ContainSingle();
+        }
+    }
+
+    private static NewJob Tagged() => new("PlainJob", "{\"To\":\"ada\",\"Count\":1}", "default", tags: ["orders"]);
+
+    private static async Task ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction, string sql)
+    {
+        await using var command = new SqliteCommand(sql, connection, transaction);
+        await command.ExecuteNonQueryAsync(Ct);
     }
 
     private static async Task<SqliteJobStore> MigratedStoreAsync(SqliteTestDatabase db)
