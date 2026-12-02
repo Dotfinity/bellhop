@@ -255,6 +255,36 @@ The store sends no MULTI: StackExchange.Redis sends SELECT with every transactio
 
 The store never uses modules, FUNCTION or FCALL, Streams, keyspace notifications, hash-field expiry (HEXPIRE and its family), CLIENT TRACKING, KEYS, ZRANGEBYLEX, SELECT, WAIT, MSET, or any command only Redis 8 has, so it runs on Redis 7.2, Valkey and other Redis-compatible servers with no module loaded.
 
+### An ACL user for the store
+
+The store can connect as an ACL user other than `default` (the `user=` and `password=` of its connection string). The user needs the keys and channels under the store's prefix, the commands the store and its scripts send, and the few StackExchange.Redis sends to connect; nothing else. For the prefix `bellhop:`, create it on every server of a standalone setup:
+
+```
+ACL SETUSER bellhop reset on >password ~bellhop:* &bellhop:* +get +set +del +incr +decr +expire +pttl +hset +hget +hmget +hgetall +hincrby +hdel +lpush +rpush +lrem +lrange +llen +zadd +zrem +zscore +zcard +zrange +zrangebyscore +zremrangebyscore +zpopmin +zrank +sadd +srem +smembers +sismember +publish +subscribe +unsubscribe +eval +evalsha +time +hello +info +echo +ping +client|setname
+```
+
+On the primary and every replica of a Sentinel set, the same with ROLE, which StackExchange.Redis asks a server it reached through the Sentinel:
+
+```
+ACL SETUSER bellhop reset on >password ~bellhop:* &bellhop:* +get +set +del +incr +decr +expire +pttl +hset +hget +hmget +hgetall +hincrby +hdel +lpush +rpush +lrem +lrange +llen +zadd +zrem +zscore +zcard +zrange +zrangebyscore +zremrangebyscore +zpopmin +zrank +sadd +srem +smembers +sismember +publish +subscribe +unsubscribe +eval +evalsha +time +hello +info +echo +ping +client|setname +role
+```
+
+and on every Sentinel, which the client asks for the primary and listens to for a new one (`+switch-master`) and for other Sentinels (`+sentinel`), with the same password, as the client connects to the Sentinels with the user and password of its connection string:
+
+```
+ACL SETUSER bellhop reset on >password &+switch-master &+sentinel +sentinel|get-master-addr-by-name +sentinel|masters +sentinel|replicas +subscribe +ping +info
+```
+
+On every server of a Cluster (ACL users are not shared between a Cluster's servers), the same as standalone with CLUSTER NODES, which the client reads the slot map with:
+
+```
+ACL SETUSER bellhop reset on >password ~bellhop:* &bellhop:* +get +set +del +incr +decr +expire +pttl +hset +hget +hmget +hgetall +hincrby +hdel +lpush +rpush +lrem +lrange +llen +zadd +zrem +zscore +zcard +zrange +zrangebyscore +zremrangebyscore +zpopmin +zrank +sadd +srem +smembers +sismember +publish +subscribe +unsubscribe +eval +evalsha +time +hello +info +echo +ping +client|setname +cluster|nodes
+```
+
+The list is what the store sends today, narrower than the baseline above: no RPOP, LMOVE, BLMOVE, MULTI, EXEC or SCRIPT LOAD. A script's commands are checked against the user too, so its data commands are on the list though the store sends them only inside EVALSHA. ECHO is required: StackExchange.Redis refuses a connection whose ECHO fails. CLIENT SETNAME gives the connection the `name=` of the connection string; without it the store runs, but its connections are unnamed in CLIENT LIST and MONITOR.
+
+StackExchange.Redis also sends commands the store does not need, which the user above is refused, with no effect on the store: CLIENT SETINFO and CLIENT ID; CONFIG GET; CLUSTER SLOTS, and CLUSTER NODES off a Cluster; READONLY to a Cluster's replicas, which the store never reads from; GET of its tie-breaker key `__Booksleeve_TieBreak`, which only picks between primaries a connection string names side by side; and SUBSCRIBE to its own `__Booksleeve_MasterChanged`, a broadcast of role changes made with the client's own primary-switching call, which the store never makes. A server records each refusal in `ACL LOG`. CONFIG GET is left out on purpose: the store reads the eviction policy and the persistence from INFO, and CONFIG GET would let the user read every setting, `requirepass` and `masterauth` among them. Grant `+config|get` only on a server whose INFO lacks `maxmemory_policy` or `aof_enabled`, where the store needs it to check those.
+
 ## The migration lock
 
 A node migrates the layout while it holds `<prefix>{_shared}:migration-lock`, which it sets to a token of its own with SET NX PX 30000. While another node holds the lock, the node logs `LayoutMigrationLockWaiting` (event 4300) once and tries again every 200 ms; once it has the lock, it reads the stored version again and applies only what is still missing. Each migration's script records its version only while the lock still holds the node's token, so a node that held the lock past its expiry writes nothing, and its start fails; the next start migrates. The node releases the lock with a script that deletes it only while it holds the node's token, also when its migration failed or was cancelled; when the release itself fails, the node logs `LayoutMigrationLockNotReleased` (event 4301) and the lock expires on its own. A node that dies holding the lock leaves it for at most 30 seconds.
