@@ -38,6 +38,7 @@ public class RedisServer : IAsyncLifetime
     private ConnectionMultiplexer? _admin;
     private MonitorRecorder? _recorder;
     private int _port;
+    private bool _stopped;
     private readonly List<int> _openScopes = [];
     private readonly Lock _scopes = new();
 
@@ -168,9 +169,44 @@ public class RedisServer : IAsyncLifetime
         _recorder = await StartRecorderAsync(ct);
     }
 
+    /// <summary>
+    /// Stops the container, as an outage does: connections to it fail until <see cref="StartStoppedContainerAsync"/>. The
+    /// recorder ends with it, keeping what it recorded. Only a dedicated server stops.
+    /// </summary>
+    protected async Task StopContainerAsync()
+    {
+        if (!_dedicated || _container is null)
+        {
+            throw new InvalidOperationException("Only a dedicated container stops.");
+        }
+
+        await _recorder!.DisposeAsync();
+        _stopped = true;
+        await Docker.RunAsync(["stop", "--time", "0", _container], null, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>
+    /// Starts the stopped container again, empty, on the same port, and starts a new recorder, as
+    /// <see cref="RestartContainerAsync"/> does.
+    /// </summary>
+    protected async Task StartStoppedContainerAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        if (!_dedicated || _container is null)
+        {
+            throw new InvalidOperationException("Only a dedicated container stops and starts again.");
+        }
+
+        await Docker.RunAsync(["start", _container], null, ct);
+        await WaitUntilReadyAsync(_admin!, ct);
+        _recorder = await StartRecorderAsync(ct);
+        _stopped = false;
+    }
+
     public async ValueTask DisposeAsync()
     {
-        if (_recorder is not null)
+        // A stopped server's recorder ended with it.
+        if (_recorder is not null && !_stopped)
         {
             await _recorder.DisposeAsync();
             _recorder = null;

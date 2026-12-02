@@ -9,4 +9,10 @@ public sealed class DedicatedRedisServer() : RedisServer(dedicated: true)
 {
     /// <summary>Restarts the server: it comes back empty, with an empty script cache, on the same port.</summary>
     public Task RestartAsync() => RestartContainerAsync();
+
+    /// <summary>Stops the server, as an outage does, until <see cref="StartAgainAsync"/>.</summary>
+    public Task StopAsync() => StopContainerAsync();
+
+    /// <summary>Starts the stopped server again, empty, on the same port.</summary>
+    public Task StartAgainAsync() => StartStoppedContainerAsync();
 }

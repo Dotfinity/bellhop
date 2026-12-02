@@ -6,9 +6,9 @@ using Microsoft.Extensions.Time.Testing;
 namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>
-/// Two worker nodes, A and B, on one in-memory store, as a SQL store's nodes share their database, each configured as
-/// the test says (with Redis notifications or without). Their poll is a day away until the test moves their clocks, so
-/// only wake-ups end their waits for work; the store's clock never moves, so no lease expires.
+/// Two worker nodes, A and B, on one store, each configured as the test says (with Redis notifications or without):
+/// an in-memory store both are given, as a SQL store's nodes share their database, or a SQL store of each node's own on
+/// one database. Their poll is a day away until the test moves their clocks, so only wake-ups end their waits for work.
 /// </summary>
 internal sealed class NotificationRun : IAsyncDisposable
 {
@@ -17,15 +17,15 @@ internal sealed class NotificationRun : IAsyncDisposable
 
     private int _disposed;
 
-    private NotificationRun(InMemoryJobStore store, JobNode a, JobNode b)
+    private NotificationRun(IJobStore store, JobNode a, JobNode b)
     {
         Store = store;
         A = a;
         B = b;
     }
 
-    /// <summary>The store both nodes keep their jobs in: the only source of truth.</summary>
-    public InMemoryJobStore Store { get; }
+    /// <summary>The store both nodes keep their jobs in, as the test reads it: the only source of truth.</summary>
+    public IJobStore Store { get; }
 
     public JobNode A { get; }
 
@@ -37,13 +37,25 @@ internal sealed class NotificationRun : IAsyncDisposable
     /// <summary>B's store as the node uses it.</summary>
     public IJobStore StoreOfB => B.Host.Services.GetRequiredService<IJobStore>();
 
-    public static async Task<NotificationRun> StartAsync(Action<BellhopBuilder>? configureA, Action<BellhopBuilder>? configureB)
+    /// <summary>Starts both nodes on one in-memory store, whose clock never moves, so no lease expires.</summary>
+    public static Task<NotificationRun> StartAsync(Action<BellhopBuilder>? configureA, Action<BellhopBuilder>? configureB)
     {
         var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
-        var a = await JobNode.StartAsync(store, worker: true, configure: b => Configure(b, configureA), configuration: DayLongPoll);
+        return StartAsync(store, _ => store, configureA, configureB);
+    }
+
+    /// <summary>Starts both nodes, each on the store <paramref name="storeOf"/> gives for its name, "a" or "b".</summary>
+    /// <param name="store">The store as the test reads it.</param>
+    /// <param name="storeOf">The store of each node.</param>
+    /// <param name="configureA">Configures A; nothing more when null.</param>
+    /// <param name="configureB">Configures B; nothing more when null.</param>
+    public static async Task<NotificationRun> StartAsync(
+        IJobStore store, Func<string, IJobStore> storeOf, Action<BellhopBuilder>? configureA, Action<BellhopBuilder>? configureB)
+    {
+        var a = await JobNode.StartAsync(storeOf("a"), worker: true, configure: b => Configure(b, configureA), configuration: DayLongPoll);
         try
         {
-            var b = await JobNode.StartAsync(store, worker: true, configure: b => Configure(b, configureB), configuration: DayLongPoll);
+            var b = await JobNode.StartAsync(storeOf("b"), worker: true, configure: b => Configure(b, configureB), configuration: DayLongPoll);
             return new NotificationRun(store, a, b);
         }
         catch

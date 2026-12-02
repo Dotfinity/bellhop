@@ -27,6 +27,7 @@
     <Project Path="tests/Bellhop.Packaging.Tests/Bellhop.Packaging.Tests.csproj" />
     <Project Path="tests/Bellhop.PostgreSql.Tests/Bellhop.PostgreSql.Tests.csproj" />
     <Project Path="tests/Bellhop.Redis.Tests/Bellhop.Redis.Tests.csproj" />
+    <Project Path="tests/Bellhop.RedisNotifications.Tests/Bellhop.RedisNotifications.Tests.csproj" />
     <Project Path="tests/Bellhop.ScanFixtures.Alpha/Bellhop.ScanFixtures.Alpha.csproj" />
     <Project Path="tests/Bellhop.ScanFixtures.Beta/Bellhop.ScanFixtures.Beta.csproj" />
     <Project Path="tests/Bellhop.Sqlite.Tests/Bellhop.Sqlite.Tests.csproj" />
