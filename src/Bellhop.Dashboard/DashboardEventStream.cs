@@ -31,8 +31,9 @@ internal sealed class DashboardEventStream(TimeProvider time, CancellationToken 
     public static readonly TimeSpan MaxLifetime = TimeSpan.FromMinutes(5);
 
     /// <summary>
-    /// The longest a stream stays silent, even while a store read hangs: a comment then keeps proxies from closing it
-    /// as idle, and shows the server a client that went without closing its connection.
+    /// The longest a stream stays silent, even while a store read hangs, as the read is then cancelled (where the store
+    /// honours its token, as both first-party stores do): a comment then keeps proxies from closing it as idle, and shows
+    /// the server a client that went without closing its connection.
     /// </summary>
     public static readonly TimeSpan KeepAliveInterval = TimeSpan.FromSeconds(15);
 
@@ -69,13 +70,17 @@ internal sealed class DashboardEventStream(TimeProvider time, CancellationToken 
         try
         {
             await writer.WriteAsync([Opened.AsMemory()]).ConfigureAwait(false);
-            while (await TickAsync(writer, tick, KeepAliveInterval - time.GetElapsedTime(writer.LastWrite), ct).ConfigureAwait(false))
+            while (true)
             {
-                if (time.GetElapsedTime(writer.LastWrite) >= KeepAliveInterval)
+                // Written before the tick when it is due, so a tick always has time before the next one is: a tick that
+                // started with none would have its reads cancelled at once, and never send an update.
+                await KeepAliveIfDueAsync(writer).ConfigureAwait(false);
+                if (!await TickAsync(writer, tick, KeepAliveInterval - time.GetElapsedTime(writer.LastWrite), ct).ConfigureAwait(false))
                 {
-                    await writer.WriteAsync([KeepAlive.AsMemory()]).ConfigureAwait(false);
+                    break;
                 }
 
+                await KeepAliveIfDueAsync(writer).ConfigureAwait(false);
                 var untilKeepAlive = KeepAliveInterval - time.GetElapsedTime(writer.LastWrite);
                 var wait = pollInterval < untilKeepAlive ? pollInterval : untilKeepAlive;
                 if (wait > TimeSpan.Zero)
@@ -94,20 +99,25 @@ internal sealed class DashboardEventStream(TimeProvider time, CancellationToken 
         }
     }
 
-    /// <summary>Runs one tick; false when it ends the stream.</summary>
+    private Task KeepAliveIfDueAsync(DashboardEventWriter writer) =>
+        time.GetElapsedTime(writer.LastWrite) >= KeepAliveInterval ? writer.WriteAsync([KeepAlive.AsMemory()]) : Task.CompletedTask;
+
+    /// <summary>
+    /// Runs one tick, which has until the keep-alive is due, <paramref name="untilKeepAlive"/>, always more than zero;
+    /// false when it ends the stream.
+    /// </summary>
+    /// <remarks>
+    /// The deadline cancels the tick's token, and the stream waits for the tick to end: the keep-alive is written in time
+    /// only where the store honours its token, as both first-party stores do. A tick is never abandoned, so a stream
+    /// never has two reads under way.
+    /// </remarks>
     private async Task<bool> TickAsync(
         DashboardEventWriter writer,
         Func<DashboardEventWriter, CancellationToken, Task<bool>> tick,
         TimeSpan untilKeepAlive,
         CancellationToken ct)
     {
-        // A deadline already passed still lets a tick whose reads complete at once write what they read.
-        using var deadline = untilKeepAlive > TimeSpan.Zero ? new CancellationTokenSource(untilKeepAlive, time) : new CancellationTokenSource();
-        if (untilKeepAlive <= TimeSpan.Zero)
-        {
-            await deadline.CancelAsync().ConfigureAwait(false);
-        }
-
+        using var deadline = new CancellationTokenSource(untilKeepAlive, time);
         using var ticking = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
         try
         {
