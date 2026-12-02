@@ -1743,7 +1743,8 @@ public sealed class InMemoryJobStore : IJobStore
     /// <remarks>
     /// This store logs the events from the moment a version of a rule that watches them is recorded, and drops them
     /// once every such version has read past them. A condition is read from every namespace's jobs, nodes and recurring
-    /// jobs at each evaluation; a failure rate is counted exactly over the window from the jobs' histories.
+    /// jobs at each evaluation; a failure rate is counted exactly over the window from the jobs' histories, so a removed
+    /// job's attempts no longer count.
     /// </remarks>
     public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct)
     {
@@ -3096,11 +3097,21 @@ public sealed class InMemoryJobStore : IJobStore
         return more;
     }
 
-    /// <summary>Whether the job, or the record of missed instants, an event belongs to is still stored.</summary>
+    /// <summary>
+    /// Whether the job, or the record of missed instants, an event belongs to is still stored, and for an occurrence's
+    /// start also the occurrence, without which PostgreSQL cannot judge it late either.
+    /// </summary>
     private bool IsStored(AlertEvent found)
     {
         var store = _shared.Stores[found.Namespace];
-        return found.MissId is { } miss ? store._misses.ContainsKey(miss) : found.JobId is { } id && store._jobs.ContainsKey(id);
+        if (found.MissId is { } miss)
+        {
+            return store._misses.ContainsKey(miss);
+        }
+
+        return found.JobId is { } id && store._jobs.ContainsKey(id)
+            && (found.OccurrenceId is not { } occurrenceId
+                || (store._occurrences.TryGetValue(found.Subject, out var occurrences) && occurrences.Exists(o => o.Id == occurrenceId)));
     }
 
     /// <summary>
@@ -3328,6 +3339,7 @@ public sealed class InMemoryJobStore : IJobStore
                 new AlertEvent(position, _namespace, string.Create(CultureInfo.InvariantCulture, $"start:{occurrence.Id}"), occurrence.RecurringJobName)
                 {
                     JobId = job.Id,
+                    OccurrenceId = occurrence.Id,
                     Lateness = transition.At - occurrence.ScheduledFor,
                 });
         }
@@ -4244,6 +4256,8 @@ public sealed class InMemoryJobStore : IJobStore
         public JobId? JobId { get; init; }
 
         public long? MissId { get; init; }
+
+        public long? OccurrenceId { get; init; }
 
         public int Attempt { get; init; }
 

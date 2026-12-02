@@ -1785,7 +1785,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// positioned by their inserting transaction's id; one is read only once every transaction below it has ended, so an
     /// open write transaction anywhere on the server delays, and never loses, the events after it. Failure rates are
     /// counted from the store's first evaluation of a failure rate on, in whole minutes, so a window's start may be up to a
-    /// minute late, and a transition that commits after a later one was counted is not counted.
+    /// minute late, a transition that commits after a later one was counted is not counted, and a job removed after its
+    /// attempts were counted still counts in the window. An occurrence's start whose occurrence is no longer stored fires
+    /// nothing.
     /// </remarks>
     public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct) =>
         _alerts.EvaluateRuleAsync(leaseToken, evaluation, ct);
