@@ -34,6 +34,9 @@ internal sealed class PostgreSqlRuleEvaluator
     private const int RatePageSize = 10_000;
     private const int MaxRatePages = 3;
 
+    // The most counts per job name one evaluation drops: a minute's row each minute is all the steady state adds.
+    private const int RatePrunePerName = 100;
+
     // The counts per minute a window can reach back to; older ones are dropped but the latest of them, a window's start.
     private static readonly long KeptRateMicroseconds = NotificationRule.MaxDuration.Ticks / TimeSpan.TicksPerMicrosecond;
 
@@ -174,8 +177,10 @@ internal sealed class PostgreSqlRuleEvaluator
             ON CONFLICT DO NOTHING
             """;
 
-        // One page of transitions after the last one counted, joined to their jobs for the name (a removed job's are
-        // skipped), counted per name and minute in UTC. A transition whose minute is before its name's latest counts
+        // One page of transitions after the last one counted, each given its job's name (a removed job's are skipped),
+        // counted per name and minute in UTC. The name is a scalar subquery, one primary-key probe per ended attempt: as a
+        // join, the planner hashes the whole of jobs for the page's estimated 10,000 rows. It is materialized, so the
+        // probe runs once per row. A transition whose minute is before its name's latest counts
         // row is counted in that row, so the rows stay cumulative. Returns how many transitions the page held.
         _countRates = $"""
             WITH page AS MATERIALIZED (
@@ -184,13 +189,16 @@ internal sealed class PostgreSqlRuleEvaluator
                 WHERE t.id > (SELECT p.last_transition FROM {s}.notification_rate_progress AS p WHERE p.singleton)
                 ORDER BY t.id
                 LIMIT {RatePageSize}
-            ), counted AS (
-                SELECT j.name, date_trunc('minute', g.at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS minute,
-                    count(*) AS attempts, count(*) FILTER (WHERE g.reason IN ({failedReasons})) AS failures
+            ), ended AS MATERIALIZED (
+                SELECT (SELECT j.name FROM {s}.jobs AS j WHERE j.id = g.job_id) AS name, g.at, g.reason
                 FROM page AS g
-                JOIN {s}.jobs AS j ON j.id = g.job_id
                 WHERE g.reason IN ({failedReasons}) OR (g.from_state = {processing} AND g.to_state = {StoreSql.Number(JobState.Succeeded)})
-                GROUP BY j.name, 2
+            ), counted AS (
+                SELECT e.name, date_trunc('minute', e.at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS minute,
+                    count(*) AS attempts, count(*) FILTER (WHERE e.reason IN ({failedReasons})) AS failures
+                FROM ended AS e
+                WHERE e.name IS NOT NULL
+                GROUP BY e.name, 2
             ), placed AS (
                 SELECT c.name, greatest(c.minute, t.minute) AS minute, sum(c.attempts) AS attempts, sum(c.failures) AS failures
                 FROM counted AS c
@@ -219,20 +227,26 @@ internal sealed class PostgreSqlRuleEvaluator
             SELECT count(*)::integer FROM page
             """;
 
-        // Per job name, one probe for the latest row older than the counts kept, and the rows below it.
+        // Per job name, one primary-key probe for the latest row older than the counts kept, and a range read of at most
+        // RatePrunePerName rows below it, deleted by their row ids: a join of the delete to those rows is hashed over the
+        // whole table. The rest go at the next evaluation; only this transaction, under the lease's lock, writes the counts.
         _pruneRates = $"""
             DELETE FROM {s}.notification_rate_counts AS k
-            USING (
-                SELECT t.name, b.minute
+            WHERE k.ctid = ANY (ARRAY(
+                SELECT d.ctid
                 FROM {s}.notification_rate_totals AS t
                 CROSS JOIN LATERAL (
                     SELECT c.minute FROM {s}.notification_rate_counts AS c
                     WHERE c.name = t.name AND c.minute < now() - {KeptRateMicroseconds} * interval '1 microsecond'
                     ORDER BY c.minute DESC
                     LIMIT 1
-                ) AS b
-            ) AS kept
-            WHERE k.name = kept.name AND k.minute < kept.minute
+                ) AS kept
+                CROSS JOIN LATERAL (
+                    SELECT c.ctid FROM {s}.notification_rate_counts AS c
+                    WHERE c.name = t.name AND c.minute < kept.minute
+                    ORDER BY c.minute
+                    LIMIT {RatePrunePerName}
+                ) AS d))
             """;
 
         // The ended attempts in the window are the totals less the latest counts at or before its start.
