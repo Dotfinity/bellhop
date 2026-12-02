@@ -177,6 +177,20 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
             .Should().BeEmpty();
 
     [Fact]
+    [Trait("Req", "TECH-42")]
+    [Trait("Req", "TECH-124")]
+    public void SqliteStore_ShipsAsBellhopSqlite_OnMicrosoftDataSqliteAndTheCore()
+    {
+        var package = Packages.Should().ContainSingle(p => p.Id == "Bellhop.Sqlite").Subject;
+
+        package.Dependencies.Select(d => d.Id).Should().Contain(["Bellhop", "Microsoft.Data.Sqlite"]);
+        package.Dependencies.Select(d => d.Id).Should().NotContain(
+            id => id.Contains("EntityFrameworkCore", StringComparison.OrdinalIgnoreCase) || id.StartsWith("Dapper", StringComparison.OrdinalIgnoreCase),
+            "the store is plain ADO.NET");
+        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.Sqlite.dll", StringComparison.Ordinal));
+    }
+
+    [Fact]
     [Trait("Req", "TECH-102")]
     [Trait("Req", "TECH-103")]
     [Trait("Req", "TECH-124")]

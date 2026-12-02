@@ -224,6 +224,7 @@ public sealed class DependencyAuditTests
     [Trait("Req", "TECH-49")]
     [InlineData("Bellhop")]
     [InlineData("Bellhop.PostgreSql")]
+    [InlineData("Bellhop.Sqlite")]
     [InlineData("Bellhop.Dashboard")]
     [InlineData("Bellhop.Testing")]
     [InlineData("Bellhop.EntityFrameworkCore.Extras")]
