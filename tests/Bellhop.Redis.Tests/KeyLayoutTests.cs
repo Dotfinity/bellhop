@@ -34,7 +34,7 @@ public sealed class KeyLayoutTests
     [InlineData("<prefix>{<namespace>}:queue:<queue>:jobs", "sorted set", "score: the job's sequence number")]
     [InlineData("<prefix>{<namespace>}:name:<name>:jobs", "sorted set", "score: the job's sequence number")]
     [InlineData("<prefix>{<namespace>}:index:<index>:<value>", "sorted set", "a job's tags under the index `tag`")]
-    [InlineData("<prefix>{<namespace>}:sequence", "string", "changed only by INCR")]
+    [InlineData("<prefix>{<namespace>}:sequence", "string", "taken only by INCR")]
     [InlineData("<prefix>{<namespace>}:job:<id>:history", "list", "transitions")]
     [InlineData("<prefix>{<namespace>}:job:<id>:entries", "set", "never expires")]
     [InlineData("<prefix>{<namespace>}:job:<id>:log", "list", "captured log")]
