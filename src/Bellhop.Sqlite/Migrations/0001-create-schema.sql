@@ -101,6 +101,9 @@ CREATE INDEX IF NOT EXISTS "{prefix}_jobs_failed" ON "{prefix}_jobs" (retry_at, 
 -- Lease recovery and queue concurrency limits: the processing jobs.
 CREATE INDEX IF NOT EXISTS "{prefix}_jobs_processing" ON "{prefix}_jobs" (lease_expires_at, id) WHERE state = 2;
 CREATE INDEX IF NOT EXISTS "{prefix}_jobs_processing_queue" ON "{prefix}_jobs" (queue) WHERE state = 2;
+-- A node's cancellation check, every poll while it runs jobs: its processing jobs. Without it SQLite's planner, which
+-- has no statistics, walks the whole table in id order.
+CREATE INDEX IF NOT EXISTS "{prefix}_jobs_processing_owner" ON "{prefix}_jobs" (lease_owner, id) WHERE state = 2;
 -- Unroutable marking and scheduling lag: the waiting jobs by when they entered Enqueued.
 CREATE INDEX IF NOT EXISTS "{prefix}_jobs_enqueued_at" ON "{prefix}_jobs" (enqueued_at, id) WHERE state = 1;
 -- Returning unroutable jobs when a node with their handler arrives.
