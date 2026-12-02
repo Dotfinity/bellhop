@@ -34,7 +34,8 @@ internal static class RedisServerProbe
             ? count
             : (int?)null;
         var (family, name, version) = DetectedServer.Identify(hello, info);
-        return new DetectedServer(family, name, version, scriptingError, aof, replicas, policy);
+        var role = Field(hello, "role") ?? Field(info, "role");
+        return new DetectedServer(family, name, version, scriptingError, aof, replicas, policy, role);
     }
 
     /// <summary>The fields of INFO with no argument, which holds the server, memory, persistence and replication sections; empty when refused.</summary>

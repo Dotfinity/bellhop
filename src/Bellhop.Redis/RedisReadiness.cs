@@ -12,8 +12,10 @@ namespace Bellhop.Redis;
 /// <remarks>
 /// <para>
 /// The check runs on one server: the multiplexer's first connected primary, or a primary still reconnecting when none is
-/// connected, whose commands then wait in the client's backlog as any call's would. The store is ready on that server
-/// while it stays a connected primary.
+/// connected, whose commands then wait in the client's backlog as any call's would. The client's view of the roles can be
+/// behind, so the check also asks the server: one that answers as a replica, in HELLO's <c>role</c> or else INFO's, is
+/// an outage, as if no primary were reachable, which logs nothing and leaves the last passing check as it was. The store
+/// is ready on that server while it stays a connected primary.
 /// </para>
 /// <para>
 /// Each connection is a generation: a lost or restored interactive connection, a change of the multiplexer's
@@ -310,6 +312,7 @@ internal sealed class RedisReadiness : IDisposable
     {
         var target = Primary(multiplexer);
         var hello = await RedisServerProbe.ReadHelloAsync(target).ConfigureAwait(false);
+        RequirePrimary(RedisServerProbe.Field(hello, "role"));
 
         // Read after HELLO: a reconnection between the two shows as another count, and the full check follows.
         var connection = new CheckedConnection(
@@ -332,6 +335,7 @@ internal sealed class RedisReadiness : IDisposable
         }
 
         var server = await RedisServerProbe.DetectAsync(target, hello).ConfigureAwait(false);
+        RequirePrimary(server.Role);
         bool running;
         var logScripting = false;
         lock (_gate)
@@ -411,14 +415,26 @@ internal sealed class RedisReadiness : IDisposable
             reconnecting ??= server;
         }
 
-        return reconnecting ?? throw new RedisConnectionException(
+        return reconnecting ?? throw NoPrimary("found no primary among the servers its multiplexer knows");
+    }
+
+    /// <summary>Throws the outage of <see cref="NoPrimary"/> when the server answered with a role other than a primary's.</summary>
+    private static void RequirePrimary(string? role)
+    {
+        if (!DetectedServer.IsPrimaryRole(role))
+        {
+            throw NoPrimary($"reached a server that answers as a {role}, not as a primary, as during a failover or a REPLICAOF");
+        }
+    }
+
+    // An outage, not a refusal: a starting node keeps trying, and the next call looks for the primary again.
+    private static RedisConnectionException NoPrimary(string what) =>
+        new(
             ConnectionFailureType.UnableToConnect,
             CommandFlags.None,
-            "The Redis store found no primary among the servers its multiplexer knows, so it cannot check the server or " +
-            "send a call; the next call looks again.",
+            $"The Redis store {what}, so it cannot check the server or send a call; the next call looks for the primary again.",
             null,
             CommandStatus.Unknown);
-    }
 
     private static bool IsConnectedPrimary(IServer server) => !server.IsReplica && server.IsConnected;
 

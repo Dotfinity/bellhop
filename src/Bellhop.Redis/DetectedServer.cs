@@ -8,6 +8,7 @@ namespace Bellhop.Redis;
 /// <param name="Aof">Whether the server writes an append-only file; null when it could not be read.</param>
 /// <param name="Replicas">How many replicas are connected to the server; null when it could not be read.</param>
 /// <param name="MaxMemoryPolicy">The server's maxmemory-policy; null when it could not be read.</param>
+/// <param name="Role">The role the server gives itself in HELLO, or in INFO when HELLO gives none; null when neither does.</param>
 internal sealed record DetectedServer(
     RedisFamily? Family,
     string Name,
@@ -15,12 +16,22 @@ internal sealed record DetectedServer(
     string? ScriptingError,
     bool? Aof,
     int? Replicas,
-    string? MaxMemoryPolicy)
+    string? MaxMemoryPolicy,
+    string? Role = null)
 {
     /// <summary>The policy under which the server never evicts a key.</summary>
     public const string NoEviction = "noeviction";
 
     private const string Unknown = "unknown";
+
+    /// <summary>
+    /// Whether <paramref name="role"/> is a primary's: "master", or "primary" as some servers call it. An unknown role
+    /// (null) counts as one, as the store then cannot tell.
+    /// </summary>
+    public static bool IsPrimaryRole(string? role) =>
+        role is null
+        || string.Equals(role, "master", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(role, "primary", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether the server may evict keys: a policy was read and it is not noeviction.</summary>
     public bool MayEvict => MaxMemoryPolicy is { } policy && !string.Equals(policy, NoEviction, StringComparison.OrdinalIgnoreCase);
