@@ -33,4 +33,15 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\Payloads.cs" Link="Shared\Payloads.cs" />
   </ItemGroup>
 
+  <!-- The core's node helper and store doubles, so Redis notifications are driven over the store they wrap as the core's
+       tests drive a store. -->
+  <ItemGroup>
+    <Compile Include="..\Bellhop.Tests\TestSupport\JobNode.cs" Link="Shared\JobNode.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\ObservedStore.cs" Link="Shared\ObservedStore.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\SharedSchema.cs" Link="Shared\SharedSchema.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\TimerRecordingClock.cs" Link="Shared\TimerRecordingClock.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\ForwardingJobStore.cs" Link="Shared\ForwardingJobStore.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\ClosedPort.cs" Link="Shared\ClosedPort.cs" />
+  </ItemGroup>
+
 </Project>

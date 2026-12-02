@@ -1,0 +1,179 @@
+using Bellhop.Jobs;
+using Bellhop.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using StackExchange.Redis;
+
+namespace Bellhop.Redis.Tests;
+
+/// <summary>
+/// The publishes of Redis notifications, through the store that sends them: writes made while a PUBLISH is in flight are
+/// served by one more PUBLISH after it, never by none and never by one each; a store call never waits for its PUBLISH,
+/// even on a Redis that does not answer; a failed PUBLISH is logged once per outage, and the first one that succeeds
+/// after it once; and disposal does not wait for a PUBLISH that hangs.
+/// </summary>
+public sealed class RedisWakePublisherTests : IDisposable
+{
+    private static readonly TimeSpan Within = TimeSpan.FromSeconds(10);
+
+    // How long a PUBLISH that must not come is waited for; one that comes is sent on the thread pool at once.
+    private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(200);
+
+    private static readonly string WakeChannel = NotificationCommands.WakeChannel(RedisKeyPrefix.Default);
+
+    private readonly FakePublishes _redis = new();
+    private readonly InMemoryJobStore _inner = new(new FakeTimeProvider(JobNode.Start));
+    private readonly CapturingLoggerProvider _logs = new();
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    [Trait("Req", "REQ-516")]
+    public async Task WritesWhileAPublishIsInFlight_AreServedByOneMorePublish_AndALaterWriteByAnother()
+    {
+        await using var store = Wrap(new RedisConnection(_redis.Multiplexer));
+        _redis.Hold();
+        await CreateAsync(store);
+        await UntilAsync(() => _redis.Count(WakeChannel) == 1, "the first write's PUBLISH is in flight");
+
+        await Task.WhenAll(Enumerable.Range(0, 50).Select(_ => CreateAsync(store)));
+        await Task.Delay(Quiet, Ct);
+        _redis.Count(WakeChannel).Should().Be(1, "at most one PUBLISH is in flight per channel");
+        _redis.Release();
+
+        await UntilAsync(() => _redis.Count(WakeChannel) == 2, "the writes made meanwhile published once");
+        await Task.Delay(Quiet, Ct);
+        _redis.Count(WakeChannel).Should().Be(2, "one more PUBLISH serves every write made while the first was in flight");
+        await CreateAsync(store);
+        await UntilAsync(() => _redis.Count(WakeChannel) == 3, "a write made once the channel was idle published");
+        (await JobsAsync()).Should().Be(52, "every write reached the store");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-516")]
+    public async Task TheLastOfManyConcurrentWrites_IsAlwaysFollowedByAPublish()
+    {
+        await using var store = Wrap(new RedisConnection(_redis.Multiplexer));
+
+        for (var round = 1; round <= 20; round++)
+        {
+            await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => CreateAsync(store), Ct)));
+            var after = _redis.Count(WakeChannel);
+            await CreateAsync(store);
+            await UntilAsync(() => _redis.Count(WakeChannel) > after, $"the last write of round {round} was followed by a PUBLISH");
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-517")]
+    public async Task AStoreCall_DoesNotWaitForItsPublish_WhichHangs()
+    {
+        await using var store = Wrap(new RedisConnection(_redis.Multiplexer));
+        _redis.Hold();
+
+        var id = await CreateAsync(store).WaitAsync(Within, Ct);
+        await CreateAsync(store).WaitAsync(Within, Ct);
+
+        (await _inner.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Enqueued, "the job is stored whatever becomes of its PUBLISH");
+        await UntilAsync(() => _redis.Count(WakeChannel) == 1, "the first write's PUBLISH is in flight");
+        await Task.Delay(Quiet, Ct);
+        _redis.Count(WakeChannel).Should().Be(1, "the first PUBLISH is still in flight, though both calls returned");
+        _redis.Release();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-517")]
+    public async Task AStoreCall_DoesNotWaitForARedisThatNeverAnswers_NorDoesTheStoresDisposal()
+    {
+        using var silent = new SilentServer();
+        var store = Wrap(RedisConnection.ForNotifications($"127.0.0.1:{silent.Port},connectTimeout=60000,password={SecretScan.CanaryPassword}"));
+
+        var id = await CreateAsync(store).WaitAsync(Within, Ct);
+        await UntilAsync(() => silent.Accepted > 0, "the PUBLISH's connect reached the server, which never answers");
+        await CreateAsync(store).WaitAsync(Within, Ct);
+
+        (await _inner.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Enqueued);
+        await store.DisposeAsync().AsTask().WaitAsync(Within, Ct);
+        _logs.Entries.Should().NotContain(e => e.EventId.Id == 4330, "a PUBLISH stopped by the disposal is no outage");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-517")]
+    public async Task AFailedPublish_IsLoggedOncePerOutage_AndTheFirstPublishAfterIt_Once()
+    {
+        await using var store = Wrap(new RedisConnection(_redis.Multiplexer));
+        var failure = new RedisConnectionException(ConnectionFailureType.UnableToConnect, CommandFlags.None, "The test's Redis is down.", null, CommandStatus.Unknown);
+
+        _redis.Fail(failure);
+        for (var write = 1; write <= 3; write++)
+        {
+            await CreateAsync(store);
+            await UntilAsync(() => _redis.Count(WakeChannel) == write, $"write {write} tried its PUBLISH");
+        }
+
+        await UntilAsync(() => Logged(4330).Count == 1, "the outage was logged");
+        _redis.Fail(null);
+        for (var write = 4; write <= 5; write++)
+        {
+            await CreateAsync(store);
+            await UntilAsync(() => _redis.Count(WakeChannel) == write, $"write {write} published");
+        }
+
+        _redis.Fail(failure);
+        await CreateAsync(store);
+        await UntilAsync(() => Logged(4330).Count == 2, "the second outage was logged");
+        await Task.Delay(Quiet, Ct);
+
+        Logged(4330).Should().HaveCount(2, "once per outage, not once per failed PUBLISH");
+        var outage = Logged(4330)[0];
+        outage.EventId.Name.Should().Be("WakeupNotPublished");
+        outage.Level.Should().Be(LogLevel.Warning);
+        outage.Exception.Should().BeSameAs(failure);
+        Logged(4331).Should().ContainSingle("once, at the first PUBLISH that succeeded after the outage")
+            .Which.Should().Match<LogEntry>(e => e.EventId.Name == "WakeupsPublishedAgain" && e.Level == LogLevel.Information);
+        _logs.Entries.Select(e => e.EventId.Id).Where(i => i is 4330 or 4331).Should().Equal([4330, 4331, 4330]);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-517")]
+    public async Task AFailingPublish_NeverFailsTheStoreCall()
+    {
+        await using var store = Wrap(new RedisConnection(_redis.Multiplexer));
+        _redis.Fail(new InvalidOperationException("The test's client failed."));
+
+        var id = await CreateAsync(store);
+        await UntilAsync(() => Logged(4330).Count == 1, "the failure was logged");
+
+        (await _inner.GetJobAsync(id, Ct)).Should().NotBeNull();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-516")]
+    public async Task Disposal_DoesNotWaitForAPublishThatHangs_AndLogsNoOutage()
+    {
+        var store = Wrap(new RedisConnection(_redis.Multiplexer));
+        _redis.Hold();
+        await CreateAsync(store);
+        await UntilAsync(() => _redis.Count(WakeChannel) == 1, "the PUBLISH is in flight");
+
+        await store.DisposeAsync().AsTask().WaitAsync(Within, Ct);
+
+        Logged(4330).Should().BeEmpty("a PUBLISH stopped by the disposal is no outage");
+        _redis.Release();
+    }
+
+    public void Dispose() => _logs.Dispose();
+
+    private RedisNotifyingJobStore Wrap(RedisConnection connection) =>
+        new(_inner, ownsInner: false, connection, new RedisNotificationOptions(), StoreNamespace.Default, new LoggerFactory([_logs]));
+
+    private static async Task<JobId> CreateAsync(IJobStore store) =>
+        (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "node-a", Ct)).JobId;
+
+    private async Task<int> JobsAsync() => (int)(await _inner.GetQueueDepthsAsync(Ct)).GetValueOrDefault("default");
+
+    private List<LogEntry> Logged(int id) => [.. _logs.Entries.Where(e => e.EventId.Id == id)];
+
+    private static Task UntilAsync(Func<bool> condition, string what) => Polling.UntilAsync(() => Task.FromResult(condition()), what, Within);
+}
