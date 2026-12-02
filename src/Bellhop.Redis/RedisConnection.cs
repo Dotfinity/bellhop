@@ -105,6 +105,7 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
                 // Set by the constructor of every connection that borrows no multiplexer. Cloned, as the client keeps
                 // and may change the options it connects with.
                 _connecting = ConnectionMultiplexer.ConnectAsync(_configuration!.Clone());
+                ObserveFailure(_connecting);
             }
 
             connecting = _connecting;
@@ -168,6 +169,15 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
             return _borrowed is null ? connecting : null;
         }
     }
+
+    // A caller whose ct ended its wait, or a dispose during the connect, leaves no one to await a connect that then
+    // fails; the next call reports the failure of its own connect, so this one's is only marked as observed.
+    private static void ObserveFailure(Task<ConnectionMultiplexer> connecting) =>
+        _ = connecting.ContinueWith(
+            static task => _ = task.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
 
     // A connect still running when the store is disposed would otherwise leave its multiplexer, and its sockets, open.
     private static void DisposeWhenConnected(Task<ConnectionMultiplexer> connecting) =>
