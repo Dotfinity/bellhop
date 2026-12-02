@@ -16,22 +16,6 @@ internal sealed partial class RedisJobStore
         throw NotRunningJobs();
 
     /// <inheritdoc/>
-    public Task<bool> SetQueuePausedAsync(string queue, bool paused, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<bool> SetQueueConcurrencyLimitAsync(string queue, int? limit, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
     public Task RecordHeartbeatAsync(NodeHeartbeat heartbeat, CancellationToken ct) =>
         throw NotRunningJobs();
 
@@ -141,18 +125,6 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     public Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct) =>
         throw NotRunningJobs();
 
     /// <inheritdoc/>

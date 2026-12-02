@@ -168,6 +168,17 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             await EnqueuedJob(db, p);
             await db.SortedSetAddAsync(p + "{default}:nodes", "node2", 5);
         }, UnroutableKeys, ["(0", "0", "1", Id1, "5", "6", "7", "8", "9", "0", "1", Middle], "STALE"),
+        ["set-processing-control, a queue resumed"] = (RedisScripts.SetProcessingControl, (db, p) => db.HashSetAsync(p + "{_shared}:processing", "paused:mail", "1"),
+            ["{_shared}:processing"], ["paused:mail", "", "pause", "{_shared}:controls"], "1"),
+        ["set-processing-control, a limit as it already was"] = (RedisScripts.SetProcessingControl, (db, p) => db.HashSetAsync(p + "{_shared}:processing", "limit:mail", "2"),
+            ["{_shared}:processing"], ["limit:mail", "2", "limit", "{_shared}:controls"], "0"),
+        ["set-throttle, a rate limit removed with its starts"] = (RedisScripts.SetThrottle, async (db, p) =>
+        {
+            await db.HashSetAsync(p + "{_shared}:throttles", "rate:smtp", "5:60000000:fixed");
+            await db.SortedSetAddAsync(p + "{_shared}:starts:smtp", Token1, 1);
+        }, ["{_shared}:throttles", "{_shared}:starts:smtp"], ["rate", "rate:smtp", "", "{_shared}:controls"], "1"),
+        ["set-throttle, a Max raised"] = (RedisScripts.SetThrottle, (_, _) => Task.CompletedTask,
+            ["{_shared}:throttles", "{_shared}:starts:tenant"], ["max", "max:tenant", "3", "{_shared}:controls"], "1"),
     };
 
     private const string AfterFrom = "16:1796193056000000" + "5:node1" + "2:13" + "~~~";

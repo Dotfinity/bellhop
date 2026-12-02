@@ -45,11 +45,17 @@ internal static class RedisScripts
     /// <summary>Marks Unroutable the enqueued jobs no live node has a handler for.</summary>
     public static RedisScript MarkUnroutable { get; } = Load("mark-unroutable");
 
+    /// <summary>Sets or removes a processing control: the maintenance pause, a queue's pause or its limit.</summary>
+    public static RedisScript SetProcessingControl { get; } = Load("set-processing-control");
+
+    /// <summary>Sets, replaces or removes a throttle setting: a concurrency key's Max or a rate limit.</summary>
+    public static RedisScript SetThrottle { get; } = Load("set-throttle");
+
     /// <summary>Every script, for the checks that read them all.</summary>
     public static IReadOnlyList<RedisScript> All { get; } =
     [
         MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, DeleteJob,
-        EnqueueJobs, MarkUnroutable,
+        EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle,
     ];
 
     private static RedisScript Load(string name, bool spansSharedTag = false)
