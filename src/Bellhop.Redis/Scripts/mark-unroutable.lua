@@ -12,7 +12,7 @@
 
 local now = ARGV[1]
 local nodes = tonumber(ARGV[3])
-local live = redis.call('ZRANGEBYSCORE', KEYS[1], ARGV[2], '+inf', 'WITHSCORES', 'LIMIT', 0, nodes + 1)
+local live = redis.call('ZRANGEBYSCORE', KEYS[1], ARGV[2], '+inf', 'WITHSCORES', 'LIMIT', 0, string.format('%.0f', nodes + 1))
 if #live ~= 2 * nodes then
   return 'STALE'
 end
