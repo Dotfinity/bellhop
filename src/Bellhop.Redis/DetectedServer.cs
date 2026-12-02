@@ -36,9 +36,14 @@ internal sealed record DetectedServer(
     /// <summary>Whether the server may evict keys: a policy was read and it is not noeviction.</summary>
     public bool MayEvict => MaxMemoryPolicy is { } policy && !string.Equals(policy, NoEviction, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Whether HELLO or INFO gave the server's name, or its family's version field.</summary>
+    public bool IsIdentified => Family is not null || !string.Equals(Name, Unknown, StringComparison.Ordinal);
+
     /// <summary>The server for the startup summary and messages, such as "Valkey 8.1.4"; never a secret.</summary>
     public string Describe() =>
-        Family is { } family ? $"{family.Name} {Version}" : $"{Name} {Version} (not a recognised server family)";
+        Family is { } family ? $"{family.Name} {Version}"
+        : IsIdentified ? $"{Name} {Version} (not a recognised server family)"
+        : "a server that gave neither its name nor its version";
 
     /// <summary>
     /// Identifies the family and version from the fields of HELLO and INFO: a family's own version field first, then the

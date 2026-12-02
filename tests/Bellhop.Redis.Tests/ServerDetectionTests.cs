@@ -133,6 +133,24 @@ public sealed class ServerDetectionTests(RedisServer server) : RedisTest(server)
     }
 
     [Fact]
+    [Trait("Req", "REQ-501")]
+    [Trait("Req", "REQ-500")]
+    public async Task ServerThatGivesNeitherItsNameNorItsVersion_IsWarnedAboutAsNotIdentified_AndUsed()
+    {
+        var application = await Scope.ConnectAsync();
+        var nameless = HookedMultiplexer.Wrap(application, rewrite: AsNameless);
+        await using var host = RedisHost.Create(b => b.UseRedis(nameless, o => o.KeyPrefix = Scope.Prefix).AddClient());
+
+        await host.StartAsync();
+
+        var warning = host.Logged("ServerNotIdentified").Should().ContainSingle().Subject;
+        (warning.EventId.Id, warning.Level).Should().Be((4314, LogLevel.Warning));
+        host.Logged("ServerFamilyNotRecognised").Should().BeEmpty("there is no name or version to warn about");
+        host.Host.Node().State.Should().Be(NodeState.Running, "the store works on a server it cannot identify");
+        host.Logged("NodeRunning").Should().ContainSingle().Which.Message.Should().Contain("on a server that gave neither its name nor its version,");
+    }
+
+    [Fact]
     [Trait("Req", "REQ-502")]
     [Trait("Req", "REQ-12")]
     [Trait("Req", "REQ-18")]
@@ -190,6 +208,29 @@ public sealed class ServerDetectionTests(RedisServer server) : RedisTest(server)
 
         return IsInfo(command, arguments)
             ? RedisResult.Create((RedisValue)WithoutFields((string)reply!, "server_name", "valkey_version"))
+            : reply;
+    }
+
+    /// <summary>The replies of the suite's server with every field that names the server or its version left out.</summary>
+    private static RedisResult AsNameless(string command, IReadOnlyList<object> arguments, RedisResult reply)
+    {
+        if (command.Equals("HELLO", StringComparison.OrdinalIgnoreCase) && arguments.Count == 0)
+        {
+            var parts = (RedisResult[])reply!;
+            var kept = new List<RedisResult>();
+            for (var i = 0; i + 1 < parts.Length; i += 2)
+            {
+                if ((string?)parts[i] is not ("server" or "version"))
+                {
+                    kept.AddRange([parts[i], parts[i + 1]]);
+                }
+            }
+
+            return RedisResult.Create([.. kept]);
+        }
+
+        return IsInfo(command, arguments)
+            ? RedisResult.Create((RedisValue)WithoutFields((string)reply!, "server_name", "valkey_version", "redis_version"))
             : reply;
     }
 

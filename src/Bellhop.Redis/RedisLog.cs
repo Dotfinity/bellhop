@@ -62,7 +62,7 @@ internal static partial class RedisLog
     public static partial void PersistenceUnknown(ILogger logger, string server, string advice);
 
     [LoggerMessage(EventId = 4310, EventName = "ReplicationAsynchronous", Level = LogLevel.Information,
-        Message = "The Redis server {Server} has {Replicas} connected replicas. Replication is asynchronous, so a failover " +
+        Message = "The Redis server {Server} has connected replicas: {Replicas}. Replication is asynchronous, so a failover " +
             "to a replica can drop writes the primary had acknowledged, jobs among them.")]
     public static partial void ReplicationAsynchronous(ILogger logger, string server, int replicas);
 
@@ -84,6 +84,12 @@ internal static partial class RedisLog
             "the store probes scripting with: {Error}. The store makes every change with a script, so every store call " +
             "fails until a server that runs scripts is back; each call checks the server again. {Advice}")]
     public static partial void ScriptingUnavailable(ILogger logger, string server, string error, string advice);
+
+    [LoggerMessage(EventId = 4314, EventName = "ServerNotIdentified", Level = LogLevel.Warning,
+        Message = "The Redis store could not identify the server it is connected to: neither HELLO nor INFO gave its name " +
+            "or version. The store works on it, as it runs scripts, but Bellhop cannot tell which server it is, is not " +
+            "tested on it and applies no family's adjustments.")]
+    public static partial void ServerNotIdentified(ILogger logger);
 
     [LoggerMessage(EventId = 4330, EventName = "WakeupNotPublished", Level = LogLevel.Warning,
         Message = "This node could not publish a Redis wake-up after a store write. The job store is not affected: other " +

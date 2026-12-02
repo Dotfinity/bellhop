@@ -44,13 +44,14 @@ namespace Bellhop.Redis;
 /// </para>
 /// <para>
 /// One check runs at a time for all the calls of a generation; a caller's token ends only its own wait. A check that fails
-/// is tried again by the next call. What it finds is logged once per generation, when it passes: a starting node refuses
+/// is tried again by the next call. What it finds is logged once per connection, when it passes and before the store is
+/// marked ready: a starting node refuses
 /// a server without scripting or with an evicting maxmemory-policy (<see cref="StoreServerRefusedException"/>, which the
 /// host logs), and a running node logs an evicting server as an error and keeps working on it. A running node whose
 /// server stops running scripts logs it once per generation, and every call fails until one does.
 /// </para>
 /// <para>
-/// Once the store is Ready, a call costs one field read and two property reads of the server, with no allocation.
+/// Once the store is Ready, a call costs one field read and two property reads of the server, and no round trip.
 /// Thread-safe; the event handlers never throw or block.
 /// </para>
 /// </remarks>
@@ -331,7 +332,7 @@ internal sealed class RedisReadiness : IDisposable
             RedisServerProbe.Field(hello, "id"),
             RedisServerProbe.Field(hello, "role"),
             target.GetCounters().Interactive.SocketCount);
-        DetectedServer? found;
+        Candidate? found;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -348,11 +349,12 @@ internal sealed class RedisReadiness : IDisposable
                 return connection;
             }
 
-            found = _candidate is { } kept && connection.IsSameAs(kept.Connection) ? kept.Server : null;
+            found = _candidate is { } kept && connection.IsSameAs(kept.Connection) ? kept : null;
             _candidate = null;
         }
 
-        var server = found ?? await RedisServerProbe.DetectAsync(target, hello).ConfigureAwait(false);
+        var server = found?.Server ?? await RedisServerProbe.DetectAsync(target, hello).ConfigureAwait(false);
+        var logged = found?.Logged ?? false;
         RequirePrimary(server.Role);
         bool running;
         var logScripting = false;
@@ -361,7 +363,7 @@ internal sealed class RedisReadiness : IDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (generation != _generation)
             {
-                _candidate = new Candidate(connection, server);
+                _candidate = new Candidate(connection, server, logged);
                 return null;
             }
 
@@ -373,13 +375,6 @@ internal sealed class RedisReadiness : IDisposable
                 {
                     _scriptingLoggedGeneration = generation;
                 }
-            }
-            else if (running || !server.MayEvict)
-            {
-                _passedGeneration = generation;
-                _server = server;
-                _lastPassed = connection;
-                Volatile.Write(ref _ready, connection);
             }
         }
 
@@ -411,7 +406,29 @@ internal sealed class RedisReadiness : IDisposable
                 "then start the node again.");
         }
 
-        LogConnected(server, running);
+        // Logged before the store is marked ready, so a logger that throws leaves it Connecting rather than failing the
+        // callers of a store that is already ready.
+        if (!logged)
+        {
+            LogConnected(server, running);
+        }
+
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (generation != _generation)
+            {
+                _candidate = new Candidate(connection, server, Logged: true);
+                return null;
+            }
+
+            _passedGeneration = generation;
+            _server = server;
+            _lastPassed = connection;
+            _candidate = null;
+            Volatile.Write(ref _ready, connection);
+        }
+
         return connection;
     }
 
@@ -465,7 +482,11 @@ internal sealed class RedisReadiness : IDisposable
     {
         var described = server.Describe();
         RedisLog.ServerDetected(_logger, described);
-        if (server.Family is null)
+        if (!server.IsIdentified)
+        {
+            RedisLog.ServerNotIdentified(_logger);
+        }
+        else if (server.Family is null)
         {
             RedisLog.ServerFamilyNotRecognised(_logger, server.Name, server.Version);
         }
@@ -518,8 +539,8 @@ internal sealed class RedisReadiness : IDisposable
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
 
-    /// <summary>What an overtaken check found on its connection.</summary>
-    private sealed record Candidate(CheckedConnection Connection, DetectedServer Server);
+    /// <summary>What an overtaken check found on its connection, and whether it already logged it.</summary>
+    private sealed record Candidate(CheckedConnection Connection, DetectedServer Server, bool Logged);
 
     /// <summary>The check that runs for a generation.</summary>
     private sealed record Check(long Generation, Task<CheckedConnection?> Task);

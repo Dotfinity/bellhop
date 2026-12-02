@@ -41,15 +41,27 @@ public sealed class ServerFamilyTests
     [InlineData("server=pika,version=3.5.0", "# Server\r\nredis_version:4.0.0\r\n", "pika", "3.5.0")]
     [InlineData("", "# Server\r\nserver_name:tendis\r\nredis_version:4.0.0\r\n", "tendis", "4.0.0")]
     [InlineData("server=pika", "", "pika", "unknown")]
-    [InlineData("", "", "unknown", "unknown")]
     public void Identify_ServerOfAnotherName_IsNotRecognised_AndKeepsTheNameAndVersionItReported(string hello, string info, string name, string version)
     {
         var (family, detectedName, detectedVersion) = DetectedServer.Identify(Fields(hello), RedisInfo.Parse(info));
 
         family.Should().BeNull("no family's adjustments apply to it");
         (detectedName, detectedVersion).Should().Be((name, version));
-        new DetectedServer(family, detectedName, detectedVersion, null, true, 0, "noeviction").Describe()
-            .Should().Be($"{name} {version} (not a recognised server family)");
+        var detected = new DetectedServer(family, detectedName, detectedVersion, null, true, 0, "noeviction");
+        detected.IsIdentified.Should().BeTrue("the server gave its name");
+        detected.Describe().Should().Be($"{name} {version} (not a recognised server family)");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-501")]
+    public void Identify_ServerThatGivesNeitherItsNameNorItsVersion_IsNotIdentified_AndSaysSo()
+    {
+        var (family, name, version) = DetectedServer.Identify(Fields(""), RedisInfo.Parse("# Server\r\nprocess_id:1\r\n"));
+        var detected = new DetectedServer(family, name, version, null, true, 0, "noeviction");
+
+        family.Should().BeNull();
+        detected.IsIdentified.Should().BeFalse();
+        detected.Describe().Should().Be("a server that gave neither its name nor its version");
     }
 
     [Fact]
