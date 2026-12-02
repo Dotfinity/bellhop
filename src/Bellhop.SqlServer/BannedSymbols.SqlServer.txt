@@ -1,0 +1,12 @@
+M:Microsoft.Data.SqlClient.SqlConnection.OpenAsync(System.Threading.CancellationToken);Use OpenOrCancelAsync, which reports a cancel as OperationCanceledException
+M:System.Data.Common.DbConnection.OpenAsync(System.Threading.CancellationToken);Use OpenOrCancelAsync, which reports a cancel as OperationCanceledException
+M:Microsoft.Data.SqlClient.SqlCommand.ExecuteReaderAsync(System.Threading.CancellationToken);Use ExecuteReaderOrCancelAsync, which reports a cancel as OperationCanceledException
+M:Microsoft.Data.SqlClient.SqlCommand.ExecuteReaderAsync(System.Data.CommandBehavior,System.Threading.CancellationToken);Use ExecuteReaderOrCancelAsync, which reports a cancel as OperationCanceledException
+M:Microsoft.Data.SqlClient.SqlCommand.ExecuteNonQueryAsync(System.Threading.CancellationToken);Use ExecuteNonQueryOrCancelAsync, which reports a cancel as OperationCanceledException
+M:System.Data.Common.DbCommand.ExecuteNonQueryAsync(System.Threading.CancellationToken);Use ExecuteNonQueryOrCancelAsync, which reports a cancel as OperationCanceledException
+M:Microsoft.Data.SqlClient.SqlCommand.ExecuteScalarAsync(System.Threading.CancellationToken);Use ExecuteScalarOrCancelAsync, which reports a cancel as OperationCanceledException
+M:System.Data.Common.DbCommand.ExecuteScalarAsync(System.Threading.CancellationToken);Use ExecuteScalarOrCancelAsync, which reports a cancel as OperationCanceledException
+M:Microsoft.Data.SqlClient.SqlDataReader.ReadAsync(System.Threading.CancellationToken);Use ReadOrCancelAsync, which reports a cancel as OperationCanceledException
+M:System.Data.Common.DbDataReader.ReadAsync(System.Threading.CancellationToken);Use ReadOrCancelAsync, which reports a cancel as OperationCanceledException
+M:Microsoft.Data.SqlClient.SqlDataReader.NextResultAsync(System.Threading.CancellationToken);Use NextResultOrCancelAsync, which reports a cancel as OperationCanceledException
+M:System.Data.Common.DbDataReader.NextResultAsync(System.Threading.CancellationToken);Use NextResultOrCancelAsync, which reports a cancel as OperationCanceledException

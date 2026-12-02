@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>Bellhop.SqlServer</PackageId>
+    <RootNamespace>Bellhop.SqlServer</RootNamespace>
+    <Description>The SQL Server store for Bellhop, selected with bellhop.UseSqlServer(connectionString): plain ADO.NET over Microsoft.Data.SqlClient, for SQL Server, Azure SQL Database and Azure SQL Managed Instance, with its own schema created and upgraded at startup by embedded migrations.</Description>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+
+  <!-- An application that installs only this package gets the core's analyzers too: NuGet keeps them back by default. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Bellhop\Bellhop.csproj" PrivateAssets="contentfiles;build" />
+  </ItemGroup>
+
+  <!-- The migrations ship inside the assembly, so a node migrates with no file from outside the package. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations\*.sql" LogicalName="Bellhop.SqlServer.Migrations.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- SqlClient reports a cancelled command as SqlException: its calls go through SqlCancellation, which reports
+       OperationCanceledException as IJobStore documents. -->
+  <ItemGroup>
+    <AdditionalFiles Include="BannedSymbols.SqlServer.txt" Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Bellhop.SqlServer.Tests" />
+  </ItemGroup>
+
+</Project>

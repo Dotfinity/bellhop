@@ -51,6 +51,7 @@
     <InternalsVisibleTo Include="Bellhop.PostgreSql" />
     <InternalsVisibleTo Include="Bellhop.Redis" />
     <InternalsVisibleTo Include="Bellhop.Sqlite" />
+    <InternalsVisibleTo Include="Bellhop.SqlServer" />
     <InternalsVisibleTo Include="Bellhop.Storage.Conformance" />
     <InternalsVisibleTo Include="Bellhop.Testing" />
   </ItemGroup>
