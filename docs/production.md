@@ -193,6 +193,19 @@ The store finds these events from what it records, and marks each one delivered 
 
 On PostgreSQL an event is read only once every transaction that began before it has ended, since ids are given at insert and transactions commit out of order. A write transaction left open anywhere on the database server therefore holds back the events after it until it ends: they are delayed, never lost.
 
+**Moving the database to another cluster.** On PostgreSQL each event, and each rule's place among them, is positioned by the server's transaction ids, which belong to that server: a dump restored into another cluster, or a logical replica promoted in its place, has its own, usually lower. Each rule whose place is then ahead of every transaction on the new server is logged once per node as `NotificationEventPositionsAhead` (4003, Error), and alerts none of its once-only events until the new server's transactions pass that place, which may take very long. Nothing is alerted twice meanwhile. To start every rule afresh on the new server, with the alerts nodes stopped, run this in the Bellhop schema (`bellhop` here); events recorded before it that were not yet alerted are then never alerted, as for a new rule. It rewrites every row of the three tables, so run it when the load is low:
+
+```sql
+BEGIN;
+UPDATE bellhop.job_transitions SET xact = NULL WHERE xact IS NOT NULL;
+UPDATE bellhop.jobs SET xact = NULL WHERE xact IS NOT NULL;
+UPDATE bellhop.recurring_misses SET xact = NULL WHERE xact IS NOT NULL;
+UPDATE bellhop.notification_rule_versions
+SET events_xact = txid_snapshot_xmin(txid_current_snapshot()), events_id = 0,
+    starts_xact = txid_snapshot_xmin(txid_current_snapshot()), starts_id = 0;
+COMMIT;
+```
+
 Other triggers watch **conditions**, read again at every check:
 
 - `FailureRate`: a job name, in every namespace, whose failed attempts are more than the threshold, a fraction, of its ended attempts (succeeded or failed) within the window. There is no minimum: one failed attempt out of one is a rate of 1. The job name is the subject. On PostgreSQL the attempts are counted from the store's first check of a failure-rate rule on, in whole minutes, so a window's start may be up to a minute late, an attempt whose write commits after a later one was counted is not counted, and the attempts of a job that retention or a delete removed still count until they leave the window; the in-memory store counts from the jobs it holds, so a removed job's attempts no longer count there.

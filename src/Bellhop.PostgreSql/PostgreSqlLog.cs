@@ -19,4 +19,12 @@ internal static partial class PostgreSqlLog
     [LoggerMessage(EventId = 4002, EventName = "NotificationsRestored", Level = LogLevel.Information,
         Message = "This node listens for new work in the Bellhop schema \"{Schema}\" again, so it is woken when work arrives.")]
     public static partial void NotificationsRestored(ILogger logger, string schema);
+
+    [LoggerMessage(EventId = 4003, EventName = "NotificationEventPositionsAhead", Level = LogLevel.Error,
+        Message = "Notification rule {Rule} has read the events of the Bellhop schema \"{Schema}\" up to transaction " +
+            "{Position}, but the oldest transaction running on this PostgreSQL server is {Horizon}: the database was " +
+            "restored or replicated into another cluster, whose transaction ids are lower. The rule alerts none of the " +
+            "dead-letters, failed attempts or missed and late occurrences it watches until the server's transactions pass " +
+            "that position. Reset the positions as docs/production.md says under \"Moving the database to another cluster\".")]
+    public static partial void NotificationEventPositionsAhead(ILogger logger, string rule, string schema, long position, long horizon);
 }

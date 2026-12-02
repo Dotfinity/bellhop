@@ -1,6 +1,7 @@
 using System.Data;
 using Bellhop.Notifications;
 using Bellhop.Storage;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -58,7 +59,7 @@ internal sealed class PostgreSqlAlertsStore
     private readonly string _lockRuleSet;
     private readonly string _requestTest;
 
-    public PostgreSqlAlertsStore(NpgsqlDataSource dataSource, string schema)
+    public PostgreSqlAlertsStore(NpgsqlDataSource dataSource, string schema, ILogger logger)
     {
         _dataSource = dataSource;
         var s = SchemaName.Quote(schema);
@@ -254,7 +255,7 @@ internal sealed class PostgreSqlAlertsStore
             SELECT * FROM created
             """;
 
-        _evaluator = new PostgreSqlRuleEvaluator(schema, DecideRuleDeliveryAsync);
+        _evaluator = new PostgreSqlRuleEvaluator(schema, DecideRuleDeliveryAsync, logger);
     }
 
     /// <summary>

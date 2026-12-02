@@ -139,7 +139,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         // returned to the pool needs no DISCARD ALL, which would be one more statement for every call.
         _dataSource = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(connectionString) { NoResetOnClose = true });
         _migrationDataSource = NpgsqlDataSource.Create(unpooled);
-        _alerts = new PostgreSqlAlertsStore(_dataSource, _schema);
+        _alerts = new PostgreSqlAlertsStore(_dataSource, _schema, _logger);
         _listenDataSource = NpgsqlDataSource.Create(listening);
         _listener = new WorkListener(_listenDataSource, _schema, _logger);
         _namespace = namespaceName;

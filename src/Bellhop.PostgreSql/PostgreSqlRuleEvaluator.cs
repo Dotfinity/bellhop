@@ -1,8 +1,12 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Notifications;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -58,15 +62,25 @@ internal sealed class PostgreSqlRuleEvaluator
     private readonly string _deepQueues;
     private readonly string _starvedKeys;
     private readonly string _lateRecurringJobs;
+    private readonly string _schema;
+    private readonly ILogger _logger;
+
+    // The versions whose positions this process found ahead of the server's transactions, each logged once.
+    private readonly ConcurrentDictionary<long, bool> _positionsAhead = new();
 
     /// <param name="schema">The store's schema.</param>
     /// <param name="decide">
     /// Creates a firing's delivery in the evaluation's transaction, Pending or Suppressed as the cooldowns and cap decide.
     /// </param>
+    /// <param name="logger">The store's logger; none when null.</param>
     public PostgreSqlRuleEvaluator(
-        string schema, Func<NpgsqlConnection, NpgsqlTransaction, string, NotificationFiring, CancellationToken, Task<NotificationDelivery>> decide)
+        string schema,
+        Func<NpgsqlConnection, NpgsqlTransaction, string, NotificationFiring, CancellationToken, Task<NotificationDelivery>> decide,
+        ILogger? logger = null)
     {
         _decide = decide;
+        _schema = schema;
+        _logger = logger ?? NullLogger.Instance;
         var s = SchemaName.Quote(schema);
         var enqueued = StoreSql.Number(JobState.Enqueued);
         var processing = StoreSql.Number(JobState.Processing);
@@ -352,17 +366,17 @@ internal sealed class PostgreSqlRuleEvaluator
             switch (rule.Trigger)
             {
                 case NotificationTrigger.DeadLettered:
-                    (version.Events, more) = await FireEventsAsync(run, _deadLetters, version.Events, "dead-letter:", null, ct).ConfigureAwait(false);
+                    (version.Events, more) = await FireEventsAsync(run, version.Id, _deadLetters, version.Events, "dead-letter:", null, ct).ConfigureAwait(false);
                     break;
                 case NotificationTrigger.RepeatedFailures:
                     (version.Events, more) = await FireEventsAsync(
-                        run, _failedAttempts, version.Events, "failure:", p => Add(p, "attempt", NpgsqlDbType.Integer, (int)rule.Threshold!.Value), ct)
+                        run, version.Id, _failedAttempts, version.Events, "failure:", p => Add(p, "attempt", NpgsqlDbType.Integer, (int)rule.Threshold!.Value), ct)
                         .ConfigureAwait(false);
                     break;
                 case NotificationTrigger.RecurringLate:
-                    (version.Events, var moreMisses) = await FireEventsAsync(run, _misses, version.Events, "miss:", null, ct).ConfigureAwait(false);
+                    (version.Events, var moreMisses) = await FireEventsAsync(run, version.Id, _misses, version.Events, "miss:", null, ct).ConfigureAwait(false);
                     (version.Starts, var moreStarts) = await FireEventsAsync(
-                        run, _occurrenceStarts, version.Starts, "start:", p => Add(p, "tolerance_us", NpgsqlDbType.Bigint, Microseconds(rule.Tolerance!.Value)), ct)
+                        run, version.Id, _occurrenceStarts, version.Starts, "start:", p => Add(p, "tolerance_us", NpgsqlDbType.Bigint, Microseconds(rule.Tolerance!.Value)), ct)
                         .ConfigureAwait(false);
                     more = moreMisses || moreStarts;
                     break;
@@ -436,7 +450,7 @@ internal sealed class PostgreSqlRuleEvaluator
     /// read; and whether the page was full.
     /// </returns>
     private async Task<((long Xact, long Id) Reached, bool More)> FireEventsAsync(
-        Run run, string sql, (long Xact, long Id) after, string keyPrefix, Action<NpgsqlParameterCollection>? addParameters, CancellationToken ct)
+        Run run, long versionId, string sql, (long Xact, long Id) after, string keyPrefix, Action<NpgsqlParameterCollection>? addParameters, CancellationToken ct)
     {
         long horizon = 0;
         var read = new List<(long Xact, long Id, string? Key, string? Subject)>();
@@ -462,6 +476,15 @@ internal sealed class PostgreSqlRuleEvaluator
                     fires ? keyPrefix + reader.GetInt64(3).ToString(CultureInfo.InvariantCulture) : null,
                     fires ? reader.GetString(4) : null));
             }
+        }
+
+        // Transaction ids are the server's own: a database restored or replicated into another cluster can find its stored
+        // positions ahead of every transaction there. The position is kept, so nothing is alerted twice, and that is
+        // logged, since the version alerts nothing more until the counter passes it.
+        if (horizon < after.Xact && _positionsAhead.TryAdd(versionId, true))
+        {
+            PostgreSqlLog.NotificationEventPositionsAhead(
+                _logger, ConfigurationText.Escape(run.Evaluation.Rule.Name), _schema, after.Xact, horizon);
         }
 
         await FireOnceAsync(run, read.Where(e => e.Key is not null).Select(e => (e.Key!, e.Subject!)).ToList(), ct).ConfigureAwait(false);
