@@ -105,6 +105,24 @@ internal sealed class RedisTestScope : IAsyncDisposable
     public async Task RemoveGenerationAsync(string namespaceName = StoreNamespace.Default) =>
         await _server.AdminDatabase.KeyDeleteAsync(GenerationKey(namespaceName));
 
+    /// <summary>The namespace's generation hash as the server holds it now, read on the admin connection.</summary>
+    public async Task<GenerationHash> GenerationAsync(string namespaceName = StoreNamespace.Default) =>
+        await GenerationHash.ReadAsync(_server.AdminDatabase, GenerationKey(namespaceName));
+
+    /// <summary>
+    /// Writes the namespace's generation hash as given, on the admin connection, as a restore or a failover would bring it
+    /// back; a field given null is removed.
+    /// </summary>
+    public async Task WriteGenerationAsync(long marker, long? reconciling, long lastReset, string namespaceName = StoreNamespace.Default)
+    {
+        var key = GenerationKey(namespaceName);
+        await _server.AdminDatabase.KeyDeleteAsync(key);
+        HashEntry[] fields = reconciling is { } flag
+            ? [new("marker", marker), new("reconciling", flag), new("last-reset", lastReset)]
+            : [new("marker", marker), new("last-reset", lastReset)];
+        await _server.AdminDatabase.HashSetAsync(key, fields);
+    }
+
     /// <summary>The namespace's generation hash under the scope's prefix.</summary>
     public RedisKey GenerationKey(string namespaceName = StoreNamespace.Default) => $"{Prefix}{{{namespaceName}}}:generation";
 
@@ -130,17 +148,24 @@ internal sealed class RedisTestScope : IAsyncDisposable
     }
 
     /// <summary>A store under the scope's prefix that opens its own multiplexer; disposed with the scope. Does no I/O.</summary>
-    /// <param name="bellhop">The node's options, for the retention of finished jobs; the defaults when null.</param>
+    /// <param name="bellhop">The node's options, for the retention of finished jobs and LeaseDuration; the defaults when null.</param>
+    /// <param name="recurringReconcileInterval">How long the generation marker goes unchanged before a worker advances it.</param>
     public RedisJobStore CreateStore(
         string namespaceName = StoreNamespace.Default,
         TimeProvider? clock = null,
         ILoggerFactory? loggerFactory = null,
         string? settings = null,
         TimeSpan? staleNodeAge = null,
-        BellhopOptions? bellhop = null) =>
+        BellhopOptions? bellhop = null,
+        TimeSpan? recurringReconcileInterval = null) =>
         Own(new RedisJobStore(
             new RedisConnection(ConnectionString(settings)),
-            new RedisStoreOptions { KeyPrefix = Prefix, StaleNodeAge = staleNodeAge },
+            new RedisStoreOptions
+            {
+                KeyPrefix = Prefix,
+                StaleNodeAge = staleNodeAge,
+                RecurringReconcileInterval = recurringReconcileInterval ?? RedisStoreOptions.DefaultRecurringReconcileInterval,
+            },
             clock ?? new FakeTimeProvider(),
             loggerFactory ?? NullLoggerFactory.Instance,
             namespaceName,
