@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 
@@ -22,7 +23,7 @@ internal static class UniqueKeyRaceChecks
 
     private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
 
-    private static readonly DuplicatePolicy[] Policies = [DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule];
+    private static readonly ImmutableArray<DuplicatePolicy> Policies = [DuplicatePolicy.Ignore, DuplicatePolicy.Error, DuplicatePolicy.ReplaceSchedule];
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

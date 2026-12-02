@@ -16,7 +16,7 @@ internal static class CapabilityChecks
 
     public const string Key = "order-7";
 
-    private static readonly JobClaim Claim = new("worker", [Queue], [Name], TimeSpan.FromMinutes(10));
+    private static JobClaim Claim => new("worker", [Queue], [Name], TimeSpan.FromMinutes(10));
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

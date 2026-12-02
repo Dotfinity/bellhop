@@ -34,55 +34,55 @@ internal static class BatchStoreChecks
     public enum MemberEnd
     {
         /// <summary>MarkJobSucceededAsync.</summary>
-        Succeeded,
+        Succeeded = 0,
 
         /// <summary>MarkJobFailedAsync at the last attempt, without a retry.</summary>
-        AttemptsExhausted,
+        AttemptsExhausted = 1,
 
         /// <summary>MarkJobFailedAsync when the retry policy declined a retry.</summary>
-        RetryDeclined,
+        RetryDeclined = 2,
 
         /// <summary>MarkJobFailedAsync for a permanent failure.</summary>
-        PermanentFailure,
+        PermanentFailure = 3,
 
         /// <summary>MarkJobFailedAsync for an attempt that timed out, without a retry.</summary>
-        Timeout,
+        Timeout = 4,
 
         /// <summary>RecoverExpiredLeasesAsync, for a lost run at the last attempt.</summary>
-        RecoveredAtLastAttempt,
+        RecoveredAtLastAttempt = 5,
 
         /// <summary>CancelJobAsync of an enqueued member.</summary>
-        CancelledEnqueued,
+        CancelledEnqueued = 6,
 
         /// <summary>CancelJobAsync of a member that failed and waits for its retry.</summary>
-        CancelledFailed,
+        CancelledFailed = 7,
 
         /// <summary>CancelJobAsync of an unroutable member.</summary>
-        CancelledUnroutable,
+        CancelledUnroutable = 8,
 
         /// <summary>A cancellation request, then MarkJobCancelledAsync by the node running the member.</summary>
-        CancelledWhileProcessing,
+        CancelledWhileProcessing = 9,
 
         /// <summary>A cancellation request, then RecoverExpiredLeasesAsync once the run is lost.</summary>
-        CancelledByRecovery,
+        CancelledByRecovery = 10,
 
         /// <summary>DeleteJobAsync of an enqueued member.</summary>
-        DeletedEnqueued,
+        DeletedEnqueued = 11,
 
         /// <summary>DeleteJobAsync of a member that failed and waits for its retry.</summary>
-        DeletedFailed,
+        DeletedFailed = 12,
 
         /// <summary>DeleteJobAsync of an unroutable member.</summary>
-        DeletedUnroutable,
+        DeletedUnroutable = 13,
 
         /// <summary>DeleteJobAsync of a member that has succeeded.</summary>
-        DeletedSucceeded,
+        DeletedSucceeded = 14,
 
         /// <summary>DeleteJobAsync of a dead-lettered member.</summary>
-        DeletedDeadLettered,
+        DeletedDeadLettered = 15,
 
         /// <summary>DeleteJobAsync of a cancelled member.</summary>
-        DeletedCancelled,
+        DeletedCancelled = 16,
     }
 
     /// <summary>The ends that take a member from an unfinished state, so the last one moves its batch.</summary>

@@ -15,51 +15,51 @@ internal static class ContinuationStoreChecks
     public enum Outcome
     {
         /// <summary>MarkJobSucceededAsync.</summary>
-        Succeeded,
+        Succeeded = 0,
 
         /// <summary>MarkJobFailedAsync at the last attempt, without a retry.</summary>
-        AttemptsExhausted,
+        AttemptsExhausted = 1,
 
         /// <summary>MarkJobFailedAsync when the retry policy declined a retry.</summary>
-        RetryDeclined,
+        RetryDeclined = 2,
 
         /// <summary>MarkJobFailedAsync for a permanent failure.</summary>
-        PermanentFailure,
+        PermanentFailure = 3,
 
         /// <summary>MarkJobFailedAsync for an attempt that timed out, without a retry.</summary>
-        Timeout,
+        Timeout = 4,
 
         /// <summary>RecoverExpiredLeasesAsync, for a lost run at the last attempt.</summary>
-        RecoveredAtLastAttempt,
+        RecoveredAtLastAttempt = 5,
 
         /// <summary>CancelJobAsync of a scheduled parent.</summary>
-        CancelledScheduled,
+        CancelledScheduled = 6,
 
         /// <summary>CancelJobAsync of an enqueued parent.</summary>
-        CancelledEnqueued,
+        CancelledEnqueued = 7,
 
         /// <summary>CancelJobAsync of an awaiting parent, itself a continuation.</summary>
-        CancelledAwaiting,
+        CancelledAwaiting = 8,
 
         /// <summary>CancelJobAsync of a parent that failed and waits for its retry.</summary>
-        CancelledFailed,
+        CancelledFailed = 9,
 
         /// <summary>CancelJobAsync of an unroutable parent.</summary>
-        CancelledUnroutable,
+        CancelledUnroutable = 10,
 
         /// <summary>A cancellation request, then MarkJobCancelledAsync by the node running the parent.</summary>
-        CancelledWhileProcessing,
+        CancelledWhileProcessing = 11,
 
         /// <summary>A cancellation request, then RecoverExpiredLeasesAsync once the run is lost.</summary>
-        CancelledByRecovery,
+        CancelledByRecovery = 12,
     }
 
     /// <summary>How a parent id comes to name no stored job.</summary>
     public enum MissingParent
     {
-        NeverExisted,
-        Deleted,
-        RemovedByRetention,
+        NeverExisted = 0,
+        Deleted = 1,
+        RemovedByRetention = 2,
     }
 
     public static readonly ImmutableArray<ContinuationCondition> Conditions =
