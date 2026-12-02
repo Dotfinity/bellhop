@@ -108,8 +108,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// <param name="loggerFactory">Creates the store's logger.</param>
     /// <param name="namespaceName">The namespace the store works in.</param>
     /// <exception cref="ArgumentException">
-    /// The connection string is blank, cannot be read or names an in-memory or temporary database, or
-    /// <paramref name="namespaceName"/> is not a valid namespace.
+    /// The connection string is blank, cannot be read, names an in-memory or temporary database or opens the file
+    /// read-only, or <paramref name="namespaceName"/> is not a valid namespace.
     /// </exception>
     /// <exception cref="OptionsValidationException">An option is not valid.</exception>
     public SqliteJobStore(
@@ -144,6 +144,14 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                 "The SQLite store needs a database file, but the connection string names an in-memory or temporary " +
                 "database, which every connection would open as a new, empty database of its own. Set Data Source to the " +
                 "path of a file.",
+                nameof(connectionString));
+        }
+
+        if (IsReadOnly(builder))
+        {
+            throw new ArgumentException(
+                "The SQLite store writes to its database file, but the connection string opens it read-only. Leave Mode " +
+                "unset or set it to ReadWriteCreate or ReadWrite, and give a file: URI no mode=ro.",
                 nameof(connectionString));
         }
 
@@ -2698,6 +2706,12 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                 && (dataSource.Contains(":memory:", StringComparison.OrdinalIgnoreCase)
                     || dataSource.Contains("mode=memory", StringComparison.OrdinalIgnoreCase)));
     }
+
+    /// <summary>Whether the connection string opens the file read-only: by its Mode, or by a file: URI's mode.</summary>
+    private static bool IsReadOnly(SqliteConnectionStringBuilder builder) =>
+        builder.Mode == SqliteOpenMode.ReadOnly
+        || (builder.DataSource.TrimStart().StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+            && builder.DataSource.Contains("mode=ro", StringComparison.OrdinalIgnoreCase));
 
     private static bool TryParseId(JobId jobId, out long id)
     {
