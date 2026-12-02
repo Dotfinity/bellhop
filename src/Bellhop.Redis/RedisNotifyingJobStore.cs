@@ -374,9 +374,10 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
         var inner = Start(_inner.WaitForWorkAsync, either.Token);
         var wakeups = Start(_wakeups.WaitAsync, either.Token);
         var first = await Task.WhenAny(inner, wakeups).ConfigureAwait(false);
-        if (first == wakeups && !wakeups.IsCompletedSuccessfully && !ct.IsCancellationRequested)
+        if (first == wakeups && !wakeups.IsCompletedSuccessfully)
         {
-            // The wake-ups end otherwise only at their disposal, which is no news: the inner store's wait goes on.
+            // The wake-ups end otherwise only for ct, which ends the inner store's wait too, or at their disposal, which is
+            // no news: the inner store's wait decides, so a cancelled call always ends as cancelled.
             Observe(wakeups);
             await inner.ConfigureAwait(false);
             return;
