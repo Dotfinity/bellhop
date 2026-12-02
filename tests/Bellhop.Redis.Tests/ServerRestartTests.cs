@@ -1,3 +1,5 @@
+using StackExchange.Redis;
+
 namespace Bellhop.Redis.Tests;
 
 /// <summary>
@@ -28,7 +30,22 @@ public sealed class ServerRestartTests(DedicatedRedisServer server) : IClassFixt
         await server.RestartAsync();
         scope.RecorderRestarted();
         (await server.AdminDatabase.KeyExistsAsync(store.Keys.Store)).Should().BeFalse("the server came back empty");
-        await Polling.UntilAsync(() => Task.FromResult(multiplexer.IsConnected), "the store's multiplexer reconnects");
+        // IsConnected can still be true from before the restart, so the store is asked until it answers again. While
+        // the client reconnects, its GetServer, which routes TIME, throws InvalidOperationException rather than waiting.
+        await Polling.UntilAsync(
+            async () =>
+            {
+                try
+                {
+                    await store.GetUtcNowAsync(Ct);
+                    return multiplexer.IsConnected;
+                }
+                catch (Exception exception) when (exception is RedisConnectionException or RedisTimeoutException or InvalidOperationException)
+                {
+                    return false;
+                }
+            },
+            "the store reconnected");
 
         var applied = await store.MigrateAsync(Ct);
         var afterRestart = (await scope.RecordedAsync()).Where(l => l.Command is "EVAL" or "EVALSHA").Select(l => l.Command).ToList();
