@@ -81,6 +81,9 @@ internal static class RedisJobFields
     public const string ProgressAttempt = "progress-attempt";
     public const string ProgressAt = "progress-at";
 
+    /// <summary>The size of the job's captured log, in bytes, as the log limit counts it.</summary>
+    public const string LogSize = "log-size";
+
     /// <summary>The name of the recurring job whose occurrence started the job.</summary>
     public const string Recurring = "recurring";
 

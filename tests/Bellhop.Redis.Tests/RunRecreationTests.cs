@@ -69,8 +69,12 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
             new NewJob("PlainJob", "{}", Queue, concurrencyKey: "tenant-42", isLongRunning: true, tags: ["billing"], correlationId: "order-9"),
             OverlapPolicy.Skip);
         var job = (await store.CreateOccurrenceAsync(occurrence, Node, Ct)).Job!.Id;
+
+        // The size an earlier attempt's captured log leaves on the job.
+        await Server.AdminDatabase.HashSetAsync(store.Keys.Job(job), "log-size", "120");
         var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
         var claim = await HashAsync(store.Keys.Job(job));
+        claim.Should().ContainKey("log-size");
         var entries = await EntriesAsync(store, job.Value);
         entries.Should().HaveCount(5, "the job is filed under all jobs, its queue, its name, its tag and its correlation id");
         await Scope.FlushAsync();
@@ -481,7 +485,7 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
     private static Dictionary<string, string> Expected(Dictionary<string, string> claim, long callTime, long deadline)
     {
         var expected = claim
-            .Where(f => f.Key is not ("batch" or "parent" or "condition" or "cancel") && !f.Key.StartsWith("progress", StringComparison.Ordinal)
+            .Where(f => f.Key is not ("batch" or "parent" or "condition" or "cancel" or "log-size") && !f.Key.StartsWith("progress", StringComparison.Ordinal)
                 && !f.Key.StartsWith("detached:", StringComparison.Ordinal))
             .ToDictionary(StringComparer.Ordinal);
         expected["state"] = "2";

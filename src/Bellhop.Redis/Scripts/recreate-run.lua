@@ -14,8 +14,9 @@
 -- active jobs never hold one key. Such a holder was claimed while the store was Ready, after an erasure outside a reset
 -- (a delete by hand or an eviction) took the run's record, before the reset that let the run re-assert.
 -- Not re-created: the history, which stays empty until the run ends; the run's batch, parent and continuation condition,
--- whose structures the reset erased; its progress, cancellation request and detachments; its rate-limit start; and the
--- secondary index entries other than its tags and correlation id.
+-- whose structures the reset erased; its progress, cancellation request and detachments; its captured log's size, as
+-- the reset erased the log; its rate-limit start; and the secondary index entries other than its tags and correlation
+-- id.
 -- Mode 'outcome', for a run that ends, by success, failure or cancellation, and found its job's hash missing: while the
 -- hash is still missing and the store was reset since the claim, writes a minimal record of the outcome, from the claim
 -- as the store passes it: the job in its new state, Succeeded, DeadLettered or Cancelled, with one transition, from
