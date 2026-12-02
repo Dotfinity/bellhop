@@ -30,7 +30,7 @@ public abstract class ParameterConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     [MemberData(nameof(EveryOutcome), MemberType = typeof(ParameterConformance))]
     public Task ARunsOutcome_ReplacesTheParametersWhenItGivesThem_AndLeavesThemWhenItGivesNone(string outcome) =>
-        StoreCheckAsync(s => ARunsOutcome_ReplacesTheParametersWhenItGivesThem_AndLeavesThemWhenItGivesNoneAsync(s.Store, outcome));
+        StoreCheckAsync(s => ARunsOutcome_ReplacesTheParametersWhenItGivesThem_AndLeavesThemWhenItGivesNoneAsync(s, outcome));
 
     /// <summary>A requeue keeps the parameters the last run left, and the next claim carries them.</summary>
     [Fact]

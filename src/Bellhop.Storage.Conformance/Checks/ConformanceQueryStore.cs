@@ -16,6 +16,8 @@ internal sealed class ConformanceQueryStore(ConformanceStore conformance) : Quer
 
     public override Task<IReadOnlyList<JobInfo>> AllJobsAsync() => conformance.ReadAllJobsAsync(Ct);
 
+    public override Task PassTimeAsync(TimeSpan time) => conformance.PassTimeAsync(time, Ct);
+
     public override ValueTask DisposeAsync() => conformance.DisposeAsync();
 
     protected override async Task<JobId> CreateAtAsync(NewJob job, DateTimeOffset createdAt)

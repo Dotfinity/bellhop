@@ -65,8 +65,9 @@ internal static class ParameterChecks
     /// A run ending its attempt as <paramref name="outcome"/> leaves the stored parameters when it gives none, replaces them
     /// with the ones it gives, an empty set included, and the next claim of a retried job carries what it left.
     /// </summary>
-    public static async Task ARunsOutcome_ReplacesTheParametersWhenItGivesThem_AndLeavesThemWhenItGivesNoneAsync(IJobStore store, string outcome)
+    public static async Task ARunsOutcome_ReplacesTheParametersWhenItGivesThem_AndLeavesThemWhenItGivesNoneAsync(ConformanceStore conformance, string outcome)
     {
+        var store = conformance.Store;
         var kept = await EndAsync(store, outcome, given: null);
         (await store.GetJobAsync(kept, Ct))!.Parameters.Should().BeEquivalentTo(Given, "a {0} run that gives no parameters leaves the stored ones", outcome);
 
@@ -78,7 +79,8 @@ internal static class ParameterChecks
 
         if (outcome == "retried")
         {
-            (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().HaveCount(3, "each retry is due at once");
+            await conformance.PassTimeAsync(TimeSpan.FromSeconds(1), Ct);
+            (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().HaveCount(3, "each retry is due once time passes");
             var next = await store.ClaimJobByIdAsync(replaced, "runner", Lease, Ct);
             next.Claimed!.Job.Parameters.Should().BeEquivalentTo(Left, "the retry's claim carries the parameters the failed attempt left");
         }

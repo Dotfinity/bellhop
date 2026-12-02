@@ -88,6 +88,9 @@ internal abstract class QueryStore : IAsyncDisposable
     /// <summary>Every job the store holds, read from the store's own data rather than through a query.</summary>
     public abstract Task<IReadOnlyList<JobInfo>> AllJobsAsync();
 
+    /// <summary>Lets <paramref name="time"/> of the store's time pass, as <see cref="ConformanceStore.PassTimeAsync"/> does.</summary>
+    public abstract Task PassTimeAsync(TimeSpan time);
+
     public abstract ValueTask DisposeAsync();
 
     /// <summary>Creates the job through the store, as created at <paramref name="createdAt"/>.</summary>
