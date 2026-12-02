@@ -232,8 +232,9 @@ public sealed class JobParametersTests
         var inner = (InMemoryJobStore)store.Inner;
         var id = inner.InsertForTest(
             new NewJob("PipeJob", """{"Number":1}""", "default"), JobState.Enqueued, parameters: new Dictionary<string, string> { ["tenant"] = "\"initech\"" });
-        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log));
+        // Set before the node starts: the job is already enqueued, and the node may finish it at once.
         store.OnCompletionParameters = written.Enqueue;
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log));
 
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
@@ -262,8 +263,9 @@ public sealed class JobParametersTests
             new NewJob("PipeJob", """{"Number":1,"ReadKey":"tenant","WriteKey":"handled","WriteValue":7}""", "default"),
             JobState.Enqueued,
             parameters: new Dictionary<string, string> { ["tenant"] = "\"initech\"" });
-        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log));
+        // Set before the node starts: the job is already enqueued, and the node may finish it at once.
         store.OnCompletionParameters = written.Enqueue;
+        await using var node = await JobNode.StartAsync(store, worker: true, configure: b => b.AddPipeJobs(log));
 
         await node.RunUntilAsync(() => store.Job(id).State == JobState.Succeeded, "the job succeeded");
 
