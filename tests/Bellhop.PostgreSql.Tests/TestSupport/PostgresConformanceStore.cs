@@ -240,8 +240,9 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
     public override async Task RemoveOccurrencesAsync(string recurringName, CancellationToken ct)
     {
         var removed = await ScalarAsync<long>(
-            $"WITH removed AS (DELETE FROM bellhop.recurring_occurrences WHERE name = '{recurringName.Replace("'", "''", StringComparison.Ordinal)}' RETURNING 1) SELECT count(*) FROM removed",
-            ct);
+            "WITH removed AS (DELETE FROM bellhop.recurring_occurrences WHERE namespace = 'default' AND name = @name RETURNING 1) SELECT count(*) FROM removed",
+            ct,
+            new NpgsqlParameter("name", recurringName));
         if (removed == 0)
         {
             throw new InvalidOperationException($"The recurring job {recurringName} has no occurrences.");
@@ -323,9 +324,10 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
         await command.ExecuteNonQueryAsync(ct);
     }
 
-    private async Task<T> ScalarAsync<T>(string sql, CancellationToken ct)
+    private async Task<T> ScalarAsync<T>(string sql, CancellationToken ct, params NpgsqlParameter[] parameters)
     {
         await using var command = _sql.CreateCommand(sql);
+        command.Parameters.AddRange(parameters);
         return (T)(await command.ExecuteScalarAsync(ct) ?? throw new InvalidOperationException($"\"{sql}\" returned no row."));
     }
 

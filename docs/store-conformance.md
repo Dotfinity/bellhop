@@ -94,7 +94,7 @@ The members a `ConformanceStore` overrides:
 | `PassTimeAsync` | always | Lets at least the given time pass for everything the store holds, and at most a second more: every wait, lease, due time, cooldown and retention it judges has that much longer behind it. |
 | `SetJobStateAsync` | always | Rewrites only the stored state of a job the suite has just created, recording no transition, for the states no single call ends in (`Unroutable`, `Awaiting`). |
 | `SetJobCreatedAtAsync` | always | Rewrites only the job's creation time, which no store member sets. |
-| `RemoveOccurrencesAsync` | always | Drops every stored occurrence of a recurring job and keeps their jobs. |
+| `RemoveOccurrencesAsync` | always | Drops every stored occurrence of a recurring job of the default namespace and keeps their jobs. |
 | `ReadAllJobsAsync` | always | Every job of the default namespace in the order they were created, read from the store's own data. |
 | `TimeResolution` | when the store keeps less than a tick | The finest time the store keeps, such as a database's microsecond. |
 | `OpenNodeAsync` | when the store has per-node state | Another store on the same storage, with its own connections and caches, as a second node opens it. The race checks spread their callers over these. By default it is `Store` itself, so a store with connection pools or caches that does not override it races against itself only. |

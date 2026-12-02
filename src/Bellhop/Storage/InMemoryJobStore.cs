@@ -2356,22 +2356,16 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <summary>
-    /// Drops every stored occurrence of the recurring job, keeping their jobs, as no member of the store does: for tests
-    /// of what a reader finds once an occurrence it would judge is gone.
+    /// Drops every stored occurrence of this namespace's recurring job, keeping their jobs, as no member of the store does:
+    /// for tests of what a reader finds once an occurrence it would judge is gone.
     /// </summary>
-    /// <returns>True when the recurring job had occurrences, in whichever namespace it is.</returns>
+    /// <returns>True when the recurring job had occurrences in this namespace.</returns>
     internal bool RemoveOccurrencesForTest(string recurringName)
     {
         lock (_shared.Gate)
         {
-            var removed = false;
-            foreach (var store in _shared.Stores.Values)
-            {
-                removed |= store._occurrences.Remove(recurringName);
-                store._waitingNames.Remove(recurringName);
-            }
-
-            return removed;
+            _waitingNames.Remove(recurringName);
+            return _occurrences.Remove(recurringName);
         }
     }
 

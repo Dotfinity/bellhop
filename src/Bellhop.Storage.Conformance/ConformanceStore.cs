@@ -145,10 +145,11 @@ public abstract class ConformanceStore : IAsyncDisposable
     public abstract Task SetJobCreatedAtAsync(JobId id, DateTimeOffset createdAt, CancellationToken ct);
 
     /// <summary>
-    /// Drops every stored occurrence of the recurring job, keeping their jobs, as no store member does: what a reader
-    /// finds once an occurrence it would judge is gone.
+    /// Drops every stored occurrence of the default namespace's recurring job, keeping their jobs, as no store member does:
+    /// what a reader finds once an occurrence it would judge is gone. A recurring job of that name in another namespace
+    /// keeps its occurrences.
     /// </summary>
-    /// <param name="recurringName">A recurring job that has occurrences.</param>
+    /// <param name="recurringName">A recurring job of the default namespace that has occurrences.</param>
     /// <param name="ct">Cancels the call.</param>
     public abstract Task RemoveOccurrencesAsync(string recurringName, CancellationToken ct);
 

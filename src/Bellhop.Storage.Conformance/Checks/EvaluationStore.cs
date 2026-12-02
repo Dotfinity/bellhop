@@ -47,8 +47,8 @@ internal abstract class EvaluationStore : IAsyncDisposable
     public abstract Task PassTimeAsync(TimeSpan time);
 
     /// <summary>
-    /// Drops every stored occurrence of the recurring job, keeping their jobs, as no member of the store does: what a rule
-    /// finds when an occurrence it would judge is gone.
+    /// Drops every stored occurrence of the default namespace's recurring job, keeping their jobs, as no member of the
+    /// store does: what a rule finds when an occurrence it would judge is gone.
     /// </summary>
     public abstract Task RemoveOccurrencesAsync(string recurringName);
 
