@@ -50,6 +50,9 @@ internal sealed record PreviousPackages(string Reference, string Commit, bool Sa
 
         // Outside the repository and the acceptance apps' folder, so no build file or NuGet config above it applies.
         var source = Path.Combine(Path.GetTempPath(), "bellhop-previous-" + Guid.NewGuid().ToString("N"));
+
+        // A run stopped before its cleanup leaves its worktree registered; forget every one whose folder is gone.
+        await GitAsync("worktree", "prune");
         await GitAsync("worktree", "add", "--detach", source, commit);
         try
         {
@@ -77,14 +80,15 @@ internal sealed record PreviousPackages(string Reference, string Commit, bool Sa
         return new PreviousPackages(reference, commit, sameTree, bellhop.Version, output, started.Elapsed);
     }
 
-    // Teardown: the test's token may be cancelled by now, and a worktree left behind stays registered in the clone.
+    // Teardown: the test's token may be cancelled by now, and a worktree left behind stays registered in the clone. It
+    // runs in the pack's finally, so it never throws: its failure would hide the pack's.
     private static async Task RemoveWorktreeAsync(string source)
     {
         try
         {
             await CommandLine.RunAsync("git", ["worktree", "remove", "--force", source], Repository.Root, timeout: TimeSpan.FromMinutes(2), ct: CancellationToken.None);
         }
-        catch (InvalidOperationException)
+        catch (Exception removal) when (removal is InvalidOperationException or TimeoutException)
         {
             // A file still held open keeps git from deleting the folder: delete what it can, and forget the worktree.
             try
@@ -96,7 +100,14 @@ internal sealed record PreviousPackages(string Reference, string Commit, bool Sa
                 // In the temp folder; the prune below still unregisters it.
             }
 
-            await CommandLine.RunAsync("git", ["worktree", "prune"], Repository.Root, timeout: TimeSpan.FromMinutes(2), ct: CancellationToken.None);
+            try
+            {
+                await CommandLine.RunAsync("git", ["worktree", "prune"], Repository.Root, timeout: TimeSpan.FromMinutes(2), ct: CancellationToken.None);
+            }
+            catch (Exception prune) when (prune is InvalidOperationException or TimeoutException)
+            {
+                // The next pack prunes before it adds its worktree.
+            }
         }
     }
 
