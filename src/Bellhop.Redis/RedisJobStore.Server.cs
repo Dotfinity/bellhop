@@ -24,7 +24,8 @@ internal sealed partial class RedisJobStore
     /// One INFO, through the gate, to the server the store checked, so the values are those of the primary the store is
     /// connected to now, read after its last connection was checked; CONFIG GET appendonly when INFO has no aof_enabled.
     /// Degraded when the server sets a maxmemory and its used_memory is above
-    /// <see cref="RedisStoreOptions.MemoryDegradedShare"/> of it.
+    /// <see cref="RedisStoreOptions.MemoryDegradedShare"/> of it, and while the store is reconciling after a reset or on a
+    /// new server, as claims are paused then; both reasons are given when both hold.
     /// </remarks>
     public async Task<StoreServerReading> ReadServerAsync(CancellationToken ct)
     {
@@ -62,6 +63,13 @@ internal sealed partial class RedisJobStore
                 $"the Redis server uses {Text(usedBytes)} bytes of memory, above {(_memoryDegradedShare * 100).ToString("0.##", CultureInfo.InvariantCulture)}% " +
                 $"of its maxmemory of {Text(maxBytes)} bytes ({nameof(RedisStoreOptions)}.{nameof(RedisStoreOptions.MemoryDegradedShare)}); " +
                 "at maxmemory it refuses writes or evicts keys";
+        }
+
+        if (_readiness.State == RedisStoreState.Reconciling)
+        {
+            const string reconciling = "the Redis store is reconciling after a reset or on a new server: claims and recurring " +
+                "occurrences are paused until it ends";
+            degraded = degraded is null ? reconciling : $"{degraded}; {reconciling}";
         }
 
         return new StoreServerReading(data, degraded);
