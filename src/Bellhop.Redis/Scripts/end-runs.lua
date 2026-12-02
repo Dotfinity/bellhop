@@ -32,9 +32,9 @@
 -- or '-' to keep them, then each key's field and its value; then the result: '' for none, 'json' with the JSON and its
 -- size, or 'dropped' with its size. Last, the arguments of the generation part (Parts/generation.lua), which runs first.
 -- Returns {the generation read, the ends' reply}. The ends' reply is 'STALE', having changed nothing but the generation
--- marker, when the continuations or batches the store read have changed; otherwise {moved, resolved}: moved holds, for
--- each job whose run it ended, {id} and, for 'recover', {id, fields and values}; resolved holds the jobs and the batches
--- the ends resolved, each as {id, fields and values}.
+-- marker and the reset record, when the continuations or batches the store read have changed; otherwise {moved,
+-- resolved}: moved holds, for each job whose run it ended, {id} and, for 'recover', {id, fields and values}; resolved
+-- holds the jobs and the batches the ends resolved, each as {id, fields and values}.
 
 local function int(n)
   return string.format('%.0f', n)

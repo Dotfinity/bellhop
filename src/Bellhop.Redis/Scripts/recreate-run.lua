@@ -13,10 +13,10 @@
 -- active and not one to cancel, keeps it, and the run is not re-created (REFUSED), as any run whose record is gone: two
 -- active jobs never hold one key. Such a holder was claimed while the store was Ready, after an erasure outside a reset
 -- (a delete by hand or an eviction) took the run's record, before the reset that let the run re-assert.
--- Not re-created: the history, which stays empty until the run ends; the run's batch, parent and continuation condition,
--- whose structures the reset erased; its progress, cancellation request and detachments; its captured log's size, as
--- the reset erased the log; its rate-limit start; and the secondary index entries other than its tags and correlation
--- id.
+-- Not re-created: the history, which stays empty until the run ends; the run's batch, parent and continuation
+-- condition, whose structures the reset erased; its progress, cancellation request and detachments; its captured log's
+-- size, as the reset erased the log; its rate-limit start; and the secondary index entries other than its tags and
+-- correlation id.
 -- Mode 'outcome', for a run that ends, by success, failure or cancellation, and found its job's hash missing: while the
 -- hash is still missing and the store was reset since the claim, writes a minimal record of the outcome, from the claim
 -- as the store passes it: the job in its new state, Succeeded, DeadLettered or Cancelled, with one transition, from
@@ -28,11 +28,11 @@
 -- rest the namespace's.
 -- ARGV[1] the call's time; ARGV[2] 'run' or 'outcome'; ARGV[3] the job's id; ARGV[4] and ARGV[5] the marker and its
 -- last-reset value the claim read ('' for none); ARGV[6] '1' when the node detected, joined or initialised a
--- reconciliation since the claim, '' otherwise; ARGV[7] to ARGV[9] the KEYS positions of the job's hash, history and entries set; ARGV[10] the
--- ARGV position f of the fields: f the number of fields, then each field and its value, the claim's minus those the
--- script writes or does not re-create; ARGV[11] the ARGV position e of the index entries: e the number of entries, then
--- for each the KEYS position of its index and its name in the entries set; ARGV[12] the ARGV position b of the mode's
--- block. Last, the arguments of the generation part (Parts/generation.lua), which runs first.
+-- reconciliation since the claim, '' otherwise; ARGV[7] to ARGV[9] the KEYS positions of the job's hash, history and
+-- entries set; ARGV[10] the ARGV position f of the fields: f the number of fields, then each field and its value, the
+-- claim's minus those the script writes or does not re-create; ARGV[11] the ARGV position e of the index entries: e the
+-- number of entries, then for each the KEYS position of its index and its name in the entries set; ARGV[12] the ARGV
+-- position b of the mode's block. Last, the arguments of the generation part (Parts/generation.lua), which runs first.
 -- The 'run' block: b the run's lease deadline as the node remembers it; b+1 the lease duration in microseconds, '0' to
 -- keep the deadline; b+2 to b+5 the KEYS positions of the lease set, the Processing index, the node's working list for
 -- the job's queue and the running counts; b+6 the queue; b+7 the KEYS position of the concurrency counter, or '0'
@@ -46,12 +46,12 @@
 -- The 'outcome' block: b the new state ('3' Succeeded, '5' DeadLettered, '6' Cancelled); b+1 the middle of its
 -- transition; b+2 and b+3 the KEYS positions of the state's index and its finished set; b+4 the state's expiry in
 -- whole seconds.
--- Returns {the generation read, the reply}. The reply is 'PRESENT', having changed nothing but the marker, when the
--- job's hash exists; 'REFUSED', likewise, when the conditions do not hold or, for 'run', a Processing or Failed job
--- holds the run's unique key; for 'run', 'STALE', likewise, when the key's
--- holder, or the continuations or batches the store read, have changed; otherwise, for 'run', {the lease's new
--- deadline, the cancellation}: {} when it cancelled no holder, or {the holder's id, the reply of cancel.job}; for
--- 'outcome', the minimal record's fields and values.
+-- Returns {the generation read, the reply}. The reply is 'PRESENT', having changed nothing but the generation marker
+-- and the reset record, when the job's hash exists; 'REFUSED', likewise, when the conditions do not hold or, for 'run',
+-- a Processing or Failed job holds the run's unique key; for 'run', 'STALE', likewise, when the key's holder, or the
+-- continuations or batches the store read, have changed; otherwise, for 'run', {the lease's new deadline, the
+-- cancellation}: {} when it cancelled no holder, or {the holder's id, the reply of cancel.job}; for 'outcome', the
+-- minimal record's fields and values.
 
 local function int(n)
   return string.format('%.0f', n)

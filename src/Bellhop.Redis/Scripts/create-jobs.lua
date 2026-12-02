@@ -8,10 +8,11 @@
 -- number of id slots; ARGV[4] the KEYS position of the first slot: slot k is the job of sequence number ARGV[2] + k,
 -- and its job hash, history, entries set and continuations are at ARGV[4] + 4 * (k - 1) and the three positions after
 -- it; ARGV[5] the number of jobs; ARGV[6] what follows the zero-padded sequence number in an id; ARGV[7] the
--- namespace's wake channel; ARGV[8] the ARGV position x of the extension, or '0' when no job continues another or belongs to a batch; ARGV[9] the
--- KEYS position of the register of namespaces, or '0' when the store recorded its namespace already; ARGV[10] the
--- namespace; ARGV[11] the number a missing sequence counter starts from, never below the call's time, so after a
--- flush no new id is below one given before it; ARGV[11 + j] the ARGV position r of job j's record.
+-- namespace's wake channel; ARGV[8] the ARGV position x of the extension, or '0' when no job continues another or
+-- belongs to a batch; ARGV[9] the KEYS position of the register of namespaces, or '0' when the store recorded its
+-- namespace already; ARGV[10] the namespace; ARGV[11] the number a missing sequence counter starts from, never below
+-- the call's time, so after a flush no new id is below one given before it; ARGV[11 + j] the ARGV position r of job j's
+-- record.
 -- The extension: x to x+2 the KEYS positions of the Awaiting and Cancelled indexes and the finished set of Cancelled
 -- jobs; x+3 the expiry of Cancelled jobs in whole seconds; x+4 the time and the node of the transitions, packed;
 -- x+5 '1' when the call creates a batch; x+6 its name; x+7 the KEYS position of the batch sequence counter; x+8 the

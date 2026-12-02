@@ -8,9 +8,9 @@
 -- decision record; for 'start', ARGV[5] the KEYS position of the recurring job's hash, ARGV[6] the most occurrences to
 -- skip, and ARGV[7] the ARGV position of the create record of the earliest waiting occurrence's job, or '0' when the
 -- store read none waiting. Last, the arguments of the generation part (Parts/generation.lua), which runs first.
--- Returns {the generation read, the decisions' reply}. The decisions' reply is 'RECONCILING', having changed nothing but
--- the generation marker, while the marker is missing or flagged as reconciling; 'STALE', having changed nothing but the
--- marker, when what the store read has changed; otherwise the decisions.
+-- Returns {the generation read, the decisions' reply}. The decisions' reply is 'RECONCILING', having changed nothing
+-- but the generation marker and the reset record, while the marker is missing or flagged as reconciling; 'STALE',
+-- likewise, when what the store read has changed; otherwise the decisions.
 
 local g = generation.read()
 if generation.paused(g) then

@@ -23,10 +23,10 @@
 -- dropped, packed; m+5 the number of the first decisions it records. Last, the arguments of the generation part
 -- (Parts/generation.lua), which runs first: a trigger lands only while the generation marker is there and not flagged
 -- as reconciling.
--- Returns {the generation read, the write's reply}. The write's reply is 'HELD' when another namespace holds the name of
--- an added job; 0 when this namespace does; none when a write lost; 'STALE', having changed nothing but the generation
--- marker, when what the store read has changed; otherwise {the new version, or '' for a removal, the decisions, {the
--- miss's id and time} or {}}.
+-- Returns {the generation read, the write's reply}. The write's reply is 'HELD' when another namespace holds the name
+-- of an added job; 0 when this namespace does; none when a write lost; 'STALE', having changed nothing but the
+-- generation marker and the reset record, when what the store read has changed; otherwise {the new version, or '' for a
+-- removal, the decisions, {the miss's id and time} or {}}.
 
 local now = ARGV[1]
 local name = ARGV[3]
