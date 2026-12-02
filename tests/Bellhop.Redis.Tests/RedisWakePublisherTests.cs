@@ -163,6 +163,26 @@ public sealed class RedisWakePublisherTests : IDisposable
         _redis.Release();
     }
 
+    [Fact]
+    [Trait("Req", "REQ-517")]
+    public async Task ALoggerThatThrows_NeitherStopsLaterPublishes_NorFailsTheDisposal()
+    {
+        var store = new RedisNotifyingJobStore(
+            _inner, ownsInner: false, new RedisConnection(_redis.Multiplexer), new RedisNotificationOptions(), StoreNamespace.Default,
+            new LoggerFactory([new ThrowingLoggerProvider()]));
+        _redis.Fail(new InvalidOperationException("The test's client failed."));
+        await CreateAsync(store);
+        await UntilAsync(() => _redis.Count(WakeChannel) == 1, "the failed PUBLISH was tried, and its log line threw");
+        _redis.Fail(null);
+
+        await CreateAsync(store);
+        await UntilAsync(() => _redis.Count(WakeChannel) == 2, "a later write published again, though the logger threw");
+        await CreateAsync(store);
+        await UntilAsync(() => _redis.Count(WakeChannel) == 3, "the recovery's log line threw too, and the next write still published");
+
+        await FluentActions.Awaiting(() => store.DisposeAsync().AsTask().WaitAsync(Within, Ct)).Should().NotThrowAsync();
+    }
+
     public void Dispose() => _logs.Dispose();
 
     private RedisNotifyingJobStore Wrap(RedisConnection connection) =>
@@ -176,4 +196,25 @@ public sealed class RedisWakePublisherTests : IDisposable
     private List<LogEntry> Logged(int id) => [.. _logs.Entries.Where(e => e.EventId.Id == id)];
 
     private static Task UntilAsync(Func<bool> condition, string what) => Polling.UntilAsync(() => Task.FromResult(condition()), what, Within);
+
+    /// <summary>Loggers that are enabled at every level and throw on every line, as a broken logging provider does.</summary>
+    private sealed class ThrowingLoggerProvider : ILoggerProvider
+    {
+        public ILogger CreateLogger(string categoryName) => new ThrowingLogger();
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class ThrowingLogger : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+                throw new InvalidOperationException("The test's logger failed.");
+        }
+    }
 }

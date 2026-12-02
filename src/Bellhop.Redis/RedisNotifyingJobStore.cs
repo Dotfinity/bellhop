@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Runtime.ExceptionServices;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Notifications;
@@ -479,7 +480,8 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
 
     /// <summary>
     /// Stops the publishes, takes the subscriptions off and disposes the connection, then the inner store when this store
-    /// owns it. Every call after the first does nothing.
+    /// owns it. Every part is disposed even when another fails; the failures are thrown afterwards. Every call after the
+    /// first does nothing.
     /// </summary>
     public async ValueTask DisposeAsync()
     {
@@ -488,27 +490,24 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
             return;
         }
 
-        try
+        List<Exception> failures = [];
+        await DisposePartAsync(_publisher, failures).ConfigureAwait(false);
+        await DisposePartAsync(_wakeups, failures).ConfigureAwait(false);
+        await DisposePartAsync(_connection, failures).ConfigureAwait(false);
+        if (_ownsInner)
         {
-            await _publisher.DisposeAsync().ConfigureAwait(false);
-            await _wakeups.DisposeAsync().ConfigureAwait(false);
-            await _connection.DisposeAsync().ConfigureAwait(false);
-        }
-        finally
-        {
-            if (_ownsInner)
+            switch (_inner)
             {
-                switch (_inner)
-                {
-                    case IAsyncDisposable asyncDisposable:
-                        await asyncDisposable.DisposeAsync().ConfigureAwait(false);
-                        break;
-                    case IDisposable disposable:
-                        disposable.Dispose();
-                        break;
-                }
+                case IAsyncDisposable asyncDisposable:
+                    await DisposePartAsync(asyncDisposable, failures).ConfigureAwait(false);
+                    break;
+                case IDisposable disposable:
+                    DisposePart(disposable, failures);
+                    break;
             }
         }
+
+        ThrowFailures(failures);
     }
 
     /// <summary>As <see cref="DisposeAsync"/>.</summary>
@@ -519,27 +518,24 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
             return;
         }
 
-        try
+        List<Exception> failures = [];
+        DisposePart(_publisher, failures);
+        DisposePart(_wakeups, failures);
+        DisposePart(_connection, failures);
+        if (_ownsInner)
         {
-            _publisher.Dispose();
-            _wakeups.Dispose();
-            _connection.Dispose();
-        }
-        finally
-        {
-            if (_ownsInner)
+            switch (_inner)
             {
-                switch (_inner)
-                {
-                    case IDisposable disposable:
-                        disposable.Dispose();
-                        break;
-                    case IAsyncDisposable asyncDisposable:
-                        asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                        break;
-                }
+                case IDisposable disposable:
+                    DisposePart(disposable, failures);
+                    break;
+                case IAsyncDisposable asyncDisposable:
+                    DisposePartAsync(asyncDisposable, failures).AsTask().GetAwaiter().GetResult();
+                    break;
             }
         }
+
+        ThrowFailures(failures);
     }
 
     private async Task<T> WakeAfterAsync<T>(Task<T> call, Func<T, bool> madeWork)
@@ -574,6 +570,43 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
 
     private static bool Started(OccurrenceDecision decision) =>
         decision.Job is not null || decision.Cancellations.Any(static cancellation => Released(cancellation.Continuations));
+
+    private static async ValueTask DisposePartAsync(IAsyncDisposable part, List<Exception> failures)
+    {
+        try
+        {
+            await part.DisposeAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            failures.Add(exception);
+        }
+    }
+
+    private static void DisposePart(IDisposable part, List<Exception> failures)
+    {
+        try
+        {
+            part.Dispose();
+        }
+        catch (Exception exception)
+        {
+            failures.Add(exception);
+        }
+    }
+
+    private static void ThrowFailures(List<Exception> failures)
+    {
+        if (failures.Count == 1)
+        {
+            ExceptionDispatchInfo.Throw(failures[0]);
+        }
+
+        if (failures.Count > 1)
+        {
+            throw new AggregateException("Disposing the Redis notification store failed in more than one of its parts.", failures);
+        }
+    }
 
     /// <summary>Starts a wait; one that throws at once is returned as a failed task, so the other wait still ends.</summary>
     private static Task Start(Func<CancellationToken, Task> wait, CancellationToken ct)
