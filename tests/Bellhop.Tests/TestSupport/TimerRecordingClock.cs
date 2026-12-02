@@ -8,12 +8,25 @@ namespace Bellhop.Tests.TestSupport;
 /// how long, so a test can tell from when a wait the node started counts before it moves the clock on.
 /// </summary>
 /// <remarks>
-/// A timer that limits a call, the one a CancellationTokenSource made with a delay starts, is marked: it can share its
-/// start and length with a wait the test looks for, as the heartbeat duty's 5-second limit on its record of a clean stop
-/// does with a ShutdownTimeout of 5 seconds.
+/// A timer that limits a call, the one a CancellationTokenSource made with a delay starts, is marked, so it is never
+/// taken for a wait of the same length.
 /// </remarks>
 internal sealed class TimerRecordingClock(FakeTimeProvider inner) : TimeProvider
 {
+    // The mark rests on how the runtime starts such a source's timer: a change there fails every test that records
+    // timers, instead of letting a limit pass for a wait again.
+    static TimerRecordingClock()
+    {
+        var probe = new TimerRecordingClock(new FakeTimeProvider());
+        using (new CancellationTokenSource(TimeSpan.FromSeconds(1), probe))
+        {
+            if (!probe.Timers.Single().LimitsACall)
+            {
+                throw new InvalidOperationException("A CancellationTokenSource made with a delay no longer starts its timer with itself as the state.");
+            }
+        }
+    }
+
     public ConcurrentQueue<(DateTimeOffset StartedAt, TimeSpan DueTime, bool LimitsACall)> Timers { get; } = new();
 
     public override TimeZoneInfo LocalTimeZone => inner.LocalTimeZone;
