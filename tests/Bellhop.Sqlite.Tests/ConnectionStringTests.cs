@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -40,6 +41,39 @@ public sealed class ConnectionStringTests
         {
             refusal.Message.Should().NotContain(dataSource, "the message names no part of the connection string");
         }
+    }
+
+    // {0} is the database file's path.
+    [Theory]
+    [Trait("Req", "TECH-42")]
+    [InlineData("Data Source={0};Mode=ReadOnly")]
+    [InlineData("Data Source=file:{0}?mode=ro")]
+    [InlineData("Data Source=file:{0}?cache=shared&mode=ro")]
+    public async Task ReadOnlyFile_StoreCreation_ThrowsArgumentException_NamingNeitherThePathNorThePassword(string format)
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var path = db.FilePath.Replace('\\', '/');
+        var readOnly = string.Format(CultureInfo.InvariantCulture, format, path) + $";Password={Password}";
+
+        var refusal = FluentActions.Invoking(() => db.CreateStore(connectionString: readOnly))
+            .Should().Throw<ArgumentException>().WithParameterName("connectionString").Which;
+
+        refusal.Message.Should().Contain("read-only").And.NotContain(Password).And.NotContain(path)
+            .And.NotContain(Path.GetFileName(db.Directory), "the message names no part of the connection string");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-42")]
+    [InlineData("Data Source={0};Mode=ReadWrite")]
+    [InlineData("Data Source={0};Mode=ReadWriteCreate")]
+    [InlineData("Data Source=file:{0}?mode=rwc")]
+    public async Task WritableModes_StoreCreation_IsAccepted_AndMigrates(string format)
+    {
+        await using var db = SqliteTestDatabase.Create();
+        await db.ExecuteAsync("PRAGMA user_version = 0");
+        var store = db.CreateStore(connectionString: string.Format(CultureInfo.InvariantCulture, format, db.FilePath.Replace('\\', '/')));
+
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(1);
     }
 
     [Theory]
