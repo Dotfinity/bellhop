@@ -239,7 +239,8 @@ internal sealed class RedisGeneration
         }
         else if (read.Reset)
         {
-            RedisLog.StoreWasReset(_logger, _namespace, lastSeen ?? 0, read.Marker!.Value, _wait);
+            // The value the script judged by, which replies taken in since may have moved on.
+            RedisLog.StoreWasReset(_logger, _namespace, stamp.Seen ?? 0, read.Marker!.Value, _wait);
         }
         else
         {

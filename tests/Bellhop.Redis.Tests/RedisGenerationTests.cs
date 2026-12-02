@@ -326,6 +326,26 @@ public sealed class RedisGenerationTests : IDisposable
     }
 
     [Fact]
+    [Trait("Req", "REQ-507")]
+    public void StoreWasReset_NamesTheValueTheCallSent_NotOneTakenInSince()
+    {
+        var generation = Remembering(worker: true, Seen, reconciling: null);
+        var older = generation.Arguments();
+        var behind = generation.Arguments();
+        generation.Sending(older);
+        generation.Sending(behind);
+        generation.Observe(Read(Newer, Newer), Now, behind).Should().BeFalse();
+        generation.LastSeen.Should().Be(Newer, "the reply behind the reset showed the new value");
+
+        generation.Observe(Read(Newer, Newer, reset: true), Now, older).Should().BeTrue();
+
+        var reset = Logged().Should().ContainSingle().Which;
+        reset.EventId.Name.Should().Be("StoreWasReset");
+        reset.Value("LastSeen").Should().Be(Seen, "the script found the marker gone against the value the call sent");
+        reset.Value("Marker").Should().Be(Newer);
+    }
+
+    [Fact]
     [Trait("Req", "REQ-530")]
     public void FlaggedRepliesOfCallsOutTogether_AreJoinedByTheLastOneTakenIn_WhenNoneOfThemWroteTheValue()
     {
