@@ -11,13 +11,14 @@ namespace Bellhop.Storage.Conformance;
 /// <para>
 /// The suite reads the store's time only through <see cref="IJobStore.GetUtcNowAsync"/>, moves it only through
 /// <see cref="PassTimeAsync"/>, and never waits for wall-clock time to pass, so a correct store passes it
-/// deterministically. A store whose clock is its own (a database server's) passes time by moving every time it holds
-/// back instead, and one whose clock can step back between two calls overrides <see cref="FreezeTimeAsync"/>.
+/// deterministically. One whose clock can step back between two calls overrides <see cref="FreezeTimeAsync"/>.
 /// </para>
 /// <para>
-/// Moving the times a store holds moves the times it reports too, such as a creation time or a log line's time, which
-/// some checks compare with what they read before. A store that passes time so overrides <see cref="ExpireLeaseAsync"/>
-/// and <see cref="AgeAsync"/> to move only the times of the job they name.
+/// Passing time may move the times the store holds back rather than its clock forward, the easy way for a store whose
+/// clock is a database server's. That moves the times it reports too, so the suite never compares a time it read before
+/// a <see cref="PassTimeAsync"/> with one read after it: it reads again. <see cref="ExpireLeaseAsync"/> and
+/// <see cref="AgeAsync"/> pass time by default, and some checks compare times read on either side of them, so a store
+/// that moves its stored times overrides both to move only the times of the job they name.
 /// </para>
 /// <para>
 /// The suite calls the members of one instance from one test, some of them at once from the tasks of a race check.

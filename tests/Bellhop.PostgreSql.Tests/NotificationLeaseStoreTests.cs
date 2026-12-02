@@ -126,11 +126,11 @@ public sealed class NotificationLeaseStoreTests(PostgresServer server)
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
 
-        // Pauses of up to 0.3 s against a 0.4 s lease, so a node often finds the lease it held expired or taken.
-        static Task Pause(Random random) => Task.Delay(random.Next(0, 300), TestContext.Current.CancellationToken);
+        // Pauses of up to half a 0.4 s lease, so a node often finds the lease it held expired or taken.
+        static Task Pass(TimeSpan time) => Task.Delay(time, TestContext.Current.CancellationToken);
 
         await NotificationStoreChecks.NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLeaseAsync(
-            store, nodes: 3, steps: 40, TimeSpan.FromMilliseconds(400), Pause, seed);
+            store, nodes: 3, steps: 40, TimeSpan.FromMilliseconds(400), Pass, seed);
     }
 
     [Fact]

@@ -11,8 +11,10 @@ namespace Bellhop.Tests.Notifications;
 [Trait("Req", "TECH-43")]
 public sealed class NotificationLeaseStoreTests : NotificationConformance
 {
-    // The in-memory store's calls are cheap, so it runs more race rounds than the suite asks.
+    // The in-memory store's calls are cheap, so it runs more race rounds and random runs than the suite asks.
     protected override int RaceRounds => 50;
+
+    protected override int RandomRuns => 20;
 
     protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore());
 

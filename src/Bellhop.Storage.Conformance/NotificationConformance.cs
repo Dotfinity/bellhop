@@ -11,9 +11,6 @@ public abstract class NotificationConformance : StoreConformance
     /// <summary>The lease a holder takes, which the checks let expire by passing the store's time.</summary>
     private static readonly TimeSpan Lease = TimeSpan.FromSeconds(60);
 
-    /// <summary>The seeds of the runs of nodes writing at random moments.</summary>
-    public static TheoryData<int> Seeds => new(Enumerable.Range(1, 20));
-
     // A lease expires once its whole length is behind it, so a tick more passes.
     private static Func<TimeSpan, Task> LetPass(ConformanceStore store) => span => store.PassTimeAsync(span + TimeSpan.FromTicks(1), Ct);
 
@@ -24,7 +21,12 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "TECH-31")]
     [Trait("Req", "TECH-51")]
     public Task AFreeLease_IsTakenByOneNode_UntilItExpires_ThenAnotherTakesItWithANewToken() =>
-        StoreCheckAsync(s => NotificationStoreChecks.AFreeLease_IsTakenByOneNode_UntilItExpires_ThenAnotherTakesItWithANewTokenAsync(s.Store, Lease, LetPass(s)));
+        StoreCheckAsync(async s =>
+        {
+            // The check reads the store's time, then takes the lease, in separate calls.
+            await s.FreezeTimeAsync(Ct);
+            await NotificationStoreChecks.AFreeLease_IsTakenByOneNode_UntilItExpires_ThenAnotherTakesItWithANewTokenAsync(s.Store, Lease, LetPass(s));
+        });
 
     /// <summary>A renewal extends the holder's lease, and is refused for any other or expired token.</summary>
     [Fact]
@@ -101,36 +103,22 @@ public abstract class NotificationConformance : StoreConformance
     public Task ManyNodesRacingForAFreeLease_AreEachTimeWonByExactlyOne() =>
         StoreCheckAsync(s => NotificationStoreChecks.ManyNodesRacingForAFreeLease_AreEachTimeWonByExactlyOneAsync(s.Store, nodes: 16, RaceRounds));
 
-    /// <summary>Nodes writing at random moments land only the writes of the take that holds the lease.</summary>
-    [Theory]
+    /// <summary>
+    /// Nodes writing at random moments land only the writes of the take that holds the lease, in seeded runs of three nodes
+    /// passing up to half the lease before each of their 300 operations; a failure names its seed.
+    /// </summary>
+    [Fact]
     [Trait("Req", "TECH-105")]
     [Trait("Req", "INV-411")]
     [Trait("Req", "REQ-438")]
-    [MemberData(nameof(Seeds), MemberType = typeof(NotificationConformance))]
-    public Task NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLease(int seed) =>
-        StoreCheckAsync(async s =>
+    public async Task NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLease()
+    {
+        for (var seed = 1; seed <= RandomRuns; seed++)
         {
-            // Each pause lets up to half the lease pass, so a node often finds the lease it held expired. The nodes pause at
-            // once, so one passing of time at a time.
-            using var passing = new SemaphoreSlim(1);
-            async Task PauseAsync(Random random)
-            {
-                await passing.WaitAsync(Ct);
-                try
-                {
-                    await s.PassTimeAsync(TimeSpan.FromSeconds(random.Next(0, 30)), Ct);
-                }
-                finally
-                {
-                    passing.Release();
-                }
-
-                await Task.Yield();
-            }
-
-            await NotificationStoreChecks.NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLeaseAsync(
-                s.Store, nodes: 3, steps: 300, Lease, PauseAsync, seed);
-        });
+            await StoreCheckAsync(s => NotificationStoreChecks.NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLeaseAsync(
+                s.Store, nodes: 3, steps: 300, Lease, time => s.PassTimeAsync(time, Ct), seed));
+        }
+    }
 
     /// <summary>
     /// A delivery is due when it is created; each update that keeps it pending makes it due its retry delay after the

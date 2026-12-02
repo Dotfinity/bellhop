@@ -15,7 +15,8 @@ namespace Bellhop.Storage.Conformance.Checks;
 /// <remarks>
 /// The store's time is the authority: the checks never compare it with a node's clock. A store whose clock is a
 /// database's may step back a little between statements, so no check compares store times read by two statements
-/// except where one statement decided between them.
+/// except where one statement decided between them, or on frozen time. A store may pass time by moving its stored
+/// times back, so no check compares a time read before a pass of time with one read after it.
 /// </remarks>
 internal static class NotificationStoreChecks
 {
@@ -36,6 +37,11 @@ internal static class NotificationStoreChecks
     public static NewNotificationDelivery Delivery(string subject = "job-1", NotificationDeliveryState state = NotificationDeliveryState.Pending) =>
         new() { Rule = "dead-letters", Subject = subject, State = state };
 
+    /// <summary>
+    /// A free lease is taken by one node until it expires, then another takes it with a new token, stamped from the store's
+    /// time of the take. It reads the store's time and then takes the lease in separate calls, so a store whose clock can
+    /// step back between two calls runs it on frozen time.
+    /// </summary>
     public static async Task AFreeLease_IsTakenByOneNode_UntilItExpires_ThenAnotherTakesItWithANewTokenAsync(
         IJobStore store, TimeSpan shortLease, Func<TimeSpan, Task> letPass)
     {
@@ -51,10 +57,11 @@ internal static class NotificationStoreChecks
         await letPass(shortLease);
 
         (await store.GetNotificationLeaseAsync(Ct)).Should().BeNull("the lease expired");
+        var now = await store.GetUtcNowAsync(Ct);
         var a2 = await store.TakeNotificationLeaseAsync("a2", LongLease, Ct);
         a2.Should().NotBeNull("an expired lease is free");
         a2!.Token.Should().NotBe(a1.Token, "every take has a token of its own");
-        (a2.ExpiresAt - LongLease).Should().BeAfter(a1.ExpiresAt, "the take found a1's lease expired, by the store's clock, in the same step");
+        (a2.ExpiresAt - LongLease).Should().BeOnOrAfter(now, "the take is stamped from the store's time of the take, which is past a1's expiry");
         (await store.GetNotificationLeaseAsync(Ct))!.Node.Should().Be("a2");
     }
 
@@ -262,25 +269,64 @@ internal static class NotificationStoreChecks
     /// the unexpired lease when it landed, and every other write changes nothing.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The checks are made from what the calls returned, so they hold however the store serialises its calls; they cannot
     /// tell a store that checks the lease without locking it from one that locks it, when no call happens to land in the
     /// gap. The lock is the store's own to prove.
+    /// </para>
+    /// <para>
+    /// A store may pass time by moving its stored times back, which moves the times it returns between two passes. A
+    /// delivery written before the run, which no node writes, is read again after every pass to show by how much, and each
+    /// time a call returns is moved by that much before it is compared with one read in another spell between passes. No
+    /// call spans a pass: each holds one of the nodes' permits, and a pass all of them.
+    /// </para>
     /// </remarks>
     /// <param name="store">The store.</param>
     /// <param name="nodes">How many nodes contend.</param>
     /// <param name="steps">How many operations each node makes.</param>
     /// <param name="lease">How long each take and renewal lasts.</param>
-    /// <param name="pause">Waits a node for up to this long, in real time, between its operations; also moves the store's time.</param>
+    /// <param name="passTime">Lets at least that much of the store's time pass; a node passes up to half the lease before each operation.</param>
     /// <param name="seed">Seeds the random moments and choices.</param>
     [SuppressMessage("ApiDesign", "RS0030:Do not use banned APIs", Justification = "Real time orders the nodes' calls against each other; the store's time is never read from it.")]
     public static async Task NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLeaseAsync(
-        IJobStore store, int nodes, int steps, TimeSpan lease, Func<Random, Task> pause, int seed)
+        IJobStore store, int nodes, int steps, TimeSpan lease, Func<TimeSpan, Task> passTime, int seed)
     {
         var clock = Stopwatch.StartNew();
-        var takes = new ConcurrentBag<(string Node, NotificationLease Lease, TimeSpan ReturnedAt)>();
+        var takes = new ConcurrentBag<(string Node, NotificationLease Lease, DateTimeOffset Began, TimeSpan ReturnedAt)>();
         var expiries = new ConcurrentDictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         var writes = new ConcurrentBag<Write>();
         var released = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
+        var ruler = await RulerAsync(store);
+        var moved = TimeSpan.Zero;
+        using var calls = new SemaphoreSlim(nodes);
+        using var passing = new SemaphoreSlim(1);
+
+        async Task PauseAsync(Random random)
+        {
+            await passing.WaitAsync(Ct);
+            var permits = 0;
+            try
+            {
+                for (; permits < nodes; permits++)
+                {
+                    await calls.WaitAsync(Ct);
+                }
+
+                await passTime(lease * random.Next(0, 50) / 100);
+                moved = ruler.CreatedAt - (await store.GetNotificationDeliveriesAsync(ruler.Id - 1, 1, Ct))[0].CreatedAt;
+            }
+            finally
+            {
+                if (permits > 0)
+                {
+                    calls.Release(permits);
+                }
+
+                passing.Release();
+            }
+
+            await Task.Yield();
+        }
 
         async Task RunAsync(int index)
         {
@@ -290,56 +336,66 @@ internal static class NotificationStoreChecks
             var mine = new List<long>();
             for (var step = 0; step < steps; step++)
             {
-                await pause(random);
-                switch (random.Next(10))
+                await PauseAsync(random);
+                await calls.WaitAsync(Ct);
+                try
                 {
-                    case 0 or 1 or 2:
-                        if (await store.TakeNotificationLeaseAsync(node, lease, Ct) is { } taken)
-                        {
-                            held = taken;
-                            takes.Add((node, taken, clock.Elapsed));
-                            expiries[taken.Token] = taken.ExpiresAt;
-                        }
-
-                        break;
-                    case 3 or 4 when held is not null:
-                        if (await store.RenewNotificationLeaseAsync(held.Token, lease, Ct) is { } renewed)
-                        {
-                            expiries.AddOrUpdate(held.Token, renewed, (_, was) => renewed > was ? renewed : was);
-                        }
-
-                        break;
-                    case 5 when held is not null && random.Next(4) == 0:
-                        if (await store.ReleaseNotificationLeaseAsync(held.Token, Ct))
-                        {
-                            released[held.Token] = true;
-                        }
-
-                        break;
-                    case 6 or 7 when mine.Count > 0:
-                        {
-                            // Every node also tries writes under a token it never held, as a node without the lease would.
-                            var token = held?.Token ?? "0000000000000999999";
-                            var startedAt = clock.Elapsed;
-                            var updated = await store.UpdateNotificationDeliveryAsync(
-                                token, new() { Id = mine[random.Next(mine.Count)], State = NotificationDeliveryState.Pending, Attempts = step }, Ct);
-                            writes.Add(new(node, token, startedAt, updated, IsCreate: false));
-                            break;
-                        }
-
-                    default:
-                        {
-                            var token = held?.Token ?? "0000000000000999999";
-                            var startedAt = clock.Elapsed;
-                            var created = await store.CreateNotificationDeliveryAsync(token, Delivery($"{node}-{step}"), Ct);
-                            writes.Add(new(node, token, startedAt, created, IsCreate: true));
-                            if (created is not null)
+                    var shift = moved;
+                    switch (random.Next(10))
+                    {
+                        case 0 or 1 or 2:
+                            if (await store.TakeNotificationLeaseAsync(node, lease, Ct) is { } taken)
                             {
-                                mine.Add(created.Id);
+                                held = taken;
+                                takes.Add((node, taken, taken.ExpiresAt + shift - lease, clock.Elapsed));
+                                expiries[taken.Token] = taken.ExpiresAt + shift;
                             }
 
                             break;
-                        }
+                        case 3 or 4 when held is not null:
+                            if (await store.RenewNotificationLeaseAsync(held.Token, lease, Ct) is { } renewed)
+                            {
+                                var until = renewed + shift;
+                                expiries.AddOrUpdate(held.Token, until, (_, was) => until > was ? until : was);
+                            }
+
+                            break;
+                        case 5 when held is not null && random.Next(4) == 0:
+                            if (await store.ReleaseNotificationLeaseAsync(held.Token, Ct))
+                            {
+                                released[held.Token] = true;
+                            }
+
+                            break;
+                        case 6 or 7 when mine.Count > 0:
+                            {
+                                // Every node also tries writes under a token it never held, as a node without the lease would.
+                                var token = held?.Token ?? "0000000000000999999";
+                                var startedAt = clock.Elapsed;
+                                var updated = await store.UpdateNotificationDeliveryAsync(
+                                    token, new() { Id = mine[random.Next(mine.Count)], State = NotificationDeliveryState.Pending, Attempts = step }, Ct);
+                                writes.Add(new(node, token, startedAt, updated, updated?.UpdatedAt + shift, IsCreate: false));
+                                break;
+                            }
+
+                        default:
+                            {
+                                var token = held?.Token ?? "0000000000000999999";
+                                var startedAt = clock.Elapsed;
+                                var created = await store.CreateNotificationDeliveryAsync(token, Delivery($"{node}-{step}"), Ct);
+                                writes.Add(new(node, token, startedAt, created, created?.UpdatedAt + shift, IsCreate: true));
+                                if (created is not null)
+                                {
+                                    mine.Add(created.Id);
+                                }
+
+                                break;
+                            }
+                    }
+                }
+                finally
+                {
+                    calls.Release();
                 }
             }
         }
@@ -363,7 +419,7 @@ internal static class NotificationStoreChecks
                 continue;
             }
 
-            (ordered[i].Lease.ExpiresAt - lease).Should().BeAfter(
+            ordered[i].Began.Should().BeAfter(
                 expiries[ordered[i - 1].Lease.Token], "seed {0}: take {1} began only after take {2} expired", seed, ordered[i].Lease.Token, ordered[i - 1].Lease.Token);
         }
 
@@ -372,14 +428,14 @@ internal static class NotificationStoreChecks
             byToken.Should().ContainKey(write.Token, "seed {0}: only a token a take issued writes", seed);
             var take = byToken[write.Token];
             write.Result!.Node.Should().Be(take.Node, "seed {0}: the store records the holder as the writer", seed);
-            write.Result.UpdatedAt.Should().BeOnOrBefore(expiries[write.Token], "seed {0}: a write lands only while its take's lease is unexpired", seed);
+            write.UpdatedAt.Should().BeOnOrBefore(expiries[write.Token], "seed {0}: a write lands only while its take's lease is unexpired", seed);
 
             // A later take that had returned before this write began had ended the writer's hold.
             takes.Where(t => IsLater(t.Lease.Token, write.Token) && t.ReturnedAt < write.StartedAt)
                 .Should().BeEmpty("seed {0}: a write under {1} began after a later take returned, and must have failed", seed, write.Token);
         }
 
-        var stored = await AllDeliveriesAsync(store);
+        var stored = (await AllDeliveriesAsync(store)).Where(d => d.Id != ruler.Id).ToList();
         stored.Select(d => d.Id).Should().BeEquivalentTo(
             accepted.Where(w => w.IsCreate).Select(w => w.Result!.Id),
             "seed {0}: every stored delivery is one an accepted create made, and a refused create stored nothing", seed);
@@ -579,7 +635,8 @@ internal static class NotificationStoreChecks
 
         await letPass(shortLease);
         (await store.GetNotificationLeaseAsync(Ct)).Should().BeNull();
-        (await store.RequestNotificationTestAsync("dead-letters", "dash-1", Ct)).Should().Be(test, "a request after the lease expired still finds the pending one");
+        (await store.RequestNotificationTestAsync("dead-letters", "dash-1", Ct)).Should().Be(
+            await ReadAsync(store, test.Id), "a request after the lease expired still finds the pending one");
 
         var a3 = (await store.TakeNotificationLeaseAsync("a3", LongLease, Ct))!;
         var sent = await store.UpdateNotificationDeliveryAsync(a3.Token, new() { Id = test.Id, State = NotificationDeliveryState.Sent, Attempts = 1 }, Ct);
@@ -713,10 +770,11 @@ internal static class NotificationStoreChecks
         var a1 = (await store.TakeNotificationLeaseAsync("a1", shortLease, Ct))!;
         (await store.PublishNotificationRulesAsync(a1.Token, [Published(Rule("dead-letters"))], Ct)).Should().BeTrue();
         var delivery = (await store.CreateNotificationDeliveryAsync(a1.Token, Delivery(), Ct))!;
-        var rejected = await UpdateAsync(store, a1, delivery.Id, NotificationDeliveryState.Pending, 1, "The channel answered 503.", TimeSpan.FromSeconds(10));
+        await UpdateAsync(store, a1, delivery.Id, NotificationDeliveryState.Pending, 1, "The channel answered 503.", TimeSpan.FromSeconds(10));
         var test = (await store.RequestNotificationTestAsync("dead-letters", "dash-1", Ct))!;
 
         await letPass(shortLease);
+        var (rejected, kept) = (await ReadAsync(store, delivery.Id), await ReadAsync(store, test.Id));
         (await store.UpdateNotificationDeliveryAsync(a1.Token, Claim(delivery.Id, 2), Ct)).Should().BeNull("a1's lease expired, though nobody took it yet");
         var a2 = (await store.TakeNotificationLeaseAsync("a2", LongLease, Ct))!;
         var before = await SnapshotAsync(store);
@@ -729,7 +787,7 @@ internal static class NotificationStoreChecks
 
         (await SnapshotAsync(store)).Should().BeEquivalentTo(before, "the stale holder's writes change nothing");
         (await ReadAsync(store, delivery.Id)).Should().Be(rejected, "the delivery keeps its attempts, due time and error");
-        (await ReadAsync(store, test.Id)).Should().Be(test);
+        (await ReadAsync(store, test.Id)).Should().Be(kept);
 
         var claimed = (await store.UpdateNotificationDeliveryAsync(a2.Token, Claim(delivery.Id, 2), Ct))!;
         claimed.Should().BeEquivalentTo(new { Attempts = 2, Node = "a2", LastError = "The channel answered 503." }, "the new holder claims the next attempt");
@@ -784,5 +842,15 @@ internal static class NotificationStoreChecks
         Deliveries = await AllDeliveriesAsync(store),
     };
 
-    private sealed record Write(string Node, string Token, TimeSpan StartedAt, NotificationDelivery? Result, bool IsCreate);
+    // A delivery written under a lease of its own, then released, for what no node writes.
+    private static async Task<NotificationDelivery> RulerAsync(IJobStore store)
+    {
+        var lease = (await store.TakeNotificationLeaseAsync("ruler", LongLease, Ct))!;
+        var ruler = (await store.CreateNotificationDeliveryAsync(lease.Token, Delivery("ruler"), Ct))!;
+        (await store.ReleaseNotificationLeaseAsync(lease.Token, Ct)).Should().BeTrue();
+        return ruler;
+    }
+
+    /// <summary>A write a node tried, and the time it landed at, moved into the time of the first spell between passes.</summary>
+    private sealed record Write(string Node, string Token, TimeSpan StartedAt, NotificationDelivery? Result, DateTimeOffset? UpdatedAt, bool IsCreate);
 }
