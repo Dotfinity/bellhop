@@ -34,6 +34,7 @@ internal sealed partial class RedisJobStore
     {
         var stamp = _generation.Arguments();
         call.Add(call.Key(_keys.Generation));
+        call.Add(call.Key(_keys.Reset));
         call.Add(stamp.Seen is { } seen ? RedisText.Integer(seen) : "");
         call.Add(stamp.Worker ? "1" : "");
         call.Generation = stamp;

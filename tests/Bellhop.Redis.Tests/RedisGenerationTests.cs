@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
@@ -474,7 +475,7 @@ public sealed class RedisGenerationTests : IDisposable
     {
         var read = RedisGenerationRead.From(RedisResult.Create(new RedisValue[] { marker, reconciling, lastReset, wrote }));
 
-        read.Should().Be(new RedisGenerationRead(value, flag, reset, initialised));
+        read.Should().Be(new RedisGenerationRead(value, flag, reset, initialised, lastReset == "" ? null : long.Parse(lastReset, CultureInfo.InvariantCulture)));
         read.Paused.Should().Be(paused);
         read.Flagged.Should().Be(value is not null && value == flag);
     }

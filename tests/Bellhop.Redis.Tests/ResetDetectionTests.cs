@@ -141,7 +141,7 @@ public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server),
         using var factory = Factory();
         var failing = false;
         var hooked = HookedMultiplexer.Wrap(await Scope.ConnectAsync(), beforeScript: keys =>
-            Volatile.Read(ref failing) && keys is [var only] && only == Scope.GenerationKey()
+            Volatile.Read(ref failing) && keys is [var generation, _] && generation == Scope.GenerationKey()
                 ? throw new RedisConnectionException(ConnectionFailureType.SocketFailure, CommandFlags.None, "The connection dropped.", null, CommandStatus.Unknown)
                 : Task.CompletedTask);
         var store = Scope.Own(new RedisJobStore(

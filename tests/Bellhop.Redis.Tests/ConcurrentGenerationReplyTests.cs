@@ -93,7 +93,7 @@ public sealed class ConcurrentGenerationReplyTests(RedisServer server) : RedisTe
             await Scope.ConnectAsync(),
             beforeScript: async keys =>
             {
-                if (Volatile.Read(ref holding) && keys is [var only] && only == Scope.GenerationKey())
+                if (Volatile.Read(ref holding) && keys is [var generation, _] && generation == Scope.GenerationKey())
                 {
                     await renewalsRan.Task.WaitAsync(HoldAtMost, Ct);
                 }

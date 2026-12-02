@@ -81,6 +81,12 @@ internal sealed class RedisKeys
     /// </summary>
     public RedisKey Generation => Namespace("generation");
 
+    /// <summary>
+    /// The namespace's reset record: the last reset a worker detected, written in the same step as the marker's
+    /// replacement, and whether an operator acknowledged it. One per namespace; a later reset overwrites it.
+    /// </summary>
+    public RedisKey Reset => Namespace("reset");
+
     /// <summary>The number of LongRunning jobs each node of the namespace is processing, by node id.</summary>
     public RedisKey LongRunning => Namespace("long-running");
 

@@ -1,8 +1,8 @@
 -- Renews the lease of a processing job held under the given token: it ends at the call's time plus the duration, or
 -- stays where it was when that is later. Records no transition.
--- KEYS[1] the job's hash, KEYS[2] the lease set, KEYS[3] the generation hash.
+-- KEYS[1] the job's hash, KEYS[2] the lease set, KEYS[3] the generation hash, KEYS[4] the reset record.
 -- ARGV[1] the call's time; ARGV[2] the job's id; ARGV[3] the lease token; ARGV[4] the lease duration in microseconds;
--- ARGV[5] to ARGV[7] the arguments of the generation part (Parts/generation.lua), which runs first.
+-- ARGV[5] to ARGV[8] the arguments of the generation part (Parts/generation.lua), which runs first.
 -- Returns {the generation read, the lease's deadline}, with no deadline when the job is unknown, not processing or held
 -- under another token.
 

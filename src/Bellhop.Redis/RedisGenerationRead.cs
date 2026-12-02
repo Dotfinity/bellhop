@@ -9,7 +9,11 @@ namespace Bellhop.Redis;
 /// <param name="Reconciling">The value being reconciled; null when the hash holds none.</param>
 /// <param name="Reset">The script replaced a missing or older marker with a new value, flagged as reconciling.</param>
 /// <param name="Initialised">The script wrote the first marker, at the lowest value, flagged as reconciling.</param>
-internal readonly record struct RedisGenerationRead(long? Marker, long? Reconciling, bool Reset, bool Initialised)
+/// <param name="LastReset">
+/// When the marker was last replaced or first written, by the server's clock; null when the hash holds none. A claim keeps
+/// it to tell later whether the store was reset since.
+/// </param>
+internal readonly record struct RedisGenerationRead(long? Marker, long? Reconciling, bool Reset, bool Initialised, long? LastReset = null)
 {
     /// <summary>The marker is there and its value is being reconciled.</summary>
     public bool Flagged => Marker is { } marker && Reconciling == marker;
@@ -27,7 +31,7 @@ internal readonly record struct RedisGenerationRead(long? Marker, long? Reconcil
         }
 
         var wrote = (string?)parts[3];
-        return new RedisGenerationRead(Value(parts[0]), Value(parts[1]), wrote == "reset", wrote == "initialised");
+        return new RedisGenerationRead(Value(parts[0]), Value(parts[1]), wrote == "reset", wrote == "initialised", Value(parts[2]));
     }
 
     private static long? Value(RedisResult part) => (string?)part is { Length: > 0 } text ? RedisText.ParseInteger(text) : null;
