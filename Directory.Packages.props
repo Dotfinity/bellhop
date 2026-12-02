@@ -28,6 +28,7 @@
     <PackageVersion Include="Microsoft.Extensions.Options" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.7.0" />
     <PackageVersion Include="Npgsql" Version="10.0.3" />
+    <PackageVersion Include="StackExchange.Redis" Version="3.4.35" />
     <PackageVersion Include="xunit.v3" Version="4.0.3" />
     <!-- The conformance package references the library parts of xUnit v3, not the runner: a store's own test project
          brings the runner. -->

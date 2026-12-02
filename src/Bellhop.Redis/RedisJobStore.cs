@@ -1,0 +1,305 @@
+using System.Data.Common;
+using System.Globalization;
+using Bellhop.Jobs;
+using Bellhop.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using StackExchange.Redis;
+
+namespace Bellhop.Redis;
+
+/// <summary>
+/// The job store on Redis and Redis-compatible servers, through StackExchange.Redis: sorted sets, lists, hashes and Lua
+/// scripts, in the key layout docs/redis-key-layout.md documents and versions.
+/// </summary>
+/// <remarks>
+/// <para>
+/// In this preview the store connects, reads the server's clock, reports its capabilities and keeps its key layout,
+/// which <see cref="MigrateAsync"/> records and upgrades; it runs no jobs yet, and every other member throws
+/// <see cref="NotSupportedException"/>.
+/// </para>
+/// <para>
+/// Every decision about time uses the server's clock, read with TIME once per store call and passed to the call's
+/// scripts, so nodes whose clocks drift still agree. Times are kept in whole microseconds since the Unix epoch.
+/// </para>
+/// <para>
+/// The layout version is the store's schema version, in the <c>layout</c> field of the store hash. Migrations hold a
+/// lock key set with NX and a 30-second expiry, so a node that dies while migrating frees it, and each migration
+/// checks that its node still holds the lock before it records its version.
+/// </para>
+/// </remarks>
+internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisposable
+{
+    /// <summary>
+    /// The store's default <see cref="BellhopOptions.PayloadHardLimit"/>, 256 KB: Redis keeps every payload in memory.
+    /// </summary>
+    public const long DefaultPayloadHardLimit = 256 * 1024;
+
+    /// <summary>Where an operator finds the command that records each layout version by hand.</summary>
+    public const string MigrationScript = "docs/redis-key-layout.md, under \"Migrating by hand\"";
+
+    private const string LayoutField = "layout";
+
+    // Long enough for any migration's few round trips; short enough that a node that died holding it delays a start little.
+    private const int MigrationLockExpiryMilliseconds = 30_000;
+
+    private static readonly TimeSpan MigrationLockPoll = TimeSpan.FromMilliseconds(200);
+
+    private readonly RedisConnection _connection;
+    private readonly RedisKeys _keys;
+    private readonly string _keyPrefix;
+    private readonly TimeProvider _timeProvider;
+    private readonly ILogger _logger;
+    private int _disposed;
+
+    /// <summary>Creates the store for a namespace. Does no I/O: the first call connects.</summary>
+    /// <param name="connection">The connection, which the store disposes with itself.</param>
+    /// <param name="options">The store's options.</param>
+    /// <param name="timeProvider">Paces the wait for the migration lock.</param>
+    /// <param name="loggerFactory">Creates the store's logger.</param>
+    /// <param name="namespaceName">The namespace the store works in.</param>
+    /// <exception cref="ArgumentException"><paramref name="namespaceName"/> is not a valid namespace.</exception>
+    /// <exception cref="OptionsValidationException">An option is not valid.</exception>
+    public RedisJobStore(
+        RedisConnection connection,
+        RedisStoreOptions options,
+        TimeProvider timeProvider,
+        ILoggerFactory loggerFactory,
+        string namespaceName = StoreNamespace.Default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(loggerFactory);
+        StoreNamespace.Validate(namespaceName, nameof(namespaceName));
+        if (!RedisKeyPrefix.IsValid(options.KeyPrefix))
+        {
+            var value = options.KeyPrefix is null ? "null" : $"\"{options.KeyPrefix}\"";
+            throw new OptionsValidationException(
+                nameof(RedisStoreOptions),
+                typeof(RedisStoreOptions),
+                [
+                    $"{nameof(RedisStoreOptions)}.{nameof(RedisStoreOptions.KeyPrefix)} is {value}; {RedisKeyPrefix.Rule}. " +
+                    $"Set it in UseRedis to a prefix such as \"{RedisKeyPrefix.Default}\", or leave it unset for the default.",
+                ]);
+        }
+
+        _connection = connection;
+        _keyPrefix = options.KeyPrefix;
+        _keys = new RedisKeys(options.KeyPrefix, namespaceName);
+        _timeProvider = timeProvider;
+        _logger = loggerFactory.CreateLogger<RedisJobStore>();
+    }
+
+    /// <summary>The store's key names.</summary>
+    internal RedisKeys Keys => _keys;
+
+    /// <summary>The connection, for the checks of which multiplexer the store uses.</summary>
+    internal RedisConnection Connection => _connection;
+
+    /// <inheritdoc/>
+    /// <remarks>Read with TIME from the server that owns the namespace's keys; microsecond precision.</remarks>
+    public async Task<DateTimeOffset> GetUtcNowAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        return DateTimeOffset.UnixEpoch.AddTicks(now * TimeSpan.TicksPerMicrosecond);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The stored version is the layout version in the store hash, 0 when the server holds no Bellhop keys under the
+    /// prefix. <see cref="StoreSchema.MigrationScript"/> points to the layout document's commands for migrating by hand.
+    /// </remarks>
+    public async Task<StoreSchema> GetSchemaAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var stored = await ReadStoredVersionAsync(database).ConfigureAwait(false);
+        return new StoreSchema(stored, LayoutMigrations.ExpectedVersion, MigrationScript);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The lock is the key <c>{_shared}:migration-lock</c> under the prefix, set to a token of this call with NX and a
+    /// 30-second expiry; while another node holds it, the call tries again every 200 ms. Each migration runs the
+    /// migrate-layout script, which records its version only while the call's token still holds the lock; the lock is
+    /// released by a script that deletes it only then.
+    /// </remarks>
+    public async Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var token = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
+        await TakeMigrationLockAsync(database, token, ct).ConfigureAwait(false);
+
+        long? now = null;
+        try
+        {
+            now = await ReadServerTimeAsync(_keys.Store, ct).ConfigureAwait(false);
+            var stored = await ReadStoredVersionAsync(database).ConfigureAwait(false);
+            var applied = new List<SchemaMigration>();
+            foreach (var migration in LayoutMigrations.After(stored))
+            {
+                ct.ThrowIfCancellationRequested();
+                var recorded = await RecordLayoutVersionAsync(database, token, now.Value, migration).ConfigureAwait(false);
+                if (recorded != migration.Version)
+                {
+                    // Only a change made by hand while the lock was held gets here: the next call starts from what it left.
+                    break;
+                }
+
+                applied.Add(new SchemaMigration(migration.Version, migration.Description));
+            }
+
+            return applied;
+        }
+        finally
+        {
+            // Released even when the call is cancelled, so the next node need not wait for the lock to expire.
+            now ??= await ReadServerTimeAsync(_keys.Store, CancellationToken.None).ConfigureAwait(false);
+            await RedisScripts.ReleaseMigrationLock.EvaluateAsync(database, [_keys.MigrationLock], now.Value, token).ConfigureAwait(false);
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Push notifications, through pub/sub; results, kept in the job's hash; and namespaces, a hash tag per namespace.
+    /// No Redis server can join the application's database transaction, so there is no transactional enqueue. No option
+    /// changes these.
+    /// </remarks>
+    public Task<StoreCapabilities> GetCapabilitiesAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return Task.FromResult(StoreCapabilities.PushNotifications | StoreCapabilities.ResultStorage | StoreCapabilities.Namespaces);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Always throws: Redis cannot take part in the application's database transaction. Nothing is sent to the server.</remarks>
+    public Task<JobCreation> CreateJobInTransactionAsync(NewJob job, DbTransaction transaction, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(transaction);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+        throw new NotSupportedException(
+            $"The store {GetType().FullName} does not support transactional enqueue " +
+            $"({nameof(StoreCapabilities)}.{nameof(StoreCapabilities.TransactionalEnqueue)}): Redis cannot take part in the " +
+            "application's database transaction, so a job cannot be created inside one on it, and nothing was stored.");
+    }
+
+    /// <inheritdoc/>
+    public Task WaitForWorkAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        throw NotRunningJobs();
+    }
+
+    /// <summary>
+    /// Disposes the connection, and with it the multiplexer the store opened; one the application gave is left open.
+    /// Every call after the first does nothing.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            await _connection.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>As <see cref="DisposeAsync"/>.</summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+        {
+            _connection.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The server's clock in microseconds since the Unix epoch, read with one TIME from the server that owns
+    /// <paramref name="route"/>'s hash slot: the server that runs the scripts on that slot's keys.
+    /// </summary>
+    private async Task<long> ReadServerTimeAsync(RedisKey route, CancellationToken ct)
+    {
+        var multiplexer = await _connection.GetMultiplexerAsync(ct).ConfigureAwait(false);
+        var reply = await multiplexer.GetServer(route).ExecuteAsync("TIME").ConfigureAwait(false);
+        var parts = (RedisResult[]?)reply;
+        if (parts is not { Length: 2 }
+            || !long.TryParse((string?)parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
+            || !long.TryParse((string?)parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var microseconds))
+        {
+            throw new InvalidOperationException(
+                $"The Redis server answered TIME with {reply}, not with its time in seconds and microseconds, so the store cannot read its clock.");
+        }
+
+        return (seconds * 1_000_000) + microseconds;
+    }
+
+    /// <summary>The layout version in the store hash; 0 when it holds none.</summary>
+    private async Task<int> ReadStoredVersionAsync(IDatabaseAsync database)
+    {
+        var value = await database.HashGetAsync(_keys.Store, LayoutField).ConfigureAwait(false);
+        if (value.IsNull)
+        {
+            return 0;
+        }
+
+        return ParseVersion(value.ToString());
+    }
+
+    private int ParseVersion(string? value) =>
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var version)
+            ? version
+            : throw new InvalidOperationException(
+                $"The field {LayoutField} of the Redis hash {_keys.Store} holds \"{value}\", which is not a key-layout version. " +
+                $"Set it to the layout version the keys under the prefix \"{_keyPrefix}\" follow, as {MigrationScript} says.");
+
+    /// <summary>Waits for the migration lock, logging once when another node holds it.</summary>
+    private async Task TakeMigrationLockAsync(IDatabaseAsync database, string token, CancellationToken ct)
+    {
+        var logged = false;
+        // Sent as written: StringSetAsync turns a whole number of seconds into EX, and the store sets keys with NX PX only.
+        while ((await database.ExecuteAsync("SET", _keys.MigrationLock, token, "NX", "PX", MigrationLockExpiryMilliseconds)
+            .ConfigureAwait(false)).IsNull)
+        {
+            if (!logged)
+            {
+                RedisLog.LayoutMigrationLockWaiting(_logger, _keyPrefix);
+                logged = true;
+            }
+
+            // The wait has no limit of its own: it ends when the holder releases the lock or it expires, or ct cancels it.
+            await Task.Delay(MigrationLockPoll, _timeProvider, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Runs one migration's script; returns the version the store hash holds afterwards.</summary>
+    private async Task<int> RecordLayoutVersionAsync(IDatabaseAsync database, string token, long now, LayoutMigration migration)
+    {
+        RedisResult reply;
+        try
+        {
+            reply = await RedisScripts.MigrateLayout.EvaluateAsync(
+                database,
+                [_keys.Store, _keys.MigrationLock],
+                now,
+                token,
+                migration.Version - 1,
+                migration.Version).ConfigureAwait(false);
+        }
+        catch (RedisServerException exception) when (exception.Message.StartsWith("LOCKLOST", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"The migration lock of the Bellhop keys under the prefix \"{_keyPrefix}\" expired before this node recorded " +
+                $"key-layout version {migration.Version}, so it recorded nothing. The next start applies the migration again.",
+                exception);
+        }
+
+        return ParseVersion((string?)reply);
+    }
+
+    private static NotSupportedException NotRunningJobs([System.Runtime.CompilerServices.CallerMemberName] string member = "") =>
+        new($"The Redis store (Bellhop.Redis) does not support {member} yet: this preview connects to the server, keeps its " +
+            "key layout and migrates it, but runs no jobs. Use another store, such as Bellhop.PostgreSql, to run jobs.");
+}

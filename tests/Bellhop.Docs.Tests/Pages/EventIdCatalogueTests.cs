@@ -23,7 +23,8 @@ public sealed partial class EventIdCatalogueTests
     [
         ("Bellhop", 1000, 2999),
         ("Bellhop.Dashboard", 3000, 3999),
-        ("Bellhop.PostgreSql", 4000, 4999),
+        ("Bellhop.PostgreSql", 4000, 4099),
+        ("Bellhop.Redis", 4300, 4399),
     ];
 
     // Every project under src/ is a package, named after its project file, but one that ships inside another package
@@ -60,7 +61,7 @@ public sealed partial class EventIdCatalogueTests
     [Trait("Req", "NFR-51")]
     public void TheEventsRead_AreThoseOfExactlyThePackagesUnderSrc()
     {
-        Packages.Should().Contain(["Bellhop", "Bellhop.Dashboard", "Bellhop.PostgreSql", "Bellhop.Testing"]);
+        Packages.Should().Contain(["Bellhop", "Bellhop.Dashboard", "Bellhop.PostgreSql", "Bellhop.Redis", "Bellhop.Testing"]);
         Read.Value.Assemblies.Select(assembly => assembly.GetName().Name).Should().Equal(Packages);
     }
 

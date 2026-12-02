@@ -10,6 +10,7 @@ Start with [getting started](getting-started.md): a web application that runs jo
 6. [Testing your jobs](testing.md): the Bellhop.Testing harness
 7. [Event ids](event-ids.md): every event Bellhop logs, for filters and alerts
 8. [Proving a store with the conformance suite](store-conformance.md): for store authors, the Bellhop.Storage.Conformance suite and the adapter it needs
+9. [Redis key layout](redis-key-layout.md): the keys the Redis store keeps, its layout version, script rules and commands
 
 ## How these pages are kept true
 

@@ -7,7 +7,8 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 | 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules, from 1065 the sending of notifications, from 1075 rules' deliveries, digests and evaluations, and the record of a node's clean stop |
 | 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls; from 2250 inline continuations and keys; from 2280 tags and correlation ids; from 2290 captured logs and progress |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
-| 4000–4999 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
+| 4000–4099 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
+| 4300–4399 | Bellhop.Redis | the Redis store's key-layout migrations |
 
 An id is never given to another event: the ids of events that were removed, such as 1077 and 2056, stay unused.
 
@@ -290,5 +291,11 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 4003 | NotificationEventPositionsAhead | Error | Notification rule {Rule} has read the events of the Bellhop schema "{Schema}" up to transaction {Position}, but the oldest transaction running on this PostgreSQL server is {Horizon}: the database was restored or replicated into another cluster, whose transaction ids are lower. The rule alerts none of the dead-letters, failed attempts or missed and late occurrences it watches until the server's transactions pass that position. Reset the positions as docs/production.md says under "Moving the database to another cluster". |
 | 4004 | NotificationRatesBehind | Warning | The failure-rate counts of the Bellhop schema "{Schema}" fall behind the job transitions: an evaluation counted {Transitions} transitions, the most it counts, and more were waiting. Failure-rate rules judge counts that lag the store until the lease holder catches up; NotificationRatesCaughtUp is logged once it has. |
 | 4005 | NotificationRatesCaughtUp | Information | The failure-rate counts of the Bellhop schema "{Schema}" have caught up with the job transitions. |
+
+### Bellhop.Redis
+
+| Event id | Name | Level | Message |
+|---|---|---|---|
+| 4300 | LayoutMigrationLockWaiting | Information | Another node holds the migration lock of the Bellhop keys under the prefix "{KeyPrefix}", so it is migrating the key layout. This node waits for the lock, then reads the layout version again and applies only what is still missing. |
 
 <!-- event-ids:end -->
