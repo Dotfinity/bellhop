@@ -367,6 +367,15 @@ public sealed class DependencyAuditTests
 
     [Fact]
     [Trait("Req", "TECH-52")]
+    public void RedisStorePackageItself_IsNoRedisClient()
+    {
+        var assets = Assets(direct: ["Bellhop.Redis"], packages: new() { ["Bellhop.Redis"] = [] });
+
+        DependencyAudit.RedisClientViolations("Bellhop.Redis.Extras", Read(assets)).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-52")]
     public void PackageWithoutARedisClient_Passes()
     {
         var assets = Assets(direct: ["Npgsql"], packages: new() { ["Npgsql"] = ["System.IO.Hashing"], ["System.IO.Hashing"] = [] });

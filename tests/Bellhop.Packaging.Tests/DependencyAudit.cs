@@ -209,8 +209,10 @@ public static class DependencyAudit
             && (parsed > minimum || (parsed == minimum && !version.Contains('-', StringComparison.Ordinal)));
     }
 
+    // The Redis store's own package names Redis too, and is no client.
     private static bool IsRedisClient(string id) =>
-        id.Contains("Redis", StringComparison.OrdinalIgnoreCase) || id.Contains("Valkey", StringComparison.OrdinalIgnoreCase);
+        !id.Equals(RedisPackage, StringComparison.OrdinalIgnoreCase)
+        && (id.Contains("Redis", StringComparison.OrdinalIgnoreCase) || id.Contains("Valkey", StringComparison.OrdinalIgnoreCase));
 
     public static Func<string, string, string?> AuthorsFromPackageFolders(string assetsJson)
     {
