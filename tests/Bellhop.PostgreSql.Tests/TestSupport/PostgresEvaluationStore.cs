@@ -1,5 +1,6 @@
 using System.Globalization;
 using Bellhop.Storage;
+using Microsoft.Extensions.Logging;
 
 namespace Bellhop.PostgreSql.Tests.TestSupport;
 
@@ -25,10 +26,13 @@ internal sealed class PostgresEvaluationStore : EvaluationStore
     /// <summary>The store's database, for what a test writes or reads by SQL.</summary>
     public TestDatabase Db { get; }
 
-    public static async Task<PostgresEvaluationStore> CreateAsync(PostgresServer server)
+    /// <param name="loggerFactory">Gives the store its logger, for what it logs as it evaluates; none when null.</param>
+    public static async Task<PostgresEvaluationStore> CreateAsync(PostgresServer server, ILoggerFactory? loggerFactory = null)
     {
         var db = await server.CreateDatabaseAsync();
-        return new PostgresEvaluationStore(db, await db.CreateMigratedStoreAsync());
+        var store = db.CreateStore(loggerFactory: loggerFactory);
+        await store.MigrateAsync(Ct);
+        return new PostgresEvaluationStore(db, store);
     }
 
     public override Task<IJobStore> NamespaceAsync(string namespaceName)
