@@ -1,0 +1,64 @@
+namespace Bellhop.Redis.Tests.TestSupport;
+
+/// <summary>
+/// Real-time waits of the reset tests: hosts whose clocks are fakes the test moves on a step at a time, letting real time
+/// pass between steps, so their loops make the calls they fell due for while the server's clock runs on; and a wait for
+/// the server's clock itself, which a reconciliation's wait is measured on.
+/// </summary>
+internal static class Pacing
+{
+    /// <summary>How far each step moves the hosts' clocks.</summary>
+    public static readonly TimeSpan Step = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>Moves the hosts' clocks on a step at a time until <paramref name="done"/> holds, checked before each step.</summary>
+    public static Task HostsUntilAsync(IReadOnlyList<RedisHost> hosts, Func<Task<bool>> done, string what) =>
+        Polling.UntilAsync(
+            async () =>
+            {
+                if (await done())
+                {
+                    return true;
+                }
+
+                foreach (var host in hosts)
+                {
+                    host.Clock.Advance(Step);
+                }
+
+                await Task.Delay(20, TestContext.Current.CancellationToken);
+                return false;
+            },
+            what);
+
+    /// <inheritdoc cref="HostsUntilAsync(IReadOnlyList{RedisHost}, Func{Task{bool}}, string)"/>
+    public static Task HostsUntilAsync(IReadOnlyList<RedisHost> hosts, Func<bool> done, string what) =>
+        HostsUntilAsync(hosts, () => Task.FromResult(done()), what);
+
+    /// <summary>
+    /// Moves the hosts' clocks on, running <paramref name="check"/> before each step, until the server's clock reaches
+    /// <paramref name="microseconds"/>.
+    /// </summary>
+    public static Task HostsUntilServerTimeAsync(RedisServer server, IReadOnlyList<RedisHost> hosts, long microseconds, Func<Task> check) =>
+        HostsUntilAsync(
+            hosts,
+            async () =>
+            {
+                await check();
+                return await server.ServerMicrosecondsAsync() >= microseconds;
+            },
+            "the server's clock passed the time");
+
+    /// <summary>
+    /// Waits in real time until the server's clock reaches <paramref name="microseconds"/>, so a call that reads TIME after
+    /// it is at least that late.
+    /// </summary>
+    public static async Task ServerTimeAsync(RedisServer server, long microseconds)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        while (await server.ServerMicrosecondsAsync() < microseconds)
+        {
+            DateTime.UtcNow.Should().BeBefore(deadline, "the server's clock reaches the time within 30 seconds");
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+    }
+}
