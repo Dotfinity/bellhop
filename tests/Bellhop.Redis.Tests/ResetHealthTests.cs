@@ -145,43 +145,52 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
     [InlineData("the remembering node stopped")]
     public async Task WithNoRunningNodeThatRemembersTheReset_NothingWritesADeletedRecordBack(string because)
     {
-        var first = WorkerHost();
-        await using var second = WorkerHost();
+        RedisHost[] hosts = [WorkerHost(), WorkerHost()];
         try
         {
-            await first.StartAsync();
-            await second.StartAsync();
-            var detector = (RedisJobStore)first.Store;
-            var other = (RedisJobStore)second.Store;
-            await Pacing.HostsUntilAsync([first, second], () => detector.Generation.LastSeen is not null && other.Generation.LastSeen is not null, "both nodes saw the marker");
+            foreach (var host in hosts)
+            {
+                await host.StartAsync();
+            }
+
+            var stores = hosts.Select(h => (RedisJobStore)h.Store).ToList();
+            await Pacing.HostsUntilAsync(hosts, () => stores.All(s => s.Generation.LastSeen is not null), "both nodes saw the marker");
             await Task.Delay(100, Ct);
             await Scope.RemoveGenerationAsync();
-            await Pacing.HostsUntilAsync([first], () => detector.Generation.RememberedReset is not null, "the first node detected the reset");
-            await ReconciledAsync([first, second], detector);
-            await Pacing.HostsUntilAsync([first, second], () => other.Readiness.State == RedisStoreState.Ready, "the second node joined and ended its reconciliation");
+
+            // Only the first node's clock moves, but a call the second still had in flight may detect the reset instead.
+            await Pacing.HostsUntilAsync([hosts[0]], () => stores.Any(s => s.Generation.RememberedReset is not null), "a node detected the reset");
+            var detecting = stores[0].Generation.RememberedReset is not null ? 0 : 1;
+            var (detectingHost, joiningHost) = (hosts[detecting], hosts[1 - detecting]);
+            var (detector, other) = (stores[detecting], stores[1 - detecting]);
+            await ReconciledAsync(hosts, detector);
+            await Pacing.HostsUntilAsync(hosts, () => other.Readiness.State == RedisStoreState.Ready, "the other node joined and ended its reconciliation");
             other.Generation.RememberedReset.Should().BeNull("a node that joined remembers nothing");
             if (because == "acknowledged")
             {
                 (await other.AcknowledgeResetAsync((await other.ReadResetAsync(Ct))!.ResetAt, Ct)).Outcome.Should().Be(StoreResetAcknowledgementOutcome.Acknowledged);
-                await Pacing.HostsUntilAsync([first, second], () => detector.Generation.RememberedReset is null, "the first node found the reset acknowledged and forgot it");
-                first.Logged("StoreResetAcknowledged").Should().ContainSingle();
+                await Pacing.HostsUntilAsync(hosts, () => detector.Generation.RememberedReset is null, "the detecting node found the reset acknowledged and forgot it");
+                detectingHost.Logged("StoreResetAcknowledged").Should().ContainSingle();
             }
             else
             {
-                await first.DisposeAsync();
+                await detectingHost.DisposeAsync();
             }
 
             await Scope.WriteResetAsync(ResetHash.None);
-            var running = because == "acknowledged" ? new[] { first, second } : [second];
+            var running = because == "acknowledged" ? hosts : [joiningHost];
             await HeartbeatsAsync(running, other, 4);
 
             (await Scope.ResetAsync()).Should().Be(ResetHash.None, because);
-            first.Logged("StoreResetRecordRestored").Concat(second.Logged("StoreResetRecordRestored")).Should().BeEmpty();
-            (await RunsAsync(second, 3))[^1].Status.Should().Be(HealthStatus.Healthy, "no record holds the node Degraded");
+            hosts.SelectMany(h => h.Logged("StoreResetRecordRestored")).Should().BeEmpty();
+            (await RunsAsync(joiningHost, 3))[^1].Status.Should().Be(HealthStatus.Healthy, "no record holds the node Degraded");
         }
         finally
         {
-            await first.DisposeAsync();
+            foreach (var host in hosts)
+            {
+                await host.DisposeAsync();
+            }
         }
     }
 
@@ -193,18 +202,25 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
     {
         var losing = 0;
         var dropped = false;
-        var hooked = HookedMultiplexer.Wrap(await Scope.ConnectAsync(), afterReply: (keys, reply) =>
+        var droppedBy = -1;
+
+        // Either worker's reply is lost: only n1's clock moves, but a call n2 still had in flight may replace the marker.
+        Func<RedisKey[], RedisResult, Task> LoseReplyOf(int node) => (keys, reply) =>
         {
             if (keys.Contains(Scope.GenerationKey()) && RedisGenerationRead.From(((RedisResult[])reply!)[0]).Reset && Interlocked.Exchange(ref losing, 0) == 1)
             {
                 dropped = true;
+                droppedBy = node;
                 throw new RedisConnectionException(ConnectionFailureType.SocketFailure, CommandFlags.None, "The connection dropped.", null, CommandStatus.Unknown);
             }
 
             return Task.CompletedTask;
-        });
-        await using var n1 = WorkerHost(b => b.UseRedis(hooked, StoreOptions));
-        await using var n2 = WorkerHost();
+        };
+
+        var hooked1 = HookedMultiplexer.Wrap(await Scope.ConnectAsync(), afterReply: LoseReplyOf(0));
+        var hooked2 = HookedMultiplexer.Wrap(await Scope.ConnectAsync(), afterReply: LoseReplyOf(1));
+        await using var n1 = WorkerHost(b => b.UseRedis(hooked1, StoreOptions));
+        await using var n2 = WorkerHost(b => b.UseRedis(hooked2, StoreOptions));
         await using var n3 = RedisHost.Create(b =>
         {
             b.UseRedis(Scope.ConnectionString(), StoreOptions).AddClient();
@@ -221,7 +237,7 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
         await Task.Delay(100, Ct);
         Volatile.Write(ref losing, 1);
         await Scope.RemoveGenerationAsync();
-        await Pacing.HostsUntilAsync([n1], async () => !(await Scope.GenerationAsync()).IsMissing, "n1's script replaced the marker");
+        await Pacing.HostsUntilAsync([n1], async () => !(await Scope.GenerationAsync()).IsMissing, "a worker's script replaced the marker");
         await ReconciledAsync(hosts, stores[0]);
         await Pacing.HostsUntilAsync(hosts, () => stores[1].Readiness.State == RedisStoreState.Ready, "n2's reconciliation ended");
         var marker = await Scope.GenerationAsync();
@@ -243,7 +259,7 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
         record.Should().Be(ResetHash.Unacknowledged(marker.LastReset!.Value), "the script wrote the record with the replacement");
         hosts.SelectMany(h => h.Logs.Entries).Where(e => e.EventId.Id is 4315 or 4320).Should().BeEmpty("no node logged StoreWasReset or the state it lost");
         stores.Should().AllSatisfy(s => s.Generation.RememberedReset.Should().BeNull("no node remembers the reset"));
-        n1.Logged("StoreReconciliationJoined").Should().NotBeEmpty("n1 joined the value its own lost call wrote");
+        hosts[droppedBy].Logged("StoreReconciliationJoined").Should().NotBeEmpty("the node joined the value its own lost call wrote");
         unacknowledged.Should().AllSatisfy(r =>
         {
             r.Status.Should().Be(HealthStatus.Degraded, "the record alone keeps every node Degraded");
