@@ -13,6 +13,7 @@ internal static class QueryJobsChecks
 
     private static readonly JobQuery Any = new();
     private static readonly TimeSpan Microsecond = TimeSpan.FromMicroseconds(1);
+    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
     private static readonly Comparer<JobId> Ordinal = Comparer<JobId>.Create((x, y) => string.CompareOrdinal(x.Value, y.Value));
 
     private static readonly string[] Names = ["PlainJob", "send-email", "Send-Email", "send-email-v2"];
@@ -297,6 +298,89 @@ internal static class QueryJobsChecks
         page.Should().Contain(j => j.ScheduledAt != null).And.Contain(j => j.RetryAt != null).And.Contain(j => j.Attempt > 0);
     }
 
+    /// <summary>
+    /// Each summary carries the job's latest progress, every field of it as GetJobAsync reads it, and null for a job
+    /// that never reported any; read with or without criteria, and through the tag and correlation id indexes, which
+    /// each store reads by another statement.
+    /// </summary>
+    public static async Task EachSummary_HoldsTheJobsLatestProgress_ReadByCriteriaOrThroughAnIndex_AndNullWithoutAsync(QueryStore s)
+    {
+        var replaced = await s.CreateAsync();
+        var run = await ClaimAsync(s, replaced);
+        (await s.Store.SetJobProgressAsync(replaced, run.LeaseToken, 0.25, "first", Ct)).Should().BeTrue();
+        (await s.Store.SetJobProgressAsync(replaced, run.LeaseToken, 0.6, "second", Ct)).Should().BeTrue();
+
+        var finished = await s.CreateAsync();
+        run = await ClaimAsync(s, finished);
+        (await s.Store.SetJobProgressAsync(finished, run.LeaseToken, 1.0 / 3, null, Ct)).Should().BeTrue();
+        (await s.Store.MarkJobSucceededAsync(finished, run.LeaseToken, QueryStore.Node, null, Ct)).Should().NotBeNull();
+
+        var retried = await s.CreateAsync();
+        run = await ClaimAsync(s, retried);
+        (await s.Store.SetJobProgressAsync(retried, run.LeaseToken, 0.9, "attempt 1", Ct)).Should().BeTrue();
+        (await s.Store.MarkJobFailedAsync(
+            retried, run.LeaseToken, QueryStore.Node, Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
+        (await s.Store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().Contain(retried, "its retry is due at once");
+        run = await ClaimAsync(s, retried);
+        (await s.Store.SetJobProgressAsync(retried, run.LeaseToken, 0.1, "attempt 2", Ct)).Should().BeTrue();
+
+        var zero = await s.CreateAsync();
+        run = await ClaimAsync(s, zero);
+        (await s.Store.SetJobProgressAsync(zero, run.LeaseToken, 0, string.Empty, Ct)).Should().BeTrue();
+
+        var none = await s.CreateAsync();
+        var ranWithout = await s.CreateAsync(JobState.Succeeded);
+        foreach (var id in new[] { replaced, finished, none })
+        {
+            await s.Store.AddAsync(id, IJobIndex.TagIndex, "vip", Ct);
+        }
+
+        foreach (var id in new[] { retried, zero, ranWithout })
+        {
+            await s.Store.AddAsync(id, IJobIndex.CorrelationIdIndex, "order-7", Ct);
+        }
+
+        var expected = new Dictionary<JobId, (double Fraction, string? Message, int Attempt)?>
+        {
+            [replaced] = (0.6, "second", 1),
+            [finished] = (1.0 / 3, null, 1),
+            [retried] = (0.1, "attempt 2", 2),
+            [zero] = (0, string.Empty, 1),
+            [none] = null,
+            [ranWithout] = null,
+        };
+        var reads = new (string What, JobQuery Query, JobId[] Matched)[]
+        {
+            ("every job", Any, [ranWithout, none, zero, retried, finished, replaced]),
+            ("the processing jobs", new JobQuery(state: JobState.Processing), [zero, retried, replaced]),
+            ("the tag", new JobQuery(tag: "vip"), [none, finished, replaced]),
+            ("the tag and a state", new JobQuery(tag: "vip", state: JobState.Succeeded), [finished]),
+            ("the correlation id", new JobQuery(correlationId: "order-7"), [ranWithout, zero, retried]),
+        };
+
+        foreach (var (what, query, matched) in reads)
+        {
+            var page = await s.Store.QueryJobsAsync(query, new JobIndexPage(JobIndexPage.MaxSize), Ct);
+
+            page.Select(j => j.Id).Should().Equal(matched, "the jobs of {0}", what);
+            foreach (var summary in page)
+            {
+                var stored = (await s.Store.GetJobAsync(summary.Id, Ct))!.Progress;
+                summary.Progress.Should().BeEquivalentTo(stored, "the summary of {0}, read by {1}, holds the progress GetJobAsync reads", summary.Id, what);
+                if (expected[summary.Id] is { } progress)
+                {
+                    summary.Progress.Should().NotBeNull("{0} reported progress ({1})", summary.Id, what);
+                    (summary.Progress!.Fraction, summary.Progress.Message, summary.Progress.Attempt).Should().Be(
+                        progress, "the latest report of {0} ({1})", summary.Id, what);
+                }
+                else
+                {
+                    summary.Progress.Should().BeNull("{0} never reported progress ({1})", summary.Id, what);
+                }
+            }
+        }
+    }
+
     public static async Task NullArguments_AndACancelledToken_AreRefusedAsync(QueryStore s)
     {
         using var cancelled = new CancellationTokenSource();
@@ -382,6 +466,13 @@ internal static class QueryJobsChecks
 
             read.Select(j => j.Id).Should().Equal(expected, "{0} in pages of {1}", what, size);
         }
+    }
+
+    private static async Task<ClaimedJob> ClaimAsync(QueryStore s, JobId id)
+    {
+        var claimed = (await s.Store.ClaimJobByIdAsync(id, QueryStore.Node, QueryStore.Lease, Ct)).Claimed;
+        claimed.Should().NotBeNull("{0} is enqueued", id);
+        return claimed!;
     }
 
     private static async Task<IReadOnlyList<JobId>> ReadIdsAsync(IJobStore store, JobQuery query) =>

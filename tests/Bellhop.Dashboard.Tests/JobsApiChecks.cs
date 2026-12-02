@@ -83,7 +83,7 @@ internal static class JobsApiChecks
         {
             var job = (await api.Store.GetJobAsync(new JobId(json.GetProperty("id").GetString()!), Ct))!;
             json.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
-                ["id", "name", "queue", "state", "priority", "attempt", "maxAttempts", "createdAt", "scheduledAt", "retryAt", "parentId"],
+                ["id", "name", "queue", "state", "priority", "attempt", "maxAttempts", "createdAt", "scheduledAt", "retryAt", "parentId", "progress"],
                 "a summary carries these and nothing else");
             ShouldSummarise(json, job);
         }
@@ -635,6 +635,102 @@ internal static class JobsApiChecks
             progress.GetProperty("fraction").GetDouble().Should().Be(fraction, "the fraction is given back exactly");
             Text(progress.GetProperty("message")).Should().Be(message, "a report without a message shows null ({0})", fraction);
             progress.GetProperty("attempt").GetInt32().Should().Be(1);
+        }
+    }
+
+    /// <summary>
+    /// Every summary, a listed job's or a child's in a detail, shows the job's latest progress as its fraction alone and
+    /// null without one, whichever statement listed it; no report's message leaves in a summary, since a list holds no
+    /// payload to mask it by. The detail writes its own job's whole report, once.
+    /// </summary>
+    public static async Task EverySummary_ShowsOnlyTheProgressFraction_AndNullWithout_WhileTheDetailShowsItsWholeReportOnceAsync(JobsApi api)
+    {
+        const string Hidden = "zq-progress-message";
+        var store = api.Store;
+        var parent = await api.Jobs.CreateAsync();
+        var parentRun = await ClaimAsync(store, parent, "node-a");
+        (await store.SetJobProgressAsync(parent, parentRun.LeaseToken, 1, Hidden + " of the parent", Ct)).Should().BeTrue();
+
+        var third = await api.Jobs.CreateAsync(parentId: parent);
+        var run = await ClaimAsync(store, third, "node-a");
+        (await store.SetJobProgressAsync(third, run.LeaseToken, 1.0 / 3, Hidden + " of a child", Ct)).Should().BeTrue();
+        (await store.MarkJobSucceededAsync(third, run.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        var none = await api.Jobs.CreateAsync(parentId: parent);
+        var zero = await api.Jobs.CreateAsync(parentId: parent);
+        run = await ClaimAsync(store, zero, "node-a");
+        (await store.SetJobProgressAsync(zero, run.LeaseToken, 0, Hidden + " at the start", Ct)).Should().BeTrue();
+        var ranWithout = await api.Jobs.CreateAsync(JobState.Succeeded);
+        foreach (var id in new[] { parent, third, none })
+        {
+            await store.AddAsync(id, IJobIndex.TagIndex, "vip", Ct);
+        }
+
+        foreach (var id in new[] { zero, ranWithout })
+        {
+            await store.AddAsync(id, IJobIndex.CorrelationIdIndex, "order-7", Ct);
+        }
+
+        var fractions = new Dictionary<string, double?>
+        {
+            [parent.Value] = 1,
+            [third.Value] = 1.0 / 3,
+            [none.Value] = null,
+            [zero.Value] = 0,
+            [ranWithout.Value] = null,
+        };
+        var lists = new (string Query, JobId[] Matched)[]
+        {
+            ("", [ranWithout, zero, none, third, parent]),
+            ("state=processing", [zero, parent]),
+            ("tag=vip", [none, third, parent]),
+            ("correlationId=order-7", [ranWithout, zero]),
+            ("parent=" + parent.Value, [zero, none, third]),
+        };
+
+        foreach (var (query, matched) in lists)
+        {
+            var (_, _, body) = await api.GetAsync(query.Length == 0 ? "jobs" : "jobs?" + query);
+            var page = await api.ListAsync(query);
+
+            JobsApi.Ids(page).Should().Equal(matched.Select(id => id.Value), "the jobs of \"{0}\"", query);
+            foreach (var json in page.GetProperty("jobs").EnumerateArray())
+            {
+                ShouldShowFraction(json, fractions[json.GetProperty("id").GetString()!], $"a row of \"{query}\"");
+            }
+
+            body.Should().NotContain(Hidden, "no report's message is listed (\"{0}\")", query);
+        }
+
+        var detail = await api.DetailAsync(parent);
+        var (_, _, detailBody) = await api.GetAsync("jobs/" + parent.Value);
+
+        detail.EnumerateObject().Count(p => p.Name == "progress").Should().Be(1, "the detail writes its job's progress once");
+        var progress = detail.GetProperty("progress");
+        progress.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(["fraction", "message", "attempt", "reportedAt"], "the detail shows the whole report");
+        progress.GetProperty("fraction").GetDouble().Should().Be(1);
+        progress.GetProperty("message").GetString().Should().Be(Hidden + " of the parent");
+        ChildIds(detail).Should().Equal([zero.Value, none.Value, third.Value]);
+        foreach (var child in detail.GetProperty("children").EnumerateArray())
+        {
+            child.EnumerateObject().Count(p => p.Name == "progress").Should().Be(1, "a child's progress is written once");
+            ShouldShowFraction(child, fractions[child.GetProperty("id").GetString()!], "a child");
+        }
+
+        detailBody.Should().NotContain(Hidden + " of a child", "a child's message is not shown in its parent's detail")
+            .And.NotContain(Hidden + " at the start");
+
+        static void ShouldShowFraction(JsonElement summary, double? fraction, string what)
+        {
+            var id = summary.GetProperty("id").GetString();
+            var progress = summary.GetProperty("progress");
+            if (fraction is not { } expected)
+            {
+                progress.ValueKind.Should().Be(JsonValueKind.Null, "{0} without progress shows none ({1})", id, what);
+                return;
+            }
+
+            progress.EnumerateObject().Select(p => p.Name).Should().Equal(["fraction"], "a summary's progress is its fraction alone ({0}, {1})", id, what);
+            progress.GetProperty("fraction").GetDouble().Should().Be(expected, "the latest fraction of {0}, exactly ({1})", id, what);
         }
     }
 

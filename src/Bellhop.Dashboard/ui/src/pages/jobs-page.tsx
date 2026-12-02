@@ -1,4 +1,4 @@
-import type { FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { JobTable } from "@/components/job-table";
 import { TextLink } from "@/components/text-link";
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { fetchJobs, filterValue, jobStates, jobsUrl, type JobFilterKey, type JobFilters, type Overview } from "@/lib/api";
 import { fieldBorder, selectClass } from "@/lib/field-styles";
 import { formatCount, fromUtcInput, stateLabel, toUtcInput } from "@/lib/format";
+import { pollIntervalMs } from "@/lib/live";
 import { useRefreshed } from "@/lib/refreshed";
 import { jobsHash } from "@/lib/routes";
 import { cn } from "@/lib/utils";
@@ -144,8 +145,21 @@ function FilterForm({ filters }: { filters: JobFilters }) {
   );
 }
 
+// A processing job's progress changes without any job changing state, which is all the overview's refresh follows, so
+// while the list shows one it is also read again on the polling interval.
 function JobResults({ filters, refresh }: { filters: JobFilters; refresh: string }) {
-  const { data, error, loading } = useRefreshed(jobsUrl(filters), fetchJobs, refresh);
+  const [tick, setTick] = useState(0);
+  const { data, error, loading } = useRefreshed(jobsUrl(filters), fetchJobs, `${refresh}|${tick}`);
+  const showsProcessing = data?.jobs.some((job) => job.state === "processing") ?? false;
+  useEffect(() => {
+    if (!showsProcessing) {
+      return;
+    }
+
+    const timer = window.setInterval(() => setTick((n) => n + 1), pollIntervalMs);
+    return () => window.clearInterval(timer);
+  }, [showsProcessing]);
+
   return (
     <section aria-labelledby="results-heading" className="flex flex-col gap-3">
       <h2 id="results-heading" className="text-lg font-medium">

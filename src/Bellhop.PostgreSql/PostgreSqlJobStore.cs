@@ -2730,16 +2730,19 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         BatchId = reader.IsDBNull(first + 27) ? null : ToBatchId(reader.GetInt64(first + 27)),
         Tags = reader.GetFieldValue<string[]>(first + 28) is { Length: > 0 } tags ? Array.AsReadOnly(tags) : JobTags.None,
         CorrelationId = ReadText(reader, first + 29),
-        Progress = reader.IsDBNull(first + 30)
-            ? null
-            : new JobProgress
-            {
-                Fraction = reader.GetDouble(first + 30),
-                Message = ReadText(reader, first + 31),
-                Attempt = reader.GetInt32(first + 32),
-                ReportedAt = reader.GetFieldValue<DateTimeOffset>(first + 33),
-            },
+        Progress = ReadProgress(reader, first + 30),
     };
+
+    /// <summary>Reads a job's progress from its four columns, starting at <paramref name="first"/>; null when none was reported.</summary>
+    private static JobProgress? ReadProgress(NpgsqlDataReader reader, int first) => reader.IsDBNull(first)
+        ? null
+        : new JobProgress
+        {
+            Fraction = reader.GetDouble(first),
+            Message = ReadText(reader, first + 1),
+            Attempt = reader.GetInt32(first + 2),
+            ReportedAt = reader.GetFieldValue<DateTimeOffset>(first + 3),
+        };
 
     /// <summary>Reads a log line from the columns <see cref="StoreSql.GetJobLog"/> selects for one.</summary>
     private static JobLogLine ReadLogLine(NpgsqlDataReader reader)
@@ -2788,6 +2791,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         Attempt = reader.GetInt32(8),
         MaxAttempts = reader.GetInt32(9),
         ParentId = ReadText(reader, 10) is { } parentId ? new JobId(parentId) : null,
+        Progress = ReadProgress(reader, 11),
     };
 
     private static JobTransition ReadTransition(NpgsqlDataReader reader) => new()

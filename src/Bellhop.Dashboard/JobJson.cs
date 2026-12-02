@@ -108,10 +108,25 @@ internal static class JobJson
         writer.WriteEndObject();
     }
 
+    /// <summary>
+    /// A job in a list. Its progress is only the fraction: a list reads no payload, so it cannot mask the message, which
+    /// the job's detail shows.
+    /// </summary>
     private static void WriteSummary(Utf8JsonWriter writer, JobSummary job)
     {
         writer.WriteStartObject();
         WriteSummaryProperties(writer, job);
+        if (job.Progress is { } progress)
+        {
+            writer.WriteStartObject("progress");
+            writer.WriteNumber("fraction", CheckedFraction(progress));
+            writer.WriteEndObject();
+        }
+        else
+        {
+            writer.WriteNull("progress");
+        }
+
         writer.WriteEndObject();
     }
 
@@ -196,19 +211,19 @@ internal static class JobJson
             return;
         }
 
-        // A store that holds a fraction no report can make answers like any value this dashboard does not know.
-        if (!double.IsFinite(progress.Fraction) || progress.Fraction is < 0 or > 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(progress), progress.Fraction, "The progress is not a fraction from 0 to 1.");
-        }
-
         writer.WriteStartObject("progress");
-        writer.WriteNumber("fraction", progress.Fraction);
+        writer.WriteNumber("fraction", CheckedFraction(progress));
         WriteNullable(writer, "message", texts.Show(progress.Message));
         writer.WriteNumber("attempt", progress.Attempt);
         writer.WriteString("reportedAt", progress.ReportedAt.ToUniversalTime());
         writer.WriteEndObject();
     }
+
+    // A store that holds a fraction no report can make answers like any value this dashboard does not know.
+    private static double CheckedFraction(JobProgress progress) =>
+        double.IsFinite(progress.Fraction) && progress.Fraction is >= 0 and <= 1
+            ? progress.Fraction
+            : throw new ArgumentOutOfRangeException(nameof(progress), progress.Fraction, "The progress is not a fraction from 0 to 1.");
 
     private static void WriteLog(Utf8JsonWriter writer, JobLog log, FreeText texts)
     {

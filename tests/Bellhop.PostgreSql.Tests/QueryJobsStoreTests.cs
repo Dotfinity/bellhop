@@ -85,6 +85,14 @@ public sealed class QueryJobsStoreTests(PostgresServer server)
     public Task EachSummary_HoldsWhatGetJobReads() => RunAsync(QueryJobsChecks.EachSummary_HoldsWhatGetJobReadsAsync);
 
     [Fact]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-166")]
+    [Trait("Req", "REQ-308")]
+    [Trait("Req", "TECH-37")]
+    public Task EachSummary_HoldsTheJobsLatestProgress_ReadByCriteriaOrThroughAnIndex_AndNullWithout() =>
+        RunAsync(QueryJobsChecks.EachSummary_HoldsTheJobsLatestProgress_ReadByCriteriaOrThroughAnIndex_AndNullWithoutAsync);
+
+    [Fact]
     [Trait("Req", "REQ-308")]
     [Trait("Req", "TECH-37")]
     public Task NullArguments_AndACancelledToken_AreRefused() => RunAsync(QueryJobsChecks.NullArguments_AndACancelledToken_AreRefusedAsync);

@@ -169,7 +169,99 @@ public sealed class JobsPageBrowserTests(BrowserFixture browser)
         navigations.Should().Be(1, "the page was not reloaded");
     }
 
+    [Fact]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-308")]
+    public async Task AJobWithProgress_ShowsABarAtItsFractionWithThePercentage_AndAJobWithoutShowsNone()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var third = await ProcessingAsync(host, 1.0 / 3);
+        (await host.Store.MarkJobSucceededAsync(third.Job.Id, third.LeaseToken, "node-a", null, ct)).Should().NotBeNull();
+        var zero = await ProcessingAsync(host, 0);
+        var none = await host.InStateAsync(JobState.Enqueued);
+        var ranWithout = await host.InStateAsync(JobState.Succeeded);
+        await using var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+
+        await page.GotoAsync(JobsUrl(host));
+
+        await Expect(Rows(page)).ToHaveCountAsync(4, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
+        await ShowsBarAsync(page, third.Job.Id, 1.0 / 3, "33%");
+        await ShowsBarAsync(page, zero.Job.Id, 0, "0%");
+        foreach (var id in new[] { none, ranWithout })
+        {
+            await Expect(ProgressCell(page, id)).ToHaveTextAsync("None");
+            await Expect(Bar(page, id)).ToHaveCountAsync(0);
+        }
+
+        await Expect(page.GetByRole(AriaRole.Columnheader, new PageGetByRoleOptions { Name = "Progress", Exact = true })).ToBeVisibleAsync();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-308")]
+    [Trait("Req", "REQ-315")]
+    public async Task WhileTheListShowsAProcessingJob_ItsBarMovesWithEachReport_WithoutAReload()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        var ct = TestContext.Current.CancellationToken;
+        var run = await ProcessingAsync(host, 0.2);
+        await using var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+        var navigations = 0;
+        page.FrameNavigated += (_, frame) =>
+        {
+            if (frame == page.MainFrame)
+            {
+                Interlocked.Increment(ref navigations);
+            }
+        };
+        await page.GotoAsync(JobsUrl(host));
+        await DashboardPages.LoadedAsync(page, "stream");
+        await ShowsBarAsync(page, run.Job.Id, 0.2, "20%");
+        var overview = await host.OverviewAsync();
+
+        // A report changes no state, so the overview the list otherwise refreshes on stays the same.
+        (await host.Store.SetJobProgressAsync(run.Job.Id, run.LeaseToken, 0.65, "most of it", ct)).Should().BeTrue();
+
+        await ShowsBarAsync(page, run.Job.Id, 0.65, "65%");
+        (await host.OverviewAsync()).GetProperty("counts").GetRawText().Should().Be(
+            overview.GetProperty("counts").GetRawText(), "the bar moved on its own re-read, not on a change of the counts");
+
+        (await host.Store.SetJobProgressAsync(run.Job.Id, run.LeaseToken, 1, "done", ct)).Should().BeTrue();
+        (await host.Store.MarkJobSucceededAsync(run.Job.Id, run.LeaseToken, "node-a", null, ct)).Should().NotBeNull();
+
+        await Expect(Rows(page).First).ToContainTextAsync("Succeeded", new LocatorAssertionsToContainTextOptions { Timeout = DashboardPages.Timeout });
+        await ShowsBarAsync(page, run.Job.Id, 1, "100%");
+        navigations.Should().Be(1, "the page was not reloaded");
+    }
+
     private static string JobsUrl(BrowserHost host) => host.DashboardUrl + "#/jobs";
+
+    private static ILocator ProgressCell(IPage page, JobId id) =>
+        page.GetByTestId("jobs-table").Locator($"tr[data-job-id='{id.Value}'] [data-testid=jobs-progress]");
+
+    private static ILocator Bar(IPage page, JobId id) => ProgressCell(page, id).GetByTestId("jobs-progress-bar");
+
+    /// <summary>Waits until the row of <paramref name="id"/> shows its bar at <paramref name="fraction"/> with <paramref name="percent"/> beside it.</summary>
+    private static async Task ShowsBarAsync(IPage page, JobId id, double fraction, string percent)
+    {
+        await Expect(Bar(page, id)).ToHaveJSPropertyAsync("value", fraction, new LocatorAssertionsToHaveJSPropertyOptions { Timeout = DashboardPages.Timeout });
+        await Expect(Bar(page, id)).ToHaveJSPropertyAsync("max", 1);
+        await Expect(Bar(page, id)).ToHaveAccessibleNameAsync($"Progress of job {id.Value}");
+        await Expect(ProgressCell(page, id)).ToHaveTextAsync(percent);
+    }
+
+    /// <summary>A job claimed through the store, under a lease no test outlasts, whose run reported <paramref name="fraction"/>.</summary>
+    private static async Task<ClaimedJob> ProcessingAsync(BrowserHost host, double fraction)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var id = (await host.Store.CreateJobAsync(new NewJob("PlainJob", "{}", $"q-{Guid.NewGuid():N}"), "client", ct)).JobId;
+        var run = (await host.Store.ClaimJobByIdAsync(id, "node-a", TimeSpan.FromHours(1), ct)).Claimed!;
+        (await host.Store.SetJobProgressAsync(id, run.LeaseToken, fraction, "reported", ct)).Should().BeTrue();
+        return run;
+    }
 
     private static ILocator Rows(IPage page) => page.GetByTestId("jobs-table").Locator("tr[data-job-id]");
 

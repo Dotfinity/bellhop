@@ -64,6 +64,10 @@ internal static partial class DashboardPages
             await page.GotoAsync(jobs);
             var link = page.Locator($"tr[data-job-id='{family.Job.Value}'] a");
             await Expect(link).ToBeVisibleAsync(Visible);
+
+            // The family job's progress, so every check of the jobs list covers a row's bar as well as a row without one.
+            await Expect(page.Locator($"tr[data-job-id='{family.Job.Value}'] [data-testid=jobs-progress-bar]")).ToBeVisibleAsync();
+            await Expect(page.GetByTestId("jobs-progress").GetByText("None", new LocatorGetByTextOptions { Exact = true }).First).ToBeVisibleAsync();
             pages.Add(await link.EvaluateAsync<string>("a => a.href"));
             return pages;
         }

@@ -133,6 +133,54 @@ public sealed class DashboardJobsTests
         MemoryJobsApi.RunAsync(JobsApiChecks.AProgressWithoutAMessage_ShowsANullMessage_AndEachFractionExactlyAsync);
 
     [Fact]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-308")]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "TECH-92")]
+    public Task EverySummary_ShowsOnlyTheProgressFraction_AndNullWithout_WhileTheDetailShowsItsWholeReportOnce() =>
+        MemoryJobsApi.RunAsync(JobsApiChecks.EverySummary_ShowsOnlyTheProgressFraction_AndNullWithout_WhileTheDetailShowsItsWholeReportOnceAsync);
+
+    /// <summary>Where a summary's fraction no report can make is read, and the fraction.</summary>
+    public static TheoryData<string, double> UnshownSummaryFractions => new()
+    {
+        { "a listed job's", 1.0000001 },
+        { "a listed job's", -0.0000001 },
+        { "a listed job's", double.NaN },
+        { "a listed job's", double.PositiveInfinity },
+        { "a listed job's", double.NegativeInfinity },
+        { "a child's", 1.0000001 },
+        { "a child's", -0.0000001 },
+        { "a child's", double.NaN },
+        { "a child's", double.PositiveInfinity },
+    };
+
+    [Theory]
+    [MemberData(nameof(UnshownSummaryFractions))]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-308")]
+    [Trait("Req", "REQ-309")]
+    public async Task ASummarysFractionNoReportCanMake_Answers500PointingToTheLog_AndIsLoggedOnceAsAnError_NotAsAStoreFailure(string where, double fraction)
+    {
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient());
+        var id = await app.InStateAsync(JobState.Enqueued);
+        await app.Memory.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: id), "client", Ct);
+        app.Store.ChangeSummaries = jobs => [.. jobs.Select(j => WithProgress(j, fraction))];
+
+        (await ProblemAsync(app, where == "a child's" ? "jobs/" + id.Value : "jobs", HttpStatusCode.InternalServerError)).Should().Be(WriteFailed);
+
+        var error = app.App.Logged("DashboardJobsWriteFailed").Should().ContainSingle().Subject;
+        (error.EventId.Id, error.Level).Should().Be((3011, LogLevel.Error));
+        error.Exception.Should().BeOfType<ArgumentOutOfRangeException>("the log carries what could not be written");
+        app.App.Logged("DashboardJobsReadFailed").Should().BeEmpty("the store was read");
+        app.App.Logged("DashboardJobsReadStillFailing").Should().BeEmpty("the store was read");
+
+        app.Store.ChangeSummaries = jobs => [.. jobs.Select(j => WithProgress(j, 1))];
+        (await AnswerAsync(app, "jobs")).Status.Should().Be(HttpStatusCode.OK, "a fraction of exactly 1 is one a report makes");
+        app.Store.ChangeSummaries = jobs => [.. jobs.Select(j => WithProgress(j, 0))];
+        (await AnswerAsync(app, "jobs/" + id.Value)).Status.Should().Be(HttpStatusCode.OK, "and so is 0");
+    }
+
+    [Fact]
     [Trait("Req", "REQ-309")]
     [Trait("Req", "REQ-165")]
     public async Task ALogReadThatFindsTheJobGone_Answers404ExactlyAsForAnUnknownId()
@@ -574,6 +622,22 @@ public sealed class DashboardJobsTests
         Queue = job.Queue,
         Payload = job.Payload,
         CreatedAt = job.CreatedAt,
+        Progress = new JobProgress { Fraction = fraction, Attempt = 1, ReportedAt = OverviewApp.Start },
+    };
+
+    private static JobSummary WithProgress(JobSummary job, double fraction) => new()
+    {
+        Id = job.Id,
+        Name = job.Name,
+        State = job.State,
+        Queue = job.Queue,
+        Priority = job.Priority,
+        CreatedAt = job.CreatedAt,
+        ScheduledAt = job.ScheduledAt,
+        RetryAt = job.RetryAt,
+        Attempt = job.Attempt,
+        MaxAttempts = job.MaxAttempts,
+        ParentId = job.ParentId,
         Progress = new JobProgress { Fraction = fraction, Attempt = 1, ReportedAt = OverviewApp.Start },
     };
 

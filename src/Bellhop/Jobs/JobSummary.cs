@@ -42,4 +42,10 @@ public sealed class JobSummary
 
     /// <summary>Gets the id of the job whose execution created this one; null for a job created outside any execution.</summary>
     public JobId? ParentId { get; init; }
+
+    /// <summary>
+    /// Gets the latest progress the job's handler reported; null when none was ever reported. A store that does not read
+    /// progress for lists leaves it null.
+    /// </summary>
+    public JobProgress? Progress { get; init; }
 }

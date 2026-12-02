@@ -179,6 +179,33 @@ public sealed class DeadLettersPageBrowserTests(BrowserFixture browser)
         await Expect(page.GetByTestId("requeue")).ToHaveCountAsync(0);
     }
 
+    [Fact]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-311")]
+    public async Task ADeadLetteredJobsRow_ShowsTheProgressItsLastRunReported_AndOneWithoutShowsNone()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        var reported = (await host.Store.CreateJobAsync(new NewJob("PlainJob", "{}", "mail", maxAttempts: 1), "client", Ct)).JobId;
+        var run = (await host.Store.ClaimJobByIdAsync(reported, "node-a", TimeSpan.FromHours(1), Ct)).Claimed!;
+        (await host.Store.SetJobProgressAsync(reported, run.LeaseToken, 0.4, "stopped part-way", Ct)).Should().BeTrue();
+        (await host.Store.MarkJobFailedAsync(reported, run.LeaseToken, "node-a", BrowserHost.FamilyFailure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+            .Should().NotBeNull();
+        var without = await host.InStateAsync(JobState.DeadLettered);
+        await using var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+
+        await page.GotoAsync(DeadLettersUrl(host));
+
+        await Expect(Rows(page)).ToHaveCountAsync(2, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
+        await Expect(Progress(page, reported).GetByTestId("jobs-progress-bar")).ToHaveJSPropertyAsync("value", 0.4);
+        await Expect(Progress(page, reported)).ToHaveTextAsync("40%");
+        await Expect(Progress(page, without)).ToHaveTextAsync("None");
+        await Expect(Progress(page, without).GetByTestId("jobs-progress-bar")).ToHaveCountAsync(0);
+
+        static ILocator Progress(IPage page, JobId id) =>
+            DashboardPages.DeadLetters(page).Locator($"tr[data-job-id='{id.Value}'] [data-testid=jobs-progress]");
+    }
+
     private static string DeadLettersUrl(BrowserHost host) => host.DashboardUrl + "#/dead-letters";
 
     private static ILocator Rows(IPage page) => DashboardPages.DeadLetters(page).Locator("tr[data-job-id]");

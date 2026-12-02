@@ -1938,11 +1938,12 @@ internal sealed class StoreSql
 
     /// <summary>
     /// The columns of a job's summary in the order <see cref="PostgreSqlJobStore"/> reads them: no payload or parameters,
-    /// whose size has no bound.
+    /// whose size has no bound. The progress columns close the list, in <see cref="JobColumns"/>'s order.
     /// </summary>
     private static string SummaryColumns(string alias) =>
         $"{alias}.id, {alias}.name, {alias}.queue, {alias}.priority, {alias}.state, {alias}.created_at, " +
-        $"{alias}.scheduled_at, {alias}.retry_at, {alias}.attempt, {alias}.max_attempts, {alias}.parent_id";
+        $"{alias}.scheduled_at, {alias}.retry_at, {alias}.attempt, {alias}.max_attempts, {alias}.parent_id, " +
+        $"{alias}.progress, {alias}.progress_message, {alias}.progress_attempt, {alias}.progress_at";
 
     /// <summary>
     /// The store id an index entry's job id text names, or null when it names none: the entries take any id, and a cast

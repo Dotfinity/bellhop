@@ -3861,6 +3861,7 @@ public sealed class InMemoryJobStore : IJobStore
             Attempt = Attempt,
             MaxAttempts = MaxAttempts,
             ParentId = ParentId,
+            Progress = Progress,
         };
 
         public JobInfo ToInfo() => new()

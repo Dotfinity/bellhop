@@ -281,6 +281,41 @@ public sealed class DashboardEndpointTests
 
     [Fact]
     [Trait("Req", "TECH-92")]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-308")]
+    public async Task TheJobsList_AndADetailsChildren_WithProgressAndWithout_AnswerWithTheDocumentedProperties()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), recordingStore: false);
+        await app.StartAsync();
+        var store = app.App.Services.GetRequiredService<IJobStore>();
+        var (logged, _) = await JobsApiChecks.LoggedJobAsync(store);
+        var child = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: logged), "client", ct)).JobId;
+        var run = (await store.ClaimJobByIdAsync(child, "node-a", TimeSpan.FromMinutes(1), ct)).Claimed!;
+        (await store.SetJobProgressAsync(child, run.LeaseToken, 0.25, "a quarter", ct)).Should().BeTrue();
+        await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", parentId: logged), "client", ct);
+        var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
+        var schemas = document.GetProperty("components").GetProperty("schemas");
+        Func<string, JsonElement> schemaOf = path => Resolve(
+            document.GetProperty("paths").GetProperty(path).GetProperty("get").GetProperty("responses").GetProperty("200")
+                .GetProperty("content").GetProperty("application/json").GetProperty("schema"),
+            schemas);
+
+        var list = await Json.ReadAsync(await app.GetAsync("/jobs/api/jobs"));
+        var detail = await Json.ReadAsync(await app.GetAsync("/jobs/api/jobs/" + logged.Value));
+
+        list.GetProperty("jobs").EnumerateArray().Select(j => j.GetProperty("progress").ValueKind).Should().Contain(
+            [JsonValueKind.Object, JsonValueKind.Null], "the walk below reaches a listed progress and a listed null");
+        detail.GetProperty("children").EnumerateArray().Select(j => j.GetProperty("progress").ValueKind).Should().Contain(
+            [JsonValueKind.Object, JsonValueKind.Null], "the walk below reaches a child's progress and a child's null");
+        ShouldMatch(list, schemaOf("/jobs"), schemas, "the jobs list");
+        ShouldMatch(detail, schemaOf("/jobs/{id}"), schemas, "a detail with children");
+        var fraction = schemas.GetProperty("JobSummaryProgress").GetProperty("properties").GetProperty("fraction");
+        (fraction.GetProperty("minimum").GetDouble(), fraction.GetProperty("maximum").GetDouble()).Should().Be((0, 1), "the document bounds the fraction as the dashboard does");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-92")]
     public async Task EveryJsonAnswer_AProblemIncluded_TellsTheBrowserNotToSniffItsType()
     {
         await using var app = TestApp.Create(

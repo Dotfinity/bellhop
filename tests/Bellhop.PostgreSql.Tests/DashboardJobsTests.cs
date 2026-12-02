@@ -131,5 +131,13 @@ public sealed class DashboardJobsTests(PostgresServer server)
     public Task AProgressWithoutAMessage_ShowsANullMessage_AndEachFractionExactly() =>
         RunAsync(JobsApiChecks.AProgressWithoutAMessage_ShowsANullMessage_AndEachFractionExactlyAsync);
 
+    [Fact]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-308")]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "TECH-37")]
+    public Task EverySummary_ShowsOnlyTheProgressFraction_AndNullWithout_WhileTheDetailShowsItsWholeReportOnce() =>
+        RunAsync(JobsApiChecks.EverySummary_ShowsOnlyTheProgressFraction_AndNullWithout_WhileTheDetailShowsItsWholeReportOnceAsync);
+
     private Task RunAsync(Func<JobsApi, Task> check) => PostgresJobsApi.RunAsync(server, check);
 }

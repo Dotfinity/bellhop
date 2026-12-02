@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { JobLink } from "@/components/job-link";
+import { ProgressBar } from "@/components/progress-bar";
 import { StateBadge } from "@/components/state-badge";
 import { TextLink } from "@/components/text-link";
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +19,6 @@ import {
 } from "@/lib/api";
 import {
   detachmentNote,
-  formatPercent,
   formatUtc,
   formatUtcMillis,
   logLevelLabel,
@@ -484,17 +484,7 @@ function Progress({ progress }: { progress: JobProgress | null }) {
         <Empty>No progress was reported for this job.</Empty>
       ) : (
         <div className="flex flex-col gap-2 rounded-xl border p-4">
-          <div className="flex items-center gap-3">
-            {/* A native bar: the dashboard's Content-Security-Policy allows no inline style to size a drawn one. */}
-            <progress
-              data-testid="job-progress-bar"
-              aria-labelledby="progress-heading"
-              max={1}
-              value={progress.fraction}
-              className="h-2 w-full appearance-none overflow-hidden rounded-full bg-muted [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
-            />
-            <span className="w-12 shrink-0 text-right font-medium tabular-nums">{formatPercent(progress.fraction)}</span>
-          </div>
+          <ProgressBar fraction={progress.fraction} testId="job-progress-bar" labelledBy="progress-heading" />
           {progress.message !== null && progress.message !== "" && (
             <p data-testid="job-progress-message" className="break-words whitespace-pre-wrap">
               {progress.message}

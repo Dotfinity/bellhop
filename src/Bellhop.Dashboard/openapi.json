@@ -1214,7 +1214,8 @@
           "createdAt",
           "scheduledAt",
           "retryAt",
-          "parentId"
+          "parentId",
+          "progress"
         ],
         "properties": {
           "id": {
@@ -1272,12 +1273,39 @@
               "null"
             ],
             "description": "The id of the job whose execution created this one; null for a job created outside any execution."
+          },
+          "progress": {
+            "description": "How far the job's handler said it got in its latest progress report, from any attempt; null when none was reported. The report's message is shown only in the job's detail.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobSummaryProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "JobSummaryProgress": {
+        "type": "object",
+        "description": "A job's latest progress report as a list shows it.",
+        "additionalProperties": false,
+        "required": [
+          "fraction"
+        ],
+        "properties": {
+          "fraction": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "How much of the work was done, from 0 to 1."
           }
         }
       },
       "JobDetail": {
         "type": "object",
-        "description": "A job as its detail page shows it: the JobSummary's properties and more.",
+        "description": "A job as its detail page shows it: the JobSummary's properties, with the whole progress report in place of its fraction, and more.",
         "additionalProperties": false,
         "required": [
           "id",

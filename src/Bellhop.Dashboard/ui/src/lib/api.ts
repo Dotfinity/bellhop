@@ -113,6 +113,8 @@ export interface JobSummary {
   scheduledAt: string | null;
   retryAt: string | null;
   parentId: string | null;
+  // Only the fraction: a list cannot mask the report's message, which the job's detail shows.
+  progress: { fraction: number } | null;
 }
 
 export interface JobListPage {
@@ -173,7 +175,7 @@ export interface JobLog {
   truncated: boolean;
 }
 
-export interface JobDetail extends JobSummary {
+export interface JobDetail extends Omit<JobSummary, "progress"> {
   cancellationRequested: boolean;
   payload: string;
   parameters: { key: string; value: string }[];
