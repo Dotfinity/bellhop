@@ -120,7 +120,7 @@ internal sealed partial class RedisJobStore
             read = true;
             if (!reply.IsNull)
             {
-                return Claimed(reply, now);
+                return Claimed(reply, now, generation);
             }
 
             // The pause holds for every candidate.
@@ -155,10 +155,10 @@ internal sealed partial class RedisJobStore
         var candidate = new Candidate(
             jobId.Value, (string)fields[1]!, (int)RedisText.ParseInteger((string)fields[2]!), (string?)fields[3], (string?)fields[4], fields[5] == "1");
         var call = ClaimCall("id", node, leaseDuration, null, now, [candidate]);
-        var (_, reply) = await EvaluateObservedAsync(RedisScripts.ClaimJob, database, call, now).ConfigureAwait(false);
+        var (generation, reply) = await EvaluateObservedAsync(RedisScripts.ClaimJob, database, call, now).ConfigureAwait(false);
         if (reply.Resp2Type == ResultType.Array)
         {
-            return new JobClaimById(Claimed(reply, now));
+            return new JobClaimById(Claimed(reply, now, generation));
         }
 
         // The pause after a reset stops every claim of the store, as a processing control does.
@@ -224,14 +224,21 @@ internal sealed partial class RedisJobStore
         }
     }
 
-    /// <summary>The job a claim script claimed, with its token and how long it waited since it last entered Enqueued.</summary>
-    private static ClaimedJob Claimed(RedisResult reply, long now)
+    /// <summary>
+    /// The job a claim script claimed, with its token and how long it waited since it last entered Enqueued. The store
+    /// remembers the run with the generation read of <paramref name="claimRead"/>, the claim's script, and the node's epoch
+    /// now that the reply was taken in.
+    /// </summary>
+    private ClaimedJob Claimed(RedisResult reply, long now, RedisGenerationRead claimRead)
     {
         var parts = (RedisResult[])reply!;
         var record = RedisJobRecord.From((string)parts[0]!, parts[1])!;
+        var token = record[RedisJobFields.LeaseToken]!;
+        _runs.Remember(
+            token, new RedisRun(record, claimRead.Marker, claimRead.LastReset, _generation.Epoch, record.IntegerOf(RedisJobFields.LeaseExpiresAt)!.Value));
         var enqueued = record.IntegerOf(RedisJobFields.EnqueuedAt) ?? now;
         var waited = now > enqueued ? TimeSpan.FromTicks((now - enqueued) * TimeSpan.TicksPerMicrosecond) : TimeSpan.Zero;
-        return new ClaimedJob(record.ToJobInfo(), record[RedisJobFields.LeaseToken]!, waited);
+        return new ClaimedJob(record.ToJobInfo(), token, waited);
     }
 
     /// <summary>Throws when the store's time plus <paramref name="duration"/> is past the latest representable time.</summary>

@@ -26,6 +26,9 @@ internal sealed class RedisJobRecord
 
     public int Priority => int.Parse(Get(RedisJobFields.Priority), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
 
+    /// <summary>Every field read, by name.</summary>
+    public IReadOnlyDictionary<string, string> Fields => _fields;
+
     /// <summary>A field's value, or null when the hash does not have it.</summary>
     public string? this[string field] => _fields.GetValueOrDefault(field);
 

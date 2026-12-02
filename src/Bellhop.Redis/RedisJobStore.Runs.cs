@@ -42,7 +42,14 @@ internal sealed partial class RedisJobStore
         call.Add(RedisText.Microseconds(leaseDuration));
         AddGeneration(call);
         var (_, reply) = await EvaluateObservedAsync(RedisScripts.RenewLease, database, call, now).ConfigureAwait(false);
-        return reply.IsNull ? null : RedisText.Time(RedisText.ParseInteger((string)reply!));
+        if (reply.IsNull)
+        {
+            return null;
+        }
+
+        var renewed = RedisText.ParseInteger((string)reply!);
+        _runs.Renewed(leaseToken, renewed);
+        return RedisText.Time(renewed);
     }
 
     /// <inheritdoc/>
@@ -274,7 +281,8 @@ internal sealed partial class RedisJobStore
     /// <summary>
     /// Ends one run held under <paramref name="leaseToken"/>: reads the job's fields that name its keys, then runs the
     /// end-runs script. Null, with nothing changed, when the job is unknown, not processing, held under another token,
-    /// or its cancellation decides otherwise.
+    /// or its cancellation decides otherwise. The store forgets the run once the call has a reply that ends it or shows it
+    /// is no longer this run's to end.
     /// </summary>
     private async Task<ResolvedContinuations?> EndRunAsync(
         IDatabase database,
@@ -300,13 +308,22 @@ internal sealed partial class RedisJobStore
         var fields = await fieldsRead.ConfigureAwait(false);
         if (fields[1] != leaseToken || RunEndOf(mode, jobId.Value, fields, leaseToken, middle) is not { } end)
         {
+            _runs.Forget(leaseToken);
             return null;
         }
 
         var reply = await EndRunsAsync(
             database, now, [end with { Parameters = parameters, Result = result, RetryAt = retryAt, RefusedByCancellation = refusedByCancellation }], node, ct, plan)
             .ConfigureAwait(false);
-        return ((RedisResult[])reply[0]!).Length == 0 ? null : Resolved(reply[1]);
+        var ended = ((RedisResult[])reply[0]!).Length != 0;
+
+        // A requested cancellation that refused the end leaves the run held, and its caller cancels it next.
+        if (ended || !refusedByCancellation)
+        {
+            _runs.Forget(leaseToken);
+        }
+
+        return ended ? Resolved(reply[1]) : null;
     }
 
     /// <summary>The end of a run as the script takes it, from the job's fields; null when the job is not processing.</summary>

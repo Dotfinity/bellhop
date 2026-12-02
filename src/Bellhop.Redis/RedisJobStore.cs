@@ -86,6 +86,7 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
     private readonly RedisWakeups _wakeups;
     private readonly double _memoryDegradedShare;
     private readonly RedisGeneration _generation;
+    private readonly RedisRuns _runs = new();
     private int _disposed;
 
     /// <summary>Creates the store for a namespace. Does no I/O: the first call connects.</summary>
@@ -193,6 +194,9 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
 
     /// <summary>What this node knows of the generation marker, and the reconciliation it runs after a reset.</summary>
     internal RedisGeneration Generation => _generation;
+
+    /// <summary>The runs this store claimed and has not seen end, which a reset may have erased the records of.</summary>
+    internal RedisRuns Runs => _runs;
 
     /// <inheritdoc/>
     /// <remarks>Read with TIME from the server that owns the namespace's keys; microsecond precision.</remarks>
