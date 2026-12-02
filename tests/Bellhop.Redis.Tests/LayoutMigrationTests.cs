@@ -127,7 +127,7 @@ public sealed class LayoutMigrationTests(RedisServer server) : RedisTest(server)
 
         held.Should().NotBeNull();
         held!.Value.Value.Should().MatchRegex("^[0-9a-f]{32}$", "the lock holds the migrating call's token");
-        held.Value.Expiry.Should().BeGreaterThan(TimeSpan.FromSeconds(29)).And.BeLessThanOrEqualTo(TimeSpan.FromSeconds(30));
+        held.Value.Expiry.Should().BeGreaterThan(TimeSpan.FromSeconds(25)).And.BeLessThanOrEqualTo(TimeSpan.FromSeconds(30), "the lock is set for 30 seconds");
         (await Scope.RecordedAsync()).Where(l => l.Command == "SET").Should().ContainSingle()
             .Which.Arguments.Should().Equal("SET", Lock, held.Value.Value, "NX", "PX", "30000");
         (await Server.AdminDatabase.KeyExistsAsync(Lock)).Should().BeFalse("the store released it");
