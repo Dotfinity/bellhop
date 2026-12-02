@@ -15,9 +15,12 @@ namespace Bellhop.Redis;
 /// arrived while nothing listened.
 /// </para>
 /// <para>
-/// A failed subscription leaves the waits waiting, which the caller's polling bounds, and the next wait tries again.
-/// StackExchange.Redis subscribes again by itself when its subscription connection returns; the loss and the return are
-/// logged.
+/// Every change of the subscriptions (the first subscription, a claim's new queues, the undoing of a failure, the
+/// release at dispose) runs as one step of a chain, after the one before has ended, so no change overtakes another. A
+/// failed first subscription is undone whole and the next wait tries again; a queue whose subscription failed is tried
+/// again by the next claim from it, and the namespace's channel is kept until every claimed queue's is subscribed.
+/// Meanwhile the caller's polling bounds the waits. StackExchange.Redis subscribes again by itself when its subscription
+/// connection returns; the loss and the return are logged.
 /// </para>
 /// </remarks>
 internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
@@ -27,13 +30,20 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
     private readonly HashSet<string> _queues = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _subscribed = new(StringComparer.Ordinal);
     private readonly List<TaskCompletionSource> _waiters = [];
     private readonly Action<RedisChannel, RedisValue> _handler;
-    private Task? _subscribing;
+
+    // The queues, and the two flags below, whose channel the handler may be on: set before the SUBSCRIBE is sent (the
+    // client adds the handler before it sends one, and keeps it when the send fails) and cleared once it is taken off.
+    private readonly HashSet<string> _subscribed = new(StringComparer.Ordinal);
+    private bool _controlsSubscribed;
+    private bool _namespaceSubscribed;
+
+    private Task _changes = Task.CompletedTask;
     private ISubscriber? _subscriber;
     private IConnectionMultiplexer? _multiplexer;
-    private bool _namespaceSubscribed;
+    private bool _subscribing;
+    private bool _changeQueued;
     private bool _pending;
     private bool _disposed;
 
@@ -48,28 +58,22 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
     /// <summary>Notes the queues a claim searched, so later waits end on their wake channels.</summary>
     public void Claimed(IReadOnlyList<string> queues)
     {
-        List<string>? subscribe = null;
-        var leaveNamespace = false;
-        ISubscriber? subscriber;
         lock (_gate)
         {
+            var unsubscribed = false;
             foreach (var queue in queues)
             {
                 _queues.Add(queue);
+                unsubscribed |= !_subscribed.Contains(queue);
             }
 
-            subscriber = _subscriber;
-            if (subscriber is null)
+            // Before the first subscription is queued there is nothing to change: it subscribes to every noted queue.
+            if (unsubscribed && _subscribing && !_changeQueued && !_disposed)
             {
-                return;
+                _changeQueued = true;
+                Then(ChangeAsync);
             }
-
-            subscribe = Unsubscribed();
-            leaveNamespace = subscribe.Count > 0 && _namespaceSubscribed;
-            _namespaceSubscribed &= !leaveNamespace;
         }
-
-        _ = ChangeSubscriptionsAsync(subscriber, subscribe, leaveNamespace);
     }
 
     /// <summary>Completes when work may have arrived since the last wait completed; never fails but for <paramref name="ct"/>.</summary>
@@ -80,7 +84,12 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            _subscribing ??= Task.Run(SubscribeAsync, CancellationToken.None);
+            if (!_subscribing)
+            {
+                _subscribing = true;
+                Then(SubscribeAsync);
+            }
+
             if (_pending)
             {
                 _pending = false;
@@ -94,56 +103,29 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
         return WaitAsync(waiter, ct);
     }
 
+    /// <summary>
+    /// Cancels the waits and takes the handler off every channel, after any change still running; on a multiplexer the
+    /// connection owns, which is disposed next, the release goes on after this returns.
+    /// </summary>
     public async ValueTask DisposeAsync()
     {
-        if (TakeForDispose() is not { } subscriber)
+        if (BeginDispose() is { } release)
         {
-            return;
-        }
-
-        try
-        {
-            foreach (var channel in subscriber.Channels)
-            {
-                await subscriber.Subscriber.UnsubscribeAsync(channel, _handler).ConfigureAwait(false);
-            }
-        }
-        catch (RedisException exception)
-        {
-            RedisLog.WakeupsNotUnsubscribed(_logger, exception);
+            await release.ConfigureAwait(false);
         }
     }
 
     /// <summary>As <see cref="DisposeAsync"/>.</summary>
-    public void Dispose()
-    {
-        if (TakeForDispose() is not { } subscriber)
-        {
-            return;
-        }
-
-        try
-        {
-            foreach (var channel in subscriber.Channels)
-            {
-                subscriber.Subscriber.Unsubscribe(channel, _handler);
-            }
-        }
-        catch (RedisException exception)
-        {
-            RedisLog.WakeupsNotUnsubscribed(_logger, exception);
-        }
-    }
+    public void Dispose() =>
+        // As the subscriber's own synchronous UNSUBSCRIBE would block; no step of the chain needs the caller's thread.
+        BeginDispose()?.GetAwaiter().GetResult();
 
     /// <summary>
-    /// Marks the wake-ups disposed and cancels the waits; returns the channels to take the handler off, when the
-    /// multiplexer is the application's and so keeps running.
+    /// Marks the wake-ups disposed, cancels the waits and queues the release; returns it when the multiplexer is the
+    /// application's and so keeps running with whatever is left on it.
     /// </summary>
-    private (ISubscriber Subscriber, List<RedisChannel> Channels)? TakeForDispose()
+    private Task? BeginDispose()
     {
-        ISubscriber? subscriber;
-        IConnectionMultiplexer? multiplexer;
-        List<RedisChannel> channels;
         lock (_gate)
         {
             if (_disposed)
@@ -152,29 +134,24 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
             }
 
             _disposed = true;
-            subscriber = _subscriber;
-            multiplexer = _multiplexer;
-            channels = [_keys.ControlsChannel, .. _subscribed.Select(_keys.QueueChannel)];
-            if (_namespaceSubscribed)
-            {
-                channels.Add(_keys.NamespaceChannel);
-            }
-
             foreach (var waiter in _waiters)
             {
                 waiter.TrySetCanceled();
             }
 
             _waiters.Clear();
+            var release = Then(ReleaseAsync);
+            return _connection.OwnsMultiplexer ? null : release;
         }
+    }
 
-        if (multiplexer is not null)
-        {
-            multiplexer.ConnectionFailed -= OnConnectionFailed;
-            multiplexer.ConnectionRestored -= OnConnectionRestored;
-        }
-
-        return subscriber is null || _connection.OwnsMultiplexer ? null : (subscriber, channels);
+    /// <summary>Queues <paramref name="step"/> after every change queued before it; under the gate. A step never fails.</summary>
+    private Task Then(Func<Task> step)
+    {
+        _changes = _changes
+            .ContinueWith(_ => step(), CancellationToken.None, TaskContinuationOptions.DenyChildAttach, TaskScheduler.Default)
+            .Unwrap();
+        return _changes;
     }
 
     private async Task WaitAsync(TaskCompletionSource waiter, CancellationToken ct)
@@ -192,15 +169,13 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
         }
     }
 
+    /// <summary>The first subscription: the controls channel, the connection events, then the noted channels.</summary>
     private async Task SubscribeAsync()
     {
         try
         {
             var multiplexer = await _connection.GetMultiplexerAsync(CancellationToken.None).ConfigureAwait(false);
             var subscriber = multiplexer.GetSubscriber();
-            await subscriber.SubscribeAsync(_keys.ControlsChannel, _handler).ConfigureAwait(false);
-            List<string> subscribe;
-            bool joinNamespace;
             lock (_gate)
             {
                 if (_disposed)
@@ -208,67 +183,178 @@ internal sealed class RedisWakeups : IAsyncDisposable, IDisposable
                     return;
                 }
 
-                _subscriber = subscriber;
                 _multiplexer = multiplexer;
-                subscribe = Unsubscribed();
-                joinNamespace = _queues.Count == 0;
-                _namespaceSubscribed = joinNamespace;
+                _subscriber = subscriber;
+                _controlsSubscribed = true;
             }
 
             multiplexer.ConnectionFailed += OnConnectionFailed;
             multiplexer.ConnectionRestored += OnConnectionRestored;
-            if (joinNamespace)
-            {
-                await subscriber.SubscribeAsync(_keys.NamespaceChannel, _handler).ConfigureAwait(false);
-            }
-
-            foreach (var queue in subscribe)
-            {
-                await subscriber.SubscribeAsync(_keys.QueueChannel(queue), _handler).ConfigureAwait(false);
-            }
-
-            // Work may have arrived before anything listened.
-            Wake();
+            await subscriber.SubscribeAsync(_keys.ControlsChannel, _handler).ConfigureAwait(false);
+            await ApplyAsync(subscriber).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or ObjectDisposedException or TimeoutException)
+        catch (Exception exception)
         {
-            RedisLog.WakeupsNotSubscribed(_logger, exception);
+            bool disposed;
             lock (_gate)
             {
-                _subscriber = null;
-                _subscribing = null;
-                _subscribed.Clear();
+                disposed = _disposed;
             }
+
+            if (!disposed)
+            {
+                RedisLog.WakeupsNotSubscribed(_logger, exception);
+            }
+
+            // Undone whole, so the next try adds no second handler or event handler.
+            await ReleaseAsync().ConfigureAwait(false);
+            lock (_gate)
+            {
+                _subscribing = false;
+            }
+
+            return;
+        }
+
+        // Work may have arrived before anything listened.
+        Wake();
+    }
+
+    /// <summary>A later change: the channels of the queues claims noted since the last change.</summary>
+    private async Task ChangeAsync()
+    {
+        ISubscriber? subscriber;
+        lock (_gate)
+        {
+            _changeQueued = false;
+            subscriber = _disposed ? null : _subscriber;
+        }
+
+        if (subscriber is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await ApplyAsync(subscriber).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            // The failed queues stay noted and unsubscribed, so the next claim from them tries again.
+            RedisLog.WakeupsNotSubscribed(_logger, exception);
         }
     }
 
-    private async Task ChangeSubscriptionsAsync(ISubscriber subscriber, List<string> subscribe, bool leaveNamespace)
+    /// <summary>
+    /// Subscribes to the noted queues' channels not subscribed yet, then joins the namespace's channel when no queue is
+    /// noted, or leaves it once every noted queue's channel is subscribed. A queue whose SUBSCRIBE fails, and the rest,
+    /// is left unsubscribed and the failure thrown.
+    /// </summary>
+    private async Task ApplyAsync(ISubscriber subscriber)
+    {
+        List<string> subscribe;
+        bool joinNamespace;
+        lock (_gate)
+        {
+            subscribe = _queues.Where(q => !_subscribed.Contains(q)).ToList();
+            _subscribed.UnionWith(subscribe);
+            joinNamespace = _queues.Count == 0;
+        }
+
+        for (var i = 0; i < subscribe.Count; i++)
+        {
+            var channel = _keys.QueueChannel(subscribe[i]);
+            try
+            {
+                await subscriber.SubscribeAsync(channel, _handler).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                await UnsubscribeAsync(subscriber, channel).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    _subscribed.ExceptWith(subscribe.Skip(i));
+                }
+
+                throw;
+            }
+        }
+
+        if (joinNamespace && !_namespaceSubscribed)
+        {
+            _namespaceSubscribed = true;
+            await subscriber.SubscribeAsync(_keys.NamespaceChannel, _handler).ConfigureAwait(false);
+        }
+        else if (!joinNamespace && _namespaceSubscribed)
+        {
+            // The client takes the handler off before it sends the UNSUBSCRIBE, so it is off even when that fails.
+            _namespaceSubscribed = false;
+            await UnsubscribeAsync(subscriber, _keys.NamespaceChannel).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Takes the handler off every channel it may be on and the event handlers off the multiplexer, and forgets the
+    /// subscriber; a disposed store's own multiplexer, disposed with it, takes its subscriptions along. Never fails.
+    /// </summary>
+    private async Task ReleaseAsync()
+    {
+        ISubscriber? subscriber;
+        IConnectionMultiplexer? multiplexer;
+        List<RedisChannel> channels = [];
+        bool unsubscribe;
+        lock (_gate)
+        {
+            subscriber = _subscriber;
+            multiplexer = _multiplexer;
+            _subscriber = null;
+            _multiplexer = null;
+            if (_controlsSubscribed)
+            {
+                channels.Add(_keys.ControlsChannel);
+            }
+
+            if (_namespaceSubscribed)
+            {
+                channels.Add(_keys.NamespaceChannel);
+            }
+
+            channels.AddRange(_subscribed.Select(_keys.QueueChannel));
+            _controlsSubscribed = false;
+            _namespaceSubscribed = false;
+            _subscribed.Clear();
+            unsubscribe = !(_disposed && _connection.OwnsMultiplexer);
+        }
+
+        if (multiplexer is not null)
+        {
+            multiplexer.ConnectionFailed -= OnConnectionFailed;
+            multiplexer.ConnectionRestored -= OnConnectionRestored;
+        }
+
+        if (subscriber is null || !unsubscribe)
+        {
+            return;
+        }
+
+        foreach (var channel in channels)
+        {
+            await UnsubscribeAsync(subscriber, channel).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Takes the handler off <paramref name="channel"/>; a failure is logged, not thrown.</summary>
+    private async Task UnsubscribeAsync(ISubscriber subscriber, RedisChannel channel)
     {
         try
         {
-            foreach (var queue in subscribe)
-            {
-                await subscriber.SubscribeAsync(_keys.QueueChannel(queue), _handler).ConfigureAwait(false);
-            }
-
-            if (leaveNamespace)
-            {
-                await subscriber.UnsubscribeAsync(_keys.NamespaceChannel, _handler).ConfigureAwait(false);
-            }
+            await subscriber.UnsubscribeAsync(channel, _handler).ConfigureAwait(false);
         }
-        catch (Exception exception) when (exception is RedisException or ObjectDisposedException or TimeoutException)
+        catch (Exception exception)
         {
-            // The queues stay noted, and the store's polling finds their work meanwhile.
-            RedisLog.WakeupsNotSubscribed(_logger, exception);
+            RedisLog.WakeupsNotUnsubscribed(_logger, exception);
         }
-    }
-
-    /// <summary>The noted queues not yet subscribed to, marked subscribed; under the gate.</summary>
-    private List<string> Unsubscribed()
-    {
-        var subscribe = _queues.Where(q => !_subscribed.Contains(q)).ToList();
-        _subscribed.UnionWith(subscribe);
-        return subscribe;
     }
 
     private void Wake()

@@ -29,11 +29,11 @@ internal static partial class RedisLog
 
     [LoggerMessage(EventId = 4304, EventName = "WakeupsNotSubscribed", Level = LogLevel.Warning,
         Message = "This node could not subscribe to the Redis store's wake-up channels. It finds new work by polling, and " +
-            "tries to subscribe again when it next waits for work.")]
+            "tries to subscribe again when it next waits for work, or, for a queue's channel, when it next claims from the queue.")]
     public static partial void WakeupsNotSubscribed(ILogger logger, Exception exception);
 
     [LoggerMessage(EventId = 4305, EventName = "WakeupsNotUnsubscribed", Level = LogLevel.Warning,
-        Message = "The Redis store could not take its wake-up subscriptions off the application's multiplexer as it was " +
-            "disposed. They end with the multiplexer; until then, their messages are ignored.")]
+        Message = "The Redis store could not send the UNSUBSCRIBE of a wake-up channel, after a failed subscription or as " +
+            "it was disposed. The subscription ends with the multiplexer's subscription connection; until then, its messages are ignored.")]
     public static partial void WakeupsNotUnsubscribed(ILogger logger, Exception exception);
 }
