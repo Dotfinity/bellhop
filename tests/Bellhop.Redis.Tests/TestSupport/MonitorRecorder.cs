@@ -1,3 +1,4 @@
+using System.Net.Security;
 using System.Net.Sockets;
 using System.Text;
 
@@ -16,6 +17,7 @@ namespace Bellhop.Redis.Tests.TestSupport;
 internal sealed class MonitorRecorder : IAsyncDisposable
 {
     private readonly TcpClient _client;
+    private readonly Stream _stream;
     private readonly List<MonitorLine> _lines = [];
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _stop = new();
@@ -23,7 +25,11 @@ internal sealed class MonitorRecorder : IAsyncDisposable
     private Exception? _failure;
     private int _trimmed;
 
-    private MonitorRecorder(TcpClient client) => _client = client;
+    private MonitorRecorder(TcpClient client, Stream stream)
+    {
+        _client = client;
+        _stream = stream;
+    }
 
     /// <summary>How many lines it has recorded.</summary>
     public int Count
@@ -38,18 +44,34 @@ internal sealed class MonitorRecorder : IAsyncDisposable
     }
 
     /// <summary>Connects, authenticates when a password is given, and starts MONITOR.</summary>
-    public static async Task<MonitorRecorder> StartAsync(string host, int port, string? password, CancellationToken ct)
+    public static Task<MonitorRecorder> StartAsync(string host, int port, string? password, CancellationToken ct) =>
+        StartAsync(host, port, user: null, password, tls: null, ct);
+
+    /// <summary>
+    /// Connects, over TLS when <paramref name="tls"/> is given, authenticates as <paramref name="user"/> (the default user
+    /// when null) when a password is given, and starts MONITOR.
+    /// </summary>
+    /// <param name="tls">The name the server's certificate must carry and the check of the certificate; null for no TLS.</param>
+    public static async Task<MonitorRecorder> StartAsync(
+        string host, int port, string? user, string? password, (string Host, RemoteCertificateValidationCallback? Validation)? tls, CancellationToken ct)
     {
         var client = new TcpClient { NoDelay = true };
         try
         {
             await client.ConnectAsync(host, port, ct);
-            var recorder = new MonitorRecorder(client);
-            var stream = client.GetStream();
+            Stream stream = client.GetStream();
+            if (tls is { } secure)
+            {
+                var ssl = new SslStream(stream, leaveInnerStreamOpen: false);
+                stream = ssl;
+                await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = secure.Host, RemoteCertificateValidationCallback = secure.Validation }, ct);
+            }
+
+            var recorder = new MonitorRecorder(client, stream);
             var reader = new StreamReader(stream, Encoding.Latin1, detectEncodingFromByteOrderMarks: false, bufferSize: 1 << 16);
             if (password is not null)
             {
-                await SendAsync(stream, ct, "AUTH", password);
+                await SendAsync(stream, ct, user is null ? ["AUTH", password] : ["AUTH", user, password]);
                 await ExpectOkAsync(reader, "AUTH", ct);
             }
 
@@ -135,6 +157,7 @@ internal sealed class MonitorRecorder : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _stop.CancelAsync();
+        await _stream.DisposeAsync();
         _client.Dispose();
         try
         {
@@ -176,7 +199,7 @@ internal sealed class MonitorRecorder : IAsyncDisposable
         }
     }
 
-    private static async Task SendAsync(NetworkStream stream, CancellationToken ct, params string[] arguments)
+    private static async Task SendAsync(Stream stream, CancellationToken ct, params string[] arguments)
     {
         var command = new StringBuilder();
         command.Append('*').Append(arguments.Length).Append("\r\n");

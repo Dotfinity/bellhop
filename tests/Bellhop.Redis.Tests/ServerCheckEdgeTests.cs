@@ -20,7 +20,7 @@ public sealed class ServerCheckEdgeTests(RedisServer server) : RedisTest(server)
     public async Task RunningNodeWhoseReconnectionFindsEvalRefused_FailsEachCall_LogsOnce_AndKeepsRunning_UntilEvalIsBack()
     {
         var user = Scope.Stem + "-loses-eval";
-        await Server.AdminServer.ExecuteAsync("ACL", "SETUSER", user, "on", ">" + SecretScan.CanaryPassword, "~*", "&*", "+@all");
+        await Server.SetUserAsync(user, SecretScan.CanaryPassword, "~*", "&*", "+@all");
         try
         {
             var connectionString = Scope.ConnectionString("user=" + user);
@@ -28,13 +28,13 @@ public sealed class ServerCheckEdgeTests(RedisServer server) : RedisTest(server)
             await host.StartAsync();
             var store = (RedisJobStore)host.Store;
 
-            await Server.AdminServer.ExecuteAsync("ACL", "SETUSER", user, "-eval", "-evalsha");
+            await Server.SetUserAsync(user, SecretScan.CanaryPassword, "-eval", "-evalsha");
             await Reconnections.KillAndReconnectAsync(Server.AdminServer, Reconnections.ClientName(connectionString), await store.Connection.GetMultiplexerAsync(Ct));
             var first = await FluentActions.Awaiting(() => store.GetSchemaAsync(Ct)).Should().ThrowAsync<StoreServerRefusedException>();
             await FluentActions.Awaiting(() => store.GetSchemaAsync(Ct)).Should().ThrowAsync<StoreServerRefusedException>();
             var refused = (store.Readiness.State, host.Host.Node().State);
 
-            await Server.AdminServer.ExecuteAsync("ACL", "SETUSER", user, "+eval", "+evalsha");
+            await Server.SetUserAsync(user, SecretScan.CanaryPassword, "+eval", "+evalsha");
             await store.GetSchemaAsync(Ct);
 
             first.Which.Message.Should().Contain("EVAL").And.Contain("EVALSHA").And.NotContain("--lua");
@@ -48,7 +48,7 @@ public sealed class ServerCheckEdgeTests(RedisServer server) : RedisTest(server)
         }
         finally
         {
-            await Server.AdminServer.ExecuteAsync("ACL", "DELUSER", user);
+            await Server.DeleteUserAsync(user);
         }
     }
 

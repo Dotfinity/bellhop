@@ -84,7 +84,7 @@ public sealed class WakeupTests(RedisServer server) : RedisTest(server)
     {
         var user = $"bt-{Guid.NewGuid():N}";
         var password = Guid.NewGuid().ToString("N");
-        await Server.AdminServer.ExecuteAsync("ACL", "SETUSER", user, "on", ">" + password, "~*", "&*", "+@all", "-blmove");
+        await Server.SetUserAsync(user, password, "~*", "&*", "+@all", "-blmove");
         try
         {
             ((string?)await Server.AdminServer.ExecuteAsync("ACL", "DRYRUN", user, "BLMOVE", "a", "b", "LEFT", "RIGHT", "0"))
@@ -113,7 +113,7 @@ public sealed class WakeupTests(RedisServer server) : RedisTest(server)
         }
         finally
         {
-            await Server.AdminServer.ExecuteAsync("ACL", "DELUSER", user);
+            await Server.DeleteUserAsync(user);
         }
     }
 

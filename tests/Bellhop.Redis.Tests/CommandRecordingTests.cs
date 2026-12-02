@@ -55,6 +55,19 @@ public sealed class CommandRecordingTests(RedisServer server) : RedisTest(server
     [Trait("Req", "TECH-68")]
     public async Task CommandsAgainstTheRules_SentOnAConnectionGivenToAStore_FailTheTest()
     {
+        if (!Server.Records)
+        {
+            Assert.Skip(RedisServer.NotRecorded);
+        }
+
+        if (Server.Target.Acl || Server.Target.Topology == RedisTopology.Cluster)
+        {
+            Assert.Skip(
+                "The test sends what the store never may on a store's connection: the ACL user is refused KEYS and keys outside " +
+                "its prefix, and on a Cluster keys outside the stores' slot go to servers MONITOR does not watch. The checks " +
+                "it proves read a recording, whatever the topology, and run on the plain standalone server.");
+        }
+
         var scope = await RedisTestScope.CreateAsync(Server);
         var multiplexer = await scope.ConnectAsync("allowAdmin=true");
         var database = multiplexer.GetDatabase(0);

@@ -59,7 +59,15 @@ public sealed class ServerDetectionTests(RedisServer server) : RedisTest(server)
         var order = host.Logs.Entries.ToList();
         order.IndexOf(detected).Should().BeLessThan(order.IndexOf(summary), "the node runs only once the store checked its server");
         host.Logged("ServerFamilyNotRecognised").Should().BeEmpty("the server is of a recognised family");
-        host.Logged("ReplicationAsynchronous").Should().BeEmpty("the suite's server has no replica");
+        if (Server.Target.Topology == RedisTopology.Standalone)
+        {
+            host.Logged("ReplicationAsynchronous").Should().BeEmpty("the suite's server has no replica");
+        }
+        else
+        {
+            host.Logged("ReplicationAsynchronous").Should().ContainSingle("the primary of a Sentinel set or of a Cluster shard has a replica, which the store discloses, and runs on");
+        }
+
         host.Logged("EvictionPolicyUnknown").Should().BeEmpty("INFO gives the policy");
         host.Logged("ServerMayEvict").Should().BeEmpty();
         host.Logs.Entries.Should().NotContain(e => SecretScan.Find(e.Message).Count > 0 || (e.Exception != null && SecretScan.Find(e.Exception.ToString()).Count > 0));
@@ -159,7 +167,7 @@ public sealed class ServerDetectionTests(RedisServer server) : RedisTest(server)
     {
         await Scope.RemoveGenerationAsync();
         var user = Scope.Stem + "-noeval";
-        await Server.AdminServer.ExecuteAsync("ACL", "SETUSER", user, "on", ">" + SecretScan.CanaryPassword, "~*", "&*", "+@all", "-eval", "-evalsha");
+        await Server.SetUserAsync(user, SecretScan.CanaryPassword, "~*", "&*", "+@all", "-eval", "-evalsha");
         try
         {
             await using var host = RedisHost.Create(b => b.UseRedis(Scope.ConnectionString("user=" + user), o => o.KeyPrefix = Scope.Prefix).AddWorker());
@@ -176,7 +184,7 @@ public sealed class ServerDetectionTests(RedisServer server) : RedisTest(server)
         }
         finally
         {
-            await Server.AdminServer.ExecuteAsync("ACL", "DELUSER", user);
+            await Server.DeleteUserAsync(user);
         }
     }
 

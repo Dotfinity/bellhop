@@ -251,12 +251,17 @@ internal sealed class RedisTestScope : IAsyncDisposable
 
     /// <summary>
     /// What the scope's stores did against the rules: their recorded commands, then the keys under the prefix, then the
-    /// running counters against the Processing jobs they count.
+    /// running counters against the Processing jobs they count. Without a recording, only the keys and the counters.
     /// </summary>
     public async Task<IReadOnlyList<string>> ViolationsAsync()
     {
-        var end = await _server.SyncAsync();
-        var violations = RecordingChecks.Violations(Window(end), IsScopes, Rules(Prefix, [.. _offsets]), await ListedNamesAsync(end)).ToList();
+        var violations = new List<string>();
+        if (_server.Records)
+        {
+            var end = await _server.SyncAsync();
+            violations.AddRange(RecordingChecks.Violations(Window(end), IsScopes, Rules(Prefix, [.. _offsets]), await ListedNamesAsync(end)));
+        }
+
         var keys = new List<(string, string)>();
         foreach (var key in await KeysAsync())
         {

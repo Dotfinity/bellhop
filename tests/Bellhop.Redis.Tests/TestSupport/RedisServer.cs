@@ -12,19 +12,27 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// The Redis server the suite runs against: the one <see cref="ConnectionVariable"/> names, or else a throwaway
 /// container of <see cref="ImageVariable"/> (<see cref="DefaultImage"/> when unset) that Docker starts for the run and
 /// removes after it. CI runs the suite once on Redis 7.2 and once on Valkey 8.1 by setting the image.
+/// <see cref="RedisTarget"/>'s variables choose a Sentinel set or a Cluster instead of one server, TLS, and an ACL user
+/// for the stores; <see cref="Description"/> says what the run targets.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The container keeps nothing on disk and its password is the suite's canary secret, so the secret scan catches a log
 /// or start failure that leaks the connection string. A recorder on MONITOR records every command the server receives
-/// for the whole run, which <see cref="RedisTestScope"/> checks after each test.
+/// for the whole run, which <see cref="RedisTestScope"/> checks after each test; with <see cref="RedisTarget.Monitor"/>
+/// off, for a server that refuses MONITOR, there is none, and the tests that read the recording skip.
+/// </para>
+/// <para>
+/// On a Sentinel set or a Cluster, the server the admin connection inspects (<see cref="AdminServer"/>) and the recorder
+/// watches is the one that holds every key of the suite's stores: the primary, or on a Cluster the primary that owns the
+/// slot of the hash tag every store key carries.
 /// </para>
 /// <para>
 /// Tests share the server: each works under a key prefix of its own, and the tests that need the default prefix, or
 /// change the whole server, run alone in <see cref="ServerWideTests"/>.
 /// </para>
 /// </remarks>
-public class RedisServer : IAsyncLifetime
+public partial class RedisServer : IAsyncLifetime
 {
     public const string ConnectionVariable = "BELLHOP_REDIS";
     public const string ImageVariable = "BELLHOP_REDIS_IMAGE";
@@ -33,11 +41,19 @@ public class RedisServer : IAsyncLifetime
     /// <summary>The client name of the suite's own admin connection, whose commands the checks never count as a store's.</summary>
     public const string AdminName = "bellhop-tests-admin";
 
+    /// <summary>The key whose slot holds every key of a store: the hash tag they all carry.</summary>
+    private const string RouteKey = "{_shared}";
+
     private readonly bool _dedicated;
     private readonly string? _image;
     private string? _container;
     private ConnectionMultiplexer? _admin;
+    private IServer? _adminServer;
     private MonitorRecorder? _recorder;
+    private TestCertificates? _certificates;
+    private string? _issuerPathBefore;
+    private string _adminConnectionString = "";
+    private ConfigurationOptions? _sentinelOptions;
     private int _port;
     private bool _stopped;
     private readonly List<int> _openScopes = [];
@@ -59,8 +75,20 @@ public class RedisServer : IAsyncLifetime
         _image = image;
     }
 
-    /// <summary>The connection string of the server, without a client name.</summary>
+    /// <summary>
+    /// The stores' connection string, without a client name: through the Sentinel on a Sentinel set, every server on a
+    /// Cluster, and as the ACL user when <see cref="RedisTarget.Acl"/> is on.
+    /// </summary>
     public string ConnectionString { get; private set; } = "";
+
+    /// <summary>What the environment chose; a dedicated server is always <see cref="RedisTarget.Plain"/>.</summary>
+    public RedisTarget Target { get; private set; } = RedisTarget.Plain;
+
+    /// <summary>What the run targets: the server and its version, topology, TLS, the stores' user and the recording.</summary>
+    public string Description { get; private set; } = "";
+
+    /// <summary>Whether a MONITOR recorder records the run.</summary>
+    public bool Records => _recorder is not null;
 
     /// <summary>The server's software and version, as INFO server gives them, such as "redis 7.2.17" or "valkey 8.1.4".</summary>
     public string Software { get; private set; } = "";
@@ -77,17 +105,30 @@ public class RedisServer : IAsyncLifetime
     /// <summary>Database 0 through the admin connection.</summary>
     public IDatabase AdminDatabase => Admin.GetDatabase(0);
 
-    /// <summary>The server, through the admin connection.</summary>
-    public IServer AdminServer => Admin.GetServer(Admin.GetEndPoints()[0]);
+    /// <summary>The server that holds the stores' keys, through the admin connection.</summary>
+    public IServer AdminServer => _adminServer ?? Admin.GetServer(Admin.GetEndPoints()[0]);
 
-    internal MonitorRecorder Recorder => _recorder!;
+    internal MonitorRecorder Recorder => _recorder ?? throw new InvalidOperationException(NotRecorded);
+
+    /// <summary>Why a test that reads the recording skips when there is none.</summary>
+    internal static string NotRecorded =>
+        $"The run has no MONITOR recording ({RedisTarget.MonitorVariable}=0, for a server that refuses MONITOR), and this test reads it.";
 
     public async ValueTask InitializeAsync()
     {
         var ct = TestContext.Current.CancellationToken;
+        Target = _dedicated ? RedisTarget.Plain : RedisTarget.FromEnvironment();
         if (!_dedicated && Environment.GetEnvironmentVariable(ConnectionVariable) is { Length: > 0 } given)
         {
+            if (Target.Tls || Target.Acl)
+            {
+                throw new InvalidOperationException(
+                    $"{RedisTarget.TlsVariable} and {RedisTarget.AclVariable} set up the servers the suite starts; for the server " +
+                    $"{ConnectionVariable} names, put ssl=true and the user in its connection string instead.");
+            }
+
             ConnectionString = given;
+            _adminConnectionString = given;
         }
         else if (_dedicated && _image is null && Environment.GetEnvironmentVariable(ConnectionVariable) is { Length: > 0 })
         {
@@ -99,16 +140,31 @@ public class RedisServer : IAsyncLifetime
         {
             if (ConnectionString.Length == 0)
             {
-                ConnectionString = await StartContainerAsync(ct);
+                await StartContainerAsync(ct);
             }
 
             _admin = await ConnectAdminAsync(ct);
-            _recorder = await StartRecorderAsync(ct);
+            _adminServer = await FindAdminServerAsync();
+            if (Target.Acl)
+            {
+                await SetUserAsync(RedisAclGrants.User, SecretScan.CanaryPassword, RedisAclGrants.DataServerRules(Target.Topology), RedisAclGrants.SentinelRules);
+            }
+
+            if (Target.Monitor)
+            {
+                _recorder = await StartRecorderAsync(ct);
+            }
+
             var info = await AdminServer.InfoAsync("server");
             var server = info.SelectMany(g => g).ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase);
             Software = server.TryGetValue("server_name", out var name) && server.TryGetValue("valkey_version", out var valkey)
                 ? $"{name} {valkey}"
                 : $"redis {server.GetValueOrDefault("redis_version")}";
+            Description = Describe();
+            if (!_dedicated)
+            {
+                TestContext.Current.SendDiagnosticMessage("Redis target: {0}", Description);
+            }
         }
         catch
         {
@@ -120,16 +176,47 @@ public class RedisServer : IAsyncLifetime
 
     /// <summary>
     /// Sends a marker from the admin connection and waits until the recorder has it, so every command that completed
-    /// before the call is in the recording; returns the recorder's count after the marker.
+    /// before the call is in the recording; returns the recorder's count after the marker. Skips the test when the run
+    /// has no recording.
     /// </summary>
-    public Task<int> SyncAsync() => SyncAsync(Recorder);
+    public Task<int> SyncAsync()
+    {
+        if (_recorder is null)
+        {
+            Assert.Skip(NotRecorded);
+        }
+
+        return SyncAsync(_recorder);
+    }
+
+    /// <summary>
+    /// Creates or replaces <paramref name="user"/> on every data server with the password and <paramref name="rules"/>
+    /// (ACL SETUSER rules), and on the Sentinel of a Sentinel set with every command, so a store can connect as it on
+    /// any topology. <see cref="DeleteUserAsync"/> removes it.
+    /// </summary>
+    public Task SetUserAsync(string user, string password, params string[] rules) =>
+        SetUserAsync(user, password, rules, ["allchannels", "+@all"], reset: false);
+
+    /// <summary>Removes <paramref name="user"/> from every data server and the Sentinel.</summary>
+    public async Task DeleteUserAsync(string user)
+    {
+        foreach (var server in Admin.GetServers())
+        {
+            await server.ExecuteAsync("ACL", "DELUSER", user);
+        }
+
+        if (_sentinelOptions is not null)
+        {
+            await SentinelAsync("ACL", "DELUSER", user);
+        }
+    }
 
     /// <summary>Registers a scope that reads the recording from now on; returns where its lines start.</summary>
     internal int OpenScope()
     {
         lock (_scopes)
         {
-            var start = Recorder.Count;
+            var start = _recorder?.Count ?? 0;
             _openScopes.Add(start);
             return start;
         }
@@ -141,7 +228,7 @@ public class RedisServer : IAsyncLifetime
         lock (_scopes)
         {
             _openScopes.Remove(start);
-            Recorder.TrimBefore(_openScopes.Count == 0 ? Recorder.Count : _openScopes.Min());
+            _recorder?.TrimBefore(_openScopes.Count == 0 ? _recorder.Count : _openScopes.Min());
         }
     }
 
@@ -236,6 +323,13 @@ public class RedisServer : IAsyncLifetime
             _container = null;
         }
 
+        if (_certificates is not null)
+        {
+            Environment.SetEnvironmentVariable(IssuerPathVariable, _issuerPathBefore);
+            _certificates.Dispose();
+            _certificates = null;
+        }
+
         GC.SuppressFinalize(this);
     }
 
@@ -243,13 +337,27 @@ public class RedisServer : IAsyncLifetime
     {
         var from = recorder.Count;
         var marker = $"bellhop-tests-sync-{Guid.NewGuid():N}";
-        await AdminDatabase.ExecuteAsync("ECHO", marker);
+        await AdminServer.ExecuteAsync("ECHO", marker);
         return await recorder.WaitForAsync(l => l.Command == "ECHO" && l.Arguments.Count == 2 && l.Arguments[1] == marker, from, TestContext.Current.CancellationToken);
     }
 
-    private async Task<string> StartContainerAsync(CancellationToken ct)
+    private string Image => _image ?? (Environment.GetEnvironmentVariable(ImageVariable) is { Length: > 0 } configured ? configured : DefaultImage);
+
+    private async Task StartContainerAsync(CancellationToken ct)
     {
-        var image = _image ?? (Environment.GetEnvironmentVariable(ImageVariable) is { Length: > 0 } configured ? configured : DefaultImage);
+        if (Target.Topology != RedisTopology.Standalone || Target.Tls || Target.Acl)
+        {
+            await StartTopologyAsync(ct);
+            return;
+        }
+
+        ConnectionString = await StartServerContainerAsync(ct);
+        _adminConnectionString = ConnectionString;
+    }
+
+    private async Task<string> StartServerContainerAsync(CancellationToken ct)
+    {
+        var image = Image;
 
         // A dedicated server keeps its port across a restart, so it is chosen here rather than by Docker.
         _port = _dedicated ? FreePort() : 0;
@@ -287,7 +395,7 @@ public class RedisServer : IAsyncLifetime
 
     private async Task<ConnectionMultiplexer> ConnectAdminAsync(CancellationToken ct)
     {
-        var options = ConfigurationOptions.Parse(ConnectionString);
+        var options = ConfigurationOptions.Parse(_adminConnectionString);
         options.AllowAdmin = true;
         options.ClientName = AdminName;
         options.AbortOnConnectFail = false;
@@ -298,16 +406,98 @@ public class RedisServer : IAsyncLifetime
 
     private async Task<MonitorRecorder> StartRecorderAsync(CancellationToken ct)
     {
-        var options = ConfigurationOptions.Parse(ConnectionString);
-        var (host, port) = options.EndPoints[0] switch
+        var options = ConfigurationOptions.Parse(_adminConnectionString);
+        var (host, port) = AdminServer.EndPoint switch
         {
             DnsEndPoint dns => (dns.Host, dns.Port),
             IPEndPoint ip => (ip.Address.ToString(), ip.Port),
             var other => throw new InvalidOperationException($"The recorder cannot reach {other}."),
         };
-        var recorder = await MonitorRecorder.StartAsync(host, port == 0 ? 6379 : port, options.Password, ct);
+        (string, System.Net.Security.RemoteCertificateValidationCallback?)? tls =
+            options.Ssl ? (options.SslHost ?? host, _certificates is { } certificates ? certificates.Validate : null) : null;
+        var recorder = await MonitorRecorder.StartAsync(host, port == 0 ? 6379 : port, options.User, options.Password, tls, ct);
         await SyncAsync(recorder);
         return recorder;
+    }
+
+    /// <summary>
+    /// The server that holds the stores' keys: on a Cluster the primary that owns the slot of their hash tag, on a Sentinel
+    /// set the primary, else the first server of the admin connection, as before topologies were chosen.
+    /// </summary>
+    private async Task<IServer?> FindAdminServerAsync()
+    {
+        switch (Target.Topology)
+        {
+            case RedisTopology.Cluster:
+                IServer? owner = null;
+                await Polling.UntilAsync(
+                    () =>
+                    {
+                        owner = Admin.GetServer((RedisKey)RouteKey);
+                        return Task.FromResult(owner is { IsConnected: true, IsReplica: false } && Admin.GetServers().All(s => s.IsConnected));
+                    },
+                    "the admin connection knows the Cluster's servers and the primary that owns the stores' slot",
+                    TimeSpan.FromSeconds(60));
+                return owner;
+            case RedisTopology.Sentinel:
+                IServer? primary = null;
+                await Polling.UntilAsync(
+                    () =>
+                    {
+                        primary = Admin.GetServers().FirstOrDefault(s => s is { IsConnected: true, IsReplica: false });
+                        return Task.FromResult(primary is not null && Admin.GetServers().All(s => s.IsConnected));
+                    },
+                    "the admin connection knows the primary and its replica",
+                    TimeSpan.FromSeconds(60));
+                return primary;
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// Creates or replaces the user on every data server with <paramref name="rules"/>, and on the Sentinel, when there
+    /// is one, with <paramref name="sentinelRules"/>.
+    /// </summary>
+    /// <param name="reset">Whether the user starts from nothing (ACL SETUSER's reset) rather than from what it had.</param>
+    private async Task SetUserAsync(string user, string password, IReadOnlyList<string> rules, IReadOnlyList<string> sentinelRules, bool reset = true)
+    {
+        object[] Arguments(IReadOnlyList<string> granted)
+        {
+            List<object> arguments = ["SETUSER", user];
+            if (reset)
+            {
+                arguments.Add("reset");
+            }
+
+            arguments.AddRange(["on", ">" + password, .. granted]);
+            return [.. arguments];
+        }
+
+        foreach (var server in Admin.GetServers())
+        {
+            await server.ExecuteAsync("ACL", Arguments(rules));
+        }
+
+        if (_sentinelOptions is not null)
+        {
+            await SentinelAsync("ACL", Arguments(sentinelRules));
+        }
+    }
+
+    /// <summary>Sends a command to the Sentinel, on the default user, on a connection of its own.</summary>
+    internal async Task<RedisResult> SentinelAsync(string command, params object[] arguments)
+    {
+        await using var sentinel = await ConnectionMultiplexer.ConnectAsync(_sentinelOptions!.Clone());
+        return await sentinel.GetServer(sentinel.GetEndPoints()[0]).ExecuteAsync(command, arguments);
+    }
+
+    private string Describe()
+    {
+        var options = ConfigurationOptions.Parse(ConnectionString);
+        var source = IsContainer ? $"image {Image}" : $"the server {ConnectionVariable} names";
+        return $"{Software} ({source}), {Target.Topology.ToString().ToLowerInvariant()}, TLS {(options.Ssl ? "on" : "off")}, " +
+            $"stores as the user {options.User ?? "default"}, MONITOR {(Records ? "on" : "off")}";
     }
 
     // The container's server takes a moment to accept connections after Docker reports it started.

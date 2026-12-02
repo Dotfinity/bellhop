@@ -49,6 +49,11 @@
        command rules, the injected signals and the two-node run. -->
   <ItemGroup>
     <Compile Include="..\Bellhop.Redis.Tests\TestSupport\RedisServer.cs" Link="Shared\Redis\RedisServer.cs" />
+    <Compile Include="..\Bellhop.Redis.Tests\TestSupport\RedisServer.Topologies.cs" Link="Shared\Redis\RedisServer.Topologies.cs" />
+    <Compile Include="..\Bellhop.Redis.Tests\TestSupport\RedisTarget.cs" Link="Shared\Redis\RedisTarget.cs" />
+    <Compile Include="..\Bellhop.Redis.Tests\TestSupport\RedisTopology.cs" Link="Shared\Redis\RedisTopology.cs" />
+    <Compile Include="..\Bellhop.Redis.Tests\TestSupport\RedisAclGrants.cs" Link="Shared\Redis\RedisAclGrants.cs" />
+    <Compile Include="..\Bellhop.Redis.Tests\TestSupport\TestCertificates.cs" Link="Shared\Redis\TestCertificates.cs" />
     <Compile Include="..\Bellhop.Redis.Tests\TestSupport\DedicatedRedisServer.cs" Link="Shared\Redis\DedicatedRedisServer.cs" />
     <Compile Include="..\Bellhop.Redis.Tests\TestSupport\Docker.cs" Link="Shared\Redis\Docker.cs" />
     <Compile Include="..\Bellhop.Redis.Tests\TestSupport\MonitorRecorder.cs" Link="Shared\Redis\MonitorRecorder.cs" />
