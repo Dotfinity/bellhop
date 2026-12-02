@@ -235,10 +235,14 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// it had not committed.
     /// </para>
     /// <para>
-    /// The call first turns on write-ahead logging, which stays set in the file. A schema already current takes no
-    /// write lock.
+    /// The call first turns on write-ahead logging, which stays set in the file, and fails when SQLite cannot turn it on.
+    /// A schema already current takes no write lock.
     /// </para>
     /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// Write-ahead logging could not be turned on for the file, as on a file system that cannot share its index between
+    /// connections; nothing was migrated.
+    /// </exception>
     public async Task<IReadOnlyList<SchemaMigration>> MigrateAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
@@ -258,7 +262,16 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         }
 
         // Turning on write-ahead logging needs the file to itself, so it waits for the write lock as a migration does.
-        TakeWriteLock(connection, static c => Execute(c, SqliteStoreSql.WriteAheadLogging), attempts: 0, LogWait, ct);
+        // SQLite answers with the journal mode now in force, which stays as it was where the file system cannot share
+        // the log's index between connections.
+        var journalMode = TakeWriteLock(connection, static c => EnableWriteAheadLogging(c), attempts: 0, LogWait, ct);
+        if (!string.Equals(journalMode, "wal", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "Write-ahead logging could not be enabled for the SQLite database file: its journal mode stayed " +
+                $"\"{journalMode}\". The SQLite store needs it so reads run beside the write in progress; keep the file on " +
+                "a local file system that supports it. Nothing was migrated.");
+        }
 
         var stored = await ReadStoredVersionAsync(connection, ct).ConfigureAwait(false);
         var applied = new List<SchemaMigration>();
@@ -2479,6 +2492,14 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         return command.ExecuteNonQuery();
+    }
+
+    /// <summary>Turns on write-ahead logging, and returns the journal mode SQLite reports in force after it.</summary>
+    private static string? EnableWriteAheadLogging(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = SqliteStoreSql.WriteAheadLogging;
+        return command.ExecuteScalar() as string;
     }
 
     /// <summary>The stored schema version; 0 when the version table does not exist yet.</summary>
