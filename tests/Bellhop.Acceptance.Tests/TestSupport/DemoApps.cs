@@ -18,7 +18,8 @@ namespace Bellhop.Acceptance.Tests.TestSupport;
 /// project file and Acceptance/ folder. Two variants change only Program.cs: one without the dashboard line, and the
 /// page's split-process web API, which registers the client instead of the worker. <see cref="FromPage"/> is built
 /// apart from them, as a reader with only the page would build it: <c>dotnet new web</c>, the page's commands, and the
-/// files the page shows at the paths it names.
+/// files the page shows at the paths it names. <see cref="Conformance"/>, a store author's test project that runs the
+/// conformance suite, is built apart too, with the PostgreSQL adapter's sources from the PostgreSQL tests.
 /// </remarks>
 public sealed partial class DemoApps : IAsyncDisposable
 {
@@ -30,6 +31,15 @@ public sealed partial class DemoApps : IAsyncDisposable
 
     /// <summary>The getting-started page followed from <c>dotnet new web</c>; built by <see cref="GetFromPageAsync"/>.</summary>
     public const string FromPage = "WebFromPage";
+
+    /// <summary>The conformance suite's test project; built by <see cref="GetConformanceAsync"/>.</summary>
+    public const string Conformance = "Conformance";
+
+    /// <summary>
+    /// The files of the PostgreSQL conformance adapter, in tests/Bellhop.PostgreSql.Tests/TestSupport, that need only the
+    /// packages: the conformance app compiles them from a folder next to it, as the PostgreSQL tests compile them.
+    /// </summary>
+    public static readonly IReadOnlyList<string> PostgresAdapter = ["PostgresConformanceStore.cs", "FrozenNow.cs", "Polling.cs"];
 
     // Directory.Packages.props above the run's folder would otherwise pin the reader's package versions.
     private const string ReadersBuildProps = """
@@ -48,6 +58,7 @@ public sealed partial class DemoApps : IAsyncDisposable
     private Task? _prepared;
     private Task<IReadOnlyDictionary<string, BuiltApp>>? _apps;
     private Task<BuiltApp>? _fromPage;
+    private Task<BuiltApp>? _conformance;
 
     public static string AppsSource => Path.Combine(Repository.Root, "tests", "Bellhop.Acceptance.Tests", "Apps");
 
@@ -77,6 +88,18 @@ public sealed partial class DemoApps : IAsyncDisposable
         lock (_lock)
         {
             return _fromPage ??= Task.Run(BuildFromPageAsync);
+        }
+    }
+
+    /// <summary>
+    /// The conformance suite's test project, built the first time a test asks for it: a failed build fails only the tests
+    /// that run it.
+    /// </summary>
+    internal Task<BuiltApp> GetConformanceAsync()
+    {
+        lock (_lock)
+        {
+            return _conformance ??= Task.Run(BuildConformanceAsync);
         }
     }
 
@@ -154,7 +177,10 @@ public sealed partial class DemoApps : IAsyncDisposable
                 File.Copy(Path.Combine(Repository.Root, "global.json"), Path.Combine(root, "global.json"));
                 await File.WriteAllTextAsync(Path.Combine(root, "Directory.Build.targets"), "<Project />\n", AcceptanceRun.Ct);
                 await File.WriteAllTextAsync(Path.Combine(root, "nuget.config"), NuGetConfig(_packages.Directory), AcceptanceRun.Ct);
-                await File.WriteAllTextAsync(Path.Combine(root, "Versions.props"), VersionsProps(Version, HostingVersion()), AcceptanceRun.Ct);
+                await File.WriteAllTextAsync(
+                    Path.Combine(root, "Versions.props"),
+                    VersionsProps(Version, PackageVersion("Microsoft.Extensions.Hosting"), PackageVersion("xunit.v3")),
+                    AcceptanceRun.Ct);
                 _environment = new Dictionary<string, string>
                 {
                     ["NUGET_PACKAGES"] = Path.Combine(root, "packages"),
@@ -203,6 +229,27 @@ public sealed partial class DemoApps : IAsyncDisposable
         await CommandLine.RunAsync(CommandLine.DotNet, ["build", project, "--disable-build-servers", "-nologo"], directory, environment, TimeSpan.FromMinutes(10));
         var assembly = Path.Combine(directory, "bin", "Debug", "net10.0", Path.ChangeExtension(Path.GetFileName(project), ".dll"));
         return new BuiltApp(FromPage, directory, project, assembly, environment);
+    }
+
+    private async Task<BuiltApp> BuildConformanceAsync()
+    {
+        await PrepareAsync();
+        var adapter = Path.Combine(_root!, "PostgresAdapter");
+        Directory.CreateDirectory(adapter);
+        foreach (var file in PostgresAdapter)
+        {
+            File.Copy(Path.Combine(Repository.Root, "tests", "Bellhop.PostgreSql.Tests", "TestSupport", file), Path.Combine(adapter, file));
+        }
+
+        var directory = Path.Combine(_root!, Conformance);
+        var project = Path.Combine(directory, "AcceptanceConformance.csproj");
+        await CommandLine.RunAsync(
+            CommandLine.DotNet,
+            ["build", project, "-c", "Release", "--disable-build-servers", "-nologo"],
+            directory,
+            _environment,
+            TimeSpan.FromMinutes(10));
+        return new BuiltApp(Conformance, directory, project, Path.Combine(directory, "bin", "Release", "net10.0", "AcceptanceConformance.dll"), _environment);
     }
 
     private async Task<IReadOnlyDictionary<string, BuiltApp>> BuildAllAsync()
@@ -266,17 +313,18 @@ public sealed partial class DemoApps : IAsyncDisposable
         return pattern.Replace(text, replacement);
     }
 
-    private static string HostingVersion() =>
+    private static string PackageVersion(string id) =>
         XDocument.Load(Path.Combine(Repository.Root, "Directory.Packages.props"))
             .Descendants("PackageVersion")
-            .Single(e => (string?)e.Attribute("Include") == "Microsoft.Extensions.Hosting")
+            .Single(e => (string?)e.Attribute("Include") == id)
             .Attribute("Version")!.Value;
 
-    private static string VersionsProps(string bellhop, string hosting) => $"""
+    private static string VersionsProps(string bellhop, string hosting, string xunit) => $"""
         <Project>
           <PropertyGroup>
             <BellhopVersion>{bellhop}</BellhopVersion>
             <HostingVersion>{hosting}</HostingVersion>
+            <XunitVersion>{xunit}</XunitVersion>
           </PropertyGroup>
         </Project>
         """;

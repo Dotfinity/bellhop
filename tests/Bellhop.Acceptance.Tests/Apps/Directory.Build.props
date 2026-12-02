@@ -5,7 +5,7 @@
     that installed them would be. This file and the repository's .editorconfig are copied with them, so they
     build under the solution's rules: warnings are errors, with the same analysis level and code style.
     The harness writes Versions.props next to this file: BellhopVersion, the packed packages' version, and
-    HostingVersion, Microsoft.Extensions.Hosting's in Directory.Packages.props.
+    HostingVersion and XunitVersion, Microsoft.Extensions.Hosting's and xunit.v3's in Directory.Packages.props.
   -->
   <Import Project="Versions.props" />
 
