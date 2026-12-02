@@ -9,6 +9,7 @@ Start with [getting started](getting-started.md): a web application that runs jo
 5. [Running in production](production.md): health checks, the dashboard's access rules and PostgreSQL
 6. [Testing your jobs](testing.md): the Bellhop.Testing harness
 7. [Event ids](event-ids.md): every event Bellhop logs, for filters and alerts
+8. [Proving a store with the conformance suite](store-conformance.md): for store authors, the Bellhop.Storage.Conformance suite and the adapter it needs
 
 ## How these pages are kept true
 
