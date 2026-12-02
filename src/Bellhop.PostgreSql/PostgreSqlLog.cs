@@ -27,4 +27,14 @@ internal static partial class PostgreSqlLog
             "dead-letters, failed attempts or missed and late occurrences it watches until the server's transactions pass " +
             "that position. Reset the positions as docs/production.md says under \"Moving the database to another cluster\".")]
     public static partial void NotificationEventPositionsAhead(ILogger logger, string rule, string schema, long position, long horizon);
+
+    [LoggerMessage(EventId = 4004, EventName = "NotificationRatesBehind", Level = LogLevel.Warning,
+        Message = "The failure-rate counts of the Bellhop schema \"{Schema}\" fall behind the job transitions: an evaluation " +
+            "counted {Transitions} transitions, the most it counts, and more were waiting. Failure-rate rules judge counts " +
+            "that lag the store until the lease holder catches up; NotificationRatesCaughtUp is logged once it has.")]
+    public static partial void NotificationRatesBehind(ILogger logger, string schema, int transitions);
+
+    [LoggerMessage(EventId = 4005, EventName = "NotificationRatesCaughtUp", Level = LogLevel.Information,
+        Message = "The failure-rate counts of the Bellhop schema \"{Schema}\" have caught up with the job transitions.")]
+    public static partial void NotificationRatesCaughtUp(ILogger logger, string schema);
 }

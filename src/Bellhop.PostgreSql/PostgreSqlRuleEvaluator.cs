@@ -68,6 +68,9 @@ internal sealed class PostgreSqlRuleEvaluator
     // The versions whose positions this process found ahead of the server's transactions, each logged once.
     private readonly ConcurrentDictionary<long, bool> _positionsAhead = new();
 
+    // 1 while the failure-rate counts lag the transitions, so falling behind and catching up are each logged once.
+    private int _ratesBehind;
+
     /// <param name="schema">The store's schema.</param>
     /// <param name="decide">
     /// Creates a firing's delivery in the evaluation's transaction, Pending or Suppressed as the cooldowns and cap decide.
@@ -649,13 +652,20 @@ internal sealed class PostgreSqlRuleEvaluator
             await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
         }
 
-        for (var page = 0; page < MaxRatePages; page++)
+        var behind = true;
+        for (var page = 0; page < MaxRatePages && behind; page++)
         {
             await using var command = run.Command(_countRates);
-            if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is not int counted || counted < RatePageSize)
-            {
-                break;
-            }
+            behind = await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is int counted && counted == RatePageSize;
+        }
+
+        if (behind && Interlocked.Exchange(ref _ratesBehind, 1) == 0)
+        {
+            PostgreSqlLog.NotificationRatesBehind(_logger, _schema, MaxRatePages * RatePageSize);
+        }
+        else if (!behind && Interlocked.Exchange(ref _ratesBehind, 0) == 1)
+        {
+            PostgreSqlLog.NotificationRatesCaughtUp(_logger, _schema);
         }
 
         await using (var command = run.Command(_pruneRates))
