@@ -70,6 +70,8 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\EvaluationStore.cs" Link="Shared\EvaluationStore.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\NotificationEvaluationStoreChecks.cs" Link="Shared\NotificationEvaluationStoreChecks.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\NotificationConditionStoreChecks.cs" Link="Shared\NotificationConditionStoreChecks.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\NotificationEvaluationRaceChecks.cs" Link="Shared\NotificationEvaluationRaceChecks.cs" />
+    <Compile Include="..\Bellhop.Tests\TestSupport\AlertEventsPropertyRun.cs" Link="Shared\AlertEventsPropertyRun.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\ContinuationStore.cs" Link="Shared\ContinuationStore.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\ContinuationStoreChecks.cs" Link="Shared\ContinuationStoreChecks.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\BatchStoreChecks.cs" Link="Shared\BatchStoreChecks.cs" />
