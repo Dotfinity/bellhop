@@ -2299,17 +2299,20 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <summary>
-    /// Rewrites a stored job's state directly, for tests that need a state no single operation ends in, such as
-    /// Unroutable or Awaiting. The job leaves its old state's place among the waiting, due and parked jobs and takes the
-    /// new state's, and its unique key is held or let go as the new state decides. No transition is recorded, and its
-    /// continuations and its batch are left as they are.
+    /// Moves an enqueued job straight to Unroutable or Awaiting, the states no single operation ends in, for tests that
+    /// need one. The job leaves its queue and, when unroutable, is parked under its name; it keeps its unique key, which
+    /// both states hold. No transition is recorded, and its continuations and its batch are left as they are.
     /// </summary>
     /// <returns>True when the job was stored.</returns>
-    /// <exception cref="InvalidOperationException">
-    /// The new state holds the job's unique key, which another active job already holds.
-    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="state"/> is neither Unroutable nor Awaiting.</exception>
+    /// <exception cref="InvalidOperationException">The job is not enqueued.</exception>
     internal bool SetStateForTest(JobId jobId, JobState state)
     {
+        if (state is not (JobState.Unroutable or JobState.Awaiting))
+        {
+            throw new ArgumentOutOfRangeException(nameof(state), state, "Only Unroutable and Awaiting are set directly.");
+        }
+
         lock (_shared.Gate)
         {
             if (_jobs.GetValueOrDefault(jobId) is not { } job)
@@ -2317,42 +2320,14 @@ public sealed class InMemoryJobStore : IJobStore
                 return false;
             }
 
-            if (job.UniqueKey is { } key)
+            if (job.State != JobState.Enqueued)
             {
-                var holder = FindKeyHolder(key);
-                if (HoldsKey(state) && holder is not null && holder != job)
-                {
-                    throw new InvalidOperationException(
-                        $"The active job {holder.Id} already holds the job's unique key, so a second active job cannot hold it.");
-                }
-
-                if (HoldsKey(state))
-                {
-                    _keyTakers[key] = job;
-                }
-                else if (holder == job)
-                {
-                    _keyTakers.Remove(key);
-                }
+                throw new InvalidOperationException($"Job {jobId} is {job.State}; only an enqueued job is moved directly.");
             }
 
             RemoveFromQueues(job);
             job.State = state;
-            var due = state switch
-            {
-                JobState.Scheduled => job.ScheduledAt,
-                JobState.Failed => job.RetryAt,
-                _ => null,
-            };
-            if (due is { } at)
-            {
-                _due.Add((at, job.Id));
-            }
-            else if (state == JobState.Enqueued)
-            {
-                Enqueue(job, Now());
-            }
-            else if (state == JobState.Unroutable)
+            if (state == JobState.Unroutable)
             {
                 AddUnroutable(job);
             }
