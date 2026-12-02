@@ -168,6 +168,13 @@ internal static partial class RedisLog
             "continuations and batch, were not kept.")]
     public static partial void RunOutcomeRecreated(ILogger logger, string jobId, string jobName, string @namespace, JobState state);
 
+    [LoggerMessage(EventId = 4326, EventName = "LayoutVersionNotRestored", Level = LogLevel.Warning,
+        Message = "This node started reconciling the Redis store in the namespace {Namespace}, but could not record key-layout " +
+            "version {Version} again, which a reset may have erased with the rest of the store. Until it is recorded, the " +
+            "health check reports the store's schema as version 0 and the node Unhealthy. The node tries again at its next " +
+            "claim or heartbeat; a restart, which migrates the layout, records it too.")]
+    public static partial void LayoutVersionNotRestored(ILogger logger, string @namespace, int version, Exception exception);
+
     [LoggerMessage(EventId = 4330, EventName = "WakeupNotPublished", Level = LogLevel.Warning,
         Message = "This node could not publish a Redis wake-up after a store write. The job store is not affected: other " +
             "nodes find the work it made available at their next poll, within PollInterval. The node goes on publishing " +

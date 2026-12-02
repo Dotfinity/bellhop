@@ -43,30 +43,67 @@ internal sealed partial class RedisJobStore
     /// <summary>
     /// Runs a script that reads the marker, with the call <see cref="AddGeneration"/> stamped, and takes in the generation
     /// read it answers with, {read, reply}, at the call's time; returns the read and the script's own reply, null when it
-    /// gave none. The call counts as out from its sending until its reply is taken in or it fails.
+    /// gave none. The call counts as out from its sending until its reply is taken in or it fails. A reply that starts a
+    /// reconciliation records the layout version again before the call returns.
     /// </summary>
     private async Task<(RedisGenerationRead Read, RedisResult Reply)> EvaluateObservedAsync(
         RedisScript script, IDatabaseAsync database, ScriptCall call, long now)
     {
         var stamp = call.Generation ?? throw new InvalidOperationException($"The call of the script {script.Name} has no generation arguments.");
+        RedisGenerationRead read;
+        RedisResult reply;
+        bool started;
         _generation.Sending(stamp);
         try
         {
             var parts = (RedisResult[])(await script.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false))!;
-            var read = RedisGenerationRead.From(parts[0]);
-            _generation.Observe(read, now, stamp);
-            return (read, parts.Length > 1 ? parts[1] : NoReply);
+            read = RedisGenerationRead.From(parts[0]);
+            started = _generation.Observe(read, now, stamp);
+            reply = parts.Length > 1 ? parts[1] : NoReply;
         }
         finally
         {
             _generation.Settled(stamp);
+        }
+
+        if (started)
+        {
+            await RestoreLayoutAsync(database, now).ConfigureAwait(false);
+        }
+
+        return (read, reply);
+    }
+
+    /// <summary>
+    /// Records the layout version this node expects when the store hash holds none, once per reconciliation started on
+    /// this node: a flush erases it with every other key, and until a start migrates again every node would report the
+    /// store's schema as version 0, Unhealthy. A failure is logged, and the next duty, a claim's or a heartbeat's, runs
+    /// it again.
+    /// </summary>
+    private async Task RestoreLayoutAsync(IDatabaseAsync database, long now)
+    {
+        if (_generation.LayoutRestoreDue() is not { } epoch)
+        {
+            return;
+        }
+
+        try
+        {
+            await RedisScripts.RestoreLayout.EvaluateAsync(database, [_keys.Store], now, LayoutMigrations.ExpectedVersion).ConfigureAwait(false);
+            _generation.LayoutRestored(epoch);
+        }
+        catch (Exception exception)
+        {
+            // The call that started the reconciliation stands on its own reply; failing it would undo nothing.
+            RedisLog.LayoutVersionNotRestored(_logger, _namespace, LayoutMigrations.ExpectedVersion, exception);
         }
     }
 
     /// <summary>
     /// The worker's duties at the call's time: clears the flag once the node re-seeded and LeaseDuration has passed since
     /// its re-seeding started, which makes the store Ready; or, while Ready, advances a marker unchanged for
-    /// RecurringReconcileInterval. Returns whether it ran a generation script. Another call already running them skips.
+    /// RecurringReconcileInterval. First it records the layout version again when the latest reconciliation's restore
+    /// failed. Returns whether it ran a generation script. Another call already running them skips.
     /// </summary>
     private async Task<bool> RunGenerationDutiesAsync(IDatabaseAsync database, long now)
     {
@@ -77,6 +114,7 @@ internal sealed partial class RedisJobStore
 
         try
         {
+            await RestoreLayoutAsync(database, now).ConfigureAwait(false);
             var state = _readiness.State;
             if (state == RedisStoreState.Reconciling && _generation.ClearDue(now) is { } due)
             {

@@ -36,6 +36,9 @@ internal static class RedisScripts
     /// <summary>Deletes the migration lock when the caller still holds it.</summary>
     public static RedisScript ReleaseMigrationLock { get; } = Load("release-migration-lock");
 
+    /// <summary>Records the layout version a reset erased, leaving a present one as it is.</summary>
+    public static RedisScript RestoreLayout { get; } = Load("restore-layout");
+
     /// <summary>
     /// Creates the jobs of one create call, checking their unique keys. It spans the shared tag: a store's first create
     /// records its namespace in the store-wide register of namespaces in the same step.
@@ -161,7 +164,7 @@ internal static class RedisScripts
     /// <summary>Every script, for the checks that read them all.</summary>
     public static ImmutableArray<RedisScript> All { get; } =
     [
-        MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, RemoveJobs,
+        MigrateLayout, ReleaseMigrationLock, RestoreLayout, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, RemoveJobs,
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
         SetIndexEntry, AddJobTag, CountJobs, WriteRecurring, DecideOccurrences, RemoveMisses, NotificationLease, PublishNotificationRules,
         WriteNotificationDelivery, EvaluateNotificationRule, Generation, ResetRecord, RecreateRun,

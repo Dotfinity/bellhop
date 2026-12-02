@@ -41,6 +41,7 @@ public sealed class ScriptRulesTests
     {
         LuaScriptChecks.Commands(RedisScripts.MigrateLayout.Source).Should().Equal("GET", "HGET", "HSET");
         LuaScriptChecks.Commands(RedisScripts.ReleaseMigrationLock.Source).Should().Equal("GET", "DEL");
+        LuaScriptChecks.Commands(RedisScripts.RestoreLayout.Source).Should().Equal("HGET", "HSET");
     }
 
     [Fact]

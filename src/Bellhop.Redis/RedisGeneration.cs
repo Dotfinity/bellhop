@@ -5,7 +5,8 @@ namespace Bellhop.Redis;
 /// <summary>
 /// What this node knows of its namespace's generation marker, which reveals a flush or a rollback of the server, and of
 /// the reconciliation it runs after one: whether the worker runs here, the last marker value the node saw, the value it
-/// reconciles and when its re-seeding last started; and the reset it detected, until it finds the reset acknowledged.
+/// reconciles and when its re-seeding last started, and whether that start recorded the layout version again; and the
+/// reset it detected, until it finds the reset acknowledged.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -59,6 +60,9 @@ internal sealed class RedisGeneration
     // The reset this node detected and has not yet found acknowledged: the marker value its replacement wrote.
     private long? _remembered;
     private long _reseeded = -1;
+
+    // The latest epoch whose start recorded the layout version again; 0, the epoch before any start, needs none.
+    private long _layoutRestored;
     private int _duty;
 
     // Bumped on every start and every end of a reconciliation; a stamp carries it.
@@ -359,6 +363,28 @@ internal sealed class RedisGeneration
         lock (_gate)
         {
             return _worker && _lastSeen is { } seen && now - seen >= _reconcileInterval ? seen : null;
+        }
+    }
+
+    /// <summary>
+    /// The epoch whose reconciliation still has to record the layout version again, as a reset may have erased it; null
+    /// on a node that started none, or once the current one's restore succeeded. Calls that ask before it succeeded may
+    /// each run it: the restore writes only a missing version.
+    /// </summary>
+    public long? LayoutRestoreDue()
+    {
+        lock (_gate)
+        {
+            return _worker && _epoch > _layoutRestored ? _epoch : null;
+        }
+    }
+
+    /// <summary>The restore for <paramref name="epoch"/> succeeded; a later epoch stays due.</summary>
+    public void LayoutRestored(long epoch)
+    {
+        lock (_gate)
+        {
+            _layoutRestored = Math.Max(_layoutRestored, epoch);
         }
     }
 
