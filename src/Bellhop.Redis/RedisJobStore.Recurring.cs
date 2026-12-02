@@ -132,7 +132,10 @@ internal sealed partial class RedisJobStore
     /// <inheritdoc/>
     /// <remarks>
     /// Each namespace keeps the outcomes of its own recurring jobs' occurrences, so a name's outcome in one namespace is
-    /// never replaced by another's.
+    /// never replaced by another's. While another namespace holds the name, by the store-wide register of names, the name's
+    /// last outcome is that namespace's, and this one reads none: a late job of an occurrence this namespace started
+    /// before the name moved records its outcome here, where only a namespace that holds the name, or one after the name
+    /// is free again, reads it.
     /// </remarks>
     public async Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct)
     {
@@ -140,7 +143,11 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
-        return RedisOccurrences.Outcome(await database.HashGetAllAsync(_keys.Outcome(recurringJobName)).ConfigureAwait(false));
+        var holder = database.HashGetAsync(_keys.RecurringNames, recurringJobName);
+        var outcome = database.HashGetAllAsync(_keys.Outcome(recurringJobName));
+        var held = await holder.ConfigureAwait(false);
+        var entries = await outcome.ConfigureAwait(false);
+        return !held.IsNull && held != _namespace ? null : RedisOccurrences.Outcome(entries);
     }
 
     /// <inheritdoc/>
