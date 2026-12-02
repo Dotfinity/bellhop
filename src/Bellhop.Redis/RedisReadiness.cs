@@ -22,7 +22,9 @@ namespace Bellhop.Redis;
 /// configuration (a failover), a new multiplexer, and a checked server found disconnected or demoted to a replica, which
 /// the client reports with no event after a REPLICAOF, each start the next one, and make the store Connecting, also from
 /// Reconciling. A check passes for its own generation only, so one that a change overtook marks nothing and the call
-/// checks again.
+/// checks again. What the overtaken check found is kept, though: when the next check's HELLO shows the same connection,
+/// it decides on that, refusing or logging as the overtaken check would have, without sending INFO or the script again,
+/// so the server is checked once per connection.
 /// </para>
 /// <para>
 /// The client raises its events on other threads and in no fixed order, so one reconnection can start several
@@ -70,6 +72,9 @@ internal sealed class RedisReadiness : IDisposable
     private long _passedGeneration = -1;
     private long _scriptingLoggedGeneration = -1;
     private Check? _check;
+
+    // What a check that a change overtook found, for the next check to use when its HELLO shows the same connection.
+    private Candidate? _candidate;
     private DetectedServer? _server;
     private bool _reconciling;
     private bool _running;
@@ -325,6 +330,7 @@ internal sealed class RedisReadiness : IDisposable
             RedisServerProbe.Field(hello, "id"),
             RedisServerProbe.Field(hello, "role"),
             target.GetCounters().Interactive.SocketCount);
+        DetectedServer? found;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -340,9 +346,12 @@ internal sealed class RedisReadiness : IDisposable
                 Volatile.Write(ref _ready, connection);
                 return connection;
             }
+
+            found = _candidate is { } kept && connection.IsSameAs(kept.Connection) ? kept.Server : null;
+            _candidate = null;
         }
 
-        var server = await RedisServerProbe.DetectAsync(target, hello).ConfigureAwait(false);
+        var server = found ?? await RedisServerProbe.DetectAsync(target, hello).ConfigureAwait(false);
         RequirePrimary(server.Role);
         bool running;
         var logScripting = false;
@@ -351,6 +360,7 @@ internal sealed class RedisReadiness : IDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (generation != _generation)
             {
+                _candidate = new Candidate(connection, server);
                 return null;
             }
 
@@ -499,6 +509,9 @@ internal sealed class RedisReadiness : IDisposable
             CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
+
+    /// <summary>What an overtaken check found on its connection.</summary>
+    private sealed record Candidate(CheckedConnection Connection, DetectedServer Server);
 
     /// <summary>The check that runs for a generation.</summary>
     private sealed record Check(long Generation, Task<CheckedConnection?> Task);
