@@ -10,7 +10,8 @@ namespace Bellhop.Redis.Tests;
 /// The recreate-run script's mode 'outcome', through the store's ends of a run whose job's record a reset erased, and the
 /// store's memory of the runs it claimed, against a real server: a success, a failure or a cancellation keeps its outcome
 /// in a minimal record exactly when the store was reset since the claim, and is refused, writing nothing, otherwise; a
-/// hand-back writes nothing; a run that re-created its record ends as usual; and the store forgets a run once an end of it
+/// hand-back writes nothing; a run that re-created its record ends as usual; the stale end of a run whose re-claim a flush
+/// also erased keeps the one minimal record, and every later call of the re-claim is refused; and the store forgets a run once an end of it
 /// has a reply, or a day after its lease ended.
 /// </summary>
 public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server), IDisposable
@@ -251,6 +252,62 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
             (JobState.Processing, JobState.Succeeded, JobTransitionReason.RecreatedAfterReset, Finisher));
         _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "RunOutcomeRecreated");
         store.Runs.TryGet(token, out _).Should().BeFalse("the end got its reply");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-521")]
+    [Trait("Req", "INV-128")]
+    [Trait("Req", "TECH-130")]
+    public async Task TheStaleEndOfARunWhoseReclaimAFlushAlsoErased_KeepsOneMinimalRecord_AndEveryCallOfTheReclaimIsRefused()
+    {
+        // Two nodes' stores, each remembering only the run it claimed.
+        using var a = new ResetNode(Scope, Node, Lease);
+        using var b = new ResetNode(Scope, Finisher, Lease);
+        var client = Scope.CreateStore();
+        var job = (await client.CreateJobAsync(
+            new NewJob("PlainJob", "{}", Queue, uniqueKey: "invoice-7", concurrencyKey: "tenant-42"), "client", Ct)).JobId;
+        var stale = (await a.Store.ClaimJobByIdAsync(job, a.Name, Lease, Ct)).Claimed!.LeaseToken;
+        Scope.PassTime(Lease + TimeSpan.FromSeconds(1));
+        (await client.RecoverExpiredLeasesAsync(10, "sweeper", Ct)).Select(j => j.Id).Should().Equal([job]);
+        var reclaim = (await b.Store.ClaimJobByIdAsync(job, b.Name, Lease, Ct)).Claimed!.LeaseToken;
+        await Scope.FlushAsync();
+
+        var ended = await a.Store.MarkJobSucceededAsync(job, stale, a.Name, null, Ct);
+
+        ended.Should().Be(ResolvedContinuations.None, "the hash is missing and the store was reset since the stale run's claim");
+        DateTimeOffset? renewed = DateTimeOffset.MinValue;
+        var progressed = true;
+        ResolvedContinuations? succeeded = ResolvedContinuations.None;
+        ResolvedContinuations? failed = ResolvedContinuations.None;
+        var lines = await CallRecording.RecordAsync(Scope, async () =>
+        {
+            renewed = await b.Store.RenewLeaseAsync(job, reclaim, Lease, Ct);
+            progressed = await b.Store.SetJobProgressAsync(job, reclaim, 0.5, "half way", Ct);
+            succeeded = await b.Store.MarkJobSucceededAsync(job, reclaim, b.Name, null, Ct);
+            failed = await b.Store.MarkJobFailedAsync(job, reclaim, b.Name, Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);
+        });
+
+        renewed.Should().BeNull("the minimal record holds no lease, so the re-claim's renewal finds its record ended");
+        progressed.Should().BeFalse();
+        succeeded.Should().BeNull("the re-claim's success is refused");
+        failed.Should().BeNull("the re-claim's failure is refused");
+        CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().NotContain("recreate-run", "the record is there, so the re-claim re-creates nothing");
+        ResetRuns.DataWrites(Scope, lines).Should().BeEmpty("no call of the re-claim writes anything");
+        b.Logged("RunRecordRecreated").Concat(b.Logged("RunOutcomeRecreated")).Should().BeEmpty();
+        a.Logged("RunOutcomeRecreated").Should().ContainSingle();
+
+        var info = (await client.GetJobAsync(job, Ct))!;
+        (info.State, info.LeaseOwner, info.LeaseExpiresAt).Should().Be((JobState.Succeeded, (string?)null, (DateTimeOffset?)null));
+        var history = (await client.GetJobHistoryAsync(job, Ct))!.Should().ContainSingle("the job was ended once").Which;
+        (history.From, history.To, history.Reason, history.Node).Should().Be(
+            (JobState.Processing, JobState.Succeeded, JobTransitionReason.RecreatedAfterReset, Node));
+        var database = Server.AdminDatabase;
+        (await HashAsync(client.Keys.Job(job))).Keys.Should().NotContain(["lease-owner", "lease-token", "lease-expires"]);
+        (await database.SortedSetScoreAsync(client.Keys.Leases, job.Value)).Should().BeNull("no lease is held");
+        (await database.KeyExistsAsync(client.Keys.Unique("invoice-7"))).Should().BeFalse("no unique key is held");
+        (await database.KeyExistsAsync(client.Keys.Concurrency("tenant-42"))).Should().BeFalse("no concurrency slot is held");
+        a.Store.Runs.TryGet(stale, out _).Should().BeFalse();
+        b.Store.Runs.TryGet(reclaim, out _).Should().BeFalse("its refused ends forgot the re-claim, which can re-create nothing later");
     }
 
     [Fact]
