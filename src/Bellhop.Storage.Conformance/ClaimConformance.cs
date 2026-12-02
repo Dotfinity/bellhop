@@ -60,9 +60,10 @@ public abstract class ClaimConformance : StoreConformance
         StoreCheckAsync(OnceRecoveryTookAJobBack_TheOldTokenNoLongerRenewsCompletesFailsOrReleasesIt_ButTheNextClaimsDoesAsync);
 
     /// <summary>
-    /// Once recovery took a job back and another node claimed it again, every end, progress write and renewal under the
-    /// old token, on the store that made the old claim, is refused and leaves the job, its history and its result exactly
-    /// as the new claim holds them; the new claim then renews and completes.
+    /// Once recovery took a job back and another node claimed it again, each end, release, progress write and renewal
+    /// under the old token, on the store that made the old claim, is refused and leaves the job, its history and its
+    /// result exactly as the new claim holds them; the new claim then renews and completes. Each write has a round and a
+    /// job of its own.
     /// </summary>
     [Fact]
     [Trait("Req", "INV-128")]
@@ -70,6 +71,6 @@ public abstract class ClaimConformance : StoreConformance
     [Trait("Req", "INV-103")]
     [Trait("Req", "REQ-132")]
     [Trait("Req", "TECH-31")]
-    public Task OnceAnotherNodeReclaimedAJob_EveryEndUnderTheOldTokenIsRefused_AndLeavesTheReclaimsRecordAsItWas() =>
-        StoreCheckAsync(OnceAnotherNodeReclaimedAJob_EveryEndUnderTheOldTokenIsRefused_AndLeavesTheReclaimsRecordAsItWasAsync);
+    public Task OnceAnotherNodeReclaimedAJob_EveryWriteUnderTheOldTokenIsRefused_AndLeavesTheReclaimsRecordAsItWas() =>
+        StoreCheckAsync(OnceAnotherNodeReclaimedAJob_EveryWriteUnderTheOldTokenIsRefused_AndLeavesTheReclaimsRecordAsItWasAsync);
 }

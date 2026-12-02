@@ -200,62 +200,65 @@ internal static class ClaimRaceChecks
     }
 
     /// <summary>
-    /// Once recovery took a job back and another node's store claimed it again, every end the run that lost its lease may
-    /// still send with its token, on the store that claimed it, is refused, and leaves the job, its history and its result
-    /// exactly as the new claim holds them; the new claim then renews and completes as usual. A store that remembers the
-    /// runs it claimed must not take a record held under another token for one it has to keep the old run's outcome in.
+    /// Once recovery took a job back and another node's store claimed it again, each write the run that lost its lease may
+    /// still send with its token, on the store that claimed it (an end, a release, a progress write or a renewal), is
+    /// refused, and leaves the job, its history and its result exactly as the new claim holds them; the new claim then
+    /// renews and completes as usual. Each write gets a round and a job of its own, so each meets a store that still
+    /// remembers the old run: one that does must not take a record held under another token for one it has to keep the
+    /// old run's outcome in.
     /// </summary>
-    public static async Task OnceAnotherNodeReclaimedAJob_EveryEndUnderTheOldTokenIsRefused_AndLeavesTheReclaimsRecordAsItWasAsync(
+    public static async Task OnceAnotherNodeReclaimedAJob_EveryWriteUnderTheOldTokenIsRefused_AndLeavesTheReclaimsRecordAsItWasAsync(
         ConformanceStore conformance)
     {
         var store = conformance.Store;
-        var id = (await store.CreateJobAsync(Job(), Client, Ct)).JobId;
-        var old = (await store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed!.LeaseToken;
-        await conformance.ExpireLeaseAsync(id, Ct);
-        (await store.RecoverExpiredLeasesAsync(10, "sweeper", Ct)).Select(j => j.Id).Should().Equal([id]);
         var other = await conformance.OpenNodeAsync(Ct);
-        var next = (await other.ClaimJobByIdAsync(id, "runner-2", Lease, Ct)).Claimed!;
         var results = (await store.GetCapabilitiesAsync(Ct)).HasFlag(StoreCapabilities.ResultStorage);
-        var job = (await store.GetJobAsync(id, Ct))!;
-        var history = (await store.GetJobHistoryAsync(id, Ct))!;
-        var result = results ? await store.GetJobResultAsync(id, Ct) : null;
-        (job.State, job.LeaseOwner).Should().Be((JobState.Processing, "runner-2"), "the other node's claim holds the job");
-
-        List<(string End, Func<Task<bool>> Accepted)> ends =
+        List<(string Write, Func<JobId, string, Task<bool>> Accepted)> writes =
         [
-            ("succeed", async () => await store.MarkJobSucceededAsync(id, old, "runner", null, Ct) is not null),
-            ("retry", async () => await store.MarkJobFailedAsync(id, old, "runner", Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct) is not null),
-            ("dead-letter", async () => await store.MarkJobFailedAsync(id, old, "runner", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null),
-            ("cancel", async () => await store.MarkJobCancelledAsync(id, old, "runner", null, null, Ct) is not null),
-            ("release", () => store.ReleaseJobAsync(id, old, "runner", Ct)),
-            ("set progress", () => store.SetJobProgressAsync(id, old, 0.5, "half way", Ct)),
-            ("renew", async () => await store.RenewLeaseAsync(id, old, Lease, Ct) is not null),
+            ("succeed", async (id, old) => await store.MarkJobSucceededAsync(id, old, "runner", null, Ct) is not null),
+            ("retry", async (id, old) => await store.MarkJobFailedAsync(id, old, "runner", Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct) is not null),
+            ("dead-letter", async (id, old) => await store.MarkJobFailedAsync(id, old, "runner", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct) is not null),
+            ("cancel", async (id, old) => await store.MarkJobCancelledAsync(id, old, "runner", null, null, Ct) is not null),
+            ("release", (id, old) => store.ReleaseJobAsync(id, old, "runner", Ct)),
+            ("set progress", (id, old) => store.SetJobProgressAsync(id, old, 0.5, "half way", Ct)),
+            ("renew", async (id, old) => await store.RenewLeaseAsync(id, old, Lease, Ct) is not null),
         ];
         if (results)
         {
-            ends.Insert(1, ("succeed with a result", async () =>
+            writes.Insert(1, ("succeed with a result", async (id, old) =>
                 await store.MarkJobSucceededWithResultAsync(id, old, "runner", null, StoredResult.Of("{\"Sum\":3}"), Ct) is not null));
         }
 
-        foreach (var (end, accepted) in ends)
+        foreach (var (write, accepted) in writes)
         {
-            (await accepted()).Should().BeFalse("{0} under the old token is refused: another node's claim holds the job", end);
-            (await store.GetJobAsync(id, Ct)).Should().BeEquivalentTo(job, "{0} under the old token leaves the job as the new claim holds it", end);
-            (await store.GetJobHistoryAsync(id, Ct)).Should().BeEquivalentTo(history, o => o.WithStrictOrdering(), "{0} under the old token records no transition", end);
+            var id = (await store.CreateJobAsync(Job(), Client, Ct)).JobId;
+            var old = (await store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed!.LeaseToken;
+            await conformance.ExpireLeaseAsync(id, Ct);
+            (await store.RecoverExpiredLeasesAsync(10, "sweeper", Ct)).Select(j => j.Id).Should().Equal([id], "{0}: only this round's lease has ended", write);
+            var next = (await other.ClaimJobByIdAsync(id, "runner-2", Lease, Ct)).Claimed!;
+            var job = (await store.GetJobAsync(id, Ct))!;
+            var history = (await store.GetJobHistoryAsync(id, Ct))!;
+            (job.State, job.LeaseOwner).Should().Be((JobState.Processing, "runner-2"), "{0}: the other node's claim holds the job", write);
+
+            (await accepted(id, old)).Should().BeFalse("{0} under the old token is refused: another node's claim holds the job", write);
+
+            (await store.GetJobAsync(id, Ct)).Should().BeEquivalentTo(job, "{0} under the old token leaves the job as the new claim holds it", write);
+            (await store.GetJobHistoryAsync(id, Ct)).Should().BeEquivalentTo(history, o => o.WithStrictOrdering(), "{0} under the old token records no transition", write);
             if (results)
             {
-                (await store.GetJobResultAsync(id, Ct)).Should().Be(result, "{0} under the old token stores no result", end);
+                (await store.GetJobResultAsync(id, Ct)).Should().BeNull("{0} under the old token stores no result, and the job has not succeeded", write);
             }
-        }
 
-        (await other.RenewLeaseAsync(id, next.LeaseToken, Lease, Ct)).Should().NotBeNull("the new claim holds the job");
-        (await other.MarkJobSucceededAsync(id, next.LeaseToken, "runner-2", null, Ct)).Should().NotBeNull("the new claim holds the job");
-        var done = (await store.GetJobAsync(id, Ct))!;
-        (done.State, done.Attempt).Should().Be((JobState.Succeeded, 2));
-        var last = (await store.GetJobHistoryAsync(id, Ct))!;
-        last.Should().HaveCount(history.Count + 1, "the new claim's success is the one transition after the snapshot");
-        (last[^1].From, last[^1].To, last[^1].Reason, last[^1].Node).Should().Be(
-            (JobState.Processing, JobState.Succeeded, JobTransitionReason.Succeeded, "runner-2"));
+            // The round ends with no lease held, so the next round's expiry ends only its own job's lease.
+            (await other.RenewLeaseAsync(id, next.LeaseToken, Lease, Ct)).Should().NotBeNull("{0}: the new claim holds the job", write);
+            (await other.MarkJobSucceededAsync(id, next.LeaseToken, "runner-2", null, Ct)).Should().NotBeNull("{0}: the new claim holds the job", write);
+            var done = (await store.GetJobAsync(id, Ct))!;
+            (done.State, done.Attempt).Should().Be((JobState.Succeeded, 2), write);
+            var last = (await store.GetJobHistoryAsync(id, Ct))!;
+            last.Should().HaveCount(history.Count + 1, "{0}: the new claim's success is the one transition after the snapshot", write);
+            (last[^1].From, last[^1].To, last[^1].Reason, last[^1].Node).Should().Be(
+                (JobState.Processing, JobState.Succeeded, JobTransitionReason.Succeeded, "runner-2"), write);
+        }
     }
 
     private static async Task RefusedAsync(IJobStore store, JobId id, string token, string because)
