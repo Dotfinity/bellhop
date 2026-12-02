@@ -10,3 +10,10 @@ M:Microsoft.Data.SqlClient.SqlDataReader.ReadAsync(System.Threading.Cancellation
 M:System.Data.Common.DbDataReader.ReadAsync(System.Threading.CancellationToken);Use ReadOrCancelAsync, which reports a cancel as OperationCanceledException
 M:Microsoft.Data.SqlClient.SqlDataReader.NextResultAsync(System.Threading.CancellationToken);Use NextResultOrCancelAsync, which reports a cancel as OperationCanceledException
 M:System.Data.Common.DbDataReader.NextResultAsync(System.Threading.CancellationToken);Use NextResultOrCancelAsync, which reports a cancel as OperationCanceledException
+M:System.Data.Common.DbCommand.ExecuteReaderAsync(System.Threading.CancellationToken);Use ExecuteReaderOrCancelAsync, which reports a cancel as OperationCanceledException
+M:System.Data.Common.DbCommand.ExecuteReaderAsync(System.Data.CommandBehavior,System.Threading.CancellationToken);Use ExecuteReaderOrCancelAsync, which reports a cancel as OperationCanceledException
+M:Microsoft.Data.SqlClient.SqlCommand.ExecuteXmlReaderAsync(System.Threading.CancellationToken);Add a SqlCancellation call for it, which reports a cancel as OperationCanceledException
+M:Microsoft.Data.SqlClient.SqlDataReader.IsDBNullAsync(System.Int32,System.Threading.CancellationToken);Use IsDBNull on a row already read, or add a SqlCancellation call for it
+M:System.Data.Common.DbDataReader.IsDBNullAsync(System.Int32,System.Threading.CancellationToken);Use IsDBNull on a row already read, or add a SqlCancellation call for it
+M:Microsoft.Data.SqlClient.SqlDataReader.GetFieldValueAsync``1(System.Int32,System.Threading.CancellationToken);Use GetFieldValue on a row already read, or add a SqlCancellation call for it
+M:System.Data.Common.DbDataReader.GetFieldValueAsync``1(System.Int32,System.Threading.CancellationToken);Use GetFieldValue on a row already read, or add a SqlCancellation call for it

@@ -23,8 +23,8 @@
     <EmbeddedResource Include="Migrations\*.sql" LogicalName="Bellhop.SqlServer.Migrations.%(Filename)%(Extension)" />
   </ItemGroup>
 
-  <!-- SqlClient reports a cancelled command as SqlException: its calls go through SqlCancellation, which reports
-       OperationCanceledException as IJobStore documents. -->
+  <!-- SqlClient reports a cancelled command as SqlException: its asynchronous calls that take a token go through
+       SqlCancellation, which reports OperationCanceledException as IJobStore documents. -->
   <ItemGroup>
     <AdditionalFiles Include="BannedSymbols.SqlServer.txt" Visible="false" />
   </ItemGroup>
