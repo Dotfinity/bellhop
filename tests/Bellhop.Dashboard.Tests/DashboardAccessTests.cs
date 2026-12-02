@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Bellhop.Jobs;
@@ -437,14 +438,16 @@ public sealed class DashboardAccessTests
     }
 
     /// <summary>
-    /// Stores a recurring job, a dead letter and a job in a queue, and gives each action of the recurring, dead letters
-    /// and queues pages, by its path, a body it performs with for an operator, again and again. The app's node needs
-    /// <see cref="SampleRegistrations"/>.
+    /// Stores a recurring job, a dead letter, a job in a queue, a published notification rule and a store reset, and
+    /// gives each action of the recurring, dead letters, queues and notifications pages and the reset's acknowledgement,
+    /// by its path, a body it performs with for an operator, again and again. The app's node needs
+    /// <see cref="SampleRegistrations"/>, or at least <see cref="ResetRecordingStore.Decorate"/>.
     /// </summary>
     internal static async Task<IReadOnlyDictionary<string, string>> SampleBodiesAsync(TestApp app, string path = TestApp.Path)
     {
         var ct = TestContext.Current.CancellationToken;
         var store = app.App.Services.GetRequiredService<IJobStore>();
+        ResetRecordingStore.Of(app).Record(SampleResetAt);
         var now = await store.GetUtcNowAsync(ct);
         (await store.AddRecurringJobAsync(OperateApiChecks.Runtime("sample-recurring", "0 * * * *", now.AddHours(1)), ct)).Should().BeTrue();
         await OperateApiChecks.DeadLetterAsync(store, "sample-letter", "default");
@@ -471,19 +474,32 @@ public sealed class DashboardAccessTests
             [path + "/api/queues/pause"] = queue,
             [path + "/api/queues/resume"] = queue,
             [path + NotificationTest] = OperateApiChecks.Body(("rule", "sample-rule")),
+            [path + StoreResetAcknowledge] = OperateApiChecks.Body(("resetAt", SampleResetAtText)),
         };
     }
 
     /// <summary>The action that only asks the lease holder to send, so it answers 202 and needs neither client nor worker.</summary>
     internal const string NotificationTest = "/api/notifications/test";
 
+    /// <summary>The acknowledgement of a store reset, which needs only the store, so neither client nor worker.</summary>
+    internal const string StoreResetAcknowledge = "/api/store/reset/acknowledge";
+
+    /// <summary>The sample reset's time, to the microsecond, as a store that records resets keeps it.</summary>
+    internal const string SampleResetAtText = "2026-11-10T08:30:00.123456Z";
+
+    /// <summary>When the sample store reset was detected.</summary>
+    internal static readonly DateTimeOffset SampleResetAt = DateTimeOffset.Parse(SampleResetAtText, CultureInfo.InvariantCulture);
+
     /// <summary>What an action of the sample bodies answers when it is performed.</summary>
     internal static HttpStatusCode Performed(string path) =>
         path.EndsWith(NotificationTest, StringComparison.Ordinal) ? HttpStatusCode.Accepted : HttpStatusCode.OK;
 
-    /// <summary>What a node needs for the sample bodies' actions to be performed: the client, and the recurring job's type.</summary>
+    /// <summary>
+    /// What a node needs for the sample bodies' actions to be performed: the client, the recurring job's type, and a
+    /// store that records resets.
+    /// </summary>
     internal static void SampleRegistrations(BellhopBuilder bellhop) =>
-        bellhop.AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>();
+        ResetRecordingStore.Decorate(bellhop.AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>());
 
     /// <summary>An endpoint as the runs request it.</summary>
     /// <param name="Body">The action's sample body; null for a read, or for the probe, which takes an empty object.</param>

@@ -7,7 +7,8 @@ namespace Bellhop.Dashboard.Tests;
 /// <summary>
 /// Everything a store can read back, as text, so a test can show that a refused action changed nothing: every job with
 /// its history, every recurring job with its version, occurrences and last outcome, the recurring misses, the queue
-/// controls and depths, and the index entries of the values the test names. The PostgreSQL tests share it.
+/// controls and depths, the index entries of the values the test names, and the store reset a store that records resets
+/// holds. The PostgreSQL tests share it.
 /// </summary>
 internal sealed class StoreSnapshot
 {
@@ -67,6 +68,11 @@ internal sealed class StoreSnapshot
         {
             var ids = await store.QueryAsync(index, value, new JobIndexPage(JobIndexPage.MaxSize), Ct);
             lines.Add($"index {index} {value}: {string.Join(",", ids.Select(i => i.Value))}");
+        }
+
+        if (store is IResetRecordingStore resets)
+        {
+            lines.Add("reset " + Serialize(await resets.ReadResetAsync(Ct)));
         }
 
         return new StoreSnapshot(lines);

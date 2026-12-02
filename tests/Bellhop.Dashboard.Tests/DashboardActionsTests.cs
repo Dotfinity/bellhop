@@ -265,11 +265,14 @@ public sealed class DashboardActionsTests
     [Trait("Req", "REQ-312")]
     public async Task OnANodeWithNeitherTheClientNorTheWorker_EveryActionIs503SayingSo_WhileTheReadsAnswer200()
     {
-        await using var app = await StartAsync(_ => { });
+        await using var app = await StartAsync(b => ResetRecordingStore.Decorate(b));
 
-        // A notification test needs only the store, so it is served here.
-        var bodies = (await DashboardAccessTests.SampleBodiesAsync(app.App))
-            .Where(b => !b.Key.EndsWith(DashboardAccessTests.NotificationTest, StringComparison.Ordinal)).ToList();
+        // A notification test and a store reset's acknowledgement need only the store, so they are served here.
+        var all = await DashboardAccessTests.SampleBodiesAsync(app.App);
+        var bodies = all
+            .Where(b => !b.Key.EndsWith(DashboardAccessTests.NotificationTest, StringComparison.Ordinal)
+                && !b.Key.EndsWith(DashboardAccessTests.StoreResetAcknowledge, StringComparison.Ordinal))
+            .ToList();
         var snapshot = await StoreSnapshot.TakeAsync(app.Memory);
 
         foreach (var (path, body) in bodies)
@@ -278,6 +281,9 @@ public sealed class DashboardActionsTests
         }
 
         await snapshot.ShouldBeUnchangedAsync(app.Memory, "nothing was acted on");
+        var acknowledge = Path + DashboardAccessTests.StoreResetAcknowledge;
+        (await PostAsync(app, acknowledge, JsonBody(all[acknowledge]), Operator)).Status.Should().Be(HttpStatusCode.OK, "it needs only the store");
+        ResetRecordingStore.Of(app.App).Reset!.Acknowledged.Should().BeTrue();
         foreach (var read in new[] { "recurring", "queues", "jobs?state=deadLettered" })
         {
             (await GetAsync(app, read)).Status.Should().Be(HttpStatusCode.OK, read);
@@ -521,6 +527,7 @@ public sealed class DashboardActionsTests
         app.Store.RecurringReadFailure = new InvalidOperationException("The store is down.");
         app.Store.DeadLetterQueryFailure = new InvalidOperationException("The store is down.");
         app.Store.ControlFailure = new InvalidOperationException("The store is down.");
+        ResetRecordingStore.Of(app.App).Failure = new InvalidOperationException("The store is down.");
         // None of these failures reaches a notification test, which reads and writes nothing else.
         foreach (var (path, body) in bodies.Where(b => !b.Key.EndsWith(DashboardAccessTests.NotificationTest, StringComparison.Ordinal)))
         {
