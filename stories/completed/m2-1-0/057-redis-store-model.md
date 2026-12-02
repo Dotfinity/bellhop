@@ -226,4 +226,187 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: done (2026-12-02)
+
+### What was built
+
+- **Package `Bellhop.Redis`** (src/Bellhop.Redis), on StackExchange.Redis 3.4.35 (MIT; the spec's floor is 3.4.20), Microsoft.Extensions.Logging.Abstractions and Bellhop at exactly its own version. It brings StackExchange.Redis's own RESPite and System.IO.Hashing with it.
+- **Public API:**
+  - In namespace `Bellhop`, class `BellhopRedisBuilderExtensions`:
+    - `UseRedis(this BellhopBuilder, string connectionString, Action<RedisStoreOptions>? configure = null)`
+    - `UseRedis(this BellhopBuilder, IConnectionMultiplexer multiplexer, Action<RedisStoreOptions>? configure = null)`
+    - `UseRedis(this BellhopBuilder, Action<RedisStoreOptions>? configure = null)`, which reuses the application's `IConnectionMultiplexer` from DI.
+  - `Bellhop.Redis.RedisStoreOptions`, with one property: `KeyPrefix`, `"bellhop:"` by default.
+- **The store (`RedisJobStore`, internal):**
+  - It connects lazily on its first call; a failed connect is tried again on the next call.
+  - It reads the server's clock with TIME, reports its capability set, refuses a transaction, and reads and migrates its layout version.
+  - It runs no jobs yet. Every other IJobStore and IJobIndex member throws `NotSupportedException`, naming the member, before any I/O; ST-058 replaces them.
+- **Scripts:**
+  - Two scripts, `migrate-layout.lua` and `release-migration-lock.lua`, are embedded and run with EVALSHA, falling back to EVAL with the source after NOSCRIPT.
+  - ARGV[1] is always the store call's time, from one TIME per call.
+  - Every call checks that its KEYS share one hash tag.
+- **Docs:**
+  - **Key layout:** `docs/redis-key-layout.md` (Layout version 1) is the key layout, script rules, command baseline, migration lock and "Migrating by hand". It is linked from docs/README.md.
+  - **Event ids:** 4300 `LayoutMigrationLockWaiting` and 4301 `LayoutMigrationLockNotReleased`, in docs/event-ids.md. The Bellhop.PostgreSql range is now 4000–4099 and Bellhop.Redis's is 4300–4399.
+- **Core:**
+  - A store registration can lower the default `PayloadHardLimit` through the internal `BellhopBuilder.UseStore(factory, description, defaultPayloadHardLimit)`. The default is applied before configuration binding and every code or app configuration, so a configured value always wins. UseRedis sets 256 KB; every other store keeps 1 MB.
+  - The validator's message now says "the store's default".
+  - InternalsVisibleTo was added for Bellhop.Redis and Bellhop.Redis.Tests, and from the conformance package to Bellhop.Redis.Tests.
+- **Tests (`tests/Bellhop.Redis.Tests`, 368 cases):**
+  - **RedisServer** is an assembly fixture modelled on PostgresServer:
+    - `BELLHOP_REDIS` gives a connection string; `BELLHOP_REDIS_IMAGE` gives the image, default `redis:7.2.17-alpine`.
+    - It uses a container started with `--requirepass` set to the secret-scan canary and no persistence.
+  - **A MONITOR recorder** runs for the whole run. After every test, `RecordingChecks` holds the test's store connections, matched by client name, to these rules:
+    - The command baseline, with nothing from TECH-55's list, and database 0 only.
+    - SET only with NX PX; no EVAL inside MULTI.
+    - Exactly one TIME per store call, and ARGV[1] taken from an earlier TIME on the connection.
+    - EVAL only in answer to an EVALSHA of the same call.
+    - Every key a script touches is in its KEYS, and all KEYS share one hash tag.
+    - Unique keys only through SET NX PX; counters only inside scripts.
+  - **The layout check** holds every key under the test's prefix to a pattern and type in the document.
+  - **The rules themselves** are proved on canned MONITOR lines.
+  - **Static Lua checks** include a lexer, the command list, declared keys, no TIME, and the 5.1/5.4 subset. Every script is also compiled with `luac5.1` and `luac5.4` in `alpine:3.22` (`BELLHOP_LUA_IMAGE` can override the image).
+  - **A dedicated container** is used for the restart test.
+  - **Conformance checks** run through a `RedisConformanceStore` adapter.
+  - **Packaging:** the shipped-package fact for Bellhop.Redis and a `RedisClientViolations` dependency audit.
+  - **Core:** `StorePayloadDefaultTests`.
+  - **PostgreSQL:** a 1 MB default fact.
+- **CI:** a `redis` job runs Bellhop.Redis.Tests on `redis:7.2.17-alpine` and `valkey/valkey:8.1-alpine`. The build job runs the default image with every other project.
+
+### Decisions
+
+1. **Commands beyond TECH-54's list (open question 1).**
+   - **Allowed in addition:**
+     - TIME (TECH-59), HELLO and INFO (TECH-69), ZRANGE with BYSCORE/REV/LIMIT (TECH-66) and BLMOVE (TECH-63).
+     - The connection management StackExchange.Redis sends itself, as observed with MONITOR: AUTH, HELLO, CLIENT SETNAME/SETINFO/ID, PING, ECHO, INFO, CONFIG GET, CLUSTER NODES/SLOTS/SHARDS, SENTINEL, ROLE, SUBSCRIBE/UNSUBSCRIBE of its own channel, GET of its tie-breaker key, and QUIT.
+   - The store's own code sends none of these but TIME. SET is sent only with NX and PX: StringSetAsync sends EX for whole seconds, so the lock SET is sent as written.
+   - Trade-off: the check cannot tell the library's handshake from a store bug that sends the same command; the store's code paths are covered by the per-call tests.
+2. **A database other than 0 (open question 2).**
+   - A connection string given to the store with `defaultDatabase` other than 0 fails the host's start; the message repeats no part of the string.
+   - A shared multiplexer's default database is ignored: the store always uses database 0 and never sends SELECT.
+   - When the application uses another database on a multiplexer it shares with the store, StackExchange.Redis itself sends SELECT around the store's commands. The recording counts SELECT and other-database lines on a borrowed connection as the application's; on the store's own connections they fail.
+   - Trade-off: on a shared connection a SELECT the store itself caused would be missed. The store's own commands are asserted on database 0 directly.
+3. **Registration, options and ownership (open question 3).**
+   - Three UseRedis overloads, as listed above. An explicit argument (a connection string or a multiplexer) always wins over a DI registration; UseRedis() reuses DI's multiplexer and fails the start when none is registered.
+   - The store disposes only a multiplexer it opened.
+   - The option is `RedisStoreOptions.KeyPrefix`.
+   - Trade-off: an application that registers a multiplexer and also passes a connection string to the same server gets two multiplexers. The alternatives were worse: silently ignoring an explicit connection string, or refusing a legitimate cache-on-A, Bellhop-on-B setup.
+4. **Key composition (open question 4).**
+   - Composition rules:
+     - A namespace's key is `<prefix>{<namespace>}:<rest>`, and its hash tag is the namespace.
+     - A store-wide key is `<prefix>{_shared}:<rest>`; a namespace starts with a letter, so `_shared` never collides with one.
+     - A prefix is 1–64 printable ASCII characters with no space and no brace. Any other prefix fails the start with an OptionsValidationException naming `RedisStoreOptions.KeyPrefix`, because a brace would change every key's hash tag.
+     - Every user-supplied part of a key (queue, node, name, tag, unique key) is encoded: `%`→%25, `:`→%3A, `{`→%7B, `}`→%7D. Parts then cannot run into each other (a queue `a:working:b`), and none changes the tag.
+   - Trade-off: one tag per namespace bounds a namespace to one Cluster shard (TECH-64's notes). Store-wide state shared by name across namespaces (concurrency counters, and later queue pauses, throttles and notification state) lives under `{_shared}`. On Cluster, a script cannot touch it together with a namespace's keys; see For the owner.
+5. **Short scripts (open question 5).** A call touches a bounded number of entries, never one proportional to the store's size. There is no loop over a whole set or list, and a loop is bounded by a count in ARGV, at most 500 (TECH-67's figure). This is written in the layout document; the reviewer judges it.
+6. **Numbers (open question 6).** Numbers are passed to scripts as decimal strings, and scripts also store and return them as decimal integer strings, never floats. Times are integer microseconds since the epoch.
+   - Trade-off: scripts must avoid `tostring` on numbers, because Lua 5.1 prints 1.7e+15 for a microsecond time.
+7. **The layout version as the schema version (open question 7).**
+   - **Where:** the version is the `layout` field of the hash `<prefix>{_shared}:store` (HSET/HGET are in the baseline; plain SET is not). The expected version is 1 and the minimum is 1.
+   - **What a migration is:** a script that records the next version while the caller still holds the lock. Keys are created lazily, so migration 1 records the version only.
+   - **The lock:** `<prefix>{_shared}:migration-lock`, set with SET NX PX 30000.
+     - Waiters poll every 200 ms through the injected TimeProvider and log 4300 once.
+     - The migrate script fences on the token (`LOCKLOST`).
+     - Release is compare-and-delete, in a finally. A release that fails logs 4301 and never hides the migration's own outcome.
+   - **REQ-23's path:** `StoreSchema.MigrationScript` is `docs/redis-key-layout.md, under "Migrating by hand"`; that section gives the one command per version.
+   - Trade-off: the 30 s lock is not renewed, which suffices while a migration is one script. A future migration that rewrites keys must renew it. It would also have to find every namespace's keys, which no registry offers yet.
+8. **Capabilities.** PushNotifications, ResultStorage and Namespaces; no TransactionalEnqueue. They are fixed. Namespaces is reported because TECH-68 maps each namespace to its own prefix and tag (INV-125).
+9. **Payload default.** It goes through an internal core hook rather than a new IJobStore member or a post-configure, so a configured value always wins and no other store changes.
+   - Trade-off: an application that builds a `RedisJobStore` itself and passes it to UseStore does not get the 256 KB default. Only UseRedis sets it, and the store type is internal.
+10. **Conformance in this story.** The full suites cannot be derived until ST-058's scripts exist, because most of their tests create jobs. The Redis tests call the internal conformance checks that need no lifecycle script (the refused transaction, the schema at the expected version, the capabilities on every node, a cancelled wait) through `RedisConformanceStore`, via InternalsVisibleTo.
+11. **Script loading.** EVALSHA first; after NOSCRIPT, EVAL with the source (`CommandFlags.NoScriptCache`). This loads the script on the node that runs it, also on Cluster. SCRIPT LOAD is never sent.
+
+### How it is proved
+
+- **AC-1 (REQ-512):**
+  - `RedisStoreContractTests` and `CapabilityTests` show the capability set is fixed and identical on every read and node.
+  - An enqueue in a transaction is refused, naming the capability and the store, with no key written and nothing sent: `CapabilityTests`, and the conformance check `CreatingInATransaction_WithoutTheCapability_IsNotSupported_AndStoresNothing`.
+- **AC-2 (REQ-513):**
+  - On Redis (`PayloadLimitTests`):
+    - The default is 262144, and a configured value wins, in configuration or code, before or after UseRedis.
+    - 256 KB + 1 is refused naming size and limit, with no key written and nothing sent.
+    - Exactly 256 KB passes the limit and reaches the store.
+  - Storing it waits for ST-058's enqueue script.
+  - At the core (`StorePayloadDefaultTests`): exactly 256 KB is stored with the soft-limit warning under a store default of 256 KB, and other stores keep 1 MB (also the PostgreSQL fact).
+- **AC-3 (TECH-52):**
+  - `ShippedPackagesTests`: Bellhop.Redis ships on StackExchange.Redis with a lower bound of at least 3.4.20.
+  - `DependencyAudit.RedisClientViolations`, with its unit tests: the restored version is at least 3.4.20, there is no other Redis client, and no other package depends on one.
+- **AC-4 (TECH-53):** `RegistrationTests` cover ownership, DI reuse, the explicit argument winning, and the failure without a registration. `ClientListTests` check the server's CLIENT LIST with and without the store.
+- **AC-5 and AC-6 (TECH-54, TECH-55):**
+  - Covered by the end-of-test recording checks on every Redis test, the static script checks, the database-0 tests, and `CommandRecordingChecksTests`, which proves each rule on canned lines.
+  - Redis 7.2.17 and Valkey 8.1 run with no modules, locally (368/368 each) and in CI's `redis` job.
+- **AC-7 (TECH-56):**
+  - `KeyLayoutTests`: the document carries the version the store expects, and every structure has its type and score.
+  - The end-of-test layout check applies to every test's keys.
+  - Inspection: `docs/redis-key-layout.md`, Layout version 1, records every TECH-56 structure with its pattern, Redis type and, for a sorted set, its score. It also holds the generation marker hash (marker, reconciling, last-reset) in the namespace tag and the reset record, which ST-060 and ST-061 write.
+- **AC-8 (TECH-58):** the declared-keys rule in the recording and the static check; the hash-slot tests (CRC16 from the Cluster spec); and `RedisScript.EvaluateAsync` refusing keys of two tags.
+- **AC-9 (TECH-59):** the static no-TIME check; one TIME per call, with ARGV[1] taken from it; the server's clock winning over a FakeTimeProvider set 5 hours off; and a determinism case per script, which a guard test requires.
+- **AC-10 (TECH-60):** the static subset check, and `LuaCompileTests` (luac5.1 and luac5.4, with a construct each version alone accepts).
+- **AC-11 (TECH-61):** `ScriptCacheTests` (SCRIPT FLUSH), `ServerRestartTests` (a dedicated container) and the recording rule that EVAL only answers an EVALSHA.
+- **AC-12 (TECH-68):** `RedisKeysTests`, `KeyPrefixTests` and `DefaultPrefixTests` (no prefix configured: every key starts with `bellhop:`), plus a configured prefix and two namespaces.
+- **AC-13 (TECH-70):** the package builds and packs at the shared version; `RedisStoreContractTests` (IJobStore with IJobIndex as its only store interface); and the 4 conformance checks above. The full suite goes green in ST-058.
+- **Must keep holding:**
+  - TECH-126, REQ-22, REQ-23 and REQ-43 on the layout version are in `LayoutMigrationTests`:
+    - Two stores and two hosts migrating at once record one migration.
+    - A dead holder's lock makes a node wait (4300), then it migrates once the lock expires.
+    - A lost lock records nothing; a cancelled call leaves no lock.
+    - AutoMigrate on migrates and logs SchemaMigrated.
+    - AutoMigrate off on a store with no layout fails, naming "Migrating by hand". Running that command lets the node start.
+    - A layout of 2 fails, naming both versions.
+  - TECH-31 and TECH-33: `RedisStoreContractTests` and `CapabilityTests`. REQ-105: the core and PostgreSQL facts.
+
+### Verified
+
+- **Gate** (`bash eng/gate.sh`, tip 869c568 on main 3e27444): 8151 tests, 0 failed, 8118 passed, 33 skipped (the existing opt-in and capability skips; Bellhop.Redis.Tests skips none). Log: `artifacts/gate-final.log`.
+- **Every commit builds on its own:** `git rebase main --exec "dotnet build Bellhop.slnx -c Release"`, 29 commits. Log: `artifacts/commit-builds.log`.
+- **Whole Bellhop.Redis.Tests:** 368 passed on Redis 7.2.17 and 368 on Valkey 8.1 (`BELLHOP_REDIS_IMAGE=valkey/valkey:8.1-alpine`).
+- **While building,** only filtered runs: one class per run, Packaging.Tests by class against a fresh pack, and the Bellhop.Redis.Tests project once per server at the end.
+- **Mutation checks made by the test writer,** each failing the tests meant to catch it:
+  - The payload default moved after binding.
+  - The lock or token checks dropped from either script.
+  - SET without NX.
+  - Always sending EVAL.
+  - A second TIME.
+  - The node's clock used.
+  - An undeclared key.
+  - Rethrowing after 4301.
+  - Keeping the client's parse exception.
+- **Reviews:**
+  - The code review found no critical issue. Its must-fix findings are fixed, each in its own commit:
+    - A release that could hide a migration's failure (now 4301).
+    - The dead-holder test's 600 ms lock.
+    - The TIME and EVAL rules under interleaved calls and server stalls.
+    - The restart wait.
+    - Spec ids in test comments.
+  - So are the worthwhile low ones:
+    - Parse errors that could quote a password.
+    - Unobserved faulted connects.
+    - The SHA1 bytes cached.
+    - The core message naming Redis.
+    - The fixture's cleanup on failure.
+    - The audit counting Bellhop.Redis as a client.
+    - The recorder's memory.
+    - The Lua image fallback.
+    - The key-part encoding and the borrowed-connection SELECT rule.
+  - The security review of `main...HEAD` found nothing at confidence 8 or above.
+- **Containers:** every redis, valkey and alpine container is removed.
+
+### For the owner
+
+- **The spec answers to record with refiner-requirements:** the eleven decisions above, the open questions above all.
+- **Cluster and store-wide state.** IJobStore shares concurrency counters, queue pauses and limits, throttles and notification state across namespaces, and they live under `{_shared}`. A claim script that also touches a namespace's keys is cross-slot on Cluster. ST-058 and ST-062 need an answer: keep shared state out of the claim script (separate calls, losing atomicity), copy it per tag, or accept one tag per store on Cluster.
+- **Push notifications are reported before they exist.** The capability set has PushNotifications as REQ-512 requires, but WaitForWorkAsync throws until ST-058. A worker node cannot run on this preview at all, and a host with a namespace other than the default cannot start either, because it calls GetNodesAsync at start.
+- **The 256 KB default comes only through UseRedis** (decision 9).
+- **TIME during a reconnect.** StackExchange.Redis's `GetServer(key)` throws InvalidOperationException rather than RedisConnectionException. The node retries, but code that recognises transient errors by type would misread it; for ST-058 or ST-062.
+- **The Lua compile check needs network access** in each run to `apk add lua5.1 lua5.4`, unless `BELLHOP_LUA_IMAGE` names an image with both compilers. A prebuilt image would remove that dependency.
+- **The CI job's `redis:7.2.17-alpine` leg** repeats the build job's run of the same image. The matrix of TECH-87 (ST-084) replaces it.
+
+### Where to look hardest
+
+- `tests/Bellhop.Redis.Tests/TestSupport/RecordingChecks.cs` and `RecordingRules.cs`. Every later Redis story inherits them, so check:
+  - Attribution by client name.
+  - The TIME window and the EVAL-answers-EVALSHA pairing under concurrency.
+  - The borrowed-connection exception for SELECT.
+- `RedisJobStore.MigrateAsync`: the lock taken inside the try, the fenced migrate script, and the release that logs 4301 instead of throwing.
+- `docs/redis-key-layout.md`: it becomes a persisted format that NFR-20 freezes at the first release. Check the patterns, the key-part encoding and the `{_shared}` placement.
+- `RedisConnection`: the lazy connect, ownership, and the parse-error handling.
