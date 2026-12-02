@@ -57,6 +57,24 @@ internal sealed class StoreSql
     public const string ReadDatabaseIdentity =
         "SELECT d.database_id, d.service_broker_guid, d.create_date FROM sys.databases AS d WHERE d.database_id = DB_ID()";
 
+    /// <summary>
+    /// <see cref="ReadDatabaseIdentity"/>, then the savepoint of a create in the application's transaction, in the same
+    /// round trip and before the create's batch is sent: a batch cut short before its own first statement then still
+    /// rolls back to this call's savepoint (<see cref="RollBackCreateJob"/>), never to one an earlier create of the
+    /// transaction took under the same name.
+    /// </summary>
+    public const string ReadDatabaseIdentityAndSaveCreate = $"{ReadDatabaseIdentity}; SAVE TRANSACTION {CreateJobSavepoint};";
+
+    /// <summary>
+    /// Rolls the application's transaction back to the latest create's savepoint, after the create's batch failed: a
+    /// cancel or a command timeout ends the batch without running its CATCH, and with XACT_ABORT off SQL Server keeps the
+    /// transaction and the writes made so far. A transaction SQL Server has rolled back or doomed is left as it is.
+    /// </summary>
+    public const string RollBackCreateJob = $"IF XACT_STATE() = 1 ROLLBACK TRANSACTION {CreateJobSavepoint};";
+
+    // The savepoint a create's writes start after. SQL Server rolls back to the latest savepoint of a name.
+    private const string CreateJobSavepoint = "bellhop_create_job";
+
     /// <summary>The tag index's name as a literal of a statement's text.</summary>
     private const string TagIndex = $"N'{IJobIndex.TagIndex}'";
 
@@ -107,17 +125,17 @@ internal sealed class StoreSql
 
         // One row always: whether the time fits, then the job created, or the active job holding its key and whether its
         // scheduledAt moved. With neither, a create of the key that this batch could not see won the unique index; the
-        // batch rolls back to its savepoint, so the caller's transaction stays usable, and the caller runs it again. The
-        // update checks the holder's state again on the row, so a holder that has left Scheduled meanwhile is not moved.
-        // The delay is checked against the room left from the clock before it is added, as a sum past datetime2's range
-        // raises an error.
+        // caller runs the batch again. Any error rolls the batch back to its savepoint, so the caller's transaction keeps
+        // none of the job and stays usable unless the error doomed it. The update checks the holder's state again on the
+        // row, so a holder that has left Scheduled meanwhile is not moved. The delay is checked against the room left from
+        // the clock before it is added, as a sum past datetime2's range raises an error.
         string CreateJobStatement(string holderHint) => $"""
             DECLARE @now datetime2(7) = SYSUTCDATETIME();
             DECLARE @now_ticks bigint = {Ticks("@now")};
             DECLARE @fits bit = CASE WHEN @delay IS NULL OR @delay BETWEEN -@now_ticks AND {MaxTicks} - @now_ticks THEN 1 ELSE 0 END;
             DECLARE @due datetime2(7) = CASE WHEN @fits = 1 THEN COALESCE(@scheduled_at, {FromTicks("@now_ticks + @delay")}) END;
             DECLARE @holder bigint, @holder_state int, @rescheduled bit = 0, @created bigint, @state int, @enqueue_order bigint;
-            SAVE TRANSACTION bellhop_create_job;
+            SAVE TRANSACTION {CreateJobSavepoint};
             BEGIN TRY
                 IF @unique_key IS NOT NULL
                     SELECT @holder = j.id, @holder_state = j.state
@@ -153,11 +171,14 @@ internal sealed class StoreSql
                 END
             END TRY
             BEGIN CATCH
-                IF XACT_STATE() = 1 AND {IsUniqueKeyViolation}
+                IF XACT_STATE() = 1
                 BEGIN
-                    ROLLBACK TRANSACTION bellhop_create_job;
-                    SELECT @fits, CAST(NULL AS bigint), CAST(NULL AS bigint), CAST(0 AS bit);
-                    RETURN;
+                    ROLLBACK TRANSACTION {CreateJobSavepoint};
+                    IF {IsUniqueKeyViolation}
+                    BEGIN
+                        SELECT @fits, CAST(NULL AS bigint), CAST(NULL AS bigint), CAST(0 AS bit);
+                        RETURN;
+                    END;
                 END;
                 THROW;
             END CATCH;

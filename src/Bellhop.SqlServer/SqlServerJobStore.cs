@@ -288,6 +288,12 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// that error dooms the transaction, and the call fails with it.
     /// </para>
     /// <para>
+    /// A call that fails for any other reason, or is cut short by its token or the command timeout, rolls back to the
+    /// savepoint as well, so the transaction holds no part of the job and stays usable unless the error doomed it. Under
+    /// <c>SET XACT_ABORT ON</c> SQL Server rolls back the whole transaction on such a cancel or timeout, and the
+    /// application's commit then fails.
+    /// </para>
+    /// <para>
     /// The job's times (its creation, its due time from the delay, its enqueue and its first transition) are the
     /// batch's, not the transaction's start, so a delay is counted from the call; they can still precede the commit,
     /// which is when workers first see the job.
@@ -325,10 +331,18 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
         {
             (bool Fits, long? Created, long? Holder, bool Rescheduled) row;
-            if (connection is not null)
+            if (connection is not null && transaction is not null)
             {
-                await using var command = Command(_sql.CreateJobInTransaction, connection, transaction);
-                row = await ReadCreationAsync(command, job, node, parameters, ct).ConfigureAwait(false);
+                try
+                {
+                    await using var command = Command(_sql.CreateJobInTransaction, connection, transaction);
+                    row = await ReadCreationAsync(command, job, node, parameters, ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    await RollBackCreateAsync(connection, transaction).ConfigureAwait(false);
+                    throw;
+                }
             }
             else
             {
@@ -370,6 +384,25 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         }
 
         throw KeyKeptChanging();
+    }
+
+    /// <summary>
+    /// After a create's batch failed in the application's transaction, rolls the transaction back to the create's
+    /// savepoint (<see cref="StoreSql.RollBackCreateJob"/>), so that it keeps none of the job even when SQL Server cut the
+    /// batch short between its writes. Nothing is sent once the transaction or its connection has ended.
+    /// </summary>
+    private async Task RollBackCreateAsync(SqlConnection connection, SqlTransaction transaction)
+    {
+        if (transaction.Connection is null || connection.State != ConnectionState.Open)
+        {
+            return;
+        }
+
+        await using var command = Command(StoreSql.RollBackCreateJob, connection, transaction);
+
+        // The call's token may be what cut the batch short, and the rollback must run all the same; the command timeout
+        // bounds it.
+        await command.ExecuteNonQueryOrCancelAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     private static async Task<(bool Fits, long? Created, long? Holder, bool Rescheduled)> ReadCreationAsync(
@@ -3347,8 +3380,9 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// <exception cref="ArgumentException">The transaction is on another database.</exception>
     private async Task RequireStoreDatabaseAsync(SqlConnection connection, SqlTransaction transaction, CancellationToken ct)
     {
+        // The same round trip takes the create's savepoint, which the transaction keeps harmlessly when it is refused.
         DatabaseIdentity theirs;
-        await using (var command = Command(StoreSql.ReadDatabaseIdentity, connection, transaction))
+        await using (var command = Command(StoreSql.ReadDatabaseIdentityAndSaveCreate, connection, transaction))
         {
             theirs = await ReadSingleAsync(command, DatabaseIdentity.Read, ct).ConfigureAwait(false);
         }

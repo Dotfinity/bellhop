@@ -314,6 +314,73 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
         (await db.ScalarAsync<int>("SELECT COUNT(*) FROM bellhop.jobs")).Should().Be(1);
     }
 
+    /// <summary>
+    /// A create cut short between its writes, here by its token while a write waits for another session's lock, keeps
+    /// none of them in the application's transaction: SQL Server ends only the batch, so the store rolls back to the
+    /// create's savepoint, and the transaction stays usable. Under the application's <c>SET XACT_ABORT ON</c> SQL Server
+    /// rolls back the whole transaction itself, and its commit fails.
+    /// </summary>
+    [Theory]
+    [InlineData("job_transitions", false)]
+    [InlineData("job_index", false)]
+    [InlineData("job_transitions", true)]
+    [Trait("Req", "INV-101")]
+    public async Task ACreateInTheTransactionCancelledBetweenItsWrites_LeavesNoPartOfTheJob_AndTheTransactionUsable_UnlessXactAbortEndsIt(
+        string blockedTable, bool xactAbort)
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        await db.ExecuteAsync("CREATE TABLE dbo.orders (id int PRIMARY KEY);");
+        await using var blocker = await db.OpenAsync();
+        await using var blocking = (SqlTransaction)await blocker.BeginTransactionAsync(Ct);
+        await using (var hold = new SqlCommand($"SELECT COUNT(*) FROM bellhop.{blockedTable} WITH (TABLOCKX, HOLDLOCK);", blocker, blocking))
+        {
+            await hold.ExecuteScalarAsync(Ct);
+        }
+
+        await using var app = await db.OpenAsync();
+        if (xactAbort)
+        {
+            await using var set = new SqlCommand("SET XACT_ABORT ON;", app);
+            await set.ExecuteNonQueryAsync(Ct);
+        }
+
+        await using var transaction = (SqlTransaction)await app.BeginTransactionAsync(Ct);
+        await using (var order = new SqlCommand("INSERT INTO dbo.orders VALUES (1);", app, transaction))
+        {
+            await order.ExecuteNonQueryAsync(Ct);
+        }
+
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var tagged = new NewJob("PlainJob", Payload, "default", uniqueKey: Key, tags: ["blue"], correlationId: "order-7");
+        var create = store.CreateJobInTransactionAsync(tagged, transaction, "client", cancel.Token);
+        await Polling.UntilAsync(async () => (await db.BlockedByAsync(blocker.ServerProcessId)).Count > 0, $"the create waits to write {blockedTable}");
+        await cancel.CancelAsync();
+
+        await FluentActions.Awaiting(() => create).Should().ThrowAsync<OperationCanceledException>();
+        await blocking.RollbackAsync(Ct);
+        if (xactAbort)
+        {
+            await FluentActions.Awaiting(() => transaction.CommitAsync(Ct)).Should().ThrowAsync<Exception>("SQL Server rolled the transaction back");
+            (await db.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.orders")).Should().Be(0);
+        }
+        else
+        {
+            await using (var order = new SqlCommand("INSERT INTO dbo.orders VALUES (2);", app, transaction))
+            {
+                await order.ExecuteNonQueryAsync(Ct);
+            }
+
+            await transaction.CommitAsync(Ct);
+            (await db.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.orders")).Should().Be(2, "the application's transaction stayed usable");
+        }
+
+        (await db.ScalarAsync<int>("SELECT COUNT(*) FROM bellhop.jobs")).Should().Be(0, "no part of the cancelled create was committed");
+        (await db.ScalarAsync<int>("SELECT COUNT(*) FROM bellhop.job_transitions")).Should().Be(0);
+        (await db.ScalarAsync<int>("SELECT COUNT(*) FROM bellhop.job_index")).Should().Be(0);
+        (await store.CreateJobAsync(Plain(Key), "client", Ct)).Outcome.Should().Be(JobCreationOutcome.Created, "the cancelled job holds no key");
+    }
+
     [Fact]
     [Trait("Req", "INV-101")]
     [Trait("Req", "TECH-44")]
