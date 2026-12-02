@@ -5,7 +5,7 @@ namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>
 /// A database of <see cref="HookedMultiplexer"/>: runs its hooks before each single-field HGET and each script call, then
-/// forwards them, and its hook after each script call that completed.
+/// forwards them, its hook after each script call that completed, and its rewrite of each ExecuteAsync reply.
 /// </summary>
 #pragma warning disable CA1852 // DispatchProxy derives the proxy type from it at run time.
 internal class HookedDatabase : DispatchProxy
@@ -15,9 +15,14 @@ internal class HookedDatabase : DispatchProxy
     private Func<RedisKey, Task>? _beforeHashGet;
     private Func<RedisKey[], Task>? _beforeScript;
     private Func<RedisKey[], Task>? _afterScript;
+    private Func<string, IReadOnlyList<object>, RedisResult, RedisResult>? _rewrite;
 
     public static IDatabase Wrap(
-        IDatabase target, Func<RedisKey, Task>? beforeHashGet, Func<RedisKey[], Task>? beforeScript, Func<RedisKey[], Task>? afterScript = null)
+        IDatabase target,
+        Func<RedisKey, Task>? beforeHashGet,
+        Func<RedisKey[], Task>? beforeScript,
+        Func<RedisKey[], Task>? afterScript = null,
+        Func<string, IReadOnlyList<object>, RedisResult, RedisResult>? rewrite = null)
     {
         var proxy = Create<IDatabase, HookedDatabase>();
         var hooked = (HookedDatabase)(object)proxy;
@@ -25,6 +30,7 @@ internal class HookedDatabase : DispatchProxy
         hooked._beforeHashGet = beforeHashGet;
         hooked._beforeScript = beforeScript;
         hooked._afterScript = afterScript;
+        hooked._rewrite = rewrite;
         return proxy;
     }
 
@@ -41,7 +47,19 @@ internal class HookedDatabase : DispatchProxy
             return ScriptEvaluateAsync(method, args!);
         }
 
+        if (_rewrite is not null && method.Name == nameof(IDatabaseAsync.ExecuteAsync) && method.ReturnType == typeof(Task<RedisResult>))
+        {
+            return ExecuteAsync(method, args!);
+        }
+
         return HookedMultiplexer.Forward(_target, method, args);
+    }
+
+    private async Task<RedisResult> ExecuteAsync(MethodInfo method, object?[] args)
+    {
+        var reply = await (Task<RedisResult>)HookedMultiplexer.Forward(_target, method, args)!;
+        IReadOnlyList<object> arguments = args.Length > 1 && args[1] is IEnumerable<object> given ? [.. given] : [];
+        return _rewrite!((string)args[0]!, arguments, reply);
     }
 
     private async Task<RedisValue> HashGetAsync(MethodInfo method, object?[] args)

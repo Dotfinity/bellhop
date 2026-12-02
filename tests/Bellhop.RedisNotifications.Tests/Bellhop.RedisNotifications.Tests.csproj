@@ -68,6 +68,7 @@
     <Compile Include="..\Bellhop.Redis.Tests\TestSupport\LossyMultiplexer.cs" Link="Shared\Redis\LossyMultiplexer.cs" />
     <Compile Include="..\Bellhop.Redis.Tests\TestSupport\HookedMultiplexer.cs" Link="Shared\Redis\HookedMultiplexer.cs" />
     <Compile Include="..\Bellhop.Redis.Tests\TestSupport\HookedDatabase.cs" Link="Shared\Redis\HookedDatabase.cs" />
+    <Compile Include="..\Bellhop.Redis.Tests\TestSupport\HookedServer.cs" Link="Shared\Redis\HookedServer.cs" />
     <Compile Include="..\Bellhop.Redis.Tests\TestSupport\DeafSubscriber.cs" Link="Shared\Redis\DeafSubscriber.cs" />
   </ItemGroup>
 

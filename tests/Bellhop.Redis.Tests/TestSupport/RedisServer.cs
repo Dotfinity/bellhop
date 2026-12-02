@@ -34,6 +34,7 @@ public class RedisServer : IAsyncLifetime
     public const string AdminName = "bellhop-tests-admin";
 
     private readonly bool _dedicated;
+    private readonly string? _image;
     private string? _container;
     private ConnectionMultiplexer? _admin;
     private MonitorRecorder? _recorder;
@@ -48,7 +49,15 @@ public class RedisServer : IAsyncLifetime
     }
 
     /// <param name="dedicated">True for a container of the test class's own, which it may restart; never the given server.</param>
-    protected RedisServer(bool dedicated) => _dedicated = dedicated;
+    /// <param name="image">
+    /// The image of a dedicated container that must run that server whatever the suite runs on: started even when the
+    /// suite was given a server. The suite's image when null.
+    /// </param>
+    protected RedisServer(bool dedicated, string? image = null)
+    {
+        _dedicated = dedicated;
+        _image = image;
+    }
 
     /// <summary>The connection string of the server, without a client name.</summary>
     public string ConnectionString { get; private set; } = "";
@@ -58,6 +67,9 @@ public class RedisServer : IAsyncLifetime
 
     /// <summary>Whether the suite started the server in a container of its own, rather than using the one it was given.</summary>
     public bool IsContainer => _container is not null;
+
+    /// <summary>The container the suite started, for docker exec; null for a server it was given.</summary>
+    internal string? Container => _container;
 
     /// <summary>The suite's admin connection (allowAdmin), for setup, inspection and SCAN; never a store's.</summary>
     public ConnectionMultiplexer Admin => _admin!;
@@ -77,7 +89,7 @@ public class RedisServer : IAsyncLifetime
         {
             ConnectionString = given;
         }
-        else if (_dedicated && Environment.GetEnvironmentVariable(ConnectionVariable) is { Length: > 0 })
+        else if (_dedicated && _image is null && Environment.GetEnvironmentVariable(ConnectionVariable) is { Length: > 0 })
         {
             // A server the suite was given is never restarted; the tests that need it skip.
             return;
@@ -237,7 +249,7 @@ public class RedisServer : IAsyncLifetime
 
     private async Task<string> StartContainerAsync(CancellationToken ct)
     {
-        var image = Environment.GetEnvironmentVariable(ImageVariable) is { Length: > 0 } configured ? configured : DefaultImage;
+        var image = _image ?? (Environment.GetEnvironmentVariable(ImageVariable) is { Length: > 0 } configured ? configured : DefaultImage);
 
         // A dedicated server keeps its port across a restart, so it is chosen here rather than by Docker.
         _port = _dedicated ? FreePort() : 0;
@@ -299,7 +311,7 @@ public class RedisServer : IAsyncLifetime
     }
 
     // The container's server takes a moment to accept connections after Docker reports it started.
-    private static async Task WaitUntilReadyAsync(ConnectionMultiplexer admin, CancellationToken ct)
+    internal static async Task WaitUntilReadyAsync(ConnectionMultiplexer admin, CancellationToken ct)
     {
         Exception? last = null;
         for (var attempt = 0; attempt < 240; attempt++)
@@ -319,7 +331,7 @@ public class RedisServer : IAsyncLifetime
         throw new InvalidOperationException("The Redis server for the tests did not accept connections within a minute.", last);
     }
 
-    private static int FreePort()
+    internal static int FreePort()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
