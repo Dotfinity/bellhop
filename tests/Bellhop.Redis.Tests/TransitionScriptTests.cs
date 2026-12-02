@@ -162,7 +162,7 @@ public sealed class TransitionScriptTests(RedisServer server) : RedisTest(server
         lines.Where(l => l.Line.IsLua).Should().NotBeEmpty();
     }
 
-    [Fact(Skip = "Open finding: a store's first write of jobs, recurring jobs or nodes runs the record-namespace script before the transition's own, two scripts for one transition.")]
+    [Fact]
     [Trait("Req", "TECH-57")]
     public async Task TheFirstEnqueueOfANewStore_IsOneScriptToo()
     {

@@ -4,9 +4,10 @@
 -- come. A write that stops the job skips its waiting occurrences, and a trigger creates and decides its occurrences
 -- (Parts/occur.lua), in the same step; a write that misses instants records them, and logs the record for the alert
 -- rules that watch misses (Parts/alert.lua). Recurring job names are unique across the store: the store-wide register
--- of names says which namespace holds each.
--- KEYS: at the positions the arguments give; the register of names, the processing controls and the alert logs are
--- store-wide keys, the rest the namespace's.
+-- of names says which namespace holds each. A store's first write also records its namespace in the store-wide register
+-- of namespaces, which the alert rules read, once the write is decided.
+-- KEYS: at the positions the arguments give; the register of names, the processing controls, the alert logs and the
+-- register of namespaces are store-wide keys, the rest the namespace's.
 -- ARGV[1] the call's time; ARGV[2] 'add' or 'write'; ARGV[3] the name; ARGV[4] the namespace; ARGV[5] to ARGV[10] the
 -- KEYS positions of the job's hash, the NextRunAt set, the namespace's set of recurring jobs, its version counter, the
 -- register of names and, for a trigger, the processing controls ('0' otherwise); ARGV[11] the version read ('' for an
@@ -14,8 +15,9 @@
 -- for a trigger; ARGV[15] '1' when the call stores the job, '' for a removal; ARGV[16] its NextRunAt when it is Active
 -- and has one, or ''; ARGV[17] the reason its waiting occurrences are skipped for (2 Paused, 3 Orphaned, 4 Removed), or
 -- ''; ARGV[18] to ARGV[20] the ARGV positions of the occurrence block (Parts/occur.lua), the resolution block
--- (Parts/resolve.lua) and the miss record, '0' for none; ARGV[21] the number n of decision records (Parts/occur.lua),
--- then the ARGV position of each, in order; ARGV[22 + n] the number of the job's fields, then each field and its value.
+-- (Parts/resolve.lua) and the miss record, '0' for none; ARGV[21] the KEYS position of the register of namespaces, or
+-- '0' when the store recorded its namespace already; ARGV[22] the number n of decision records (Parts/occur.lua), then
+-- the ARGV position of each, in order; ARGV[23 + n] the number of the job's fields, then each field and its value.
 -- The miss record, at ARGV position m: m to m+3 the KEYS positions of the miss sequence counter, the misses by id, the
 -- misses by the time they were recorded and the misses' records; m+4 the recurring job's name, the instants missed and
 -- dropped, packed; m+5 the number of the first decisions it records.
@@ -30,7 +32,7 @@ local dk = tonumber(ARGV[6])
 local nk = tonumber(ARGV[7])
 local vk = tonumber(ARGV[8])
 local rk = tonumber(ARGV[9])
-local decisions = tonumber(ARGV[21])
+local decisions = tonumber(ARGV[22])
 
 local stored = redis.call('HGET', KEYS[jk], 'version')
 if ARGV[2] == 'add' then
@@ -64,12 +66,17 @@ if not resolve.verify() then
   return 'STALE'
 end
 
+local registry = tonumber(ARGV[21])
+if registry > 0 then
+  redis.call('SADD', KEYS[registry], ARGV[4])
+end
+
 redis.call('ZREM', KEYS[dk], name)
 redis.call('DEL', KEYS[jk])
 local version = ''
 if ARGV[15] == '1' then
   version = string.format('%.0f', redis.call('INCR', KEYS[vk]))
-  local f = 22 + decisions
+  local f = 23 + decisions
   for _ = 1, tonumber(ARGV[f]) do
     redis.call('HSET', KEYS[jk], ARGV[f + 1], ARGV[f + 2])
     f = f + 2
@@ -93,7 +100,7 @@ end
 
 local replies = {}
 for i = 1, decisions do
-  replies[i] = occur.decide(tonumber(ARGV[21 + i]))
+  replies[i] = occur.decide(tonumber(ARGV[22 + i]))
 end
 
 local miss = {}

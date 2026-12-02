@@ -30,8 +30,11 @@ internal static class RedisScripts
     /// <summary>Deletes the migration lock when the caller still holds it.</summary>
     public static RedisScript ReleaseMigrationLock { get; } = Load("release-migration-lock");
 
-    /// <summary>Creates the jobs of one create call, checking their unique keys.</summary>
-    public static RedisScript CreateJobs { get; } = Load("create-jobs", spansSharedTag: false, Create);
+    /// <summary>
+    /// Creates the jobs of one create call, checking their unique keys. It spans the shared tag: a store's first create
+    /// records its namespace in the store-wide register of namespaces in the same step.
+    /// </summary>
+    public static RedisScript CreateJobs { get; } = Load("create-jobs", spansSharedTag: true, Create);
 
     /// <summary>
     /// Claims the next job a claim may take, or one given job. It spans the shared tag: the processing controls, the
@@ -76,8 +79,11 @@ internal static class RedisScripts
     /// <summary>Sets, replaces or removes a throttle setting: a concurrency key's Max or a rate limit.</summary>
     public static RedisScript SetThrottle { get; } = Load("set-throttle");
 
-    /// <summary>Records a node's heartbeat and lets the stale registrations go.</summary>
-    public static RedisScript RecordHeartbeat { get; } = Load("record-heartbeat");
+    /// <summary>
+    /// Records a node's heartbeat and lets the stale registrations go. It spans the shared tag: a store's first heartbeat
+    /// records its namespace in the store-wide register of namespaces in the same step.
+    /// </summary>
+    public static RedisScript RecordHeartbeat { get; } = Load("record-heartbeat", spansSharedTag: true);
 
     /// <summary>Records that a node stopped cleanly.</summary>
     public static RedisScript RecordNodeStopped { get; } = Load("record-node-stopped");
@@ -100,8 +106,9 @@ internal static class RedisScripts
     /// <summary>
     /// Adds, replaces or removes a recurring job in a compare-and-set on its version, deciding the occurrences a trigger
     /// creates and skipping those a stop leaves waiting. It spans the shared tag: recurring job names are unique across the
-    /// store, in a store-wide register, a trigger needs the store-wide maintenance pause off, and a miss and an
-    /// occurrence's start are logged in the store-wide alert logs.
+    /// store, in a store-wide register, a trigger needs the store-wide maintenance pause off, a miss and an occurrence's
+    /// start are logged in the store-wide alert logs, and a store's first write records its namespace in the store-wide
+    /// register of namespaces.
     /// </summary>
     public static RedisScript WriteRecurring { get; } = Load("write-recurring", spansSharedTag: true, Resolve, Outcome, Cancel, Create, Alert, Occur);
 
@@ -129,16 +136,13 @@ internal static class RedisScripts
     /// <summary>Starts an alert rule's version, or fires it for its events, lost nodes and condition, as the lease holder.</summary>
     public static RedisScript EvaluateNotificationRule { get; } = Load("evaluate-notification-rule", spansSharedTag: false, Notify);
 
-    /// <summary>Records a namespace in the store-wide register of namespaces.</summary>
-    public static RedisScript RecordNamespace { get; } = Load("record-namespace");
-
     /// <summary>Every script, for the checks that read them all.</summary>
     public static IReadOnlyList<RedisScript> All { get; } =
     [
         MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, RemoveJobs,
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
         SetIndexEntry, AddJobTag, CountJobs, WriteRecurring, DecideOccurrences, RemoveMisses, NotificationLease, PublishNotificationRules,
-        WriteNotificationDelivery, EvaluateNotificationRule, RecordNamespace,
+        WriteNotificationDelivery, EvaluateNotificationRule,
     ];
 
     private static RedisScript Load(string name, bool spansSharedTag = false, params string[] parts)

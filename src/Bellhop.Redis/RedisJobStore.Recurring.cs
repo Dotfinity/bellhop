@@ -345,10 +345,15 @@ internal sealed partial class RedisJobStore
             if (await plan.CompleteAsync().ConfigureAwait(false))
             {
                 var call = WriteRecurringCall(now, write, occurrences, plan, node);
-                await RecordNamespaceAsync(database, now).ConfigureAwait(false);
                 var reply = await RedisScripts.WriteRecurring.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
                 if (!IsStale(reply))
                 {
+                    // Only a write that wins answers an array; an add of a held or stored name and a lost write wrote nothing.
+                    if (reply.Resp2Type == ResultType.Array)
+                    {
+                        NamespaceRecorded();
+                    }
+
                     return reply;
                 }
             }
@@ -382,6 +387,7 @@ internal sealed partial class RedisJobStore
         var block = call.Add(0);
         var resolution = call.Add(0);
         var miss = call.Add(0);
+        call.Add(NamespaceRegistration(call));
         call.Add(write.Occurrences.Count);
         var decisions = write.Occurrences.Select(_ => call.Add(0)).ToList();
         var fields = write.Stored is null ? [] : RedisRecurringRecord.Fields(write.Stored);

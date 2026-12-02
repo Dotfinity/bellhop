@@ -194,7 +194,6 @@ internal sealed partial class RedisJobStore
                 extended,
                 batch,
                 batchBased.IsNull ? 0 : RedisText.ParseInteger((string)batchBased!));
-            await RecordNamespaceAsync(database, now).ConfigureAwait(false);
             var reply = await RedisScripts.CreateJobs.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
             if (IsStale(reply))
             {
@@ -213,6 +212,7 @@ internal sealed partial class RedisJobStore
                 return new CreateReply(results.Skip(3).ToList(), int.Parse(results[1], NumberStyles.None, CultureInfo.InvariantCulture) - 1, results[2]);
             }
 
+            NamespaceRecorded();
             return batch is null
                 ? new CreateReply(results)
                 : new CreateReply([.. results.Take(results.Count - 2)], BatchId: results[^2], BatchState: (BatchState)RedisText.ParseInteger(results[^1]));
@@ -234,6 +234,8 @@ internal sealed partial class RedisJobStore
         call.Add(_namespace == StoreNamespace.Default ? "" : "-" + _namespace);
         call.Add(_keys.NamespaceChannelName);
         var extension = call.Add(0);
+        call.Add(NamespaceRegistration(call));
+        call.Add(_namespace);
         var records = call.NextArgument;
         for (var i = 0; i < jobs.Count; i++)
         {

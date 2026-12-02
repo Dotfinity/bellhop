@@ -1,13 +1,16 @@
 -- Creates the jobs of one create call, one job, a bulk call's, a continuation, a chain or a batch, each under the
 -- namespace's next sequence number, but a job whose unique key an active job, or an earlier job of the call, holds.
--- Parts/create.lua writes each job from its record.
--- KEYS[1] the sequence counter; every other key at the position the arguments give.
+-- Parts/create.lua writes each job from its record. A store's first create also records its namespace in the
+-- store-wide register of namespaces, which the alert rules read, in the same step: so the script spans the shared tag.
+-- KEYS[1] the sequence counter; every other key at the position the arguments give; the register of namespaces is the
+-- only store-wide one.
 -- ARGV[1] the call's time; ARGV[2] the sequence number the store read (0 when none); ARGV[3] the number of id slots;
 -- ARGV[4] the KEYS position of the first slot: slot k is the job of sequence number ARGV[2] + k, and its job hash,
 -- history, entries set and continuations are at ARGV[4] + 4 * (k - 1) and the three positions after it; ARGV[5] the
 -- number of jobs; ARGV[6] what follows the zero-padded sequence number in an id; ARGV[7] the namespace's wake channel;
--- ARGV[8] the ARGV position x of the extension, or '0' when no job continues another or belongs to a batch; ARGV[8 + j]
--- the ARGV position r of job j's record.
+-- ARGV[8] the ARGV position x of the extension, or '0' when no job continues another or belongs to a batch; ARGV[9] the
+-- KEYS position of the register of namespaces, or '0' when the store recorded its namespace already; ARGV[10] the
+-- namespace; ARGV[10 + j] the ARGV position r of job j's record.
 -- The extension: x to x+2 the KEYS positions of the Awaiting and Cancelled indexes and the finished set of Cancelled
 -- jobs; x+3 the retention of Cancelled jobs in whole seconds; x+4 the time and the node of the transitions, packed;
 -- x+5 '1' when the call creates a batch; x+6 its name; x+7 the KEYS position of the batch sequence counter; x+8 the
@@ -90,7 +93,7 @@ local taken = {}
 local creating = 0
 local members = 0
 for j = 1, count do
-  local r = tonumber(ARGV[8 + j])
+  local r = tonumber(ARGV[10 + j])
   local t = 0
   if x > 0 then
     t = tail(r)
@@ -161,7 +164,7 @@ for j = 1, count do
   -- A chain step continues the job the step before it stands for, as the store read it.
   if t > 0 and ARGV[t + 1] ~= '' and ARGV[t + 1] ~= 'k' then
     local k = tonumber(ARGV[t + 1])
-    if (decided[k] ~= false) ~= (ARGV[tail(tonumber(ARGV[8 + k])) + 7] == '1') then
+    if (decided[k] ~= false) ~= (ARGV[tail(tonumber(ARGV[10 + k])) + 7] == '1') then
       return 'STALE'
     end
     if stands[k].outside and not sameCorrelation(stands[k].jk, t) then
@@ -199,11 +202,16 @@ if x > 0 and ARGV[x + 5] == '1' then
   end
 end
 
+local registry = tonumber(ARGV[9])
+if registry > 0 then
+  redis.call('SADD', KEYS[registry], ARGV[10])
+end
+
 local results = {}
 local channels = {}
 local seen = {}
 for j = 1, count do
-  local r = tonumber(ARGV[8 + j])
+  local r = tonumber(ARGV[10 + j])
   local t = 0
   if x > 0 then
     t = tail(r)

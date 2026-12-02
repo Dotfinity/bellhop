@@ -70,19 +70,19 @@ internal sealed partial class RedisJobStore
     }
 
     /// <summary>
-    /// Records this store's namespace in the register of namespaces, once per store instance, before its first write of
-    /// jobs, recurring jobs or nodes: the alert rules read every namespace the register names.
+    /// Whether this store's calls still carry the register of namespaces: until its first write of jobs, recurring jobs or
+    /// nodes records the namespace there, in that write's own script, as the alert rules read every namespace it names.
     /// </summary>
-    private async Task RecordNamespaceAsync(IDatabaseAsync database, long now)
-    {
-        if (Volatile.Read(ref _namespaceRecorded) == 1)
-        {
-            return;
-        }
+    private bool RecordsNamespace => Volatile.Read(ref _namespaceRecorded) == 0;
 
-        await RedisScripts.RecordNamespace.EvaluateAsync(database, [_keys.Namespaces], now, _namespace).ConfigureAwait(false);
-        Volatile.Write(ref _namespaceRecorded, 1);
-    }
+    /// <summary>Adds the register of namespaces to a call's KEYS while <see cref="RecordsNamespace"/>; returns its KEYS position, or 0.</summary>
+    private int NamespaceRegistration(ScriptCall call) => RecordsNamespace ? call.Key(_keys.Namespaces) : 0;
+
+    /// <summary>
+    /// Notes the namespace recorded once a write's script made its writes, which recorded it if the call carried the
+    /// register; a call that failed or must read again leaves the next one to carry it.
+    /// </summary>
+    private void NamespaceRecorded() => Volatile.Write(ref _namespaceRecorded, 1);
 
     /// <summary>Appends the alert block Scripts/Parts/alert.lua reads: the notifications hash and the namespace; returns its ARGV position.</summary>
     private int AddAlertBlock(ScriptCall call)

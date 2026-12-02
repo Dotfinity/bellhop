@@ -28,17 +28,22 @@ internal sealed partial class RedisJobStore
 
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
-        await RecordNamespaceAsync(database, now).ConfigureAwait(false);
+        var records = RecordsNamespace;
+        RedisKey[] keys = records
+            ? [_keys.Nodes, _keys.NodeHeartbeats, _keys.Node(heartbeat.Node), _keys.Namespaces]
+            : [_keys.Nodes, _keys.NodeHeartbeats, _keys.Node(heartbeat.Node)];
         await RedisScripts.RecordHeartbeat.EvaluateAsync(
             database,
-            [_keys.Nodes, _keys.NodeHeartbeats, _keys.Node(heartbeat.Node)],
+            keys,
             now,
             heartbeat.Node,
             RedisText.Pack(heartbeat.Names.Order(StringComparer.Ordinal)),
             RedisText.Pack(heartbeat.RecurringJobs.OrderBy(j => j.Key, StringComparer.Ordinal).SelectMany(j => new[] { j.Key, j.Value })),
             now - _staleNodeAge,
             RetentionSeconds(NodeRecordKept),
-            now - RedisText.Microseconds(NodeRecordKept)).ConfigureAwait(false);
+            now - RedisText.Microseconds(NodeRecordKept),
+            records ? _namespace : "").ConfigureAwait(false);
+        NamespaceRecorded();
     }
 
     /// <inheritdoc/>
