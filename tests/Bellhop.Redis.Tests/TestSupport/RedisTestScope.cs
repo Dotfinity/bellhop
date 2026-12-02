@@ -93,9 +93,15 @@ internal sealed class RedisTestScope : IAsyncDisposable
         string namespaceName = StoreNamespace.Default,
         TimeProvider? clock = null,
         ILoggerFactory? loggerFactory = null,
-        string? settings = null) =>
+        string? settings = null,
+        TimeSpan? staleNodeAge = null) =>
         Own(new RedisJobStore(
-            new RedisConnection(ConnectionString(settings)), Options(), clock ?? new FakeTimeProvider(), loggerFactory ?? NullLoggerFactory.Instance, namespaceName, timeOffset: TimeOffset));
+            new RedisConnection(ConnectionString(settings)),
+            new RedisStoreOptions { KeyPrefix = Prefix, StaleNodeAge = staleNodeAge },
+            clock ?? new FakeTimeProvider(),
+            loggerFactory ?? NullLoggerFactory.Instance,
+            namespaceName,
+            timeOffset: TimeOffset));
 
     /// <summary>A store under the scope's prefix on the given multiplexer, which it borrows; disposed with the scope.</summary>
     public RedisJobStore CreateStore(

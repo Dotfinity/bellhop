@@ -13,6 +13,12 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// checks leave out as no store's; the stores are the scope's to dispose. The stores' clock is the system's: it paces
 /// only their waits for the migration lock, which nodes that migrate at once take turns at.
 /// </summary>
+/// <remarks>
+/// The stores run with a StaleNodeAge of a day. The suite reads a node's record, live or lost, minutes after its last
+/// heartbeat, as GetNodesAsync's contract says; on Redis a registration goes, and reads leave it out, once it is
+/// StaleNodeAge old (60 seconds by default), so that the nodes it counts are the running ones; a day keeps every node a
+/// check writes for the check's whole run.
+/// </remarks>
 internal sealed class RedisConformanceStore : ConformanceStore
 {
     // Moves an enqueued job out of its ready list and the enqueued set into another state, keeping the indexes right.
@@ -32,6 +38,8 @@ internal sealed class RedisConformanceStore : ConformanceStore
         redis.call('HSET', KEYS[1], 'state', ARGV[4])
         return 1
         """;
+
+    private static readonly TimeSpan StaleNodeAge = TimeSpan.FromDays(1);
 
     private readonly RedisTestScope _scope;
     private readonly RedisJobStore _store;
@@ -54,7 +62,7 @@ internal sealed class RedisConformanceStore : ConformanceStore
     /// <summary>A store in the test's scope, which the test disposes.</summary>
     public static async Task<RedisConformanceStore> CreateAsync(RedisTestScope scope)
     {
-        var store = scope.CreateStore(clock: TimeProvider.System);
+        var store = scope.CreateStore(clock: TimeProvider.System, staleNodeAge: StaleNodeAge);
         await store.MigrateAsync(TestContext.Current.CancellationToken);
         return new RedisConformanceStore(scope, store, ownsScope: false);
     }
@@ -68,7 +76,7 @@ internal sealed class RedisConformanceStore : ConformanceStore
         var scope = await RedisTestScope.CreateAsync(server);
         try
         {
-            var store = scope.CreateStore(clock: TimeProvider.System);
+            var store = scope.CreateStore(clock: TimeProvider.System, staleNodeAge: StaleNodeAge);
             await store.MigrateAsync(TestContext.Current.CancellationToken);
             return new RedisConformanceStore(scope, store, ownsScope: true);
         }
@@ -79,10 +87,10 @@ internal sealed class RedisConformanceStore : ConformanceStore
         }
     }
 
-    public override Task<IJobStore> OpenNodeAsync(CancellationToken ct) => Task.FromResult<IJobStore>(_scope.CreateStore(clock: TimeProvider.System));
+    public override Task<IJobStore> OpenNodeAsync(CancellationToken ct) => Task.FromResult<IJobStore>(_scope.CreateStore(clock: TimeProvider.System, staleNodeAge: StaleNodeAge));
 
     public override Task<IJobStore> ForNamespaceAsync(string namespaceName, CancellationToken ct) =>
-        Task.FromResult<IJobStore>(_scope.CreateStore(namespaceName, TimeProvider.System));
+        Task.FromResult<IJobStore>(_scope.CreateStore(namespaceName, TimeProvider.System, staleNodeAge: StaleNodeAge));
 
     public override Task PassTimeAsync(TimeSpan time, CancellationToken ct)
     {
