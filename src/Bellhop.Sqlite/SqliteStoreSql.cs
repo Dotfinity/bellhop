@@ -132,7 +132,7 @@ internal sealed class SqliteStoreSql
 
         // Files the jobs @ids names in the secondary index: under the tag index once for each of their tags, and under
         // the correlation-id index when they have an id. The index names are constants of the code.
-        IndexJobs = $"""
+        var indexJobs = $"""
             INSERT OR IGNORE INTO {JobIndex} (index_name, value, job_id, namespace)
             SELECT '{IJobIndex.TagIndex}', t.value, printf('%019d', j.id), j.namespace
             FROM {jobs} AS j, json_each(j.tags) AS t
@@ -143,10 +143,11 @@ internal sealed class SqliteStoreSql
             WHERE j.id IN (SELECT value FROM json_each(@ids)) AND j.correlation_id IS NOT NULL
             """;
 
-        // The Created transitions of the jobs @ids names, each in the state it was stored in.
+        // The Created transitions of the jobs @ids names, each in the state it was stored in; then their index entries.
         RecordCreated = $"""
             INSERT INTO {JobTransitions} (job_id, from_state, to_state, at, node, reason)
-            SELECT j.id, NULL, j.state, @now, @node, @reason FROM {jobs} AS j WHERE j.id IN (SELECT value FROM json_each(@ids))
+            SELECT j.id, NULL, j.state, @now, @node, @reason FROM {jobs} AS j WHERE j.id IN (SELECT value FROM json_each(@ids));
+            {indexJobs}
             """;
 
         InsertTransition = $"""
@@ -1065,8 +1066,7 @@ internal sealed class SqliteStoreSql
     /// <summary>Stores one job, unless an active job holds its unique key: one row with its id, or none.</summary>
     public string InsertJob { get; }
 
-    public string IndexJobs { get; }
-
+    /// <summary>Records the first transitions of the jobs just stored, and files them in the secondary index: two statements.</summary>
     public string RecordCreated { get; }
 
     public string InsertTransition { get; }

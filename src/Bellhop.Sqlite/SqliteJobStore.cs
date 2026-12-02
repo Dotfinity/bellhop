@@ -2856,7 +2856,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// <summary>Records the first transitions of jobs just stored, and files them in the secondary index.</summary>
     private async Task RecordCreatedAsync(Scope scope, long[] ids, JobTransitionReason reason, string node, CancellationToken ct)
     {
-        await using var command = scope.Command(_sql.RecordCreated + ";\n" + _sql.IndexJobs);
+        await using var command = scope.Command(_sql.RecordCreated);
         Add(command.Parameters, "ids", SqliteType.Text, SqliteJson.Numbers(ids));
         Add(command.Parameters, "reason", SqliteType.Integer, (int)reason);
         Add(command.Parameters, "node", SqliteType.Text, node);
