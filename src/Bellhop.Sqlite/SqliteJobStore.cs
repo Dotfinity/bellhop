@@ -374,10 +374,11 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
     /// <inheritdoc/>
     /// <remarks>
-    /// One write transaction of a fixed number of statements, however many jobs the call has: the holders of the jobs'
-    /// keys are read in one, every job is stored by one more from a single JSON array parameter, and their history and
-    /// index entries by two more. A job under <see cref="DuplicatePolicy.Error"/> whose key is held fails the whole call
-    /// before anything is written.
+    /// One write transaction of a fixed number of statements, however many jobs the call has: the jobs' enqueue orders
+    /// are drawn by one, every job is stored by one more from a single JSON array parameter, unless the unique index
+    /// refuses its key, and their history and index entries by two more; when the index refused any, the jobs holding
+    /// those keys are read by one more. A job under <see cref="DuplicatePolicy.Error"/> whose key is held fails the whole
+    /// call, and the transaction rolls back, so nothing is written.
     /// </remarks>
     public Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct)
     {
@@ -392,65 +393,74 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
         return WriteAsync<IReadOnlyList<JobCreation>>(async scope =>
         {
-            var holders = new Dictionary<string, long>(StringComparer.Ordinal);
-            var keys = jobs.Where(static j => j.UniqueKey is not null).Select(static j => j.UniqueKey).ToArray();
-            if (keys.Length > 0)
+            // Every job draws its enqueue order, a refused one too, so each row the insert returns maps to its position.
+            var first = await NextCounterAsync(scope, SqliteStoreSql.EnqueueOrderCounter, jobs.Count, ct).ConfigureAwait(false) - jobs.Count + 1;
+            var array = SqliteJson.Write(writer =>
             {
+                writer.WriteStartArray();
+                for (var position = 0; position < jobs.Count; position++)
+                {
+                    WriteBulkJob(writer, jobs[position], first + position);
+                }
+
+                writer.WriteEndArray();
+            });
+
+            IReadOnlyList<(long Id, long Order)> rows;
+            await using (var insert = scope.Command(_sql.InsertJobs))
+            {
+                Add(insert.Parameters, "jobs", SqliteType.Text, array);
+                rows = await ReadAllAsync(insert, static r => (r.GetInt64(0), r.GetInt64(1)), ct).ConfigureAwait(false);
+            }
+
+            var created = new long?[jobs.Count];
+            foreach (var (id, order) in rows)
+            {
+                created[(int)(order - first)] = id;
+            }
+
+            if (rows.Count > 0)
+            {
+                await RecordCreatedAsync(scope, [.. rows.Select(static r => r.Id)], JobTransitionReason.Created, node, ct).ConfigureAwait(false);
+            }
+
+            // The unique index refused the other jobs' keys: the active jobs holding them are read in the same
+            // transaction, which no other write can change in between.
+            var holders = new Dictionary<string, long>(StringComparer.Ordinal);
+            if (rows.Count < jobs.Count)
+            {
+                var refused = Enumerable.Range(0, jobs.Count).Where(i => created[i] is null).Select(i => jobs[i].UniqueKey);
                 await using var find = scope.Command(_sql.FindHolders);
-                Add(find.Parameters, "keys", SqliteType.Text, SqliteJson.Strings(keys));
+                Add(find.Parameters, "keys", SqliteType.Text, SqliteJson.Strings(refused));
                 foreach (var (key, holder) in await ReadAllAsync(find, static r => (r.GetString(0), r.GetInt64(1)), ct).ConfigureAwait(false))
                 {
                     holders[key] = holder;
                 }
             }
 
-            foreach (var job in jobs)
-            {
-                if (job is { UniqueKey: { } key, DuplicatePolicy: DuplicatePolicy.Error } && holders.TryGetValue(key, out var holder))
-                {
-                    throw new DuplicateJobException(job.Name, key, ToJobId(holder));
-                }
-            }
-
-            var planned = Enumerable.Range(0, jobs.Count)
-                .Where(i => jobs[i].UniqueKey is not { } key || !holders.ContainsKey(key))
-                .ToArray();
-            var created = new Dictionary<int, long>();
-            if (planned.Length > 0)
-            {
-                var first = await NextCounterAsync(scope, SqliteStoreSql.EnqueueOrderCounter, planned.Length, ct).ConfigureAwait(false) - planned.Length + 1;
-                var array = SqliteJson.Write(writer =>
-                {
-                    writer.WriteStartArray();
-                    for (var position = 0; position < planned.Length; position++)
-                    {
-                        WriteBulkJob(writer, jobs[planned[position]], first + position);
-                    }
-
-                    writer.WriteEndArray();
-                });
-
-                IReadOnlyList<(long Id, long Order)> rows;
-                await using (var insert = scope.Command(_sql.InsertJobs))
-                {
-                    Add(insert.Parameters, "jobs", SqliteType.Text, array);
-                    rows = await ReadAllAsync(insert, static r => (r.GetInt64(0), r.GetInt64(1)), ct).ConfigureAwait(false);
-                }
-
-                foreach (var (id, order) in rows)
-                {
-                    created[planned[(int)(order - first)]] = id;
-                }
-
-                await RecordCreatedAsync(scope, [.. rows.Select(static r => r.Id)], JobTransitionReason.Created, node, ct).ConfigureAwait(false);
-            }
-
             var creations = new JobCreation[jobs.Count];
             for (var i = 0; i < jobs.Count; i++)
             {
-                creations[i] = created.TryGetValue(i, out var id)
-                    ? new JobCreation(ToJobId(id), JobCreationOutcome.Created)
-                    : new JobCreation(ToJobId(holders[jobs[i].UniqueKey!]), JobCreationOutcome.Duplicate);
+                if (created[i] is { } id)
+                {
+                    creations[i] = new JobCreation(ToJobId(id), JobCreationOutcome.Created);
+                    continue;
+                }
+
+                var job = jobs[i];
+                if (job.UniqueKey is not { } key || !holders.TryGetValue(key, out var holder))
+                {
+                    throw new InvalidOperationException(
+                        "The Bellhop SQLite store's unique index refused a job whose key no active job holds; the tables may have been changed by hand.");
+                }
+
+                // Thrown from the write, which then rolls back: nothing of the call is kept.
+                if (job.DuplicatePolicy == DuplicatePolicy.Error)
+                {
+                    throw new DuplicateJobException(job.Name, key, ToJobId(holder));
+                }
+
+                creations[i] = new JobCreation(ToJobId(holder), JobCreationOutcome.Duplicate);
             }
 
             return creations;

@@ -111,7 +111,9 @@ internal sealed class SqliteStoreSql
         // A job of the namespace that may be held by an attempt: present, Processing and under the given lease.
         const string Held = "id = @id AND namespace = @namespace AND state = 2 AND lease_token = @lease_token";
 
-        // The unique index decides a key: a row it refuses is not inserted, and no row comes back.
+        // The unique index decides a key: a row it refuses is not inserted, and no row comes back. The conflict target
+        // names that index alone, so any other conflict, such as one of ids, still fails the statement.
+        var keyHeld = $"ON CONFLICT (namespace, unique_key) WHERE unique_key IS NOT NULL AND state IN ({active}) DO NOTHING";
         InsertJob = $"""
             INSERT INTO {jobs} (namespace, name, queue, priority, state, payload, created_at, scheduled_at, enqueued_at,
                 enqueue_order, max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key,
@@ -124,7 +126,7 @@ internal sealed class SqliteStoreSql
                 coalesce((SELECT c.correlation_id FROM {jobs} AS c WHERE c.id = @continues AND c.namespace = @namespace),
                     @correlation_id),
                 @parameters)
-            ON CONFLICT DO NOTHING
+            {keyHeld}
             RETURNING id
             """;
 
@@ -170,7 +172,9 @@ internal sealed class SqliteStoreSql
         Reschedule = $"UPDATE {jobs} SET scheduled_at = @scheduled_at WHERE id = @id AND state = {scheduled}";
 
         // One statement stores every job of a bulk call, from one JSON array: each element is a job, in the call's
-        // order, with its enqueue order drawn by the caller, which maps the ids back to the jobs.
+        // order, with its enqueue order drawn by the caller, which maps the ids back to the jobs. The unique index
+        // decides each key, as for one job: a job it refuses is not inserted, and no row comes back for it. The WHERE
+        // keeps SQLite's parser from reading the ON CONFLICT as a join's ON.
         InsertJobs = $"""
             INSERT INTO {jobs} (namespace, name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
                 max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key,
@@ -184,7 +188,9 @@ internal sealed class SqliteStoreSql
                 json_extract(i.value, '$.longRunning'), json_extract(i.value, '$.tags'),
                 json_extract(i.value, '$.correlationId'), json_extract(i.value, '$.parameters')
             FROM json_each(@jobs) AS i
+            WHERE true
             ORDER BY i.key
+            {keyHeld}
             RETURNING id, enqueue_order
             """;
 
