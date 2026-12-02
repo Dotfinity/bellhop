@@ -1,9 +1,15 @@
+using System.Globalization;
+using Bellhop.Jobs;
+using Bellhop.Scheduling;
+using Bellhop.Storage;
+
 namespace Bellhop.Sqlite;
 
 /// <summary>
 /// The statements the SQLite store runs, written once for its table prefix. Each runs on its own, or inside the
 /// transaction its caller opens: a write in the write transaction every write takes, so what a statement reads before
-/// it writes cannot change in between.
+/// it writes cannot change in between, and a write that reads, decides and writes in several statements is as atomic as
+/// one statement.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -12,7 +18,9 @@ namespace Bellhop.Sqlite;
 /// </para>
 /// <para>
 /// The namespace is the parameter <c>@namespace</c>, which the store gives every command, so one text serves every
-/// namespace. Times are parameters in UTC ticks from the store's clock; no statement reads SQLite's own time.
+/// namespace. Times are parameters in UTC ticks from the store's clock, <c>@now</c> for the call's time; no statement
+/// reads SQLite's own time. Lists go in as one JSON array parameter, read with <c>json_each</c>. Queues, the maintenance
+/// pause and throttles are the whole store's, as in the PostgreSQL store.
 /// </para>
 /// </remarks>
 internal sealed class SqliteStoreSql
@@ -25,6 +33,12 @@ internal sealed class SqliteStoreSql
 
     /// <summary>The counter recurring jobs draw their versions from.</summary>
     public const string RecurringVersionsCounter = "recurring_versions";
+
+    /// <summary>How many columns a job is read from: see <see cref="JobColumns"/>.</summary>
+    public const int JobColumnCount = 34;
+
+    /// <summary>How many columns a batch is read from, ahead of anything else in the row: see <see cref="BatchColumns"/>.</summary>
+    public const int BatchColumnCount = 5;
 
     /// <summary>Whether a table exists, by its name as SQLite's catalog keeps it (unquoted): one row, 0 or 1.</summary>
     public const string TableExists = "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = @name)";
@@ -40,6 +54,7 @@ internal sealed class SqliteStoreSql
     public SqliteStoreSql(string prefix)
     {
         StoreStateTableName = $"{prefix}_store_state";
+        RecurringJobsTableName = $"{prefix}_recurring_jobs";
 
         StoreState = TablePrefix.Quote(prefix, "store_state");
         Counters = TablePrefix.Quote(prefix, "counters");
@@ -67,12 +82,918 @@ internal sealed class SqliteStoreSql
         NotificationRateTotals = TablePrefix.Quote(prefix, "notification_rate_totals");
         NotificationRateCounts = TablePrefix.Quote(prefix, "notification_rate_counts");
 
+        var jobs = Jobs;
+        var scheduled = Number(JobState.Scheduled);
+        var enqueued = Number(JobState.Enqueued);
+        var processing = Number(JobState.Processing);
+        var succeeded = Number(JobState.Succeeded);
+        var failed = Number(JobState.Failed);
+        var deadLettered = Number(JobState.DeadLettered);
+        var cancelled = Number(JobState.Cancelled);
+        var awaiting = Number(JobState.Awaiting);
+        var unroutable = Number(JobState.Unroutable);
+        var finished = string.Join(", ", succeeded, deadLettered, cancelled);
+
+        // The terms of the partial unique index over the active jobs' keys, written as the index writes them.
+        var active = string.Join(", ", scheduled, enqueued, processing, failed, awaiting, unroutable);
+        var batchConditions = string.Join(", ", Number(ContinuationCondition.OnBatchSucceeded), Number(ContinuationCondition.OnBatchCompleted));
+        var onSuccess = Number(ContinuationCondition.OnSuccess);
+        var onFailure = Number(ContinuationCondition.OnFailure);
+        var batchOpen = Number(BatchState.Open);
+        var batchSucceeded = Number(BatchState.Succeeded);
+        var batchCompleted = Number(BatchState.Completed);
+
         StoredVersion = $"SELECT schema_version FROM {StoreState}";
-        NextCounter = $"UPDATE {Counters} SET value = value + 1 WHERE name = @counter RETURNING value";
+        NextCounter = $"UPDATE {Counters} SET value = value + @count WHERE name = @counter RETURNING value";
+
+        GetJob = $"SELECT {JobColumns("j.")} FROM {jobs} AS j WHERE j.id = @id AND j.namespace = @namespace";
+
+        // A job of the namespace that may be held by an attempt: present, Processing and under the given lease.
+        const string Held = "id = @id AND namespace = @namespace AND state = 2 AND lease_token = @lease_token";
+
+        // The unique index decides a key: a row it refuses is not inserted, and no row comes back.
+        InsertJob = $"""
+            INSERT INTO {jobs} (namespace, name, queue, priority, state, payload, created_at, scheduled_at, enqueued_at,
+                enqueue_order, max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key,
+                occurrence_id, continuation_condition, concurrency_key, rate_limit_key, long_running, batch_id, tags,
+                correlation_id, parameters)
+            VALUES (@namespace, @name, @queue, @priority, @state, @payload, @now, @scheduled_at,
+                CASE WHEN @state = {enqueued} THEN @now END, CASE WHEN @state = {enqueued} THEN @enqueue_order END,
+                @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @unique_key,
+                @occurrence_id, @condition, @concurrency_key, @rate_limit_key, @long_running, @batch_id, @tags,
+                coalesce((SELECT c.correlation_id FROM {jobs} AS c WHERE c.id = @continues AND c.namespace = @namespace),
+                    @correlation_id),
+                @parameters)
+            ON CONFLICT DO NOTHING
+            RETURNING id
+            """;
+
+        // Files the jobs @ids names in the secondary index: under the tag index once for each of their tags, and under
+        // the correlation-id index when they have an id. The index names are constants of the code.
+        IndexJobs = $"""
+            INSERT OR IGNORE INTO {JobIndex} (index_name, value, job_id, namespace)
+            SELECT '{IJobIndex.TagIndex}', t.value, printf('%019d', j.id), j.namespace
+            FROM {jobs} AS j, json_each(j.tags) AS t
+            WHERE j.id IN (SELECT value FROM json_each(@ids))
+            UNION ALL
+            SELECT '{IJobIndex.CorrelationIdIndex}', j.correlation_id, printf('%019d', j.id), j.namespace
+            FROM {jobs} AS j
+            WHERE j.id IN (SELECT value FROM json_each(@ids)) AND j.correlation_id IS NOT NULL
+            """;
+
+        // The Created transitions of the jobs @ids names, each in the state it was stored in.
+        RecordCreated = $"""
+            INSERT INTO {JobTransitions} (job_id, from_state, to_state, at, node, reason)
+            SELECT j.id, NULL, j.state, @now, @node, @reason FROM {jobs} AS j WHERE j.id IN (SELECT value FROM json_each(@ids))
+            """;
+
+        InsertTransition = $"""
+            INSERT INTO {JobTransitions} (job_id, from_state, to_state, at, node, reason, exception_type, message, stack_trace,
+                lease_token, attempt)
+            VALUES (@job_id, @from_state, @to_state, @now, @node, @reason, @exception_type, @message, @stack_trace,
+                @transition_lease_token, @transition_attempt)
+            """;
+
+        // The active job holding a key, written as the unique index's terms so the index serves it.
+        FindHolder = $"""
+            SELECT id, state FROM {jobs}
+            WHERE namespace = @namespace AND unique_key = @unique_key AND unique_key IS NOT NULL AND state IN ({active})
+            LIMIT 1
+            """;
+
+        FindHolders = $"""
+            SELECT unique_key, id FROM {jobs}
+            WHERE namespace = @namespace AND unique_key IN (SELECT value FROM json_each(@keys)) AND unique_key IS NOT NULL
+                AND state IN ({active})
+            """;
+
+        Reschedule = $"UPDATE {jobs} SET scheduled_at = @scheduled_at WHERE id = @id AND state = {scheduled}";
+
+        // One statement stores every job of a bulk call, from one JSON array: each element is a job, in the call's
+        // order, with its enqueue order drawn by the caller, which maps the ids back to the jobs.
+        InsertJobs = $"""
+            INSERT INTO {jobs} (namespace, name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
+                max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key,
+                concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters)
+            SELECT @namespace, json_extract(i.value, '$.name'), json_extract(i.value, '$.queue'),
+                json_extract(i.value, '$.priority'), {enqueued}, json_extract(i.value, '$.payload'), @now, @now,
+                json_extract(i.value, '$.order'), json_extract(i.value, '$.maxAttempts'), json_extract(i.value, '$.retry'),
+                json_extract(i.value, '$.timeout'), json_extract(i.value, '$.parentId'), json_extract(i.value, '$.traceParent'),
+                json_extract(i.value, '$.traceState'), json_extract(i.value, '$.uniqueKey'),
+                json_extract(i.value, '$.concurrencyKey'), json_extract(i.value, '$.rateLimitKey'),
+                json_extract(i.value, '$.longRunning'), json_extract(i.value, '$.tags'),
+                json_extract(i.value, '$.correlationId'), json_extract(i.value, '$.parameters')
+            FROM json_each(@jobs) AS i
+            ORDER BY i.key
+            RETURNING id, enqueue_order
+            """;
+
+        // The due jobs, each kind through its own partial index, earliest first.
+        GetDueJobs = $"""
+            SELECT id, state, due_at FROM (
+                SELECT id, state, scheduled_at AS due_at FROM {jobs}
+                WHERE state = {scheduled} AND scheduled_at <= @now AND namespace = @namespace
+                ORDER BY scheduled_at, id LIMIT @max_count)
+            UNION ALL
+            SELECT id, state, due_at FROM (
+                SELECT id, state, retry_at AS due_at FROM {jobs}
+                WHERE state = {failed} AND retry_at <= @now AND namespace = @namespace
+                ORDER BY retry_at, id LIMIT @max_count)
+            ORDER BY due_at, id
+            LIMIT @max_count
+            """;
+
+        // Moves a job from the state it was read in; one entering Enqueued takes the enqueue order drawn for it.
+        MoveJob = $"""
+            UPDATE {jobs}
+            SET state = @to_state,
+                retry_at = CASE WHEN @to_state = {enqueued} THEN NULL ELSE retry_at END,
+                enqueued_at = CASE WHEN @to_state = {enqueued} THEN @now ELSE enqueued_at END,
+                enqueue_order = CASE WHEN @to_state = {enqueued} THEN @enqueue_order ELSE enqueue_order END
+            WHERE id = @id AND state = @from_state
+            RETURNING {JobColumns(string.Empty)}
+            """;
+
+        // One cheap indexed read: whether any job of the claim's names waits in one of its queues that admits claims.
+        HasClaimableJob = $"""
+            SELECT EXISTS (
+                SELECT 1 FROM {jobs} AS j
+                WHERE j.state = {enqueued} AND j.queue IN (SELECT value FROM json_each(@queues)) AND j.namespace = @namespace
+                    AND j.name IN (SELECT value FROM json_each(@names))
+                    AND NOT EXISTS (SELECT 1 FROM {Queues} AS c WHERE c.name = j.queue AND c.is_paused = 1)
+            ) AND (SELECT maintenance_on FROM {StoreState}) = 0
+            """;
+
+        // The queues are judged once each: a paused queue, or one with as many jobs processing as its limit, admits no
+        // claim. The throttles are judged once per claim: the concurrency keys with as many jobs processing as their
+        // Max, the rate-limit keys with as many starts in their window as their limit, and the node's processing
+        // LongRunning jobs. A queue's limit and a key's Max count the processing jobs of every namespace.
+        var admitted = $"""
+            admitted AS (
+                SELECT q.value AS name, q.key AS position
+                FROM json_each(@queues) AS q
+                LEFT JOIN {Queues} AS c ON c.name = q.value
+                WHERE (SELECT maintenance_on FROM {StoreState}) = 0
+                    AND (c.name IS NULL OR (c.is_paused = 0 AND (c.concurrency_limit IS NULL
+                        OR (SELECT count(*) FROM {jobs} AS p WHERE p.state = {processing} AND p.queue = q.value) < c.concurrency_limit)))
+            )
+            """;
+        ClaimCandidate = $"""
+            WITH {admitted}, full_keys AS MATERIALIZED (
+                SELECT p.concurrency_key AS key
+                FROM {jobs} AS p
+                LEFT JOIN {Throttles} AS t ON t.key = p.concurrency_key
+                WHERE p.state = {processing} AND p.concurrency_key IS NOT NULL
+                GROUP BY p.concurrency_key
+                HAVING count(*) >= coalesce(max(t.concurrency_key_max), 1)
+            ), exhausted_keys AS MATERIALIZED (
+                SELECT t.key FROM {Throttles} AS t WHERE {RateExhausted("t")}
+            )
+            SELECT j.id
+            FROM {jobs} AS j
+            JOIN admitted AS a ON j.queue = a.name
+            WHERE j.state = {enqueued} AND j.namespace = @namespace AND j.name IN (SELECT value FROM json_each(@names))
+                AND (j.concurrency_key IS NULL OR j.concurrency_key NOT IN (SELECT key FROM full_keys))
+                AND (j.rate_limit_key IS NULL OR j.rate_limit_key NOT IN (SELECT key FROM exhausted_keys))
+                AND (j.long_running = 0 OR @long_running_limit IS NULL
+                    OR (SELECT count(*) FROM {jobs} AS p WHERE p.state = {processing} AND p.long_running = 1 AND p.lease_owner = @node)
+                        < @long_running_limit)
+            ORDER BY a.position, j.priority DESC, j.enqueue_order
+            LIMIT 1
+            """;
+
+        // The job is judged as ClaimCandidate judges a candidate; the first refusal that holds is the outcome.
+        JudgeClaimById = $"""
+            SELECT CASE
+                WHEN j.state IS NULL OR j.state <> {enqueued} THEN {Number(JobClaimByIdOutcome.NotEnqueued)}
+                WHEN (SELECT maintenance_on FROM {StoreState}) = 1 OR NOT (c.name IS NULL OR (c.is_paused = 0 AND (c.concurrency_limit IS NULL
+                    OR (SELECT count(*) FROM {jobs} AS p WHERE p.state = {processing} AND p.queue = j.queue) < c.concurrency_limit)))
+                    THEN {Number(JobClaimByIdOutcome.ProcessingControls)}
+                WHEN j.concurrency_key IS NOT NULL AND (SELECT count(*) FROM {jobs} AS p
+                        WHERE p.state = {processing} AND p.concurrency_key = j.concurrency_key) >= coalesce(k.concurrency_key_max, 1)
+                    THEN {Number(JobClaimByIdOutcome.ConcurrencyKeyHeld)}
+                WHEN r.key IS NOT NULL AND {RateExhausted("r")} THEN {Number(JobClaimByIdOutcome.RateLimitReached)}
+                ELSE {Number(JobClaimByIdOutcome.Claimed)} END
+            FROM (SELECT 1) AS one
+            LEFT JOIN {jobs} AS j ON j.id = @id AND j.namespace = @namespace
+            LEFT JOIN {Queues} AS c ON c.name = j.queue
+            LEFT JOIN {Throttles} AS k ON k.key = j.concurrency_key
+            LEFT JOIN {Throttles} AS r ON r.key = j.rate_limit_key
+            """;
+
+        IsEnqueued = $"SELECT EXISTS (SELECT 1 FROM {jobs} WHERE id = @id AND namespace = @namespace AND state = {enqueued})";
+
+        TakeJob = $"""
+            UPDATE {jobs}
+            SET state = {processing}, attempt = attempt + 1, lease_owner = @node, lease_token = @lease_token,
+                lease_expires_at = @lease_expires_at
+            WHERE id = @id AND state = {enqueued}
+            RETURNING {JobColumns(string.Empty)}, enqueued_at
+            """;
+
+        // A claimed job whose rate-limit key has a rate limit records a start, and the key keeps its latest rate_limit
+        // starts.
+        RecordStart = $"""
+            INSERT INTO {ThrottleStarts} (key, started_at)
+            SELECT t.key, @now FROM {Throttles} AS t WHERE t.key = @key AND t.rate_limit IS NOT NULL;
+            DELETE FROM {ThrottleStarts}
+            WHERE key = @key AND id NOT IN (
+                SELECT s.id FROM {ThrottleStarts} AS s WHERE s.key = @key
+                ORDER BY s.started_at DESC, s.id DESC
+                LIMIT coalesce((SELECT t.rate_limit FROM {Throttles} AS t WHERE t.key = @key), 0))
+            """;
+
+        RenewLease = $"""
+            UPDATE {jobs} SET lease_expires_at = max(lease_expires_at, @lease_expires_at)
+            WHERE {Held}
+            RETURNING lease_expires_at
+            """;
+
+        // The result is written only with one, so a success without a result leaves the stored one: only a requeue,
+        // which clears it, lets a job succeed again.
+        string MarkSucceeded(string result) => $"""
+            UPDATE {jobs}
+            SET state = {succeeded}, parameters = coalesce(@parameters, parameters),
+                lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL{result}
+            WHERE {Held}
+            RETURNING id
+            """;
+        MarkJobSucceeded = MarkSucceeded(string.Empty);
+        MarkJobSucceededWithResult = MarkSucceeded(", result = @result, result_size = @result_size");
+
+        GetJobResult = $"SELECT result, result_size FROM {jobs} WHERE id = @id AND namespace = @namespace";
+
+        MarkJobFailed = $"""
+            UPDATE {jobs}
+            SET state = CASE WHEN @retry_at IS NULL THEN {deadLettered} ELSE {failed} END, retry_at = @retry_at,
+                parameters = coalesce(@parameters, parameters), lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
+            WHERE {Held} AND NOT (cancel_requested = 1 AND (@retry_at IS NOT NULL OR @reason = {Number(JobTransitionReason.Timeout)}))
+            RETURNING id, state, attempt
+            """;
+
+        MarkJobCancelled = $"""
+            UPDATE {jobs}
+            SET state = {cancelled}, parameters = coalesce(@parameters, parameters),
+                lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL
+            WHERE {Held} AND cancel_requested = 1
+            RETURNING id
+            """;
+
+        // Records the outcome of an occurrence's job that is finished, replacing the name's last one; not while another
+        // namespace holds the name, whose outcome a late job of an occurrence created before the name moved must not
+        // replace. A job of no occurrence records nothing.
+        var outcomeConflict = $"""
+            ON CONFLICT (name) DO UPDATE SET kind = excluded.kind, occurrence_id = excluded.occurrence_id,
+                scheduled_for = excluded.scheduled_for, job_id = excluded.job_id, skip_reason = excluded.skip_reason,
+                at = excluded.at, namespace = excluded.namespace
+            WHERE NOT EXISTS (SELECT 1 FROM {RecurringJobs} AS holder
+                WHERE holder.name = excluded.name AND holder.namespace <> excluded.namespace)
+            """;
+        RecordOutcome = $"""
+            INSERT INTO {RecurringOutcomes} (name, kind, occurrence_id, scheduled_for, job_id, skip_reason, at, namespace)
+            SELECT o.name,
+                CASE m.state WHEN {succeeded} THEN {Number(RecurringJobOutcomeKind.Succeeded)}
+                    WHEN {deadLettered} THEN {Number(RecurringJobOutcomeKind.DeadLettered)}
+                    ELSE {Number(RecurringJobOutcomeKind.Cancelled)} END,
+                o.id, o.scheduled_for, m.id, NULL, @now, @namespace
+            FROM {jobs} AS m
+            JOIN {RecurringOccurrences} AS o ON o.id = m.occurrence_id AND o.namespace = @namespace
+            WHERE m.id = @job_id AND m.state IN ({finished})
+            {outcomeConflict}
+            """;
+
+        RecordSkipOutcome = $"""
+            INSERT INTO {RecurringOutcomes} (name, kind, occurrence_id, scheduled_for, job_id, skip_reason, at, namespace)
+            VALUES (@name, {Number(RecurringJobOutcomeKind.Skipped)}, @occurrence_id, @scheduled_for, NULL, @skip_reason, @now, @namespace)
+            {outcomeConflict}
+            """;
+
+        GetJobHistory = $"""
+            SELECT t.from_state, t.to_state, t.at, t.node, t.reason, t.exception_type, t.message, t.stack_trace, t.detachment
+            FROM {jobs} AS j
+            JOIN {JobTransitions} AS t ON t.job_id = j.id
+            WHERE j.id = @id AND j.namespace = @namespace
+            ORDER BY t.id
+            """;
+
+        GetExpiredLeases = $"""
+            SELECT id FROM {jobs}
+            WHERE state = {processing} AND lease_expires_at < @now AND namespace = @namespace
+            ORDER BY lease_expires_at, id
+            LIMIT @max_count
+            """;
+
+        RecoverLease = $"""
+            UPDATE {jobs}
+            SET state = CASE WHEN attempt >= max_attempts THEN {deadLettered} WHEN cancel_requested = 1 THEN {cancelled} ELSE {enqueued} END,
+                lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
+                enqueued_at = CASE WHEN attempt < max_attempts AND cancel_requested = 0 THEN @now ELSE enqueued_at END,
+                enqueue_order = CASE WHEN attempt < max_attempts AND cancel_requested = 0 THEN @enqueue_order ELSE enqueue_order END
+            WHERE id = @id AND state = {processing}
+            RETURNING {JobColumns(string.Empty)}
+            """;
+
+        ReleaseJob = $"""
+            UPDATE {jobs}
+            SET state = {enqueued}, attempt = attempt - 1, lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
+                enqueued_at = @now, enqueue_order = @enqueue_order
+            WHERE {Held} AND cancel_requested = 0
+            RETURNING id
+            """;
+
+        GetJobForChange = $"SELECT {JobColumns("j.")} FROM {jobs} AS j WHERE j.id = @id AND j.namespace = @namespace";
+
+        CancelJob = $"""
+            UPDATE {jobs} SET state = {cancelled}, retry_at = NULL WHERE id = @id
+            RETURNING {JobColumns(string.Empty)}
+            """;
+
+        RequestCancellation = $"""
+            UPDATE {jobs} SET cancel_requested = 1 WHERE id = @id
+            RETURNING {JobColumns(string.Empty)}
+            """;
+
+        GetCancellationRequests = $"""
+            SELECT id FROM {jobs}
+            WHERE state = {processing} AND lease_owner = @node AND cancel_requested = 1 AND namespace = @namespace
+            ORDER BY id
+            """;
+
+        RecordDetachment = $"""
+            UPDATE {JobTransitions}
+            SET detachment = coalesce(detachment, @detachment)
+            WHERE job_id = @id AND reason = {Number(JobTransitionReason.Claimed)} AND lease_token = @lease_token
+                AND EXISTS (SELECT 1 FROM {jobs} AS j WHERE j.id = @id AND j.namespace = @namespace)
+            """;
+
+        FindOtherHolder = $"""
+            SELECT id FROM {jobs}
+            WHERE namespace = @namespace AND unique_key = @unique_key AND unique_key IS NOT NULL AND state IN ({active}) AND id <> @id
+            LIMIT 1
+            """;
+
+        RequeueJob = $"""
+            UPDATE {jobs}
+            SET state = {enqueued}, attempt = 0, cancel_requested = 0, retry_at = NULL, result = NULL, result_size = NULL,
+                enqueued_at = @now, enqueue_order = @enqueue_order
+            WHERE id = @id
+            RETURNING {JobColumns(string.Empty)}
+            """;
+
+        // A dead-lettered job's latest transition is the one into DeadLettered. Ids are compared as the 19-digit text a
+        // JobId holds, byte by byte, which is their ordinal order.
+        const string LatestAt = "(SELECT t.at FROM {0} AS t WHERE t.job_id = j.id ORDER BY t.id DESC LIMIT 1)";
+        var latestAt = string.Format(CultureInfo.InvariantCulture, LatestAt, JobTransitions);
+        var deadLetterFilters = $"""
+            AND j.state = {deadLettered} AND j.namespace = @namespace
+                AND (@names IS NULL OR j.name IN (SELECT value FROM json_each(@names)))
+                AND (@queue IS NULL OR j.queue = @queue)
+                AND (@from IS NULL OR {latestAt} >= @from)
+                AND (@before IS NULL OR {latestAt} < @before)
+            """;
+        QueryDeadLetteredJobs = $"""
+            SELECT j.id
+            FROM {jobs} AS j
+            WHERE (@after IS NULL OR printf('%019d', j.id) > @after)
+                {deadLetterFilters}
+            ORDER BY j.id
+            LIMIT @size
+            """;
+
+        // The same for one tag, walked from the tag's index entries in id order, so a rare tag costs a few rows.
+        QueryDeadLetteredJobsByTag = $"""
+            SELECT j.id
+            FROM {JobIndex} AS x
+            JOIN {jobs} AS j ON j.id = {StoreIdOf("x.job_id")}
+            WHERE x.index_name = '{IJobIndex.TagIndex}' AND x.value = @tag AND x.job_id > coalesce(@after, '')
+                {deadLetterFilters}
+            ORDER BY x.job_id
+            LIMIT @size
+            """;
+
+        // History and log lines go with the job by their foreign keys; index entries are removed by the job's id.
+        DeleteJob = $"""
+            DELETE FROM {jobs} WHERE id = @id;
+            DELETE FROM {JobIndex} WHERE job_id = printf('%019d', @id) AND namespace = @namespace
+            """;
+
+        GetQueue = $"SELECT is_paused, concurrency_limit FROM {Queues} WHERE name = @name";
+
+        UpsertQueue = $"""
+            INSERT INTO {Queues} (name, is_paused, concurrency_limit) VALUES (@name, @is_paused, @concurrency_limit)
+            ON CONFLICT (name) DO UPDATE SET is_paused = excluded.is_paused, concurrency_limit = excluded.concurrency_limit
+            """;
+
+        DeleteQueue = $"DELETE FROM {Queues} WHERE name = @name";
+
+        SetMaintenance = $"UPDATE {StoreState} SET maintenance_on = @maintenance_on WHERE maintenance_on <> @maintenance_on";
+
+        GetMaintenance = $"SELECT maintenance_on FROM {StoreState}";
+
+        GetQueues = $"SELECT name, is_paused, concurrency_limit FROM {Queues} ORDER BY name";
+
+        RecordHeartbeat = $"""
+            INSERT INTO {Nodes} (node, names, recurring_jobs, last_heartbeat_at, namespace)
+            VALUES (@node, @names, @recurring_jobs, @now, @namespace)
+            ON CONFLICT (node) DO UPDATE
+            SET names = excluded.names, recurring_jobs = excluded.recurring_jobs, last_heartbeat_at = excluded.last_heartbeat_at,
+                namespace = excluded.namespace, stopped_at = NULL
+            """;
+
+        RecordNodeStopped = $"UPDATE {Nodes} SET stopped_at = @now WHERE node = @node";
+
+        GetUnroutableJobs = $"""
+            SELECT id FROM {jobs}
+            WHERE state = {unroutable} AND name IN (SELECT value FROM json_each(@names)) AND namespace = @namespace
+            ORDER BY id
+            LIMIT @max_count
+            """;
+
+        // Only the namespace's live nodes route its jobs. The write lock keeps heartbeats out until the marking ends.
+        GetStaleJobs = $"""
+            SELECT w.id FROM {jobs} AS w
+            WHERE w.state = {enqueued} AND w.enqueued_at < @stale_before AND w.namespace = @namespace
+                AND w.name NOT IN (
+                    SELECT n.value FROM {Nodes} AS r, json_each(r.names) AS n
+                    WHERE r.last_heartbeat_at > @lost_before AND r.namespace = @namespace)
+            ORDER BY w.enqueued_at, w.id
+            LIMIT @max_count
+            """;
+
+        GetNodes = $"""
+            SELECT node, names, recurring_jobs, last_heartbeat_at, namespace, stopped_at
+            FROM {Nodes}
+            WHERE namespace = @namespace
+            ORDER BY node
+            """;
+
+        GetSchedulingLag = $"""
+            SELECT min(j.enqueued_at)
+            FROM {jobs} AS j
+            WHERE j.state = {enqueued} AND j.namespace = @namespace
+                AND (SELECT maintenance_on FROM {StoreState}) = 0
+                AND NOT EXISTS (SELECT 1 FROM {Queues} AS c WHERE c.name = j.queue AND c.is_paused = 1)
+            """;
+
+        GetQueueDepths = $"SELECT j.queue, count(*) FROM {jobs} AS j WHERE j.state = {enqueued} AND j.namespace = @namespace GROUP BY j.queue";
+
+        // Transitions carry no namespace: they count by their job's.
+        var failedAttemptReasons = string.Join(", ", JobCounts.FailedAttemptReasons.Order().Select(static reason => Number(reason)));
+        GetRecentCounts = $"""
+            SELECT coalesce(sum(t.to_state = {succeeded}), 0), coalesce(sum(t.reason IN ({failedAttemptReasons})), 0)
+            FROM {JobTransitions} AS t
+            JOIN {jobs} AS j ON j.id = t.job_id AND j.namespace = @namespace
+            WHERE t.at > @from AND t.at <= @now
+            """;
+
+        GetStateCounts = $"SELECT j.state, count(*) FROM {jobs} AS j WHERE j.namespace = @namespace GROUP BY j.state";
+
+        var queryFilters = """
+            AND (@state IS NULL OR j.state = @state)
+                AND (@names IS NULL OR j.name IN (SELECT value FROM json_each(@names)))
+                AND (@queue IS NULL OR j.queue = @queue)
+                AND (@parent_id IS NULL OR j.parent_id = @parent_id)
+                AND (@from IS NULL OR j.created_at >= @from)
+                AND (@before IS NULL OR j.created_at < @before)
+            """;
+
+        // Of the two cursors at most one is given: @after_id when the cursor is a store id, which lets the primary key
+        // bound the scan; @after, the 19-digit text compared byte by byte, for any other.
+        QueryJobs = $"""
+            SELECT {SummaryColumns("j.")}
+            FROM {jobs} AS j
+            WHERE j.namespace = @namespace
+                AND (@after_id IS NULL OR j.id < @after_id)
+                AND (@after IS NULL OR printf('%019d', j.id) < @after)
+                {queryFilters}
+            ORDER BY j.id DESC
+            LIMIT @size
+            """;
+
+        // Filtered by a tag or a correlation id, walked from that value's index entries in descending id order; every
+        // job id sorts before '~'. @also_index and @also_value, when given, a second value the job must be filed under.
+        QueryJobsByIndex = $"""
+            SELECT {SummaryColumns("j.")}
+            FROM {JobIndex} AS x
+            JOIN {jobs} AS j ON j.id = {StoreIdOf("x.job_id")}
+            WHERE x.index_name = @index_name AND x.value = @value AND x.job_id < coalesce(@after, '~')
+                AND (@also_value IS NULL OR EXISTS (
+                    SELECT 1 FROM {JobIndex} AS y
+                    WHERE y.index_name = @also_index AND y.value = @also_value AND y.job_id = x.job_id))
+                AND j.namespace = @namespace
+                {queryFilters}
+            ORDER BY x.job_id DESC
+            LIMIT @size
+            """;
+
+        const string RecurringColumns =
+            "name, origin, state, state_before_orphan, job_name, schedule, time_mode, time_zone, misfire_policy, " +
+            "overlap_policy, orphan_policy, allow_runtime_override, payload, definition_hash, next_run_at, " +
+            "max_queued_occurrences, max_run_all_occurrences, active_from, active_until, version";
+        const string RecurringValues =
+            "@name, @origin, @state, @state_before_orphan, @job_name, @schedule, @time_mode, @time_zone, @misfire_policy, " +
+            "@overlap_policy, @orphan_policy, @allow_runtime_override, @payload, @definition_hash, @next_run_at, " +
+            "@max_queued_occurrences, @max_run_all_occurrences, @active_from, @active_until, @version";
+
+        GetRecurringJobs = $"SELECT {RecurringColumns} FROM {RecurringJobs} WHERE namespace = @namespace ORDER BY name";
+
+        // Names are unique across the store, so a name another namespace holds is not added either.
+        AddRecurringJob = $"""
+            INSERT INTO {RecurringJobs} ({RecurringColumns}, namespace) VALUES ({RecurringValues}, @namespace)
+            ON CONFLICT (name) DO NOTHING
+            """;
+
+        RecurringJobNamespace = $"SELECT namespace FROM {RecurringJobs} WHERE name = @name";
+
+        // A trigger lands only while maintenance is off and the NextRunAt it read has come by the store's clock.
+        ReplaceRecurringJob = $"""
+            UPDATE {RecurringJobs}
+            SET ({RecurringColumns}) = ({RecurringValues})
+            WHERE name = @name AND namespace = @namespace AND version = @read_version
+                AND (@lands_before IS NULL OR @now < @lands_before)
+                AND (@is_trigger = 0 OR ((SELECT maintenance_on FROM {StoreState}) = 0 AND @read_next_run_at <= @now))
+            RETURNING version
+            """;
+
+        RemoveRecurringJob = $"""
+            DELETE FROM {RecurringJobs}
+            WHERE name = @name AND namespace = @namespace AND version = @read_version
+                AND (@lands_before IS NULL OR @now < @lands_before)
+            """;
+
+        // One indexed range read of the active recurring jobs' NextRunAt.
+        GetDueRecurringJobs = $"""
+            SELECT {RecurringColumns} FROM {RecurringJobs}
+            WHERE state = {Number(RecurringJobState.Active)} AND next_run_at <= @now AND namespace = @namespace
+            ORDER BY next_run_at, name
+            LIMIT @max_count
+            """;
+
+        // The occurrences of a name that a new one can find in the way or supersede: the waiting ones, and the started
+        // ones whose job is stored and active (Unroutable included).
+        GetOpenOccurrences = $"""
+            SELECT o.id, o.state, j.id, j.state
+            FROM {RecurringOccurrences} AS o
+            JOIN {jobs} AS j ON j.occurrence_id = o.id AND j.state IN ({active}) AND j.namespace = @namespace
+            WHERE o.name = @name AND o.namespace = @namespace
+            UNION ALL
+            SELECT o.id, o.state, NULL, NULL
+            FROM {RecurringOccurrences} AS o
+            WHERE o.name = @name AND o.namespace = @namespace AND o.state = {Number(RecurringOccurrenceState.Waiting)}
+            ORDER BY 1
+            """;
+
+        InsertOccurrence = $"""
+            INSERT INTO {RecurringOccurrences} (name, state, skip_reason, scheduled_for, job_name, payload, queue, priority,
+                max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, concurrency_key,
+                rate_limit_key, long_running, tags, correlation_id, parameters, namespace)
+            VALUES (@name, @state, @skip_reason, @scheduled_for, @job_name, @payload, @queue, @priority, @max_attempts,
+                @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state, @concurrency_key, @rate_limit_key,
+                @long_running, @tags, @correlation_id, @parameters, @namespace)
+            RETURNING id
+            """;
+
+        GetWaitingOccurrenceJob = $"""
+            SELECT scheduled_for, job_name, payload, queue, priority, max_attempts, retry_delay_ticks, timeout_ticks,
+                parent_id, trace_parent, trace_state, concurrency_key, rate_limit_key, coalesce(long_running, 0),
+                coalesce(tags, '[]'), correlation_id, coalesce(parameters, json_object())
+            FROM {RecurringOccurrences}
+            WHERE id = @occurrence_id AND namespace = @namespace AND state = {Number(RecurringOccurrenceState.Waiting)}
+            """;
+
+        // The occurrence started with its job: the job it kept while waiting is no longer needed.
+        const string ClearWaitingJob =
+            "job_name = NULL, payload = NULL, queue = NULL, priority = NULL, max_attempts = NULL, retry_delay_ticks = NULL, " +
+            "timeout_ticks = NULL, parent_id = NULL, trace_parent = NULL, trace_state = NULL, concurrency_key = NULL, " +
+            "rate_limit_key = NULL, long_running = NULL, tags = NULL, correlation_id = NULL, parameters = NULL";
+        LinkOccurrence = $"""
+            UPDATE {RecurringOccurrences}
+            SET state = {Number(RecurringOccurrenceState.Started)}, job_id = @job_id, {ClearWaitingJob}
+            WHERE id = @occurrence_id AND namespace = @namespace
+            """;
+
+        GetWaitingOccurrences = $"""
+            SELECT id, scheduled_for FROM {RecurringOccurrences}
+            WHERE name = @name AND namespace = @namespace AND state = {Number(RecurringOccurrenceState.Waiting)}
+            ORDER BY id
+            LIMIT @max_count
+            """;
+
+        SkipOccurrences = $"""
+            UPDATE {RecurringOccurrences}
+            SET state = {Number(RecurringOccurrenceState.Skipped)}, skip_reason = @skip_reason, {ClearWaitingJob}
+            WHERE id IN (SELECT value FROM json_each(@ids))
+            """;
+
+        GetNamesWithWaitingOccurrences = $"""
+            SELECT DISTINCT name FROM {RecurringOccurrences}
+            WHERE state = {Number(RecurringOccurrenceState.Waiting)} AND namespace = @namespace
+            ORDER BY name
+            """;
+
+        RecurringJobExists = $"SELECT EXISTS (SELECT 1 FROM {RecurringJobs} WHERE name = @name AND namespace = @namespace)";
+
+        GetOccurrences = $"""
+            SELECT id, state, scheduled_for, job_id, skip_reason
+            FROM {RecurringOccurrences}
+            WHERE name = @name AND namespace = @namespace
+            ORDER BY id
+            """;
+
+        GetLastOutcome = $"""
+            SELECT kind, occurrence_id, scheduled_for, job_id, skip_reason, at
+            FROM {RecurringOutcomes}
+            WHERE name = @name AND namespace = @namespace
+            """;
+
+        InsertMiss = $"""
+            INSERT INTO {RecurringMisses} (name, first_missed, last_missed, missed_count, dropped_count, dropped_by,
+                recorded_at, occurrence_ids, occurrence_states, occurrence_skip_reasons, occurrence_scheduled_for, occurrence_job_ids,
+                namespace)
+            VALUES (@name, @first_missed, @last_missed, @missed_count, @dropped_count, @dropped_by, @now,
+                @occurrence_ids, @occurrence_states, @occurrence_skip_reasons, @occurrence_scheduled_for, @occurrence_job_ids,
+                @namespace)
+            RETURNING id
+            """;
+
+        GetMisses = $"""
+            SELECT id, name, first_missed, last_missed, missed_count, dropped_count, dropped_by, recorded_at,
+                occurrence_ids, occurrence_states, occurrence_skip_reasons, occurrence_scheduled_for, occurrence_job_ids
+            FROM {RecurringMisses}
+            WHERE id > @after AND namespace = @namespace
+            ORDER BY id
+            LIMIT @max_count
+            """;
+
+        RemoveExpiredMisses = $"""
+            DELETE FROM {RecurringMisses}
+            WHERE id IN (
+                SELECT id FROM {RecurringMisses}
+                WHERE recorded_at < @recorded_before AND namespace = @namespace
+                ORDER BY recorded_at, id
+                LIMIT @max_count)
+            """;
+
+        // The primary key has no namespace: an entry another namespace holds for the same job id is not added again.
+        AddIndexEntry = $"""
+            INSERT INTO {JobIndex} (index_name, value, job_id, namespace) VALUES (@index_name, @value, @job_id, @namespace)
+            ON CONFLICT DO NOTHING
+            """;
+
+        RemoveIndexEntry = $"""
+            DELETE FROM {JobIndex}
+            WHERE index_name = @index_name AND value = @value AND job_id = @job_id AND namespace = @namespace
+            """;
+
+        QueryIndex = $"""
+            SELECT job_id
+            FROM {JobIndex}
+            WHERE index_name = @index_name AND value = @value AND (@after IS NULL OR job_id > @after) AND namespace = @namespace
+            ORDER BY job_id
+            LIMIT @size
+            """;
+
+        CountIndex = $"SELECT count(*) FROM {JobIndex} WHERE index_name = @index_name AND value = @value AND namespace = @namespace";
+
+        GetHeldTags = $"SELECT tags FROM {jobs} WHERE {Held}";
+
+        AddJobTag = $"""
+            UPDATE {jobs} SET tags = json_insert(tags, '$[#]', @tag) WHERE id = @id;
+            INSERT OR IGNORE INTO {JobIndex} (index_name, value, job_id, namespace)
+            VALUES ('{IJobIndex.TagIndex}', @tag, printf('%019d', @id), @namespace)
+            """;
+
+        GetHeldLog = $"""
+            SELECT log_size, log_truncated, (SELECT coalesce(max(l.line_no), 0) FROM {JobLogLines} AS l WHERE l.job_id = @id)
+            FROM {jobs}
+            WHERE {Held}
+            """;
+
+        InsertLogLine = $"""
+            INSERT INTO {JobLogLines} (job_id, line_no, attempt, logged_at, level, category, message, property_keys,
+                property_values, exception, size)
+            VALUES (@id, @line_no, @attempt, @logged_at, @level, @category, @message, @property_keys, @property_values,
+                @exception, @size)
+            """;
+
+        SetLogSize = $"UPDATE {jobs} SET log_size = @log_size, log_truncated = @log_truncated WHERE id = @id";
+
+        // One row per line in line order, each with the log's mark and size; one row with no line for a job with none,
+        // and none for no such job.
+        GetJobLog = $"""
+            SELECT j.log_truncated, j.log_size, l.attempt, l.logged_at, l.level, l.category, l.message, l.property_keys,
+                l.property_values, l.exception
+            FROM {jobs} AS j
+            LEFT JOIN {JobLogLines} AS l ON l.job_id = j.id
+            WHERE j.id = @id AND j.namespace = @namespace
+            ORDER BY l.line_no
+            """;
+
+        SetJobProgress = $"""
+            UPDATE {jobs}
+            SET progress = @fraction, progress_message = @message, progress_attempt = attempt, progress_at = @now
+            WHERE {Held}
+            """;
+
+        // A job has been in its state since its latest transition, or since its creation when it has none.
+        string Expired(string alias) => $"""
+            {alias}.state IN ({finished})
+                AND coalesce(
+                    (SELECT t.at FROM {JobTransitions} AS t WHERE t.job_id = {alias}.id ORDER BY t.id DESC LIMIT 1),
+                    {alias}.created_at)
+                < CASE {alias}.state
+                    WHEN {succeeded} THEN @succeeded_before
+                    WHEN {cancelled} THEN @cancelled_before
+                    ELSE @dead_lettered_before END
+            """;
+
+        // A member of a batch that is open or completed is kept, so the batch can still complete or succeed; removing
+        // the batch takes it. A batch continuation is no member, and a job whose batch is gone is a member of nothing.
+        GetExpiredJobs = $"""
+            SELECT j.id
+            FROM {jobs} AS j
+            WHERE j.namespace = @namespace AND {Expired("j")}
+                AND CASE WHEN j.batch_id IS NULL OR j.continuation_condition IS NOT NULL THEN 1
+                    ELSE coalesce((SELECT b.state = {batchSucceeded} FROM {Batches} AS b WHERE b.id = j.batch_id), 1) END
+            ORDER BY j.id
+            LIMIT @max_count
+            """;
+
+        // History and log lines go with each job by their foreign keys; index entries are removed by the jobs' ids.
+        RemoveJobs = $"""
+            DELETE FROM {jobs} WHERE id IN (SELECT value FROM json_each(@ids)) RETURNING {JobColumns(string.Empty)}
+            """;
+
+        UnindexJobs = $"""
+            DELETE FROM {JobIndex}
+            WHERE job_id IN (SELECT printf('%019d', value) FROM json_each(@ids)) AND namespace = @namespace
+            """;
+
+        // The awaiting continuations the given finished jobs release or cancel, by each one's current state, and below a
+        // cancelled one its awaiting continuations, all the way down, with ParentCancelled. Running it again, or for a job
+        // that is not finished, finds nothing.
+        GetResolutions = $"""
+            WITH RECURSIVE parents AS (
+                SELECT p.id, p.state FROM {jobs} AS p
+                WHERE p.id IN (SELECT value FROM json_each(@ids)) AND p.namespace = @namespace AND p.state IN ({finished})
+            ), resolved (id, to_state, reason, depth) AS (
+                SELECT c.id,
+                    CASE WHEN p.state = {cancelled} OR (p.state = {succeeded} AND c.continuation_condition = {onFailure})
+                        THEN {cancelled} ELSE {enqueued} END,
+                    CASE WHEN p.state = {cancelled} THEN {Number(JobTransitionReason.ParentCancelled)}
+                        WHEN p.state = {deadLettered} THEN {Number(JobTransitionReason.ParentDeadLettered)}
+                        WHEN c.continuation_condition = {onFailure} THEN {Number(JobTransitionReason.ConditionNotMet)}
+                        ELSE {Number(JobTransitionReason.ParentSucceeded)} END,
+                    1
+                FROM parents AS p
+                JOIN {jobs} AS c ON c.parent_id = printf('%019d', p.id)
+                WHERE c.state = {awaiting} AND c.continuation_condition IS NOT NULL AND c.namespace = @namespace
+                    AND NOT (p.state = {deadLettered} AND c.continuation_condition = {onSuccess})
+                UNION ALL
+                SELECT c.id, {cancelled}, {Number(JobTransitionReason.ParentCancelled)}, r.depth + 1
+                FROM resolved AS r
+                JOIN {jobs} AS c ON c.parent_id = printf('%019d', r.id)
+                WHERE r.to_state = {cancelled} AND c.state = {awaiting} AND c.continuation_condition IS NOT NULL
+                    AND c.namespace = @namespace
+            )
+            SELECT id, to_state, reason FROM resolved ORDER BY depth, id
+            """;
+
+        // The awaiting continuations of the jobs @parent_ids and the batches @batch_ids names that are no longer
+        // stored, run after the write that removed them: a job's with ParentRemoved, a batch's with BatchRemoved, and
+        // those below them with ParentCancelled, all the way down. Each row carries the removed job or batch that reached it.
+        GetOrphans = $"""
+            WITH RECURSIVE roots (id, reason, root_job, root_batch) AS (
+                SELECT c.id, {Number(JobTransitionReason.ParentRemoved)}, CAST(c.parent_id AS INTEGER), NULL
+                FROM {jobs} AS c
+                WHERE c.parent_id IN (
+                        SELECT printf('%019d', r.value) FROM json_each(@parent_ids) AS r
+                        WHERE NOT EXISTS (SELECT 1 FROM {jobs} AS p WHERE p.id = r.value AND p.namespace = @namespace))
+                    AND c.state = {awaiting} AND c.continuation_condition IS NOT NULL AND c.namespace = @namespace
+                UNION ALL
+                SELECT c.id, {Number(JobTransitionReason.BatchRemoved)}, NULL, c.batch_id
+                FROM {jobs} AS c
+                WHERE c.batch_id IN (
+                        SELECT r.value FROM json_each(@batch_ids) AS r
+                        WHERE NOT EXISTS (SELECT 1 FROM {Batches} AS b WHERE b.id = r.value AND b.namespace = @namespace))
+                    AND c.state = {awaiting} AND c.continuation_condition IN ({batchConditions}) AND c.namespace = @namespace
+            ), cancelled (id, reason, root_job, root_batch, depth) AS (
+                SELECT id, reason, root_job, root_batch, 1 FROM roots
+                UNION ALL
+                SELECT c.id, {Number(JobTransitionReason.ParentCancelled)}, r.root_job, r.root_batch, r.depth + 1
+                FROM cancelled AS r
+                JOIN {jobs} AS c ON c.parent_id = printf('%019d', r.id)
+                WHERE c.state = {awaiting} AND c.continuation_condition IS NOT NULL AND c.namespace = @namespace
+            )
+            SELECT id, reason, root_job, root_batch FROM cancelled ORDER BY depth, id
+            """;
+
+        // The batches of the finished members @ids names that may still move: a succeeded batch is final.
+        GetMemberBatches = $"""
+            SELECT DISTINCT j.batch_id FROM {jobs} AS j
+            JOIN {Batches} AS b ON b.id = j.batch_id AND b.namespace = @namespace AND b.state <> {batchSucceeded}
+            WHERE j.id IN (SELECT value FROM json_each(@ids)) AND j.namespace = @namespace AND j.batch_id IS NOT NULL
+                AND j.continuation_condition IS NULL AND j.state IN ({finished})
+            ORDER BY j.batch_id
+            """;
+
+        // Decides a batch by its stored members, as BatchRules.Evaluate does: null while one is unfinished, or when it
+        // does not move. A batch with an unfinished member costs one probe of the members' index by state; only a batch
+        // none of whose stored members is dead-lettered or cancelled has its succeeded members counted, to tell a
+        // deleted member.
+        DecideBatch = $"""
+            SELECT b.state, CASE
+                    WHEN EXISTS (
+                        SELECT 1 FROM {jobs} AS m
+                        WHERE m.batch_id = b.id AND m.continuation_condition IS NULL AND m.state IN ({active}))
+                        THEN NULL
+                    WHEN EXISTS (
+                        SELECT 1 FROM {jobs} AS m
+                        WHERE m.batch_id = b.id AND m.continuation_condition IS NULL AND m.state IN ({deadLettered}, {cancelled}))
+                        THEN CASE WHEN b.state = {batchOpen} THEN {batchCompleted} END
+                    WHEN (
+                        SELECT count(*) FROM {jobs} AS m
+                        WHERE m.batch_id = b.id AND m.continuation_condition IS NULL AND m.state = {succeeded}) = b.member_count
+                        THEN {batchSucceeded}
+                    WHEN b.state = {batchOpen} THEN {batchCompleted}
+                END
+            FROM {Batches} AS b
+            WHERE b.id = @id AND b.namespace = @namespace AND b.state <> {batchSucceeded}
+            """;
+
+        MoveBatch = $"UPDATE {Batches} SET state = @state WHERE id = @id RETURNING {BatchColumns(string.Empty)}";
+
+        // The awaiting batch continuations a batch's new state releases, as BatchRules.Release decides.
+        GetReleasedContinuations = $"""
+            SELECT c.id FROM {jobs} AS c
+            WHERE c.batch_id = @id AND c.state = {awaiting} AND c.continuation_condition IN ({batchConditions})
+                AND (@state = {batchSucceeded} OR c.continuation_condition = {Number(ContinuationCondition.OnBatchCompleted)})
+            ORDER BY c.id
+            """;
+
+        GetThrottle = $"SELECT concurrency_key_max, rate_limit, window_ticks, sliding FROM {Throttles} WHERE key = @key";
+
+        UpsertThrottle = $"""
+            INSERT INTO {Throttles} (key, concurrency_key_max, rate_limit, window_ticks, sliding)
+            VALUES (@key, @concurrency_key_max, @rate_limit, @window_ticks, @sliding)
+            ON CONFLICT (key) DO UPDATE SET concurrency_key_max = excluded.concurrency_key_max, rate_limit = excluded.rate_limit,
+                window_ticks = excluded.window_ticks, sliding = excluded.sliding
+            """;
+
+        DeleteThrottle = $"DELETE FROM {Throttles} WHERE key = @key";
+
+        DeleteThrottleStarts = $"DELETE FROM {ThrottleStarts} WHERE key = @key";
+
+        GetThrottles = $"SELECT key, concurrency_key_max, rate_limit, window_ticks, sliding FROM {Throttles}";
+
+        // Stored open with no member yet: its members, written next in the same transaction, carry its id.
+        InsertBatch = $"""
+            INSERT INTO {Batches} (name, state, member_count, created_at, namespace)
+            VALUES (@name, {batchOpen}, 0, @now, @namespace)
+            RETURNING id
+            """;
+
+        SetBatchMembers = $"UPDATE {Batches} SET state = @state, member_count = @member_count WHERE id = @id AND namespace = @namespace";
+
+        GetBatch = $"SELECT {BatchColumns("b.")} FROM {Batches} AS b WHERE b.id = @id AND b.namespace = @namespace";
+
+        // The batches retention removes next: no longer open, every stored member finished for longer than its state's
+        // retention; of those, lowest id first, whole batches while their members stay within @max_count, the first
+        // however many it has.
+        GetRemovableBatches = $"""
+            WITH candidate AS (
+                SELECT b.id
+                FROM {Batches} AS b
+                WHERE b.state <> {batchOpen} AND b.namespace = @namespace
+                    AND NOT EXISTS (
+                        SELECT 1 FROM {jobs} AS m
+                        WHERE m.batch_id = b.id AND m.continuation_condition IS NULL AND NOT ({Expired("m")}))
+                ORDER BY b.id
+                LIMIT @max_count
+            ), counted AS (
+                SELECT c.id,
+                    (SELECT count(*) FROM {jobs} AS m WHERE m.batch_id = c.id AND m.continuation_condition IS NULL) AS stored
+                FROM candidate AS c
+            )
+            SELECT id FROM (
+                SELECT id, row_number() OVER (ORDER BY id) AS position, sum(stored) OVER (ORDER BY id) AS running
+                FROM counted)
+            WHERE position = 1 OR running <= @max_count
+            ORDER BY id
+            """;
+
+        RemoveBatch = $"DELETE FROM {Batches} WHERE id = @id RETURNING {BatchColumns(string.Empty)}";
+
+        RemoveMembers = $"""
+            DELETE FROM {jobs} WHERE batch_id = @id AND continuation_condition IS NULL RETURNING {JobColumns(string.Empty)}
+            """;
     }
 
     /// <summary>The version table's name as SQLite's catalog keeps it, for <see cref="TableExists"/>.</summary>
     public string StoreStateTableName { get; }
+
+    /// <summary>The recurring jobs' table name as SQLite's catalog keeps it, for <see cref="TableExists"/>.</summary>
+    public string RecurringJobsTableName { get; }
 
     // Each table's name, quoted: see the migrations for what each holds.
     public string StoreState { get; }
@@ -128,8 +1049,277 @@ internal sealed class SqliteStoreSql
     public string StoredVersion { get; }
 
     /// <summary>
-    /// Issues the next value of the counter <c>@counter</c>: one row with it. Run inside a write transaction, so no
-    /// value is issued twice.
+    /// Issues the next <c>@count</c> values of the counter <c>@counter</c>: one row with the last of them. Run inside a
+    /// write transaction, so no value is issued twice.
     /// </summary>
     public string NextCounter { get; }
+
+    public string GetJob { get; }
+
+    /// <summary>Stores one job, unless an active job holds its unique key: one row with its id, or none.</summary>
+    public string InsertJob { get; }
+
+    public string IndexJobs { get; }
+
+    public string RecordCreated { get; }
+
+    public string InsertTransition { get; }
+
+    public string FindHolder { get; }
+
+    public string FindHolders { get; }
+
+    public string Reschedule { get; }
+
+    public string InsertJobs { get; }
+
+    public string GetDueJobs { get; }
+
+    public string MoveJob { get; }
+
+    public string HasClaimableJob { get; }
+
+    public string ClaimCandidate { get; }
+
+    public string JudgeClaimById { get; }
+
+    public string IsEnqueued { get; }
+
+    public string TakeJob { get; }
+
+    public string RecordStart { get; }
+
+    public string RenewLease { get; }
+
+    public string MarkJobSucceeded { get; }
+
+    public string MarkJobSucceededWithResult { get; }
+
+    public string GetJobResult { get; }
+
+    public string MarkJobFailed { get; }
+
+    public string MarkJobCancelled { get; }
+
+    /// <summary>Records the outcome of the job <c>@job_id</c> when it is a finished job of an occurrence.</summary>
+    public string RecordOutcome { get; }
+
+    public string RecordSkipOutcome { get; }
+
+    public string GetJobHistory { get; }
+
+    public string GetExpiredLeases { get; }
+
+    public string RecoverLease { get; }
+
+    public string ReleaseJob { get; }
+
+    public string GetJobForChange { get; }
+
+    public string CancelJob { get; }
+
+    public string RequestCancellation { get; }
+
+    public string GetCancellationRequests { get; }
+
+    public string RecordDetachment { get; }
+
+    public string FindOtherHolder { get; }
+
+    public string RequeueJob { get; }
+
+    public string QueryDeadLetteredJobs { get; }
+
+    public string QueryDeadLetteredJobsByTag { get; }
+
+    public string DeleteJob { get; }
+
+    public string GetQueue { get; }
+
+    public string UpsertQueue { get; }
+
+    public string DeleteQueue { get; }
+
+    public string SetMaintenance { get; }
+
+    public string GetMaintenance { get; }
+
+    public string GetQueues { get; }
+
+    public string RecordHeartbeat { get; }
+
+    public string RecordNodeStopped { get; }
+
+    public string GetUnroutableJobs { get; }
+
+    public string GetStaleJobs { get; }
+
+    public string GetNodes { get; }
+
+    public string GetSchedulingLag { get; }
+
+    public string GetQueueDepths { get; }
+
+    public string GetRecentCounts { get; }
+
+    public string GetStateCounts { get; }
+
+    public string QueryJobs { get; }
+
+    public string QueryJobsByIndex { get; }
+
+    public string GetRecurringJobs { get; }
+
+    public string AddRecurringJob { get; }
+
+    public string RecurringJobNamespace { get; }
+
+    public string ReplaceRecurringJob { get; }
+
+    public string RemoveRecurringJob { get; }
+
+    public string GetDueRecurringJobs { get; }
+
+    public string GetOpenOccurrences { get; }
+
+    public string InsertOccurrence { get; }
+
+    public string GetWaitingOccurrenceJob { get; }
+
+    public string LinkOccurrence { get; }
+
+    public string GetWaitingOccurrences { get; }
+
+    public string SkipOccurrences { get; }
+
+    public string GetNamesWithWaitingOccurrences { get; }
+
+    public string RecurringJobExists { get; }
+
+    public string GetOccurrences { get; }
+
+    public string GetLastOutcome { get; }
+
+    public string InsertMiss { get; }
+
+    public string GetMisses { get; }
+
+    public string RemoveExpiredMisses { get; }
+
+    public string AddIndexEntry { get; }
+
+    public string RemoveIndexEntry { get; }
+
+    public string QueryIndex { get; }
+
+    public string CountIndex { get; }
+
+    public string GetHeldTags { get; }
+
+    public string AddJobTag { get; }
+
+    public string GetHeldLog { get; }
+
+    public string InsertLogLine { get; }
+
+    public string SetLogSize { get; }
+
+    public string GetJobLog { get; }
+
+    public string SetJobProgress { get; }
+
+    public string GetExpiredJobs { get; }
+
+    public string RemoveJobs { get; }
+
+    public string UnindexJobs { get; }
+
+    public string GetResolutions { get; }
+
+    public string GetOrphans { get; }
+
+    public string GetMemberBatches { get; }
+
+    public string DecideBatch { get; }
+
+    public string MoveBatch { get; }
+
+    public string GetReleasedContinuations { get; }
+
+    public string GetThrottle { get; }
+
+    public string UpsertThrottle { get; }
+
+    public string DeleteThrottle { get; }
+
+    public string DeleteThrottleStarts { get; }
+
+    public string GetThrottles { get; }
+
+    public string InsertBatch { get; }
+
+    public string SetBatchMembers { get; }
+
+    public string GetBatch { get; }
+
+    public string GetRemovableBatches { get; }
+
+    public string RemoveBatch { get; }
+
+    public string RemoveMembers { get; }
+
+    /// <summary>
+    /// A rate-limit key's throttle row is exhausted while as many starts as its limit lie in its window at <c>@now</c>:
+    /// the fixed window holding it, or one tick after it minus the window for a sliding one, as
+    /// <see cref="Throttling.RateLimit"/> decides.
+    /// </summary>
+    private string RateExhausted(string throttle)
+    {
+        // A fixed window starts at a whole number of windows since the Unix epoch; the double modulo keeps it whole for
+        // a time before the epoch too, where SQLite's % is negative.
+        var epoch = DateTimeOffset.UnixEpoch.UtcTicks.ToString(CultureInfo.InvariantCulture);
+        return $"""
+            {throttle}.rate_limit IS NOT NULL
+                AND (SELECT count(*) FROM {ThrottleStarts} AS st
+                    WHERE st.key = {throttle}.key AND st.started_at >= CASE WHEN {throttle}.sliding = 1
+                        THEN @now - {throttle}.window_ticks + 1
+                        ELSE @now - ((@now - {epoch}) % {throttle}.window_ticks + {throttle}.window_ticks) % {throttle}.window_ticks END
+                ) >= {throttle}.rate_limit
+            """;
+    }
+
+    /// <summary>
+    /// The job columns in the order <see cref="SqliteJobStore"/> reads them, <see cref="JobColumnCount"/> of them,
+    /// each after <paramref name="alias"/> (a table alias with its dot, or empty for a RETURNING clause).
+    /// </summary>
+    private static string JobColumns(string alias) =>
+        $"{alias}id, {alias}name, {alias}queue, {alias}priority, {alias}state, {alias}payload, {alias}created_at, " +
+        $"{alias}scheduled_at, {alias}retry_at, {alias}attempt, {alias}max_attempts, {alias}retry_delay_ticks, " +
+        $"{alias}timeout_ticks, {alias}lease_owner, {alias}lease_expires_at, {alias}parent_id, {alias}trace_parent, " +
+        $"{alias}trace_state, {alias}parameters, {alias}cancel_requested, {alias}lease_token, " +
+        $"{alias}unique_key, {alias}occurrence_id, {alias}continuation_condition, {alias}concurrency_key, " +
+        $"{alias}rate_limit_key, {alias}long_running, {alias}batch_id, {alias}tags, {alias}correlation_id, " +
+        $"{alias}progress, {alias}progress_message, {alias}progress_attempt, {alias}progress_at";
+
+    /// <summary>The batch columns in the order <see cref="SqliteJobStore"/> reads them, <see cref="BatchColumnCount"/> of them.</summary>
+    private static string BatchColumns(string alias) =>
+        $"{alias}id, {alias}name, {alias}state, {alias}member_count, {alias}created_at";
+
+    /// <summary>The columns of a job's summary: no payload or parameters, whose size has no bound.</summary>
+    private static string SummaryColumns(string alias) =>
+        $"{alias}id, {alias}name, {alias}queue, {alias}priority, {alias}state, {alias}created_at, " +
+        $"{alias}scheduled_at, {alias}retry_at, {alias}attempt, {alias}max_attempts, {alias}parent_id, " +
+        $"{alias}progress, {alias}progress_message, {alias}progress_attempt, {alias}progress_at";
+
+    /// <summary>
+    /// The store id an index entry's job id text names, or null when it names none: the entries take any id. Compared
+    /// byte by byte, so a 19-digit id past the largest integer names none.
+    /// </summary>
+    private static string StoreIdOf(string jobId) =>
+        $"CASE WHEN length({jobId}) = 19 AND {jobId} NOT GLOB '*[^0-9]*' AND {jobId} <= '9223372036854775807' " +
+        $"THEN CAST({jobId} AS INTEGER) END";
+
+    /// <summary>An enum value as the number a statement's text names it by.</summary>
+    public static string Number<T>(T value)
+        where T : struct, Enum => Convert.ToInt32(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
 }
