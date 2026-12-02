@@ -98,8 +98,19 @@ internal sealed class RedisConformanceStore : ConformanceStore
         return Task.CompletedTask;
     }
 
+    /// <summary>
+    /// Moves an enqueued job into <see cref="JobState.Unroutable"/> or <see cref="JobState.Awaiting"/>, the states the
+    /// contract names; the job keeps no lease, run, retry time or finish time, so no other state would be whole.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="state"/> is neither of the two.</exception>
     public override async Task SetJobStateAsync(JobId id, JobState state, CancellationToken ct)
     {
+        if (state is not (JobState.Unroutable or JobState.Awaiting))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(state), state, $"The Redis conformance store moves a job only into Unroutable or Awaiting, not {state}.");
+        }
+
         var keys = _store.Keys;
         var job = keys.Job(id);
         var fields = await Admin.HashGetAsync(job, [RedisJobFields.State, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.Name, RedisJobFields.Sequence]);
