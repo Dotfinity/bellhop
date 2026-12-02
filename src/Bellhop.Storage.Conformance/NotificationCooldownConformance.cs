@@ -33,6 +33,7 @@ public abstract class NotificationCooldownConformance : StoreConformance
     [Trait("Req", "TECH-105")]
     [Trait("Req", "INV-409")]
     [Trait("Req", "TECH-31")]
+    [Trait("Req", "TECH-12")]
     public Task APendingFiringInsideAnOpenRuleCooldown_OpensItsSubjectCooldown_ButDoesNotRestartTheRuleCooldown() =>
         StoreCheckAsync(s => NotificationCooldownStoreChecks.APendingFiringInsideAnOpenRuleCooldown_OpensItsSubjectCooldown_ButDoesNotRestartTheRuleCooldownAsync(s.Store, PassTime(s)));
 
@@ -45,6 +46,7 @@ public abstract class NotificationCooldownConformance : StoreConformance
     [Trait("Req", "INV-409")]
     [Trait("Req", "INV-400")]
     [Trait("Req", "TECH-31")]
+    [Trait("Req", "TECH-12")]
     public Task AFiringEveryMinute_WithTheFirstSentAtOnce_IsPendingOnceEveryCooldown_SoASuppressedOneExtendsNothing() =>
         StoreCheckAsync(s => NotificationCooldownStoreChecks.AFiringEveryMinute_WithTheFirstSentAtOnce_IsPendingOnceEveryCooldown_SoASuppressedOneExtendsNothingAsync(s.Store, PassTime(s)));
 
@@ -187,6 +189,7 @@ public abstract class NotificationCooldownConformance : StoreConformance
     [Trait("Req", "INV-407")]
     [Trait("Req", "REQ-414")]
     [Trait("Req", "TECH-31")]
+    [Trait("Req", "TECH-12")]
     public Task APendingOpener_KeepsBothCooldownsOpenPastTheirLength_AndOnceItIsSentBothEnd() =>
         StoreCheckAsync(s => NotificationCooldownStoreChecks.APendingOpener_KeepsBothCooldownsOpenPastTheirLength_AndOnceItIsSentBothEndAsync(s.Store, PassTime(s)));
 

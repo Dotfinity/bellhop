@@ -19,6 +19,7 @@ public abstract class NotificationEvaluationRaceConformance : StoreConformance
     [Trait("Req", "INV-412")]
     [Trait("Req", "INV-411")]
     [Trait("Req", "REQ-400")]
+    [Trait("Req", "TECH-12")]
     public Task ALeaseHandoverAfterAPause_NeitherRepeatsNorLosesADeadLetter_AndThePausedHoldersStaleEvaluationChangesNothing() =>
         EvaluationCheckAsync(NotificationEvaluationRaceChecks.ALeaseHandoverAfterAPause_NeitherRepeatsNorLosesADeadLetter_AndThePausedHoldersStaleEvaluationChangesNothingAsync);
 
@@ -61,6 +62,7 @@ public abstract class NotificationEvaluationRaceConformance : StoreConformance
     [Trait("Req", "INV-412")]
     [Trait("Req", "INV-413")]
     [Trait("Req", "INV-411")]
+    [Trait("Req", "TECH-12")]
     public async Task ARandomRunOfHandoversPausesCrashesAndRuleEdits_DeliversEachEventOncePerName_AndEverythingAVersionOwesOnceItIsConfiguredForGood()
     {
         const int steps = 200;

@@ -100,6 +100,7 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "TECH-105")]
     [Trait("Req", "REQ-438")]
     [Trait("Req", "TECH-51")]
+    [Trait("Req", "TECH-12")]
     public Task ManyNodesRacingForAFreeLease_AreEachTimeWonByExactlyOne() =>
         StoreCheckAsync(s => NotificationStoreChecks.ManyNodesRacingForAFreeLease_AreEachTimeWonByExactlyOneAsync(s.Store, nodes: 16, RaceRounds));
 
@@ -111,6 +112,7 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "TECH-105")]
     [Trait("Req", "INV-411")]
     [Trait("Req", "REQ-438")]
+    [Trait("Req", "TECH-12")]
     public async Task NodesWritingAtRandomMoments_LandOnlyTheWritesOfTheTakeThatHoldsTheLease()
     {
         for (var seed = 1; seed <= RandomRuns; seed++)
@@ -191,6 +193,7 @@ public abstract class NotificationConformance : StoreConformance
     [Trait("Req", "TECH-105")]
     [Trait("Req", "REQ-409")]
     [Trait("Req", "TECH-51")]
+    [Trait("Req", "TECH-12")]
     public Task ConcurrentTestRequestsForOneRule_CreateExactlyOneTestDelivery() =>
         StoreCheckAsync(async s => await NotificationStoreChecks.ConcurrentTestRequestsForOneRule_CreateExactlyOneTestDeliveryAsync(await NodesAsync(s, 4), requests: 32, RaceRounds));
 
