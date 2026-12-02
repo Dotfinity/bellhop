@@ -352,9 +352,10 @@ internal static class NotificationEvaluationStoreChecks
 
     /// <summary>
     /// MaxFirings pages the events, oldest first: a full page says More and the next evaluation goes on from it. For a rule
-    /// that also watches a condition (RecurringLate), the condition is read only by an evaluation whose pages were not full.
+    /// that also watches a condition (RecurringLate), the condition is read by every evaluation but the one that starts
+    /// the version, a full page of events or not, and a full page of its subjects says More too.
     /// </summary>
-    public static async Task MaxFirings_PagesTheEventsOldestFirst_WithMore_AndAConditionWaitsForAPageThatIsNotFullAsync(EvaluationStore s)
+    public static async Task MaxFirings_PagesTheEventsOldestFirst_WithMore_AndTheNotStartedConditionRunsEvenWhenAPageIsFullAsync(EvaluationStore s)
     {
         var lease = await s.LeaseAsync();
         await s.StartAsync(lease, DeadLetters());
@@ -385,9 +386,23 @@ internal static class NotificationEvaluationStoreChecks
 
         await AddRecurringAsync(s.Store, Recurring("overdue", await s.NowAsync() - TimeSpan.FromMinutes(30)));
         var full = await s.EvaluateAsync(lease, late, maxFirings: 2);
-        (string.Join(", ", Subjects(full)), full.More).Should().Be(("nightly, nightly", true), "a full page of misses defers the condition");
+        (string.Join(", ", Subjects(full)), full.More).Should().Be(
+            ("nightly, nightly, overdue", true), "a full page of misses, and the job that has not started read in the same call");
         var rest = await s.EvaluateAsync(lease, late, maxFirings: 2);
-        (string.Join(", ", Subjects(rest)), rest.More).Should().Be(("nightly, overdue", false), "the last miss, then the job that has not started");
+        (string.Join(", ", Subjects(rest)), rest.More).Should().Be(("nightly", false), "the last miss; the condition skips overdue, whose cooldown is open");
+
+        // A version started after every miss: a full page of the condition's subjects says More on its own.
+        var other = Late(TimeSpan.FromMinutes(5), "late-other");
+        await s.StartAsync(lease, other);
+        foreach (var name in new[] { "overdue-2", "overdue-3" })
+        {
+            await AddRecurringAsync(s.Store, Recurring(name, await s.NowAsync() - TimeSpan.FromMinutes(30)));
+        }
+
+        var conditions = await s.EvaluateAsync(lease, other, maxFirings: 2);
+        (string.Join(", ", Subjects(conditions)), conditions.More).Should().Be(("overdue, overdue-2", true), "no event, and a full page of subjects");
+        var last = await s.EvaluateAsync(lease, other, maxFirings: 2);
+        (string.Join(", ", Subjects(last)), last.More).Should().Be(("overdue-3", false));
     }
 
     /// <summary>

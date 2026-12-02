@@ -63,14 +63,17 @@ public sealed class NotificationEvaluationDutyTests
         await using var started = await StartAsync(node);
 
         var failed = node.Logged("NotificationRuleEvaluationFailed").Should().ContainSingle().Subject;
-        (failed.Level, failed.EventId.Id, failed.Value("Rule"), failed.Exception).Should().Be((LogLevel.Warning, 1079, (object?)"a-broken", (Exception?)broken));
+        (failed.Level, failed.EventId.Id, failed.Value("Rule"), failed.Value("FailedChecks"), failed.Exception)
+            .Should().Be((LogLevel.Warning, 1079, (object?)"a-broken", (object?)1, (Exception?)broken));
         node.Store.Evaluations.Select(e => (e.Evaluation.Rule.Name, e.Result?.Deliveries.Count)).Should().Equal([("b-depth", (int?)1)], "b-depth is evaluated after a-broken failed");
         node.Store.DigestPasses.Should().Be(1, "the digests run after the rules, whichever failed");
         node.Logged("NotificationRulesEvaluated").Should().ContainSingle();
         node.Logged("NotificationCheckFailed").Should().BeEmpty("one rule's failure does not fail the check");
 
         await RunChecksAsync(node, 1);
-        node.Logged("NotificationRuleEvaluationFailed").Should().HaveCount(2, "the rule is evaluated again at the next check");
+        node.Logged("NotificationRuleEvaluationFailed").Should().ContainSingle("within a minute of the warning, a failure in a row is logged at Debug");
+        var still = node.Logged("NotificationRuleEvaluationStillFailing").Should().ContainSingle("the rule is evaluated again at the next check").Subject;
+        (still.Level, still.EventId.Id, still.Value("Rule"), still.Value("FailedChecks")).Should().Be((LogLevel.Debug, 1081, (object?)"a-broken", (object?)2));
         node.Store.DigestPasses.Should().Be(2);
     }
 
@@ -126,13 +129,15 @@ public sealed class NotificationEvaluationDutyTests
 
         await RunChecksAsync(node, 1);
 
-        node.Store.Evaluations.Skip(2).Select(e => (e.Evaluation.Rule.Name, e.Result)).Should().Equal([("a-first", (NotificationEvaluationResult?)null)]);
+        // The first check reached both rules, so this one starts with the rule after its first.
+        node.Store.Evaluations.Skip(2).Select(e => (e.Evaluation.Rule.Name, e.Result)).Should().Equal([("b-second", (NotificationEvaluationResult?)null)]);
         node.Store.DigestPasses.Should().Be(1, "only the first check reached the digests");
         node.Logged("NotificationRulesEvaluated").Should().ContainSingle("the check that lost the lease ended at its first rule");
 
         await RunChecksAsync(node, 1);
         node.Logged("NotificationLeaseLost").Should().ContainSingle("the next check finds the lease gone at its renewal, and takes it again");
-        node.Store.Evaluations.Skip(3).Select(e => e.Evaluation.Rule.Name).Should().Equal("a-first", "b-second");
+        node.Store.Evaluations.Skip(3).Select(e => e.Evaluation.Rule.Name).Should().Equal(
+            ["b-second", "a-first"], "the check that lost the lease reached no rule, so the next starts where it did");
     }
 
     [Fact]

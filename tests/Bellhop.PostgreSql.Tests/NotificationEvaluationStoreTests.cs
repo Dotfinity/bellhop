@@ -134,10 +134,10 @@ public sealed class NotificationEvaluationStoreTests(PostgresServer server)
     [Trait("Req", "INV-412")]
     [Trait("Req", "REQ-403")]
     [Trait("Req", "TECH-31")]
-    public async Task MaxFirings_PagesTheEventsOldestFirst_WithMore_AndAConditionWaitsForAPageThatIsNotFull()
+    public async Task MaxFirings_PagesTheEventsOldestFirst_WithMore_AndTheNotStartedConditionRunsEvenWhenAPageIsFull()
     {
         await using var store = await PostgresEvaluationStore.CreateAsync(server);
-        await NotificationEvaluationStoreChecks.MaxFirings_PagesTheEventsOldestFirst_WithMore_AndAConditionWaitsForAPageThatIsNotFullAsync(store);
+        await NotificationEvaluationStoreChecks.MaxFirings_PagesTheEventsOldestFirst_WithMore_AndTheNotStartedConditionRunsEvenWhenAPageIsFullAsync(store);
     }
 
     [Fact]

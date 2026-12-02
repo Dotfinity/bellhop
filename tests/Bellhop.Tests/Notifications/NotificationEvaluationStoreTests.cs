@@ -106,8 +106,8 @@ public sealed class NotificationEvaluationStoreTests
     [Trait("Req", "INV-412")]
     [Trait("Req", "REQ-403")]
     [Trait("Req", "TECH-31")]
-    public Task MaxFirings_PagesTheEventsOldestFirst_WithMore_AndAConditionWaitsForAPageThatIsNotFull() =>
-        NotificationEvaluationStoreChecks.MaxFirings_PagesTheEventsOldestFirst_WithMore_AndAConditionWaitsForAPageThatIsNotFullAsync(new MemoryEvaluationStore());
+    public Task MaxFirings_PagesTheEventsOldestFirst_WithMore_AndTheNotStartedConditionRunsEvenWhenAPageIsFull() =>
+        NotificationEvaluationStoreChecks.MaxFirings_PagesTheEventsOldestFirst_WithMore_AndTheNotStartedConditionRunsEvenWhenAPageIsFullAsync(new MemoryEvaluationStore());
 
     [Fact]
     [Trait("Req", "REQ-401")]
