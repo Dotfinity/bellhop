@@ -193,7 +193,10 @@ internal static class RecordingChecks
             switch (line.Command)
             {
                 case "TIME":
-                    Of(times, line.Client).Add(line.Microseconds);
+                    // Kept in order, so a script call finds a TIME near its ARGV[1] by binary search.
+                    var sent = Of(times, line.Client);
+                    var at = sent.BinarySearch(line.Microseconds);
+                    sent.Insert(at < 0 ? ~at : at, line.Microseconds);
                     break;
                 case "MULTI":
                     inMulti.Add(line.Client);
@@ -339,6 +342,14 @@ internal static class RecordingChecks
         }
     }
 
+    /// <summary>Whether <paramref name="sorted"/>, TIME lines' times in order, holds one within the slack of <paramref name="at"/>.</summary>
+    private static bool HasTimeNear(List<long> sorted, long at)
+    {
+        var first = sorted.BinarySearch(at - TimeSlackMicroseconds);
+        first = first < 0 ? ~first : first;
+        return first < sorted.Count && sorted[first] <= at + TimeSlackMicroseconds;
+    }
+
     private static void CheckScriptCall(
         int index,
         IReadOnlyList<AttributedLine> attributed,
@@ -388,7 +399,7 @@ internal static class RecordingChecks
         {
             fail("TECH-59: no TIME was sent on the connection before the script call.");
         }
-        else if (!offsets.Any(offset => now - offset <= line.Microseconds + TimeSlackMicroseconds && times.Any(t => Math.Abs(now - offset - t) <= TimeSlackMicroseconds)))
+        else if (!offsets.Any(offset => now - offset <= line.Microseconds + TimeSlackMicroseconds && HasTimeNear(times, now - offset)))
         {
             fail($"TECH-59: ARGV[1] is {now}, not the reply of a TIME sent on the connection before the call (TIME at {string.Join(", ", times)}) plus an offset of the test's stores ({string.Join(", ", offsets)}).");
         }
