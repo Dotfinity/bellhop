@@ -94,6 +94,25 @@ public sealed class BellhopBuilder
     }
 
     /// <summary>
+    /// Wraps the store Bellhop uses, whichever store is configured and whether before or after this call, for a package
+    /// that adds to every store, such as Redis notifications. The IJobStore and IJobIndex services are then the wrapper.
+    /// </summary>
+    /// <param name="decorate">
+    /// Creates the wrapper, when the host starts, from the application's services, the store, and whether the wrapper owns
+    /// the store and so disposes it: it owns a store Bellhop created, and never an instance the application gave to
+    /// <see cref="UseStore(IJobStore)"/>.
+    /// </param>
+    /// <param name="description">Names the wrapper in the error a second wrapping throws.</param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="InvalidOperationException">The store is already wrapped.</exception>
+    internal BellhopBuilder DecorateStore(Func<IServiceProvider, IJobStore, bool, IJobStore> decorate, string description)
+    {
+        ArgumentNullException.ThrowIfNull(decorate);
+        _registration.DecorateStore(Services, decorate, description);
+        return this;
+    }
+
+    /// <summary>
     /// Uses the given store. Nodes share an <see cref="InMemoryJobStore"/> by being given the same instance. The
     /// application owns the instance and disposes it. Bellhop uses one store: configuring a second one throws.
     /// </summary>

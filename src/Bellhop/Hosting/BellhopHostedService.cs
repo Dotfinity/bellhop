@@ -652,7 +652,8 @@ internal sealed class BellhopHostedService(
 
     private void LogConfigurationWarnings(IJobStore store, bool hasDashboard)
     {
-        if (!registration.HasConfiguredStore && store is InMemoryJobStore && environment?.IsDevelopment() != true)
+        if (!registration.HasConfiguredStore && (store is InMemoryJobStore || registration.DecoratesInMemoryDefault)
+            && environment?.IsDevelopment() != true)
         {
             BellhopLog.InMemoryStoreInUse(logger, environment?.EnvironmentName ?? "unknown");
         }
