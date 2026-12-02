@@ -1,0 +1,253 @@
+using Bellhop.Jobs;
+using Bellhop.Scheduling;
+using Bellhop.Storage;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Bellhop.Redis.Tests;
+
+/// <summary>
+/// Running nodes after a loss: an idle worker writes a missing marker at its next poll and a busy one at its next lease
+/// renewal; a worker that saw a flush re-seeds its code-defined recurring jobs and registration, clears the flag and
+/// claims again; code-defined recurring jobs removed from the store come back within RecurringReconcileInterval on a
+/// worker, never on a client-only node, and two workers bring them back once; a client-only node never advances or
+/// clears the marker. The node's clock is a fake the test moves to drive its loops; the reconciliation's wait passes in
+/// real time on the server's clock.
+/// </summary>
+public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
+{
+    private const string Recurring = "hourly-report";
+
+    private static readonly TimeSpan Step = TimeSpan.FromMilliseconds(200);
+
+    [Fact]
+    [Trait("Req", "LIV-501")]
+    [Trait("Req", "REQ-507")]
+    public async Task AnIdleWorker_WritesAMissingMarker_WithinOnePollInterval()
+    {
+        await using var host = WorkerHost();
+        await host.StartAsync();
+        var store = (RedisJobStore)host.Store;
+        await Polling.UntilAsync(() => Task.FromResult(store.Generation.LastSeen is not null), "the worker's first claim read the marker");
+        await Task.Delay(300, Ct);
+        await Scope.RemoveGenerationAsync();
+
+        var lines = await CallRecording.RecordAsync(Scope, async () =>
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(1));
+            await Polling.UntilAsync(async () => !(await Scope.GenerationAsync()).IsMissing, "the worker wrote a marker", TimeSpan.FromSeconds(10));
+        });
+
+        Writer(lines).Should().Be("generation", "the idle claim read the marker with the generation script");
+        host.Logged("StoreWasReset").Should().ContainSingle("the node had seen a marker, so the write is REQ-507's");
+        (await Scope.GenerationAsync()).IsFlagged.Should().BeTrue();
+    }
+
+    [Fact]
+    [Trait("Req", "LIV-501")]
+    [Trait("Req", "REQ-507")]
+    public async Task AWorkerWithEverySlotBusy_WritesAMissingMarker_AtItsNextLeaseRenewal()
+    {
+        var hold = new JobHold();
+        await using var host = WorkerHost(b => b.AddJob<HeldJob, HeldJobHandler>().Services.AddSingleton(hold), o => o.Concurrency = 1);
+        await host.StartAsync();
+        await host.Client.EnqueueAsync(new HeldJob(), ct: Ct);
+        await DriveUntilAsync(host, () => Task.FromResult(hold.Started.Task.IsCompleted), "the held job started");
+        await Task.Delay(300, Ct);
+        await Scope.RemoveGenerationAsync();
+
+        var lines = await CallRecording.RecordAsync(Scope, async () =>
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(20));
+            await Polling.UntilAsync(async () => !(await Scope.GenerationAsync()).IsMissing, "the worker wrote a marker", TimeSpan.FromSeconds(10));
+        });
+        hold.Release.SetResult();
+
+        Writer(lines).Should().Be("renew-lease", "with no slot free the lease renewal is the read that finds the marker missing");
+        host.Logged("StoreWasReset").Should().ContainSingle();
+    }
+
+    [Fact]
+    [Trait("Req", "LIV-500")]
+    [Trait("Req", "REQ-507")]
+    [Trait("Req", "REQ-509")]
+    [Trait("Req", "REQ-526")]
+    [Trait("Req", "REQ-203")]
+    public async Task AfterAFlush_AWorkerReseedsItsRecurringJobsAndRegistration_ClearsTheFlag_AndClaimsAgain()
+    {
+        await using var host = WorkerHost(b => b.AddRecurring(Recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
+        await host.StartAsync();
+        var store = (RedisJobStore)host.Store;
+        await DriveUntilAsync(host, async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1 && store.Generation.LastSeen is not null, "the node stored its recurring job");
+
+        await Scope.FlushAsync();
+        var id = (await host.Client.EnqueueAsync(new PlainJob("bob@example.com", 2), ct: Ct)).JobId;
+        await DriveUntilAsync(
+            host,
+            async () =>
+            {
+                var state = (await store.GetJobAsync(id, Ct))!.State;
+                if (state != JobState.Enqueued)
+                {
+                    (await Scope.GenerationAsync()).IsFlagged.Should().BeFalse("no job is claimed while the marker is flagged");
+                }
+
+                return state == JobState.Succeeded;
+            },
+            "the job ran after the reconciliation");
+
+        host.Logged("StoreWasReset").Should().ContainSingle();
+        host.Logged("StoreReconciled").Should().ContainSingle();
+        (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Which.Name.Should().Be(Recurring);
+        (await store.GetNodesAsync(Ct)).Should().ContainSingle();
+        (await Scope.GenerationAsync()).IsFlagged.Should().BeFalse();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-510")]
+    [Trait("Req", "REQ-203")]
+    public async Task ACodeDefinedRecurringJobRemovedFromTheStore_ExistsAgainOnAWorker_WithinRecurringReconcileInterval()
+    {
+        await using var host = WorkerHost(b => b.AddRecurring(Recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
+        await host.StartAsync();
+        var store = (RedisJobStore)host.Store;
+        await DriveUntilAsync(host, async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "the node stored its recurring job");
+        await RemoveAsync();
+        var removedAt = host.Clock.GetUtcNow();
+
+        await DriveUntilAsync(host, async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "the node stored its recurring job again");
+
+        (host.Clock.GetUtcNow() - removedAt).Should().BeLessThan(RedisStoreOptions.DefaultRecurringReconcileInterval);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-510")]
+    [Trait("Req", "REQ-203")]
+    public async Task TwoWorkersBringingBackTheSameRemovedDefinition_StoreItOnce_AndNeitherFails()
+    {
+        await using var first = WorkerHost(b => b.AddRecurring(Recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
+        await using var second = WorkerHost(b => b.AddRecurring(Recurring, "0 * * * *", new PlainJob("ada@example.com", 1)));
+        await first.StartAsync();
+        await second.StartAsync();
+        var store = (RedisJobStore)first.Store;
+        await DriveUntilAsync([first, second], async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "the nodes stored their recurring job");
+        await RemoveAsync();
+
+        await DriveUntilAsync([first, second], async () => (await store.GetRecurringJobsAsync(Ct)).Count == 1, "a node stored the recurring job again");
+        for (var i = 0; i < 10; i++)
+        {
+            first.Clock.Advance(Step);
+            second.Clock.Advance(Step);
+            await Task.Delay(20, Ct);
+        }
+
+        (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle();
+        (await Server.AdminDatabase.SortedSetLengthAsync(Scope.Prefix + "{default}:recurring")).Should().Be(1, "one definition is due once");
+        first.Logged("RecurringReconciliationFailed").Concat(second.Logged("RecurringReconciliationFailed")).Should().BeEmpty();
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-510")]
+    [Trait("Req", "REQ-40")]
+    [Trait("Req", "REQ-527")]
+    [Trait("Req", "REQ-509")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AClientOnlyNode_NeverReconcilesRecurringJobs_NorAdvancesOrClearsTheMarker(bool flagged)
+    {
+        var seeded = await Scope.GenerationAsync();
+        if (flagged)
+        {
+            await Scope.WriteGenerationAsync(seeded.Marker!.Value, seeded.Marker, seeded.LastReset!.Value);
+            seeded = await Scope.GenerationAsync();
+        }
+
+        await using var host = RedisHost.Create(
+            b => b.UseRedis(Scope.ConnectionString(), o =>
+            {
+                o.KeyPrefix = Scope.Prefix;
+                o.RecurringReconcileInterval = TimeSpan.FromSeconds(1);
+            }).AddClient().AddRecurring(Recurring, "0 * * * *", new PlainJob("ada@example.com", 1)),
+            new Dictionary<string, string?> { ["Bellhop:LeaseDuration"] = "00:00:01" });
+        await host.StartAsync();
+        var store = (RedisJobStore)host.Store;
+        await host.Client.EnqueueAsync(new PlainJob("bob@example.com", 2), ct: Ct);
+
+        for (var i = 0; i < 20; i++)
+        {
+            host.Clock.Advance(TimeSpan.FromMinutes(1));
+            await Task.Delay(75, Ct);
+        }
+
+        (await store.GetRecurringJobsAsync(Ct)).Should().BeEmpty("a client-only node runs no Redis recurring reconciliation");
+        (await Scope.GenerationAsync()).Should().Be(seeded, "a client-only node never advances or clears the marker");
+        host.Logs.Entries.Where(e => e.EventId.Id is >= 4315 and <= 4318).Should().BeEmpty();
+    }
+
+    private RedisHost WorkerHost(Action<BellhopBuilder>? configure = null, Action<BellhopWorkerOptions>? worker = null) =>
+        RedisHost.Create(
+            b =>
+            {
+                b.UseRedis(Scope.ConnectionString(), o => o.KeyPrefix = Scope.Prefix).AddWorker(worker);
+                configure?.Invoke(b);
+            },
+            new Dictionary<string, string?> { ["Bellhop:LeaseDuration"] = "00:00:01" });
+
+    /// <summary>Removes the recurring job's definition as another node would, through a store of its own.</summary>
+    private async Task RemoveAsync()
+    {
+        var other = Scope.CreateStore();
+        var read = (await other.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Subject;
+        (await other.WriteRecurringJobAsync(new RecurringJobWrite(read, null), "remover", Ct)).Should().NotBeNull();
+        (await other.GetRecurringJobsAsync(Ct)).Should().BeEmpty();
+    }
+
+    /// <summary>The script that wrote the generation hash in <paramref name="lines"/>: one write, by one script.</summary>
+    private string Writer(IReadOnlyList<AttributedLine> lines)
+    {
+        var generation = Scope.GenerationKey().ToString();
+        var write = lines.Where(l => l.Line is { IsLua: true, Command: "HSET" } && l.Line.Arguments[1] == generation).Should().ContainSingle().Subject;
+        return CallRecording.ScriptName(lines[write.Parent].Line);
+    }
+
+    private static Task DriveUntilAsync(RedisHost host, Func<Task<bool>> done, string what) => DriveUntilAsync([host], done, what);
+
+    /// <summary>Moves the hosts' clocks on a step at a time, letting real time pass between steps, until the condition holds.</summary>
+    private static Task DriveUntilAsync(IReadOnlyList<RedisHost> hosts, Func<Task<bool>> done, string what) =>
+        Polling.UntilAsync(
+            async () =>
+            {
+                if (await done())
+                {
+                    return true;
+                }
+
+                foreach (var host in hosts)
+                {
+                    host.Clock.Advance(Step);
+                }
+
+                await Task.Delay(20, TestContext.Current.CancellationToken);
+                return false;
+            },
+            what);
+}
+
+/// <summary>A job whose handler runs until the test releases it.</summary>
+public sealed record HeldJob : IJob;
+
+/// <summary>Holds every <see cref="HeldJob"/> until <see cref="Release"/> completes.</summary>
+public sealed class JobHold
+{
+    public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+
+public sealed class HeldJobHandler(JobHold hold) : IJobHandler<HeldJob>
+{
+    public async Task HandleAsync(HeldJob job, JobContext ctx, CancellationToken ct)
+    {
+        hold.Started.TrySetResult();
+        await hold.Release.Task.WaitAsync(ct);
+    }
+}
