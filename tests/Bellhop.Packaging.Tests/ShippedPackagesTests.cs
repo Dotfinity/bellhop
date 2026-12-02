@@ -170,6 +170,21 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
         package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.Testing.dll", StringComparison.Ordinal));
     }
 
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "TECH-124")]
+    [Trait("Req", "TECH-50")]
+    public void ConformancePackage_ShipsAsBellhopStorageConformance_OnTheCoreAtItsOwnVersion_AndTheLibraryPartsOfXunitV3()
+    {
+        var package = Packages.Should().ContainSingle(p => p.Id == "Bellhop.Storage.Conformance").Subject;
+
+        package.Dependencies.Should().ContainSingle(d => d.Id == "Bellhop").Which.VersionRange.Should().Be($"[{package.Version}]");
+        package.Dependencies.Select(d => d.Id).Should().Contain(["xunit.v3.extensibility.core", "xunit.v3.assert"]);
+        package.Dependencies.Select(d => d.Id).Should().NotContain(
+            "xunit.v3", "the store's test project brings the runner, as the package's tests run only in an xUnit v3 project");
+        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.Storage.Conformance.dll", StringComparison.Ordinal));
+    }
+
     private static RuntimeDependencies RuntimeDependenciesOf(string project)
     {
         var path = Repository.AssetsFile(project);
