@@ -5,7 +5,8 @@ namespace Bellhop.Tests.Telemetry;
 
 /// <summary>
 /// The correlation id a job created with no parent captures from the caller's current Activity, with a listener on the
-/// "Bellhop" source, so Bellhop's own producer span exists while the job is created.
+/// "Bellhop" source, so Bellhop's own producer span exists while the job is created. Apart from CorrelationIdTests
+/// because a listener is process-wide, and the tests that run in parallel assume none.
 /// </summary>
 [Collection(typeof(TelemetryListeners))]
 public sealed class CorrelationCaptureSpanTests
