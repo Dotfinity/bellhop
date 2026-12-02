@@ -2,7 +2,6 @@ using Bellhop.Jobs;
 using Bellhop.Nodes;
 using Bellhop.Notifications;
 using Bellhop.Queues;
-using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Bellhop.Throttling;
 
@@ -11,47 +10,6 @@ namespace Bellhop.Redis;
 // The members this preview does not support yet: each throws NotSupportedException, naming itself, before any I/O.
 internal sealed partial class RedisJobStore
 {
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<bool> AddRecurringJobAsync(RecurringJobRecord job, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<OccurrenceDecision> CreateOccurrenceAsync(NewOccurrence occurrence, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-
-    /// <inheritdoc/>
-    public Task<RecurringJobOutcome?> GetLastOutcomeAsync(string recurringJobName, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<RecurringJobRecord>> GetDueRecurringJobsAsync(int maxCount, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<RecurringMiss>> GetRecurringMissesAsync(long after, int maxCount, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<int> RemoveExpiredRecurringMissesAsync(TimeSpan retention, int maxCount, CancellationToken ct) =>
-        throw NotRunningJobs();
-
     /// <inheritdoc/>
     public Task<NotificationLease?> TakeNotificationLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct) =>
         throw NotRunningJobs();

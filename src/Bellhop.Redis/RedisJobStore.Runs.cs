@@ -16,6 +16,7 @@ internal sealed partial class RedisJobStore
     [
         RedisJobFields.State, RedisJobFields.LeaseToken, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.ConcurrencyKey,
         RedisJobFields.UniqueKey, RedisJobFields.LeaseOwner, RedisJobFields.LongRunning, RedisJobFields.BatchId, RedisJobFields.Condition,
+        RedisJobFields.Recurring,
     ];
 
     private static readonly RedisValue Processing = ((int)JobState.Processing).ToString(CultureInfo.InvariantCulture);
@@ -304,6 +305,7 @@ internal sealed partial class RedisJobStore
                 (string)fields[6]!,
                 fields[7] == "1",
                 fields[9].IsNull ? (string?)fields[8] : null,
+                (string?)fields[10],
                 middle);
 
     /// <summary>
@@ -399,6 +401,7 @@ internal sealed partial class RedisJobStore
             call.Add(call.Key(_keys.Entries(end.Id)));
             call.Add(parents[i]);
             call.Add(end.BatchId is { } batch ? plan.BatchNumber(batch) : 0);
+            AddOccurrenceKeys(call, end.Recurring);
             if (end.Parameters is { } parameters)
             {
                 call.Add(parameters.Count);
@@ -485,6 +488,7 @@ internal sealed partial class RedisJobStore
         string Owner,
         bool IsLongRunning,
         string? BatchId,
+        string? Recurring,
         string Middle)
     {
         public IReadOnlyDictionary<string, string>? Parameters { get; init; }

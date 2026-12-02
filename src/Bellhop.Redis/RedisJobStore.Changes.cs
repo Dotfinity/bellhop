@@ -14,7 +14,7 @@ internal sealed partial class RedisJobStore
     private static readonly RedisValue[] KeyFields =
     [
         RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.Name, RedisJobFields.UniqueKey, RedisJobFields.ParentId,
-        RedisJobFields.Condition, RedisJobFields.BatchId, RedisJobFields.State,
+        RedisJobFields.Condition, RedisJobFields.BatchId, RedisJobFields.State, RedisJobFields.Recurring,
     ];
 
     /// <inheritdoc/>
@@ -101,7 +101,19 @@ internal sealed partial class RedisJobStore
         call.Add(parent);
         call.Add(batch);
         call.Add(AwaitedBy(job) is { } awaited ? call.Key(awaited) : 0);
+        AddOccurrenceKeys(call, job.Recurring);
         return record;
+    }
+
+    /// <summary>
+    /// Adds the KEYS positions of the occurrences hash, active set and outcome hash of the recurring job whose occurrence
+    /// started a job (Scripts/Parts/outcome.lua); '0' three times when none did.
+    /// </summary>
+    private void AddOccurrenceKeys(ScriptCall call, string? recurring)
+    {
+        call.Add(recurring is null ? 0 : call.Key(_keys.Occurrences(recurring)));
+        call.Add(recurring is null ? 0 : call.Key(_keys.ActiveOccurrences(recurring)));
+        call.Add(recurring is null ? 0 : call.Key(_keys.Outcome(recurring)));
     }
 
     /// <inheritdoc/>
@@ -167,9 +179,19 @@ internal sealed partial class RedisJobStore
                 .. unique is null ? Array.Empty<RedisKey>() : [_keys.Unique(unique)],
                 .. holder is null ? Array.Empty<RedisKey>() : [_keys.Job(holder)],
             ];
+            var batchPosition = 0;
             if (job.Batch is { } batch)
             {
                 keys.Add(_keys.Batch(batch));
+                batchPosition = keys.Count;
+            }
+
+            var occurrencesPosition = 0;
+            if (job.Recurring is { } recurring)
+            {
+                keys.Add(_keys.Occurrences(recurring));
+                occurrencesPosition = keys.Count;
+                keys.Add(_keys.ActiveOccurrences(recurring));
             }
 
             var reply = await RedisScripts.RequeueJob.EvaluateAsync(
@@ -184,7 +206,9 @@ internal sealed partial class RedisJobStore
                 holder ?? "",
                 _keys.QueueChannelName(queue),
                 _keys.NamespaceChannelName,
-                job.Batch is null ? 0 : keys.Count).ConfigureAwait(false);
+                batchPosition,
+                occurrencesPosition,
+                occurrencesPosition == 0 ? 0 : occurrencesPosition + 1).ConfigureAwait(false);
             if (reply.IsNull)
             {
                 return null;
@@ -242,7 +266,8 @@ internal sealed partial class RedisJobStore
         (string?)fields[4],
         (string?)fields[5],
         (string?)fields[6],
-        (JobState)RedisText.ParseInteger((string)fields[7]!));
+        (JobState)RedisText.ParseInteger((string)fields[7]!),
+        (string?)fields[8]);
 
     /// <summary>
     /// The set of awaiting continuations that lists the job while it awaits: its parent's, for a continuation of a job,
@@ -259,7 +284,7 @@ internal sealed partial class RedisJobStore
 
     /// <summary>The fields of a job that name the keys a change of it touches.</summary>
     private sealed record JobKeyFields(
-        string Queue, int Priority, string Name, string? Unique, string? Parent, string? Condition, string? BatchField, JobState State)
+        string Queue, int Priority, string Name, string? Unique, string? Parent, string? Condition, string? BatchField, JobState State, string? Recurring)
     {
         /// <summary>The batch the job is a member of: its batch, unless it is a batch continuation.</summary>
         public string? Batch => Condition is null ? BatchField : null;

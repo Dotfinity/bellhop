@@ -2,7 +2,8 @@
 -- cancellation; a hand-back at shutdown; or the recovery of an expired lease. Each job leaves its node's working list,
 -- the lease set and the counts of its queue, concurrency key and node, and enters the structures of its new state; a
 -- finished job gives up its unique key, resolves its awaiting continuations and moves its batch (Parts/resolve.lua),
--- and, unless its batch keeps it, expires with every key of it after its state's retention.
+-- records its occurrence's outcome (Parts/outcome.lua), and, unless its batch keeps it, expires with every key of it
+-- after its state's retention.
 -- KEYS: at the positions the arguments give; the processing controls, running counts and concurrency counters are
 -- store-wide keys, the rest the namespace's.
 -- ARGV[1] the call's time; ARGV[2] the number of jobs; ARGV[3] to ARGV[5] the retention, in whole seconds, of
@@ -19,7 +20,9 @@
 -- time of the next attempt for 'retry'; r+16 '1' when a requested cancellation refuses the end ('retry', or a timeout);
 -- r+17 the queue's wake channel; r+18 the node holding the lease; r+19 '1' for a LongRunning job; r+20 the KEYS
 -- position of the job's entries set; r+21 and r+22 the job's numbers among the parents and the batches of the
--- resolution block ('0' when it is no member of a stored batch); r+23 the number of parameters that replace the job's,
+-- resolution block ('0' when it is no member of a stored batch); r+23 to r+25 the KEYS positions of its recurring job's
+-- occurrences hash, active set and outcome hash, or '0' three times for a job of no occurrence; r+26 the number of
+-- parameters that replace the job's,
 -- or '-' to keep them, then each key's field and its value; then the result: '' for none, 'json' with the JSON and its
 -- size, or 'dropped' with its size.
 -- Returns 'STALE', having changed nothing, when the continuations or batches the store read have changed; otherwise
@@ -125,15 +128,15 @@ for j = 1, count do
     redis.call('HDEL', KEYS[jk], 'lease-owner', 'lease-token', 'lease-expires')
 
     -- The run's parameters replace the job's.
-    local f = r + 24
-    if ARGV[r + 23] ~= '-' then
+    local f = r + 27
+    if ARGV[r + 26] ~= '-' then
       local all = redis.call('HGETALL', KEYS[jk])
       for i = 1, #all, 2 do
         if string.sub(all[i], 1, 2) == 'p:' then
           redis.call('HDEL', KEYS[jk], all[i])
         end
       end
-      for _ = 1, tonumber(ARGV[r + 23]) do
+      for _ = 1, tonumber(ARGV[r + 26]) do
         redis.call('HSET', KEYS[jk], ARGV[f], ARGV[f + 1])
         f = f + 2
       end
@@ -157,17 +160,17 @@ for j = 1, count do
 
     -- A success, and an attempt that failed or was interrupted, counts in the recent counts; the entries set records
     -- the run, so the job's removal takes it out again.
-    local outcome
+    local ended
     if mode == 'succeed' then
-      outcome = 'succeeded'
+      ended = 'succeeded'
     elseif mode ~= 'cancel' and mode ~= 'release' then
-      outcome = 'failed'
+      ended = 'failed'
     end
-    if outcome then
-      local ok = runKeys[outcome]
+    if ended then
+      local ok = runKeys[ended]
       local ek = tonumber(ARGV[r + 20])
       redis.call('ZADD', KEYS[ok], now, ARGV[r + 2])
-      redis.call('SADD', KEYS[ek], 'run:' .. string.sub(ARGV[r + 2], #id + 2) .. ':' .. outcome)
+      redis.call('SADD', KEYS[ek], 'run:' .. string.sub(ARGV[r + 2], #id + 2) .. ':' .. ended)
     end
 
     if target == '1' then
@@ -193,6 +196,7 @@ for j = 1, count do
         redis.call('DEL', KEYS[uk])
       end
       resolve.settle(tonumber(ARGV[r + 21]), target)
+      outcome.finish(jk, tonumber(ARGV[r + 23]), tonumber(ARGV[r + 24]), tonumber(ARGV[r + 25]), id, target)
       local b = tonumber(ARGV[r + 22])
       if b > 0 then
         resolve.member(b, 'u', target == '3' and '3' or 'x')

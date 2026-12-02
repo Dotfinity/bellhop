@@ -140,6 +140,51 @@ internal sealed class RedisKeys
     /// <summary>The namespace's completed and succeeded batches, by batch sequence: what batch retention removes from.</summary>
     public RedisKey FinishedBatches => Namespace("batches:finished");
 
+    /// <summary>The namespace's Active recurring jobs that have a NextRunAt, by name, scored by it.</summary>
+    public RedisKey RecurringDue => Namespace("recurring");
+
+    /// <summary>The names of every recurring job of the namespace.</summary>
+    public RedisKey RecurringJobs => Namespace("recurring-jobs");
+
+    /// <summary>The string counter whose value is the last version a recurring job of the namespace was given.</summary>
+    public RedisKey RecurringVersion => Namespace("recurring-version");
+
+    /// <summary>The names of the namespace's recurring jobs that have a waiting occurrence.</summary>
+    public RedisKey RecurringWaiting => Namespace("recurring-waiting");
+
+    /// <summary>The string counter whose value is the namespace's last occurrence id.</summary>
+    public RedisKey OccurrenceSequence => Namespace("occurrence-sequence");
+
+    /// <summary>The string counter whose value is the namespace's last miss record id.</summary>
+    public RedisKey MissSequence => Namespace("miss-sequence");
+
+    /// <summary>The namespace's miss records, by id.</summary>
+    public RedisKey Misses => Namespace("misses");
+
+    /// <summary>The namespace's miss records, by the time they were recorded.</summary>
+    public RedisKey MissTimes => Namespace("misses:recorded");
+
+    /// <summary>The namespace's miss records' texts, by id.</summary>
+    public RedisKey MissRecords => Namespace("misses:records");
+
+    /// <summary>The store-wide register of recurring job names: the namespace that holds each.</summary>
+    public RedisKey RecurringNames => Shared("recurring-names");
+
+    /// <summary>One recurring job's definition.</summary>
+    public RedisKey Recurring(string name) => Namespace("recurring:" + RedisText.Part(name));
+
+    /// <summary>The occurrences of the recurring job with a name, by id; a waiting one's job beside it.</summary>
+    public RedisKey Occurrences(string name) => Namespace($"recurring:{RedisText.Part(name)}:occurrences");
+
+    /// <summary>The waiting occurrences of the recurring job with a name, by id.</summary>
+    public RedisKey WaitingOccurrences(string name) => Namespace($"recurring:{RedisText.Part(name)}:waiting");
+
+    /// <summary>The started occurrences of the recurring job with a name whose job is unfinished, by id.</summary>
+    public RedisKey ActiveOccurrences(string name) => Namespace($"recurring:{RedisText.Part(name)}:active");
+
+    /// <summary>The last outcome of the recurring job with a name.</summary>
+    public RedisKey Outcome(string name) => Namespace($"recurring:{RedisText.Part(name)}:outcome");
+
     /// <summary>The ready list of a queue's enqueued jobs of one priority, first in first out.</summary>
     public RedisKey Ready(string queue, int priority) =>
         Namespace($"queue:{RedisText.Part(queue)}:ready:{priority.ToString(System.Globalization.CultureInfo.InvariantCulture)}");

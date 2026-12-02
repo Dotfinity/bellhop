@@ -1,14 +1,16 @@
 -- Part of the scripts that cancel jobs, for an application or an operator, or for a recurring job's occurrence: a
 -- Scheduled, Enqueued, Failed, Awaiting or Unroutable job becomes Cancelled at once, leaves every structure of its
--- state, resolves its awaiting continuations and moves its batch (Parts/resolve.lua, which comes before it); a
--- Processing job keeps running with its cancellation recorded as requested; a finished job is left as it is.
+-- state, resolves its awaiting continuations and moves its batch (Parts/resolve.lua), and records its occurrence's
+-- outcome (Parts/outcome.lua), both parts coming before it; a Processing job keeps running with its cancellation
+-- recorded as requested; a finished job is left as it is.
 -- A cancel record, at ARGV position c: c the job's id; c+1 to c+18 the KEYS positions of its hash, its history, the
 -- scheduled set, the retry set, its ready list, its queue's priorities, the enqueued set, the Unroutable set of its
 -- name, the Scheduled, Enqueued, Failed, Awaiting and Unroutable indexes, the Cancelled index, the finished set of
 -- Cancelled jobs, the cancel-requested set, its result and its log; c+19 the retention of Cancelled jobs in whole
 -- seconds; c+20 its priority; c+21 the KEYS position of its unique key, or '0'; c+22 and c+23 its numbers among the
 -- resolution block's parents and batches ('0' for none); c+24 the KEYS position of the set of awaiting continuations
--- that lists it, its parent's or its batch's, or '0' when it continues nothing.
+-- that lists it, its parent's or its batch's, or '0' when it continues nothing; c+25 to c+27 the KEYS positions of its
+-- recurring job's occurrences hash, active set and outcome hash, or '0' three times for a job of no occurrence.
 
 local cancel = {}
 
@@ -22,7 +24,8 @@ function cancel.read(c)
     unroutableIndex = tonumber(ARGV[c + 13]), cancelledIndex = tonumber(ARGV[c + 14]), finished = tonumber(ARGV[c + 15]),
     requested = tonumber(ARGV[c + 16]), result = tonumber(ARGV[c + 17]), log = tonumber(ARGV[c + 18]),
     retention = ARGV[c + 19], priority = ARGV[c + 20], uk = tonumber(ARGV[c + 21]), parent = tonumber(ARGV[c + 22]),
-    batch = tonumber(ARGV[c + 23]), awaited = tonumber(ARGV[c + 24]),
+    batch = tonumber(ARGV[c + 23]), awaited = tonumber(ARGV[c + 24]), occurrences = tonumber(ARGV[c + 25]),
+    active = tonumber(ARGV[c + 26]), outcome = tonumber(ARGV[c + 27]),
   }
 end
 
@@ -112,6 +115,7 @@ function cancel.job(j, after)
   if j.parent > 0 then
     resolve.settle(j.parent, '6')
   end
+  outcome.finish(jk, j.occurrences, j.active, j.outcome, id, '6')
   local b = j.batch
   if b > 0 then
     resolve.member(b, 'u', 'x')

@@ -16,8 +16,9 @@ namespace Bellhop.Redis;
 /// <para>
 /// The store keeps its key layout, which <see cref="MigrateAsync"/> records and upgrades, and runs jobs through their
 /// lifecycle: every change of a job's state, and every write of the shared processing controls, throttles and node
-/// registry, is one Lua script call, and resolves the continuations and batches of the jobs it finishes in that call. In
-/// this preview the notifications and the recurring jobs throw <see cref="NotSupportedException"/>, naming the member.
+/// registry, is one Lua script call, and resolves the continuations and batches of the jobs it finishes in that call; so
+/// is every write of a recurring job, with the occurrences it decides. In this preview the notifications throw
+/// <see cref="NotSupportedException"/>, naming the member.
 /// </para>
 /// <para>
 /// Every decision about time uses the server's clock, read with TIME once per store call and passed to the call's

@@ -1,7 +1,8 @@
 -- Requeues a finished job for an application or operator: a Succeeded, DeadLettered or Cancelled job, or only one in
 -- the required state, becomes Enqueued under the same id, behind the jobs of its priority, with its attempt number at
 -- zero, no cancellation request, no retry time and no result, unless another active job holds its unique key. Its keys
--- that had an expiry are written anew without one. A member counts as unfinished in its batch again.
+-- that had an expiry are written anew without one. A member counts as unfinished in its batch again, and an
+-- occurrence's job holds later occurrences back again (Parts/outcome.lua).
 -- KEYS[1] the job's hash, KEYS[2] its history, KEYS[3] its result, KEYS[4] its log, KEYS[5] its ready list, KEYS[6] its
 -- queue's priorities, KEYS[7] the enqueued set, KEYS[8] the Enqueued index, KEYS[9] to KEYS[11] the Succeeded,
 -- DeadLettered and Cancelled indexes, KEYS[12] to KEYS[14] the finished sets of those states, KEYS[15] its unique key and
@@ -9,7 +10,8 @@
 -- ARGV[1] the call's time; ARGV[2] the id; ARGV[3] the required state, or ''; ARGV[4] the end of the Requeued
 -- transition, after the state it came from; ARGV[5] the priority; ARGV[6] '1' when the job has a unique key; ARGV[7]
 -- the holder of the key the store read, or ''; ARGV[8] the queue's wake channel; ARGV[9] the namespace's; ARGV[10] the
--- KEYS position of the hash of the batch the job is a member of, or '0'.
+-- KEYS position of the hash of the batch the job is a member of, or '0'; ARGV[11] and ARGV[12] the KEYS positions of
+-- its recurring job's occurrences hash and active set, or '0' twice for a job of no occurrence.
 -- Returns nil when there is no such job; 'STALE' when the key's holder changed since the store read it; otherwise
 -- {'REQUEUED', 'REFUSED' or 'HELD', the state it was in, its fields and values as the call left it, the holder's id for
 -- 'HELD'}.
@@ -93,6 +95,7 @@ if bk > 0 and redis.call('HGET', KEYS[bk], 'state') then
     redis.call('HINCRBY', KEYS[bk], 'succeeded', -1)
   end
 end
+outcome.reopen(1, tonumber(ARGV[11]), tonumber(ARGV[12]))
 redis.call('PUBLISH', ARGV[9], '1')
 redis.call('PUBLISH', ARGV[8], '1')
 

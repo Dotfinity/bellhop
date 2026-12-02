@@ -72,6 +72,12 @@ internal static class RedisJobFields
     public const string ProgressAttempt = "progress-attempt";
     public const string ProgressAt = "progress-at";
 
+    /// <summary>The name of the recurring job whose occurrence started the job.</summary>
+    public const string Recurring = "recurring";
+
+    /// <summary>The id of the occurrence that started the job.</summary>
+    public const string Occurrence = "occurrence";
+
     /// <summary>The start of the field of each parameter: the prefix, then the parameter's key; the value is its JSON.</summary>
     public const string ParameterPrefix = "p:";
 

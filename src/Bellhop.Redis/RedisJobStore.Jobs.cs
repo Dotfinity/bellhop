@@ -224,16 +224,7 @@ internal sealed partial class RedisJobStore
         var call = new ScriptCall();
         call.Key(_keys.Sequence);
         var slots = jobs.Count + SpareIdSlots;
-        var first = 0;
-        for (var slot = 1; slot <= slots; slot++)
-        {
-            var id = _ids.IdOf(based + slot);
-            var position = call.KeyAtEnd(_keys.Job(id));
-            call.KeyAtEnd(_keys.History(id));
-            call.KeyAtEnd(_keys.Entries(id));
-            call.KeyAtEnd(_keys.Continuations(id));
-            first = first == 0 ? position : first;
-        }
+        var first = AddIdSlots(call, based, slots);
 
         call.Add(based);
         call.Add(slots);
@@ -289,6 +280,26 @@ internal sealed partial class RedisJobStore
         }
 
         return call;
+    }
+
+    /// <summary>
+    /// Names the keys of the ids a create may give, from the sequence number read on: for each, its hash, history, entries
+    /// set and continuations, at the end of KEYS. Returns the KEYS position of the first slot's hash; 0 for no slot.
+    /// </summary>
+    private int AddIdSlots(ScriptCall call, long based, int slots)
+    {
+        var first = 0;
+        for (var slot = 1; slot <= slots; slot++)
+        {
+            var id = _ids.IdOf(based + slot);
+            var position = call.KeyAtEnd(_keys.Job(id));
+            call.KeyAtEnd(_keys.History(id));
+            call.KeyAtEnd(_keys.Entries(id));
+            call.KeyAtEnd(_keys.Continuations(id));
+            first = first == 0 ? position : first;
+        }
+
+        return first;
     }
 
     /// <summary>

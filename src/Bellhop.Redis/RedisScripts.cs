@@ -9,8 +9,14 @@ internal static class RedisScripts
     // The part that writes a new job from its record, which every script that creates jobs begins with.
     private const string Create = "create";
 
-    // The part that cancels a job, which the scripts that cancel jobs begin with, after the resolution it uses.
+    // The part that cancels a job, which the scripts that cancel jobs begin with, after the parts it uses.
     private const string Cancel = "cancel";
+
+    // The part that records a recurring job's last outcome and which of its occurrences hold later ones back.
+    private const string Outcome = "outcome";
+
+    // The part that decides a recurring job's occurrences, after every part it uses.
+    private const string Occur = "occur";
 
     /// <summary>Records the next layout version while the caller holds the migration lock.</summary>
     public static RedisScript MigrateLayout { get; } = Load("migrate-layout");
@@ -32,7 +38,7 @@ internal static class RedisScripts
     /// batches of the jobs they finish. It spans the shared tag: a run that ends frees its slot in the store-wide running
     /// counts and concurrency counters.
     /// </summary>
-    public static RedisScript EndRuns { get; } = Load("end-runs", spansSharedTag: true, Resolve);
+    public static RedisScript EndRuns { get; } = Load("end-runs", spansSharedTag: true, Resolve, Outcome);
 
     /// <summary>Renews a processing job's lease.</summary>
     public static RedisScript RenewLease { get; } = Load("renew-lease");
@@ -41,10 +47,10 @@ internal static class RedisScripts
     public static RedisScript RecordDetachment { get; } = Load("record-detachment");
 
     /// <summary>Cancels a job, resolving its continuations and batch, or records the request of a processing one's cancellation.</summary>
-    public static RedisScript CancelJob { get; } = Load("cancel-job", spansSharedTag: false, Resolve, Cancel);
+    public static RedisScript CancelJob { get; } = Load("cancel-job", spansSharedTag: false, Resolve, Outcome, Cancel);
 
     /// <summary>Requeues a finished job.</summary>
-    public static RedisScript RequeueJob { get; } = Load("requeue-job");
+    public static RedisScript RequeueJob { get; } = Load("requeue-job", spansSharedTag: false, Outcome);
 
     /// <summary>
     /// Removes jobs with every key of them, resolving their continuations and batches: a job deleted, the finished jobs
@@ -85,12 +91,25 @@ internal static class RedisScripts
     /// <summary>Counts the jobs in each state and the recent outcomes, in one step.</summary>
     public static RedisScript CountJobs { get; } = Load("count-jobs");
 
+    /// <summary>
+    /// Adds, replaces or removes a recurring job in a compare-and-set on its version, deciding the occurrences a trigger
+    /// creates and skipping those a stop leaves waiting. It spans the shared tag: recurring job names are unique across the
+    /// store, in a store-wide register, and a trigger needs the store-wide maintenance pause off.
+    /// </summary>
+    public static RedisScript WriteRecurring { get; } = Load("write-recurring", spansSharedTag: true, Resolve, Outcome, Cancel, Create, Occur);
+
+    /// <summary>Creates and decides one occurrence, or starts or skips a recurring job's waiting occurrences.</summary>
+    public static RedisScript DecideOccurrences { get; } = Load("decide-occurrences", spansSharedTag: false, Resolve, Outcome, Cancel, Create, Occur);
+
+    /// <summary>Removes expired miss records.</summary>
+    public static RedisScript RemoveMisses { get; } = Load("remove-misses");
+
     /// <summary>Every script, for the checks that read them all.</summary>
     public static IReadOnlyList<RedisScript> All { get; } =
     [
         MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, RemoveJobs,
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
-        SetIndexEntry, AddJobTag, CountJobs,
+        SetIndexEntry, AddJobTag, CountJobs, WriteRecurring, DecideOccurrences, RemoveMisses,
     ];
 
     private static RedisScript Load(string name, bool spansSharedTag = false, params string[] parts)

@@ -15,7 +15,7 @@ internal sealed partial class RedisJobStore
     private static readonly RedisValue[] ExpiryFields =
     [
         RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.Name, RedisJobFields.UniqueKey, RedisJobFields.ParentId,
-        RedisJobFields.Condition, RedisJobFields.BatchId, RedisJobFields.State, RedisJobFields.ChangedAt,
+        RedisJobFields.Condition, RedisJobFields.BatchId, RedisJobFields.State, RedisJobFields.Recurring, RedisJobFields.ChangedAt,
     ];
 
     private static readonly JobState[] FinishedStates = [JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled];

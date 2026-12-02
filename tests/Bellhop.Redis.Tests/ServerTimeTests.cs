@@ -160,8 +160,8 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             await db.KeyExpireAsync(p + Job1 + ":history", TimeSpan.FromDays(7));
             await db.SortedSetAddAsync(p + "{default}:state:succeeded", Id1, 1);
             await db.SortedSetAddAsync(p + "{default}:finished:succeeded", Id1, 1);
-        }, RequeueKeys, [Id1, "", AfterFrom, "0", "", "", "{default}:queue:mail:wake", "{default}:wake", "0"], ""),
-        ["requeue-job, an enqueued job"] = (RedisScripts.RequeueJob, EnqueuedJob, RequeueKeys, [Id1, "", AfterFrom, "0", "", "", "{default}:queue:mail:wake", "{default}:wake", "0"], ""),
+        }, RequeueKeys, [Id1, "", AfterFrom, "0", "", "", "{default}:queue:mail:wake", "{default}:wake", "0", "0", "0"], ""),
+        ["requeue-job, an enqueued job"] = (RedisScripts.RequeueJob, EnqueuedJob, RequeueKeys, [Id1, "", AfterFrom, "0", "", "", "{default}:queue:mail:wake", "{default}:wake", "0", "0", "0"], ""),
         ["remove-jobs, an enqueued job deleted with an index entry"] = (RedisScripts.RemoveJobs, async (db, p) =>
         {
             await EnqueuedJob(db, p);
@@ -227,6 +227,29 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             await db.SortedSetAddAsync(p + "{default}:runs:succeeded", [new("0000000000000000002-1", 5), new("0000000000000000002-2", 50)]);
             await db.SortedSetAddAsync(p + "{default}:runs:failed", "0000000000000000002-3", 7);
         }, [.. CountKeys], ["(10"], ""),
+        ["write-recurring, a job added to an empty namespace"] = (RedisScripts.WriteRecurring, (_, _) => Task.CompletedTask,
+            [.. RecurringKeys, .. OccurrenceKeys, "{default}:state:cancelled", "{default}:finished:cancelled", "{default}:state:awaiting",
+                "{default}:state:enqueued", "{default}:enqueued", "{default}:batches:finished"],
+            ["add", "nightly", "default", "1", "2", "3", "4", "5", "0", "", "", "", "", "1", "1796193056000000", "4", "27", "47", "0", "0",
+                "2", "state", "0", "next-run", "1796193056000000",
+                .. OccurrenceBlock("6", "0", "0", "13", "14"),
+                "0", "15", "16", "13", "14", "17", "18", "604800", "{default}:wake", Prefix, "0", "0"], "3 element(s)"),
+        ["decide-occurrences, the first occurrence, which starts"] = (RedisScripts.DecideOccurrences, (_, _) => Task.CompletedTask,
+            [.. OccurrenceKeys, Job1, Job1 + ":history", Job1 + ":entries", Job1 + ":continuations", "{default}:state:cancelled", "{default}:finished:cancelled",
+                "{default}:state:enqueued", Ready, Priorities, "{default}:enqueued", "{default}:queue:mail:jobs", "{default}:queues", "{default}:state:awaiting",
+                "{default}:batches:finished"],
+            ["create", "6", "55", "26",
+                .. OccurrenceBlock("1", "1", "8", "12", "13"),
+                "2", "1", "", "packed job", "31",
+                "1", "0", "14", "15", "16", "17", "", "0", "", "0", "i", Middle, "{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "", "3000000000",
+                "0", "1", "18", "queue:mail:jobs", "19",
+                "0", "20", "14", "12", "13", "17", "21", "604800", "{default}:wake", Prefix, "0", "0"], "1 element(s)"),
+        ["remove-misses, one expired record and one not"] = (RedisScripts.RemoveMisses, async (db, p) =>
+        {
+            await db.SortedSetAddAsync(p + "{default}:misses", [new("1", 1), new("2", 2)]);
+            await db.SortedSetAddAsync(p + "{default}:misses:recorded", [new("1", 5), new("2", 50)]);
+            await db.HashSetAsync(p + "{default}:misses:records", [new("1", "a record"), new("2", "another")]);
+        }, ["{default}:misses", "{default}:misses:recorded", "{default}:misses:records"], ["10", "2", "1", "2"], "1"),
         ["add-job-tag, tags changed since they were read"] = (RedisScripts.AddJobTag, async (db, p) =>
         {
             await ProcessingJob(db, p);
@@ -282,13 +305,34 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
     private static RedisValue[] Resolution(string awaiting, string enqueuedIndex, string cancelled, string finishedCancelled, string enqueued, string batches, string continuations) =>
         ["0", awaiting, enqueuedIndex, cancelled, finishedCancelled, enqueued, batches, "604800", "{default}:wake", Prefix, "1", "0", Id1, continuations, "0"];
 
-    // The cancel record of Job1 at ARGV[5], its 18 keys first in KEYS, then the resolution block at ARGV[30].
+    // The cancel record of Job1 at ARGV[5], its 18 keys first in KEYS, then the resolution block at ARGV[33].
     private static RedisValue[] CancelArguments =>
     [
-        "5", AfterFrom, "30",
-        Id1, .. Enumerable.Range(1, 18).Select(k => (RedisValue)k.ToString(CultureInfo.InvariantCulture)), "604800", "0", "0", "1", "0", "0",
+        "5", AfterFrom, "33",
+        Id1, .. Enumerable.Range(1, 18).Select(k => (RedisValue)k.ToString(CultureInfo.InvariantCulture)), "604800", "0", "0", "1", "0", "0", "0", "0", "0",
         .. Resolution("12", "10", "14", "15", "7", "19", "20"),
     ];
+
+    private static string[] RecurringKeys =>
+        ["{default}:recurring:nightly", "{default}:recurring", "{default}:recurring-jobs", "{default}:recurring-version", "{_shared}:recurring-names"];
+
+    private static string[] OccurrenceKeys =>
+    [
+        "{default}:recurring:nightly:occurrences", "{default}:recurring:nightly:waiting", "{default}:recurring:nightly:active",
+        "{default}:recurring:nightly:outcome", "{default}:recurring-waiting", "{default}:occurrence-sequence", "{default}:sequence",
+    ];
+
+    // The occurrence block of "nightly" with nothing waiting or active: its seven keys from KEYS[first] on, the number of
+    // id slots and the KEYS position of the first, and the positions of the Cancelled index and finished set.
+    private static RedisValue[] OccurrenceBlock(string first, string slots, string firstSlot, string cancelled, string finished)
+    {
+        var k = int.Parse(first, CultureInfo.InvariantCulture);
+        return
+        [
+            "nightly", .. Enumerable.Range(k, 7).Select(i => (RedisValue)i.ToString(CultureInfo.InvariantCulture)), "0", slots, firstSlot, "",
+            "{default}:wake", AfterFrom, AfterFrom, cancelled, finished, "604800", "0", "0",
+        ];
+    }
 
     private static string[] CountKeys =>
     [
@@ -338,8 +382,8 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
 
     private static RedisValue[] EndArguments(string mode, string token) =>
         ["1", "604800", "604800", "2592000", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "{default}:wake", "{_shared}:controls",
-            "24", "25", "53", "28",
-            mode, Id1, token, "17", "18", "19", "0", "0", "20", "21", "22", "23", "mail", "0", Middle, "", "", "{default}:queue:mail:wake", "node1", "", "26", "1", "0", "-", "",
+            "24", "25", "56", "28",
+            mode, Id1, token, "17", "18", "19", "0", "0", "20", "21", "22", "23", "mail", "0", Middle, "", "", "{default}:queue:mail:wake", "node1", "", "26", "1", "0", "0", "0", "0", "-", "",
             .. Resolution("27", "7", "11", "14", "16", "28", "29")];
 
     private static async Task EnqueuedJob(IDatabase db, string prefix)
