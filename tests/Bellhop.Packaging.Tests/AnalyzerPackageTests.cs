@@ -63,6 +63,7 @@ public sealed partial class AnalyzerPackageTests(PackedPackages packed) : IClass
     [InlineData("Bellhop.PostgreSql")]
     [InlineData("Bellhop.Redis")]
     [InlineData("Bellhop.Sqlite")]
+    [InlineData("Bellhop.SqlServer")]
     [InlineData("Bellhop.Dashboard")]
     [InlineData("Bellhop.EntityFrameworkCore")]
     public void PackageAnApplicationInstallsInsteadOfTheCore_PassesTheAnalyzersOn(string id)
@@ -83,6 +84,7 @@ public sealed partial class AnalyzerPackageTests(PackedPackages packed) : IClass
     [InlineData("Bellhop.PostgreSql")]
     [InlineData("Bellhop.Redis")]
     [InlineData("Bellhop.Sqlite")]
+    [InlineData("Bellhop.SqlServer")]
     [InlineData("Bellhop.Dashboard")]
     [InlineData("Bellhop.EntityFrameworkCore")]
     public async Task ApplicationThatInstallsOnlyAPackageOnTheCore_GetsTheAnalyzersWhenItBuilds(string id)

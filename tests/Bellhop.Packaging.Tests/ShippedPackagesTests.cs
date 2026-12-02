@@ -191,6 +191,21 @@ public sealed class ShippedPackagesTests(PackedPackages packed) : IClassFixture<
     }
 
     [Fact]
+    [Trait("Req", "TECH-40")]
+    [Trait("Req", "TECH-124")]
+    [Trait("Req", "TECH-36")]
+    public void SqlServerStore_ShipsAsBellhopSqlServer_OnMicrosoftDataSqlClientAndTheCore()
+    {
+        var package = Packages.Should().ContainSingle(p => p.Id == "Bellhop.SqlServer").Subject;
+
+        package.Dependencies.Select(d => d.Id).Should().Contain(["Bellhop", "Microsoft.Data.SqlClient"]);
+        package.Dependencies.Select(d => d.Id).Should().NotContain(
+            id => id.Contains("EntityFrameworkCore", StringComparison.OrdinalIgnoreCase) || id.StartsWith("Dapper", StringComparison.OrdinalIgnoreCase),
+            "the store is plain ADO.NET");
+        package.AssemblyEntries.Should().Contain(e => e.EndsWith("/Bellhop.SqlServer.dll", StringComparison.Ordinal));
+    }
+
+    [Fact]
     [Trait("Req", "TECH-102")]
     [Trait("Req", "TECH-103")]
     [Trait("Req", "TECH-124")]

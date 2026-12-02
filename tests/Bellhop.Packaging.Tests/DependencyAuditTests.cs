@@ -225,6 +225,7 @@ public sealed class DependencyAuditTests
     [InlineData("Bellhop")]
     [InlineData("Bellhop.PostgreSql")]
     [InlineData("Bellhop.Sqlite")]
+    [InlineData("Bellhop.SqlServer")]
     [InlineData("Bellhop.Dashboard")]
     [InlineData("Bellhop.Testing")]
     [InlineData("Bellhop.EntityFrameworkCore.Extras")]
