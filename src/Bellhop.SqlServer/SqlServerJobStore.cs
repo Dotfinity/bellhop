@@ -69,8 +69,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     // contended keys shares it among them.
     private const int MaxKeyAttempts = 10;
 
-    // A write chosen as a deadlock's victim, by SQL Server or by sp_getapplock, is rolled back whole, so it is run again,
-    // at most this many times in all.
+    // A transaction or a lone statement chosen as a deadlock's victim, by SQL Server or by sp_getapplock, is rolled back
+    // whole, so it is run again, at most this many times in all.
     private const int MaxDeadlockAttempts = 5;
 
     // SQL Server's error for a deadlock's victim.
@@ -216,11 +216,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     public async Task<StoreSchema> GetSchemaAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        int stored;
-        await using (var connection = await OpenConnectionAsync(ct).ConfigureAwait(false))
-        {
-            stored = await ReadStoredVersionAsync(connection, ct).ConfigureAwait(false);
-        }
+        var stored = await OnConnectionAsync("schema version read", connection => ReadStoredVersionAsync(connection, ct), ct)
+            .ConfigureAwait(false);
 
         var script = string.Create(
             CultureInfo.InvariantCulture,
@@ -590,11 +587,16 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return null;
         }
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetJob, connection);
-        Add(command.Parameters, "id", SqlDbType.BigInt, id);
-        await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-        return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadJob(reader, 0) : null;
+        return await OnConnectionAsync<JobInfo?>(
+            "job read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetJob, connection);
+                Add(command.Parameters, "id", SqlDbType.BigInt, id);
+                await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadJob(reader, 0) : null;
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -641,11 +643,17 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         var names = JsonText.Array(claim.Names);
         if (_idle)
         {
-            await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-            await using var probe = Command(_sql.HasClaimableJob, connection);
-            Add(probe.Parameters, "queues", SqlDbType.NVarChar, queues, MaxText);
-            Add(probe.Parameters, "names", SqlDbType.NVarChar, names, MaxText);
-            if (!await ReadSingleAsync(probe, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false))
+            var waiting = await OnConnectionAsync(
+                "claim probe",
+                async connection =>
+                {
+                    await using var probe = Command(_sql.HasClaimableJob, connection);
+                    Add(probe.Parameters, "queues", SqlDbType.NVarChar, queues, MaxText);
+                    Add(probe.Parameters, "names", SqlDbType.NVarChar, names, MaxText);
+                    return await ReadSingleAsync(probe, static reader => reader.GetBoolean(0), ct).ConfigureAwait(false);
+                },
+                ct).ConfigureAwait(false);
+            if (!waiting)
             {
                 return null;
             }
@@ -680,14 +688,19 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return null;
         }
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.RenewLease, connection);
-        Add(command.Parameters, "id", SqlDbType.BigInt, id);
-        Add(command.Parameters, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
-        Add(command.Parameters, "lease", SqlDbType.BigInt, leaseDuration.Ticks);
-        var (fits, renewed) = await ReadSingleAsync(
-            command,
-            static reader => (reader.GetBoolean(0), ReadOptionalTime(reader, 1)),
+        var (fits, renewed) = await OnConnectionAsync(
+            "lease renewal",
+            async connection =>
+            {
+                await using var command = Command(_sql.RenewLease, connection);
+                Add(command.Parameters, "id", SqlDbType.BigInt, id);
+                Add(command.Parameters, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
+                Add(command.Parameters, "lease", SqlDbType.BigInt, leaseDuration.Ticks);
+                return await ReadSingleAsync(
+                    command,
+                    static reader => (reader.GetBoolean(0), ReadOptionalTime(reader, 1)),
+                    ct).ConfigureAwait(false);
+            },
             ct).ConfigureAwait(false);
         return fits ? renewed : throw LeasePastLatestTime(nameof(leaseDuration), leaseDuration);
     }
@@ -728,16 +741,21 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return null;
         }
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetJobResult, connection);
-        Add(command.Parameters, "id", SqlDbType.BigInt, id);
-        await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-        if (!await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) || reader.IsDBNull(1))
-        {
-            return null;
-        }
+        return await OnConnectionAsync<StoredResult?>(
+            "job result read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetJobResult, connection);
+                Add(command.Parameters, "id", SqlDbType.BigInt, id);
+                await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                if (!await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) || reader.IsDBNull(1))
+                {
+                    return null;
+                }
 
-        return reader.IsDBNull(0) ? StoredResult.Dropped(reader.GetInt64(1)) : StoredResult.Of(reader.GetString(0));
+                return reader.IsDBNull(0) ? StoredResult.Dropped(reader.GetInt64(1)) : StoredResult.Of(reader.GetString(0));
+            },
+            ct).ConfigureAwait(false);
     }
 
     private Task<ResolvedContinuations?> SucceedAsync(
@@ -866,10 +884,15 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return null;
         }
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetJobHistory, connection);
-        Add(command.Parameters, "id", SqlDbType.BigInt, id);
-        var history = await ReadAllAsync(command, ReadTransition, ct).ConfigureAwait(false);
+        var history = await OnConnectionAsync(
+            "job history read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetJobHistory, connection);
+                Add(command.Parameters, "id", SqlDbType.BigInt, id);
+                return await ReadAllAsync(command, ReadTransition, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
         return history.Count == 0 ? null : history;
     }
 
@@ -970,10 +993,15 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetCancellationRequests, connection);
-        Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-        return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+        return await OnConnectionAsync(
+            "cancellation requests read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetCancellationRequests, connection);
+                Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
+                return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1036,12 +1064,17 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return false;
         }
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.RecordDetachment, connection);
-        Add(command.Parameters, "id", SqlDbType.BigInt, id);
-        Add(command.Parameters, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
-        Add(command.Parameters, "detachment", SqlDbType.Int, (int)detachment);
-        return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false) == 1;
+        return await OnConnectionAsync(
+            "detachment record",
+            async connection =>
+            {
+                await using var command = Command(_sql.RecordDetachment, connection);
+                Add(command.Parameters, "id", SqlDbType.BigInt, id);
+                Add(command.Parameters, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
+                Add(command.Parameters, "detachment", SqlDbType.Int, (int)detachment);
+                return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false) == 1;
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1118,21 +1151,26 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(query.Tag is null ? _sql.QueryDeadLetteredJobs : _sql.QueryDeadLetteredJobsByTag, connection);
-        var p = command.Parameters;
-        Add(p, "after", SqlDbType.NVarChar, page.After?.Value, JobId.MaxLength);
-        Add(p, "names", SqlDbType.NVarChar, query.Names is { } names ? JsonText.Array(names) : null, MaxText);
-        Add(p, "queue", SqlDbType.NVarChar, query.Queue, NewJob.MaxQueueLength);
-        if (query.Tag is not null)
-        {
-            Add(p, "tag", SqlDbType.NVarChar, query.Tag, IJobIndex.MaxValueLength);
-        }
+        return await OnConnectionAsync(
+            "dead-letter query",
+            async connection =>
+            {
+                await using var command = Command(query.Tag is null ? _sql.QueryDeadLetteredJobs : _sql.QueryDeadLetteredJobsByTag, connection);
+                var p = command.Parameters;
+                Add(p, "after", SqlDbType.NVarChar, page.After?.Value, JobId.MaxLength);
+                Add(p, "names", SqlDbType.NVarChar, query.Names is { } names ? JsonText.Array(names) : null, MaxText);
+                Add(p, "queue", SqlDbType.NVarChar, query.Queue, NewJob.MaxQueueLength);
+                if (query.Tag is not null)
+                {
+                    Add(p, "tag", SqlDbType.NVarChar, query.Tag, IJobIndex.MaxValueLength);
+                }
 
-        AddTime(p, "from", query.DeadLetteredFrom);
-        AddTime(p, "before", query.DeadLetteredBefore);
-        Add(p, "size", SqlDbType.Int, page.Size);
-        return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+                AddTime(p, "from", query.DeadLetteredFrom);
+                AddTime(p, "before", query.DeadLetteredBefore);
+                Add(p, "size", SqlDbType.Int, page.Size);
+                return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1233,25 +1271,30 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     public async Task<ProcessingControls> GetProcessingControlsAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetProcessingControls, connection);
-        await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-        await reader.ReadOrCancelAsync(ct).ConfigureAwait(false);
-        var maintenanceOn = reader.GetBoolean(0);
-
-        await reader.NextResultOrCancelAsync(ct).ConfigureAwait(false);
-        var queues = new List<QueueSettings>();
-        while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
-        {
-            queues.Add(new QueueSettings
+        return await OnConnectionAsync(
+            "processing controls read",
+            async connection =>
             {
-                Name = reader.GetString(0),
-                IsPaused = reader.GetBoolean(1),
-                ConcurrencyLimit = reader.IsDBNull(2) ? null : reader.GetInt32(2),
-            });
-        }
+                await using var command = Command(_sql.GetProcessingControls, connection);
+                await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                await reader.ReadOrCancelAsync(ct).ConfigureAwait(false);
+                var maintenanceOn = reader.GetBoolean(0);
 
-        return new ProcessingControls { MaintenanceOn = maintenanceOn, Queues = queues };
+                await reader.NextResultOrCancelAsync(ct).ConfigureAwait(false);
+                var queues = new List<QueueSettings>();
+                while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
+                {
+                    queues.Add(new QueueSettings
+                    {
+                        Name = reader.GetString(0),
+                        IsPaused = reader.GetBoolean(1),
+                        ConcurrencyLimit = reader.IsDBNull(2) ? null : reader.GetInt32(2),
+                    });
+                }
+
+                return new ProcessingControls { MaintenanceOn = maintenanceOn, Queues = queues };
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1353,22 +1396,27 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     public async Task<IReadOnlyList<NodeRecord>> GetNodesAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetNodes, connection);
-        return await ReadAllAsync(
-            command,
-            static reader =>
+        return await OnConnectionAsync(
+            "nodes read",
+            async connection =>
             {
-                var recurring = JsonText.ReadObject(reader.GetString(2));
-                return new NodeRecord
-                {
-                    Node = reader.GetString(0),
-                    Names = JsonText.ReadArray(reader.GetString(1)).ToFrozenSet(StringComparer.Ordinal),
-                    RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
-                    LastHeartbeatAt = ReadTime(reader, 3),
-                    Namespace = ReadText(reader, 4),
-                    StoppedAt = ReadOptionalTime(reader, 5),
-                };
+                await using var command = Command(_sql.GetNodes, connection);
+                return await ReadAllAsync(
+                    command,
+                    static reader =>
+                    {
+                        var recurring = JsonText.ReadObject(reader.GetString(2));
+                        return new NodeRecord
+                        {
+                            Node = reader.GetString(0),
+                            Names = JsonText.ReadArray(reader.GetString(1)).ToFrozenSet(StringComparer.Ordinal),
+                            RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
+                            LastHeartbeatAt = ReadTime(reader, 3),
+                            Namespace = ReadText(reader, 4),
+                            StoppedAt = ReadOptionalTime(reader, 5),
+                        };
+                    },
+                    ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -1377,10 +1425,15 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     public async Task<TimeSpan> GetSchedulingLagAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetSchedulingLag, connection);
-        var (now, waitingSince) = await ReadSingleAsync(
-            command, static reader => (ReadTime(reader, 0), ReadOptionalTime(reader, 1)), ct).ConfigureAwait(false);
+        var (now, waitingSince) = await OnConnectionAsync(
+            "scheduling lag read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetSchedulingLag, connection);
+                return await ReadSingleAsync(
+                    command, static reader => (ReadTime(reader, 0), ReadOptionalTime(reader, 1)), ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
         return waitingSince is { } since && now > since ? now - since : TimeSpan.Zero;
     }
 
@@ -1388,14 +1441,19 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     public async Task<IReadOnlyList<RecurringJobRecord>> GetRecurringJobsAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        if (!await TableExistsAsync(connection, _sql.RecurringJobsTable, ct).ConfigureAwait(false))
-        {
-            return [];
-        }
+        return await OnConnectionAsync<IReadOnlyList<RecurringJobRecord>>(
+            "recurring jobs read",
+            async connection =>
+            {
+                if (!await TableExistsAsync(connection, _sql.RecurringJobsTable, ct).ConfigureAwait(false))
+                {
+                    return [];
+                }
 
-        await using var command = Command(_sql.GetRecurringJobs, connection);
-        return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+                await using var command = Command(_sql.GetRecurringJobs, connection);
+                return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1482,12 +1540,14 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        IReadOnlyList<string> names;
-        await using (var connection = await OpenConnectionAsync(ct).ConfigureAwait(false))
-        await using (var command = Command(_sql.GetNamesWithWaitingOccurrences, connection))
-        {
-            names = await ReadAllAsync(command, static reader => reader.GetString(0), ct).ConfigureAwait(false);
-        }
+        var names = await OnConnectionAsync(
+            "waiting occurrence names read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetNamesWithWaitingOccurrences, connection);
+                return await ReadAllAsync(command, static reader => reader.GetString(0), ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
 
         var decisions = new List<OccurrenceDecision>();
         foreach (var name in names)
@@ -1535,19 +1595,24 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return [];
         }
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetOccurrences, connection);
-        Add(command.Parameters, "name", SqlDbType.NVarChar, recurringJobName, NewJob.MaxNameLength);
-        return await ReadAllAsync(
-            command,
-            reader => new RecurringOccurrence
+        return await OnConnectionAsync(
+            "occurrences read",
+            async connection =>
             {
-                Id = reader.GetInt64(0),
-                RecurringJobName = recurringJobName,
-                State = (RecurringOccurrenceState)reader.GetInt32(1),
-                ScheduledFor = ReadTime(reader, 2),
-                JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
-                SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
+                await using var command = Command(_sql.GetOccurrences, connection);
+                Add(command.Parameters, "name", SqlDbType.NVarChar, recurringJobName, NewJob.MaxNameLength);
+                return await ReadAllAsync(
+                    command,
+                    reader => new RecurringOccurrence
+                    {
+                        Id = reader.GetInt64(0),
+                        RecurringJobName = recurringJobName,
+                        State = (RecurringOccurrenceState)reader.GetInt32(1),
+                        ScheduledFor = ReadTime(reader, 2),
+                        JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+                        SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
+                    },
+                    ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -1614,21 +1679,26 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return null;
         }
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetLastOutcome, connection);
-        Add(command.Parameters, "name", SqlDbType.NVarChar, recurringJobName, NewJob.MaxNameLength);
-        await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-        return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false)
-            ? new RecurringJobOutcome
+        return await OnConnectionAsync<RecurringJobOutcome?>(
+            "last outcome read",
+            async connection =>
             {
-                Kind = (RecurringJobOutcomeKind)reader.GetInt32(0),
-                OccurrenceId = reader.GetInt64(1),
-                ScheduledFor = ReadTime(reader, 2),
-                JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
-                SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
-                At = ReadTime(reader, 5),
-            }
-            : null;
+                await using var command = Command(_sql.GetLastOutcome, connection);
+                Add(command.Parameters, "name", SqlDbType.NVarChar, recurringJobName, NewJob.MaxNameLength);
+                await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false)
+                    ? new RecurringJobOutcome
+                    {
+                        Kind = (RecurringJobOutcomeKind)reader.GetInt32(0),
+                        OccurrenceId = reader.GetInt64(1),
+                        ScheduledFor = ReadTime(reader, 2),
+                        JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+                        SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
+                        At = ReadTime(reader, 5),
+                    }
+                    : null;
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1641,10 +1711,15 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetDueRecurringJobs, connection);
-        Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-        return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+        return await OnConnectionAsync(
+            "due recurring jobs read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetDueRecurringJobs, connection);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                return await ReadAllAsync(command, ReadRecurringJob, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1741,11 +1816,16 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetMisses, connection);
-        Add(command.Parameters, "after", SqlDbType.BigInt, after);
-        Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-        return await ReadAllAsync(command, ReadMiss, ct).ConfigureAwait(false);
+        return await OnConnectionAsync(
+            "recurring misses read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetMisses, connection);
+                Add(command.Parameters, "after", SqlDbType.BigInt, after);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                return await ReadAllAsync(command, ReadMiss, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1756,11 +1836,16 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.RemoveExpiredMisses, connection);
-        Add(command.Parameters, "retention", SqlDbType.BigInt, retention.Ticks);
-        Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-        return await ReadSingleAsync(command, static reader => reader.GetInt32(0), ct).ConfigureAwait(false);
+        return await OnConnectionAsync(
+            "recurring miss retention",
+            async connection =>
+            {
+                await using var command = Command(_sql.RemoveExpiredMisses, connection);
+                Add(command.Parameters, "retention", SqlDbType.BigInt, retention.Ticks);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                return await ReadSingleAsync(command, static reader => reader.GetInt32(0), ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1800,9 +1885,14 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     public async Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetQueueDepths, connection);
-        var depths = await ReadAllAsync(command, static reader => (Queue: reader.GetString(0), Count: reader.GetInt64(1)), ct).ConfigureAwait(false);
+        var depths = await OnConnectionAsync(
+            "queue depths read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetQueueDepths, connection);
+                return await ReadAllAsync(command, static reader => (Queue: reader.GetString(0), Count: reader.GetInt64(1)), ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
         return depths.ToDictionary(depth => depth.Queue, depth => depth.Count, StringComparer.Ordinal);
     }
 
@@ -1824,17 +1914,22 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetJobCounts, connection);
-        Add(command.Parameters, "window", SqlDbType.BigInt, window.Ticks);
-        var rows = await ReadAllAsync(
-            command,
-            static reader => (
-                At: ReadTime(reader, 0),
-                Succeeded: reader.GetInt64(1),
-                FailedAttempts: reader.GetInt64(2),
-                State: reader.IsDBNull(3) ? (JobState?)null : (JobState)reader.GetInt32(3),
-                Count: reader.IsDBNull(4) ? 0 : reader.GetInt64(4)),
+        var rows = await OnConnectionAsync(
+            "job counts read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetJobCounts, connection);
+                Add(command.Parameters, "window", SqlDbType.BigInt, window.Ticks);
+                return await ReadAllAsync(
+                    command,
+                    static reader => (
+                        At: ReadTime(reader, 0),
+                        Succeeded: reader.GetInt64(1),
+                        FailedAttempts: reader.GetInt64(2),
+                        State: reader.IsDBNull(3) ? (JobState?)null : (JobState)reader.GetInt32(3),
+                        Count: reader.IsDBNull(4) ? 0 : reader.GetInt64(4)),
+                    ct).ConfigureAwait(false);
+            },
             ct).ConfigureAwait(false);
 
         var byState = Enum.GetValues<JobState>().ToDictionary(static state => state, static _ => 0L);
@@ -1862,36 +1957,41 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ct.ThrowIfCancellationRequested();
 
         var byIndex = query.Tag is not null || query.CorrelationId is not null;
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(byIndex ? _sql.QueryJobsByIndex : _sql.QueryJobs, connection);
-        var p = command.Parameters;
-        if (!byIndex)
-        {
-            long? afterId = page.After is { } after && TryParseId(after, out var id) ? id : null;
-            Add(p, "after_id", SqlDbType.BigInt, afterId);
-            Add(p, "after", SqlDbType.NVarChar, afterId is null ? page.After?.Value : null, JobId.MaxLength);
-        }
-        else
-        {
-            // A correlation id usually names one flow of jobs, fewer than share a tag, so its entries are the ones walked.
-            var (index, value, alsoIndex, alsoValue) = query.CorrelationId is { } correlationId
-                ? (IJobIndex.CorrelationIdIndex, correlationId, IJobIndex.TagIndex, query.Tag)
-                : (IJobIndex.TagIndex, query.Tag!, IJobIndex.CorrelationIdIndex, null);
-            Add(p, "index_name", SqlDbType.NVarChar, index, IJobIndex.MaxIndexLength);
-            Add(p, "value", SqlDbType.NVarChar, value, IJobIndex.MaxValueLength);
-            Add(p, "also_index", SqlDbType.NVarChar, alsoIndex, IJobIndex.MaxIndexLength);
-            Add(p, "also_value", SqlDbType.NVarChar, alsoValue, IJobIndex.MaxValueLength);
-            Add(p, "after", SqlDbType.NVarChar, page.After?.Value, JobId.MaxLength);
-        }
+        return await OnConnectionAsync(
+            "job query",
+            async connection =>
+            {
+                await using var command = Command(byIndex ? _sql.QueryJobsByIndex : _sql.QueryJobs, connection);
+                var p = command.Parameters;
+                if (!byIndex)
+                {
+                    long? afterId = page.After is { } after && TryParseId(after, out var id) ? id : null;
+                    Add(p, "after_id", SqlDbType.BigInt, afterId);
+                    Add(p, "after", SqlDbType.NVarChar, afterId is null ? page.After?.Value : null, JobId.MaxLength);
+                }
+                else
+                {
+                    // A correlation id usually names one flow of jobs, fewer than share a tag, so its entries are the ones walked.
+                    var (index, value, alsoIndex, alsoValue) = query.CorrelationId is { } correlationId
+                        ? (IJobIndex.CorrelationIdIndex, correlationId, IJobIndex.TagIndex, query.Tag)
+                        : (IJobIndex.TagIndex, query.Tag!, IJobIndex.CorrelationIdIndex, null);
+                    Add(p, "index_name", SqlDbType.NVarChar, index, IJobIndex.MaxIndexLength);
+                    Add(p, "value", SqlDbType.NVarChar, value, IJobIndex.MaxValueLength);
+                    Add(p, "also_index", SqlDbType.NVarChar, alsoIndex, IJobIndex.MaxIndexLength);
+                    Add(p, "also_value", SqlDbType.NVarChar, alsoValue, IJobIndex.MaxValueLength);
+                    Add(p, "after", SqlDbType.NVarChar, page.After?.Value, JobId.MaxLength);
+                }
 
-        Add(p, "state", SqlDbType.Int, (int?)query.State);
-        Add(p, "names", SqlDbType.NVarChar, query.Names is { } names ? JsonText.Array(names) : null, MaxText);
-        Add(p, "queue", SqlDbType.NVarChar, query.Queue, NewJob.MaxQueueLength);
-        Add(p, "parent_id", SqlDbType.NVarChar, query.ParentId?.Value, JobId.MaxLength);
-        AddTime(p, "from", query.CreatedFrom);
-        AddTime(p, "before", query.CreatedBefore);
-        Add(p, "size", SqlDbType.Int, page.Size);
-        return await ReadAllAsync(command, ReadSummary, ct).ConfigureAwait(false);
+                Add(p, "state", SqlDbType.Int, (int?)query.State);
+                Add(p, "names", SqlDbType.NVarChar, query.Names is { } names ? JsonText.Array(names) : null, MaxText);
+                Add(p, "queue", SqlDbType.NVarChar, query.Queue, NewJob.MaxQueueLength);
+                Add(p, "parent_id", SqlDbType.NVarChar, query.ParentId?.Value, JobId.MaxLength);
+                AddTime(p, "from", query.CreatedFrom);
+                AddTime(p, "before", query.CreatedBefore);
+                Add(p, "size", SqlDbType.Int, page.Size);
+                return await ReadAllAsync(command, ReadSummary, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -1969,10 +2069,15 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.RecordNodeStopped, connection);
-        Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-        await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
+        await OnConnectionAsync(
+            "node stop record",
+            async connection =>
+            {
+                await using var command = Command(_sql.RecordNodeStopped, connection);
+                Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
+                return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -2096,15 +2201,20 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     public async Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetThrottles, connection);
-        return await ReadAllAsync(
-            command,
-            static reader => new ThrottleSettings
+        return await OnConnectionAsync(
+            "throttles read",
+            async connection =>
             {
-                Key = reader.GetString(0),
-                ConcurrencyKeyMax = reader.IsDBNull(1) ? null : reader.GetInt32(1),
-                RateLimit = ReadRateLimit(reader, 2),
+                await using var command = Command(_sql.GetThrottles, connection);
+                return await ReadAllAsync(
+                    command,
+                    static reader => new ThrottleSettings
+                    {
+                        Key = reader.GetString(0),
+                        ConcurrencyKeyMax = reader.IsDBNull(1) ? null : reader.GetInt32(1),
+                        RateLimit = ReadRateLimit(reader, 2),
+                    },
+                    ct).ConfigureAwait(false);
             },
             ct).ConfigureAwait(false);
     }
@@ -2174,11 +2284,16 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return null;
         }
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetBatch, connection);
-        Add(command.Parameters, "id", SqlDbType.BigInt, id);
-        await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-        return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadBatch(reader, 0) : null;
+        return await OnConnectionAsync<BatchInfo?>(
+            "batch read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetBatch, connection);
+                Add(command.Parameters, "id", SqlDbType.BigInt, id);
+                await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadBatch(reader, 0) : null;
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -2405,13 +2520,18 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.QueryIndex, connection);
-        Add(command.Parameters, "index_name", SqlDbType.NVarChar, index, IJobIndex.MaxIndexLength);
-        Add(command.Parameters, "value", SqlDbType.NVarChar, value, IJobIndex.MaxValueLength);
-        Add(command.Parameters, "after", SqlDbType.NVarChar, page.After?.Value, JobId.MaxLength);
-        Add(command.Parameters, "size", SqlDbType.Int, page.Size);
-        return await ReadAllAsync(command, static reader => new JobId(reader.GetString(0)), ct).ConfigureAwait(false);
+        return await OnConnectionAsync(
+            "index query",
+            async connection =>
+            {
+                await using var command = Command(_sql.QueryIndex, connection);
+                Add(command.Parameters, "index_name", SqlDbType.NVarChar, index, IJobIndex.MaxIndexLength);
+                Add(command.Parameters, "value", SqlDbType.NVarChar, value, IJobIndex.MaxValueLength);
+                Add(command.Parameters, "after", SqlDbType.NVarChar, page.After?.Value, JobId.MaxLength);
+                Add(command.Parameters, "size", SqlDbType.Int, page.Size);
+                return await ReadAllAsync(command, static reader => new JobId(reader.GetString(0)), ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -2420,11 +2540,16 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ValidateEntry(index, value);
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.CountIndex, connection);
-        Add(command.Parameters, "index_name", SqlDbType.NVarChar, index, IJobIndex.MaxIndexLength);
-        Add(command.Parameters, "value", SqlDbType.NVarChar, value, IJobIndex.MaxValueLength);
-        return await ReadSingleAsync(command, static reader => reader.GetInt64(0), ct).ConfigureAwait(false);
+        return await OnConnectionAsync(
+            "index count",
+            async connection =>
+            {
+                await using var command = Command(_sql.CountIndex, connection);
+                Add(command.Parameters, "index_name", SqlDbType.NVarChar, index, IJobIndex.MaxIndexLength);
+                Add(command.Parameters, "value", SqlDbType.NVarChar, value, IJobIndex.MaxValueLength);
+                return await ReadSingleAsync(command, static reader => reader.GetInt64(0), ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -2558,27 +2683,32 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return null;
         }
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.GetJobLog, connection);
-        Add(command.Parameters, "id", SqlDbType.BigInt, id);
-        await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-        if (!await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
-        {
-            return null;
-        }
-
-        var (truncated, size) = (reader.GetBoolean(0), reader.GetInt64(1));
-        var lines = new List<JobLogLine>();
-        do
-        {
-            if (!reader.IsDBNull(2))
+        return await OnConnectionAsync<JobLog?>(
+            "job log read",
+            async connection =>
             {
-                lines.Add(ReadLogLine(reader));
-            }
-        }
-        while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false));
+                await using var command = Command(_sql.GetJobLog, connection);
+                Add(command.Parameters, "id", SqlDbType.BigInt, id);
+                await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                if (!await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
+                {
+                    return null;
+                }
 
-        return new JobLog { Lines = lines, Truncated = truncated, Size = size };
+                var (truncated, size) = (reader.GetBoolean(0), reader.GetInt64(1));
+                var lines = new List<JobLogLine>();
+                do
+                {
+                    if (!reader.IsDBNull(2))
+                    {
+                        lines.Add(ReadLogLine(reader));
+                    }
+                }
+                while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false));
+
+                return new JobLog { Lines = lines, Truncated = truncated, Size = size };
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -2594,13 +2724,18 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return false;
         }
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(_sql.SetJobProgress, connection);
-        Add(command.Parameters, "id", SqlDbType.BigInt, id);
-        Add(command.Parameters, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
-        Add(command.Parameters, "fraction", SqlDbType.Float, fraction);
-        Add(command.Parameters, "message", SqlDbType.NVarChar, message, MaxText);
-        return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false) == 1;
+        return await OnConnectionAsync(
+            "job progress",
+            async connection =>
+            {
+                await using var command = Command(_sql.SetJobProgress, connection);
+                Add(command.Parameters, "id", SqlDbType.BigInt, id);
+                Add(command.Parameters, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
+                Add(command.Parameters, "fraction", SqlDbType.Float, fraction);
+                Add(command.Parameters, "message", SqlDbType.NVarChar, message, MaxText);
+                return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false) == 1;
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -2801,15 +2936,18 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         return true;
     }
 
-    private async Task<bool> ChangeIndexAsync(string sql, JobId jobId, string index, string value, CancellationToken ct)
-    {
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = Command(sql, connection);
-        Add(command.Parameters, "index_name", SqlDbType.NVarChar, index, IJobIndex.MaxIndexLength);
-        Add(command.Parameters, "value", SqlDbType.NVarChar, value, IJobIndex.MaxValueLength);
-        Add(command.Parameters, "job_id", SqlDbType.NVarChar, jobId.Value, JobId.MaxLength);
-        return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false) == 1;
-    }
+    private Task<bool> ChangeIndexAsync(string sql, JobId jobId, string index, string value, CancellationToken ct) =>
+        OnConnectionAsync(
+            "index change",
+            async connection =>
+            {
+                await using var command = Command(sql, connection);
+                Add(command.Parameters, "index_name", SqlDbType.NVarChar, index, IJobIndex.MaxIndexLength);
+                Add(command.Parameters, "value", SqlDbType.NVarChar, value, IJobIndex.MaxValueLength);
+                Add(command.Parameters, "job_id", SqlDbType.NVarChar, jobId.Value, JobId.MaxLength);
+                return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false) == 1;
+            },
+            ct);
 
     /// <summary>
     /// Runs a claim batch in a transaction of its own, whose one row says whether the lease fits and holds the claimed
@@ -2862,16 +3000,43 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// sp_getapplock, is rolled back whole and changes nothing, so it runs again in a new transaction, a few times at most;
     /// every body is safe to run again, as each decides from what it reads.
     /// </summary>
-    internal async Task<T> InTransactionAsync<T>(
-        string operation, Func<SqlConnection, SqlTransaction, Task<T>> body, CancellationToken ct)
+    internal Task<T> InTransactionAsync<T>(
+        string operation, Func<SqlConnection, SqlTransaction, Task<T>> body, CancellationToken ct) =>
+        RunAgainAfterDeadlockAsync(
+            operation,
+            async () =>
+            {
+                await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+                await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+                return await body(connection, transaction).ConfigureAwait(false);
+            });
+
+    /// <summary>
+    /// Runs <paramref name="body"/> on a connection of its own with no transaction, so each statement it sends commits on
+    /// its own. With READ_COMMITTED_SNAPSHOT off a plain read takes shared locks, so it too can be chosen as a deadlock's
+    /// victim; SQL Server then rolls back that statement whole, so the body runs again on a new connection, as
+    /// <see cref="InTransactionAsync"/> runs a transaction again. Every body only reads, or writes with one statement.
+    /// </summary>
+    internal Task<T> OnConnectionAsync<T>(string operation, Func<SqlConnection, Task<T>> body, CancellationToken ct) =>
+        RunAgainAfterDeadlockAsync(
+            operation,
+            async () =>
+            {
+                await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
+                return await body(connection).ConfigureAwait(false);
+            });
+
+    /// <summary>
+    /// Runs <paramref name="run"/>, and again after a run chosen as a deadlock's victim, by SQL Server or by sp_getapplock,
+    /// which changed nothing, logging each; the last of <see cref="MaxDeadlockAttempts"/> runs fails with its own error.
+    /// </summary>
+    private async Task<T> RunAgainAfterDeadlockAsync<T>(string operation, Func<Task<T>> run)
     {
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-                await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
-                return await body(connection, transaction).ConfigureAwait(false);
+                return await run().ConfigureAwait(false);
             }
             catch (SqlException exception) when (IsDeadlock(exception) && attempt < MaxDeadlockAttempts)
             {

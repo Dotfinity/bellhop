@@ -387,11 +387,16 @@ internal sealed class SqlServerAlertsStore
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await _store.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = new SqlCommand(_renewLease, connection);
-        AddToken(command.Parameters, leaseToken);
-        Add(command.Parameters, "lease", SqlDbType.BigInt, leaseDuration.Ticks);
-        return await ReadOptionalAsync(command, static reader => (DateTimeOffset?)ReadTime(reader, 0), ct).ConfigureAwait(false);
+        return await _store.OnConnectionAsync(
+            "notification lease renewal",
+            async connection =>
+            {
+                await using var command = new SqlCommand(_renewLease, connection);
+                AddToken(command.Parameters, leaseToken);
+                Add(command.Parameters, "lease", SqlDbType.BigInt, leaseDuration.Ticks);
+                return await ReadOptionalAsync(command, static reader => (DateTimeOffset?)ReadTime(reader, 0), ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     public async Task<bool> ReleaseLeaseAsync(string leaseToken, CancellationToken ct)
@@ -399,18 +404,28 @@ internal sealed class SqlServerAlertsStore
         ArgumentNullException.ThrowIfNull(leaseToken);
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await _store.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = new SqlCommand(_releaseLease, connection);
-        AddToken(command.Parameters, leaseToken);
-        return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false) == 1;
+        return await _store.OnConnectionAsync(
+            "notification lease release",
+            async connection =>
+            {
+                await using var command = new SqlCommand(_releaseLease, connection);
+                AddToken(command.Parameters, leaseToken);
+                return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false) == 1;
+            },
+            ct).ConfigureAwait(false);
     }
 
     public async Task<NotificationLease?> GetLeaseAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var connection = await _store.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = new SqlCommand(_getLease, connection);
-        return await ReadOptionalAsync(command, ReadLease, ct).ConfigureAwait(false);
+        return await _store.OnConnectionAsync(
+            "notification lease read",
+            async connection =>
+            {
+                await using var command = new SqlCommand(_getLease, connection);
+                return await ReadOptionalAsync(command, ReadLease, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <remarks>
@@ -476,36 +491,41 @@ internal sealed class SqlServerAlertsStore
     public async Task<NotificationRuleSet?> GetRulesAsync(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var connection = await _store.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = new SqlCommand(_getRules, connection);
-        await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-        (string Node, DateTimeOffset PublishedAt)? publisher = null;
-        var rules = new List<PublishedNotificationRule>();
-        while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
-        {
-            publisher ??= (reader.GetString(0), ReadTime(reader, 1));
-            if (reader.IsDBNull(2))
+        return await _store.OnConnectionAsync<NotificationRuleSet?>(
+            "notification rules read",
+            async connection =>
             {
-                continue;
-            }
+                await using var command = new SqlCommand(_getRules, connection);
+                await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                (string Node, DateTimeOffset PublishedAt)? publisher = null;
+                var rules = new List<PublishedNotificationRule>();
+                while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
+                {
+                    publisher ??= (reader.GetString(0), ReadTime(reader, 1));
+                    if (reader.IsDBNull(2))
+                    {
+                        continue;
+                    }
 
-            var rule = new NotificationRule
-            {
-                Name = reader.GetString(2),
-                Trigger = (NotificationTrigger)reader.GetInt32(3),
-                Channel = reader.GetString(4),
-                Threshold = reader.IsDBNull(5) ? null : reader.GetDouble(5),
-                Window = reader.IsDBNull(6) ? null : TimeSpan.FromTicks(reader.GetInt64(6)),
-                Tolerance = reader.IsDBNull(7) ? null : TimeSpan.FromTicks(reader.GetInt64(7)),
-                Template = reader.IsDBNull(8) ? null : reader.GetString(8),
-                Cooldown = TimeSpan.FromTicks(reader.GetInt64(9)),
-            };
-            rules.Add(new PublishedNotificationRule(rule, (NotificationRuleOrigin)reader.GetInt32(10), reader.GetBoolean(11)));
-        }
+                    var rule = new NotificationRule
+                    {
+                        Name = reader.GetString(2),
+                        Trigger = (NotificationTrigger)reader.GetInt32(3),
+                        Channel = reader.GetString(4),
+                        Threshold = reader.IsDBNull(5) ? null : reader.GetDouble(5),
+                        Window = reader.IsDBNull(6) ? null : TimeSpan.FromTicks(reader.GetInt64(6)),
+                        Tolerance = reader.IsDBNull(7) ? null : TimeSpan.FromTicks(reader.GetInt64(7)),
+                        Template = reader.IsDBNull(8) ? null : reader.GetString(8),
+                        Cooldown = TimeSpan.FromTicks(reader.GetInt64(9)),
+                    };
+                    rules.Add(new PublishedNotificationRule(rule, (NotificationRuleOrigin)reader.GetInt32(10), reader.GetBoolean(11)));
+                }
 
-        return publisher is { } found
-            ? new NotificationRuleSet(found.Node, found.PublishedAt, [.. rules.OrderBy(r => r.Rule.Name, StringComparer.Ordinal)])
-            : null;
+                return publisher is { } found
+                    ? new NotificationRuleSet(found.Node, found.PublishedAt, [.. rules.OrderBy(r => r.Rule.Name, StringComparer.Ordinal)])
+                    : null;
+            },
+            ct).ConfigureAwait(false);
     }
 
     public async Task<NotificationDelivery?> CreateDeliveryAsync(string leaseToken, NewNotificationDelivery delivery, CancellationToken ct)
@@ -678,11 +698,16 @@ internal sealed class SqlServerAlertsStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await _store.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = new SqlCommand(_getDeliveries, connection);
-        Add(command.Parameters, "after", SqlDbType.BigInt, after);
-        Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-        return await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+        return await _store.OnConnectionAsync(
+            "notification deliveries read",
+            async connection =>
+            {
+                await using var command = new SqlCommand(_getDeliveries, connection);
+                Add(command.Parameters, "after", SqlDbType.BigInt, after);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                return await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <remarks>One statement, on the filtered index of the pending deliveries by due time and id.</remarks>
@@ -691,10 +716,15 @@ internal sealed class SqlServerAlertsStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await _store.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = new SqlCommand(_getDueDeliveries, connection);
-        Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-        return await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+        return await _store.OnConnectionAsync(
+            "due notification deliveries read",
+            async connection =>
+            {
+                await using var command = new SqlCommand(_getDueDeliveries, connection);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                return await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <remarks>
@@ -741,15 +771,20 @@ internal sealed class SqlServerAlertsStore
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await _store.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var command = new SqlCommand(state is null ? _getLatestDeliveries : _getLatestDeliveriesInState, connection);
-        if (state is { } only)
-        {
-            Add(command.Parameters, "state", SqlDbType.Int, (int)only);
-        }
+        return await _store.OnConnectionAsync(
+            "latest notification deliveries read",
+            async connection =>
+            {
+                await using var command = new SqlCommand(state is null ? _getLatestDeliveries : _getLatestDeliveriesInState, connection);
+                if (state is { } only)
+                {
+                    Add(command.Parameters, "state", SqlDbType.Int, (int)only);
+                }
 
-        Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-        return await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                return await ReadAllAsync(command, ReadDelivery, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
     }
 
     /// <summary>The columns of a delivery in the order <see cref="ReadDelivery"/> reads them.</summary>
