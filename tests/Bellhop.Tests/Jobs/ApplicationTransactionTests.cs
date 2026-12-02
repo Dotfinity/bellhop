@@ -27,7 +27,7 @@ public sealed class ApplicationTransactionTests
     [Trait("Req", "TECH-33")]
     public async Task EnqueueAndBothSchedules_PassTheTransactionItself_AndTheSameJob_ToTheStoresTransactionalCreate(int call)
     {
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
         var plainStore = CapableStore();
         var store = CapableStore();
         await using var plainNode = await JobNode.StartAsync(plainStore);
@@ -64,7 +64,7 @@ public sealed class ApplicationTransactionTests
     public async Task AJobCreatedInTheTransaction_RaisesNoOnEnqueued_IsNotCounted_AndIsLoggedAsCreatedInTheTransaction()
     {
         var events = new EventLog();
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
         await using var node = JobNode.Create(CapableStore(), configure: b => b.AddObserver<RecordingObserver>(events));
         using var metrics = new RecordingMeterListener(node.Host.Services.GetRequiredService<IMeterFactory>());
         await node.Host.StartAsync(Ct);
@@ -94,7 +94,7 @@ public sealed class ApplicationTransactionTests
     public async Task AKeyHeldByAnotherJob_ResolvesInTheTransaction_AsItDoesOutsideIt(DuplicatePolicy policy)
     {
         var events = new EventLog();
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
         var store = CapableStore();
         await using var node = await JobNode.StartAsync(store, configure: b => b.AddObserver<RecordingObserver>(events));
         var holder = (await node.Client.ScheduleAsync(new PlainJob("ada", 1), JobNode.Start.AddHours(1), new EnqueueOptions { UniqueKey = "k" }, Ct)).JobId;
@@ -125,7 +125,7 @@ public sealed class ApplicationTransactionTests
     public async Task AFailureOfTheTransactionalCreate_IsThrownToTheCaller_AndOnlyAFailureThatIsNoRejectionIsLogged(
         Exception failure, bool logged)
     {
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
         var store = CapableStore();
         store.CreateFailure = failure;
         await using var node = await JobNode.StartAsync(store);
@@ -158,7 +158,7 @@ public sealed class ApplicationTransactionTests
     [Trait("Req", "TECH-20")]
     public async Task AContinuationOrChainWithATransaction_IsRejected_OnAStoreThatHasTheCapability_AndNothingIsStored(string call)
     {
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
         var inTransaction = new EnqueueOptions { Transaction = transaction };
         var store = CapableStore();
         await using var node = await JobNode.StartAsync(store);
@@ -190,7 +190,7 @@ public sealed class ApplicationTransactionTests
     [Trait("Req", "TECH-20")]
     public async Task UnderInlineExecution_AnEnqueueWithATransactionIsRejected_AndNothingIsStoredOrRun()
     {
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
         var store = CapableStore();
         await using var node = await JobNode.StartAsync(store, configure: b => b.EnableInlineExecution());
 
@@ -208,7 +208,7 @@ public sealed class ApplicationTransactionTests
     [Trait("Req", "TECH-20")]
     public async Task UnderInlineExecution_AScheduleWithATransaction_IsPassedToTheStore_AndLeftScheduled()
     {
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
         var store = CapableStore();
         await using var node = await JobNode.StartAsync(store, configure: b => b.EnableInlineExecution());
 
@@ -222,8 +222,8 @@ public sealed class ApplicationTransactionTests
     [Trait("Req", "TECH-20")]
     public void WithTransaction_KeepsEveryOtherSetting_AndLeavesTheOriginalAsItWas()
     {
-        using var original = new UnusedTransaction();
-        using var replacement = new UnusedTransaction();
+        using var original = new ForeignTransaction();
+        using var replacement = new ForeignTransaction();
         var settable = typeof(EnqueueOptions).GetProperties().Where(p => p.Name != nameof(EnqueueOptions.Transaction)).ToList();
         var options = new EnqueueOptions { Transaction = original };
         foreach (var property in settable)

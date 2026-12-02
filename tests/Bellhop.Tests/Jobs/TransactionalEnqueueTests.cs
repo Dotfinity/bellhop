@@ -46,7 +46,7 @@ public sealed class TransactionalEnqueueTests
         using var host = builder.Build();
         await host.StartAsync(Ct);
         var client = host.Services.GetRequiredService<IJobClient>();
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
 
         foreach (var call in EnqueueTests.CreatingCalls(client, new EnqueueOptions { Transaction = transaction }))
         {
@@ -76,7 +76,7 @@ public sealed class TransactionalEnqueueTests
     [Trait("Req", "TECH-33")]
     public async Task TheCheck_ReadsTheCapabilitySet_NotTheStoresType()
     {
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
         var options = new EnqueueOptions { Transaction = transaction };
 
         // The same in-memory store underneath: only the reported capabilities differ.
@@ -117,7 +117,7 @@ public sealed class TransactionalEnqueueTests
     [Trait("Req", "TECH-33")]
     public async Task ContinuationAndChainWithATransaction_OnTheInMemoryStore_AreRejected_NamingTheCapabilityAndTheStore()
     {
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
         var inTransaction = new EnqueueOptions { Transaction = transaction };
         var logs = new CapturingLoggerProvider();
         var builder = HostingTesting.Builder();
@@ -155,7 +155,7 @@ public sealed class TransactionalEnqueueTests
     public async Task InMemoryStore_CreateJobInTransaction_ChecksItsArguments_ThenRefusesNamingTheCapability_AndStoresNothing(string fault)
     {
         var store = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
         var job = fault == "null job" ? null! : new NewJob("PlainJob", "{}", "default");

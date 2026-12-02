@@ -66,7 +66,6 @@
     <Compile Include="..\Bellhop.Tests\TestSupport\FlowTesting.cs" Link="Shared\FlowTesting.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\LogJobs.cs" Link="Shared\LogJobs.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RecordingEnqueueMiddleware.cs" Link="Shared\RecordingEnqueueMiddleware.cs" />
-    <Compile Include="..\Bellhop.Tests\Jobs\UnusedTransaction.cs" Link="Shared\UnusedTransaction.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\ResultJobs.cs" Link="Shared\ResultJobs.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RecordedRequest.cs" Link="Shared\RecordedRequest.cs" />
     <Compile Include="..\Bellhop.Tests\TestSupport\RecordingHttpHandler.cs" Link="Shared\RecordingHttpHandler.cs" />

@@ -2,7 +2,6 @@ using System.Data;
 using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
-using Bellhop.Tests.Jobs;
 using Npgsql;
 
 namespace Bellhop.PostgreSql.Tests;
@@ -153,11 +152,11 @@ public sealed class TransactionalEnqueueStoreTests(PostgresServer server)
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
 
         var refused = await FluentActions.Awaiting(() => store.CreateJobInTransactionAsync(Plain(), transaction, "client", Ct))
             .Should().ThrowAsync<ArgumentException>()
-            .WithMessage("The transaction is a Bellhop.Tests.Jobs.UnusedTransaction, but the PostgreSQL store writes only through an NpgsqlTransaction*nothing was written*");
+            .WithMessage("The transaction is a Bellhop.Storage.Conformance.Checks.ForeignTransaction, but the PostgreSQL store writes only through an NpgsqlTransaction*nothing was written*");
 
         refused.Which.ParamName.Should().Be("transaction");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs")).Should().Be(0);

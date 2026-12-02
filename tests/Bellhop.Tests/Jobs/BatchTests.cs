@@ -296,7 +296,7 @@ public sealed class BatchTests
     [InlineData(true)]
     public async Task ABatchJobWithATransaction_IsRejected_EvenOnAStoreThatHasTheCapability_AndNothingIsStored(bool continuation)
     {
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
         var inTransaction = new EnqueueOptions { Transaction = transaction };
         var memory = new InMemoryJobStore(new FakeTimeProvider(JobNode.Start));
         var store = new ObservedStore(memory) { Capabilities = StoreCapabilities.TransactionalEnqueue, CreatesInTransactionThroughInner = true };

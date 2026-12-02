@@ -243,7 +243,7 @@ public sealed class EnqueueManyTests
     public async Task ATransactionOnAnyJob_OnAStoreWithoutTransactionalEnqueue_IsRejected_ReadingTheCapabilitiesOnce()
     {
         await using var test = await KeyTest.StartAsync();
-        using var transaction = new UnusedTransaction();
+        using var transaction = new ForeignTransaction();
 
         await FluentActions.Awaiting(() => test.Node.Client.EnqueueManyAsync(
                 Jobs(4), job => job.Count >= 2 ? new EnqueueOptions { Transaction = transaction } : null, Ct))
