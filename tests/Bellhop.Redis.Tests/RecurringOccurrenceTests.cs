@@ -1,0 +1,156 @@
+using Bellhop.Jobs;
+using Bellhop.Scheduling;
+using Bellhop.Storage;
+
+namespace Bellhop.Redis.Tests;
+
+/// <summary>
+/// The Redis store's occurrence decisions beyond the conformance suite's: CancelPrevious and the superseding of an
+/// Unroutable job in the script that starts an occurrence, the last outcome recorded by the scripts that finish, cancel
+/// or skip, a requeued job in the way again, and the skips of a pause and of a removal. Each test runs under a prefix of
+/// its own, whose commands and keys the scope checks.
+/// </summary>
+public sealed class RecurringOccurrenceTests(RedisServer server) : RedisTest(server)
+{
+    private const string Name = "nightly-sync";
+    private const string Node = "node-1";
+    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+
+    [Fact]
+    [Trait("Req", "TECH-57")]
+    [Trait("Req", "REQ-225")]
+    [Trait("Req", "REQ-134")]
+    [Trait("Req", "REQ-135")]
+    public async Task UnderCancelPrevious_AnEnqueuedEarlierJobIsCancelled_AndAProcessingOneIsAskedToStop_InTheStartingScript()
+    {
+        var store = await StoreAsync();
+        var enqueued = (await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Allow), Node, Ct)).Job!;
+        var processing = (await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Allow), Node, Ct)).Job!;
+        (await store.ClaimJobByIdAsync(processing.Id, Node, Lease, Ct)).Claimed.Should().NotBeNull();
+
+        var decision = await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.CancelPrevious), Node, Ct);
+
+        decision.Occurrence.State.Should().Be(RecurringOccurrenceState.Started);
+        decision.Cancellations.Select(c => (c.Job.Id, c.PreviousState, c.Changed, c.Job.State, c.Job.CancellationRequested)).Should().Equal(
+            (enqueued.Id, JobState.Enqueued, true, JobState.Cancelled, false),
+            (processing.Id, JobState.Processing, true, JobState.Processing, true));
+        (await store.GetJobHistoryAsync(enqueued.Id, Ct))![^1].Reason.Should().Be(JobTransitionReason.Cancelled);
+        var outcome = await store.GetLastOutcomeAsync(Name, Ct);
+        (outcome!.Kind, outcome.JobId).Should().Be((RecurringJobOutcomeKind.Cancelled, enqueued.Id));
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-57")]
+    [Trait("Req", "REQ-240")]
+    public async Task AStart_SupersedesAnEarlierUnroutableJob_InTheStartingScript()
+    {
+        var conformance = await RedisConformanceStore.CreateAsync(Scope);
+        var store = conformance.Store;
+        var unroutable = (await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), Node, Ct)).Job!;
+        await conformance.SetJobStateAsync(unroutable.Id, JobState.Unroutable, Ct);
+
+        var started = await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), Node, Ct);
+
+        started.Occurrence.State.Should().Be(RecurringOccurrenceState.Started, "an Unroutable job holds nothing back");
+        started.Cancellations.Should().ContainSingle().Which.Job.Should().Match<JobInfo>(j => j.Id == unroutable.Id && j.State == JobState.Cancelled);
+        (await store.GetJobHistoryAsync(unroutable.Id, Ct))![^1].Reason.Should().Be(JobTransitionReason.Superseded);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-57")]
+    [Trait("Req", "TECH-45")]
+    [Trait("Req", "REQ-225")]
+    public async Task ATriggerOfTwoInstantsUnderCancelPrevious_CancelsTheJobItsFirstOccurrenceStarted()
+    {
+        var store = await StoreAsync();
+        var now = await store.GetUtcNowAsync(Ct);
+        var due = new DateTimeOffset(now.UtcTicks - (now.UtcTicks % TimeSpan.TicksPerSecond), TimeSpan.Zero).AddMinutes(-2);
+        (await store.AddRecurringJobAsync(Recurring(due, OverlapPolicy.CancelPrevious), Ct)).Should().BeTrue();
+        var read = (await store.GetDueRecurringJobsAsync(10, Ct)).Should().ContainSingle().Subject;
+
+        var written = await store.WriteRecurringJobAsync(
+            RecurringJobWrite.Trigger(
+                read,
+                due.AddHours(1),
+                null,
+                [Occurrence(OverlapPolicy.CancelPrevious, due), Occurrence(OverlapPolicy.CancelPrevious, due.AddMinutes(1))],
+                new MissedInstants(due, due.AddMinutes(1), 2, 0, null, catchUpOccurrences: 2)),
+            Node,
+            Ct);
+
+        written!.Occurrences.Select(d => d.Occurrence.State).Should().Equal(RecurringOccurrenceState.Started, RecurringOccurrenceState.Started);
+        var first = written.Occurrences[0].Job!;
+        first.State.Should().Be(JobState.Enqueued, "the decision answers the job as it left it");
+        written.Occurrences[1].Cancellations.Should().ContainSingle().Which.Job.Should().Match<JobInfo>(j => j.Id == first.Id && j.State == JobState.Cancelled);
+        written.Miss!.Occurrences.Should().Equal(written.Occurrences.Select(d => d.Occurrence));
+        (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Which.Should().BeEquivalentTo(written.Miss);
+        (await store.GetDueRecurringJobsAsync(10, Ct)).Should().BeEmpty("the next run moved an hour on");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-57")]
+    [Trait("Req", "REQ-231")]
+    [Trait("Req", "REQ-239")]
+    public async Task ASuccess_RecordsTheOutcome_AndARequeue_PutsTheJobBackInTheWay()
+    {
+        var store = await StoreAsync();
+        var job = (await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), Node, Ct)).Job!;
+        var claim = (await store.ClaimJobByIdAsync(job.Id, Node, Lease, Ct)).Claimed!;
+        (await store.MarkJobSucceededAsync(job.Id, claim.LeaseToken, Node, null, Ct)).Should().NotBeNull();
+
+        var outcome = await store.GetLastOutcomeAsync(Name, Ct);
+        (outcome!.Kind, outcome.JobId, outcome.OccurrenceId).Should().Be((RecurringJobOutcomeKind.Succeeded, job.Id, 1L));
+
+        (await store.RequeueJobAsync(job.Id, Node, null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
+        var skipped = await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Skip), Node, Ct);
+
+        (skipped.Occurrence.State, skipped.Occurrence.SkipReason).Should().Be((RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.Overlap));
+        outcome = await store.GetLastOutcomeAsync(Name, Ct);
+        (outcome!.Kind, outcome.SkipReason, outcome.OccurrenceId).Should().Be((RecurringJobOutcomeKind.Skipped, RecurringOccurrenceSkipReason.Overlap, 2L));
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-57")]
+    [Trait("Req", "TECH-45")]
+    [Trait("Req", "REQ-224")]
+    public async Task APause_SkipsTheWaitingOccurrences_AndAfterARemovalTheStartSkipsThemAsRemoved()
+    {
+        var store = await StoreAsync();
+        var now = await store.GetUtcNowAsync(Ct);
+        (await store.AddRecurringJobAsync(Recurring(now.AddDays(1), OverlapPolicy.Queue, maxQueued: 2), Ct)).Should().BeTrue();
+        await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Queue, maxQueued: 2), Node, Ct);
+        await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Queue, maxQueued: 2), Node, Ct);
+        var read = (await store.GetRecurringJobsAsync(Ct)).Single();
+
+        var paused = await store.WriteRecurringJobAsync(new RecurringJobWrite(read, read with { State = RecurringJobState.Paused }), Node, Ct);
+
+        (await store.GetOccurrencesAsync(Name, Ct)).Select(o => (o.State, o.SkipReason)).Should().Equal(
+            (RecurringOccurrenceState.Started, null), (RecurringOccurrenceState.Skipped, RecurringOccurrenceSkipReason.Paused));
+        (await store.GetLastOutcomeAsync(Name, Ct))!.SkipReason.Should().Be(RecurringOccurrenceSkipReason.Paused);
+
+        await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Queue, maxQueued: 2), Node, Ct);
+        (await store.WriteRecurringJobAsync(new RecurringJobWrite(paused!.Written!, null), Node, Ct)).Should().NotBeNull();
+        await store.CreateOccurrenceAsync(Occurrence(OverlapPolicy.Queue, maxQueued: 2), Node, Ct);
+        var started = await store.StartWaitingOccurrencesAsync(10, Node, Ct);
+
+        started.Select(d => (d.Occurrence.Id, d.Occurrence.SkipReason)).Should().Equal((4L, RecurringOccurrenceSkipReason.Removed));
+        (await store.GetRecurringJobsAsync(Ct)).Should().BeEmpty();
+    }
+
+    private async Task<IJobStore> StoreAsync() => (await RedisConformanceStore.CreateAsync(Scope)).Store;
+
+    private static NewOccurrence Occurrence(OverlapPolicy policy, DateTimeOffset? at = null, int maxQueued = 1) =>
+        new(Name, new NewJob("PlainJob", "{}", "recurring"), policy, maxQueued, at);
+
+    private static RecurringJobRecord Recurring(DateTimeOffset nextRunAt, OverlapPolicy policy, int maxQueued = 1) => new()
+    {
+        Name = Name,
+        Origin = RecurringJobOrigin.Runtime,
+        JobName = "PlainJob",
+        Schedule = "0 * * * *",
+        OverlapPolicy = policy,
+        MaxQueuedOccurrences = maxQueued,
+        Payload = "{}",
+        NextRunAt = nextRunAt,
+    };
+}

@@ -33,8 +33,6 @@ internal sealed class RedisConformanceStore : ConformanceStore
         return 1
         """;
 
-    private const string NoRecurring = "The Redis store does not keep recurring jobs yet, so the conformance adapter cannot ";
-
     private readonly RedisTestScope _scope;
     private readonly RedisJobStore _store;
     private readonly bool _ownsScope;
@@ -120,8 +118,16 @@ internal sealed class RedisConformanceStore : ConformanceStore
         await Admin.HashSetAsync(_store.Keys.Job(id), RedisJobFields.CreatedAt, RedisText.Integer(RedisText.Microseconds(createdAt)));
     }
 
-    public override Task RemoveOccurrencesAsync(string recurringName, CancellationToken ct) =>
-        throw new NotSupportedException(NoRecurring + "remove occurrences.");
+    /// <summary>
+    /// Deletes the name's occurrences hash with its waiting and active sets, and takes the name out of those with a
+    /// waiting occurrence; the jobs keep their occurrence ids, which then name no stored occurrence.
+    /// </summary>
+    public override async Task RemoveOccurrencesAsync(string recurringName, CancellationToken ct)
+    {
+        var keys = _store.Keys;
+        await Admin.KeyDeleteAsync([keys.Occurrences(recurringName), keys.WaitingOccurrences(recurringName), keys.ActiveOccurrences(recurringName)]);
+        await Admin.SetRemoveAsync(keys.RecurringWaiting, recurringName);
+    }
 
     /// <summary>Every job hash of the default namespace, found by the keys under the prefix and read in sequence order.</summary>
     public override async Task<IReadOnlyList<JobInfo>> ReadAllJobsAsync(CancellationToken ct)
