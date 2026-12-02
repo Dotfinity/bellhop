@@ -174,9 +174,8 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
     /// <summary>The call sent one script, which gave each of the job's keys named the state's retention, and nothing else an expiry.</summary>
     private static void ShouldExpire(IReadOnlyList<AttributedLine> call, RedisJobStore store, string id, TimeSpan retention, params string[] keys)
     {
-        var scripts = call.Where(l => !l.Line.IsLua && l.Line.Command is "EVALSHA" or "EVAL").ToList();
-        scripts.Should().ContainSingle("the state change is one script");
-        var script = call.ToList().IndexOf(scripts[0]);
+        CallRecording.ScriptCalls(CallRecording.Sent(call)).Should().ContainSingle("the state change is one script");
+        var script = call.ToList().FindLastIndex(l => !l.Line.IsLua && l.Line.Command is "EVALSHA" or "EVAL");
         var expires = call.Where(l => l.Line.Command == "EXPIRE").ToList();
         expires.Should().OnlyContain(l => l.Line.IsLua && l.Parent == script, "the expiry is set inside the transition's script");
         var named = keys.Select(k => k switch

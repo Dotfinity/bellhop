@@ -155,7 +155,7 @@ public sealed class TransitionScriptTests(RedisServer server) : RedisTest(server
 
         var sent = CallRecording.Sent(lines);
         sent.Where(l => l.Command == "TIME").Should().ContainSingle("the call reads the server's clock once");
-        var scripts = ScriptCalls(sent);
+        var scripts = CallRecording.ScriptCalls(sent);
         scripts.Should().ContainSingle($"the transition is one script ({string.Join(", ", scripts)})");
         sent.TakeWhile(l => l.Command != "TIME").Where(l => l.Command is "EVALSHA" or "EVAL").Should().BeEmpty("the time comes before the script");
         sent.Where(l => CallRecording.WriteCommands.Contains(l.Command)).Select(l => l.Text).Should().BeEmpty("every write is inside the script");
@@ -170,26 +170,7 @@ public sealed class TransitionScriptTests(RedisServer server) : RedisTest(server
 
         var lines = await CallRecording.RecordAsync(Scope, () => store.CreateJobAsync(New(), "client", Ct));
 
-        ScriptCalls(CallRecording.Sent(lines)).Should().Equal(["create-jobs"], "the enqueue is one script, also a store's first");
-    }
-
-    /// <summary>The scripts the calls ran, by name: an EVAL right after an EVALSHA of the same script is its reload after NOSCRIPT, one call.</summary>
-    private static List<string> ScriptCalls(IReadOnlyList<MonitorLine> sent)
-    {
-        var calls = new List<string>();
-        MonitorLine? previous = null;
-        foreach (var line in sent.Where(l => l.Command is "EVALSHA" or "EVAL"))
-        {
-            var name = CallRecording.ScriptName(line);
-            if (!(line.Command == "EVAL" && previous?.Command == "EVALSHA" && CallRecording.ScriptName(previous) == name))
-            {
-                calls.Add(name);
-            }
-
-            previous = line;
-        }
-
-        return calls;
+        CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().Equal(["create-jobs"], "the enqueue is one script, also a store's first");
     }
 
     private static Task<Func<Task>> Measure(Func<Task> call) => Task.FromResult(call);

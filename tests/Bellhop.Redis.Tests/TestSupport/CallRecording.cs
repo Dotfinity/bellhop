@@ -41,6 +41,28 @@ internal static class CallRecording
     public static IReadOnlyList<MonitorLine> Scripts(IReadOnlyList<AttributedLine> lines) =>
         [.. Sent(lines).Where(l => l.Command is "EVALSHA" or "EVAL")];
 
+    /// <summary>
+    /// The scripts the sent commands ran, by name, one per call: an EVAL right after an EVALSHA of the same script is its
+    /// reload after NOSCRIPT, which the server answered the EVALSHA with.
+    /// </summary>
+    public static IReadOnlyList<string> ScriptCalls(IReadOnlyList<MonitorLine> sent)
+    {
+        var calls = new List<string>();
+        MonitorLine? previous = null;
+        foreach (var line in sent.Where(l => l.Command is "EVALSHA" or "EVAL"))
+        {
+            var name = ScriptName(line);
+            if (!(line.Command == "EVAL" && previous?.Command == "EVALSHA" && ScriptName(previous) == name))
+            {
+                calls.Add(name);
+            }
+
+            previous = line;
+        }
+
+        return calls;
+    }
+
     /// <summary>The name of the store's script a script call ran, by its SHA1 or its source.</summary>
     public static string ScriptName(MonitorLine line) =>
         RedisScripts.All.Single(s => line.Command == "EVALSHA" ? s.Sha1 == line.Arguments[1] : s.Source == line.Arguments[1]).Name;
