@@ -64,8 +64,6 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     // handling takes. It waits synchronously, so the attempts are kept short and ct is checked between them.
     private const int MigrationLockAttemptSeconds = 1;
 
-    private const string NotYetImplemented = "Implemented in a later phase of the SQLite store.";
-
     // Pooled, with foreign keys on, which the schema's ON DELETE CASCADE needs.
     private readonly string _connectionString;
 
@@ -155,7 +153,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         _writeGate = new SemaphoreSlim(1, 1);
         _owner = this;
         _namespaces = new ConcurrentDictionary<string, SqliteJobStore>(StringComparer.Ordinal);
-        _alerts = new SqliteAlertsStore(this, _sql);
+        _alerts = new SqliteAlertsStore(this, _sql, _tablePrefix, _logger);
     }
 
     /// <summary>A store of another namespace that shares the owner's statements, file, pool and write gate.</summary>
@@ -1640,8 +1638,15 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         _alerts.CreateDigestsAsync(leaseToken, ct);
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// One write transaction, after the lease check. Events are positioned by their ids, which SQLite's one writer commits
+    /// in order, so an event is read once it is committed and never passed over. Failure rates are counted from the
+    /// store's first evaluation of a failure rate on, in whole minutes, so a window's start may be up to a minute late,
+    /// and a job removed after its attempts were counted still counts in the window. An occurrence's start whose
+    /// occurrence is no longer stored fires nothing.
+    /// </remarks>
     public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct) =>
-        throw new NotImplementedException(NotYetImplemented);
+        _alerts.EvaluateRuleAsync(leaseToken, evaluation, ct);
 
     /// <inheritdoc/>
     public Task RecordNodeStoppedAsync(string node, CancellationToken ct)

@@ -3,6 +3,7 @@ using Bellhop.Jobs;
 using Bellhop.Notifications;
 using Bellhop.Storage;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 using static Bellhop.Sqlite.SqliteJobStore;
 
 namespace Bellhop.Sqlite;
@@ -27,6 +28,7 @@ namespace Bellhop.Sqlite;
 internal sealed class SqliteAlertsStore
 {
     private readonly SqliteJobStore _store;
+    private readonly SqliteRuleEvaluator _evaluator;
     private readonly string _heldLease;
     private readonly string _leaseHeld;
     private readonly string _takeLease;
@@ -54,7 +56,7 @@ internal sealed class SqliteAlertsStore
     private readonly string _pendingTest;
     private readonly string _createTest;
 
-    public SqliteAlertsStore(SqliteJobStore store, SqliteStoreSql sql)
+    public SqliteAlertsStore(SqliteJobStore store, SqliteStoreSql sql, string tablePrefix, ILogger logger)
     {
         _store = store;
         var lease = sql.NotificationLease;
@@ -230,6 +232,8 @@ internal sealed class SqliteAlertsStore
             VALUES (@rule, @subject, {pending}, 1, 0, 0, @now, @now, @node, @now)
             RETURNING {DeliveryColumns(string.Empty)}
             """;
+
+        _evaluator = new SqliteRuleEvaluator(sql, tablePrefix, DecideRuleDeliveryAsync, logger);
     }
 
     /// <summary>
@@ -458,6 +462,20 @@ internal sealed class SqliteAlertsStore
         return _store.WriteAsync<NotificationDelivery?>(async scope =>
             await HolderAsync(scope, leaseToken, ct).ConfigureAwait(false) is { } node
                 ? await DecideRuleDeliveryAsync(scope, node, firing, ct).ConfigureAwait(false)
+                : null,
+            ct);
+    }
+
+    /// <remarks>One write transaction: the lease is checked first, as for a firing, and the evaluation's reads and writes follow.</remarks>
+    public Task<NotificationEvaluationResult?> EvaluateRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct)
+    {
+        NotificationEvaluation.Validate(evaluation, nameof(evaluation));
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ct.ThrowIfCancellationRequested();
+
+        return _store.WriteAsync<NotificationEvaluationResult?>(async scope =>
+            await HolderAsync(scope, leaseToken, ct).ConfigureAwait(false) is { } node
+                ? await _evaluator.EvaluateAsync(scope, node, evaluation, ct).ConfigureAwait(false)
                 : null,
             ct);
     }

@@ -1273,7 +1273,7 @@ internal sealed class SqliteStoreSql
     /// the fixed window holding it, or one tick after it minus the window for a sliding one, as
     /// <see cref="Throttling.RateLimit"/> decides.
     /// </summary>
-    private string RateExhausted(string throttle)
+    public string RateExhausted(string throttle)
     {
         // A fixed window starts at a whole number of windows since the Unix epoch; the double modulo keeps it whole for
         // a time before the epoch too, where SQLite's % is negative.

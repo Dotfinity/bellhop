@@ -8,7 +8,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 | 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls; from 2250 inline continuations and keys; from 2280 tags and correlation ids; from 2290 captured logs and progress |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000–4099 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
-| 4200–4299 | Bellhop.Sqlite | the SQLite store's migrations |
+| 4200–4299 | Bellhop.Sqlite | the SQLite store's migrations and notifications |
 | 4300–4399 | Bellhop.Redis | the Redis store's key-layout migrations |
 
 An id is never given to another event: the ids of events that were removed, such as 1077 and 2056, stay unused.
@@ -305,5 +305,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | Event id | Name | Level | Message |
 |---|---|---|---|
 | 4200 | SqliteMigrationLockWaiting | Information | Another connection holds the write lock of the SQLite database whose Bellhop tables have the prefix "{TablePrefix}", so it may be migrating the schema. This node waits for the lock, then reads the schema version again and applies only what is still missing. |
+| 4201 | SqliteNotificationRatesBehind | Warning | The failure-rate counts of the SQLite database whose Bellhop tables have the prefix "{TablePrefix}" fall behind the job transitions: an evaluation counted {Transitions} transitions, the most it counts, and more were waiting. Failure-rate rules judge counts that lag the store until the lease holder catches up; SqliteNotificationRatesCaughtUp is logged once it has. |
+| 4202 | SqliteNotificationRatesCaughtUp | Information | The failure-rate counts of the SQLite database whose Bellhop tables have the prefix "{TablePrefix}" have caught up with the job transitions. |
 
 <!-- event-ids:end -->
