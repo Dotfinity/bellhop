@@ -386,7 +386,7 @@ Status: done (2026-12-03)
 8. **The node keeps each run it claimed.**
    - The store contract's renewal takes only the job id and the lease token, so the Redis store remembers what it needs from the claim's own reply. No core contract changed.
    - The memory is pruned, at most once a minute, of runs whose lease ended more than a day ago.
-     - Why a day: the core does not always send an end. A run whose renewal is refused is detached, and an end that keeps failing is abandoned, so without a bound such entries would stay for the process's life. A day is far beyond any lease and any end's retry window.
+     - Why a day: the core does not always send an end. A detached run whose handler never ends sends none, and an end that keeps failing is abandoned, so without a bound such entries would stay for the process's life. A day is far beyond any lease and any end's retry window. (Corrected by ST-097: a run whose renewal is refused is detached, but it still sends its end once its handler ends.)
      - Trade-off: a run that finishes more than a day after its lease ran out gets no minimal record and is refused as a stale token.
 9. **The sequences after a flush.**
    - A flush erased `sequence` and `occurrence-sequence`, so the first job enqueued in the pause took a running job's id (SCN-508 failed), and a new occurrence counted as earlier than a running one.
@@ -417,7 +417,7 @@ Status: done (2026-12-03)
   - `ResetRecoveryScenarioTests.Scn508…` samples the holders between every step.
   - `RunOutcomeWarningTests` checks the namespace key of 4324 and 4325.
 - **AC-3 (REQ-521):**
-  - `RunOutcomeRecordTests`: each end mode; each resetSinceClaim case on its own; refusals after an operator's delete, including under the first marker; release writes nothing; an end after a re-creation is normal; a flush between the end's read and its script; the case of a lease expired during the reconciliation that ships (see For the owner).
+  - `RunOutcomeRecordTests`: each end mode; each resetSinceClaim case on its own; refusals after an operator's delete, including under the first marker; release writes nothing; an end after a re-creation is normal; a flush between the end's read and its script; the case of a lease expired during the reconciliation (since replaced by ST-097's end-to-end test, see For the owner).
   - `ResetRecoveryPropertyTests`: the minimal record exactly when the test's own count of resets since the claim is above zero.
 - **AC-4, AC-9, AC-10, AC-12 and AC-13 (REQ-522, SCN-504, SCN-507, SCN-509, SCN-510):**
   - `RunRecreationTests`: every structure checked against the key layout; the marker-state table; the lease guard; a run the store does not remember.
@@ -484,16 +484,16 @@ Status: done (2026-12-03)
 - **A stale run's end can write the terminal record ahead of a live re-claim.**
   - Scenario: node A's lease on job J expired and B re-claimed J; then a flush; then A's handler ends before B's next heartbeat. A's end finds the record missing and the store reset since its claim, so it writes J's minimal outcome. B's renewal then finds a finished job and is detached.
   - Mode `outcome` checks no lease, by design: REQ-521 keeps an expired run's outcome.
-  - ST-097, which makes detached runs send their end call, makes this likelier.
+  - Detached runs already send their end call (corrected by ST-097, which pins this case and leaves it open for the owner).
   - Possible ways out: a live run's re-creation replaces a minimal record written under an older claim number while the marker is flagged; or `outcome` refuses while flagged when the run's lease had passed before the reset (which loses SCN-510's outcome in that window). Copied into ST-097.
 - **A failure kept as a minimal record is DeadLettered, while the core logs that a retry was scheduled.**
   - The store contract has no way to tell the core the end was recorded as DeadLettered, so the core's JobRetryScheduled log and failed-attempt path run; the dead-letter hooks and alerts do not.
   - Warning 4325 and docs/production.md say what was kept.
   - A contract change would fix it.
-- **AC-3 / SCN-510 (REQ-521) is met only in part.**
+- **AC-3 / SCN-510 (REQ-521): closed by ST-097.** The claim below was wrong: a detached run still sends its end call once its handler ends, so SCN-510 held in full. ST-097 proves it through a worker host and replaced the partial-case test.
   - It holds when the handler of a run whose lease expired during the reconciliation ends before the run's next renewal tick: the end call finds the record missing and the minimal outcome is written (`RunOutcomeRecordTests.Scn510_…`).
-  - It does not hold when a renewal comes first. The store refuses it, the core (ClaimLoop, ST-018) detaches the run, and no end call is ever made, so the outcome is lost.
-  - Ways out: the core sends one end call after a detached run finishes, or the spec changes. The owner chose the first as **ST-097**, which closes this gap and replaces the partial-case test.
+  - This story said it does not hold when a renewal comes first, because the core detaches the run and never makes its end call. That was wrong: `LostLeaseAsync` only detaches the run, and `RunJobAsync` still writes its outcome when the handler ends.
+  - Ways out: the core sends one end call after a detached run finishes, or the spec changes. The owner chose the first as **ST-097**, which found the call already made and closes this item.
 - **The spec answers to record with refiner-requirements:** open questions 1–5 (decisions 1–5), the refusal beside an active holder (decision 6), and the two-call re-creation (decision 7).
 - **Open question 6** (which slot holds the record under ShardByQueue) is untouched: the record shares the namespace's tag. It still blocks ST-064. ST-064 will also need the store-wide running and concurrency counters judged per tag: a partial loss of one slot that leaves those counters would count a re-created run twice.
 - **Not covered after a reset:**
@@ -503,7 +503,7 @@ Status: done (2026-12-03)
 - **A new namespace's first job id is now a time in microseconds, not 1** (decision 9).
 - **Rolling upgrades:** once a second layout version exists, an older node's restore after a flush records its own, lower version, and newer nodes report it until a restart migrates.
 - **The run memory's one-day horizon** (decision 8).
-- **A detached run's memory:** the core detaches a run whose renewal is refused and never ends it, so the store keeps that run until the horizon. ST-097 changes this.
+- **A detached run's memory:** the store keeps a run whose renewal is refused until its end gets a reply, or until the horizon when its handler never ends (corrected by ST-097: the core does end a detached run once its handler ends).
 - **Decorators:** a future decorator of the Redis store must forward `IResetRecordingStore`, as it must `IServerStore` and `IReseedingStore`, or the dashboard shows no reset and acknowledges nothing.
 
 ### Where to look hardest
