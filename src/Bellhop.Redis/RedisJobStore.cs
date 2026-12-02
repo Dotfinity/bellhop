@@ -18,8 +18,7 @@ namespace Bellhop.Redis;
 /// lifecycle: every change of a job's state, and every write of the shared processing controls, throttles and node
 /// registry, is one Lua script call, and resolves the continuations and batches of the jobs it finishes in that call; so
 /// is every write of a recurring job, with the occurrences it decides, and every write under the notification lease,
-/// which checks the lease in the same script. In this preview the evaluation of alert rules throws
-/// <see cref="NotSupportedException"/>, naming the member.
+/// which checks the lease in the same script; the transitions alert rules watch log their events in the same script.
 /// </para>
 /// <para>
 /// Every decision about time uses the server's clock, read with TIME once per store call and passed to the call's
@@ -384,8 +383,4 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
                 "script ran. Nothing was changed; try again.");
         }
     }
-
-    private static NotSupportedException NotRunningJobs([System.Runtime.CompilerServices.CallerMemberName] string member = "") =>
-        new($"The Redis store (Bellhop.Redis) does not support {member} yet: this preview runs jobs through their lifecycle, " +
-            $"but not what {member} does. Use another store, such as Bellhop.PostgreSql, where that is needed.");
 }

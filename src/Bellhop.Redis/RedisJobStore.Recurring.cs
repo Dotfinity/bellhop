@@ -338,6 +338,7 @@ internal sealed partial class RedisJobStore
             if (await plan.CompleteAsync().ConfigureAwait(false))
             {
                 var call = WriteRecurringCall(now, write, occurrences, plan, node);
+                await RecordNamespaceAsync(database, now).ConfigureAwait(false);
                 var reply = await RedisScripts.WriteRecurring.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
                 if (!IsStale(reply))
                 {
@@ -509,6 +510,7 @@ internal sealed partial class RedisJobStore
         call.Add(call.Key(_keys.State(JobState.Cancelled)));
         call.Add(call.Key(_keys.Finished(JobState.Cancelled)));
         call.Add(RetentionSeconds(_retention.Cancelled));
+        var alerts = call.Add(0);
         call.Add(read.Waiting.Count);
         foreach (var id in read.Waiting)
         {
@@ -531,6 +533,11 @@ internal sealed partial class RedisJobStore
             }
         }
 
+        call.Set(alerts, RedisText.Integer(AddAlertBlock(call)));
+        call.Add(call.Key(_keys.AlertEvents(AlertLogs.Starts)));
+        call.Add(call.Key(_keys.AlertReaders(AlertLogs.Starts)));
+        call.Add(call.Key(_keys.AlertEvents(AlertLogs.Misses)));
+        call.Add(call.Key(_keys.AlertReaders(AlertLogs.Misses)));
         return block;
     }
 

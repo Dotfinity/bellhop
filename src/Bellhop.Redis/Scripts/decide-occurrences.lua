@@ -1,7 +1,8 @@
 -- Decides a recurring job's occurrences outside a write of the job (Parts/occur.lua): creates one occurrence and decides
 -- it by its overlap policy, or starts the earliest waiting occurrence once nothing created before it holds it back, or,
 -- when the recurring job is no longer stored, skips its waiting occurrences as Removed.
--- KEYS: at the positions the arguments give.
+-- KEYS: at the positions the arguments give; the alert logs an occurrence's start is logged in (Parts/alert.lua) are
+-- store-wide keys, the rest the namespace's.
 -- ARGV[1] the call's time; ARGV[2] 'create' or 'start'; ARGV[3] and ARGV[4] the ARGV positions of the occurrence block
 -- (Parts/occur.lua) and the resolution block (Parts/resolve.lua); for 'create', ARGV[5] the ARGV position of the
 -- decision record; for 'start', ARGV[5] the KEYS position of the recurring job's hash, ARGV[6] the most occurrences to

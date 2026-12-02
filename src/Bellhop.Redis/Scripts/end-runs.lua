@@ -3,16 +3,19 @@
 -- the lease set and the counts of its queue, concurrency key and node, and enters the structures of its new state; a
 -- finished job gives up its unique key, resolves its awaiting continuations and moves its batch (Parts/resolve.lua),
 -- records its occurrence's outcome (Parts/outcome.lua), and, unless its batch keeps it, expires with every key of it
--- after its state's retention.
--- KEYS: at the positions the arguments give; the processing controls, running counts and concurrency counters are
--- store-wide keys, the rest the namespace's.
+-- after its state's retention. A dead-letter and a failed attempt are logged for the alert rules that watch them, and,
+-- while failure rates are counted, a success or failed attempt is counted for its job name (Parts/alert.lua).
+-- KEYS: at the positions the arguments give; the processing controls, running counts, concurrency counters, alert
+-- logs and failure-rate counts are store-wide keys, the rest the namespace's.
 -- ARGV[1] the call's time; ARGV[2] the number of jobs; ARGV[3] to ARGV[5] the retention, in whole seconds, of
 -- Succeeded, Cancelled and DeadLettered jobs; ARGV[6] to ARGV[21] the KEYS positions of the lease set, the Processing
 -- index, the running counts, the LongRunning counts, the cancel-requested set, the processing controls, the Enqueued,
 -- Succeeded, Failed, DeadLettered and Cancelled indexes, the finished sets of Succeeded, DeadLettered and Cancelled
 -- jobs, the retry set and the enqueued set; ARGV[22] the namespace's wake channel; ARGV[23] the controls channel;
 -- ARGV[24] and ARGV[25] the KEYS positions of the succeeded runs and the failed attempts; ARGV[26] the ARGV position of
--- the resolution block; ARGV[26 + j] the ARGV position r of job j's record.
+-- the resolution block; ARGV[27] the ARGV position a of the alert block (Parts/alert.lua), followed by a+2 and a+3 the
+-- KEYS positions of the dead-letters log and its readers, a+4 the KEYS position of the failure-rate totals, and a+5 the
+-- oldest minute a failure rate's window reaches back to; ARGV[27 + j] the ARGV position r of job j's record.
 -- A record: r the run's end, 'succeed', 'retry', 'dead', 'cancel', 'release' or 'recover'; r+1 the id; r+2 the lease
 -- token the run holds; r+3 to r+11 the KEYS positions of the job's hash, history, the node's working list for its
 -- queue, its concurrency counter ('0' without a key), its unique key ('0' without one), its result, its log, its ready
@@ -21,8 +24,10 @@
 -- r+17 the queue's wake channel; r+18 the node holding the lease; r+19 '1' for a LongRunning job; r+20 the KEYS
 -- position of the job's entries set; r+21 and r+22 the job's numbers among the parents and the batches of the
 -- resolution block ('0' when it is no member of a stored batch); r+23 to r+25 the KEYS positions of its recurring job's
--- occurrences hash, active set and outcome hash, or '0' three times for a job of no occurrence; r+26 the number of
--- parameters that replace the job's,
+-- occurrences hash, active set and outcome hash, or '0' three times for a job of no occurrence; r+26 and r+27 the KEYS
+-- positions of the failed-attempts log of the job's attempt number and its readers, or '0' twice for an end that fails
+-- no attempt; r+28 the KEYS position of the job name's failure-rate counts; r+29 the number of parameters that replace
+-- the job's,
 -- or '-' to keep them, then each key's field and its value; then the result: '' for none, 'json' with the JSON and its
 -- size, or 'dropped' with its size.
 -- Returns 'STALE', having changed nothing, when the continuations or batches the store read have changed; otherwise
@@ -53,16 +58,23 @@ if not resolve.verify() then
   return 'STALE'
 end
 
+local a = tonumber(ARGV[27])
+alert.read(a)
+local deadLog = tonumber(ARGV[a + 2])
+local deadReaders = tonumber(ARGV[a + 3])
+local rateTotals = tonumber(ARGV[a + 4])
+local counting = alert.counting()
+
 local moved = {}
 local controls = false
 
 for j = 1, count do
-  local r = tonumber(ARGV[26 + j])
+  local r = tonumber(ARGV[27 + j])
   local mode = ARGV[r]
   local id = ARGV[r + 1]
   local jk = tonumber(ARGV[r + 3])
   local hk = tonumber(ARGV[r + 4])
-  local fields = redis.call('HMGET', KEYS[jk], 'state', 'lease-token', 'cancel', 'lease-expires', 'attempt', 'max-attempts', 'seq')
+  local fields = redis.call('HMGET', KEYS[jk], 'state', 'lease-token', 'cancel', 'lease-expires', 'attempt', 'max-attempts', 'seq', 'name')
   local held = fields[1] == '2' and fields[2] == ARGV[r + 2]
   local cancel = fields[3] == '1'
   if held then
@@ -128,15 +140,15 @@ for j = 1, count do
     redis.call('HDEL', KEYS[jk], 'lease-owner', 'lease-token', 'lease-expires')
 
     -- The run's parameters replace the job's.
-    local f = r + 27
-    if ARGV[r + 26] ~= '-' then
+    local f = r + 30
+    if ARGV[r + 29] ~= '-' then
       local all = redis.call('HGETALL', KEYS[jk])
       for i = 1, #all, 2 do
         if string.sub(all[i], 1, 2) == 'p:' then
           redis.call('HDEL', KEYS[jk], all[i])
         end
       end
-      for _ = 1, tonumber(ARGV[r + 26]) do
+      for _ = 1, tonumber(ARGV[r + 29]) do
         redis.call('HSET', KEYS[jk], ARGV[f], ARGV[f + 1])
         f = f + 2
       end
@@ -171,6 +183,18 @@ for j = 1, count do
       local ek = tonumber(ARGV[r + 20])
       redis.call('ZADD', KEYS[ok], now, ARGV[r + 2])
       redis.call('SADD', KEYS[ek], 'run:' .. string.sub(ARGV[r + 2], #id + 2) .. ':' .. ended)
+    end
+
+    -- A release at shutdown, a cancellation and a lease's expiry end no failed attempt.
+    local failed = mode == 'retry' or mode == 'dead'
+    if failed and tonumber(ARGV[r + 26]) > 0 then
+      alert.log(tonumber(ARGV[r + 26]), tonumber(ARGV[r + 27]), id)
+    end
+    if target == '5' then
+      alert.log(deadLog, deadReaders, id)
+    end
+    if counting and (failed or mode == 'succeed') then
+      alert.count(rateTotals, tonumber(ARGV[r + 28]), fields[8], failed, ARGV[a + 5])
     end
 
     if target == '1' then

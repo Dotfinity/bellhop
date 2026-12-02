@@ -1,5 +1,6 @@
 using System.Globalization;
 using Bellhop.Jobs;
+using Bellhop.Notifications;
 using Bellhop.Storage;
 using StackExchange.Redis;
 
@@ -16,7 +17,7 @@ internal sealed partial class RedisJobStore
     [
         RedisJobFields.State, RedisJobFields.LeaseToken, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.ConcurrencyKey,
         RedisJobFields.UniqueKey, RedisJobFields.LeaseOwner, RedisJobFields.LongRunning, RedisJobFields.BatchId, RedisJobFields.Condition,
-        RedisJobFields.Recurring,
+        RedisJobFields.Recurring, RedisJobFields.Attempt, RedisJobFields.Name,
     ];
 
     private static readonly RedisValue Processing = ((int)JobState.Processing).ToString(CultureInfo.InvariantCulture);
@@ -306,6 +307,8 @@ internal sealed partial class RedisJobStore
                 fields[7] == "1",
                 fields[9].IsNull ? (string?)fields[8] : null,
                 (string?)fields[10],
+                (int)RedisText.ParseInteger((string)fields[11]!),
+                (string)fields[12]!,
                 middle);
 
     /// <summary>
@@ -368,6 +371,7 @@ internal sealed partial class RedisJobStore
         call.Add(call.Key(_keys.SucceededRuns));
         call.Add(call.Key(_keys.FailedAttempts));
         var block = call.Add(0);
+        var alerts = call.Add(0);
         var records = call.NextArgument;
         foreach (var _ in ends)
         {
@@ -402,6 +406,19 @@ internal sealed partial class RedisJobStore
             call.Add(parents[i]);
             call.Add(end.BatchId is { } batch ? plan.BatchNumber(batch) : 0);
             AddOccurrenceKeys(call, end.Recurring);
+            if (end.Mode is "retry" or "dead")
+            {
+                var log = AlertLogs.Failures(end.Attempt);
+                call.Add(call.Key(_keys.AlertEvents(log)));
+                call.Add(call.Key(_keys.AlertReaders(log)));
+            }
+            else
+            {
+                call.Add(0);
+                call.Add(0);
+            }
+
+            call.Add(call.Key(_keys.Rate(end.Name)));
             if (end.Parameters is { } parameters)
             {
                 call.Add(parameters.Count);
@@ -434,6 +451,11 @@ internal sealed partial class RedisJobStore
         }
 
         call.Set(block, RedisText.Integer(plan.Write(call, now, node, RetentionSeconds(_retention.Cancelled))));
+        call.Set(alerts, RedisText.Integer(AddAlertBlock(call)));
+        call.Add(call.Key(_keys.AlertEvents(AlertLogs.DeadLetters)));
+        call.Add(call.Key(_keys.AlertReaders(AlertLogs.DeadLetters)));
+        call.Add(call.Key(_keys.RateTotals));
+        call.Add(now - RedisText.Microseconds(NotificationRule.MaxDuration));
         arguments = call.Arguments;
         return call.Keys;
     }
@@ -489,6 +511,8 @@ internal sealed partial class RedisJobStore
         bool IsLongRunning,
         string? BatchId,
         string? Recurring,
+        int Attempt,
+        string Name,
         string Middle)
     {
         public IReadOnlyDictionary<string, string>? Parameters { get; init; }

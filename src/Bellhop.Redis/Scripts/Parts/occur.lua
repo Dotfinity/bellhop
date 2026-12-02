@@ -1,8 +1,9 @@
 -- Part of the scripts that decide a recurring job's occurrences (write-recurring and decide-occurrences): creates an
 -- occurrence and decides it by its overlap policy against the earlier ones, starts the earliest waiting one, and skips
--- the waiting ones. It uses Parts/resolve.lua, Parts/outcome.lua, Parts/cancel.lua and Parts/create.lua, which come
--- before it. An occurrence that starts gets a new Enqueued job, created from its create record as create-jobs creates
--- one, with the fields 'recurring' (the recurring job's name) and 'occurrence' (the occurrence's id).
+-- the waiting ones. It uses Parts/resolve.lua, Parts/outcome.lua, Parts/cancel.lua, Parts/create.lua and
+-- Parts/alert.lua, which come before it. An occurrence that starts gets a new Enqueued job, created from its create
+-- record as create-jobs creates one, with the fields 'recurring' (the recurring job's name) and 'occurrence' (the
+-- occurrence's id), and its start is logged with its lateness for the alert rules that watch late occurrences.
 -- The occurrence block, at ARGV position o: o the recurring job's name; o+1 to o+6 the KEYS positions of its
 -- occurrences hash, waiting set, active set and outcome hash, the namespace's set of recurring jobs with a waiting
 -- occurrence and its occurrence sequence counter; o+7 the KEYS position of the job sequence counter; o+8 the job
@@ -12,7 +13,9 @@
 -- o+13 and o+14 the ends of the Cancelled transitions, after the state the job came from, of a job cancelled for a later
 -- occurrence (reason Cancelled) and of an Unroutable one superseded (reason Superseded); o+15 and o+16 the KEYS
 -- positions of the Cancelled index and the finished set of Cancelled jobs; o+17 the retention of Cancelled jobs in
--- whole seconds; o+18 the number of waiting occurrences the store read, then their ids, oldest first; then the number
+-- whole seconds; o+18 the ARGV position a of the alert block (Parts/alert.lua), followed by a+2 to a+5 the KEYS
+-- positions of the occurrence starts' log and its readers and the misses' log and its readers; o+19 the number of
+-- waiting occurrences the store read, then their ids, oldest first; then the number
 -- of active occurrences it read, then for each, oldest first, its id and the ARGV position of its job's cancel record
 -- (Parts/cancel.lua), or '0' when its job is not stored.
 -- A decision record, at ARGV position d: d the overlap policy (0 Skip, 1 Queue, 2 Allow, 3 CancelPrevious); d+1 the most
@@ -60,7 +63,9 @@ function occur.read(o, creating)
   g.cancelledIndex = tonumber(ARGV[o + 15])
   g.finishedCancelled = tonumber(ARGV[o + 16])
   g.retention = ARGV[o + 17]
-  local a = o + 18
+  g.alertBlock = tonumber(ARGV[o + 18])
+  alert.read(g.alertBlock)
+  local a = o + 19
   local count = tonumber(ARGV[a])
   for i = 1, count do
     g.waiting[i] = ARGV[a + i]
@@ -153,6 +158,8 @@ local function occurStart(id, scheduled, r, cancellations)
   redis.call('ZADD', KEYS[ik], score, job)
   create.enqueue(r, jk, job)
   redis.call('RPUSH', KEYS[hk], '1:1' .. ARGV[r + 11] .. '~')
+  local lateness = string.format('%.0f', tonumber(ARGV[1]) - tonumber(scheduled))
+  alert.log(tonumber(ARGV[g.alertBlock + 2]), tonumber(ARGV[g.alertBlock + 3]), job .. ':' .. id .. ':' .. lateness .. ':' .. g.name)
   occurWake(g.channel)
   occurWake(ARGV[r + 12])
 

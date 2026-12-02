@@ -7,104 +7,15 @@ using Microsoft.Extensions.Time.Testing;
 namespace Bellhop.Redis.Tests;
 
 /// <summary>
-/// The Redis store is reached through IJobStore alone, with IJobIndex, reports a fixed capability set, and refuses every
-/// member it does not support yet by name, before it sends anything: the job lifecycle is supported, and what later
-/// changes add is refused; its store here points at a port where no server
+/// The Redis store is reached through IJobStore alone, with IJobIndex, reports a fixed capability set, and refuses
+/// transactional enqueue and a cancelled call before it sends anything; its store here points at a port where no server
 /// listens, so a member that tried to connect would fail with a connection error instead.
 /// </summary>
 public sealed class RedisStoreContractTests
 {
     private const string Unreachable = "127.0.0.1:1,connectTimeout=500,password=" + SecretScan.CanaryPassword;
 
-    private static readonly HashSet<string> Supported = new(StringComparer.Ordinal)
-    {
-        nameof(IJobStore.GetUtcNowAsync),
-        nameof(IJobStore.GetSchemaAsync),
-        nameof(IJobStore.MigrateAsync),
-        nameof(IJobStore.GetCapabilitiesAsync),
-        nameof(IJobStore.CreateJobInTransactionAsync),
-        nameof(IJobStore.CreateJobAsync),
-        nameof(IJobStore.CreateJobsAsync),
-        nameof(IJobStore.GetJobAsync),
-        nameof(IJobStore.GetJobHistoryAsync),
-        nameof(IJobStore.PromoteDueJobsAsync),
-        nameof(IJobStore.ClaimJobAsync),
-        nameof(IJobStore.ClaimJobByIdAsync),
-        nameof(IJobStore.RenewLeaseAsync),
-        nameof(IJobStore.MarkJobSucceededAsync),
-        nameof(IJobStore.MarkJobSucceededWithResultAsync),
-        nameof(IJobStore.GetJobResultAsync),
-        nameof(IJobStore.MarkJobFailedAsync),
-        nameof(IJobStore.CancelJobAsync),
-        nameof(IJobStore.GetCancellationRequestsAsync),
-        nameof(IJobStore.MarkJobCancelledAsync),
-        nameof(IJobStore.ReleaseJobAsync),
-        nameof(IJobStore.RecordDetachmentAsync),
-        nameof(IJobStore.RequeueJobAsync),
-        nameof(IJobStore.DeleteJobAsync),
-        nameof(IJobStore.RecoverExpiredLeasesAsync),
-        nameof(IJobStore.SetQueuePausedAsync),
-        nameof(IJobStore.SetQueueConcurrencyLimitAsync),
-        nameof(IJobStore.SetMaintenanceAsync),
-        nameof(IJobStore.GetProcessingControlsAsync),
-        nameof(IJobStore.SetConcurrencyKeyMaxAsync),
-        nameof(IJobStore.SetRateLimitAsync),
-        nameof(IJobStore.GetThrottlesAsync),
-        nameof(IJobStore.RecordHeartbeatAsync),
-        nameof(IJobStore.RecordNodeStoppedAsync),
-        nameof(IJobStore.GetNodesAsync),
-        nameof(IJobStore.ReturnUnroutableJobsAsync),
-        nameof(IJobStore.MarkUnroutableJobsAsync),
-        nameof(IJobStore.WaitForWorkAsync),
-        nameof(IJobStore.AppendJobLogAsync),
-        nameof(IJobStore.GetJobLogAsync),
-        nameof(IJobStore.SetJobProgressAsync),
-        nameof(IJobStore.AddJobTagAsync),
-        nameof(IJobIndex.AddAsync),
-        nameof(IJobIndex.RemoveAsync),
-        nameof(IJobIndex.QueryAsync),
-        nameof(IJobIndex.CountAsync),
-        nameof(IJobStore.QueryJobsAsync),
-        nameof(IJobStore.QueryDeadLetteredJobsAsync),
-        nameof(IJobStore.GetJobCountsAsync),
-        nameof(IJobStore.GetQueueDepthsAsync),
-        nameof(IJobStore.GetSchedulingLagAsync),
-        nameof(IJobStore.CreateContinuationAsync),
-        nameof(IJobStore.CreateChainAsync),
-        nameof(IJobStore.CreateBatchAsync),
-        nameof(IJobStore.GetBatchAsync),
-        nameof(IJobStore.RemoveExpiredJobsAsync),
-        nameof(IJobStore.RemoveExpiredBatchesAsync),
-        nameof(IJobStore.GetRecurringJobsAsync),
-        nameof(IJobStore.AddRecurringJobAsync),
-        nameof(IJobStore.CreateOccurrenceAsync),
-        nameof(IJobStore.StartWaitingOccurrencesAsync),
-        nameof(IJobStore.GetOccurrencesAsync),
-        nameof(IJobStore.GetLastOutcomeAsync),
-        nameof(IJobStore.GetDueRecurringJobsAsync),
-        nameof(IJobStore.WriteRecurringJobAsync),
-        nameof(IJobStore.GetRecurringMissesAsync),
-        nameof(IJobStore.RemoveExpiredRecurringMissesAsync),
-        nameof(IJobStore.TakeNotificationLeaseAsync),
-        nameof(IJobStore.RenewNotificationLeaseAsync),
-        nameof(IJobStore.ReleaseNotificationLeaseAsync),
-        nameof(IJobStore.GetNotificationLeaseAsync),
-        nameof(IJobStore.PublishNotificationRulesAsync),
-        nameof(IJobStore.GetNotificationRulesAsync),
-        nameof(IJobStore.CreateNotificationDeliveryAsync),
-        nameof(IJobStore.UpdateNotificationDeliveryAsync),
-        nameof(IJobStore.GetNotificationDeliveriesAsync),
-        nameof(IJobStore.GetDueNotificationDeliveriesAsync),
-        nameof(IJobStore.RequestNotificationTestAsync),
-        nameof(IJobStore.GetLatestNotificationDeliveriesAsync),
-        nameof(IJobStore.CreateRuleNotificationDeliveryAsync),
-        nameof(IJobStore.CreateNotificationDigestsAsync),
-    };
-
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
-
-    public static TheoryData<string> UnsupportedMembers => new(
-        StoreMethods().Select(m => m.Name).Where(n => !Supported.Contains(n)).Distinct());
 
     [Fact]
     [Trait("Req", "TECH-31")]
@@ -134,25 +45,6 @@ public sealed class RedisStoreContractTests
         references.Should().Contain("StackExchange.Redis");
         references.Where(n => n.Contains("Redis", StringComparison.OrdinalIgnoreCase) || n.Contains("Valkey", StringComparison.OrdinalIgnoreCase))
             .Should().Equal("StackExchange.Redis");
-    }
-
-    [Theory]
-    [Trait("Req", "TECH-31")]
-    [Trait("Req", "TECH-70")]
-    [MemberData(nameof(UnsupportedMembers))]
-    public async Task MemberNotSupportedYet_ThrowsNotSupported_NamingTheMember_BeforeAnyIo(string member)
-    {
-        await using var store = UnreachableStore();
-
-        foreach (var method in StoreMethods().Where(m => m.Name == member))
-        {
-            var failure = await CallAsync(store, method);
-
-            failure.Should().BeOfType<NotSupportedException>($"{method} does no I/O before it refuses");
-            failure!.Message.Should().Be(
-                $"The Redis store (Bellhop.Redis) does not support {member} yet: this preview runs jobs through their lifecycle, " +
-                $"but not what {member} does. Use another store, such as Bellhop.PostgreSql, where that is needed.");
-        }
     }
 
     [Fact]
@@ -212,9 +104,6 @@ public sealed class RedisStoreContractTests
 
     private static RedisJobStore UnreachableStore() =>
         new(new RedisConnection(Unreachable), new RedisStoreOptions(), new FakeTimeProvider(), NullLoggerFactory.Instance);
-
-    private static IEnumerable<MethodInfo> StoreMethods() =>
-        typeof(IJobStore).GetMethods().Concat(typeof(IJobStore).GetInterfaces().SelectMany(i => i.GetMethods()));
 
     /// <summary>Calls the member with default arguments; returns what it threw, synchronously or through its task.</summary>
     private static async Task<Exception?> CallAsync(IJobStore store, MethodInfo method, CancellationToken? ct = null)

@@ -2,10 +2,11 @@
 -- state, NextRunAt or definition gives it anew: only while the stored job still has the version read, the call's time
 -- is before the time it must land before, and, for a trigger, the maintenance pause is off and the NextRunAt read has
 -- come. A write that stops the job skips its waiting occurrences, and a trigger creates and decides its occurrences
--- (Parts/occur.lua), in the same step; a write that misses instants records them. Recurring job names are unique across
--- the store: the store-wide register of names says which namespace holds each.
--- KEYS: at the positions the arguments give; the register of names and the processing controls are store-wide keys,
--- the rest the namespace's.
+-- (Parts/occur.lua), in the same step; a write that misses instants records them, and logs the record for the alert
+-- rules that watch misses (Parts/alert.lua). Recurring job names are unique across the store: the store-wide register
+-- of names says which namespace holds each.
+-- KEYS: at the positions the arguments give; the register of names, the processing controls and the alert logs are
+-- store-wide keys, the rest the namespace's.
 -- ARGV[1] the call's time; ARGV[2] 'add' or 'write'; ARGV[3] the name; ARGV[4] the namespace; ARGV[5] to ARGV[10] the
 -- KEYS positions of the job's hash, the NextRunAt set, the namespace's set of recurring jobs, its version counter, the
 -- register of names and, for a trigger, the processing controls ('0' otherwise); ARGV[11] the version read ('' for an
@@ -111,6 +112,8 @@ if m > 0 then
   redis.call('HSET', KEYS[ok], id, now .. ';' .. table.concat(occurrences, ',') .. ';' .. ARGV[m + 4])
   redis.call('ZADD', KEYS[ik], id, id)
   redis.call('ZADD', KEYS[tk], now, id)
+  local ab = occur.alertBlock
+  alert.log(tonumber(ARGV[ab + 4]), tonumber(ARGV[ab + 5]), id .. ':' .. name)
   miss = { id, now }
 end
 

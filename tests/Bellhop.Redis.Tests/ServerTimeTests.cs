@@ -229,21 +229,23 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         }, [.. CountKeys], ["(10"], ""),
         ["write-recurring, a job added to an empty namespace"] = (RedisScripts.WriteRecurring, (_, _) => Task.CompletedTask,
             [.. RecurringKeys, .. OccurrenceKeys, "{default}:state:cancelled", "{default}:finished:cancelled", "{default}:state:awaiting",
-                "{default}:state:enqueued", "{default}:enqueued", "{default}:batches:finished"],
-            ["add", "nightly", "default", "1", "2", "3", "4", "5", "0", "", "", "", "", "1", "1796193056000000", "4", "27", "47", "0", "0",
+                "{default}:state:enqueued", "{default}:enqueued", "{default}:batches:finished", .. RecurringAlertKeys],
+            ["add", "nightly", "default", "1", "2", "3", "4", "5", "0", "", "", "", "", "1", "1796193056000000", "4", "27", "48", "0", "0",
                 "2", "state", "0", "next-run", "1796193056000000",
-                .. OccurrenceBlock("6", "0", "0", "13", "14"),
-                "0", "15", "16", "13", "14", "17", "18", "604800", "{default}:wake", Prefix, "0", "0"], "3 element(s)"),
+                .. OccurrenceBlock("6", "0", "0", "13", "14", "60"),
+                "0", "15", "16", "13", "14", "17", "18", "604800", "{default}:wake", Prefix, "0", "0",
+                .. AlertBlock("19")], "3 element(s)"),
         ["decide-occurrences, the first occurrence, which starts"] = (RedisScripts.DecideOccurrences, (_, _) => Task.CompletedTask,
             [.. OccurrenceKeys, Job1, Job1 + ":history", Job1 + ":entries", Job1 + ":continuations", "{default}:state:cancelled", "{default}:finished:cancelled",
                 "{default}:state:enqueued", Ready, Priorities, "{default}:enqueued", "{default}:queue:mail:jobs", "{default}:queues", "{default}:state:awaiting",
-                "{default}:batches:finished"],
-            ["create", "6", "55", "26",
-                .. OccurrenceBlock("1", "1", "8", "12", "13"),
-                "2", "1", "", "packed job", "31",
+                "{default}:batches:finished", .. RecurringAlertKeys],
+            ["create", "6", "56", "27",
+                .. OccurrenceBlock("1", "1", "8", "12", "13", "68"),
+                "2", "1", "", "packed job", "32",
                 "1", "0", "14", "15", "16", "17", "", "0", "", "0", "i", Middle, "{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "", "3000000000",
                 "0", "1", "18", "queue:mail:jobs", "19",
-                "0", "20", "14", "12", "13", "17", "21", "604800", "{default}:wake", Prefix, "0", "0"], "1 element(s)"),
+                "0", "20", "14", "12", "13", "17", "21", "604800", "{default}:wake", Prefix, "0", "0",
+                .. AlertBlock("22")], "1 element(s)"),
         ["remove-misses, one expired record and one not"] = (RedisScripts.RemoveMisses, async (db, p) =>
         {
             await db.SortedSetAddAsync(p + "{default}:misses", [new("1", 1), new("2", 2)]);
@@ -262,6 +264,31 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             NotificationKeys, ["digests", "another-token", "digest", "500"], ""),
         ["write-notification-delivery, a test of a rule never published"] = (RedisScripts.WriteNotificationDelivery, (_, _) => Task.CompletedTask,
             NotificationKeys, ["test", "node1", "dead-letters", "test"], ""),
+        ["record-namespace, a namespace recorded again"] = (RedisScripts.RecordNamespace, (db, p) => db.SetAddAsync(p + "{_shared}:namespaces", "default"),
+            ["{_shared}:namespaces"], ["default"], "1"),
+        ["evaluate-notification-rule, the first evaluation of a version"] = (RedisScripts.EvaluateNotificationRule, HeldLease,
+            [.. NotificationKeys, "{_shared}:alert-versions", "{_shared}:alert-events:dead-letters", "{_shared}:alert-readers:dead-letters",
+                "{_shared}:alert-marks:dead-letters"],
+            [LeaseToken, "events", "12:dead-letters1:0~~", "", "dead-letters", "1796193656000000", "1000", "1000", "1796192756000000", "",
+                "1", "e", "16", "17", "18", "0", "0", "0", "0"], "3 element(s)"),
+        ["evaluate-notification-rule, a dead-letter after the version's point"] = (RedisScripts.EvaluateNotificationRule, async (db, p) =>
+        {
+            await HeldLease(db, p);
+            await db.HashSetAsync(p + "{_shared}:alert-versions", "12:dead-letters1:0~~", "1:4:4:1796192756000000:");
+            await db.SortedSetAddAsync(p + "{_shared}:alert-readers:dead-letters", "1", 4);
+            await db.SortedSetAddAsync(p + "{_shared}:alert-events:dead-letters", "5:default:" + Id1, 5);
+        }, [.. NotificationKeys, "{_shared}:alert-versions", "{_shared}:alert-events:dead-letters", "{_shared}:alert-readers:dead-letters",
+                "{_shared}:alert-marks:dead-letters"],
+            [LeaseToken, "events", "12:dead-letters1:0~~", "1:4:4:1796192756000000:", "dead-letters", "1796193656000000", "1000", "1000", "1796192756000000", "",
+                "1", "e", "16", "17", "18", "5", "1", "5", "1", Id1, "0", "0"], "3 element(s)"),
+        ["evaluate-notification-rule, a version another evaluation moved"] = (RedisScripts.EvaluateNotificationRule, async (db, p) =>
+        {
+            await HeldLease(db, p);
+            await db.HashSetAsync(p + "{_shared}:alert-versions", "12:dead-letters1:0~~", "1:6:6:1796192756000000:");
+        }, [.. NotificationKeys, "{_shared}:alert-versions", "{_shared}:alert-events:dead-letters", "{_shared}:alert-readers:dead-letters",
+                "{_shared}:alert-marks:dead-letters"],
+            [LeaseToken, "events", "12:dead-letters1:0~~", "1:4:4:1796192756000000:", "dead-letters", "1796193656000000", "1000", "1000", "1796192756000000", "",
+                "1", "e", "16", "17", "18", "5", "0", "0", "0"], "STALE"),
         ["add-job-tag, tags changed since they were read"] = (RedisScripts.AddJobTag, async (db, p) =>
         {
             await ProcessingJob(db, p);
@@ -350,14 +377,25 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
 
     // The occurrence block of "nightly" with nothing waiting or active: its seven keys from KEYS[first] on, the number of
     // id slots and the KEYS position of the first, and the positions of the Cancelled index and finished set.
-    private static RedisValue[] OccurrenceBlock(string first, string slots, string firstSlot, string cancelled, string finished)
+    private static RedisValue[] OccurrenceBlock(string first, string slots, string firstSlot, string cancelled, string finished, string alerts)
     {
         var k = int.Parse(first, CultureInfo.InvariantCulture);
         return
         [
             "nightly", .. Enumerable.Range(k, 7).Select(i => (RedisValue)i.ToString(CultureInfo.InvariantCulture)), "0", slots, firstSlot, "",
-            "{default}:wake", AfterFrom, AfterFrom, cancelled, finished, "604800", "0", "0",
+            "{default}:wake", AfterFrom, AfterFrom, cancelled, finished, "604800", alerts, "0", "0",
         ];
+    }
+
+    // The store-wide keys the recurring scripts log alert events in, after their other keys.
+    private static string[] RecurringAlertKeys =>
+        ["{_shared}:notifications", "{_shared}:alert-events:starts", "{_shared}:alert-readers:starts", "{_shared}:alert-events:misses", "{_shared}:alert-readers:misses"];
+
+    // The recurring scripts' alert block: the notifications hash at KEYS[first], the namespace, and the four alert keys after it.
+    private static RedisValue[] AlertBlock(string first)
+    {
+        var k = int.Parse(first, CultureInfo.InvariantCulture);
+        return [first, "default", .. Enumerable.Range(k + 1, 4).Select(i => (RedisValue)i.ToString(CultureInfo.InvariantCulture))];
     }
 
     private static string[] CountKeys =>
@@ -400,7 +438,8 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         "{default}:state:cancelled", "{default}:finished:succeeded", "{default}:finished:dead-lettered", "{default}:finished:cancelled",
         "{default}:retry", "{default}:enqueued", Job1, Job1 + ":history", "{default}:queue:mail:working:node1", Job1 + ":result", Job1 + ":log",
         Ready, Priorities, "{default}:runs:succeeded", "{default}:runs:failed", Job1 + ":entries", "{default}:state:awaiting", "{default}:batches:finished",
-        Job1 + ":continuations",
+        Job1 + ":continuations", "{_shared}:notifications", "{_shared}:alert-events:dead-letters", "{_shared}:alert-readers:dead-letters",
+        "{_shared}:alert-rate-totals", "{_shared}:alert-rate:PlainJob",
     ];
 
     private static RedisValue[] ClaimArguments(string mode) =>
@@ -408,9 +447,11 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
 
     private static RedisValue[] EndArguments(string mode, string token) =>
         ["1", "604800", "604800", "2592000", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "{default}:wake", "{_shared}:controls",
-            "24", "25", "56", "28",
-            mode, Id1, token, "17", "18", "19", "0", "0", "20", "21", "22", "23", "mail", "0", Middle, "", "", "{default}:queue:mail:wake", "node1", "", "26", "1", "0", "0", "0", "0", "-", "",
-            .. Resolution("27", "7", "11", "14", "16", "28", "29")];
+            "24", "25", "60", "75", "29",
+            mode, Id1, token, "17", "18", "19", "0", "0", "20", "21", "22", "23", "mail", "0", Middle, "", "", "{default}:queue:mail:wake", "node1", "", "26", "1", "0", "0", "0", "0",
+            "0", "0", "34", "-", "",
+            .. Resolution("27", "7", "11", "14", "16", "28", "29"),
+            "30", "default", "31", "32", "33", "1793600000000000"];
 
     private static async Task EnqueuedJob(IDatabase db, string prefix)
     {

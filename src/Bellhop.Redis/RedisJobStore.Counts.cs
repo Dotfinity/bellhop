@@ -52,14 +52,20 @@ internal sealed partial class RedisJobStore
         ct.ThrowIfCancellationRequested();
 
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
-        var queues = (await database.SetMembersAsync(_keys.Queues).ConfigureAwait(false)).Select(q => (string)q!).ToList();
-        var priorities = queues.Select(q => database.SortedSetRangeByRankAsync(_keys.Priorities(q))).ToList();
+        return await QueueDepthsAsync(database, _keys).ConfigureAwait(false);
+    }
+
+    /// <summary>The Enqueued jobs of each of a namespace's queues that has any, from the lengths of its ready lists.</summary>
+    private static async Task<Dictionary<string, long>> QueueDepthsAsync(IDatabaseAsync database, RedisKeys keys)
+    {
+        var queues = (await database.SetMembersAsync(keys.Queues).ConfigureAwait(false)).Select(q => (string)q!).ToList();
+        var priorities = queues.Select(q => database.SortedSetRangeByRankAsync(keys.Priorities(q))).ToList();
         var lengths = new List<(string Queue, Task<long> Length)>();
         for (var i = 0; i < queues.Count; i++)
         {
             foreach (var priority in await priorities[i].ConfigureAwait(false))
             {
-                lengths.Add((queues[i], database.ListLengthAsync(_keys.Ready(queues[i], (int)RedisText.ParseInteger((string)priority!)))));
+                lengths.Add((queues[i], database.ListLengthAsync(keys.Ready(queues[i], (int)RedisText.ParseInteger((string)priority!)))));
             }
         }
 

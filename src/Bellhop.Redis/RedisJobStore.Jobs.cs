@@ -194,6 +194,7 @@ internal sealed partial class RedisJobStore
                 extended,
                 batch,
                 batchBased.IsNull ? 0 : RedisText.ParseInteger((string)batchBased!));
+            await RecordNamespaceAsync(database, now).ConfigureAwait(false);
             var reply = await RedisScripts.CreateJobs.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
             if (IsStale(reply))
             {

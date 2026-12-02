@@ -1,4 +1,5 @@
 using Bellhop.Nodes;
+using Bellhop.Notifications;
 using Bellhop.Storage;
 using StackExchange.Redis;
 
@@ -9,9 +10,10 @@ internal sealed partial class RedisJobStore
 {
     /// <summary>
     /// How long a node's record and its place among the heartbeats are kept after its last heartbeat: long after the
-    /// registry let it go, so what judges lost nodes can still read when it was last seen.
+    /// registry let it go, so the rules that watch lost nodes can still read when it was last seen and whether it stopped
+    /// cleanly: the longest NodeLostAfter an evaluation may give, and a day for the evaluation to come.
     /// </summary>
-    private static readonly TimeSpan NodeRecordKept = TimeSpan.FromDays(1);
+    private static readonly TimeSpan NodeRecordKept = NotificationRule.MaxDuration + TimeSpan.FromDays(1);
 
     /// <inheritdoc/>
     /// <remarks>
@@ -26,6 +28,7 @@ internal sealed partial class RedisJobStore
 
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        await RecordNamespaceAsync(database, now).ConfigureAwait(false);
         await RedisScripts.RecordHeartbeat.EvaluateAsync(
             database,
             [_keys.Nodes, _keys.NodeHeartbeats, _keys.Node(heartbeat.Node)],
