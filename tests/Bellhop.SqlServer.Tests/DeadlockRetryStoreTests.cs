@@ -10,9 +10,16 @@ namespace Bellhop.SqlServer.Tests;
 /// A call that runs again after losing the unique index counts the runs SQL Server chooses as deadlock victims apart:
 /// they do not use up its attempts at the key, and, as for every other write, the last of the store's few deadlock retries
 /// fails the call with the deadlock's own error rather than one saying the key kept changing. Every run is made a victim
-/// here: a session of the test locks job_transitions, so the run waits to write its transition while it holds its job,
-/// and the session then asks for the jobs table at a higher deadlock priority.
+/// here: a session of the test holds shared key-range locks over job_transitions, so the run waits to write its transition
+/// while it holds its job, and the session then asks for the jobs rows at a higher deadlock priority.
 /// </summary>
+/// <remarks>
+/// Only key locks are used. SQL Server partitions table locks on a machine with 16 or more schedulers: a TABLOCKX queued
+/// behind another waits on partition 0 alone, so it reserves nothing on the partition where the run's intent lock waits,
+/// and a run retried as the holder let go could take that partition first and finish. Shared range locks are compatible
+/// with each other, so the next round's session joins the current one's before it lets go, and the run never finds
+/// job_transitions free.
+/// </remarks>
 public sealed class DeadlockRetryStoreTests(SqlServerServer server)
 {
     // The store's deadlock retries: a call's fifth deadlock fails it.
@@ -46,7 +53,7 @@ public sealed class DeadlockRetryStoreTests(SqlServerServer server)
 
         var holder = await db.OpenAsync();
         var holding = await HoldAsync(holder);
-        await ExecuteAsync(holder, holding, LockTable("job_transitions"));
+        await ExecuteAsync(holder, holding, HoldTransitionInserts);
         var run = Call(store, call, finished);
         try
         {
@@ -59,31 +66,30 @@ public sealed class DeadlockRetryStoreTests(SqlServerServer server)
                     $"run {round} waits to write its transition",
                     TimeSpan.FromSeconds(60));
 
-                // The next session queues for job_transitions before this round's deadlock starts the next run, so it is
-                // granted the table before that run whichever table the run asks for first.
+                // The next session asks for the same shared range locks now. It queues behind the run's insert, and is
+                // granted them the moment the deadlock below removes that insert, before the next run starts.
                 SqlConnection? next = null;
                 SqlTransaction? nextTransaction = null;
-                Task? locking = null;
+                Task? joining = null;
                 if (round < MaxDeadlockAttempts)
                 {
                     next = await db.OpenAsync();
                     nextTransaction = await HoldAsync(next);
-                    locking = ExecuteAsync(next, nextTransaction, LockTable("job_transitions"));
+                    joining = ExecuteAsync(next, nextTransaction, HoldTransitionInserts);
                     var queued = next.ServerProcessId;
-                    // A session queued behind the run may be reported as blocked by the run rather than by the holder.
                     await Polling.UntilAsync(
                         async () => await db.ScalarAsync<int>($"SELECT COUNT(*) FROM sys.dm_exec_requests WHERE session_id = {queued} AND wait_type LIKE 'LCK[_]%'") > 0,
-                        "the next session waits for job_transitions");
+                        "the next session waits behind the run's insert");
                 }
 
-                await ExecuteAsync(holder, holding, LockTable("jobs"));
+                await ExecuteAsync(holder, holding, HoldJobs);
                 if (next is null)
                 {
                     break;
                 }
 
+                await joining!;
                 await holding.RollbackAsync(Ct);
-                await locking!;
                 await holding.DisposeAsync();
                 await holder.DisposeAsync();
                 (holder, holding) = (next, nextTransaction!);
@@ -138,7 +144,13 @@ public sealed class DeadlockRetryStoreTests(SqlServerServer server)
         return transaction;
     }
 
-    private static string LockTable(string table) => $"SELECT COUNT(*) FROM bellhop.{table} WITH (TABLOCKX, HOLDLOCK);";
+    // Shared range locks over every key of job_transitions' clustered index, the end of the range included: any insert waits
+    // for them, and sessions that hold them do not wait for each other.
+    private const string HoldTransitionInserts = "SELECT COUNT(*) FROM bellhop.job_transitions WITH (HOLDLOCK, ROWLOCK, INDEX(1));";
+
+    // Update and range locks over every key of jobs: waits for the run's written job, and once granted keeps the run's next
+    // try from writing one.
+    private const string HoldJobs = "SELECT COUNT(*) FROM bellhop.jobs WITH (UPDLOCK, HOLDLOCK, ROWLOCK, INDEX(1));";
 
     private static async Task ExecuteAsync(SqlConnection connection, SqlTransaction transaction, string sql)
     {
