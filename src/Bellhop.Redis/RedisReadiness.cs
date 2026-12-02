@@ -19,6 +19,13 @@ namespace Bellhop.Redis;
 /// is ready on that server while it stays a connected primary.
 /// </para>
 /// <para>
+/// On a Cluster (a server the client reports as <see cref="ServerType.Cluster"/>), the first primary may be a shard that
+/// holds none of the store's keys, so the check runs on the primary that owns the store's hash slot, the one every
+/// script and TIME of the store go to, and finds a slot owner the client reports disconnected or as a replica an outage,
+/// as above. The store is ready on it while it stays a connected primary and the slot still routes to it: a slot that
+/// moved, after a resharding or a failover the client learned of with no event, is another connection, checked in full.
+/// </para>
+/// <para>
 /// Each connection is a generation: a lost or restored interactive connection, a change of the multiplexer's
 /// configuration (a failover), a new multiplexer, and a checked server found disconnected or demoted to a replica, which
 /// the client reports with no event after a REPLICAOF, each start the next one, and make the store Connecting, also from
@@ -51,7 +58,8 @@ namespace Bellhop.Redis;
 /// server stops running scripts logs it once per generation, and every call fails until one does.
 /// </para>
 /// <para>
-/// Once the store is Ready, a call costs one field read and two property reads of the server, and no round trip.
+/// Once the store is Ready, a call costs one field read and two property reads of the server, and no round trip; on a
+/// Cluster also a lookup of the slot's owner in the client's slot map.
 /// Thread-safe; the event handlers never throw or block. The store's <see cref="RedisGeneration"/> switches Reconciling
 /// under its own lock, which is taken before this one: nothing here calls into it.
 /// </para>
@@ -62,6 +70,7 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
     private const int MaxChecks = 10;
 
     private readonly RedisConnection _connection;
+    private readonly RedisKey _route;
     private readonly ILogger _logger;
     private readonly Lock _gate = new();
     private IConnectionMultiplexer? _watched;
@@ -83,9 +92,14 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
     private bool _running;
     private bool _disposed;
 
-    public RedisReadiness(RedisConnection connection, ILogger logger)
+    /// <summary>Creates the gate of a store's connection.</summary>
+    /// <param name="connection">The store's connection.</param>
+    /// <param name="route">A name in the store's hash slot: on a Cluster, the check runs on the primary that owns it.</param>
+    /// <param name="logger">Where what the check finds is logged.</param>
+    public RedisReadiness(RedisConnection connection, RedisKey route, ILogger logger)
     {
         _connection = connection;
+        _route = route;
         _logger = logger;
     }
 
@@ -203,7 +217,7 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
     {
         var multiplexer = await _connection.GetMultiplexerAsync(ct).ConfigureAwait(false);
         var ready = Volatile.Read(ref _ready);
-        return ready is not null && ReferenceEquals(ready.Multiplexer, multiplexer) && IsConnectedPrimary(ready.Server)
+        return ready is not null && ReferenceEquals(ready.Multiplexer, multiplexer) && StillServes(ready)
             ? ready
             : await BecomeReadyAsync(multiplexer, ct).ConfigureAwait(false);
     }
@@ -219,13 +233,14 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
                 Follow(multiplexer);
                 if (_passedGeneration == _generation)
                 {
-                    if (_ready is { } ready && IsConnectedPrimary(ready.Server))
+                    if (_ready is { } ready && StillServes(ready))
                     {
                         return ready;
                     }
 
-                    // Demoted or disconnected with no event yet, as after a REPLICAOF: another connection, checked in full
-                    // again, since a server promoted back on the same open connection answers HELLO as it did before.
+                    // Demoted or disconnected with no event yet, as after a REPLICAOF, or no longer the owner of the store's
+                    // slot: another connection, checked in full again, since a server promoted back on the same open
+                    // connection answers HELLO as it did before.
                     NextGeneration();
                     _lastPassed = null;
                 }
@@ -322,7 +337,8 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
     /// </summary>
     private async Task<CheckedConnection?> CheckAsync(IConnectionMultiplexer multiplexer, long generation)
     {
-        var target = Primary(multiplexer);
+        var clustered = IsCluster(multiplexer);
+        var target = clustered ? SlotOwner(multiplexer) : Primary(multiplexer);
         var hello = await RedisServerProbe.ReadHelloAsync(target).ConfigureAwait(false);
         RequirePrimary(RedisServerProbe.Field(hello, "role"));
 
@@ -332,7 +348,8 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
             target,
             RedisServerProbe.Field(hello, "id"),
             RedisServerProbe.Field(hello, "role"),
-            target.GetCounters().Interactive.SocketCount);
+            target.GetCounters().Interactive.SocketCount,
+            clustered);
         Candidate? found;
         lock (_gate)
         {
@@ -459,6 +476,28 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
         return reconnecting ?? throw NoPrimary("found no primary among the servers its multiplexer knows");
     }
 
+    /// <summary>The primary that owns the store's hash slot on a Cluster, as the client's slot map gives it.</summary>
+    /// <exception cref="RedisConnectionException">The client knows no connected primary for the slot.</exception>
+    private IServer SlotOwner(IConnectionMultiplexer multiplexer)
+    {
+        var owner = multiplexer.GetServer(_route, flags: CommandFlags.DemandMaster);
+        return IsConnectedPrimary(owner)
+            ? owner
+            : throw NoPrimary($"found the owner of its hash slot on the Cluster, {owner.EndPoint}, disconnected or a replica");
+    }
+
+    private static bool IsCluster(IConnectionMultiplexer multiplexer) =>
+        multiplexer.GetServers().Any(static server => server.ServerType == ServerType.Cluster);
+
+    /// <summary>
+    /// Whether the store is still ready on the connection a check passed on: its server is a connected primary and, on a
+    /// Cluster, still the owner of the store's slot.
+    /// </summary>
+    private bool StillServes(CheckedConnection ready) =>
+        IsConnectedPrimary(ready.Server)
+        && (!ready.Clustered
+            || Equals(ready.Multiplexer.GetServer(_route, flags: CommandFlags.DemandMaster).EndPoint, ready.Server.EndPoint));
+
     /// <summary>Throws the outage of <see cref="NoPrimary"/> when the server answered with a role other than a primary's.</summary>
     private static void RequirePrimary(string? role)
     {
@@ -555,8 +594,9 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
     /// <param name="ConnectionId">HELLO's <c>id</c>; null when the server gave none.</param>
     /// <param name="Role">HELLO's <c>role</c>; null when the server gave none.</param>
     /// <param name="Sockets">How many sockets the client had opened to the server, reconnections included.</param>
+    /// <param name="Clustered">Whether the multiplexer is a Cluster's, so the server was chosen as the store's slot owner.</param>
     private sealed record CheckedConnection(
-        IConnectionMultiplexer Multiplexer, IServer Server, string? ConnectionId, string? Role, long Sockets)
+        IConnectionMultiplexer Multiplexer, IServer Server, string? ConnectionId, string? Role, long Sockets, bool Clustered)
     {
         public bool IsSameAs(CheckedConnection? other) =>
             ConnectionId is not null
