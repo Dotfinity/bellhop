@@ -29,7 +29,7 @@ public sealed class NamespaceUpgradeTests(PostgresServer server)
         await ReleaseBefore.HeartbeatAsync(db, "old-node-1", "PlainJob");
         await using var root = db.CreateStore();
 
-        (await root.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(13, 14, 15);
+        (await root.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(13, 14, 15, 16);
 
         var columns = await NamespaceColumnsAsync(db);
         columns.Should().BeEquivalentTo(

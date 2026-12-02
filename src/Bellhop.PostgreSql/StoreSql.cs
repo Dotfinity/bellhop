@@ -54,6 +54,35 @@ internal sealed class StoreSql
 
     private const string ThrottledSetting = "bellhop.throttled";
 
+    /// <summary>
+    /// The clock the throttle rules judge by, a CTE named clock: the statement's time, and the same in microseconds since
+    /// the epoch.
+    /// </summary>
+    public const string ThrottleClock = """
+        clock AS (
+            SELECT statement_timestamp() AS at, round(extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS us
+        )
+        """;
+
+    /// <summary>
+    /// The throttle rules ClaimJob, ClaimJobById and the alerts all judge: a concurrency key is full while its processing
+    /// jobs, <paramref name="count"/>, number its throttle row's Max, 1 when it has none.
+    /// </summary>
+    public static string KeyFull(string count, string throttle) => $"{count} >= coalesce({throttle}.concurrency_key_max, 1)";
+
+    /// <summary>
+    /// A rate-limit key's throttle row is exhausted while as many starts as its limit lie in its window, by the clock CTE
+    /// (<see cref="ThrottleClock"/>). <paramref name="s"/> is the quoted schema.
+    /// </summary>
+    public static string RateExhausted(string s, string throttle) => $"""
+        {throttle}.rate_limit IS NOT NULL
+            AND (SELECT count(*) FROM {s}.throttle_starts AS st
+                WHERE st.key = {throttle}.key AND st.started_at >= CASE WHEN {throttle}.sliding
+                    THEN clock.at - ({throttle}.window_ticks / 10 - 1) * interval '1 microsecond'
+                    ELSE timestamptz 'epoch' + (clock.us - clock.us % ({throttle}.window_ticks / 10)) * interval '1 microsecond' END
+            ) >= {throttle}.rate_limit
+        """;
+
     public StoreSql(string schema)
     {
         var s = SchemaName.Quote(schema);
@@ -337,24 +366,6 @@ internal sealed class StoreSql
         // value, which is a double before PostgreSQL 14, close enough to round to the exact count.
         var limitsLocked = $"coalesce(current_setting('{LimitsLockedSetting}', true), '') = 'on'";
 
-        // The throttle rules ClaimJob and ClaimJobById both judge. A concurrency key is full while its processing jobs
-        // number its throttle row's Max, 1 when it has none; a rate-limit key's throttle row is exhausted while as many
-        // starts as its limit lie in its window, by the clock CTE.
-        const string ThrottleClock = """
-            clock AS (
-                SELECT statement_timestamp() AS at, round(extract(epoch FROM statement_timestamp()) * 1000000)::bigint AS us
-            )
-            """;
-        static string KeyFull(string count, string throttle) => $"{count} >= coalesce({throttle}.concurrency_key_max, 1)";
-        string RateExhausted(string throttle) => $"""
-            {throttle}.rate_limit IS NOT NULL
-                AND (SELECT count(*) FROM {s}.throttle_starts AS st
-                    WHERE st.key = {throttle}.key AND st.started_at >= CASE WHEN {throttle}.sliding
-                        THEN clock.at - ({throttle}.window_ticks / 10 - 1) * interval '1 microsecond'
-                        ELSE timestamptz 'epoch' + (clock.us - clock.us % ({throttle}.window_ticks / 10)) * interval '1 microsecond' END
-                ) >= {throttle}.rate_limit
-            """;
-
         // A claimed job whose rate-limit key has a rate limit records a start, and the key keeps its latest rate_limit
         // starts. The delete cannot see the new start, which shares its snapshot, so it keeps one fewer.
         var recordStart = $"""
@@ -423,7 +434,7 @@ internal sealed class StoreSql
             ), exhausted_keys AS MATERIALIZED (
                 SELECT t.key
                 FROM {s}.throttles AS t, clock
-                WHERE {RateExhausted("t")}
+                WHERE {RateExhausted(s, "t")}
             ), long_running AS MATERIALIZED (
                 SELECT count(*) AS held
                 FROM {s}.jobs AS p
@@ -470,7 +481,7 @@ internal sealed class StoreSql
                     WHEN j.concurrency_key IS NOT NULL AND {KeyFull(
                         $"(SELECT count(*) FROM {s}.jobs AS p WHERE p.state = {processing} AND p.concurrency_key = j.concurrency_key)", "k")}
                         THEN {Number(JobClaimByIdOutcome.ConcurrencyKeyHeld)}
-                    WHEN r.key IS NOT NULL AND {RateExhausted("r")} THEN {Number(JobClaimByIdOutcome.RateLimitReached)}
+                    WHEN r.key IS NOT NULL AND {RateExhausted(s, "r")} THEN {Number(JobClaimByIdOutcome.RateLimitReached)}
                     ELSE {Number(JobClaimByIdOutcome.Claimed)} END AS outcome
                 FROM clock
                 LEFT JOIN {s}.jobs AS j ON j.id = @id AND j.namespace = @namespace
@@ -535,10 +546,10 @@ internal sealed class StoreSql
                 WHERE id = @id AND namespace = @namespace AND state = {processing} AND lease_token = @lease_token
                     AND (@retry_delay IS NULL OR now() + @retry_delay <= {MaxTime})
                     AND NOT (cancel_requested AND (@retry_delay IS NOT NULL OR @reason = {Number(JobTransitionReason.Timeout)}))
-                RETURNING id, state, occurrence_id
+                RETURNING id, state, occurrence_id, attempt
             ), {RecordOutcomes("done")}, recorded AS (
-                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason, exception_type, message, stack_trace)
-                SELECT id, {processing}, state, now(), @node, @reason, @exception_type, @message, @stack_trace FROM done
+                INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason, exception_type, message, stack_trace, attempt)
+                SELECT id, {processing}, state, now(), @node, @reason, @exception_type, @message, @stack_trace, attempt FROM done
             )
             SELECT @retry_delay IS NULL OR now() + @retry_delay <= {MaxTime} AS fits, done.id
             FROM (SELECT 1) AS one LEFT JOIN done ON true
@@ -776,8 +787,10 @@ internal sealed class StoreSql
             VALUES (@node, @names, jsonb_object(@recurring_keys, @recurring_values), now(), @namespace)
             ON CONFLICT (node) DO UPDATE
             SET names = excluded.names, recurring_jobs = excluded.recurring_jobs, last_heartbeat_at = excluded.last_heartbeat_at,
-                namespace = excluded.namespace
+                namespace = excluded.namespace, stopped_at = NULL
             """;
+
+        RecordNodeStopped = $"UPDATE {s}.nodes SET stopped_at = now() WHERE node = @node";
 
         ReturnUnroutableJobs = $"""
             WITH parked AS (
@@ -835,11 +848,12 @@ internal sealed class StoreSql
 
         // The namespace's nodes, and every node of a release before namespaces, which records none: a node refuses to
         // start in a namespace other than the default beside a live one of those. A starting node may read the nodes
-        // before it migrates, so the read works on a schema from before the column too, where no node records one.
+        // before it migrates, so the read works on a schema from before either column too, where no node records one.
         GetNodes = $"""
-            SELECT node, names, recurring_jobs::text, last_heartbeat_at, recorded.namespace
+            SELECT node, names, recurring_jobs::text, last_heartbeat_at, recorded.namespace, recorded.stopped_at
             FROM {s}.nodes AS n
-            CROSS JOIN LATERAL (SELECT to_jsonb(n) ->> 'namespace' AS namespace) AS recorded
+            CROSS JOIN LATERAL (
+                SELECT to_jsonb(n) ->> 'namespace' AS namespace, (to_jsonb(n) ->> 'stopped_at')::timestamptz AS stopped_at) AS recorded
             WHERE recorded.namespace = @namespace OR recorded.namespace IS NULL
             ORDER BY node
             """;
@@ -1760,6 +1774,8 @@ internal sealed class StoreSql
 
     public string RecordHeartbeat { get; }
 
+    public string RecordNodeStopped { get; }
+
     public string ReturnUnroutableJobs { get; }
 
     public string LockNodesAgainstHeartbeats { get; }
@@ -1935,6 +1951,7 @@ internal sealed class StoreSql
     private static string StoreIdOf(string jobId) =>
         $"CASE WHEN length({jobId}) = 19 AND {jobId} ~ '^[0-9]+$' AND {jobId} COLLATE \"C\" <= '9223372036854775807' THEN {jobId}::bigint END";
 
-    private static string Number<T>(T value)
+    /// <summary>An enum value as the number a statement's text names it by.</summary>
+    public static string Number<T>(T value)
         where T : struct, Enum => Convert.ToInt32(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
 }

@@ -27,6 +27,12 @@ public sealed class NodeRecord
     public required DateTimeOffset LastHeartbeatAt { get; init; }
 
     /// <summary>
+    /// Gets when the node recorded that it stopped cleanly, by the store's clock, after its latest heartbeat; null while
+    /// it has not, and for a node of a release that records no stop. A node that stopped cleanly is not reported lost.
+    /// </summary>
+    public DateTimeOffset? StoppedAt { get; init; }
+
+    /// <summary>
     /// Whether the node still counts as alive at <paramref name="storeTime"/>: less than
     /// <paramref name="nodeLostAfter"/> has passed since its latest heartbeat. At exactly that much it is lost.
     /// </summary>

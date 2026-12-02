@@ -1968,4 +1968,92 @@ public interface IJobStore : IJobIndex
     /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct);
+
+    /// <summary>
+    /// Evaluates a rule for the node that holds the notification lease under the given token: finds what the rule fires
+    /// for now and creates its deliveries, each decided as <see cref="CreateRuleNotificationDeliveryAsync"/> decides one,
+    /// with the rule's name, the subject, the rule's <see cref="NotificationRule.Cooldown"/> and the evaluation's
+    /// <see cref="NotificationEvaluation.MaxDeliveriesPerCooldown"/>. Reads every namespace of the store, as the
+    /// notification lease, cooldowns and deliveries are the whole store's: one lease holder alerts for every application
+    /// that shares the store.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <see cref="NotificationTrigger.DeadLettered"/>, <see cref="NotificationTrigger.RepeatedFailures"/>,
+    /// <see cref="NotificationTrigger.RecurringLate"/> (an occurrence missed or started late) and
+    /// <see cref="NotificationTrigger.NodeLost"/> watch events, each of which happens once. Their rule is known by its
+    /// version: its name, trigger, threshold and tolerance, compared exactly; its channel, template, window and cooldown
+    /// are not part of it. An evaluation of a version the store has no record of records it, starting at the store's
+    /// present, and creates nothing: every event the store recorded before is before its start, and is never alerted by
+    /// that version (<see cref="NotificationEvaluationResult.Started"/>). An evaluation of a recorded version reads its
+    /// events after the point it reached, oldest first, at most <see cref="NotificationEvaluation.MaxFirings"/> of each
+    /// kind it watches, and moves that point past every one it read. For each, unless the event is already marked
+    /// delivered for the rule's name, by any version, it creates the delivery and marks the event delivered for that name,
+    /// so a name alerts an event at most once whichever node or version evaluates it; the mark stays when the delivery is
+    /// suppressed. A version that comes back after an edit or a removal alerts what happened while it was away. An event
+    /// whose job was removed (by retention or a delete) before an evaluation found it is not alerted.
+    /// </para>
+    /// <para>
+    /// The events: every transition into <see cref="JobState.DeadLettered"/>, the job's id as the subject; every
+    /// failed attempt, a transition with reason <see cref="JobTransitionReason.Failed"/>,
+    /// <see cref="JobTransitionReason.AttemptsExhausted"/>, <see cref="JobTransitionReason.RetryDeclined"/>,
+    /// <see cref="JobTransitionReason.PermanentFailure"/>, <see cref="JobTransitionReason.Timeout"/> or
+    /// <see cref="JobTransitionReason.InlineFailure"/>, whose attempt number is the rule's threshold, the job's id as the
+    /// subject (a lease expiry, a release at shutdown and a cancellation end no failed attempt, and a requeue starts the
+    /// count again); every record of missed instants (<see cref="GetRecurringMissesAsync"/>), and every occurrence whose
+    /// job was created more than the rule's tolerance after the occurrence's due time, the recurring job's name as the
+    /// subject; and every node whose latest heartbeat is at least the evaluation's
+    /// <see cref="NotificationEvaluation.NodeLostAfter"/> old and that recorded no clean stop after it
+    /// (<see cref="RecordNodeStoppedAsync"/>), the node's id as the subject, once per heartbeat it went silent after. Only
+    /// nodes that send heartbeats, worker nodes, can be reported lost.
+    /// </para>
+    /// <para>
+    /// <see cref="NotificationTrigger.FailureRate"/>, <see cref="NotificationTrigger.QueueDepth"/>,
+    /// <see cref="NotificationTrigger.ThrottleStarved"/> and RecurringLate's occurrences that have not started watch
+    /// conditions, read again at every evaluation, which fire for each subject they hold for: a job name whose failed
+    /// attempts are more than the threshold, a fraction, of its ended attempts (succeeded or failed) in the rule's window;
+    /// a queue with more Enqueued jobs than the threshold, in every namespace, whether the queue is paused or not; a
+    /// throttle key that is at its limit (a concurrency key with as many processing jobs as its Max, a rate-limit key
+    /// with as many starts in its window as its limit) while a job held back by it, in a queue that is not paused, has
+    /// waited Enqueued longer than the tolerance, which nothing does while the maintenance pause is on; and a recurring job
+    /// that is not paused or orphaned whose next run, or one of whose waiting occurrences, is due more than the tolerance
+    /// before the store's time. A condition records nothing for a subject whose cooldown is open, or that the cap already
+    /// suppressed in the rule's open rule cooldown, so a lasting condition is alerted again once per cooldown, and again at
+    /// once after a delivery fails. The subjects are read in a stable order, at most MaxFirings of them that are not
+    /// skipped. RecurringLate's condition is evaluated after its events, and not by the evaluation that records the version.
+    /// </para>
+    /// <para>
+    /// The lease check, the reads, the deliveries, the marks and the version's progress are one atomic step against every
+    /// other lease-checked write, so a holder that lost the lease while it evaluated changes nothing, and two evaluations
+    /// never deliver one event twice for a name.
+    /// </para>
+    /// </remarks>
+    /// <param name="leaseToken">The token of the lease the evaluating node holds.</param>
+    /// <param name="evaluation">The rule and the node's settings.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// What the evaluation did: whether it started the rule's version, the deliveries it created in creation order, and
+    /// whether it stopped at MaxFirings with more to read. Null, with nothing changed, when the lease is not held under
+    /// the token.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="evaluation"/>, its rule or <paramref name="leaseToken"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The rule is not valid, the cap is less than 1, NodeLostAfter is not more than zero and at most
+    /// <see cref="NotificationRule.MaxDuration"/>, or MaxFirings is not from 1 to
+    /// <see cref="NotificationEvaluation.MaxFiringsLimit"/>.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct);
+
+    /// <summary>
+    /// Records, by the store's clock, that the node stopped cleanly, so a rule that watches nodes does not report it lost;
+    /// its next heartbeat (<see cref="RecordHeartbeatAsync"/>) clears the record. Does nothing for a node the store has no
+    /// record of.
+    /// </summary>
+    /// <param name="node">The id of the node that stopped.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="node"/> is not a node id every store can keep.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task RecordNodeStoppedAsync(string node, CancellationToken ct);
 }

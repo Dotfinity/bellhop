@@ -475,6 +475,11 @@ internal sealed class DisposableJobStore(StoreCapabilities capabilities = StoreC
     public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<NotificationDelivery>?>(null);
 
+    public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct) =>
+        Task.FromResult<NotificationEvaluationResult?>(null);
+
+    public Task RecordNodeStoppedAsync(string node, CancellationToken ct) => Task.CompletedTask;
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => Task.FromResult(false);
 
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => Task.FromResult(false);

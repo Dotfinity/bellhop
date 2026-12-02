@@ -914,6 +914,11 @@ public sealed class EnqueueTests
         public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct) =>
             _inner.CreateNotificationDigestsAsync(leaseToken, ct);
 
+        public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct) =>
+            _inner.EvaluateNotificationRuleAsync(leaseToken, evaluation, ct);
+
+        public Task RecordNodeStoppedAsync(string node, CancellationToken ct) => _inner.RecordNodeStoppedAsync(node, ct);
+
         public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => _inner.SetConcurrencyKeyMaxAsync(key, max, ct);
 
         public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => _inner.SetRateLimitAsync(key, limit, ct);

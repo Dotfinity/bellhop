@@ -1236,6 +1236,12 @@ public sealed class InMemoryJobStore : IJobStore
                     RecordedAt = now,
                 };
                 _misses.Add(miss.Id, miss);
+                var recorded = miss;
+                _shared.Events.Add(NotificationTrigger.RecurringLate, _shared.Events.Misses, position =>
+                    new AlertEvent(position, _namespace, string.Create(CultureInfo.InvariantCulture, $"miss:{recorded.Id}"), read.Name)
+                    {
+                        MissId = recorded.Id,
+                    });
             }
 
             return Task.FromResult<RecurringJobWriteResult?>(new RecurringJobWriteResult(written, decisions, miss));
@@ -1668,47 +1674,8 @@ public sealed class InMemoryJobStore : IJobStore
         lock (_shared.Gate)
         {
             var now = Now();
-            if (HeldNotificationLease(now, leaseToken) is not { } held)
-            {
-                return Task.FromResult<NotificationDelivery?>(null);
-            }
-
-            var cooldownEndsAt = Later(now, firing.Cooldown, "the cooldown");
-            var subjectKey = (firing.Rule, firing.Subject);
-            var ruleCooldown = _shared.LatestRuleCooldowns.GetValueOrDefault(firing.Rule) is { } latest && IsOpen(latest, now) ? latest : null;
-            var duplicate = _shared.SubjectCooldowns.TryGetValue(subjectKey, out var opener) && IsOpen(opener, now);
-            var capped = !duplicate && ruleCooldown is not null && ruleCooldown.CreatedPending.Count >= firing.MaxDeliveriesPerCooldown;
-            var created = new NotificationDelivery
-            {
-                Id = ++_shared.LastDeliveryId,
-                Rule = firing.Rule,
-                Subject = firing.Subject,
-                State = duplicate || capped ? NotificationDeliveryState.Suppressed : NotificationDeliveryState.Pending,
-                IsCapped = capped,
-                CreatedAt = now,
-                UpdatedAt = now,
-                Node = held.Node,
-                NextAttemptAt = now,
-            };
-            _shared.Deliveries.Add(created.Id, created);
-            if (capped)
-            {
-                ruleCooldown!.Cap(firing.Subject);
-            }
-            else if (!duplicate)
-            {
-                if (ruleCooldown is null)
-                {
-                    ruleCooldown = new RuleCooldown(++_shared.LastRuleCooldownId, firing.Rule, cooldownEndsAt);
-                    _shared.RuleCooldowns.Add(ruleCooldown.Id, ruleCooldown);
-                    _shared.LatestRuleCooldowns[firing.Rule] = ruleCooldown;
-                }
-
-                ruleCooldown.CreatedPending.Add(created.Id);
-                _shared.SubjectCooldowns[subjectKey] = new SubjectCooldown(created.Id, cooldownEndsAt);
-            }
-
-            return Task.FromResult<NotificationDelivery?>(created);
+            return Task.FromResult(
+                HeldNotificationLease(now, leaseToken) is { } held ? CreateRuleDelivery(firing, now, held.Node) : null);
         }
     }
 
@@ -1769,6 +1736,89 @@ public sealed class InMemoryJobStore : IJobStore
             }
 
             return Task.FromResult<IReadOnlyList<NotificationDelivery>?>(digests);
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// This store logs the events from the moment a version of a rule that watches them is recorded, and drops them
+    /// once every such version has read past them. A condition is read from every namespace's jobs, nodes and recurring
+    /// jobs at each evaluation; a failure rate is counted exactly over the window from the jobs' histories.
+    /// </remarks>
+    public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct)
+    {
+        NotificationEvaluation.Validate(evaluation, nameof(evaluation));
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            var now = Now();
+            if (HeldNotificationLease(now, leaseToken) is not { } held)
+            {
+                return Task.FromResult<NotificationEvaluationResult?>(null);
+            }
+
+            var rule = evaluation.Rule;
+            var lostAt = evaluation.NodeLostAfter < now - DateTimeOffset.MinValue ? now - evaluation.NodeLostAfter : DateTimeOffset.MinValue;
+            var deliveries = new List<NotificationDelivery>();
+            var more = false;
+            if (NotificationEvaluation.WatchesEvents(rule.Trigger))
+            {
+                var events = _shared.Events;
+                var key = new RuleVersionKey(rule.Name, rule.Trigger, rule.Threshold, rule.Tolerance);
+                if (!events.Versions.TryGetValue(key, out var version))
+                {
+                    events.Versions.Add(key, new RuleVersion(events.LastPosition, lostAt));
+                    events.Watch(rule.Trigger);
+                    return Task.FromResult<NotificationEvaluationResult?>(
+                        new NotificationEvaluationResult { Started = true, Deliveries = [], More = false });
+                }
+
+                var firing = new Firing(evaluation, held.Node, now, deliveries);
+                more = rule.Trigger switch
+                {
+                    NotificationTrigger.DeadLettered => FireLogged(firing, version, events.DeadLetters, isStart: false, static _ => true, static _ => true),
+                    NotificationTrigger.RepeatedFailures => FireLogged(
+                        firing, version, events.FailedAttempts, isStart: false, e => e.Attempt == rule.Threshold, static _ => true),
+                    NotificationTrigger.RecurringLate => FireLogged(firing, version, events.Misses, isStart: false, static _ => true, static _ => true)
+                        | FireLogged(firing, version, events.OccurrenceStarts, isStart: true, static _ => true, e => e.Lateness > rule.Tolerance),
+                    _ => FireLostNodes(firing, version, lostAt),
+                };
+            }
+
+            if (!more && NotificationEvaluation.WatchesConditions(rule.Trigger))
+            {
+                more = FireConditions(new Firing(evaluation, held.Node, now, deliveries));
+            }
+
+            return Task.FromResult<NotificationEvaluationResult?>(
+                new NotificationEvaluationResult { Started = false, Deliveries = deliveries, More = more });
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task RecordNodeStoppedAsync(string node, CancellationToken ct)
+    {
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            if (_shared.Nodes.TryGetValue(node, out var record))
+            {
+                _shared.Nodes[node] = new NodeRecord
+                {
+                    Node = record.Node,
+                    Names = record.Names,
+                    RecurringJobs = record.RecurringJobs,
+                    Namespace = record.Namespace,
+                    LastHeartbeatAt = record.LastHeartbeatAt,
+                    StoppedAt = Now(),
+                };
+            }
+
+            return Task.CompletedTask;
         }
     }
 
@@ -2932,6 +2982,354 @@ public sealed class InMemoryJobStore : IJobStore
             ? lease
             : null;
 
+    /// <summary>
+    /// Creates the delivery of a rule's firing for a subject, Suppressed as a duplicate while the subject cooldown is
+    /// open, else Suppressed by the cap while the open rule cooldown is full, else Pending, opening the cooldowns.
+    /// </summary>
+    private NotificationDelivery CreateRuleDelivery(NotificationFiring firing, DateTimeOffset now, string node)
+    {
+        var cooldownEndsAt = Later(now, firing.Cooldown, "the cooldown");
+        var subjectKey = (firing.Rule, firing.Subject);
+        var ruleCooldown = _shared.LatestRuleCooldowns.GetValueOrDefault(firing.Rule) is { } latest && IsOpen(latest, now) ? latest : null;
+        var duplicate = _shared.SubjectCooldowns.TryGetValue(subjectKey, out var opener) && IsOpen(opener, now);
+        var capped = !duplicate && ruleCooldown is not null && ruleCooldown.CreatedPending.Count >= firing.MaxDeliveriesPerCooldown;
+        var created = new NotificationDelivery
+        {
+            Id = ++_shared.LastDeliveryId,
+            Rule = firing.Rule,
+            Subject = firing.Subject,
+            State = duplicate || capped ? NotificationDeliveryState.Suppressed : NotificationDeliveryState.Pending,
+            IsCapped = capped,
+            CreatedAt = now,
+            UpdatedAt = now,
+            Node = node,
+            NextAttemptAt = now,
+        };
+        _shared.Deliveries.Add(created.Id, created);
+        if (capped)
+        {
+            ruleCooldown!.Cap(firing.Subject);
+        }
+        else if (!duplicate)
+        {
+            if (ruleCooldown is null)
+            {
+                ruleCooldown = new RuleCooldown(++_shared.LastRuleCooldownId, firing.Rule, cooldownEndsAt);
+                _shared.RuleCooldowns.Add(ruleCooldown.Id, ruleCooldown);
+                _shared.LatestRuleCooldowns[firing.Rule] = ruleCooldown;
+            }
+
+            ruleCooldown.CreatedPending.Add(created.Id);
+            _shared.SubjectCooldowns[subjectKey] = new SubjectCooldown(created.Id, cooldownEndsAt);
+        }
+
+        return created;
+    }
+
+    /// <summary>Creates the delivery of the evaluated rule's firing for a subject, and adds it to the evaluation's.</summary>
+    private void Fire(Firing firing, string subject)
+    {
+        var rule = firing.Evaluation.Rule;
+        firing.Deliveries.Add(CreateRuleDelivery(
+            new NotificationFiring
+            {
+                Rule = rule.Name,
+                Subject = subject,
+                Cooldown = rule.Cooldown,
+                MaxDeliveriesPerCooldown = firing.Evaluation.MaxDeliveriesPerCooldown,
+            },
+            firing.Now,
+            firing.Node));
+    }
+
+    /// <summary>
+    /// Fires the rule for the events of one log after the version's point, oldest first: reads at most MaxFirings events
+    /// that <paramref name="isEvent"/> accepts, and for each that <paramref name="fires"/> accepts, whose job or record is
+    /// still stored and that is not yet delivered for the rule's name, marks it delivered and creates its delivery. Moves
+    /// the point past every event read, to the store's present when fewer than MaxFirings were read, and drops the events
+    /// every version of the trigger has read past.
+    /// </summary>
+    /// <returns>Whether MaxFirings events were read, so more may wait.</returns>
+    private bool FireLogged(
+        Firing firing, RuleVersion version, List<AlertEvent> log, bool isStart, Func<AlertEvent, bool> isEvent, Func<AlertEvent, bool> fires)
+    {
+        var events = _shared.Events;
+        var rule = firing.Evaluation.Rule;
+        var after = isStart ? version.StartPosition : version.Position;
+        var read = 0;
+        var reached = after;
+        for (var i = log.FindIndex(e => e.Position > after); i >= 0 && i < log.Count && read < firing.Evaluation.MaxFirings; i++)
+        {
+            var found = log[i];
+            if (!isEvent(found))
+            {
+                continue;
+            }
+
+            read++;
+            reached = found.Position;
+            if (fires(found) && IsStored(found) && events.Delivered.Add((rule.Name, found.Key)))
+            {
+                Fire(firing, found.Subject);
+            }
+        }
+
+        var more = read == firing.Evaluation.MaxFirings;
+        if (!more)
+        {
+            reached = events.LastPosition;
+        }
+
+        if (isStart)
+        {
+            version.StartPosition = reached;
+            events.Prune(rule.Trigger, log, static v => v.StartPosition);
+        }
+        else
+        {
+            version.Position = reached;
+            events.Prune(rule.Trigger, log, static v => v.Position);
+        }
+
+        return more;
+    }
+
+    /// <summary>Whether the job, or the record of missed instants, an event belongs to is still stored.</summary>
+    private bool IsStored(AlertEvent found)
+    {
+        var store = _shared.Stores[found.Namespace];
+        return found.MissId is { } miss ? store._misses.ContainsKey(miss) : found.JobId is { } id && store._jobs.ContainsKey(id);
+    }
+
+    /// <summary>
+    /// Fires the rule for the nodes that went silent after the version's point: their latest heartbeat is at or before
+    /// <paramref name="lostAt"/> and they recorded no clean stop after it; at most MaxFirings, by heartbeat and node id.
+    /// </summary>
+    /// <returns>Whether MaxFirings nodes were read, so more may wait.</returns>
+    private bool FireLostNodes(Firing firing, RuleVersion version, DateTimeOffset lostAt)
+    {
+        var events = _shared.Events;
+        var (at, after) = version.Nodes;
+        var lost = _shared.Nodes.Values
+            .Where(n => n.StoppedAt is null && n.LastHeartbeatAt <= lostAt
+                && (n.LastHeartbeatAt > at || (n.LastHeartbeatAt == at && after is not null && string.CompareOrdinal(n.Node, after) > 0)))
+            .OrderBy(n => n.LastHeartbeatAt)
+            .ThenBy(n => n.Node, StringComparer.Ordinal)
+            .Take(firing.Evaluation.MaxFirings)
+            .ToList();
+        foreach (var node in lost)
+        {
+            var key = string.Create(CultureInfo.InvariantCulture, $"node:{node.Node}@{node.LastHeartbeatAt.UtcTicks}");
+            if (events.Delivered.Add((firing.Evaluation.Rule.Name, key)))
+            {
+                Fire(firing, node.Node);
+            }
+        }
+
+        var more = lost.Count == firing.Evaluation.MaxFirings;
+        if (more)
+        {
+            version.Nodes = (lost[^1].LastHeartbeatAt, lost[^1].Node);
+        }
+        else if (lostAt >= at)
+        {
+            version.Nodes = (lostAt, null);
+        }
+
+        return more;
+    }
+
+    /// <summary>
+    /// Fires the rule for each subject its condition holds for now, in ordinal order, skipping one whose subject
+    /// cooldown is open or that the cap already suppressed in the open rule cooldown; at most MaxFirings.
+    /// </summary>
+    /// <returns>Whether MaxFirings subjects were fired, so more may wait.</returns>
+    private bool FireConditions(Firing firing)
+    {
+        var rule = firing.Evaluation.Rule;
+        var subjects = rule.Trigger switch
+        {
+            NotificationTrigger.FailureRate => FailingJobNames(rule.Window!.Value, rule.Threshold!.Value, firing.Now),
+            NotificationTrigger.QueueDepth => DeepQueues(rule.Threshold!.Value),
+            NotificationTrigger.ThrottleStarved => StarvedThrottleKeys(rule.Tolerance!.Value, firing.Now),
+            _ => LateRecurringJobs(rule.Tolerance!.Value, firing.Now),
+        };
+
+        var fired = 0;
+        foreach (var subject in subjects.Order(StringComparer.Ordinal))
+        {
+            if (fired == firing.Evaluation.MaxFirings)
+            {
+                break;
+            }
+
+            if (IsHeldBack(rule.Name, subject, firing.Now))
+            {
+                continue;
+            }
+
+            Fire(firing, subject);
+            fired++;
+        }
+
+        return fired == firing.Evaluation.MaxFirings;
+    }
+
+    /// <summary>Whether a condition records nothing for the subject now: its subject cooldown is open, or the cap already suppressed it.</summary>
+    private bool IsHeldBack(string rule, string subject, DateTimeOffset now) =>
+        (_shared.SubjectCooldowns.TryGetValue((rule, subject), out var opener) && IsOpen(opener, now))
+        || (_shared.LatestRuleCooldowns.GetValueOrDefault(rule) is { } latest && IsOpen(latest, now) && latest.Capped(subject));
+
+    /// <summary>
+    /// The job names, in every namespace, whose failed attempts are more than <paramref name="threshold"/> of their ended
+    /// attempts in the window before now; an attempt ends when its job succeeds or the attempt fails.
+    /// </summary>
+    private HashSet<string> FailingJobNames(TimeSpan window, double threshold, DateTimeOffset now)
+    {
+        var since = window < now - DateTimeOffset.MinValue ? now - window : DateTimeOffset.MinValue;
+        var counts = new Dictionary<string, (long Ended, long Failed)>(StringComparer.Ordinal);
+        foreach (var job in _shared.Stores.Values.SelectMany(store => store._jobs.Values))
+        {
+            foreach (var transition in job.History)
+            {
+                if (transition.At <= since || transition.At > now)
+                {
+                    continue;
+                }
+
+                var failed = NotificationEvaluation.FailedAttemptReasons.Contains(transition.Reason);
+                if (failed || transition is { From: JobState.Processing, To: JobState.Succeeded })
+                {
+                    var (ended, failures) = counts.GetValueOrDefault(job.Name);
+                    counts[job.Name] = (ended + 1, failures + (failed ? 1 : 0));
+                }
+            }
+        }
+
+        return counts.Where(c => (double)c.Value.Failed / c.Value.Ended > threshold).Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>The queues with more Enqueued jobs than <paramref name="threshold"/>, counted over every namespace.</summary>
+    private HashSet<string> DeepQueues(double threshold)
+    {
+        var depths = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var (queue, waiting) in _shared.Stores.Values.SelectMany(store => store._enqueued))
+        {
+            depths[queue] = depths.GetValueOrDefault(queue) + waiting.Count;
+        }
+
+        return depths.Where(d => d.Value > threshold).Select(d => d.Key).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// The throttle keys at their limit now that hold back a job, in a queue that is not paused, Enqueued for longer than
+    /// <paramref name="tolerance"/>; none while the maintenance pause is on.
+    /// </summary>
+    private HashSet<string> StarvedThrottleKeys(TimeSpan tolerance, DateTimeOffset now)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        if (_shared.Maintenance)
+        {
+            return keys;
+        }
+
+        var throttles = new ThrottleCounts(this, now, claim: null);
+        foreach (var store in _shared.Stores.Values)
+        {
+            foreach (var (queue, waiting) in store._enqueued)
+            {
+                if (_shared.Queues.GetValueOrDefault(queue) is { IsPaused: true })
+                {
+                    continue;
+                }
+
+                foreach (var entry in waiting)
+                {
+                    var job = store._jobs[entry.Id];
+                    if (now - job.EnqueuedAt <= tolerance)
+                    {
+                        continue;
+                    }
+
+                    if (job.ConcurrencyKey is { } concurrencyKey && !throttles.AdmitsKey(job))
+                    {
+                        keys.Add(concurrencyKey);
+                    }
+
+                    if (job.RateLimitKey is { } rateLimitKey && !throttles.AdmitsRate(job))
+                    {
+                        keys.Add(rateLimitKey);
+                    }
+                }
+            }
+        }
+
+        return keys;
+    }
+
+    /// <summary>
+    /// The recurring jobs, in every namespace, that are active and whose next run is due more than
+    /// <paramref name="tolerance"/> before now, and the ones with a waiting occurrence due that long before now.
+    /// </summary>
+    private HashSet<string> LateRecurringJobs(TimeSpan tolerance, DateTimeOffset now)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var store in _shared.Stores.Values)
+        {
+            foreach (var job in store._recurring.Values)
+            {
+                if (job is { State: RecurringJobState.Active, NextRunAt: { } next } && now - next > tolerance)
+                {
+                    names.Add(job.Name);
+                }
+            }
+
+            foreach (var (name, occurrences) in store._occurrences)
+            {
+                if (occurrences.Exists(o => o.State == RecurringOccurrenceState.Waiting && now - o.ScheduledFor > tolerance))
+                {
+                    names.Add(name);
+                }
+            }
+        }
+
+        return names;
+    }
+
+    /// <summary>Logs the events a change of a job's state is, for the rule versions that read them.</summary>
+    private void Recorded(StoredJob job, JobTransition transition)
+    {
+        var events = _shared.Events;
+        if (transition.To == JobState.DeadLettered)
+        {
+            events.Add(NotificationTrigger.DeadLettered, events.DeadLetters, position =>
+                new AlertEvent(position, _namespace, string.Create(CultureInfo.InvariantCulture, $"dead-letter:{position}"), job.Id.Value)
+                {
+                    JobId = job.Id,
+                });
+        }
+
+        if (NotificationEvaluation.FailedAttemptReasons.Contains(transition.Reason))
+        {
+            events.Add(NotificationTrigger.RepeatedFailures, events.FailedAttempts, position =>
+                new AlertEvent(position, _namespace, string.Create(CultureInfo.InvariantCulture, $"failure:{position}"), job.Id.Value)
+                {
+                    JobId = job.Id,
+                    Attempt = job.Attempt,
+                });
+        }
+
+        if (transition.From is null && job.Occurrence is { } occurrence)
+        {
+            events.Add(NotificationTrigger.RecurringLate, events.OccurrenceStarts, position =>
+                new AlertEvent(position, _namespace, string.Create(CultureInfo.InvariantCulture, $"start:{occurrence.Id}"), occurrence.RecurringJobName)
+                {
+                    JobId = job.Id,
+                    Lateness = transition.At - occurrence.ScheduledFor,
+                });
+        }
+    }
+
     /// <summary>Whether a subject cooldown is open: its opener is pending, or sent and its end is after now.</summary>
     private bool IsOpen(SubjectCooldown cooldown, DateTimeOffset now) =>
         _shared.Deliveries.GetValueOrDefault(cooldown.Opener)?.State switch
@@ -2989,7 +3387,7 @@ public sealed class InMemoryJobStore : IJobStore
         var continued = condition is { } given && ContinuationRules.IsJobCondition(given) && parent is { } continuedId
             ? _jobs.GetValueOrDefault(continuedId)
             : null;
-        var stored = new StoredJob(id, job, now)
+        var stored = new StoredJob(id, job, now, Recorded)
         {
             State = state,
             ScheduledAt = scheduledAt,
@@ -3335,8 +3733,11 @@ public sealed class InMemoryJobStore : IJobStore
         StoreText.Validate(value, IJobIndex.MaxValueLength, allowBlank: true, nameof(value));
     }
 
-    /// <summary>A job as the store holds it; only code under the store's lock touches it.</summary>
-    private sealed class StoredJob(JobId id, NewJob job, DateTimeOffset createdAt)
+    /// <summary>
+    /// A job as the store holds it; only code under the store's lock touches it. Each change of its state is also passed
+    /// to <paramref name="recorded"/>, its store's.
+    /// </summary>
+    private sealed class StoredJob(JobId id, NewJob job, DateTimeOffset createdAt, Action<StoredJob, JobTransition> recorded)
     {
         public JobId Id { get; } = id;
 
@@ -3422,8 +3823,10 @@ public sealed class InMemoryJobStore : IJobStore
         // Every change of state comes through here, so an occurrence's job records its outcome in the same write.
         public void Record(JobState? from, JobState to, DateTimeOffset at, string node, JobTransitionReason reason, JobFailure? failure = null)
         {
-            History.Add(new JobTransition { From = from, To = to, At = at, Node = node, Reason = reason, Failure = failure });
+            var transition = new JobTransition { From = from, To = to, At = at, Node = node, Reason = reason, Failure = failure };
+            History.Add(transition);
             Occurrence?.JobEntered(to, Id, at);
+            recorded(this, transition);
         }
 
         public JobSummary ToSummary() => new()
@@ -3584,6 +3987,10 @@ public sealed class InMemoryJobStore : IJobStore
 
         public long Id { get; } = id;
 
+        public string RecurringJobName => recurringJobName;
+
+        public DateTimeOffset ScheduledFor => scheduledFor;
+
         public RecurringOccurrenceState State { get; set; }
 
         public JobId? JobId { get; set; }
@@ -3662,6 +4069,9 @@ public sealed class InMemoryJobStore : IJobStore
 
         /// <summary>How many deliveries its cap suppressed.</summary>
         public int CappedDeliveries { get; private set; }
+
+        /// <summary>Whether its cap suppressed a delivery for the subject.</summary>
+        public bool Capped(string subject) => _cappedSeen.Contains(subject);
 
         /// <summary>Counts a delivery its cap suppressed, for the subject given.</summary>
         public void Cap(string subject)
@@ -3752,5 +4162,88 @@ public sealed class InMemoryJobStore : IJobStore
         public long LastRecurringVersion { get; set; }
 
         public bool Maintenance { get; set; }
+
+        public AlertEvents Events { get; } = new();
+    }
+
+    /// <summary>
+    /// What rule evaluations find their events in, across every namespace: the rule versions with the point each reached,
+    /// the events delivered per rule name, and the events themselves at store-wide positions. An event is logged only while
+    /// a version of a trigger that reads it is recorded, and dropped once every such version has read past it. Only code
+    /// under the store's lock touches it.
+    /// </summary>
+    private sealed class AlertEvents
+    {
+        // The triggers some recorded version reads events of; versions are never removed, so neither is a trigger.
+        private readonly HashSet<NotificationTrigger> _watched = [];
+
+        public Dictionary<RuleVersionKey, RuleVersion> Versions { get; } = [];
+
+        // The events delivered, by rule name and event key, both compared ordinally.
+        public HashSet<(string Rule, string Event)> Delivered { get; } = [];
+
+        // The latest position given to an event: the store's present for a version that starts.
+        public long LastPosition { get; private set; }
+
+        public List<AlertEvent> DeadLetters { get; } = [];
+
+        public List<AlertEvent> FailedAttempts { get; } = [];
+
+        public List<AlertEvent> Misses { get; } = [];
+
+        public List<AlertEvent> OccurrenceStarts { get; } = [];
+
+        public bool Watches(NotificationTrigger trigger) => _watched.Contains(trigger);
+
+        public void Watch(NotificationTrigger trigger) => _watched.Add(trigger);
+
+        /// <summary>Logs an event at the next position, if a version reads <paramref name="trigger"/>'s events.</summary>
+        public void Add(NotificationTrigger trigger, List<AlertEvent> log, Func<long, AlertEvent> create)
+        {
+            if (_watched.Contains(trigger))
+            {
+                log.Add(create(++LastPosition));
+            }
+        }
+
+        /// <summary>Drops the events every version of the trigger has read past, with the cursor <paramref name="reached"/> reads.</summary>
+        public void Prune(NotificationTrigger trigger, List<AlertEvent> log, Func<RuleVersion, long> reached)
+        {
+            var oldest = Versions.Where(v => v.Key.Trigger == trigger).Min(v => reached(v.Value));
+            var read = log.FindIndex(e => e.Position > oldest);
+            log.RemoveRange(0, read < 0 ? log.Count : read);
+        }
+    }
+
+    /// <summary>One evaluation in progress: the rule and settings, the lease holder, the store's time, and the deliveries it created.</summary>
+    private readonly record struct Firing(NotificationEvaluation Evaluation, string Node, DateTimeOffset Now, List<NotificationDelivery> Deliveries);
+
+    /// <summary>A rule's name and event settings, which identify one version of it; compared exactly, the name ordinally.</summary>
+    private readonly record struct RuleVersionKey(string Rule, NotificationTrigger Trigger, double? Threshold, TimeSpan? Tolerance);
+
+    /// <summary>How far one rule version has read: its events, its occurrence starts, and its lost nodes.</summary>
+    private sealed class RuleVersion(long position, DateTimeOffset nodesAt)
+    {
+        public long Position { get; set; } = position;
+
+        public long StartPosition { get; set; } = position;
+
+        // The latest heartbeat read and its node, or every node at that heartbeat when the node is null.
+        public (DateTimeOffset At, string? Node) Nodes { get; set; } = (nodesAt, null);
+    }
+
+    /// <summary>
+    /// One event a rule may alert: its position, the namespace and job (or recurring miss) it belongs to, so an event
+    /// whose job or record was removed is skipped, its key, unique per kind, and what decides whether it fires.
+    /// </summary>
+    private sealed record AlertEvent(long Position, string Namespace, string Key, string Subject)
+    {
+        public JobId? JobId { get; init; }
+
+        public long? MissId { get; init; }
+
+        public int Attempt { get; init; }
+
+        public TimeSpan Lateness { get; init; }
     }
 }

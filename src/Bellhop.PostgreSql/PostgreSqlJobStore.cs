@@ -212,9 +212,10 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
             $"BellhopSchema.GetScript(\"{BellhopSchema.Postgres}\", fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.PostgreSql package");
         // Every statement of this release on jobs, batches, the index, recurring jobs or nodes names the namespace column
         // of migration 0013, every one on notification deliveries reads the columns of 0014, and every read of a job the
-        // progress columns of 0015. Every alerts pass runs the digest pass on 0014's table, so on 13 an alerts node would
-        // hold the lease and fail every check and send.
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 15);
+        // progress columns of 0015. Every alerts pass evaluates its rules on 0016's tables, every heartbeat clears 0016's
+        // stop mark and every failed attempt writes 0016's attempt number, so on 15 a node would fail its heartbeats,
+        // failures and checks.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 16);
     }
 
     /// <inheritdoc/>
@@ -1239,6 +1240,7 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
                     RecurringJobs = recurring.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : recurring,
                     LastHeartbeatAt = reader.GetFieldValue<DateTimeOffset>(3),
                     Namespace = ReadText(reader, 4),
+                    StoppedAt = reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5),
                 };
             },
             ct).ConfigureAwait(false);
@@ -1776,6 +1778,28 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     /// <inheritdoc/>
     public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct) =>
         _alerts.CreateDigestsAsync(leaseToken, ct);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One transaction, on the lease row's FOR UPDATE lock. Events are found through migration 15's partial indexes and
+    /// positioned by their inserting transaction's id; one is read only once every transaction below it has ended, so an
+    /// open write transaction anywhere on the server delays, and never loses, the events after it. Failure rates are
+    /// counted from the store's first evaluation of a failure rate on, in whole minutes, so a window's start may be up to a
+    /// minute late, and a transition that commits after a later one was counted is not counted.
+    /// </remarks>
+    public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct) =>
+        _alerts.EvaluateRuleAsync(leaseToken, evaluation, ct);
+
+    /// <inheritdoc/>
+    public async Task RecordNodeStoppedAsync(string node, CancellationToken ct)
+    {
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = Command(_sql.RecordNodeStopped);
+        Add(command.Parameters, "node", NpgsqlDbType.Text, node);
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
 
     /// <inheritdoc/>
     /// <remarks>

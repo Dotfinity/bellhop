@@ -222,6 +222,11 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
     public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct) =>
         inner.CreateNotificationDigestsAsync(leaseToken, ct);
 
+    public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct) =>
+        inner.EvaluateNotificationRuleAsync(leaseToken, evaluation, ct);
+
+    public Task RecordNodeStoppedAsync(string node, CancellationToken ct) => inner.RecordNodeStoppedAsync(node, ct);
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => inner.SetConcurrencyKeyMaxAsync(key, max, ct);
 
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => inner.SetRateLimitAsync(key, limit, ct);

@@ -312,6 +312,12 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<NotificationDelivery>?> CreateNotificationDigestsAsync(string leaseToken, CancellationToken ct) =>
         Record<IReadOnlyList<NotificationDelivery>?>(nameof(CreateNotificationDigestsAsync));
 
+    public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct) =>
+        Record<NotificationEvaluationResult?>(nameof(EvaluateNotificationRuleAsync));
+
+    // Called by the heartbeat duty as it stops, in the background, so it is not recorded, as heartbeats are not.
+    public Task RecordNodeStoppedAsync(string node, CancellationToken ct) => Task.CompletedTask;
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => Task.FromResult(false);
 
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => Task.FromResult(false);

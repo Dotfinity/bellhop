@@ -7,8 +7,8 @@ namespace Bellhop.PostgreSql;
 
 /// <summary>
 /// The PostgreSQL store's notification lease, published rules and deliveries, in the tables migration 5 adds, the
-/// delivery columns of migration 11, and the cooldowns of migration 14. Every decision about time is made by the
-/// database's clock, <c>now()</c>.
+/// delivery columns of migration 11, the cooldowns of migration 14 and the rule versions and event marks of migration
+/// 15. Every decision about time is made by the database's clock, <c>now()</c>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,9 +19,10 @@ namespace Bellhop.PostgreSql;
 /// the row again and finds the lease gone. So a write lands only while its token holds the lease.
 /// </para>
 /// <para>
-/// A rule's firing and a digest pass lock the row FOR UPDATE instead, which conflicts with FOR SHARE too: they take
-/// turns with each other and with every other write under the lease, the sender's included, so the cooldowns they read
-/// cannot change before they commit, and two firings at once never both see room under a cap.
+/// A rule's firing, a rule's evaluation and a digest pass lock the row FOR UPDATE instead, which conflicts with FOR
+/// SHARE too: they take turns with each other and with every other write under the lease, the sender's included, so the
+/// cooldowns, versions and marks they read cannot change before they commit, and two firings at once never both see
+/// room under a cap.
 /// </para>
 /// </remarks>
 internal sealed class PostgreSqlAlertsStore
@@ -38,6 +39,7 @@ internal sealed class PostgreSqlAlertsStore
     private readonly string _countInRuleCooldown;
     private readonly string _createRuleDelivery;
     private readonly string _createDigests;
+    private readonly PostgreSqlRuleEvaluator _evaluator;
     private readonly string _upsertRuleSet;
     private readonly string _deleteRules;
     private readonly string _insertRules;
@@ -60,7 +62,6 @@ internal sealed class PostgreSqlAlertsStore
             "d.id, d.rule, d.subject, d.state, d.is_test, d.is_digest, d.attempts, d.created_at, d.updated_at, d.node, d.next_attempt_at, d.last_error, " +
             "d.is_capped, d.digest_deliveries, d.digest_subject_count, d.digest_subjects";
         var pending = (int)NotificationDeliveryState.Pending;
-        var sent = (int)NotificationDeliveryState.Sent;
 
         _takeLease = $"""
             INSERT INTO {s}.notification_lease AS l (id, token, node, expires_at)
@@ -85,32 +86,10 @@ internal sealed class PostgreSqlAlertsStore
 
         _lockLeaseForDecision = $"SELECT node FROM {s}.notification_lease WHERE id = 1 AND token = @token AND expires_at >= now() FOR UPDATE";
 
-        // Only the latest opener of a rule and subject, and the latest rule cooldown of a rule, can be open: a firing opens
-        // one only when none is open. Always one row.
+        // Always one row.
         _readCooldowns = $"""
-            WITH opener AS (
-                SELECT o.state, o.cooldown_ends_at
-                FROM {s}.notification_deliveries AS o
-                WHERE o.rule = @rule AND o.subject = @subject AND o.cooldown_ends_at IS NOT NULL
-                ORDER BY o.id DESC
-                LIMIT 1
-            ),
-            open_rule_cooldown AS (
-                SELECT c.id, c.created_pending
-                FROM (
-                    SELECT r.id, r.ends_at, r.created_pending
-                    FROM {s}.notification_rule_cooldowns AS r
-                    WHERE r.rule = @rule
-                    ORDER BY r.id DESC
-                    LIMIT 1
-                ) AS c
-                WHERE c.ends_at > now()
-                    OR EXISTS (SELECT FROM {s}.notification_deliveries AS p WHERE p.state = {pending} AND p.rule_cooldown = c.id)
-            )
-            SELECT
-                EXISTS (SELECT FROM opener WHERE opener.state = {pending} OR (opener.state = {sent} AND opener.cooldown_ends_at > now())),
-                c.id,
-                c.created_pending
+            WITH open_rule_cooldown AS ({OpenRuleCooldown(s, "@rule")})
+            SELECT {SubjectCooldownOpen(s, "@rule", "@subject")}, c.id, c.created_pending
             FROM (SELECT) AS one
             LEFT JOIN open_rule_cooldown AS c ON true
             """;
@@ -269,7 +248,44 @@ internal sealed class PostgreSqlAlertsStore
             UNION ALL
             SELECT * FROM created
             """;
+
+        _evaluator = new PostgreSqlRuleEvaluator(schema, DecideRuleDeliveryAsync);
     }
+
+    /// <summary>
+    /// Whether the subject cooldown of a rule and subject, both SQL expressions, is open: only the latest delivery that
+    /// opened one can be, as a firing opens one only when none is open, and it is open while that delivery is pending, or
+    /// sent and its end is later than now().
+    /// </summary>
+    public static string SubjectCooldownOpen(string s, string rule, string subject) => $"""
+        EXISTS (
+            SELECT FROM (
+                SELECT o.state, o.cooldown_ends_at
+                FROM {s}.notification_deliveries AS o
+                WHERE o.rule = {rule} AND o.subject = {subject} AND o.cooldown_ends_at IS NOT NULL
+                ORDER BY o.id DESC
+                LIMIT 1
+            ) AS opener
+            WHERE opener.state = {(int)NotificationDeliveryState.Pending}
+                OR (opener.state = {(int)NotificationDeliveryState.Sent} AND opener.cooldown_ends_at > now()))
+        """;
+
+    /// <summary>
+    /// The rule's open rule cooldown, its id and created_pending, as at most one row: only a rule's latest rule cooldown can
+    /// be open, while its end is later than now() or a delivery created Pending in it is still pending.
+    /// </summary>
+    public static string OpenRuleCooldown(string s, string rule) => $"""
+        SELECT c.id, c.created_pending
+        FROM (
+            SELECT r.id, r.ends_at, r.created_pending
+            FROM {s}.notification_rule_cooldowns AS r
+            WHERE r.rule = {rule}
+            ORDER BY r.id DESC
+            LIMIT 1
+        ) AS c
+        WHERE c.ends_at > now()
+            OR EXISTS (SELECT FROM {s}.notification_deliveries AS p WHERE p.state = {(int)NotificationDeliveryState.Pending} AND p.rule_cooldown = c.id)
+        """;
 
     public async Task<NotificationLease?> TakeLeaseAsync(string node, TimeSpan leaseDuration, CancellationToken ct)
     {
@@ -439,6 +455,41 @@ internal sealed class PostgreSqlAlertsStore
             return null;
         }
 
+        var created = await DecideRuleDeliveryAsync(connection, transaction, node, firing, ct).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return created;
+    }
+
+    /// <remarks>
+    /// One transaction: the lease row is locked FOR UPDATE first, as for a firing, and the evaluation's reads and writes
+    /// run after it, so they see every firing, evaluation and send outcome committed before.
+    /// </remarks>
+    public async Task<NotificationEvaluationResult?> EvaluateRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct)
+    {
+        NotificationEvaluation.Validate(evaluation, nameof(evaluation));
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ct.ThrowIfCancellationRequested();
+
+        await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        if (await LockLeaseForDecisionAsync(connection, transaction, leaseToken, ct).ConfigureAwait(false) is not { } node)
+        {
+            return null;
+        }
+
+        var result = await _evaluator.EvaluateAsync(connection, transaction, node, evaluation, ct).ConfigureAwait(false);
+        await transaction.CommitAsync(ct).ConfigureAwait(false);
+        return result;
+    }
+
+    /// <summary>
+    /// Creates the delivery of a rule's firing in the caller's transaction, which has locked the lease row FOR UPDATE:
+    /// Suppressed as a duplicate while the subject cooldown is open, else Suppressed by the cap while the open rule
+    /// cooldown is full, else Pending, opening the cooldowns.
+    /// </summary>
+    private async Task<NotificationDelivery> DecideRuleDeliveryAsync(
+        NpgsqlConnection connection, NpgsqlTransaction transaction, string node, NotificationFiring firing, CancellationToken ct)
+    {
         bool duplicate;
         long? ruleCooldown;
         int createdPending;
@@ -484,8 +535,7 @@ internal sealed class PostgreSqlAlertsStore
             created = await ReadOptionalAsync(command, ReadDelivery, ct).ConfigureAwait(false);
         }
 
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return created;
+        return created ?? throw new InvalidOperationException("The insert of a rule's delivery returned no row.");
     }
 
     /// <remarks>

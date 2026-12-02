@@ -47,10 +47,9 @@ public sealed class NotificationMigrationTests(PostgresServer server)
         (await store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = "r", Subject = "s" }, Ct)).Should().NotBeNull();
     }
 
-    // Every statement of this release on notification deliveries reads the columns of 14, every alerts pass creates the
-    // digests of 14's rule cooldowns, and every job read selects 15's progress, so with AutoMigrate off a node refuses the
-    // schema one version back, though it has the notification tables, and takes no lease there; a node started once the
-    // newest migration is applied runs and takes it.
+    // Every alerts pass of this release evaluates its rules on the rule versions and marks of 16, and every heartbeat
+    // clears 16's stop mark, so with AutoMigrate off a node refuses the schema one version back, though it has
+    // the notification tables, and takes no lease there; a node started once the newest migration is applied runs and takes it.
     [Fact]
     [Trait("Req", "REQ-438")]
     [Trait("Req", "REQ-43")]
@@ -68,7 +67,7 @@ public sealed class NotificationMigrationTests(PostgresServer server)
         await using (var refused = AlertsNode(refusedStore))
         {
             var schema = await refusedStore.GetSchemaAsync(Ct);
-            (schema.StoredVersion, schema.MinimumVersion).Should().Be((EmbeddedMigrations.ExpectedVersion - 1, 15), "this release needs the rule cooldowns of 14 and the progress columns of 15");
+            (schema.StoredVersion, schema.MinimumVersion).Should().Be((EmbeddedMigrations.ExpectedVersion - 1, 16), "this release needs the rule versions of 16");
 
             await FluentActions.Awaiting(() => refused.Host.StartAsync(Ct)).Should().ThrowAsync<InvalidOperationException>()
                 .WithMessage($"The store's schema is version {EmbeddedMigrations.ExpectedVersion - 1}, but this version of Bellhop needs version {EmbeddedMigrations.ExpectedVersion}, and Bellhop:AutoMigrate is false.*");

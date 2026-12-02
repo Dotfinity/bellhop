@@ -1396,6 +1396,13 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
             ? Task.FromException<IReadOnlyList<NotificationDelivery>?>(failure)
             : inner.CreateNotificationDigestsAsync(leaseToken, ct);
 
+    public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct) =>
+        NotificationFailure is { } failure
+            ? Task.FromException<NotificationEvaluationResult?>(failure)
+            : inner.EvaluateNotificationRuleAsync(leaseToken, evaluation, ct);
+
+    public Task RecordNodeStoppedAsync(string node, CancellationToken ct) => inner.RecordNodeStoppedAsync(node, ct);
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         AfterControlAsync(CallAsync(() => inner.SetConcurrencyKeyMaxAsync(key, max, ct), null));
 
