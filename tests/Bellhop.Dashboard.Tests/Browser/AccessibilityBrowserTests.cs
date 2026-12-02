@@ -85,6 +85,33 @@ public sealed class AccessibilityBrowserTests(BrowserFixture browser)
             "{0}: {1}", theme, string.Join("; ", result.Violations.Select(v => $"{v.Id} ({v.Impact}): {v.Help} at {string.Join(", ", v.Nodes.Select(n => n.Html))}")));
     }
 
+    [Theory]
+    [InlineData("light")]
+    [InlineData("dark")]
+    [Trait("Req", "NFR-50")]
+    [Trait("Req", "REQ-525")]
+    public async Task TheStoreResetBanner_WithItsConfirmPromptOpen_FindsNoViolation(string theme)
+    {
+        await using var host = await BrowserHost.StartAsync(bellhop: b => ResetRecordingStore.Decorate(b));
+        ResetRecordingStore.Of(host.Services).Record(new DateTimeOffset(2026, 11, 10, 8, 30, 0, TimeSpan.Zero));
+        await using var context = await browser.NewContextAsync(new BrowserNewContextOptions
+        {
+            ColorScheme = theme == "dark" ? ColorScheme.Dark : ColorScheme.Light,
+            ReducedMotion = ReducedMotion.Reduce,
+        });
+        var page = await context.NewPageAsync();
+        await page.GotoAsync(host.DashboardUrl.ToString());
+        await Expect(page.GetByTestId("store-reset-banner")).ToBeVisibleAsync(DashboardPages.Visible);
+        await page.GetByRole(AriaRole.Button, new PageGetByRoleOptions { Name = "Acknowledge the store reset at 2026-11-10 08:30:00 UTC" }).ClickAsync();
+        await Expect(page.GetByTestId("confirm")).ToBeVisibleAsync(DashboardPages.Visible);
+
+        var result = await page.RunAxe(new AxeRunOptions { RunOnly = new RunOnlyOptions { Type = "tag", Values = WcagTags } });
+
+        result.Violations.Should().BeEmpty(
+            "{0}: {1}", theme, string.Join("; ", result.Violations.Select(v => $"{v.Id} ({v.Impact}): {v.Help} at {string.Join(", ", v.Nodes.Select(n => n.Html))}")));
+        result.Passes.Should().NotBeEmpty("the scan checked the page");
+    }
+
     [Fact]
     [Trait("Req", "NFR-50")]
     public async Task TheScan_ReportsAViolationOnThePage_SoTheCheckAboveCanFail()

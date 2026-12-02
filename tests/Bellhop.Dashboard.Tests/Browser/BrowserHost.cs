@@ -123,6 +123,9 @@ internal sealed class BrowserHost : IAsyncDisposable
     /// <summary>The dashboard's page, requested from the host directly.</summary>
     public Uri DashboardUrl => new(Address, DashboardPath + "/");
 
+    /// <summary>The host's services, such as the store its node uses.</summary>
+    public IServiceProvider Services => _app.Services;
+
     /// <summary>The node's recurring job manager, which the recurring page's actions go through.</summary>
     public IRecurringJobManager Recurring => _app.Services.GetRequiredService<IRecurringJobManager>();
 

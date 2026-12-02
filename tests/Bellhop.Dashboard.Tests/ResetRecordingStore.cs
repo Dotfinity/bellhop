@@ -42,9 +42,12 @@ internal sealed class ResetRecordingStore(IJobStore inner) : ForwardingJobStore(
         bellhop.DecorateStore((_, store, _) => new ResetRecordingStore(store), "a store that records resets");
 
     /// <summary>The store of <paramref name="app"/>'s node, which <see cref="Decorate"/> must have wrapped.</summary>
-    public static ResetRecordingStore Of(TestApp app) =>
-        app.App.Services.GetRequiredService<IJobStore>() as ResetRecordingStore
-        ?? throw new InvalidOperationException($"The app's store records no resets; register it with {nameof(ResetRecordingStore)}.{nameof(Decorate)}.");
+    public static ResetRecordingStore Of(TestApp app) => Of(app.App.Services);
+
+    /// <summary>The store of the node in <paramref name="services"/>, which <see cref="Decorate"/> must have wrapped.</summary>
+    public static ResetRecordingStore Of(IServiceProvider services) =>
+        services.GetRequiredService<IJobStore>() as ResetRecordingStore
+        ?? throw new InvalidOperationException($"The node's store records no resets; register it with {nameof(ResetRecordingStore)}.{nameof(Decorate)}.");
 
     /// <summary>Records a reset detected at <paramref name="resetAt"/> as unacknowledged, replacing the record, as a node detecting one does.</summary>
     public void Record(DateTimeOffset resetAt)
