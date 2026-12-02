@@ -74,6 +74,8 @@ const reasonLabels: Record<string, string> = {
   requeued: "Requeued",
   superseded: "Superseded by a newer occurrence",
   inlineFailure: "Failed when run inline",
+  duplicateAfterReset: "Duplicate after a store reset",
+  recreatedAfterReset: "Recreated after a store reset",
 };
 
 export function reasonLabel(reason: string): string {

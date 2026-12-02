@@ -78,7 +78,7 @@ function App() {
   return (
     <Shell current={navHref(route)} worker={live.overview?.worker ?? null} transport={live.transport} error={live.error}>
       {route.page === "overview" ? (
-        <OverviewPage overview={live.overview} />
+        <OverviewPage overview={live.overview} refresh={refresh} />
       ) : route.page === "jobs" ? (
         <JobsPage overview={live.overview} filters={route.filters} refresh={refresh} />
       ) : route.page === "job" ? (

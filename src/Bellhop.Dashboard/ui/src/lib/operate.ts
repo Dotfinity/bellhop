@@ -1,4 +1,4 @@
-import type { Access, NotificationDelivery, TimeMode } from "@/lib/api";
+import type { Access, NotificationDelivery, StoreResetRecord, TimeMode } from "@/lib/api";
 
 // Operate actions. Each is a POST with a JSON body: the server refuses any other content type, which also keeps
 // HTML forms on other sites from sending one. Names and queues travel in the body, never in the URL, since they may
@@ -165,4 +165,9 @@ export interface NotificationTestRequested {
 
 export function sendNotificationTest(rule: string): Promise<NotificationTestRequested> {
   return post<NotificationTestRequested>("api/notifications/test", { rule });
+}
+
+// resetAt is the reset as read, so a reset recorded since is not acknowledged unseen: the server refuses it with 409.
+export function acknowledgeStoreReset(resetAt: string): Promise<StoreResetRecord> {
+  return post<StoreResetRecord>("api/store/reset/acknowledge", { resetAt });
 }

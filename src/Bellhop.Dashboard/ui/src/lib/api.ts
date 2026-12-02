@@ -411,3 +411,21 @@ export const accessUrl = "api/access";
 export function fetchAccess(url: string, signal: AbortSignal): Promise<Access> {
   return fetchJson<Access>(url, signal, false);
 }
+
+export interface StoreReset {
+  // When the reset was detected, by the store's clock; it names the reset an acknowledgement is for, so it is sent back as read.
+  resetAt: string;
+  acknowledged: boolean;
+  acknowledgedAt: string | null;
+}
+
+export interface StoreResetRecord {
+  // Null when the store records no reset, or records none at all.
+  reset: StoreReset | null;
+}
+
+export const storeResetUrl = "api/store/reset";
+
+export function fetchStoreReset(url: string, signal: AbortSignal): Promise<StoreResetRecord> {
+  return fetchJson<StoreResetRecord>(url, signal, false);
+}

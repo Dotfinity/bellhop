@@ -1,13 +1,22 @@
+import { LeftNotice } from "@/components/left-notice";
+import { StoreResetBanner } from "@/components/store-reset-banner";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { jobStates, type Overview } from "@/lib/api";
+import { fetchStoreReset, jobStates, storeResetUrl, type Overview } from "@/lib/api";
 import { formatCount, formatUtc, stateLabel } from "@/lib/format";
+import { canOperate } from "@/lib/operate";
+import { useRefreshed } from "@/lib/refreshed";
+import { useAccess } from "@/lib/use-access";
+import { useLastAction } from "@/lib/use-last-action";
+import { useReread } from "@/lib/use-reread";
 
-// Job counts by state, throughput, failures and worker nodes, as the store last reported them.
-export function OverviewPage({ overview }: { overview: Overview | null }) {
+// Job counts by state, throughput, failures and worker nodes, as the store last reported them, under a warning while
+// the store records a reset nobody acknowledged.
+export function OverviewPage({ overview, refresh }: { overview: Overview | null; refresh: string }) {
   return (
     <>
       <h1 className="text-2xl font-semibold tracking-tight">Overview</h1>
+      <StoreResetNotice refresh={refresh} />
       {overview === null ? (
         <p className="text-sm text-muted-foreground" role="status">
           Loading…
@@ -15,6 +24,29 @@ export function OverviewPage({ overview }: { overview: Overview | null }) {
       ) : (
         <OverviewContent overview={overview} />
       )}
+    </>
+  );
+}
+
+// A read that fails shows nothing here: the shell already says when the store cannot be read.
+function StoreResetNotice({ refresh }: { refresh: string }) {
+  const [key, reread] = useReread(refresh);
+  const access = useAccess();
+  const { data } = useRefreshed(storeResetUrl, fetchStoreReset, key);
+  const [last, done] = useLastAction(reread);
+  const reset = data?.reset ?? null;
+  const unacknowledged = reset !== null && !reset.acknowledged ? reset : null;
+
+  return (
+    <>
+      {unacknowledged !== null && (
+        <StoreResetBanner key={unacknowledged.resetAt} reset={unacknowledged} operate={canOperate(access)} onDone={done(unacknowledged.resetAt)} />
+      )}
+      <LeftNotice
+        last={last}
+        listed={(resetAt) => unacknowledged?.resetAt === resetAt}
+        leftText={(resetAt) => `The store reset at ${formatUtc(resetAt)} is no longer shown as unacknowledged.`}
+      />
     </>
   );
 }
