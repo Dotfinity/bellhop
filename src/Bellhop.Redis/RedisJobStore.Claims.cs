@@ -7,19 +7,31 @@ namespace Bellhop.Redis;
 // Claims: the next job of a claim's queues, and one given job.
 internal sealed partial class RedisJobStore
 {
+    /// <summary>The most candidates one claim script call is handed, and how many ready-list entries one read takes.</summary>
+    private const int ClaimWindow = 100;
+
     /// <summary>
-    /// The most ready-list entries one claim reads and hands its script, across its queues and priorities: a claim finds
-    /// no job behind that many enqueued jobs it may not take, and the next claim, after one of them is taken, does.
+    /// The most ready-list entries one claim reads, over every script call it makes: the bound of one claim's work.
     /// </summary>
-    private const int ClaimCandidates = 100;
+    private const int MaxClaimEntries = 10 * ClaimWindow;
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The store reads the claim's queues' priorities and the heads of their ready lists, up to 100 entries in the claim's
-    /// order, and the fields of those jobs that do not change; it hands the claim script those whose name the claim has.
-    /// The script takes the first that is still enqueued and that the maintenance pause, the queue's pause and limit, the
-    /// concurrency key, the rate limit and the LongRunning limit admit, all read in the script, and claims it in the same
-    /// step. More than 100 enqueued jobs it may not take ahead of one it may hide that one from this claim.
+    /// <para>
+    /// The store reads the processing controls, the claim's queues' running counts and priorities, and leaves out a queue
+    /// that is paused or at its limit. It then reads the heads of the other queues' ready lists in the claim's order,
+    /// 100 entries a read, and the fields of those jobs that do not change, and gathers a window of up to 100 candidates:
+    /// jobs still enqueued whose name the claim has, one per concurrency key, and no LongRunning job while the node is at
+    /// its LongRunning limit. The script takes the first candidate that the maintenance pause, the queue's pause and
+    /// limit, the concurrency key, the rate limit and the LongRunning limit admit, all read again in the script, and
+    /// claims it in the same step. While it takes none and the lists hold more, the store gathers the next window and
+    /// calls the script again with the same time.
+    /// </para>
+    /// <para>
+    /// A claim reads at most 1,000 ready entries of the queues it does not leave out, so more than 1,000 enqueued jobs
+    /// it may not take ahead of one it may hide that one from this claim; the next claim, after one of them is taken,
+    /// reads past it.
+    /// </para>
     /// </remarks>
     public async Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct)
     {
@@ -31,61 +43,67 @@ internal sealed partial class RedisJobStore
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var controls = database.HashGetAsync(
-            _keys.Processing, [ControlFields.Maintenance, .. queues.Select(q => (RedisValue)ControlFields.Paused(q))]);
+            _keys.Processing,
+            [ControlFields.Maintenance, .. queues.SelectMany(q => new RedisValue[] { ControlFields.Paused(q), ControlFields.Limit(q) })]);
+        var running = database.HashGetAsync(_keys.Running, [.. queues.Select(q => (RedisValue)q)]);
+        var longRunning = claim.LongRunningLimit is null ? null : database.HashGetAsync(_keys.LongRunning, claim.Node);
         var priorities = queues.Select(q => database.SortedSetRangeByRankAsync(_keys.Priorities(q))).ToList();
         var flags = await controls.ConfigureAwait(false);
+        var counts = await running.ConfigureAwait(false);
         if (flags[0] == "1")
         {
             return null;
         }
 
-        var lists = new List<(string Queue, int Priority, Task<RedisValue[]> Ids)>();
+        var lists = new List<(string Queue, int Priority)>();
         for (var i = 0; i < queues.Count; i++)
         {
             var queuePriorities = await priorities[i].ConfigureAwait(false);
-            if (flags[i + 1] == "1")
+            if (!QueueAdmits(flags[(2 * i) + 1], flags[(2 * i) + 2], counts[i]))
             {
                 continue;
             }
 
-            foreach (var priority in queuePriorities)
-            {
-                var value = RedisText.ParseInteger((string)priority!);
-                lists.Add((queues[i], (int)value, database.ListRangeAsync(_keys.Ready(queues[i], (int)value), 0, ClaimCandidates - 1)));
-            }
+            lists.AddRange(queuePriorities.Select(p => (queues[i], (int)RedisText.ParseInteger((string)p!))));
         }
 
-        var entries = new List<(string Id, string Queue, int Priority)>();
-        foreach (var (queue, priority, ids) in lists)
+        var longRunningFull = longRunning is not null && RedisText.ParseInteger((string?)await longRunning.ConfigureAwait(false) ?? "0") >= claim.LongRunningLimit;
+        var ready = new ReadyLists(database, _keys, lists);
+        while (ready.Read < MaxClaimEntries && !ready.Ended)
         {
-            foreach (var id in await ids.ConfigureAwait(false))
+            var candidates = new List<Candidate>();
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            while (candidates.Count < ClaimWindow && ready.Read < MaxClaimEntries && !ready.Ended)
             {
-                if (entries.Count < ClaimCandidates)
+                var entries = await ready.NextAsync(Math.Min(ClaimWindow - candidates.Count, MaxClaimEntries - ready.Read)).ConfigureAwait(false);
+                var reads = entries.Select(e => database.HashGetAsync(_keys.Job(e.Id), CandidateFields)).ToList();
+                for (var i = 0; i < entries.Count; i++)
                 {
-                    entries.Add(((string)id!, queue, priority));
+                    var fields = await reads[i].ConfigureAwait(false);
+                    var candidate = new Candidate(entries[i].Id, entries[i].Queue, entries[i].Priority, (string?)fields[2], (string?)fields[3], fields[4] == "1");
+                    if (fields[0] == Enqueued && claim.Names.Contains((string)fields[1]!)
+                        && !(candidate.IsLongRunning && longRunningFull)
+                        && (candidate.ConcurrencyKey is not { } key || keys.Add(key)))
+                    {
+                        candidates.Add(candidate);
+                    }
                 }
             }
-        }
 
-        var reads = entries.Select(e => database.HashGetAsync(_keys.Job(e.Id), CandidateFields)).ToList();
-        var candidates = new List<Candidate>();
-        for (var i = 0; i < entries.Count; i++)
-        {
-            var fields = await reads[i].ConfigureAwait(false);
-            if (fields[0] == Enqueued && claim.Names.Contains((string)fields[1]!))
+            if (candidates.Count == 0)
             {
-                candidates.Add(new Candidate(entries[i].Id, entries[i].Queue, entries[i].Priority, (string?)fields[2], (string?)fields[3], fields[4] == "1"));
+                continue;
+            }
+
+            var call = ClaimCall("next", claim.Node, claim.LeaseDuration, claim.LongRunningLimit, now, candidates);
+            var reply = await RedisScripts.ClaimJob.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
+            if (!reply.IsNull)
+            {
+                return Claimed(reply, now);
             }
         }
 
-        if (candidates.Count == 0)
-        {
-            return null;
-        }
-
-        var call = ClaimCall("next", claim.Node, claim.LeaseDuration, claim.LongRunningLimit, now, candidates);
-        var reply = await RedisScripts.ClaimJob.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false);
-        return reply.IsNull ? null : Claimed(reply, now);
+        return null;
     }
 
     /// <inheritdoc/>
@@ -186,6 +204,12 @@ internal sealed partial class RedisJobStore
             throw new ArgumentOutOfRangeException(paramName, duration, $"The store's time {time:O} plus {paramName} is not a representable time.");
         }
     }
+
+    /// <summary>
+    /// Whether the read of a queue's pause, limit and running count admits a claim; the claim script checks them again.
+    /// </summary>
+    private static bool QueueAdmits(RedisValue paused, RedisValue limit, RedisValue running) =>
+        paused != "1" && (limit.IsNull || (running.IsNull ? 0 : RedisText.ParseInteger((string)running!)) < RedisText.ParseInteger((string)limit!));
 
     /// <summary>A job a claim may take, with the fields of it that never change.</summary>
     private sealed record Candidate(string Id, string Queue, int Priority, string? ConcurrencyKey, string? RateLimitKey, bool IsLongRunning);

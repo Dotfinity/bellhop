@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Storage;
+using Bellhop.Throttling;
 using Microsoft.Extensions.Time.Testing;
 using StackExchange.Redis;
 
@@ -133,6 +134,64 @@ public sealed class ClaimLeaseTests(RedisServer server) : RedisTest(server)
 
         (await Admin.SortedSetLengthAsync(stores[0].Keys.Leases)).Should().Be(jobs);
         (await Admin.ListLengthAsync(stores[0].Keys.Ready("default", 0))).Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-62")]
+    public async Task AClaim_TakesAClaimableJob_Behind150JobsOfAHeldConcurrencyKey_InOneScriptCall()
+    {
+        var store = Scope.CreateStore();
+        var claim = new JobClaim(Node, ["default"], ["PlainJob"], Lease);
+        var held = await store.CreateJobsAsync([.. Enumerable.Range(0, 151).Select(_ => new NewJob("PlainJob", "{}", "default", concurrencyKey: "tenant-1"))], "client", Ct);
+        var claimable = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(held[0].JobId, "the key admits one job at a time, and it is first");
+
+        ClaimedJob? claimed = null;
+        var lines = await CallRecording.RecordAsync(Scope, async () => claimed = await store.ClaimJobAsync(claim, Ct));
+
+        claimed!.Job.Id.Should().Be(claimable, "150 jobs of a held key ahead of it do not hide it");
+        CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().Equal(["claim-job"], "one candidate of the held key stands for all of them");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-62")]
+    [Trait("Req", "TECH-59")]
+    public async Task AClaimWhoseScriptTakesNoneOfAFullWindow_ReadsTheNextWindow_AndCallsAgainWithTheSameTime()
+    {
+        var store = Scope.CreateStore();
+        var claim = new JobClaim(Node, ["default"], ["PlainJob"], Lease);
+        (await store.SetRateLimitAsync("mailer", new RateLimit(1, TimeSpan.FromHours(1), RateLimitWindow.Sliding), Ct)).Should().BeTrue();
+        var limited = await store.CreateJobsAsync([.. Enumerable.Range(0, 151).Select(_ => new NewJob("PlainJob", "{}", "default", rateLimitKey: "mailer"))], "client", Ct);
+        var claimable = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(limited[0].JobId, "the first start spends the rate limit");
+
+        ClaimedJob? claimed = null;
+        var lines = await CallRecording.RecordAsync(Scope, async () => claimed = await store.ClaimJobAsync(claim, Ct));
+
+        claimed!.Job.Id.Should().Be(claimable, "the second window holds it");
+        var sent = CallRecording.Sent(lines);
+        CallRecording.ScriptCalls(sent).Should().Equal(["claim-job", "claim-job"], "the first window's 100 candidates are all refused by the rate limit");
+        sent.Where(l => l.Command == "TIME").Should().ContainSingle("the call reads the time once");
+        CallRecording.Scripts(lines).Select(CallRecording.Time).Distinct().Should().ContainSingle("both script calls take the call's one time");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-62")]
+    public async Task AClaim_LeavesOutAQueueAtItsLimit_WithoutReadingItsReadyList_AndTakesFromTheNextQueue()
+    {
+        var store = Scope.CreateStore();
+        (await store.SetQueueConcurrencyLimitAsync("busy", 1, Ct)).Should().BeTrue();
+        await store.CreateJobsAsync([.. Enumerable.Range(0, 150).Select(_ => new NewJob("PlainJob", "{}", "busy"))], "client", Ct);
+        var claimable = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
+        (await store.ClaimJobAsync(new JobClaim(Node, ["busy"], ["PlainJob"], Lease), Ct)).Should().NotBeNull("the queue's one slot is free");
+
+        ClaimedJob? claimed = null;
+        var lines = await CallRecording.RecordAsync(
+            Scope, async () => claimed = await store.ClaimJobAsync(new JobClaim(Node, ["busy", "default"], ["PlainJob"], Lease), Ct));
+
+        claimed!.Job.Id.Should().Be(claimable, "the queue listed first is at its limit");
+        CallRecording.Sent(lines).Where(l => l.Command == "LRANGE").Select(l => l.Arguments[1])
+            .Should().Equal([store.Keys.Ready("default", 0).ToString()], "the queue at its limit is left out before its ready list is read");
     }
 
     // Every id the working lists hold, read in one step.
