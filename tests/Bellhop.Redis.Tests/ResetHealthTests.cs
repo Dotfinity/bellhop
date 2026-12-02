@@ -16,10 +16,17 @@ namespace Bellhop.Redis.Tests;
 /// FLUSHALL, so the registration and the layout version the health check also reads stay in place. The hosts' clocks are
 /// fakes the test moves to drive their loops; the reconciliation's wait passes in real time on the server's clock.
 /// </summary>
+/// <remarks>
+/// The health checks run in real time while no clock moves, so no heartbeat is sent between them. StaleNodeAge is
+/// NodeLostAfter here: at its default, LeaseDuration (one second), a slow series of runs would find no worker node
+/// registered and report Unhealthy on MinNodesAlive.
+/// </remarks>
 public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
 {
     private const string ResetReason = "was reset at";
     private const string Reconciling = "reconciling after a reset";
+
+    private static readonly TimeSpan StaleNodeAge = TimeSpan.FromMinutes(5);
 
     [Fact]
     [Trait("Req", "REQ-524")]
@@ -59,7 +66,7 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
             Volatile.Read(ref unreachable) && command == "TIME"
                 ? throw new RedisConnectionException(ConnectionFailureType.SocketFailure, CommandFlags.None, "The connection dropped.", null, CommandStatus.Unknown)
                 : reply);
-        await using var host = WorkerHost(b => b.UseRedis(hooked, o => o.KeyPrefix = Scope.Prefix));
+        await using var host = WorkerHost(b => b.UseRedis(hooked, StoreOptions));
         await host.StartAsync();
         var store = (RedisJobStore)host.Store;
         await HealthyAsync(host);
@@ -196,11 +203,11 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
 
             return Task.CompletedTask;
         });
-        await using var n1 = WorkerHost(b => b.UseRedis(hooked, o => o.KeyPrefix = Scope.Prefix));
+        await using var n1 = WorkerHost(b => b.UseRedis(hooked, StoreOptions));
         await using var n2 = WorkerHost();
         await using var n3 = RedisHost.Create(b =>
         {
-            b.UseRedis(Scope.ConnectionString(), o => o.KeyPrefix = Scope.Prefix).AddClient();
+            b.UseRedis(Scope.ConnectionString(), StoreOptions).AddClient();
             b.Services.AddHealthChecks().AddBellhopHealthCheck();
         });
         RedisHost[] hosts = [n1, n2, n3];
@@ -251,7 +258,7 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
             {
                 if (store is null)
                 {
-                    b.UseRedis(Scope.ConnectionString(), o => o.KeyPrefix = Scope.Prefix);
+                    b.UseRedis(Scope.ConnectionString(), StoreOptions);
                 }
                 else
                 {
@@ -266,6 +273,12 @@ public sealed class ResetHealthTests(RedisServer server) : RedisTest(server)
                 ["Bellhop:LeaseDuration"] = "00:00:01",
                 ["Bellhop:HealthyAfterPasses"] = healthyAfterPasses.ToString(CultureInfo.InvariantCulture),
             });
+
+    private void StoreOptions(RedisStoreOptions options)
+    {
+        options.KeyPrefix = Scope.Prefix;
+        options.StaleNodeAge = StaleNodeAge;
+    }
 
     private static Task HealthyAsync(RedisHost host) =>
         Pacing.HostsUntilAsync(
