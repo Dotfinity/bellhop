@@ -28,11 +28,15 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         await host.StartAsync();
         var store = (RedisJobStore)host.Store;
         await Polling.UntilAsync(() => Task.FromResult(store.Generation.LastSeen is not null), "the worker's first claim read the marker");
-        await Scope.RemoveGenerationAsync();
         var step = TimeSpan.FromMilliseconds(100);
 
+        // Removed inside the recording: a claim the startup left in flight can run at once and write the marker again.
         var elapsed = TimeSpan.Zero;
-        var lines = await CallRecording.RecordAsync(Scope, async () => elapsed = await StepUntilMarkerAsync(host, step));
+        var lines = await CallRecording.RecordAsync(Scope, async () =>
+        {
+            await Scope.RemoveGenerationAsync();
+            elapsed = await StepUntilMarkerAsync(host, step);
+        });
 
         elapsed.Should().BeLessThanOrEqualTo(TimeSpan.FromSeconds(1) + step, "the claim loop reads the marker every PollInterval");
         Writer(lines).Should().Be("generation", "the idle claim read the marker with the generation script");
