@@ -1,106 +1,35 @@
 using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
+using Bellhop.Storage.Conformance;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 
 namespace Bellhop.PostgreSql.Tests;
 
 /// <summary>
-/// The PostgreSQL store's bulk create, one statement per call. The checks are every store's, see
-/// <see cref="BulkCreateStoreChecks"/>, with the jobs counted from the table; here the statement is also failed part
-/// way, made to lose the key index to a holder it could not see, and raced by other calls of the same key.
+/// The PostgreSQL store's bulk create, one statement per call: it runs the conformance suite's
+/// <see cref="BulkCreateConformance"/>, each test on a database of its own. Here a call also passes the server's
+/// parameter limit, and the statement is failed part way, made to lose the key index to a holder it could not see, and
+/// raced by other calls of the same key.
 /// </summary>
-public sealed class BulkCreateStoreTests(PostgresServer server)
+[Trait("Req", "TECH-37")]
+public sealed class BulkCreateStoreTests(PostgresServer server) : BulkCreateConformance
 {
     private const string Key = "order-42";
 
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    protected override async Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => await PostgresConformanceStore.CreateAsync(server);
 
     private static Func<Task<long>> CountOf(TestDatabase db) => () => db.ScalarAsync<long>("SELECT count(*) FROM bellhop.jobs");
 
+    // 70,000 jobs would pass PostgreSQL's 65,535 parameters if each job had a parameter of its own.
     [Fact]
     [Trait("Req", "INV-102")]
-    [Trait("Req", "TECH-31")]
-    [Trait("Req", "TECH-44")]
-    public async Task EveryJobOfTheCall_IsStoredEnqueued_WithItsSettingsAndCreatedTransition_InTheListsOrder()
+    public async Task ALargeCall_PastPostgreSqlsParameterLimit_IsStoredWhole_AndEachResultIsItsOwnJobsId()
     {
         await using var db = await server.CreateDatabaseAsync();
         await using var store = await db.CreateMigratedStoreAsync();
-        await BulkCreateStoreChecks.EveryJobOfTheCall_IsStoredEnqueued_WithItsSettingsAndCreatedTransition_InTheListsOrderAsync(store, CountOf(db));
-    }
-
-    [Fact]
-    [Trait("Req", "INV-102")]
-    [Trait("Req", "INV-111")]
-    public async Task EqualPriorityJobsOfOneCall_AreClaimedInTheListsOrder_BetweenTheJobsEnqueuedBeforeAndAfter()
-    {
-        await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
-        await BulkCreateStoreChecks.EqualPriorityJobsOfOneCall_AreClaimedInTheListsOrder_BetweenTheJobsEnqueuedBeforeAndAfterAsync(store);
-    }
-
-    [Fact]
-    [Trait("Req", "INV-102")]
-    public async Task AnEmptyCall_AnswersNoCreations_AndStoresNothing()
-    {
-        await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
-        await BulkCreateStoreChecks.AnEmptyCall_AnswersNoCreations_AndStoresNothingAsync(store, CountOf(db));
-    }
-
-    [Fact]
-    [Trait("Req", "INV-102")]
-    [Trait("Req", "TECH-31")]
-    public async Task ACallTheContractForbids_IsRefused_NamingTheJob_AndStoresNothing()
-    {
-        await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
-        await BulkCreateStoreChecks.ACallTheContractForbids_IsRefused_NamingTheJob_AndStoresNothingAsync(store, CountOf(db));
-    }
-
-    [Fact]
-    [Trait("Req", "INV-102")]
-    [Trait("Req", "REQ-152")]
-    [Trait("Req", "TECH-44")]
-    public async Task AHeldKeyUnderError_FailsTheWholeCall_NamingTheFirstSuchJobAndItsHolder_AndChangesNothing()
-    {
-        await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
-        await BulkCreateStoreChecks.AHeldKeyUnderError_FailsTheWholeCall_NamingTheFirstSuchJobAndItsHolder_AndChangesNothingAsync(store, CountOf(db));
-    }
-
-    [Fact]
-    [Trait("Req", "INV-102")]
-    [Trait("Req", "REQ-150")]
-    [Trait("Req", "TECH-44")]
-    public async Task AHeldKeyUnderIgnoreOrReplaceSchedule_AnswersItsHolder_AndTheRestOfTheCallIsStored()
-    {
-        await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
-        await BulkCreateStoreChecks.AHeldKeyUnderIgnoreOrReplaceSchedule_AnswersItsHolder_AndTheRestOfTheCallIsStoredAsync(store, CountOf(db));
-    }
-
-    [Fact]
-    [Trait("Req", "INV-102")]
-    public async Task ACallWithACancelledToken_IsCancelled_AndStoresNothing()
-    {
-        await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
-        await BulkCreateStoreChecks.ACallWithACancelledToken_IsCancelled_AndStoresNothingAsync(store, CountOf(db));
-    }
-
-    [Theory]
-    [Trait("Req", "INV-102")]
-    [InlineData(1)]
-    [InlineData(5_000)]
-    [InlineData(70_000)]
-    public async Task ALargeCall_IsStoredWhole_AndEachResultIsItsOwnJobsId(int count)
-    {
-        // 70,000 jobs would pass PostgreSQL's 65,535 parameters if each job had a parameter of its own.
-        await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
-        await BulkCreateStoreChecks.ALargeCall_IsStoredWhole_AndEachResultIsItsOwnJobsIdAsync(store, CountOf(db), count);
+        await BulkCreateStoreChecks.ALargeCall_IsStoredWhole_AndEachResultIsItsOwnJobsIdAsync(store, CountOf(db), 70_000);
     }
 
     [Theory]

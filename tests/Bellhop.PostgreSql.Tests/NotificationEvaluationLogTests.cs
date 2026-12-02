@@ -17,7 +17,8 @@ public sealed class NotificationEvaluationLogTests(PostgresServer server)
     {
         var logs = new CapturingLoggerProvider();
         using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
-        await using var s = await PostgresEvaluationStore.CreateAsync(server, factory);
+        await using var postgres = await PostgresConformanceStore.CreateAsync(server, factory);
+        var s = new ConformanceEvaluationStore(postgres);
         var lease = await s.LeaseAsync();
         var rules = new[] { NotificationEvaluationStoreChecks.DeadLetters(), NotificationEvaluationStoreChecks.DeadLetters("other") };
         foreach (var rule in rules)
@@ -26,8 +27,8 @@ public sealed class NotificationEvaluationLogTests(PostgresServer server)
         }
 
         // As in a database restored into a cluster whose transaction ids are far lower.
-        await s.Db.ExecuteAsync("UPDATE bellhop.notification_rule_versions SET events_xact = events_xact + 1000000000");
-        var ahead = await s.Db.ScalarAsync<long>("SELECT events_xact FROM bellhop.notification_rule_versions WHERE rule = 'dead-letters'");
+        await postgres.Db.ExecuteAsync("UPDATE bellhop.notification_rule_versions SET events_xact = events_xact + 1000000000");
+        var ahead = await postgres.Db.ScalarAsync<long>("SELECT events_xact FROM bellhop.notification_rule_versions WHERE rule = 'dead-letters'");
         var dead = await EvaluationStore.DeadLetterAsync(s.Store);
 
         for (var call = 0; call < 3; call++)
@@ -42,7 +43,7 @@ public sealed class NotificationEvaluationLogTests(PostgresServer server)
         logged.Select(e => e.Value("Rule")).Should().BeEquivalentTo(["dead-letters", "other"], "once for each version, however often it is evaluated");
         logged.Should().OnlyContain(e => e.Level == LogLevel.Error && e.EventId.Id == 4003 && (long)e.Value("Horizon")! < (long)e.Value("Position")!);
         logged.Single(e => (string?)e.Value("Rule") == "dead-letters").Value("Position").Should().Be(ahead);
-        (await s.Db.ScalarAsync<long>("SELECT events_xact FROM bellhop.notification_rule_versions WHERE rule = 'dead-letters'"))
+        (await postgres.Db.ScalarAsync<long>("SELECT events_xact FROM bellhop.notification_rule_versions WHERE rule = 'dead-letters'"))
             .Should().Be(ahead, "the position is kept, so nothing below it is alerted twice");
     }
 
@@ -53,14 +54,15 @@ public sealed class NotificationEvaluationLogTests(PostgresServer server)
     {
         var logs = new CapturingLoggerProvider();
         using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
-        await using var s = await PostgresEvaluationStore.CreateAsync(server, factory);
+        await using var postgres = await PostgresConformanceStore.CreateAsync(server, factory);
+        var s = new ConformanceEvaluationStore(postgres);
         var lease = await s.LeaseAsync();
         var rule = NotificationConditionStoreChecks.Rate(0.5, TimeSpan.FromMinutes(30));
         (await s.EvaluateAsync(lease, rule)).Deliveries.Should().BeEmpty("the counting starts here");
         var job = await EvaluationStore.CreateAsync(s.Store);
 
         // More transitions than two evaluations count, written in bulk: two full evaluations, then one that catches up.
-        await s.Db.ExecuteAsync(string.Create(
+        await postgres.Db.ExecuteAsync(string.Create(
             CultureInfo.InvariantCulture,
             $"""
             INSERT INTO bellhop.job_transitions (job_id, from_state, to_state, at, node, reason)

@@ -1,31 +1,29 @@
 using System.Diagnostics;
 using Bellhop.Jobs;
 using Bellhop.Storage;
+using Bellhop.Storage.Conformance;
 using Bellhop.Throttling;
 using Npgsql;
-using static Bellhop.Storage.Conformance.Checks.ClaimByIdThrottleStoreChecks;
 
 namespace Bellhop.PostgreSql.Tests;
 
 /// <summary>
-/// Claiming one given job, which Inline execution does for the job its enqueue just created, on the PostgreSQL store. The
-/// throttle cases are shared with the in-memory store, see <see cref="Tests.TestSupport.ClaimByIdThrottleStoreChecks"/>,
-/// each on a database of its own; the races and a row another session locked are this store's own.
+/// Claiming one given job, which Inline execution does for the job its enqueue just created, on the PostgreSQL store: it
+/// runs the conformance suite's <see cref="ClaimByIdConformance"/>, each test on a database of its own, and the races and
+/// a row another session locked are this store's own.
 /// </summary>
-public sealed class ClaimByIdStoreTests(PostgresServer server)
+[Trait("Req", "TECH-37")]
+public sealed class ClaimByIdStoreTests(PostgresServer server) : ClaimByIdConformance
 {
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(1);
 
     private static readonly TimeSpan RaceDeadline = TimeSpan.FromSeconds(60);
 
-    public static TheoryData<string> EveryControl => new(Controls);
-
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    protected override async Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => await PostgresConformanceStore.CreateAsync(server);
 
     private static NewJob Plain(string queue = "default", int priority = 0) => new("PlainJob", "{}", queue, priority);
 
     [Fact]
-    [Trait("Req", "TECH-37")]
     [Trait("Req", "REQ-146")]
     public async Task ClaimById_TakesTheGivenJob_PastOlderAndHigherPriorityOnes_AsAClaimWouldTakeIt()
     {
@@ -53,7 +51,6 @@ public sealed class ClaimByIdStoreTests(PostgresServer server)
     }
 
     [Fact]
-    [Trait("Req", "TECH-37")]
     [Trait("Req", "REQ-146")]
     public async Task ClaimById_ClaimsNothing_ForAJobThatIsNotEnqueued_OrUnknown()
     {
@@ -72,7 +69,6 @@ public sealed class ClaimByIdStoreTests(PostgresServer server)
     }
 
     [Fact]
-    [Trait("Req", "TECH-37")]
     [Trait("Req", "REQ-146")]
     [Trait("Req", "REQ-160")]
     [Trait("Req", "REQ-161")]
@@ -98,7 +94,6 @@ public sealed class ClaimByIdStoreTests(PostgresServer server)
     }
 
     [Fact]
-    [Trait("Req", "TECH-37")]
     [Trait("Req", "REQ-146")]
     [Trait("Req", "REQ-161")]
     public async Task ClaimsRacingForOneJob_OrForOneSlotOfALimitedQueue_ClaimOnce()
@@ -126,7 +121,6 @@ public sealed class ClaimByIdStoreTests(PostgresServer server)
     }
 
     [Fact]
-    [Trait("Req", "TECH-37")]
     [Trait("Req", "REQ-146")]
     public async Task ClaimById_RefusesALeasePastTheLatestTime_AndChangesNothing()
     {
@@ -142,74 +136,6 @@ public sealed class ClaimByIdStoreTests(PostgresServer server)
     }
 
     [Fact]
-    [Trait("Req", "TECH-37")]
-    [Trait("Req", "REQ-146")]
-    [Trait("Req", "INV-134")]
-    public Task ANotEnqueuedJob_AnswersNotEnqueued_ThoughEveryOtherRefusalHoldsToo_AndNothingChanges() =>
-        RunAsync(ANotEnqueuedJob_AnswersNotEnqueued_ThoughEveryOtherRefusalHoldsToo_AndNothingChangesAsync);
-
-    [Theory]
-    [MemberData(nameof(EveryControl))]
-    [Trait("Req", "TECH-37")]
-    [Trait("Req", "REQ-146")]
-    [Trait("Req", "INV-108")]
-    [Trait("Req", "INV-109")]
-    [Trait("Req", "INV-134")]
-    [Trait("Req", "INV-137")]
-    public Task TheRefusals_AnswerInOrder_TheControlsThenTheKeyThenTheRate_AndNoneChangesTheJob(string control) =>
-        RunAsync(s => TheRefusals_AnswerInOrder_TheControlsThenTheKeyThenTheRate_AndNoneChangesTheJobAsync(s, control));
-
-    [Theory]
-    [MemberData(nameof(EveryControl))]
-    [Trait("Req", "TECH-37")]
-    [Trait("Req", "REQ-146")]
-    [Trait("Req", "INV-109")]
-    [Trait("Req", "INV-134")]
-    public Task ARefusedClaim_RecordsNoStart_SoTheRateStillAdmitsWhatItDidBefore(string control) =>
-        RunAsync(s => ARefusedClaim_RecordsNoStart_SoTheRateStillAdmitsWhatItDidBeforeAsync(s, control));
-
-    [Fact]
-    [Trait("Req", "TECH-37")]
-    [Trait("Req", "INV-108")]
-    [Trait("Req", "INV-134")]
-    [Trait("Req", "INV-137")]
-    public Task AKeyWithMaxTwo_AdmitsTwoHolders_OfOtherNodesAndQueues_EitherWayClaimed_ThenAnswersConcurrencyKeyHeld() =>
-        RunAsync(AKeyWithMaxTwo_AdmitsTwoHolders_OfOtherNodesAndQueues_EitherWayClaimed_ThenAnswersConcurrencyKeyHeldAsync);
-
-    [Fact]
-    [Trait("Req", "TECH-37")]
-    [Trait("Req", "INV-108")]
-    [Trait("Req", "INV-137")]
-    public Task AHolderWhoseLeaseRanOut_StillHoldsTheKey_UntilRecoveryTakesItBack() =>
-        RunAsync(AHolderWhoseLeaseRanOut_StillHoldsTheKey_UntilRecoveryTakesItBackAsync);
-
-    [Fact]
-    [Trait("Req", "TECH-37")]
-    [Trait("Req", "INV-109")]
-    [Trait("Req", "INV-134")]
-    public Task AClaimById_RecordsOneStart_WhichAFixedWindowCounts_UntilTheNextWindow() =>
-        RunAsync(AClaimById_RecordsOneStart_WhichAFixedWindowCounts_UntilTheNextWindowAsync);
-
-    [Fact]
-    [Trait("Req", "TECH-37")]
-    [Trait("Req", "INV-109")]
-    public Task AClaimById_InASlidingWindow_IsAdmittedAgain_OnlyOnceAWholeWindowHasPassedSinceTheStart() =>
-        RunAsync(AClaimById_InASlidingWindow_IsAdmittedAgain_OnlyOnceAWholeWindowHasPassedSinceTheStartAsync);
-
-    [Fact]
-    [Trait("Req", "TECH-37")]
-    [Trait("Req", "INV-109")]
-    public Task AKeyWithoutARateLimit_NeverHoldsAClaimByIdBack_AndRecordsNoStart() =>
-        RunAsync(AKeyWithoutARateLimit_NeverHoldsAClaimByIdBack_AndRecordsNoStartAsync);
-
-    [Fact]
-    [Trait("Req", "TECH-37")]
-    [Trait("Req", "INV-112")]
-    public Task ALongRunningJob_IsClaimedById_ThoughItsNodeHoldsAsManyLongRunningJobsAsItsWorkersLimit() =>
-        RunAsync(ALongRunningJob_IsClaimedById_ThoughItsNodeHoldsAsManyLongRunningJobsAsItsWorkersLimitAsync);
-
-    [Fact]
-    [Trait("Req", "TECH-37")]
     [Trait("Req", "REQ-146")]
     [Trait("Req", "INV-108")]
     [Trait("Req", "INV-134")]
@@ -250,7 +176,6 @@ public sealed class ClaimByIdStoreTests(PostgresServer server)
     }
 
     [Fact]
-    [Trait("Req", "TECH-37")]
     [Trait("Req", "REQ-146")]
     [Trait("Req", "INV-109")]
     [Trait("Req", "INV-134")]
@@ -294,7 +219,6 @@ public sealed class ClaimByIdStoreTests(PostgresServer server)
     }
 
     [Theory]
-    [Trait("Req", "TECH-37")]
     [Trait("Req", "REQ-146")]
     [InlineData(false)]
     [InlineData(true)]
@@ -326,12 +250,6 @@ public sealed class ClaimByIdStoreTests(PostgresServer server)
         await locking.RollbackAsync(Ct);
         (await impatient.ClaimJobByIdAsync(id, "inline", Lease, Ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed, "the lock is gone");
         (await db.ScalarAsync<long>("SELECT count(*) FROM bellhop.throttle_starts")).Should().Be(throttled ? 1 : 0);
-    }
-
-    private async Task RunAsync(Func<ContinuationStore, Task> check)
-    {
-        await using var s = await PostgresContinuationStore.CreateAsync(server);
-        await check(s);
     }
 
     /// <summary>Runs the rounds one after another, failing the test if they are not all done by the deadline.</summary>

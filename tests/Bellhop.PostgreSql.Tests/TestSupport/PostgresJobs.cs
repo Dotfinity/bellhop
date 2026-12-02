@@ -94,7 +94,6 @@ internal static class PostgresJobs
     /// <summary>Every job the default schema holds, in the order they were created.</summary>
     public static async Task<IReadOnlyList<JobInfo>> AllAsync(TestDatabase db, PostgreSqlJobStore store)
     {
-        var jobs = new List<JobInfo>();
         await using var connection = await db.OpenAsync();
         await using var command = new Npgsql.NpgsqlCommand("SELECT id FROM bellhop.jobs ORDER BY id", connection);
         var ids = new List<long>();
@@ -106,10 +105,13 @@ internal static class PostgresJobs
             }
         }
 
-        foreach (var id in ids)
-        {
-            jobs.Add((await store.GetJobAsync(new JobId(id.ToString("D19", CultureInfo.InvariantCulture)), Ct))!);
-        }
+        // Read a few at a time: the conformance suite reads every job back after each step of its random runs, and after
+        // calls of thousands of jobs.
+        var jobs = new JobInfo[ids.Count];
+        await Parallel.ForEachAsync(
+            Enumerable.Range(0, ids.Count),
+            new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = Ct },
+            async (i, ct) => jobs[i] = (await store.GetJobAsync(new JobId(ids[i].ToString("D19", CultureInfo.InvariantCulture)), ct))!);
 
         return jobs;
     }

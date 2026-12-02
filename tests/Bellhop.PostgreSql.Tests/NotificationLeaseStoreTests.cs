@@ -174,10 +174,9 @@ public sealed class NotificationLeaseStoreTests(PostgresServer server)
     [Trait("Req", "TECH-31")]
     public async Task DueDeliveries_ArePendingOnesDueByTheStoresClock_EarliestDueFirstThenById_UpToTheCount()
     {
-        await using var db = await server.CreateDatabaseAsync();
-        await using var store = await db.CreateMigratedStoreAsync();
+        await using var postgres = await PostgresConformanceStore.CreateAsync(server);
         await NotificationStoreChecks.DueDeliveries_ArePendingOnesDueByTheStoresClock_EarliestDueFirstThenById_UpToTheCountAsync(
-            store, span => PassTimeAsync(db, span));
+            postgres.Store, span => postgres.PassTimeAsync(span, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -238,26 +237,6 @@ public sealed class NotificationLeaseStoreTests(PostgresServer server)
         await using var store = await db.CreateMigratedStoreAsync();
         await NotificationStoreChecks.AStaleHoldersClaimAndOutcome_ChangeNothing_OnceAnotherNodeTookTheLeaseAsync(store, ShortLease, LetPassAsync);
     }
-
-    // Every stored time of the schema moves back by the span and a second more, as the database's clock can step back a
-    // little between statements: each due time and lease the database decides with now() has that much longer behind it.
-    private static Task PassTimeAsync(TestDatabase db, TimeSpan span) =>
-        db.ExecuteAsync(
-            $$"""
-            DO $$
-            DECLARE t record;
-            BEGIN
-                FOR t IN
-                    SELECT table_name, string_agg(format('%I = %I - interval %L', column_name, column_name, '{{(span + TimeSpan.FromSeconds(1)).Ticks / TimeSpan.TicksPerMicrosecond}} microseconds'), ', ') AS moves
-                    FROM information_schema.columns
-                    WHERE table_schema = 'bellhop' AND data_type = 'timestamp with time zone'
-                    GROUP BY table_name
-                LOOP
-                    EXECUTE format('UPDATE bellhop.%I SET %s', t.table_name, t.moves);
-                END LOOP;
-            END
-            $$
-            """);
 
     // The database's clock can step back by tens of milliseconds between statements, so the wait has room to spare.
     private static Task LetPassAsync(TimeSpan span) => Task.Delay(span + TimeSpan.FromMilliseconds(400), TestContext.Current.CancellationToken);

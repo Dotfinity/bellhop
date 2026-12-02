@@ -19,8 +19,8 @@ public sealed class JobLogLockTests(PostgresServer server)
     [Trait("Req", "TECH-31")]
     public async Task WhileAnAppendHoldsTheJobsRow_AnotherSessionInsertsARowReferencingTheJob_WithoutWaiting()
     {
-        await using var s = await PostgresContinuationStore.CreateAsync(server);
-        var db = s.Db;
+        await using var postgres = await PostgresConformanceStore.CreateAsync(server);
+        var (s, db) = (new ConformanceContinuationStore(postgres), postgres.Db);
         var (id, run) = await s.ProcessingAsync();
         var number = PostgresJobs.Number(id);
 

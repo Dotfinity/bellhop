@@ -10,38 +10,39 @@ namespace Bellhop.PostgreSql.Tests.TestSupport;
 /// </summary>
 internal sealed class PostgresOperateApi : OperateApi
 {
-    private readonly PostgresQueryStore _jobs;
+    private readonly PostgresConformanceStore _postgres;
     private readonly DashboardHost _host;
 
-    private PostgresOperateApi(PostgresQueryStore jobs, DashboardHost host)
+    private PostgresOperateApi(PostgresConformanceStore postgres, ConformanceQueryStore jobs, DashboardHost host)
         : base(jobs, host.Client)
     {
-        _jobs = jobs;
+        _postgres = postgres;
         _host = host;
     }
 
     public override IRecurringJobManager Manager => _host.App.Services.GetRequiredService<IRecurringJobManager>();
 
     /// <summary>The database, for what a check writes or reads by SQL.</summary>
-    public TestDatabase Db => _jobs.Db;
+    public TestDatabase Db => _postgres.Db;
 
     /// <summary>The dashboard's host.</summary>
     public DashboardHost Host => _host;
 
     public static async Task<PostgresOperateApi> StartAsync(PostgresServer server)
     {
-        var jobs = await PostgresQueryStore.CreateAsync(server);
+        var postgres = await PostgresConformanceStore.CreateAsync(server);
+        var jobs = new ConformanceQueryStore(postgres);
         try
         {
             var host = await DashboardHost.StartAsync(
-                jobs.Db.ConnectionString,
+                postgres.Db.ConnectionString,
                 bellhop: b => b.AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>(),
                 map: a => Map(a));
-            return new PostgresOperateApi(jobs, host);
+            return new PostgresOperateApi(postgres, jobs, host);
         }
         catch
         {
-            await jobs.DisposeAsync();
+            await postgres.DisposeAsync();
             throw;
         }
     }
@@ -60,6 +61,6 @@ internal sealed class PostgresOperateApi : OperateApi
     protected override async ValueTask DisposeHostAsync()
     {
         await _host.DisposeAsync();
-        await _jobs.DisposeAsync();
+        await _postgres.DisposeAsync();
     }
 }
