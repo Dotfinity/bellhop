@@ -12,43 +12,7 @@ namespace Bellhop.Redis;
 internal sealed partial class RedisJobStore
 {
     /// <inheritdoc/>
-    public Task<JobCreation> CreateJobAsync(NewJob job, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
     public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<ResolvedContinuations?> MarkJobSucceededAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<ResolvedContinuations?> MarkJobFailedAsync(JobId jobId, string leaseToken, string node, JobFailure failure, TimeSpan? retryDelay, JobTransitionReason reason, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<JobTransition>?> GetJobHistoryAsync(JobId jobId, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct) =>
         throw NotRunningJobs();
 
     /// <inheritdoc/>
@@ -57,14 +21,6 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     public Task<IReadOnlyList<JobId>> GetCancellationRequestsAsync(string node, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<ResolvedContinuations?> MarkJobCancelledAsync(JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct) =>
         throw NotRunningJobs();
 
     /// <inheritdoc/>
@@ -160,10 +116,6 @@ internal sealed partial class RedisJobStore
         throw NotRunningJobs();
 
     /// <inheritdoc/>
-    public Task<JobClaimById> ClaimJobByIdAsync(JobId jobId, string node, TimeSpan leaseDuration, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
     public Task<IReadOnlyDictionary<string, long>> GetQueueDepthsAsync(CancellationToken ct) =>
         throw NotRunningJobs();
 
@@ -229,18 +181,6 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     public Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<JobCreation>> CreateJobsAsync(IReadOnlyList<NewJob> jobs, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult result, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct) =>
         throw NotRunningJobs();
 
     /// <inheritdoc/>

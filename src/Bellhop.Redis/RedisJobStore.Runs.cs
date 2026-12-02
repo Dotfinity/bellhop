@@ -1,0 +1,442 @@
+using System.Globalization;
+using Bellhop.Jobs;
+using Bellhop.Storage;
+using StackExchange.Redis;
+
+namespace Bellhop.Redis;
+
+// A processing run: its lease's renewal, its end by success, failure, cancellation or hand-back, its detachment, the
+// recovery of an expired lease, and the result a success stores.
+internal sealed partial class RedisJobStore
+{
+    /// <summary>The most jobs one script call takes back from expired leases; a call with more makes several.</summary>
+    private const int MaxJobsPerScript = 500;
+
+    private static readonly RedisValue[] RunFields =
+    [
+        RedisJobFields.State, RedisJobFields.LeaseToken, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.ConcurrencyKey,
+        RedisJobFields.UniqueKey, RedisJobFields.LeaseOwner, RedisJobFields.LongRunning,
+    ];
+
+    private static readonly RedisValue Processing = ((int)JobState.Processing).ToString(CultureInfo.InvariantCulture);
+
+    /// <inheritdoc/>
+    public async Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(leaseDuration, TimeSpan.Zero);
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var reply = await RedisScripts.RenewLease.EvaluateAsync(
+            database, [_keys.Job(jobId), _keys.Leases], now, jobId.Value, leaseToken, RedisText.Microseconds(leaseDuration)).ConfigureAwait(false);
+        return reply.IsNull ? null : RedisText.Time(RedisText.ParseInteger((string)reply!));
+    }
+
+    /// <inheritdoc/>
+    public Task<ResolvedContinuations?> MarkJobSucceededAsync(
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct) =>
+        SucceedAsync(jobId, leaseToken, node, parameters, null, ct);
+
+    /// <inheritdoc/>
+    /// <remarks>The result is kept in the job's result hash, written by the script that marks the job succeeded.</remarks>
+    public Task<ResolvedContinuations?> MarkJobSucceededWithResultAsync(
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult result, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return SucceedAsync(jobId, leaseToken, node, parameters, result, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<StoredResult?> GetJobResultAsync(JobId jobId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var fields = (await database.HashGetAllAsync(_keys.Result(jobId.Value)).ConfigureAwait(false))
+            .ToDictionary(e => (string)e.Name!, e => (string)e.Value!, StringComparer.Ordinal);
+        if (!fields.TryGetValue("size", out var size))
+        {
+            return null;
+        }
+
+        return fields.TryGetValue("json", out var json) ? StoredResult.Of(json) : StoredResult.Dropped(RedisText.ParseInteger(size));
+    }
+
+    /// <inheritdoc/>
+    public async Task<ResolvedContinuations?> MarkJobFailedAsync(
+        JobId jobId,
+        string leaseToken,
+        string node,
+        JobFailure failure,
+        TimeSpan? retryDelay,
+        JobTransitionReason reason,
+        IReadOnlyDictionary<string, string>? parameters,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobTransition.RequireNode(node, nameof(node));
+        ArgumentNullException.ThrowIfNull(failure);
+        if (retryDelay < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(retryDelay), retryDelay, "A retry delay must not be negative.");
+        }
+
+        if (reason is not (JobTransitionReason.Failed or JobTransitionReason.AttemptsExhausted or JobTransitionReason.RetryDeclined
+            or JobTransitionReason.PermanentFailure or JobTransitionReason.Timeout or JobTransitionReason.InlineFailure))
+        {
+            throw new ArgumentOutOfRangeException(nameof(reason), reason, "The reason is not one that ends a failed attempt.");
+        }
+
+        RequireParameters(parameters);
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        long? retryAt = null;
+        if (retryDelay is { } delay)
+        {
+            RequireRepresentable(now, delay, nameof(retryDelay));
+            retryAt = RedisText.Microseconds(RedisText.Time(now) + delay);
+        }
+
+        return await EndRunAsync(
+            database,
+            now,
+            jobId,
+            leaseToken,
+            retryAt is null ? "dead" : "retry",
+            RedisHistory.Middle(JobState.Processing, now, node, reason, failure),
+            parameters,
+            retryAt: retryAt,
+            refusedByCancellation: retryAt is not null || reason == JobTransitionReason.Timeout).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<ResolvedContinuations?> MarkJobCancelledAsync(
+        JobId jobId, string leaseToken, string node, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobTransition.RequireNode(node, nameof(node));
+        RequireParameters(parameters);
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        return await EndRunAsync(
+            database, now, jobId, leaseToken, "cancel", RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Cancelled, failure), parameters)
+            .ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> ReleaseJobAsync(JobId jobId, string leaseToken, string node, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        return await EndRunAsync(
+            database, now, jobId, leaseToken, "release", RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Shutdown), null)
+            .ConfigureAwait(false) is not null;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The store reads the expired leases from the lease set, earliest deadline first, and the fields of those jobs; the
+    /// script takes back each that is still processing under the lease read and whose deadline has passed, up to 500 per
+    /// call of it.
+    /// </remarks>
+    public async Task<LeaseRecovery> RecoverExpiredLeasesAsync(int maxCount, string node, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        JobTransition.RequireNode(node, nameof(node));
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var middle = RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Interrupted);
+        var recovered = new List<JobInfo>();
+        var resolved = new List<JobInfo>();
+        for (var pass = 1; recovered.Count < maxCount; pass++)
+        {
+            var take = Math.Min(maxCount - recovered.Count, MaxJobsPerScript);
+            var expired = await database.SortedSetRangeByScoreAsync(_keys.Leases, double.NegativeInfinity, now, Exclude.Stop, skip: 0, take: take)
+                .ConfigureAwait(false);
+            if (expired.Length == 0)
+            {
+                break;
+            }
+
+            var reads = expired.Select(id => database.HashGetAsync(_keys.Job((string)id!), RunFields)).ToList();
+            var ends = new List<RunEnd>();
+            for (var i = 0; i < expired.Length; i++)
+            {
+                if (RunEndOf("recover", (string)expired[i]!, await reads[i].ConfigureAwait(false), null, middle) is { } end)
+                {
+                    ends.Add(end);
+                }
+            }
+
+            var reply = ends.Count == 0 ? null : await EndRunsAsync(database, now, ends).ConfigureAwait(false);
+            var moved = reply is null ? [] : (RedisResult[])reply[0]!;
+            recovered.AddRange(moved.Select(m => (RedisResult[])m!).Select(m => RedisJobRecord.From((string)m[0]!, m[1])!.ToJobInfo()));
+            if (reply is not null)
+            {
+                resolved.AddRange(Resolved(reply[1]).Jobs);
+            }
+
+            if (expired.Length < take)
+            {
+                break;
+            }
+
+            // Every job read was moved meanwhile by another call: read again, a bounded number of times.
+            if (moved.Length == 0)
+            {
+                RequireAnotherRead(pass, "take back expired leases");
+            }
+        }
+
+        return new LeaseRecovery(recovered, resolved.Count == 0 ? ResolvedContinuations.None : new ResolvedContinuations(resolved));
+    }
+
+    /// <inheritdoc/>
+    public async Task<bool> RecordDetachmentAsync(JobId jobId, string leaseToken, AttemptDetachment detachment, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        if (!Enum.IsDefined(detachment))
+        {
+            throw new ArgumentOutOfRangeException(nameof(detachment), detachment, "The reason is not a defined value.");
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        // A token is the job's id, a hyphen and the claim's number: one of another form started no attempt of this job.
+        var prefix = jobId.Value + "-";
+        if (!leaseToken.StartsWith(prefix, StringComparison.Ordinal)
+            || !long.TryParse(leaseToken.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var claim) || claim < 1)
+        {
+            return false;
+        }
+
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        var reply = await RedisScripts.RecordDetachment.EvaluateAsync(
+            database, [_keys.Job(jobId)], now, leaseToken, claim, (int)detachment).ConfigureAwait(false);
+        return (long)reply == 1;
+    }
+
+    private async Task<ResolvedContinuations?> SucceedAsync(
+        JobId jobId, string leaseToken, string node, IReadOnlyDictionary<string, string>? parameters, StoredResult? result, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobId);
+        ArgumentNullException.ThrowIfNull(leaseToken);
+        JobTransition.RequireNode(node, nameof(node));
+        RequireParameters(parameters);
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
+        return await EndRunAsync(
+            database, now, jobId, leaseToken, "succeed", RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Succeeded), parameters, result)
+            .ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Ends one run held under <paramref name="leaseToken"/>: reads the job's fields that name its keys, then runs the
+    /// end-runs script. Null, with nothing changed, when the job is unknown, not processing, held under another token,
+    /// or its cancellation decides otherwise.
+    /// </summary>
+    private async Task<ResolvedContinuations?> EndRunAsync(
+        IDatabase database,
+        long now,
+        JobId jobId,
+        string leaseToken,
+        string mode,
+        string middle,
+        IReadOnlyDictionary<string, string>? parameters,
+        StoredResult? result = null,
+        long? retryAt = null,
+        bool refusedByCancellation = false)
+    {
+        var fields = await database.HashGetAsync(_keys.Job(jobId), RunFields).ConfigureAwait(false);
+        if (fields[1] != leaseToken || RunEndOf(mode, jobId.Value, fields, leaseToken, middle) is not { } end)
+        {
+            return null;
+        }
+
+        var reply = await EndRunsAsync(
+            database, now, [end with { Parameters = parameters, Result = result, RetryAt = retryAt, RefusedByCancellation = refusedByCancellation }])
+            .ConfigureAwait(false);
+        return ((RedisResult[])reply[0]!).Length == 0 ? null : Resolved(reply[1]);
+    }
+
+    /// <summary>The end of a run as the script takes it, from the job's fields; null when the job is not processing.</summary>
+    private static RunEnd? RunEndOf(string mode, string id, RedisValue[] fields, string? leaseToken, string middle) =>
+        fields[0] != Processing
+            ? null
+            : new RunEnd(
+                mode,
+                id,
+                leaseToken ?? (string)fields[1]!,
+                (string)fields[2]!,
+                (int)RedisText.ParseInteger((string)fields[3]!),
+                (string?)fields[4],
+                (string?)fields[5],
+                (string)fields[6]!,
+                fields[7] == "1",
+                middle);
+
+    private async Task<RedisResult[]> EndRunsAsync(IDatabase database, long now, IReadOnlyList<RunEnd> ends)
+    {
+        var call = new ScriptCall();
+        call.Add(ends.Count);
+        call.Add(RetentionSeconds(_retention.Succeeded));
+        call.Add(RetentionSeconds(_retention.Cancelled));
+        call.Add(RetentionSeconds(_retention.DeadLettered));
+        call.Add(call.Key(_keys.Leases));
+        call.Add(call.Key(_keys.State(JobState.Processing)));
+        call.Add(call.Key(_keys.Running));
+        call.Add(call.Key(_keys.LongRunning));
+        call.Add(call.Key(_keys.CancelRequested));
+        call.Add(call.Key(_keys.Processing));
+        call.Add(call.Key(_keys.State(JobState.Enqueued)));
+        call.Add(call.Key(_keys.State(JobState.Succeeded)));
+        call.Add(call.Key(_keys.State(JobState.Failed)));
+        call.Add(call.Key(_keys.State(JobState.DeadLettered)));
+        call.Add(call.Key(_keys.State(JobState.Cancelled)));
+        call.Add(call.Key(_keys.Finished(JobState.Succeeded)));
+        call.Add(call.Key(_keys.Finished(JobState.DeadLettered)));
+        call.Add(call.Key(_keys.Finished(JobState.Cancelled)));
+        call.Add(call.Key(_keys.Retry));
+        call.Add(call.Key(_keys.Enqueued));
+        call.Add(_keys.NamespaceChannelName);
+        call.Add(_keys.ControlsChannelName);
+        var records = call.NextArgument;
+        foreach (var _ in ends)
+        {
+            call.Add(0);
+        }
+
+        for (var i = 0; i < ends.Count; i++)
+        {
+            var end = ends[i];
+            call.Set(records + i, RedisText.Integer(call.NextArgument));
+            call.Add(end.Mode);
+            call.Add(end.Id);
+            call.Add(end.LeaseToken);
+            call.Add(call.Key(_keys.Job(end.Id)));
+            call.Add(call.Key(_keys.History(end.Id)));
+            call.Add(call.Key(_keys.Working(end.Queue, end.Owner)));
+            call.Add(end.ConcurrencyKey is { } key ? call.Key(_keys.Concurrency(key)) : 0);
+            call.Add(end.UniqueKey is { } unique ? call.Key(_keys.Unique(unique)) : 0);
+            call.Add(call.Key(_keys.Result(end.Id)));
+            call.Add(call.Key(_keys.Log(end.Id)));
+            call.Add(call.Key(_keys.Ready(end.Queue, end.Priority)));
+            call.Add(call.Key(_keys.Priorities(end.Queue)));
+            call.Add(end.Queue);
+            call.Add(end.Priority);
+            call.Add(end.Middle);
+            call.Add(end.RetryAt is { } at ? RedisText.Integer(at) : "");
+            call.Add(end.RefusedByCancellation ? "1" : "");
+            call.Add(_keys.QueueChannelName(end.Queue));
+            call.Add(end.Owner);
+            call.Add(end.IsLongRunning ? "1" : "");
+            if (end.Parameters is { } parameters)
+            {
+                call.Add(parameters.Count);
+                foreach (var (name, value) in parameters)
+                {
+                    call.Add(RedisJobFields.ParameterPrefix + name);
+                    call.Add(value);
+                }
+            }
+            else
+            {
+                call.Add("-");
+            }
+
+            switch (end.Result)
+            {
+                case null:
+                    call.Add("");
+                    break;
+                case { Json: { } json } stored:
+                    call.Add("json");
+                    call.Add(json);
+                    call.Add(stored.Size);
+                    break;
+                case var dropped:
+                    call.Add("dropped");
+                    call.Add(dropped.Size);
+                    break;
+            }
+        }
+
+        return (RedisResult[])(await RedisScripts.EndRuns.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false))!;
+    }
+
+    /// <summary>
+    /// The jobs a write resolved, as a script's reply lists them: {id, fields and values} each. A transition resolves the
+    /// continuations and batches of the jobs it finishes in the same script, and reports them here.
+    /// </summary>
+    private static ResolvedContinuations Resolved(RedisResult reply)
+    {
+        var jobs = (RedisResult[]?)reply ?? [];
+        return jobs.Length == 0
+            ? ResolvedContinuations.None
+            : new ResolvedContinuations([.. jobs.Select(j => (RedisResult[])j!).Select(j => RedisJobRecord.From((string)j[0]!, j[1])!.ToJobInfo())]);
+    }
+
+    /// <summary>A retention in whole seconds, rounded up, as EXPIRE takes it.</summary>
+    private static long RetentionSeconds(TimeSpan retention) => (retention.Ticks + TimeSpan.TicksPerSecond - 1) / TimeSpan.TicksPerSecond;
+
+    private static void RequireParameters(IReadOnlyDictionary<string, string>? parameters)
+    {
+        if (parameters is null)
+        {
+            return;
+        }
+
+        foreach (var (key, value) in parameters)
+        {
+            ArgumentNullException.ThrowIfNull(key, nameof(parameters));
+            ArgumentNullException.ThrowIfNull(value, nameof(parameters));
+            if ((JobParameters.FindKeyProblem(key) ?? JobParameters.FindValueProblem(value)) is { } problem)
+            {
+                throw new ArgumentException($"A parameter cannot be stored. {problem}", nameof(parameters));
+            }
+        }
+    }
+
+    /// <summary>How a run ends, with the fields of its job that name the keys the end changes.</summary>
+    private sealed record RunEnd(
+        string Mode,
+        string Id,
+        string LeaseToken,
+        string Queue,
+        int Priority,
+        string? ConcurrencyKey,
+        string? UniqueKey,
+        string Owner,
+        bool IsLongRunning,
+        string Middle)
+    {
+        public IReadOnlyDictionary<string, string>? Parameters { get; init; }
+
+        public StoredResult? Result { get; init; }
+
+        public long? RetryAt { get; init; }
+
+        public bool RefusedByCancellation { get; init; }
+    }
+}

@@ -77,7 +77,11 @@ internal static class RecordingChecks
         "SADD", "SREM", "SMEMBERS", "SISMEMBER",
     };
 
-    private static readonly HashSet<string> UniqueKeyCommands = new(StringComparer.Ordinal) { "SET", "GET", "DEL", "PTTL", "EXPIRE" };
+    // A script call names the unique keys it may write in its KEYS; the commands it runs on them are checked one by one.
+    private static readonly HashSet<string> UniqueKeyCommands = new(StringComparer.Ordinal) { "SET", "GET", "DEL", "PTTL", "EXPIRE", "EVAL", "EVALSHA" };
+
+    // A bulk create's script call is megabytes long: a violation quotes its start.
+    private const int QuotedLineLength = 2_000;
 
     /// <summary>
     /// Names each line's client: an address carries the name its connection set, from the line that set it on; a line
@@ -166,7 +170,8 @@ internal static class RecordingChecks
                 continue;
             }
 
-            void Fail(string rule) => violations.Add($"{rule} [{name}] {line.Text}");
+            void Fail(string rule) => violations.Add(
+                $"{rule} [{name}] {(line.Text.Length > QuotedLineLength ? line.Text[..QuotedLineLength] + " ..." : line.Text)}");
 
             if (line.Database != 0)
             {
@@ -408,9 +413,10 @@ internal static class RecordingChecks
             }
         }
 
+        var declared = keys.ToHashSet(StringComparer.Ordinal);
         for (var child = index + 1; child < attributed.Count && attributed[child].Line.IsLua; child++)
         {
-            foreach (var key in KeysOf(attributed[child].Line).Where(k => !keys.Contains(k, StringComparer.Ordinal)))
+            foreach (var key in KeysOf(attributed[child].Line).Where(k => !declared.Contains(k)))
             {
                 fail($"TECH-58: the script touched {key}, which is not in its KEYS ({attributed[child].Line.Text}).");
             }

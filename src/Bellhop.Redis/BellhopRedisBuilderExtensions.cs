@@ -94,12 +94,17 @@ public static class BellhopRedisBuilderExtensions
         var options = new RedisStoreOptions();
         configure?.Invoke(options);
         return builder.UseStore(
-            services => new RedisJobStore(
-                connect(services),
-                options,
-                services.GetRequiredService<TimeProvider>(),
-                services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance,
-                services.GetRequiredService<IOptions<BellhopOptions>>().Value.Namespace),
+            services =>
+            {
+                var bellhop = services.GetRequiredService<IOptions<BellhopOptions>>().Value;
+                return new RedisJobStore(
+                    connect(services),
+                    options,
+                    services.GetRequiredService<TimeProvider>(),
+                    services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance,
+                    bellhop.Namespace,
+                    bellhop);
+            },
             "the Redis store",
             RedisJobStore.DefaultPayloadHardLimit);
     }

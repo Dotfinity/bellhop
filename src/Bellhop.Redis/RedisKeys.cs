@@ -1,3 +1,4 @@
+using Bellhop.Jobs;
 using StackExchange.Redis;
 
 namespace Bellhop.Redis;
@@ -39,6 +40,135 @@ internal sealed class RedisKeys
 
     /// <summary>The string a migrating node sets, with NX and an expiry, while it migrates the layout.</summary>
     public RedisKey MigrationLock { get; }
+
+    /// <summary>The string counter whose value is the namespace's last job sequence number.</summary>
+    public RedisKey Sequence => Namespace("sequence");
+
+    /// <summary>The time-scored set of the namespace's scheduled jobs, by due time.</summary>
+    public RedisKey Scheduled => Namespace("scheduled");
+
+    /// <summary>The time-scored set of the namespace's failed jobs, by the time of their next attempt.</summary>
+    public RedisKey Retry => Namespace("retry");
+
+    /// <summary>The time-scored set of the namespace's processing jobs, by lease deadline.</summary>
+    public RedisKey Leases => Namespace("leases");
+
+    /// <summary>The time-scored set of the namespace's enqueued jobs, by the time they last entered Enqueued.</summary>
+    public RedisKey Enqueued => Namespace("enqueued");
+
+    /// <summary>The processing jobs whose cancellation was requested, by sequence.</summary>
+    public RedisKey CancelRequested => Namespace("cancel-requested");
+
+    /// <summary>The registry of the namespace's worker nodes, by latest heartbeat.</summary>
+    public RedisKey Nodes => Namespace("nodes");
+
+    /// <summary>The namespace's worker nodes by latest heartbeat, kept after the registry lets a node go.</summary>
+    public RedisKey NodeHeartbeats => Namespace("node-heartbeats");
+
+    /// <summary>The number of LongRunning jobs each node of the namespace is processing, by node id.</summary>
+    public RedisKey LongRunning => Namespace("long-running");
+
+    /// <summary>The store-wide processing controls: the maintenance pause and every queue's pause and limit.</summary>
+    public RedisKey Processing => Shared("processing");
+
+    /// <summary>The number of jobs each queue is processing across every namespace, by queue name.</summary>
+    public RedisKey Running => Shared("running");
+
+    /// <summary>The store-wide throttle settings: every key's concurrency Max and rate limit.</summary>
+    public RedisKey Throttles => Shared("throttles");
+
+    /// <summary>The channel the store publishes on when the processing controls may admit claims they refused.</summary>
+    public RedisChannel ControlsChannel => RedisChannel.Literal(_sharedPrefix + "controls");
+
+    /// <summary>The channel a store that has claimed nothing yet waits on: every enqueue of the namespace publishes on it.</summary>
+    public RedisChannel NamespaceChannel => RedisChannel.Literal(_namespacePrefix + "wake");
+
+    /// <summary>The channel a store that claims from the queue waits on: every enqueue into it publishes on it.</summary>
+    public RedisChannel QueueChannel(string queue) => RedisChannel.Literal(_namespacePrefix + QueueWakeRest(queue));
+
+    /// <summary>The channel name of <see cref="QueueChannel"/>, as a script gets it.</summary>
+    public string QueueChannelName(string queue) => _namespacePrefix + QueueWakeRest(queue);
+
+    /// <summary>The channel name of <see cref="NamespaceChannel"/>, as a script gets it.</summary>
+    public string NamespaceChannelName => _namespacePrefix + "wake";
+
+    /// <summary>The channel name of <see cref="ControlsChannel"/>, as a script gets it.</summary>
+    public string ControlsChannelName => _sharedPrefix + "controls";
+
+    /// <summary>One job's hash.</summary>
+    public RedisKey Job(JobId id) => Namespace("job:" + id.Value);
+
+    /// <summary>One job's hash, by the id's text.</summary>
+    public RedisKey Job(string id) => Namespace("job:" + id);
+
+    /// <summary>One job's history: its transitions, oldest first.</summary>
+    public RedisKey History(string id) => Namespace($"job:{id}:history");
+
+    /// <summary>The index sets that list one job, kept after its hash expires so they can be trimmed.</summary>
+    public RedisKey Entries(string id) => Namespace($"job:{id}:entries");
+
+    /// <summary>One job's captured log.</summary>
+    public RedisKey Log(string id) => Namespace($"job:{id}:log");
+
+    /// <summary>One job's stored result.</summary>
+    public RedisKey Result(string id) => Namespace($"job:{id}:result");
+
+    /// <summary>The ready list of a queue's enqueued jobs of one priority, first in first out.</summary>
+    public RedisKey Ready(string queue, int priority) =>
+        Namespace($"queue:{RedisText.Part(queue)}:ready:{priority.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+
+    /// <summary>The priorities of a queue that have a ready list.</summary>
+    public RedisKey Priorities(string queue) => Namespace($"queue:{RedisText.Part(queue)}:priorities");
+
+    /// <summary>The list of the jobs a node claimed from a queue.</summary>
+    public RedisKey Working(string queue, string node) => Namespace($"queue:{RedisText.Part(queue)}:working:{RedisText.Part(node)}");
+
+    /// <summary>The index of the jobs in a state, by sequence.</summary>
+    public RedisKey State(JobState state) => Namespace("state:" + StateName(state));
+
+    /// <summary>The finished jobs of a state, by the time they entered it: what retention removes from.</summary>
+    public RedisKey Finished(JobState state) => Namespace("finished:" + StateName(state));
+
+    /// <summary>The Unroutable jobs of a job name, by sequence.</summary>
+    public RedisKey Unroutable(string name) => Namespace("unroutable:" + RedisText.Part(name));
+
+    /// <summary>The string that names the active job holding a unique key.</summary>
+    public RedisKey Unique(string key) => Namespace("unique:" + RedisText.Part(key));
+
+    /// <summary>One worker node's record.</summary>
+    public RedisKey Node(string node) => Namespace("node:" + RedisText.Part(node));
+
+    /// <summary>The number of running jobs with a concurrency key, across every namespace.</summary>
+    public RedisKey Concurrency(string key) => Shared("concurrency:" + RedisText.Part(key));
+
+    /// <summary>The recorded starts of a rate-limit key, by time.</summary>
+    public RedisKey Starts(string key) => Shared("starts:" + RedisText.Part(key));
+
+    /// <summary>The rest of the name of a queue's index, as the job's entries set records it.</summary>
+    public static string QueueJobsEntry(string queue) => $"queue:{RedisText.Part(queue)}:jobs";
+
+    /// <summary>The rest of the name of a job name's index, as the job's entries set records it.</summary>
+    public static string NameJobsEntry(string name) => $"name:{RedisText.Part(name)}:jobs";
+
+    /// <summary>The rest of the name of a secondary index entry's set, as the job's entries set records it.</summary>
+    public static string IndexEntry(string index, string value) => $"index:{RedisText.Part(index)}:{RedisText.Part(value)}";
+
+    /// <summary>The name a state goes by in key names.</summary>
+    public static string StateName(JobState state) => state switch
+    {
+        JobState.Scheduled => "scheduled",
+        JobState.Enqueued => "enqueued",
+        JobState.Processing => "processing",
+        JobState.Succeeded => "succeeded",
+        JobState.Failed => "failed",
+        JobState.DeadLettered => "dead-lettered",
+        JobState.Cancelled => "cancelled",
+        JobState.Awaiting => "awaiting",
+        JobState.Unroutable => "unroutable",
+        _ => throw new ArgumentOutOfRangeException(nameof(state), state, "The state is not a defined value."),
+    };
+
+    private static string QueueWakeRest(string queue) => $"queue:{RedisText.Part(queue)}:wake";
 
     /// <summary>A key of the namespace: the prefix, the namespace's hash tag, a colon, then <paramref name="rest"/>.</summary>
     public RedisKey Namespace(string rest) => _namespacePrefix + rest;

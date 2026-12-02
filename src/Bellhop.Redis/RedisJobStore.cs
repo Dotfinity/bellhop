@@ -40,6 +40,13 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
 
     private const string LayoutField = "layout";
 
+    // What a script answers when what the store read to name its keys changed before it ran; the store reads again.
+    private const string StaleReply = "STALE";
+
+    // How many times one call reads again before it gives up: only many other nodes changing the same keys at once,
+    // call after call, get there.
+    private const int MaxReads = 50;
+
     // Long enough for any migration's few round trips; short enough that a node that died holding it delays a start little.
     private const int MigrationLockExpiryMilliseconds = 30_000;
 
@@ -47,9 +54,11 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
 
     private readonly RedisConnection _connection;
     private readonly RedisKeys _keys;
+    private readonly string _namespace;
     private readonly string _keyPrefix;
     private readonly TimeProvider _timeProvider;
     private readonly RedisTimeOffset _timeOffset;
+    private readonly Retention _retention;
     private readonly ILogger _logger;
     private int _disposed;
 
@@ -59,6 +68,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     /// <param name="timeProvider">Paces the wait for the migration lock.</param>
     /// <param name="loggerFactory">Creates the store's logger.</param>
     /// <param name="namespaceName">The namespace the store works in.</param>
+    /// <param name="bellhop">The node's options, for the retention of finished jobs; the defaults when null.</param>
     /// <param name="timeOffset">What the store adds to the server's clock: none when null, as in production.</param>
     /// <exception cref="ArgumentException"><paramref name="namespaceName"/> is not a valid namespace.</exception>
     /// <exception cref="OptionsValidationException">An option is not valid.</exception>
@@ -68,6 +78,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
         TimeProvider timeProvider,
         ILoggerFactory loggerFactory,
         string namespaceName = StoreNamespace.Default,
+        BellhopOptions? bellhop = null,
         RedisTimeOffset? timeOffset = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -90,8 +101,11 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
         _connection = connection;
         _keyPrefix = options.KeyPrefix;
         _keys = new RedisKeys(options.KeyPrefix, namespaceName);
+        _namespace = namespaceName;
         _timeProvider = timeProvider;
         _timeOffset = timeOffset ?? new RedisTimeOffset();
+        bellhop ??= new BellhopOptions();
+        _retention = new Retention(bellhop.RetentionSucceeded, bellhop.RetentionCancelled, bellhop.RetentionDeadLettered);
         _logger = loggerFactory.CreateLogger<RedisJobStore>();
     }
 
@@ -322,6 +336,23 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
         }
 
         return ParseVersion((string?)reply);
+    }
+
+    /// <summary>How long a job is kept in each finished state: the expiry its keys get when it enters one.</summary>
+    private sealed record Retention(TimeSpan Succeeded, TimeSpan Cancelled, TimeSpan DeadLettered);
+
+    private static bool IsStale(RedisResult reply) =>
+        !reply.IsNull && reply.Resp2Type is ResultType.BulkString or ResultType.SimpleString && (string?)reply == StaleReply;
+
+    /// <summary>Throws when a call has read <paramref name="reads"/> times, each made stale by other calls before its script ran.</summary>
+    private static void RequireAnotherRead(int reads, string what)
+    {
+        if (reads >= MaxReads)
+        {
+            throw new InvalidOperationException(
+                $"The Redis store could not {what}: {reads} times in a row, other calls changed the keys it read before its " +
+                "script ran. Nothing was changed; try again.");
+        }
     }
 
     private static NotSupportedException NotRunningJobs([System.Runtime.CompilerServices.CallerMemberName] string member = "") =>

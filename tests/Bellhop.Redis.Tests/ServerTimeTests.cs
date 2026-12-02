@@ -106,7 +106,85 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         ["release-migration-lock, the caller's lock"] = (RedisScripts.ReleaseMigrationLock, (db, p) => Lock(db, p, Token), ["{_shared}:migration-lock"], [Token], "1"),
         ["release-migration-lock, another node's lock"] = (RedisScripts.ReleaseMigrationLock, (db, p) => Lock(db, p, "another-node"), ["{_shared}:migration-lock"], [Token], "0"),
         ["release-migration-lock, no lock"] = (RedisScripts.ReleaseMigrationLock, (_, _) => Task.CompletedTask, ["{_shared}:migration-lock"], [Token], "0"),
+        ["create-jobs, one job into an empty namespace"] = (RedisScripts.CreateJobs, (_, _) => Task.CompletedTask,
+            ["{default}:sequence", Job1, Job1 + ":history", Job1 + ":entries", "{default}:state:enqueued", Ready, Priorities, "{default}:enqueued", "{default}:queue:mail:jobs"],
+            ["0", "1", "2", "1", "", "{default}:wake", "9",
+                "1", "0", "5", "6", "7", "8", "", "0", "", "0", "i", Middle, "{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "0", "3000000000",
+                "1", "tracestate", "vendor=1", "1", "9", "queue:mail:jobs"], ""),
+        ["create-jobs, a unique key an active job holds"] = (RedisScripts.CreateJobs, async (db, p) =>
+        {
+            await db.ExecuteAsync("SET", p + "{default}:sequence", "1");
+            await db.ExecuteAsync("SET", p + "{default}:unique:order-7", Id1);
+            await db.HashSetAsync(p + Job1, "state", "1");
+        }, ["{default}:sequence", "{default}:job:0000000000000000002", "{default}:job:0000000000000000002:history", "{default}:job:0000000000000000002:entries",
+            "{default}:state:enqueued", Ready, Priorities, "{default}:enqueued", "{default}:unique:order-7", Job1],
+            ["1", "1", "2", "1", "", "{default}:wake", "9",
+                "1", "0", "5", "6", "7", "8", "", "9", Id1, "10", "i", Middle, "{default}:queue:mail:wake", "PlainJob", "mail", "{}", "3", "0", "3000000000", "0", "0"], ""),
+        ["claim-job, the one enqueued job"] = (RedisScripts.ClaimJob, EnqueuedJob, ClaimKeys, ClaimArguments("next"), ""),
+        ["claim-job, a job claimed by id in a paused queue"] = (RedisScripts.ClaimJob, async (db, p) =>
+        {
+            await EnqueuedJob(db, p);
+            await db.HashSetAsync(p + "{_shared}:processing", "paused:mail", "1");
+        }, ClaimKeys, ClaimArguments("id"), "CONTROLS"),
+        ["end-runs, a success"] = (RedisScripts.EndRuns, ProcessingJob, EndKeys, EndArguments("succeed", Token1), ""),
+        ["end-runs, a run under another token"] = (RedisScripts.EndRuns, ProcessingJob, EndKeys, EndArguments("succeed", "another-token"), ""),
+        ["renew-lease, the run's lease"] = (RedisScripts.RenewLease, ProcessingJob, [Job1, "{default}:leases"], [Id1, Token1, "60000000"], ""),
+        ["renew-lease, another token"] = (RedisScripts.RenewLease, ProcessingJob, [Job1, "{default}:leases"], [Id1, "another-token", "60000000"], ""),
+        ["record-detachment, an attempt of the job"] = (RedisScripts.RecordDetachment, ProcessingJob, [Job1], [Token1, "1", "0"], "1"),
+        ["record-detachment, a claim the job never had"] = (RedisScripts.RecordDetachment, ProcessingJob, [Job1], [Id1 + "-2", "2", "0"], "0"),
     };
+
+    private const string Id1 = "0000000000000000001";
+    private const string Job1 = "{default}:job:" + Id1;
+    private const string Token1 = Id1 + "-1";
+    private const string Ready = "{default}:queue:mail:ready:0";
+    private const string Priorities = "{default}:queue:mail:priorities";
+    private const string Middle = "~16:1796193056000000" + "5:node1" + "1:0" + "~~~";
+
+    private static string[] ClaimKeys =>
+    [
+        "{_shared}:processing", "{_shared}:running", "{_shared}:throttles", "{default}:leases", "{default}:state:enqueued",
+        "{default}:state:processing", "{default}:enqueued", "{default}:long-running", Job1, Job1 + ":history", Ready, Priorities,
+        "{default}:queue:mail:working:node1",
+    ];
+
+    private static string[] EndKeys =>
+    [
+        "{default}:leases", "{default}:state:processing", "{_shared}:running", "{default}:long-running", "{default}:cancel-requested",
+        "{_shared}:processing", "{default}:state:enqueued", "{default}:state:succeeded", "{default}:state:failed", "{default}:state:dead-lettered",
+        "{default}:state:cancelled", "{default}:finished:succeeded", "{default}:finished:dead-lettered", "{default}:finished:cancelled",
+        "{default}:retry", "{default}:enqueued", Job1, Job1 + ":history", "{default}:queue:mail:working:node1", Job1 + ":result", Job1 + ":log",
+        Ready, Priorities,
+    ];
+
+    private static RedisValue[] ClaimArguments(string mode) =>
+        [mode, "node1", "60000000", "", Middle, "1", "2", "3", "4", "5", "6", "7", "8", "1", Id1, "mail", "0", "9", "10", "11", "12", "13", "0", "0", "", "", ""];
+
+    private static RedisValue[] EndArguments(string mode, string token) =>
+        ["1", "604800", "604800", "2592000", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "{default}:wake", "{_shared}:controls", "25",
+            mode, Id1, token, "17", "18", "19", "0", "0", "20", "21", "22", "23", "mail", "0", Middle, "", "", "{default}:queue:mail:wake", "node1", "", "-", ""];
+
+    private static async Task EnqueuedJob(IDatabase db, string prefix)
+    {
+        await db.HashSetAsync(prefix + Job1, [new("seq", "1"), new("state", "1"), new("name", "PlainJob"), new("queue", "mail"), new("priority", "0"), new("enqueued", "1")]);
+        await db.ListRightPushAsync(prefix + Ready, Id1);
+        await db.SortedSetAddAsync(prefix + Priorities, "0", 0);
+        await db.SortedSetAddAsync(prefix + "{default}:state:enqueued", Id1, 1);
+        await db.SortedSetAddAsync(prefix + "{default}:enqueued", Id1, 1);
+    }
+
+    private static async Task ProcessingJob(IDatabase db, string prefix)
+    {
+        await db.HashSetAsync(prefix + Job1,
+        [
+            new("seq", "1"), new("state", "2"), new("name", "PlainJob"), new("queue", "mail"), new("priority", "0"), new("claims", "1"),
+            new("lease-owner", "node1"), new("lease-token", Token1), new("lease-expires", "1796193056000000"), new("attempt", "1"), new("max-attempts", "3"),
+        ]);
+        await db.ListLeftPushAsync(prefix + "{default}:queue:mail:working:node1", Id1);
+        await db.SortedSetAddAsync(prefix + "{default}:leases", Id1, 1796193056000000);
+        await db.SortedSetAddAsync(prefix + "{default}:state:processing", Id1, 1);
+        await db.HashSetAsync(prefix + "{_shared}:running", "mail", "1");
+    }
 
     private static Task Lock(IDatabase admin, string prefix, string token) =>
         admin.ExecuteAsync("SET", prefix + "{_shared}:migration-lock", token, "PX", "30000");

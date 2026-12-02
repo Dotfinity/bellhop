@@ -24,31 +24,81 @@ The store uses database 0 only. A connection string that names another default d
 
 ## Keys
 
-Times are whole microseconds since the Unix epoch, from the server's clock. A sorted-set score that is a time is exact: such numbers stay below 2^53. Every member of a set, sorted set or list below is a job id, except in the node registry, whose members are node ids. Placeholders are in angle brackets; the only braces are the hash tag's.
+Times are whole microseconds since the Unix epoch, from the server's clock. A sorted-set score that is a time is exact: such numbers stay below 2^53. A job's sequence number is its place in its namespace's creation order, and every index of jobs is scored by it, so an index pages in creation order. Every member of a set, sorted set or list below is a job id, unless its row says otherwise. Placeholders are in angle brackets; the only braces are the hash tag's.
+
+The rows of the job lifecycle structures were refined by the change that first writes them, within layout version 1, as this page allows: the ready list is one per queue and priority, the indexes are scored by sequence number, tags are entries of the secondary index, a sorted set, and the rows from `sequence` to `starts:<key>` below that the first page did not have were added.
 
 | Pattern | Type | Score or value | Written by |
 |---|---|---|---|
-| `<prefix>{<namespace>}:job:<id>` | hash | one job: its fields, laid out by the job lifecycle scripts | job lifecycle scripts |
-| `<prefix>{<namespace>}:queue:<queue>:ready` | list | ids of the queue's jobs ready to claim | job lifecycle scripts |
-| `<prefix>{<namespace>}:queue:<queue>:working:<node>` | list | ids a node claimed from the queue | claim scripts |
+| `<prefix>{<namespace>}:sequence` | string | the namespace's last job sequence number, changed only by INCR in the create script | the create script |
+| `<prefix>{<namespace>}:job:<id>` | hash | one job: its fields, as "The job hash" below lays them out | job lifecycle scripts |
+| `<prefix>{<namespace>}:job:<id>:history` | list | the job's transitions, oldest first, each a packed list (below) | job lifecycle scripts |
+| `<prefix>{<namespace>}:job:<id>:entries` | set | members: the index sets that list the job, each as the rest of its name after the hash tag and colon, such as `queue:mail:jobs`; it never expires, so retention can trim those sets once the job's hash has expired | the create and index scripts |
+| `<prefix>{<namespace>}:job:<id>:log` | list | the job's captured log lines | log scripts |
+| `<prefix>{<namespace>}:job:<id>:result` | hash | the result of the job's last success: fields `json` and `size`, or `size` and `dropped` ("1") for a result dropped for its size | the scripts that end a run |
+| `<prefix>{<namespace>}:queue:<queue>:ready:<priority>` | list | ids of the queue's enqueued jobs of the priority (a decimal integer), in the order they entered Enqueued: the claim takes from the head, a job entering Enqueued goes to the tail | job lifecycle scripts |
+| `<prefix>{<namespace>}:queue:<queue>:priorities` | sorted set | members: the priorities, as decimal integers, that have a ready list; score: minus the priority, so the highest comes first | job lifecycle scripts |
+| `<prefix>{<namespace>}:queue:<queue>:working:<node>` | list | ids a node claimed from the queue and is processing | claim scripts, and the scripts that end a run |
 | `<prefix>{<namespace>}:scheduled` | sorted set | score: the job's due time | job lifecycle scripts |
 | `<prefix>{<namespace>}:retry` | sorted set | score: the time of the job's next attempt | job lifecycle scripts |
 | `<prefix>{<namespace>}:leases` | sorted set | score: the deadline of the job's lease | claim and lease scripts |
-| `<prefix>{<namespace>}:state:<state>` | sorted set | index of the jobs in the state; score: the job's creation time | job lifecycle scripts |
-| `<prefix>{<namespace>}:queue:<queue>:jobs` | sorted set | index of the queue's jobs; score: the job's creation time | job lifecycle scripts |
-| `<prefix>{<namespace>}:name:<name>:jobs` | sorted set | index of the jobs of a job name; score: the job's creation time | job lifecycle scripts |
-| `<prefix>{<namespace>}:tag:<tag>` | set | ids of the jobs with the tag | job lifecycle scripts |
+| `<prefix>{<namespace>}:enqueued` | sorted set | the enqueued jobs; score: the time the job last entered Enqueued | job lifecycle scripts |
+| `<prefix>{<namespace>}:cancel-requested` | sorted set | the processing jobs whose cancellation was requested; score: the job's sequence number | the cancel script, and the scripts that end a run |
+| `<prefix>{<namespace>}:state:<state>` | sorted set | index of the jobs in the state (`scheduled`, `enqueued`, `processing`, `succeeded`, `failed`, `dead-lettered`, `cancelled`, `awaiting` or `unroutable`); score: the job's sequence number | job lifecycle scripts |
+| `<prefix>{<namespace>}:finished:<state>` | sorted set | the jobs in a finished state (`succeeded`, `cancelled` or `dead-lettered`), which retention removes; score: the time the job entered the state | job lifecycle scripts |
+| `<prefix>{<namespace>}:queue:<queue>:jobs` | sorted set | index of the queue's jobs; score: the job's sequence number | job lifecycle scripts |
+| `<prefix>{<namespace>}:name:<name>:jobs` | sorted set | index of the jobs of a job name; score: the job's sequence number | job lifecycle scripts |
+| `<prefix>{<namespace>}:unroutable:<name>` | sorted set | the Unroutable jobs of a job name; score: the job's sequence number | job lifecycle scripts |
+| `<prefix>{<namespace>}:index:<index>:<value>` | sorted set | the secondary index's entries of an index and a value, a job's tags under the index `tag` and its correlation id under `correlationId` among them; score: the job's sequence number | the create and index scripts |
 | `<prefix>{<namespace>}:recurring:<name>` | hash | one recurring job's definition | recurring job scripts |
 | `<prefix>{<namespace>}:recurring` | sorted set | members: recurring job names; score: the job's NextRunAt | recurring job scripts |
-| `<prefix>{<namespace>}:nodes` | sorted set | members: node ids; score: the node's last heartbeat | heartbeat scripts |
-| `<prefix>{<namespace>}:unique:<key>` | string | the id of the job that holds the unique key; written only with SET NX PX | job lifecycle scripts |
+| `<prefix>{<namespace>}:nodes` | sorted set | the node registry; members: node ids; score: the node's last heartbeat. A node whose last heartbeat is older than StaleNodeAge is removed by the next heartbeat of any node | heartbeat scripts |
+| `<prefix>{<namespace>}:node-heartbeats` | sorted set | members: node ids; score: the node's last heartbeat, kept for a day after it, also once the registry let the node go | heartbeat scripts |
+| `<prefix>{<namespace>}:node:<node>` | hash | one node's record: fields `heartbeat` (its last heartbeat), `names` (the job names it has handlers for, packed), `recurring` (its recurring jobs, packed as name and hash pairs) and `stopped` (when it stopped cleanly); it expires a day after the node's last heartbeat | heartbeat scripts |
+| `<prefix>{<namespace>}:long-running` | hash | fields: node ids; value: how many LongRunning jobs the node is processing, an integer changed only inside scripts | claim scripts, and the scripts that end a run |
+| `<prefix>{<namespace>}:unique:<key>` | string | the id of the job that holds the unique key; written only with SET NX PX, with an expiry of 100 years: the key lives as long as its job holds it, and the script that takes the job out of the active states deletes it | job lifecycle scripts |
 | `<prefix>{<namespace>}:generation` | hash | fields `marker` (a forward-only value from the server's clock), `reconciling` (the marker being reconciled, absent otherwise) and `last-reset` (a time); one in every hash tag the claim scripts use | generation scripts |
 | `<prefix>{<namespace>}:reset` | hash | the unacknowledged-reset record | generation scripts |
 | `<prefix>{_shared}:store` | hash | field `layout`: the layout version, as a decimal string | the migrate-layout script |
 | `<prefix>{_shared}:migration-lock` | string | the token of the node migrating the layout; set with SET NX PX 30000 | the migrating node; deleted by the release-migration-lock script |
+| `<prefix>{_shared}:processing` | hash | the processing controls, shared by every namespace: field `maintenance` ("1" while the maintenance pause is on), `paused:<queue>` ("1" while the queue is paused) and `limit:<queue>` (the queue's concurrency limit), with the queue's name as it is | the processing-control script |
+| `<prefix>{_shared}:running` | hash | fields: queue names, as they are; value: how many of the queue's jobs are processing, in every namespace, an integer changed only inside scripts | claim scripts, and the scripts that end a run |
 | `<prefix>{_shared}:concurrency:<key>` | string | the number of running jobs of the concurrency key, an integer changed only inside scripts; shared by every namespace | claim and completion scripts |
+| `<prefix>{_shared}:throttles` | hash | the throttle settings, shared by every namespace: field `max:<key>` (the concurrency key's Max) and `rate:<key>` (the rate limit, as the limit, the window in microseconds and `fixed` or `sliding`, separated by colons), with the key as it is | the throttle script |
+| `<prefix>{_shared}:starts:<key>` | sorted set | the recorded starts of a rate-limit key while it has a rate limit; members: the lease tokens of the claims; score: the time of the claim. At most the limit's latest starts are kept | claim scripts |
 
 Keys are created when they are first written: a store on layout version 1 with no job holds the store hash only.
+
+### The job hash
+
+A job's hash holds one field per value the job has; a missing field is one it does not have. Times are whole microseconds since the Unix epoch and durations are ticks, as decimal strings.
+
+| Field | Value |
+|---|---|
+| `seq` | the job's sequence number |
+| `name`, `queue`, `priority`, `payload` | as created |
+| `state` | the state, as the decimal value of JobState: 0 Scheduled, 1 Enqueued, 2 Processing, 3 Succeeded, 4 Failed, 5 DeadLettered, 6 Cancelled, 7 Awaiting, 8 Unroutable |
+| `created`, `scheduled`, `retry` | when it was created, the time it was scheduled for, the time of its next attempt |
+| `enqueued`, `changed` | when it last entered Enqueued, when its latest transition was recorded |
+| `attempt`, `max-attempts`, `retry-delays`, `timeout` | its attempt number, max attempts, retry delays (ticks, separated by commas) and timeout (ticks) |
+| `unique`, `concurrency`, `rate-limit`, `long-running` | its unique key, concurrency key, rate-limit key, and "1" for a LongRunning job |
+| `lease-owner`, `lease-token`, `lease-expires`, `claims` | the node holding its lease, the lease token, the lease's deadline, and how many times it was claimed |
+| `cancel` | "1" once its cancellation was requested |
+| `parent`, `condition`, `batch` | the job it continues, its continuation condition (the decimal value of ContinuationCondition), its batch |
+| `traceparent`, `tracestate`, `correlation`, `tags` | its trace context, its correlation id and its tags (packed) |
+| `progress`, `progress-message`, `progress-attempt`, `progress-at` | the latest progress its handler reported |
+| `p:<key>` | each parameter: the field is `p:` and the parameter's key, the value its JSON |
+| `detached:<token>` | the detachment of the attempt the claim with the lease token started: 0 Abandoned, 1 LeaseLost |
+
+A packed list is each text as its length in UTF-16 code units, a colon and the text, one after the other, with `~` for a missing text. A history entry is a packed list of the state the job went to, the state it came from, the time, the node, the reason (the decimal value of JobTransitionReason), the failure's exception type, message and stack trace, and, for a claim, the lease token.
+
+A lease token is the job's id, a hyphen and the number of the claim, so no two claims of any job share one.
+
+A job's sequence number is taken by INCR of the namespace's sequence counter. Its id is the number as 19 digits in the default namespace, and the 19 digits, a hyphen and the namespace in any other, so ids are unique across the store and their ordinal order is creation order within a namespace.
+
+### Retention
+
+When a job becomes Succeeded, Cancelled or DeadLettered, the script that moves it gives its hash, history, log and result the same expiry, the retention of that state in whole seconds, rounded up; any later change of state sets them again. A requeue out of a finished state writes those keys anew without an expiry. A member of a batch gets no expiry: the batch's removal removes it. The job's entries set and its entry in `finished:<state>` never expire, so the retention pass finds the job by the time it finished, removes it whole, and trims the index sets that still list a job whose hash has expired. Removal never waits for an expiry to fire.
 
 ## Script rules
 
@@ -61,6 +111,18 @@ Every script of the store is a file under `src/Bellhop.Redis/Scripts`, embedded 
 - **Lua.** The common subset of Lua 5.1 and 5.4: no `bit`, `cjson`, `cmsgpack`, `redis.replicate_commands` or `redis.setresp`, no `unpack` or `table.unpack`, `setfenv`, `getfenv`, `loadstring` or `load`, no `goto`, `//`, bitwise operators, `utf8` or `string.pack`. A command name is a string literal in `redis.call('NAME', ...)` or `redis.pcall`.
 - **Numbers as strings.** Every number passed to a script is a decimal string in ARGV, and a script stores and returns numbers as decimal integer strings, never floats: Lua 5.1 and 5.4 print a float differently.
 - **Short.** A call touches a bounded number of entries, never one proportional to the store's size: no loop over a whole set or list, and a loop is bounded by a count passed in ARGV, at most 500.
+
+## Channels
+
+The store publishes on these channels and its nodes subscribe to them, with SUBSCRIBE only: a node that waits for work still polls, so a lost message costs one poll at most.
+
+| Channel | Published when |
+|---|---|
+| `<prefix>{<namespace>}:queue:<queue>:wake` | a job of the queue enters Enqueued |
+| `<prefix>{<namespace>}:wake` | a job of the namespace enters Enqueued, for a node that has claimed nothing yet and so does not know its queues |
+| `<prefix>{_shared}:controls` | a change of the processing controls or throttles may admit claims they refused: a queue resumed, a limit raised or removed, the maintenance pause turned off, a Max raised, a rate limit removed or loosened, or a run ended that held a concurrency key or a slot of a queue's limit |
+
+A node subscribes to the wake channels of the queues it has claimed from, or, until its first claim, to its namespace's, and to the controls channel.
 
 ## Commands
 

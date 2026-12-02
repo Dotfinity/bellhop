@@ -95,13 +95,13 @@ internal sealed class RedisTestScope : IAsyncDisposable
         ILoggerFactory? loggerFactory = null,
         string? settings = null) =>
         Own(new RedisJobStore(
-            new RedisConnection(ConnectionString(settings)), Options(), clock ?? new FakeTimeProvider(), loggerFactory ?? NullLoggerFactory.Instance, namespaceName, TimeOffset));
+            new RedisConnection(ConnectionString(settings)), Options(), clock ?? new FakeTimeProvider(), loggerFactory ?? NullLoggerFactory.Instance, namespaceName, timeOffset: TimeOffset));
 
     /// <summary>A store under the scope's prefix on the given multiplexer, which it borrows; disposed with the scope.</summary>
     public RedisJobStore CreateStore(
         IConnectionMultiplexer multiplexer, string namespaceName = StoreNamespace.Default, TimeProvider? clock = null, ILoggerFactory? loggerFactory = null) =>
         Own(new RedisJobStore(
-            new RedisConnection(multiplexer), Options(), clock ?? new FakeTimeProvider(), loggerFactory ?? NullLoggerFactory.Instance, namespaceName, TimeOffset));
+            new RedisConnection(multiplexer), Options(), clock ?? new FakeTimeProvider(), loggerFactory ?? NullLoggerFactory.Instance, namespaceName, timeOffset: TimeOffset));
 
     /// <summary>The store options with the scope's prefix.</summary>
     public RedisStoreOptions Options() => new() { KeyPrefix = Prefix };
@@ -139,12 +139,15 @@ internal sealed class RedisTestScope : IAsyncDisposable
         var keys = new List<(string, string)>();
         foreach (var key in await KeysAsync())
         {
-            keys.Add((key, (await _server.AdminDatabase.KeyTypeAsync(key)).ToString().ToLowerInvariant()));
+            keys.Add((key, TypeName(await _server.AdminDatabase.KeyTypeAsync(key))));
         }
 
         violations.AddRange(KeyLayout.Document.Violations(keys, Prefix));
         return violations;
     }
+
+    /// <summary>The type as the server's TYPE command names it, as the layout check compares it.</summary>
+    private static string TypeName(RedisType type) => type == RedisType.SortedSet ? "zset" : type.ToString().ToLowerInvariant();
 
     /// <summary>
     /// The rules of the store's scripts and layout, for keys under <paramref name="prefix"/>, with the time offsets the

@@ -1,25 +1,48 @@
+using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Storage.Conformance;
+using StackExchange.Redis;
 
 namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>
-/// The Redis store under the conformance suite, as far as this preview goes: a store under the scope's prefix, migrated
-/// when it is created, with other nodes and namespaces on the same prefix. What needs the job lifecycle layout, which
-/// the store does not write yet, throws <see cref="NotSupportedException"/>; the stores are the scope's to dispose.
+/// The Redis store under the conformance suite: a store under the scope's prefix, migrated when it is created, with other
+/// nodes and namespaces on the same prefix. Time passes through the scope's offset, which every store of the scope adds
+/// to the server's clock. The writes no store member makes go through the server's admin connection, which the recording
+/// checks leave out as no store's; the stores are the scope's to dispose.
 /// </summary>
 internal sealed class RedisConformanceStore : ConformanceStore
 {
-    private const string NoLifecycle = "The Redis store does not write jobs yet, so the conformance adapter cannot ";
+    // Moves an enqueued job out of its ready list and the enqueued set into another state, keeping the indexes right.
+    // KEYS: the job hash, its ready list, the queue's priorities, the enqueued set, the Enqueued index, the new state's
+    // index, the Unroutable set of its name. ARGV: the id, its priority, its sequence number, the new state.
+    private const string MoveOutOfEnqueued = """
+        redis.call('LREM', KEYS[2], 1, ARGV[1])
+        if redis.call('LLEN', KEYS[2]) == 0 then
+          redis.call('ZREM', KEYS[3], ARGV[2])
+        end
+        redis.call('ZREM', KEYS[4], ARGV[1])
+        redis.call('ZREM', KEYS[5], ARGV[1])
+        redis.call('ZADD', KEYS[6], ARGV[3], ARGV[1])
+        if ARGV[4] == '8' then
+          redis.call('ZADD', KEYS[7], ARGV[3], ARGV[1])
+        end
+        redis.call('HSET', KEYS[1], 'state', ARGV[4])
+        return 1
+        """;
+
+    private const string NoRecurring = "The Redis store does not keep recurring jobs yet, so the conformance adapter cannot ";
 
     private readonly RedisTestScope _scope;
     private readonly RedisJobStore _store;
+    private readonly bool _ownsScope;
 
-    private RedisConformanceStore(RedisTestScope scope, RedisJobStore store)
+    private RedisConformanceStore(RedisTestScope scope, RedisJobStore store, bool ownsScope)
     {
         _scope = scope;
         _store = store;
+        _ownsScope = ownsScope;
     }
 
     public override IJobStore Store => _store;
@@ -27,11 +50,34 @@ internal sealed class RedisConformanceStore : ConformanceStore
     /// <summary>The store keeps times in whole microseconds.</summary>
     public override TimeSpan TimeResolution => TimeSpan.FromTicks(TimeSpan.TicksPerMicrosecond);
 
+    private IDatabase Admin => _scope.Server.AdminDatabase;
+
+    /// <summary>A store in the test's scope, which the test disposes.</summary>
     public static async Task<RedisConformanceStore> CreateAsync(RedisTestScope scope)
     {
         var store = scope.CreateStore();
         await store.MigrateAsync(TestContext.Current.CancellationToken);
-        return new RedisConformanceStore(scope, store);
+        return new RedisConformanceStore(scope, store, ownsScope: false);
+    }
+
+    /// <summary>
+    /// A store in a scope of its own, for a suite class that is no <see cref="RedisTest"/>: disposing the store disposes
+    /// the scope, which checks the recorded commands and the keys, and removes them.
+    /// </summary>
+    public static async Task<RedisConformanceStore> CreateAsync(RedisServer server)
+    {
+        var scope = await RedisTestScope.CreateAsync(server);
+        try
+        {
+            var store = scope.CreateStore();
+            await store.MigrateAsync(TestContext.Current.CancellationToken);
+            return new RedisConformanceStore(scope, store, ownsScope: true);
+        }
+        catch
+        {
+            await scope.DisposeAsync();
+            throw;
+        }
     }
 
     public override Task<IJobStore> OpenNodeAsync(CancellationToken ct) => Task.FromResult<IJobStore>(_scope.CreateStore());
@@ -39,24 +85,72 @@ internal sealed class RedisConformanceStore : ConformanceStore
     public override Task<IJobStore> ForNamespaceAsync(string namespaceName, CancellationToken ct) =>
         Task.FromResult<IJobStore>(_scope.CreateStore(namespaceName));
 
-    public override Task PassTimeAsync(TimeSpan time, CancellationToken ct) =>
-        throw new NotSupportedException(NoLifecycle + "pass the time of its jobs.");
+    public override Task PassTimeAsync(TimeSpan time, CancellationToken ct)
+    {
+        _scope.PassTime(time);
+        return Task.CompletedTask;
+    }
 
-    public override Task SetJobStateAsync(JobId id, JobState state, CancellationToken ct) =>
-        throw new NotSupportedException(NoLifecycle + "set a job's state.");
+    public override async Task SetJobStateAsync(JobId id, JobState state, CancellationToken ct)
+    {
+        var keys = _store.Keys;
+        var job = keys.Job(id);
+        var fields = await Admin.HashGetAsync(job, [RedisJobFields.State, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.Name, RedisJobFields.Sequence]);
+        if ((string?)fields[0] != ((int)JobState.Enqueued).ToString(CultureInfo.InvariantCulture))
+        {
+            throw new InvalidOperationException($"Job {id} is not an enqueued job of the default namespace.");
+        }
 
-    public override Task SetJobCreatedAtAsync(JobId id, DateTimeOffset createdAt, CancellationToken ct) =>
-        throw new NotSupportedException(NoLifecycle + "set a job's creation time.");
+        var (queue, priority, name, sequence) = ((string)fields[1]!, (string)fields[2]!, (string)fields[3]!, (string)fields[4]!);
+        await Admin.ScriptEvaluateAsync(
+            MoveOutOfEnqueued,
+            [job, keys.Ready(queue, int.Parse(priority, CultureInfo.InvariantCulture)), keys.Priorities(queue), keys.Enqueued,
+                keys.State(JobState.Enqueued), keys.State(state), keys.Unroutable(name)],
+            [id.Value, priority, sequence, ((int)state).ToString(CultureInfo.InvariantCulture)]);
+    }
+
+    public override async Task SetJobCreatedAtAsync(JobId id, DateTimeOffset createdAt, CancellationToken ct)
+    {
+        if (!await Admin.HashExistsAsync(_store.Keys.Job(id), RedisJobFields.CreatedAt))
+        {
+            throw new InvalidOperationException($"The store has no job {id} in the default namespace.");
+        }
+
+        await Admin.HashSetAsync(_store.Keys.Job(id), RedisJobFields.CreatedAt, RedisText.Integer(RedisText.Microseconds(createdAt)));
+    }
 
     public override Task RemoveOccurrencesAsync(string recurringName, CancellationToken ct) =>
-        throw new NotSupportedException(NoLifecycle + "remove occurrences.");
+        throw new NotSupportedException(NoRecurring + "remove occurrences.");
 
-    /// <summary>No job, read from the keys: a job hash of the default namespace would mean the store wrote a job, which it cannot yet.</summary>
+    /// <summary>Every job hash of the default namespace, found by the keys under the prefix and read in sequence order.</summary>
     public override async Task<IReadOnlyList<JobInfo>> ReadAllJobsAsync(CancellationToken ct)
     {
-        var jobs = (await _scope.KeysAsync()).Where(k => k.StartsWith(_store.Keys.Namespace("job:").ToString(), StringComparison.Ordinal)).ToList();
-        return jobs.Count == 0
-            ? []
-            : throw new NotSupportedException(NoLifecycle + $"read the jobs it finds under the prefix: {string.Join(", ", jobs)}.");
+        var start = _store.Keys.Namespace("job:").ToString();
+        var jobs = new List<(long Sequence, JobInfo Job)>();
+        foreach (var key in await _scope.KeysAsync())
+        {
+            if (!key.StartsWith(start, StringComparison.Ordinal) || key.IndexOf(':', start.Length) >= 0)
+            {
+                continue;
+            }
+
+            var record = RedisJobRecord.From(key[start.Length..], await Admin.HashGetAllAsync(key));
+            if (record is not null)
+            {
+                jobs.Add((record.IntegerOf(RedisJobFields.Sequence)!.Value, record.ToJobInfo()));
+            }
+        }
+
+        return [.. jobs.OrderBy(j => j.Sequence).Select(j => j.Job)];
+    }
+
+    protected override async ValueTask DisposeAsyncCore()
+    {
+        if (_ownsScope)
+        {
+            await _scope.DisposeAsync();
+        }
+
+        await base.DisposeAsyncCore();
     }
 }

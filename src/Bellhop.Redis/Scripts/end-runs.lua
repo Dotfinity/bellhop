@@ -1,0 +1,206 @@
+-- Ends the processing runs of jobs: a success, with or without a result; a failed attempt, retried or dead-lettered; a
+-- cancellation; a hand-back at shutdown; or the recovery of an expired lease. Each job leaves its node's working list,
+-- the lease set and the counts of its queue, concurrency key and node, and enters the structures of its new state; a
+-- finished job gives up its unique key and, unless it is a batch member, expires with every key of it after its state's
+-- retention.
+-- KEYS: at the positions the arguments give; the processing controls, running counts and concurrency counters are
+-- store-wide keys, the rest the namespace's.
+-- ARGV[1] the call's time; ARGV[2] the number of jobs; ARGV[3] to ARGV[5] the retention, in whole seconds, of
+-- Succeeded, Cancelled and DeadLettered jobs; ARGV[6] to ARGV[21] the KEYS positions of the lease set, the Processing
+-- index, the running counts, the LongRunning counts, the cancel-requested set, the processing controls, the Enqueued,
+-- Succeeded, Failed, DeadLettered and Cancelled indexes, the finished sets of Succeeded, DeadLettered and Cancelled
+-- jobs, the retry set and the enqueued set; ARGV[22] the namespace's wake channel; ARGV[23] the controls channel;
+-- ARGV[23 + j] the ARGV position r of job j's record.
+-- A record: r the run's end, 'succeed', 'retry', 'dead', 'cancel', 'release' or 'recover'; r+1 the id; r+2 the lease
+-- token the run holds; r+3 to r+11 the KEYS positions of the job's hash, history, the node's working list for its
+-- queue, its concurrency counter ('0' without a key), its unique key ('0' without one), its result, its log, its ready
+-- list and its queue's priorities; r+12 the queue; r+13 the priority; r+14 the middle of the transition; r+15 the
+-- time of the next attempt for 'retry'; r+16 '1' when a requested cancellation refuses the end ('retry', or a timeout);
+-- r+17 the queue's wake channel; r+18 the node holding the lease; r+19 '1' for a LongRunning job; r+20 the number of
+-- parameters that replace the job's, or '-' to keep them, then each key's field and its value; then the result: '' for
+-- none, 'json' with the JSON and its size, or 'dropped' with its size.
+-- Returns {moved, resolved}: moved holds, for each job whose run it ended, {id} and, for 'recover', {id, fields and
+-- values}; resolved holds the jobs the ends resolved, as {id, fields and values}.
+
+local function int(n)
+  return string.format('%.0f', n)
+end
+
+local now = ARGV[1]
+local count = tonumber(ARGV[2])
+local retention = { ['3'] = ARGV[3], ['6'] = ARGV[4], ['5'] = ARGV[5] }
+local lk = tonumber(ARGV[6])
+local pk = tonumber(ARGV[7])
+local rc = tonumber(ARGV[8])
+local lc = tonumber(ARGV[9])
+local xk = tonumber(ARGV[10])
+local cc = tonumber(ARGV[11])
+local stateKeys = { ['1'] = tonumber(ARGV[12]), ['3'] = tonumber(ARGV[13]), ['4'] = tonumber(ARGV[14]), ['5'] = tonumber(ARGV[15]), ['6'] = tonumber(ARGV[16]) }
+local finishedKeys = { ['3'] = tonumber(ARGV[17]), ['5'] = tonumber(ARGV[18]), ['6'] = tonumber(ARGV[19]) }
+local yk = tonumber(ARGV[20])
+local qk = tonumber(ARGV[21])
+
+local moved = {}
+local resolved = {}
+local wake = {}
+local seen = {}
+local controls = false
+
+local function wakeOn(channel)
+  if not seen[channel] then
+    seen[channel] = true
+    wake[#wake + 1] = channel
+  end
+end
+
+for j = 1, count do
+  local r = tonumber(ARGV[23 + j])
+  local mode = ARGV[r]
+  local id = ARGV[r + 1]
+  local jk = tonumber(ARGV[r + 3])
+  local hk = tonumber(ARGV[r + 4])
+  local fields = redis.call('HMGET', KEYS[jk], 'state', 'lease-token', 'cancel', 'lease-expires', 'attempt', 'max-attempts', 'seq', 'batch', 'condition')
+  local held = fields[1] == '2' and fields[2] == ARGV[r + 2]
+  local cancel = fields[3] == '1'
+  if held then
+    if mode == 'retry' or mode == 'dead' then
+      held = not (cancel and ARGV[r + 16] == '1')
+    elseif mode == 'cancel' then
+      held = cancel
+    elseif mode == 'release' then
+      held = not cancel
+    elseif mode == 'recover' then
+      held = tonumber(fields[4]) < tonumber(now)
+    end
+  end
+
+  if held then
+    local target
+    if mode == 'succeed' then
+      target = '3'
+    elseif mode == 'retry' then
+      target = '4'
+    elseif mode == 'dead' then
+      target = '5'
+    elseif mode == 'cancel' then
+      target = '6'
+    elseif mode == 'release' then
+      target = '1'
+    elseif tonumber(fields[5]) >= tonumber(fields[6]) then
+      target = '5'
+    elseif cancel then
+      target = '6'
+    else
+      target = '1'
+    end
+
+    local queue = ARGV[r + 12]
+    local owner = ARGV[r + 18]
+    local wk = tonumber(ARGV[r + 5])
+    local counter = tonumber(ARGV[r + 6])
+    local seq = fields[7]
+
+    -- Out of processing, and out of every count the run held.
+    redis.call('LREM', KEYS[wk], 1, id)
+    redis.call('ZREM', KEYS[lk], id)
+    redis.call('ZREM', KEYS[pk], id)
+    redis.call('ZREM', KEYS[xk], id)
+    if redis.call('HINCRBY', KEYS[rc], queue, -1) <= 0 then
+      redis.call('HDEL', KEYS[rc], queue)
+    end
+    if counter > 0 then
+      if redis.call('DECR', KEYS[counter]) <= 0 then
+        redis.call('DEL', KEYS[counter])
+      end
+      controls = true
+    end
+    if redis.call('HGET', KEYS[cc], 'limit:' .. queue) then
+      controls = true
+    end
+    if ARGV[r + 19] == '1' then
+      if redis.call('HINCRBY', KEYS[lc], owner, -1) <= 0 then
+        redis.call('HDEL', KEYS[lc], owner)
+      end
+    end
+    redis.call('HDEL', KEYS[jk], 'lease-owner', 'lease-token', 'lease-expires')
+
+    -- The run's parameters replace the job's.
+    local f = r + 21
+    if ARGV[r + 20] ~= '-' then
+      local all = redis.call('HGETALL', KEYS[jk])
+      for i = 1, #all, 2 do
+        if string.sub(all[i], 1, 2) == 'p:' then
+          redis.call('HDEL', KEYS[jk], all[i])
+        end
+      end
+      for _ = 1, tonumber(ARGV[r + 20]) do
+        redis.call('HSET', KEYS[jk], ARGV[f], ARGV[f + 1])
+        f = f + 2
+      end
+    end
+
+    local result = ARGV[f]
+    if result ~= '' then
+      local sk = tonumber(ARGV[r + 8])
+      redis.call('DEL', KEYS[sk])
+      if result == 'json' then
+        redis.call('HSET', KEYS[sk], 'json', ARGV[f + 1], 'size', ARGV[f + 2])
+      else
+        redis.call('HSET', KEYS[sk], 'size', ARGV[f + 1], 'dropped', '1')
+      end
+    end
+
+    redis.call('HSET', KEYS[jk], 'state', target, 'changed', now)
+    local tk = stateKeys[target]
+    redis.call('ZADD', KEYS[tk], seq, id)
+    redis.call('RPUSH', KEYS[hk], '1:' .. target .. ARGV[r + 14] .. '~')
+
+    if target == '1' then
+      local rk = tonumber(ARGV[r + 10])
+      local qp = tonumber(ARGV[r + 11])
+      if mode == 'release' then
+        redis.call('HINCRBY', KEYS[jk], 'attempt', -1)
+      end
+      redis.call('HSET', KEYS[jk], 'enqueued', now)
+      redis.call('RPUSH', KEYS[rk], id)
+      redis.call('ZADD', KEYS[qp], int(-tonumber(ARGV[r + 13])), ARGV[r + 13])
+      redis.call('ZADD', KEYS[qk], now, id)
+      wakeOn(ARGV[22])
+      wakeOn(ARGV[r + 17])
+    elseif target == '4' then
+      redis.call('HSET', KEYS[jk], 'retry', ARGV[r + 15])
+      redis.call('ZADD', KEYS[yk], ARGV[r + 15], id)
+    else
+      local fk = finishedKeys[target]
+      redis.call('ZADD', KEYS[fk], now, id)
+      local uk = tonumber(ARGV[r + 7])
+      if uk > 0 and redis.call('GET', KEYS[uk]) == id then
+        redis.call('DEL', KEYS[uk])
+      end
+      -- A batch member stays while its batch is open or completed: the batch's removal removes it.
+      if not (fields[8] and not fields[9]) then
+        local sk = tonumber(ARGV[r + 8])
+        local gk = tonumber(ARGV[r + 9])
+        redis.call('EXPIRE', KEYS[jk], retention[target])
+        redis.call('EXPIRE', KEYS[hk], retention[target])
+        redis.call('EXPIRE', KEYS[sk], retention[target])
+        redis.call('EXPIRE', KEYS[gk], retention[target])
+      end
+    end
+
+    if mode == 'recover' then
+      moved[#moved + 1] = { id, redis.call('HGETALL', KEYS[jk]) }
+    else
+      moved[#moved + 1] = { id }
+    end
+  end
+end
+
+for c = 1, #wake do
+  redis.call('PUBLISH', wake[c], '1')
+end
+if controls then
+  redis.call('PUBLISH', ARGV[23], '1')
+end
+
+return { moved, resolved }
