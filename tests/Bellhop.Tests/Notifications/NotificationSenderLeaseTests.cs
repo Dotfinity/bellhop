@@ -201,6 +201,9 @@ public sealed class NotificationSenderLeaseTests
             await lifecycle.RunUntilHeldAsync(() => reached.Task.IsCompleted, "a1 reached the crash", Poll);
             a1.Store.NotificationFailure = new IOException("a1 crashed");
             crash.SetResult();
+
+            // The failed claim write is logged only if it fails before the stop: a failure the stop has come before is the stop's.
+            await Eventually.Async(() => a1.Logged("NotificationDeliveryWriteFailed").Count == 1, "a1 logged its failed write");
             await lifecycle.StopNodeAsync(a1);
 
             var claimed = lifecycle.Delivery(delivery.Id);
