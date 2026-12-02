@@ -376,7 +376,8 @@ internal static class RecordingChecks
 
         // ARGV[1] is the store call's time, read with a TIME on the same connection before the call, plus an offset the
         // test's stores added to it. Calls of several store calls may interleave on one connection, so it is the reply of
-        // any earlier TIME there, not of the last.
+        // any earlier TIME there, not of the last. The TIME must come first in the recording; MONITOR's own timestamp of
+        // the script line can lag the TIME reply by a few milliseconds, so it is compared with the same slack.
         var time = line.Arguments.Count > 3 + keys.Count ? line.Arguments[3 + keys.Count] : null;
         var offsets = rules.TimeOffsets ?? [0];
         if (time is null || !Regex.IsMatch(time, "^[0-9]+$") || !long.TryParse(time, NumberStyles.None, CultureInfo.InvariantCulture, out var now))
@@ -387,7 +388,7 @@ internal static class RecordingChecks
         {
             fail("TECH-59: no TIME was sent on the connection before the script call.");
         }
-        else if (!offsets.Any(offset => now - offset <= line.Microseconds && times.Any(t => Math.Abs(now - offset - t) <= TimeSlackMicroseconds)))
+        else if (!offsets.Any(offset => now - offset <= line.Microseconds + TimeSlackMicroseconds && times.Any(t => Math.Abs(now - offset - t) <= TimeSlackMicroseconds)))
         {
             fail($"TECH-59: ARGV[1] is {now}, not the reply of a TIME sent on the connection before the call (TIME at {string.Join(", ", times)}) plus an offset of the test's stores ({string.Join(", ", offsets)}).");
         }

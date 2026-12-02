@@ -82,6 +82,18 @@ public sealed class CommandRecordingChecksTests
         Check(lines).Should().BeEmpty();
     }
 
+    [Fact]
+    [Trait("Req", "TECH-59")]
+    public void ScriptLineStampedBeforeTheTimeReplyItCarries_WithinTheSlack_Passes()
+    {
+        // MONITOR can stamp a script line a few milliseconds before the TIME reply the call read.
+        var lines = Migration();
+        var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
+        lines[evalsha] = MonitorLine.Of(lines[evalsha].Microseconds, Store, "EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(lines[evalsha].Microseconds + 44_000), Token, "0", "1");
+
+        Check(lines).Should().BeEmpty();
+    }
+
     [Theory]
     [Trait("Req", "TECH-58")]
     [InlineData("{default}", true, true)]
@@ -262,7 +274,7 @@ public sealed class CommandRecordingChecksTests
         { "a TIME on another connection only", "TECH-59: no TIME was sent on the connection before the script call" },
         { "ARGV[1] older than the TIME", "TECH-59: ARGV[1] is" },
         { "ARGV[1] after every TIME", "TECH-59: ARGV[1] is" },
-        { "ARGV[1] later than the call", "TECH-59: ARGV[1] is" },
+        { "ARGV[1] later than the call beyond the slack", "TECH-59: ARGV[1] is" },
         { "ARGV[1] not an integer", "TECH-59: ARGV[1] is \"1.79e15\"" },
         { "TIME in a script", "TECH-59: a script never reads TIME" },
         { "a script touching an undeclared key", "TECH-58: the script touched p:{_shared}:other" },
@@ -404,7 +416,9 @@ public sealed class CommandRecordingChecksTests
                 lines.Insert(evalsha, MonitorLine.Of(T + 6900, Store, "TIME"));
                 lines[evalsha + 1] = MonitorLine.Of(T + 600_000, Store, ["EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(T + 6900 + RecordingChecks.TimeSlackMicroseconds + 1), Token, "0", "1"]);
                 break;
-            case "ARGV[1] later than the call": ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(T + 7001), Token, "0", "1"); break;
+            case "ARGV[1] later than the call beyond the slack":
+                ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(T + 7000 + RecordingChecks.TimeSlackMicroseconds + 1), Token, "0", "1");
+                break;
             case "ARGV[1] not an integer": ReplaceCall("EVALSHA", MigrateSha, "2", StoreHash, Lock, "1.79e15", Token, "0", "1"); break;
             case "TIME in a script": AddInScript("TIME"); break;
             case "a script touching an undeclared key": AddInScript("GET", Prefix + "{_shared}:other"); break;
