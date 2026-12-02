@@ -10,9 +10,9 @@ namespace Bellhop.Redis.Tests;
 /// The recreate-run script's mode 'outcome', through the store's ends of a run whose job's record a reset erased, and the
 /// store's memory of the runs it claimed, against a real server: a success, a failure or a cancellation keeps its outcome
 /// in a minimal record exactly when the store was reset since the claim, and is refused, writing nothing, otherwise; a
-/// hand-back writes nothing; a run that re-created its record ends as usual; the stale end of a run whose re-claim a flush
-/// also erased keeps the one minimal record, and every later call of the re-claim is refused; and the store forgets a run once an end of it
-/// has a reply, or a day after its lease ended.
+/// hand-back writes nothing; a run that re-created its record ends as usual; while the race stays open, the stale end of
+/// a run whose re-claim a flush also erased writes the one minimal record and the re-claim's later calls are refused; and
+/// the store forgets a run once an end of it has a reply, or a day after its lease ended.
 /// </summary>
 public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server), IDisposable
 {
@@ -260,7 +260,9 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
     [Trait("Req", "TECH-130")]
     public async Task TheStaleEndOfARunWhoseReclaimAFlushAlsoErased_KeepsOneMinimalRecord_AndEveryCallOfTheReclaimIsRefused()
     {
-        // Two nodes' stores, each remembering only the run it claimed.
+        // Pins an open race, not a wanted outcome: the flush erased the live re-claim's record too, so the stale run's end
+        // finds nothing to protect and its outcome wins. Expect this test to change when the race is closed. Each node's
+        // store remembers only the run it claimed.
         using var a = new ResetNode(Scope, Node, Lease);
         using var b = new ResetNode(Scope, Finisher, Lease);
         var client = Scope.CreateStore();
