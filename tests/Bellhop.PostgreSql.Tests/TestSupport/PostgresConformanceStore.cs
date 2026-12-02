@@ -1,8 +1,10 @@
+using System.Data.Common;
 using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Storage.Conformance;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace Bellhop.PostgreSql.Tests.TestSupport;
 
@@ -16,6 +18,7 @@ internal sealed class PostgresConformanceStore : ConformanceStore
     private readonly PostgreSqlJobStore _store;
     private readonly ILoggerFactory? _loggerFactory;
     private readonly List<PostgreSqlJobStore> _opened = [];
+    private readonly List<NpgsqlConnection> _connections = [];
     private FrozenNow? _frozen;
     private PostgreSqlJobStore? _frozenStore;
 
@@ -74,6 +77,18 @@ internal sealed class PostgresConformanceStore : ConformanceStore
         }
 
         return Task.FromResult<IJobStore>(node);
+    }
+
+    // A connection of its own, as an application's: the suite disposes the transaction, this instance the connection.
+    public override async Task<DbTransaction> BeginTransactionAsync(CancellationToken ct)
+    {
+        var connection = await Db.OpenAsync();
+        lock (_connections)
+        {
+            _connections.Add(connection);
+        }
+
+        return await connection.BeginTransactionAsync(ct);
     }
 
     public override Task PassTimeAsync(TimeSpan time, CancellationToken ct)
@@ -190,6 +205,11 @@ internal sealed class PostgresConformanceStore : ConformanceStore
 
     protected override async ValueTask DisposeAsyncCore()
     {
+        foreach (var connection in _connections)
+        {
+            await connection.DisposeAsync();
+        }
+
         foreach (var node in _opened)
         {
             await node.DisposeAsync();

@@ -8,9 +8,8 @@ namespace Bellhop.Storage.Conformance;
 /// of its own.
 /// </summary>
 /// <remarks>
-/// A test that needs a capability the store does not report (<see cref="StoreCapabilities.ResultStorage"/>,
-/// <see cref="StoreCapabilities.Namespaces"/>) is skipped, naming the capability. The suite does not yet test
-/// <see cref="StoreCapabilities.TransactionalEnqueue"/> or <see cref="StoreCapabilities.PushNotifications"/>.
+/// A test that needs a capability the store does not report is skipped, naming the capability; one that checks what a
+/// store without a capability does is skipped for a store that reports it.
 /// </remarks>
 public abstract class StoreConformance
 {
@@ -55,6 +54,22 @@ public abstract class StoreConformance
                 _ => "the checks that need it do not apply",
             };
             Assert.Skip($"{store.Store.GetType().Name} does not report StoreCapabilities.{capability}, so {what}.");
+        }
+    }
+
+    /// <summary>
+    /// Skips the running test when the store reports <paramref name="capability"/>, naming the store's type: the test
+    /// checks what a store without it does.
+    /// </summary>
+    /// <param name="store">The store under test.</param>
+    /// <param name="capability">A single capability the test checks the absence of.</param>
+    /// <param name="ct">Cancels the read of the store's capabilities.</param>
+    protected static async Task RequireWithoutAsync(ConformanceStore store, StoreCapabilities capability, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        if ((await store.Store.GetCapabilitiesAsync(ct).ConfigureAwait(false)).HasFlag(capability))
+        {
+            Assert.Skip($"{store.Store.GetType().Name} reports StoreCapabilities.{capability}, so the checks of a store without it do not apply.");
         }
     }
 

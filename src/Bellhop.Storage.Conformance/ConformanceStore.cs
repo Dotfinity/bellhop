@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Bellhop.Jobs;
 
 namespace Bellhop.Storage.Conformance;
@@ -54,6 +55,19 @@ public abstract class ConformanceStore : IAsyncDisposable
     /// </summary>
     /// <param name="ct">Cancels the call.</param>
     public virtual Task<IJobStore> OpenNodeAsync(CancellationToken ct) => Task.FromResult(Store);
+
+    /// <summary>
+    /// Begins a transaction on a connection of its own to the store's database, as an application begins one to create a
+    /// job in it (<see cref="IJobStore.CreateJobInTransactionAsync"/>). The suite asks it only of a store that reports
+    /// <see cref="StoreCapabilities.TransactionalEnqueue"/>, and commits or rolls back and disposes the transaction itself;
+    /// the connection is this instance's to dispose.
+    /// </summary>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The open transaction.</returns>
+    /// <exception cref="NotSupportedException">The derived class does not override it.</exception>
+    public virtual Task<DbTransaction> BeginTransactionAsync(CancellationToken ct) =>
+        throw new NotSupportedException(
+            $"{GetType().Name} reports StoreCapabilities.TransactionalEnqueue but cannot begin a transaction; override {nameof(BeginTransactionAsync)}.");
 
     /// <summary>
     /// Lets at least <paramref name="time"/> of the store's time pass for everything it holds, and at most a second more:
