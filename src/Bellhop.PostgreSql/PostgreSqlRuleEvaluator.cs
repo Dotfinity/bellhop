@@ -374,9 +374,11 @@ internal sealed class PostgreSqlRuleEvaluator
             await SaveVersionAsync(run, version, ct).ConfigureAwait(false);
         }
 
-        if (!more && NotificationEvaluation.WatchesConditions(rule.Trigger))
+        // RecurringLate's condition runs even after a full page of its events: its skips make a repeat harmless, and
+        // waiting for the events to run dry would never run it under a steady load of occurrences.
+        if (NotificationEvaluation.WatchesConditions(rule.Trigger))
         {
-            more = await FireConditionsAsync(run, ct).ConfigureAwait(false);
+            more |= await FireConditionsAsync(run, ct).ConfigureAwait(false);
         }
 
         return new NotificationEvaluationResult { Started = false, Deliveries = run.Deliveries, More = more };

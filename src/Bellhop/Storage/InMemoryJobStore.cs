@@ -1788,9 +1788,11 @@ public sealed class InMemoryJobStore : IJobStore
                 };
             }
 
-            if (!more && NotificationEvaluation.WatchesConditions(rule.Trigger))
+            // RecurringLate's condition runs even after a full page of its events: its skips make a repeat harmless, and
+            // waiting for the events to run dry would never run it under a steady load of occurrences.
+            if (NotificationEvaluation.WatchesConditions(rule.Trigger))
             {
-                more = FireConditions(new Firing(evaluation, held.Node, now, deliveries));
+                more |= FireConditions(new Firing(evaluation, held.Node, now, deliveries));
             }
 
             return Task.FromResult<NotificationEvaluationResult?>(
