@@ -48,7 +48,7 @@ public sealed class KeyPrefixTests(RedisServer server) : RedisTest(server)
     [Fact]
     [Trait("Req", "TECH-68")]
     [Trait("Req", "TECH-58")]
-    public async Task StoresOfTwoNamespacesOnOnePrefix_ShareOnlyTheStoreWideLayoutVersion_AndComposeDisjointKeysOfDistinctTags()
+    public async Task StoresOfTwoNamespacesOnOnePrefix_ShareOnlyTheStoreWideLayoutVersion_AndComposeDisjointKeysOfOneTag()
     {
         var orders = Scope.CreateStore("orders");
         var billing = Scope.CreateStore("billing");
@@ -59,8 +59,8 @@ public sealed class KeyPrefixTests(RedisServer server) : RedisTest(server)
         await billing.GetUtcNowAsync(Ct);
 
         (orders.Keys.Namespace("job:1").ToString(), billing.Keys.Namespace("job:1").ToString())
-            .Should().Be(($"{Scope.Prefix}{{orders}}:job:1", $"{Scope.Prefix}{{billing}}:job:1"));
-        HashSlots.Tag(orders.Keys.NamespaceRoute.ToString()).Should().Be("orders").And.NotBe(HashSlots.Tag(billing.Keys.NamespaceRoute.ToString()));
+            .Should().Be(($"{Scope.Prefix}{{_shared}}{{orders}}:job:1", $"{Scope.Prefix}{{_shared}}{{billing}}:job:1"));
+        HashSlots.Tag(orders.Keys.NamespaceRoute.ToString()).Should().Be("_shared").And.Be(HashSlots.Tag(billing.Keys.NamespaceRoute.ToString()));
         (await billing.GetSchemaAsync(Ct)).StoredVersion.Should().Be(1);
         (await Scope.KeysAsync()).Should().Equal(Scope.Prefix + "{_shared}:store");
     }

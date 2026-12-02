@@ -202,7 +202,7 @@ internal sealed partial class RedisJobStore
     /// <remarks>
     /// One write-recurring script call. Its compare-and-set is on the job's version, which every write that lands gives
     /// anew from the namespace's version counter; a trigger also reads the store-wide maintenance pause, so the script
-    /// spans the shared tag. The skips of a write that stops the job, a trigger's occurrences, decided as
+    /// spans store-wide keys. The skips of a write that stops the job, a trigger's occurrences, decided as
     /// <see cref="CreateOccurrenceAsync"/> decides one, and the miss record are written by the same call. A trigger loses,
     /// as to another write, while the generation marker is missing or flagged as reconciling.
     /// </remarks>

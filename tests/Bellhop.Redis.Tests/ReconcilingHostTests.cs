@@ -145,7 +145,7 @@ public sealed class ReconcilingHostTests(RedisServer server) : RedisTest(server)
         }
 
         (await store.GetRecurringJobsAsync(Ct)).Should().ContainSingle();
-        (await Server.AdminDatabase.SortedSetLengthAsync(Scope.Prefix + "{default}:recurring")).Should().Be(1, "one definition is due once");
+        (await Server.AdminDatabase.SortedSetLengthAsync(Scope.Prefix + "{_shared}{default}:recurring")).Should().Be(1, "one definition is due once");
         first.Logged("RecurringReconciliationFailed").Concat(second.Logged("RecurringReconciliationFailed")).Should().BeEmpty();
     }
 

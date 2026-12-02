@@ -96,14 +96,14 @@ public sealed class CommandRecordingChecksTests
 
     [Theory]
     [Trait("Req", "TECH-58")]
-    [InlineData("{default}", true, true)]
-    [InlineData("{default}", false, false)]
-    [InlineData("{billing}", true, true)]
-    public void ScriptWithKeysOfANamespaceAndTheSharedTag_PassesOnlyWhenDeclaredToSpanIt(string tag, bool declared, bool passes)
+    [InlineData("default", true, true)]
+    [InlineData("default", false, false)]
+    [InlineData("billing", true, true)]
+    public void ScriptWithKeysOfANamespaceAndStoreWideKeys_PassesOnlyWhenDeclaredToSpanThem(string namespaceName, bool declared, bool passes)
     {
         var lines = Migration();
         var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
-        var spanning = Prefix + tag + ":job:1";
+        var spanning = Prefix + "{_shared}{" + namespaceName + "}:job:1";
         lines[evalsha] = MonitorLine.Of(lines[evalsha].Microseconds, Store, "EVALSHA", MigrateSha, "3", StoreHash, Lock, spanning, Now, Token, "0", "1");
         var rules = declared ? Rules with { SpanningScripts = new HashSet<string>(StringComparer.Ordinal) { MigrateSha } } : Rules;
 
@@ -111,11 +111,11 @@ public sealed class CommandRecordingChecksTests
 
         if (passes)
         {
-            violations.Should().BeEmpty("a spanning script may touch one namespace's keys and the shared ones");
+            violations.Should().BeEmpty("a spanning script may touch one namespace's keys and store-wide ones");
         }
         else
         {
-            violations.Should().ContainSingle().Which.Should().StartWith("TECH-58: the script's KEYS have different hash tags");
+            violations.Should().ContainSingle().Which.Should().StartWith("TECH-58: the script's KEYS mix a namespace's keys with store-wide keys");
         }
     }
 
@@ -126,11 +126,11 @@ public sealed class CommandRecordingChecksTests
         var lines = Migration();
         var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
         lines[evalsha] = MonitorLine.Of(
-            lines[evalsha].Microseconds, Store, "EVALSHA", MigrateSha, "4", StoreHash, Lock, Prefix + "{default}:job:1", Prefix + "{billing}:job:2", Now, Token, "0", "1");
+            lines[evalsha].Microseconds, Store, "EVALSHA", MigrateSha, "4", StoreHash, Lock, Prefix + "{_shared}{default}:job:1", Prefix + "{_shared}{billing}:job:2", Now, Token, "0", "1");
         var rules = Rules with { SpanningScripts = new HashSet<string>(StringComparer.Ordinal) { MigrateSha } };
 
         RecordingChecks.Violations(lines, n => n.StartsWith("store-", StringComparison.Ordinal), rules)
-            .Should().ContainSingle().Which.Should().StartWith("TECH-58: the script's KEYS have different hash tags");
+            .Should().ContainSingle().Which.Should().StartWith("TECH-58: the script's KEYS hold the keys of two namespaces");
     }
 
     [Theory]
@@ -266,8 +266,8 @@ public sealed class CommandRecordingChecksTests
         { "SET without NX", "TECH-54: SET is sent only with NX and PX" },
         { "a command on database 1", "TECH-54: the command ran on database 1" },
         { "a key outside the prefix", "TECH-68: the key other:x does not start with the store's prefix" },
-        { "a unique key written by HSET", "TECH-56: the unique key p:{default}:unique:order-7 is written by HSET" },
-        { "a unique key written by INCR", "TECH-56: the unique key p:{default}:unique:order-7 is written by INCR" },
+        { "a unique key written by HSET", "TECH-56: the unique key p:{_shared}{default}:unique:order-7 is written by HSET" },
+        { "a unique key written by INCR", "TECH-56: the unique key p:{_shared}{default}:unique:order-7 is written by INCR" },
         { "a concurrency counter changed outside a script", "TECH-56: the concurrency counter p:{_shared}:concurrency:k is changed by INCR outside a script" },
         { "EVALSHA between MULTI and EXEC", "TECH-54: a script ran between MULTI and EXEC" },
         { "no TIME before the script", "TECH-59: no TIME was sent on the connection before the script call" },
@@ -320,9 +320,9 @@ public sealed class CommandRecordingChecksTests
     {
         var lines = Migration();
         lines.Add(MonitorLine.Of(500, Store, "SUBSCRIBE", "bellhop:{_shared}:controls"));
-        lines.Add(MonitorLine.Of(501, Store, "SUBSCRIBE", "bellhop:{default}:wake"));
-        lines.Add(MonitorLine.Of(502, Store, "SUBSCRIBE", "bellhop:{default}:queue:mail:wake"));
-        lines.Add(MonitorLine.Of(503, Store, "UNSUBSCRIBE", "bellhop:{default}:wake"));
+        lines.Add(MonitorLine.Of(501, Store, "SUBSCRIBE", "bellhop:{_shared}{default}:wake"));
+        lines.Add(MonitorLine.Of(502, Store, "SUBSCRIBE", "bellhop:{_shared}{default}:queue:mail:wake"));
+        lines.Add(MonitorLine.Of(503, Store, "UNSUBSCRIBE", "bellhop:{_shared}{default}:wake"));
 
         Check(lines).Should().BeEmpty();
     }
@@ -605,17 +605,17 @@ public sealed class CommandRecordingChecksTests
         switch (broken)
         {
             case "KEYS": Add("KEYS", Prefix + "*"); break;
-            case "XADD": Add("XADD", Prefix + "{default}:s", "*", "f", "v"); break;
-            case "XREADGROUP": Add("XREADGROUP", "GROUP", "g", "c", "STREAMS", Prefix + "{default}:s", ">"); break;
-            case "HEXPIRE": Add("HEXPIRE", Prefix + "{default}:job:1", "10", "FIELDS", "1", "f"); break;
-            case "HPERSIST": Add("HPERSIST", Prefix + "{default}:job:1", "FIELDS", "1", "f"); break;
+            case "XADD": Add("XADD", Prefix + "{_shared}{default}:s", "*", "f", "v"); break;
+            case "XREADGROUP": Add("XREADGROUP", "GROUP", "g", "c", "STREAMS", Prefix + "{_shared}{default}:s", ">"); break;
+            case "HEXPIRE": Add("HEXPIRE", Prefix + "{_shared}{default}:job:1", "10", "FIELDS", "1", "f"); break;
+            case "HPERSIST": Add("HPERSIST", Prefix + "{_shared}{default}:job:1", "FIELDS", "1", "f"); break;
             case "FUNCTION LOAD": Add("FUNCTION", "LOAD", "#!lua name=x"); break;
             case "FCALL": Add("FCALL", "f", "1", Lock); break;
             case "CLIENT TRACKING": Add("CLIENT", "TRACKING", "on"); break;
-            case "ZRANGEBYLEX": Add("ZRANGEBYLEX", Prefix + "{default}:nodes", "-", "+"); break;
+            case "ZRANGEBYLEX": Add("ZRANGEBYLEX", Prefix + "{_shared}{default}:nodes", "-", "+"); break;
             case "SELECT": Add("SELECT", "0"); break;
             case "WAIT": Add("WAIT", "1", "0"); break;
-            case "MSET": Add("MSET", Prefix + "{default}:a", "1", Prefix + "{default}:b", "2"); break;
+            case "MSET": Add("MSET", Prefix + "{_shared}{default}:a", "1", Prefix + "{_shared}{default}:b", "2"); break;
             case "PSUBSCRIBE": Add("PSUBSCRIBE", "bellhop*"); break;
             case "SUBSCRIBE to keyspace events": Add("SUBSCRIBE", "__keyspace@0__:" + Lock); break;
             case "CONFIG SET notify-keyspace-events": Add("CONFIG", "SET", "notify-keyspace-events", "KEA"); break;
@@ -626,8 +626,8 @@ public sealed class CommandRecordingChecksTests
             case "SET without NX": Add("SET", Lock, Token, "PX", "30000"); break;
             case "a command on database 1": lines.Add(MonitorLine.Of(T + 9000, Store, "HGET", StoreHash, "layout").OnDatabase(1)); break;
             case "a key outside the prefix": Add("GET", "other:x"); break;
-            case "a unique key written by HSET": Add("HSET", Prefix + "{default}:unique:order-7", "f", "v"); break;
-            case "a unique key written by INCR": Add("INCR", Prefix + "{default}:unique:order-7"); break;
+            case "a unique key written by HSET": Add("HSET", Prefix + "{_shared}{default}:unique:order-7", "f", "v"); break;
+            case "a unique key written by INCR": Add("INCR", Prefix + "{_shared}{default}:unique:order-7"); break;
             case "a concurrency counter changed outside a script": Add("INCR", Prefix + "{_shared}:concurrency:k"); break;
             case "EVALSHA between MULTI and EXEC":
                 lines.Insert(evalsha, MonitorLine.Of(call.Microseconds - 1, Store, "MULTI"));

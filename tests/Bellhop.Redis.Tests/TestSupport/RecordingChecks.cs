@@ -6,8 +6,8 @@ namespace Bellhop.Redis.Tests.TestSupport;
 
 /// <summary>
 /// The rules the store's commands follow, checked on what the server's MONITOR recorded: the command baseline and the
-/// features never used, the unique keys and concurrency counters of the layout, declared keys of one hash tag, the
-/// call's time from a TIME in ARGV[1], and loading by EVALSHA, with EVAL only after NOSCRIPT.
+/// features never used, the unique keys and concurrency counters of the layout, declared keys of one hash tag and one
+/// namespace at most, the call's time from a TIME in ARGV[1], and loading by EVALSHA, with EVAL only after NOSCRIPT.
 /// </summary>
 /// <remarks>
 /// A line counts as the store's when its connection's client name, which the client library sends as it connects, is one
@@ -16,9 +16,6 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// </remarks>
 internal static class RecordingChecks
 {
-    /// <summary>The hash tag of the store-wide keys.</summary>
-    public const string SharedTag = "_shared";
-
     /// <summary>The key the client library reads as it connects, to break ties between primaries.</summary>
     public const string TieBreakerKey = "__Booksleeve_TieBreak";
 
@@ -477,15 +474,25 @@ internal static class RecordingChecks
             fail($"TECH-61: the script {sha} is not one of the store's.");
         }
 
-        // One tag, or two for a script declared to span the shared tag: a namespace's and the shared one.
+        // One hash tag; within it one namespace's keys or store-wide keys, and both only for a script declared to span
+        // store-wide keys.
         var tags = keys.Select(HashSlots.Tag).Distinct(StringComparer.Ordinal).ToList();
+        var scopes = keys.Select(NamespaceOf).Distinct(StringComparer.Ordinal).ToList();
         if (keys.Count == 0)
         {
             fail("TECH-58: a script is called with no KEYS; every key it touches is declared.");
         }
-        else if (tags.Count > 1 && !(tags.Count == 2 && tags.Contains(SharedTag) && rules.SpanningScripts?.Contains(sha) == true))
+        else if (tags.Count > 1)
         {
             fail($"TECH-58: the script's KEYS have different hash tags: {string.Join(", ", keys)}.");
+        }
+        else if (scopes.Count(s => s.Length > 0) > 1)
+        {
+            fail($"TECH-58: the script's KEYS hold the keys of two namespaces: {string.Join(", ", keys)}.");
+        }
+        else if (scopes.Count > 1 && rules.SpanningScripts?.Contains(sha) != true)
+        {
+            fail($"TECH-58: the script's KEYS mix a namespace's keys with store-wide keys, and it is not declared to span them: {string.Join(", ", keys)}.");
         }
 
         // ARGV[1] is the store call's time, read with a TIME on the same connection before the call, plus an offset the
@@ -550,6 +557,22 @@ internal static class RecordingChecks
 
 #pragma warning disable CA5350 // Redis names a cached script by the SHA1 of its source.
     private static string Sha1Of(byte[] source) => Convert.ToHexStringLower(SHA1.HashData(source));
+
+    /// <summary>
+    /// The namespace of a key as docs/redis-key-layout.md composes it, the text of the braces right after the hash tag's,
+    /// or empty for a store-wide key, whose hash tag the colon follows.
+    /// </summary>
+    private static string NamespaceOf(string key)
+    {
+        var tagEnd = key.IndexOf('}', StringComparison.Ordinal);
+        if (tagEnd < 0 || tagEnd + 1 >= key.Length || key[tagEnd + 1] != '{')
+        {
+            return "";
+        }
+
+        var end = key.IndexOf('}', tagEnd + 2);
+        return end < 0 ? "" : key[(tagEnd + 2)..end];
+    }
 #pragma warning restore CA5350
 
     private static void CheckKeys(

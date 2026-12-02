@@ -87,7 +87,7 @@ public sealed class ClaimPauseTests(RedisServer server) : RedisTest(server)
         clear.Should().BeGreaterThanOrEqualTo(0, "a worker cleared the flag");
         var claims = Indexes(lines, l => l.IsLua && l.Command == "HSET" && l.Arguments.Skip(2).Take(2).SequenceEqual(["state", "2"]));
         claims.Should().HaveCount(Jobs).And.OnlyContain(i => i > clear, "no job moved to Processing before the flag was cleared");
-        var jobKey = new System.Text.RegularExpressions.Regex("^" + System.Text.RegularExpressions.Regex.Escape(Scope.Prefix + "{default}:job:") + "[^:]+$");
+        var jobKey = new System.Text.RegularExpressions.Regex("^" + System.Text.RegularExpressions.Regex.Escape(Scope.Prefix + "{_shared}{default}:job:") + "[^:]+$");
         var created = Enumerable.Range(0, lines.Count).Where(i => lines[i].Line is { IsLua: true, Command: "HSET" } line && jobKey.IsMatch(line.Arguments[1])
             && lines[i].Parent >= 0 && CallRecording.ScriptName(lines[lines[i].Parent].Line) == "write-recurring").Select(i => lines[i].Parent).Distinct().ToList();
         created.Should().ContainSingle("one trigger created the occurrence's job").Which.Should().BeGreaterThan(clear, "no occurrence was created during the pause");

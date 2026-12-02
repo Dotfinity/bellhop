@@ -3,9 +3,9 @@ using Bellhop.Storage.Conformance;
 namespace Bellhop.Redis.Tests;
 
 /// <summary>
-/// The Redis store keeps a namespace's jobs and what belongs to them under the namespace's hash tag, and shares the
-/// processing controls, throttles, recurring job names and notification state under the shared tag: it runs the
-/// conformance suite's <see cref="NamespaceConformance"/>, each test under a key prefix of its own.
+/// The Redis store keeps a namespace's jobs and what belongs to them in keys that name the namespace, and shares the
+/// processing controls, throttles, recurring job names and notification state in store-wide keys, all under one hash
+/// tag: it runs the conformance suite's <see cref="NamespaceConformance"/>, each test under a key prefix of its own.
 /// </summary>
 [Trait("Req", "TECH-105")]
 [Trait("Req", "TECH-70")]

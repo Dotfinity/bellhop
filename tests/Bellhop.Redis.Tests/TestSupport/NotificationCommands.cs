@@ -20,7 +20,7 @@ internal static class NotificationCommands
     };
 
     /// <summary>The wake channel of <paramref name="namespaceName"/> under <paramref name="prefix"/>.</summary>
-    public static string WakeChannel(string prefix, string namespaceName = "default") => $"{prefix}{{{namespaceName}}}:wake";
+    public static string WakeChannel(string prefix, string namespaceName = "default") => $"{prefix}{{_shared}}{{{namespaceName}}}:wake";
 
     /// <summary>The controls channel under <paramref name="prefix"/>.</summary>
     public static string ControlsChannel(string prefix) => $"{prefix}{{_shared}}:controls";

@@ -2,7 +2,7 @@
 -- registrations of the namespace's nodes whose last heartbeat is older than StaleNodeAge, by the server's clock. The
 -- node's record and its place among the heartbeats are kept a day longer, for what reads a node after it was let go.
 -- A store's first heartbeat also records its namespace in the store-wide register of namespaces, which the alert rules
--- read, in the same step: so the script spans the shared tag.
+-- read, in the same step: so the script spans store-wide keys.
 -- KEYS[1] the node registry, KEYS[2] the node heartbeats, KEYS[3] the node's hash; KEYS[4] the register of namespaces,
 -- only when ARGV[8] names a namespace.
 -- ARGV[1] the call's time; ARGV[2] the node; ARGV[3] its job names, packed; ARGV[4] its recurring jobs, packed as name

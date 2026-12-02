@@ -5,17 +5,19 @@ using StackExchange.Redis;
 namespace Bellhop.Redis;
 
 /// <summary>
-/// Composes the store's key names, as docs/redis-key-layout.md lays them out: the prefix, then the hash tag in braces,
-/// then the rest. A namespace's keys carry the namespace as their tag, so all of them hash to one Cluster slot and one
-/// script may touch any of them; the store-wide keys carry <see cref="SharedTag"/>.
+/// Composes the store's key names, as docs/redis-key-layout.md lays them out: the prefix, the hash tag
+/// <see cref="SharedTag"/> in braces, then, for a namespace's key, the namespace in braces, and a colon and the rest.
 /// </summary>
 /// <remarks>
-/// A namespace starts with a letter, so the shared tag, which starts with an underscore, is never a namespace's. The
-/// prefix holds no brace, so the first braces of every key are its tag.
+/// Redis Cluster hashes a key by the text in its first braces, so every key of a store, of every namespace and
+/// store-wide, is in the one slot of <see cref="SharedTag"/>: the scripts that change one namespace's keys and
+/// store-wide state in one step stay atomic on a Cluster. The cost is capacity: a store lives on one Cluster shard. The
+/// prefix holds no brace and a namespace starts with a letter, never <see cref="SharedTag"/>, so the first braces of every
+/// key are the tag, and the namespace is in the second braces right after them or, for a store-wide key, absent.
 /// </remarks>
 internal sealed class RedisKeys
 {
-    /// <summary>The hash tag of the keys that belong to no namespace, without its braces.</summary>
+    /// <summary>The hash tag of every key of the store, without its braces.</summary>
     public const string SharedTag = "_shared";
 
     private readonly string _namespacePrefix;
@@ -24,7 +26,7 @@ internal sealed class RedisKeys
     /// <summary>Composes the keys of a namespace under a prefix; both must already be valid.</summary>
     public RedisKeys(string prefix, string namespaceName)
     {
-        _namespacePrefix = $"{prefix}{{{namespaceName}}}:";
+        _namespacePrefix = $"{prefix}{{{SharedTag}}}{{{namespaceName}}}:";
         _sharedPrefix = $"{prefix}{{{SharedTag}}}:";
         Store = Shared("store");
         MigrationLock = Shared("migration-lock");
@@ -32,8 +34,8 @@ internal sealed class RedisKeys
     }
 
     /// <summary>
-    /// A name in the namespace's hash slot that is never written: it routes a command without a key, such as TIME, to
-    /// the server that runs the namespace's scripts.
+    /// A name in the store's hash slot that is never written: it routes a command without a key, such as TIME, to the
+    /// server that runs the store's scripts.
     /// </summary>
     public RedisKey NamespaceRoute { get; }
     /// <summary>The store-wide hash whose <c>layout</c> field holds the key-layout version.</summary>
@@ -343,7 +345,10 @@ internal sealed class RedisKeys
 
     private static string QueueWakeRest(string queue) => $"queue:{RedisText.Part(queue)}:wake";
 
-    /// <summary>A key of the namespace: the prefix, the namespace's hash tag, a colon, then <paramref name="rest"/>.</summary>
+    /// <summary>
+    /// A key of the namespace: the prefix, the shared hash tag, the namespace in braces, a colon, then
+    /// <paramref name="rest"/>.
+    /// </summary>
     public RedisKey Namespace(string rest) => _namespacePrefix + rest;
 
     /// <summary>A store-wide key: the prefix, the shared hash tag, a colon, then <paramref name="rest"/>.</summary>
@@ -369,5 +374,28 @@ internal sealed class RedisKeys
         }
 
         return key;
+    }
+
+    /// <summary>
+    /// The namespace a key of the store belongs to: the text in the braces right after its hash tag's; empty for a
+    /// store-wide key, whose hash tag the colon follows. A namespace is never empty, so empty means store-wide.
+    /// </summary>
+    public static ReadOnlySpan<char> NamespaceOf(ReadOnlySpan<char> key)
+    {
+        var open = key.IndexOf('{');
+        var close = open < 0 ? -1 : key[(open + 1)..].IndexOf('}');
+        if (close <= 0)
+        {
+            return [];
+        }
+
+        var after = key[(open + close + 2)..];
+        if (after.IsEmpty || after[0] != '{')
+        {
+            return [];
+        }
+
+        var end = after[1..].IndexOf('}');
+        return end > 0 ? after.Slice(1, end) : [];
     }
 }

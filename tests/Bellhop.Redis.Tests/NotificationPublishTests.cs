@@ -185,7 +185,7 @@ public sealed class NotificationPublishTests : IAsyncDisposable
         await store.SetMaintenanceAsync(maintenanceOn: false, Ct);
 
         await Polling.UntilAsync(() => Task.FromResult(redis.Published.Count == 2), "both writes published", Within);
-        redis.Published.Should().BeEquivalentTo([("app1:{orders}:wake", "1"), ("app1:{_shared}:controls", "1")]);
+        redis.Published.Should().BeEquivalentTo([("app1:{_shared}{orders}:wake", "1"), ("app1:{_shared}:controls", "1")]);
     }
 
     public async ValueTask DisposeAsync() => await _store.DisposeAsync();

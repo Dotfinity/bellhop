@@ -264,7 +264,7 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
 
     /// <inheritdoc/>
     /// <remarks>
-    /// Push notifications, through pub/sub; results, kept in the job's hash; and namespaces, a hash tag per namespace.
+    /// Push notifications, through pub/sub; results, kept in the job's hash; and namespaces, each in braces of its own in its keys.
     /// No Redis server can join the application's database transaction, so there is no transactional enqueue. No option
     /// changes these.
     /// </remarks>

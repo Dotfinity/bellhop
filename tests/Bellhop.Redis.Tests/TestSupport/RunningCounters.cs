@@ -8,8 +8,8 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// The counters the claim and end-of-run scripts keep, held to the jobs they count: under one prefix, the running count
 /// of each queue (<c>{_shared}:running</c>) is the number of its Processing jobs in every namespace, each concurrency
 /// counter (<c>{_shared}:concurrency:&lt;key&gt;</c>) the number of Processing jobs of its key, and each node's
-/// long-running count (<c>{ns}:long-running</c>) the number of LongRunning jobs it is processing in that namespace. A
-/// counter of a key no job is processing is zero or absent.
+/// long-running count (<c>{_shared}{ns}:long-running</c>) the number of LongRunning jobs it is processing in that
+/// namespace. A counter of a key no job is processing is zero or absent.
 /// </summary>
 internal static partial class RunningCounters
 {
@@ -45,7 +45,7 @@ internal static partial class RunningCounters
 
             if ((string?)values[3] == "1")
             {
-                Count(longRunning, $"{{{match.Groups["ns"].Value}}}:long-running {(string?)values[4]}");
+                Count(longRunning, $"{{_shared}}{{{match.Groups["ns"].Value}}}:long-running {(string?)values[4]}");
             }
         }
 
@@ -103,9 +103,9 @@ internal static partial class RunningCounters
     }
 
     // A job hash: the job key without a further part (history, log, ...); the id names its namespace outside the default.
-    [GeneratedRegex(@"^\{(?<ns>[a-z][a-z0-9_]*)\}:job:\d{19}(-[a-z][a-z0-9_]*)?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\{_shared\}\{(?<ns>[a-z][a-z0-9_]*)\}:job:\d{19}(-[a-z][a-z0-9_]*)?$", RegexOptions.CultureInvariant)]
     private static partial Regex JobHash();
 
-    [GeneratedRegex(@"^\{[a-z][a-z0-9_]*\}:long-running$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^\{_shared\}\{[a-z][a-z0-9_]*\}:long-running$", RegexOptions.CultureInvariant)]
     private static partial Regex LongRunning();
 }

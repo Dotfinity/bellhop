@@ -20,37 +20,37 @@ public sealed class KeyLayoutTests
 
     [Theory]
     [Trait("Req", "TECH-56")]
-    [InlineData("<prefix>{<namespace>}:job:<id>", "hash", "one job")]
-    [InlineData("<prefix>{<namespace>}:queue:<queue>:ready:<priority>", "list", "in the order they entered Enqueued")]
-    [InlineData("<prefix>{<namespace>}:queue:<queue>:priorities", "sorted set", "score: minus the priority")]
-    [InlineData("<prefix>{<namespace>}:queue:<queue>:working:<node>", "list", "claimed")]
-    [InlineData("<prefix>{<namespace>}:scheduled", "sorted set", "score: the job's due time")]
-    [InlineData("<prefix>{<namespace>}:retry", "sorted set", "score: the time of the job's next attempt")]
-    [InlineData("<prefix>{<namespace>}:leases", "sorted set", "score: the deadline of the job's lease")]
-    [InlineData("<prefix>{<namespace>}:state:<state>", "sorted set", "score: the job's sequence number")]
-    [InlineData("<prefix>{<namespace>}:jobs", "sorted set", "score: the job's sequence number")]
-    [InlineData("<prefix>{<namespace>}:queues", "set", "queues jobs of the namespace were created in")]
-    [InlineData("<prefix>{<namespace>}:runs:<outcome>", "sorted set", "score: the time the run ended")]
-    [InlineData("<prefix>{<namespace>}:queue:<queue>:jobs", "sorted set", "score: the job's sequence number")]
-    [InlineData("<prefix>{<namespace>}:name:<name>:jobs", "sorted set", "score: the job's sequence number")]
-    [InlineData("<prefix>{<namespace>}:index:<index>:<value>", "sorted set", "a job's tags under the index `tag`")]
-    [InlineData("<prefix>{<namespace>}:sequence", "string", "taken only by INCR")]
-    [InlineData("<prefix>{<namespace>}:job:<id>:history", "list", "transitions")]
-    [InlineData("<prefix>{<namespace>}:job:<id>:entries", "set", "never expires")]
-    [InlineData("<prefix>{<namespace>}:job:<id>:log", "list", "captured log")]
-    [InlineData("<prefix>{<namespace>}:job:<id>:result", "hash", "result")]
-    [InlineData("<prefix>{<namespace>}:finished:<state>", "sorted set", "score: the time the job entered the state")]
-    [InlineData("<prefix>{<namespace>}:enqueued", "sorted set", "score: the time the job last entered Enqueued")]
+    [InlineData("<prefix>{_shared}{<namespace>}:job:<id>", "hash", "one job")]
+    [InlineData("<prefix>{_shared}{<namespace>}:queue:<queue>:ready:<priority>", "list", "in the order they entered Enqueued")]
+    [InlineData("<prefix>{_shared}{<namespace>}:queue:<queue>:priorities", "sorted set", "score: minus the priority")]
+    [InlineData("<prefix>{_shared}{<namespace>}:queue:<queue>:working:<node>", "list", "claimed")]
+    [InlineData("<prefix>{_shared}{<namespace>}:scheduled", "sorted set", "score: the job's due time")]
+    [InlineData("<prefix>{_shared}{<namespace>}:retry", "sorted set", "score: the time of the job's next attempt")]
+    [InlineData("<prefix>{_shared}{<namespace>}:leases", "sorted set", "score: the deadline of the job's lease")]
+    [InlineData("<prefix>{_shared}{<namespace>}:state:<state>", "sorted set", "score: the job's sequence number")]
+    [InlineData("<prefix>{_shared}{<namespace>}:jobs", "sorted set", "score: the job's sequence number")]
+    [InlineData("<prefix>{_shared}{<namespace>}:queues", "set", "queues jobs of the namespace were created in")]
+    [InlineData("<prefix>{_shared}{<namespace>}:runs:<outcome>", "sorted set", "score: the time the run ended")]
+    [InlineData("<prefix>{_shared}{<namespace>}:queue:<queue>:jobs", "sorted set", "score: the job's sequence number")]
+    [InlineData("<prefix>{_shared}{<namespace>}:name:<name>:jobs", "sorted set", "score: the job's sequence number")]
+    [InlineData("<prefix>{_shared}{<namespace>}:index:<index>:<value>", "sorted set", "a job's tags under the index `tag`")]
+    [InlineData("<prefix>{_shared}{<namespace>}:sequence", "string", "taken only by INCR")]
+    [InlineData("<prefix>{_shared}{<namespace>}:job:<id>:history", "list", "transitions")]
+    [InlineData("<prefix>{_shared}{<namespace>}:job:<id>:entries", "set", "never expires")]
+    [InlineData("<prefix>{_shared}{<namespace>}:job:<id>:log", "list", "captured log")]
+    [InlineData("<prefix>{_shared}{<namespace>}:job:<id>:result", "hash", "result")]
+    [InlineData("<prefix>{_shared}{<namespace>}:finished:<state>", "sorted set", "score: the time the job entered the state")]
+    [InlineData("<prefix>{_shared}{<namespace>}:enqueued", "sorted set", "score: the time the job last entered Enqueued")]
     [InlineData("<prefix>{_shared}:processing", "hash", "maintenance")]
     [InlineData("<prefix>{_shared}:running", "hash", "processing, in every namespace")]
     [InlineData("<prefix>{_shared}:throttles", "hash", "rate limit")]
     [InlineData("<prefix>{_shared}:starts:<key>", "sorted set", "score: the time of the claim")]
-    [InlineData("<prefix>{<namespace>}:recurring:<name>", "hash", "definition")]
-    [InlineData("<prefix>{<namespace>}:recurring", "sorted set", "score: the job's NextRunAt")]
-    [InlineData("<prefix>{<namespace>}:nodes", "sorted set", "score: the node's last heartbeat")]
-    [InlineData("<prefix>{<namespace>}:unique:<key>", "string", "written only with SET NX PX")]
-    [InlineData("<prefix>{<namespace>}:generation", "hash", "`marker`")]
-    [InlineData("<prefix>{<namespace>}:reset", "hash", "unacknowledged-reset record")]
+    [InlineData("<prefix>{_shared}{<namespace>}:recurring:<name>", "hash", "definition")]
+    [InlineData("<prefix>{_shared}{<namespace>}:recurring", "sorted set", "score: the job's NextRunAt")]
+    [InlineData("<prefix>{_shared}{<namespace>}:nodes", "sorted set", "score: the node's last heartbeat")]
+    [InlineData("<prefix>{_shared}{<namespace>}:unique:<key>", "string", "written only with SET NX PX")]
+    [InlineData("<prefix>{_shared}{<namespace>}:generation", "hash", "`marker`")]
+    [InlineData("<prefix>{_shared}{<namespace>}:reset", "hash", "unacknowledged-reset record")]
     [InlineData("<prefix>{_shared}:store", "hash", "the layout version")]
     [InlineData("<prefix>{_shared}:migration-lock", "string", "SET NX PX 30000")]
     [InlineData("<prefix>{_shared}:concurrency:<key>", "string", "changed only inside scripts")]
@@ -65,11 +65,13 @@ public sealed class KeyLayoutTests
     [Fact]
     [Trait("Req", "TECH-56")]
     [Trait("Req", "TECH-58")]
-    public void EveryPattern_HasTheHashTagAfterThePrefix_AndOnlyThoseBraces()
+    public void EveryPattern_HasTheSharedHashTagAfterThePrefix_ThenTheNamespaceOrNothing_AndOnlyThoseBraces()
     {
         Layout.Patterns.Should().OnlyContain(p =>
-            (p.Pattern.StartsWith("<prefix>{<namespace>}:", StringComparison.Ordinal) || p.Pattern.StartsWith("<prefix>{_shared}:", StringComparison.Ordinal))
-            && p.Pattern.Count(c => c == '{') == 1 && p.Pattern.Count(c => c == '}') == 1);
+            (p.Pattern.StartsWith("<prefix>{_shared}{<namespace>}:", StringComparison.Ordinal)
+                && p.Pattern.Count(c => c == '{') == 2 && p.Pattern.Count(c => c == '}') == 2)
+            || (p.Pattern.StartsWith("<prefix>{_shared}:", StringComparison.Ordinal)
+                && p.Pattern.Count(c => c == '{') == 1 && p.Pattern.Count(c => c == '}') == 1));
         Layout.Patterns.Select(p => p.Pattern).Should().OnlyHaveUniqueItems();
     }
 
@@ -82,30 +84,32 @@ public sealed class KeyLayoutTests
 
         Layout.Match(keys.Store.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}:store");
         Layout.Match(keys.MigrationLock.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}:migration-lock");
-        Layout.Match(keys.Namespace("job:42").ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{<namespace>}:job:<id>");
+        Layout.Match(keys.Namespace("job:42").ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:job:<id>");
         Layout.Match(keys.Namespace("queue:emails:working:node-1").ToString(), "orders:").Select(p => p.Pattern)
-            .Should().Equal("<prefix>{<namespace>}:queue:<queue>:working:<node>");
+            .Should().Equal("<prefix>{_shared}{<namespace>}:queue:<queue>:working:<node>");
         Layout.Match(keys.Shared("concurrency:imports").ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}:concurrency:<key>");
     }
 
     [Theory]
     [Trait("Req", "TECH-56")]
     [Trait("Req", "TECH-68")]
-    [InlineData("p:{default}:job:1", "hash", null)]
-    [InlineData("p:{default}:nodes", "zset", null)]
+    [InlineData("p:{_shared}{default}:job:1", "hash", null)]
+    [InlineData("p:{_shared}{default}:nodes", "zset", null)]
     [InlineData("p:{_shared}:store", "hash", null)]
-    [InlineData("p:{default}:job:1", "string", "is a string, but docs/redis-key-layout.md gives hash")]
-    [InlineData("p:{default}:jobs:1", "hash", "matches no pattern")]
-    [InlineData("p:{default}:jobs", "hash", "is a hash, but docs/redis-key-layout.md gives sorted set")]
-    [InlineData("p:{Default}:job:1", "hash", "matches no pattern")]
+    [InlineData("p:{_shared}{default}:job:1", "string", "is a string, but docs/redis-key-layout.md gives hash")]
+    [InlineData("p:{_shared}{default}:jobs:1", "hash", "matches no pattern")]
+    [InlineData("p:{_shared}{default}:jobs", "hash", "is a hash, but docs/redis-key-layout.md gives sorted set")]
+    [InlineData("p:{_shared}{Default}:job:1", "hash", "matches no pattern")]
     [InlineData("p:{_other}:store", "hash", "matches no pattern")]
-    [InlineData("q:{default}:job:1", "hash", "matches no pattern")]
-    [InlineData("p:{default}:job:", "hash", "matches no pattern")]
-    [InlineData("p:{default}:job:{x}", "hash", "matches no pattern")]
-    [InlineData("p:{default}:queue:a:working:b:ready", "list", "matches no pattern")]
-    [InlineData("p:{default}:queue:a%3Aworking%3Ab:ready:0", "list", null)]
-    [InlineData("p:{default}:queue:a:ready", "list", "matches no pattern")]
-    [InlineData("p:{default}:store", "hash", "matches no pattern")]
+    [InlineData("q:{_shared}{default}:job:1", "hash", "matches no pattern")]
+    [InlineData("p:{_shared}{default}:job:", "hash", "matches no pattern")]
+    [InlineData("p:{_shared}{default}:job:{x}", "hash", "matches no pattern")]
+    [InlineData("p:{_shared}{default}:queue:a:working:b:ready", "list", "matches no pattern")]
+    [InlineData("p:{_shared}{default}:queue:a%3Aworking%3Ab:ready:0", "list", null)]
+    [InlineData("p:{_shared}{default}:queue:a:ready", "list", "matches no pattern")]
+    [InlineData("p:{_shared}{default}:store", "hash", "matches no pattern")]
+    [InlineData("p:{default}:job:1", "hash", "matches no pattern")]
+    [InlineData("p:{_shared}:job:1", "hash", "matches no pattern")]
     public void LayoutCheck_AcceptsADocumentedKeyOfItsType_AndRefusesEveryOther(string key, string type, string? problem)
     {
         var violations = Layout.Violations([(key, type)], "p:");

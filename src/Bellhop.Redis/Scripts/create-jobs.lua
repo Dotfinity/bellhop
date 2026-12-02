@@ -1,7 +1,7 @@
 -- Creates the jobs of one create call, one job, a bulk call's, a continuation, a chain or a batch, each under the
 -- namespace's next sequence number, but a job whose unique key an active job, or an earlier job of the call, holds.
 -- Parts/create.lua writes each job from its record. A store's first create also records its namespace in the
--- store-wide register of namespaces, which the alert rules read, in the same step: so the script spans the shared tag.
+-- store-wide register of namespaces, which the alert rules read, in the same step: so the script spans store-wide keys.
 -- KEYS[1] the sequence counter; every other key at the position the arguments give; the register of namespaces is the
 -- only store-wide one.
 -- ARGV[1] the call's time; ARGV[2] the sequence number the store read, or ARGV[11] when it read none; ARGV[3] the

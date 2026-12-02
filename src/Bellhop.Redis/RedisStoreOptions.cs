@@ -8,8 +8,8 @@ public sealed class RedisStoreOptions
     /// applications with different prefixes on one server do not see each other's jobs.
     /// </summary>
     /// <remarks>
-    /// 1 to 64 printable ASCII characters, with no space and no brace: a brace would change the hash tag that keeps a
-    /// namespace's keys in one Cluster slot. Another value fails the host's start with a message that names this option.
+    /// 1 to 64 printable ASCII characters, with no space and no brace: a brace would change the hash tag that keeps the
+    /// store's keys in one Cluster slot. Another value fails the host's start with a message that names this option.
     /// docs/redis-key-layout.md gives every key the store writes after the prefix.
     /// </remarks>
     public string KeyPrefix { get; set; } = RedisKeyPrefix.Default;

@@ -10,7 +10,7 @@ internal static class RedisKeyPrefix
 
     public const string Rule =
         "it must be 1 to 64 printable ASCII characters (! to ~), with no space and neither { nor }, which would change " +
-        "the hash tag that keeps a namespace's keys together";
+        "the hash tag that keeps the store's keys together";
 
     public static bool IsValid(string? prefix) =>
         !string.IsNullOrEmpty(prefix)

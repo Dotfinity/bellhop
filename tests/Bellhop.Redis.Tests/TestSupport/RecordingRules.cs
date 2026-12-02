@@ -9,8 +9,8 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// is none.
 /// </param>
 /// <param name="SpanningScripts">
-/// The SHA1s of the scripts declared to span the shared tag, whose KEYS may hold one namespace's keys and store-wide ones;
-/// none when null.
+/// The SHA1s of the scripts declared to span store-wide keys, whose KEYS may hold one namespace's keys and store-wide
+/// ones; none when null.
 /// </param>
 /// <param name="TimeOffsets">
 /// Every offset, in microseconds, the test's stores added to the server's clock: ARGV[1] is a TIME reply plus one of them.

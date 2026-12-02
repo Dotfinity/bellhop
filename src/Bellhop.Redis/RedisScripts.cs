@@ -40,41 +40,41 @@ internal static class RedisScripts
     public static RedisScript RestoreLayout { get; } = Load("restore-layout");
 
     /// <summary>
-    /// Creates the jobs of one create call, checking their unique keys. It spans the shared tag: a store's first create
+    /// Creates the jobs of one create call, checking their unique keys. It spans store-wide keys: a store's first create
     /// records its namespace in the store-wide register of namespaces in the same step.
     /// </summary>
-    public static RedisScript CreateJobs { get; } = Load("create-jobs", spansSharedTag: true, Create);
+    public static RedisScript CreateJobs { get; } = Load("create-jobs", spansStoreWideKeys: true, Create);
 
     /// <summary>
-    /// Claims the next job a claim may take, or one given job. It spans the shared tag: the processing controls, the
+    /// Claims the next job a claim may take, or one given job. It spans store-wide keys: the processing controls, the
     /// queues' running counts, the throttles, the concurrency counters and the rate-limit starts are store-wide.
     /// </summary>
-    public static RedisScript ClaimJob { get; } = Load("claim-job", spansSharedTag: true, GenerationPart);
+    public static RedisScript ClaimJob { get; } = Load("claim-job", spansStoreWideKeys: true, GenerationPart);
 
     /// <summary>
     /// Ends processing runs: success, failure, cancellation, hand-back and recovery, resolving the continuations and
-    /// batches of the jobs they finish. It spans the shared tag: a run that ends frees its slot in the store-wide running
-    /// counts and concurrency counters, and logs its dead-letter or failed attempt in the store-wide alert logs.
+    /// batches of the jobs they finish. It spans store-wide keys: a run that ends frees its slot in the store-wide
+    /// running counts and concurrency counters, and logs its dead-letter or failed attempt in the store-wide alert logs.
     /// </summary>
-    public static RedisScript EndRuns { get; } = Load("end-runs", spansSharedTag: true, GenerationPart, Resolve, Outcome, Alert);
+    public static RedisScript EndRuns { get; } = Load("end-runs", spansStoreWideKeys: true, GenerationPart, Resolve, Outcome, Alert);
 
     /// <summary>Renews a processing job's lease.</summary>
-    public static RedisScript RenewLease { get; } = Load("renew-lease", spansSharedTag: false, GenerationPart);
+    public static RedisScript RenewLease { get; } = Load("renew-lease", spansStoreWideKeys: false, GenerationPart);
 
     /// <summary>Records an attempt's detachment.</summary>
     public static RedisScript RecordDetachment { get; } = Load("record-detachment");
 
     /// <summary>Cancels a job, resolving its continuations and batch, or records the request of a processing one's cancellation.</summary>
-    public static RedisScript CancelJob { get; } = Load("cancel-job", spansSharedTag: false, Resolve, Outcome, Cancel);
+    public static RedisScript CancelJob { get; } = Load("cancel-job", spansStoreWideKeys: false, Resolve, Outcome, Cancel);
 
     /// <summary>Requeues a finished job.</summary>
-    public static RedisScript RequeueJob { get; } = Load("requeue-job", spansSharedTag: false, Outcome);
+    public static RedisScript RequeueJob { get; } = Load("requeue-job", spansStoreWideKeys: false, Outcome);
 
     /// <summary>
     /// Removes jobs with every key of them, resolving their continuations and batches: a job deleted, the finished jobs
     /// whose retention has passed, or a finished batch with its members.
     /// </summary>
-    public static RedisScript RemoveJobs { get; } = Load("remove-jobs", spansSharedTag: false, Resolve);
+    public static RedisScript RemoveJobs { get; } = Load("remove-jobs", spansStoreWideKeys: false, Resolve);
 
     /// <summary>Moves due and returning Unroutable jobs into Enqueued.</summary>
     public static RedisScript EnqueueJobs { get; } = Load("enqueue-jobs");
@@ -89,10 +89,10 @@ internal static class RedisScripts
     public static RedisScript SetThrottle { get; } = Load("set-throttle");
 
     /// <summary>
-    /// Records a node's heartbeat and lets the stale registrations go. It spans the shared tag: a store's first heartbeat
+    /// Records a node's heartbeat and lets the stale registrations go. It spans store-wide keys: a store's first heartbeat
     /// records its namespace in the store-wide register of namespaces in the same step.
     /// </summary>
-    public static RedisScript RecordHeartbeat { get; } = Load("record-heartbeat", spansSharedTag: true);
+    public static RedisScript RecordHeartbeat { get; } = Load("record-heartbeat", spansStoreWideKeys: true);
 
     /// <summary>Records that a node stopped cleanly.</summary>
     public static RedisScript RecordNodeStopped { get; } = Load("record-node-stopped");
@@ -114,21 +114,21 @@ internal static class RedisScripts
 
     /// <summary>
     /// Adds, replaces or removes a recurring job in a compare-and-set on its version, deciding the occurrences a trigger
-    /// creates and skipping those a stop leaves waiting. It spans the shared tag: recurring job names are unique across the
-    /// store, in a store-wide register, a trigger needs the store-wide maintenance pause off, a miss and an occurrence's
-    /// start are logged in the store-wide alert logs, and a store's first write records its namespace in the store-wide
-    /// register of namespaces.
+    /// creates and skipping those a stop leaves waiting. It spans store-wide keys: recurring job names are unique across
+    /// the store, in a store-wide register, a trigger needs the store-wide maintenance pause off, a miss and an
+    /// occurrence's start are logged in the store-wide alert logs, and a store's first write records its namespace in the
+    /// store-wide register of namespaces.
     /// </summary>
-    public static RedisScript WriteRecurring { get; } = Load("write-recurring", spansSharedTag: true, GenerationPart, Resolve, Outcome, Cancel, Create, Alert, Occur);
+    public static RedisScript WriteRecurring { get; } = Load("write-recurring", spansStoreWideKeys: true, GenerationPart, Resolve, Outcome, Cancel, Create, Alert, Occur);
 
     /// <summary>
-    /// Creates and decides one occurrence, or starts or skips a recurring job's waiting occurrences. It spans the shared
-    /// tag: an occurrence's start is logged, with its lateness, in the store-wide alert logs.
+    /// Creates and decides one occurrence, or starts or skips a recurring job's waiting occurrences. It spans store-wide
+    /// keys: an occurrence's start is logged, with its lateness, in the store-wide alert logs.
     /// </summary>
-    public static RedisScript DecideOccurrences { get; } = Load("decide-occurrences", spansSharedTag: true, GenerationPart, Resolve, Outcome, Cancel, Create, Alert, Occur);
+    public static RedisScript DecideOccurrences { get; } = Load("decide-occurrences", spansStoreWideKeys: true, GenerationPart, Resolve, Outcome, Cancel, Create, Alert, Occur);
 
     /// <summary>Reads the generation marker, and advances it, or ends the reconciliation of its value.</summary>
-    public static RedisScript Generation { get; } = Load("generation", spansSharedTag: false, GenerationPart);
+    public static RedisScript Generation { get; } = Load("generation", spansStoreWideKeys: false, GenerationPart);
 
     /// <summary>
     /// Writes the reset record again for a node that remembers the reset it detected, or records the reset an operator saw
@@ -138,10 +138,10 @@ internal static class RedisScripts
 
     /// <summary>
     /// Re-creates the record of a run a reset erased, for the run's lease renewal or progress write, cancelling a job that
-    /// took its unique key during the pause. It spans the shared tag: the run counts again in the store-wide running counts
-    /// and concurrency counters.
+    /// took its unique key during the pause. It spans store-wide keys: the run counts again in the store-wide running
+    /// counts and concurrency counters.
     /// </summary>
-    public static RedisScript RecreateRun { get; } = Load("recreate-run", spansSharedTag: true, GenerationPart, Resolve, Outcome, Cancel);
+    public static RedisScript RecreateRun { get; } = Load("recreate-run", spansStoreWideKeys: true, GenerationPart, Resolve, Outcome, Cancel);
 
     /// <summary>Removes expired miss records.</summary>
     public static RedisScript RemoveMisses { get; } = Load("remove-misses");
@@ -150,16 +150,16 @@ internal static class RedisScripts
     public static RedisScript NotificationLease { get; } = Load("notification-lease");
 
     /// <summary>Records the notification rules the lease holder publishes.</summary>
-    public static RedisScript PublishNotificationRules { get; } = Load("publish-notification-rules", spansSharedTag: false, Notify);
+    public static RedisScript PublishNotificationRules { get; } = Load("publish-notification-rules", spansStoreWideKeys: false, Notify);
 
     /// <summary>
     /// Creates, decides or updates a notification delivery, ends the rule cooldowns that ended with their digests, or
     /// creates a test delivery.
     /// </summary>
-    public static RedisScript WriteNotificationDelivery { get; } = Load("write-notification-delivery", spansSharedTag: false, Notify);
+    public static RedisScript WriteNotificationDelivery { get; } = Load("write-notification-delivery", spansStoreWideKeys: false, Notify);
 
     /// <summary>Starts an alert rule's version, or fires it for its events, lost nodes and condition, as the lease holder.</summary>
-    public static RedisScript EvaluateNotificationRule { get; } = Load("evaluate-notification-rule", spansSharedTag: false, Notify);
+    public static RedisScript EvaluateNotificationRule { get; } = Load("evaluate-notification-rule", spansStoreWideKeys: false, Notify);
 
     /// <summary>Every script, for the checks that read them all.</summary>
     public static ImmutableArray<RedisScript> All { get; } =
@@ -170,10 +170,10 @@ internal static class RedisScripts
         WriteNotificationDelivery, EvaluateNotificationRule, Generation, ResetRecord, RecreateRun,
     ];
 
-    private static RedisScript Load(string name, bool spansSharedTag = false, params string[] parts)
+    private static RedisScript Load(string name, bool spansStoreWideKeys = false, params string[] parts)
     {
         var source = string.Concat(parts.Select(part => Read($"Bellhop.Redis.ScriptParts.{part}.lua"))) + Read($"Bellhop.Redis.Scripts.{name}.lua");
-        return new RedisScript(name, source, spansSharedTag, [.. parts]);
+        return new RedisScript(name, source, spansStoreWideKeys, [.. parts]);
     }
 
     private static string Read(string resource)

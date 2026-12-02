@@ -124,10 +124,10 @@ internal sealed class RedisTestScope : IAsyncDisposable
     }
 
     /// <summary>The namespace's generation hash under the scope's prefix.</summary>
-    public RedisKey GenerationKey(string namespaceName = StoreNamespace.Default) => $"{Prefix}{{{namespaceName}}}:generation";
+    public RedisKey GenerationKey(string namespaceName = StoreNamespace.Default) => $"{Prefix}{{_shared}}{{{namespaceName}}}:generation";
 
     /// <summary>The namespace's reset record under the scope's prefix.</summary>
-    public RedisKey ResetKey(string namespaceName = StoreNamespace.Default) => $"{Prefix}{{{namespaceName}}}:reset";
+    public RedisKey ResetKey(string namespaceName = StoreNamespace.Default) => $"{Prefix}{{_shared}}{{{namespaceName}}}:reset";
 
     /// <summary>The namespace's reset record as the server holds it now, read on the admin connection.</summary>
     public async Task<ResetHash> ResetAsync(string namespaceName = StoreNamespace.Default) =>
@@ -281,7 +281,7 @@ internal sealed class RedisTestScope : IAsyncDisposable
             KeyLayout.Document,
             RedisScripts.All.ToDictionary(s => s.Sha1, s => s.Source, StringComparer.Ordinal),
             name => name.EndsWith(ApplicationSuffix, StringComparison.Ordinal),
-            RedisScripts.All.Where(s => s.SpansSharedTag).Select(s => s.Sha1).ToHashSet(StringComparer.Ordinal),
+            RedisScripts.All.Where(s => s.SpansStoreWideKeys).Select(s => s.Sha1).ToHashSet(StringComparer.Ordinal),
             timeOffsets);
 
     public async ValueTask DisposeAsync()

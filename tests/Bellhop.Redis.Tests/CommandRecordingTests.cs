@@ -59,9 +59,9 @@ public sealed class CommandRecordingTests(RedisServer server) : RedisTest(server
         var multiplexer = await scope.ConnectAsync("allowAdmin=true");
         var database = multiplexer.GetDatabase(0);
         await database.ExecuteAsync("KEYS", scope.Prefix + "*");
-        await database.ExecuteAsync("SET", scope.Prefix + "{default}:unexpected", "1");
+        await database.ExecuteAsync("SET", scope.Prefix + "{_shared}{default}:unexpected", "1");
         await database.ExecuteAsync("SET", "outside-the-prefix-" + scope.Stem, "1", "NX", "PX", "60000");
-        await database.ExecuteAsync("EVAL", "return redis.call('GET', KEYS[1] .. 'x')", "1", scope.Prefix + "{default}:a", "1");
+        await database.ExecuteAsync("EVAL", "return redis.call('GET', KEYS[1] .. 'x')", "1", scope.Prefix + "{_shared}{default}:a", "1");
 
         var failure = await FluentActions.Awaiting(() => scope.DisposeAsync().AsTask()).Should().ThrowAsync<InvalidOperationException>();
 
@@ -70,8 +70,8 @@ public sealed class CommandRecordingTests(RedisServer server) : RedisTest(server
             .And.Contain($"TECH-68: the key outside-the-prefix-{scope.Stem} does not start with the store's prefix")
             .And.Contain("TECH-59: no TIME was sent on the connection before the script call")
             .And.Contain("TECH-61: EVAL sends a script's source only after an EVALSHA")
-            .And.Contain($"TECH-58: the script touched {scope.Prefix}{{default}}:ax, which is not in its KEYS")
-            .And.Contain($"TECH-56: the key {scope.Prefix}{{default}}:unexpected matches no pattern of docs/redis-key-layout.md");
+            .And.Contain($"TECH-58: the script touched {scope.Prefix}{{_shared}}{{default}}:ax, which is not in its KEYS")
+            .And.Contain($"TECH-56: the key {scope.Prefix}{{_shared}}{{default}}:unexpected matches no pattern of docs/redis-key-layout.md");
         (await scope.KeysAsync()).Should().BeEmpty("the scope removes its keys even when the checks fail");
         await Server.AdminDatabase.KeyDeleteAsync("outside-the-prefix-" + scope.Stem);
     }
@@ -80,8 +80,8 @@ public sealed class CommandRecordingTests(RedisServer server) : RedisTest(server
     [Trait("Req", "TECH-54")]
     public async Task CommandsOfTheTestsOwnAdminConnection_AreNotCheckedAsTheStores()
     {
-        await Server.AdminDatabase.ExecuteAsync("SET", Scope.Prefix + "{default}:job:1", "not a hash");
-        await Server.AdminDatabase.KeyDeleteAsync(Scope.Prefix + "{default}:job:1");
+        await Server.AdminDatabase.ExecuteAsync("SET", Scope.Prefix + "{_shared}{default}:job:1", "not a hash");
+        await Server.AdminDatabase.KeyDeleteAsync(Scope.Prefix + "{_shared}{default}:job:1");
         await Server.AdminServer.ExecuteAsync("CLIENT", "LIST");
 
         (await Scope.RecordedAsync()).Should().BeEmpty();
