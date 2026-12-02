@@ -11,7 +11,13 @@ namespace Bellhop.Redis;
 /// <remarks>Thread-safe: claims, renewals and ends of different runs, and of one, run at once.</remarks>
 internal sealed class RedisRuns
 {
+    /// <summary>The least time between two walks of the runs for those long past their lease: a minute, in microseconds.</summary>
+    public const long PruneInterval = 60_000_000;
+
     private readonly ConcurrentDictionary<string, RedisRun> _runs = new(StringComparer.Ordinal);
+
+    // The server time from which the next walk is due; a claim takes its turn by moving it on.
+    private long _nextPrune = long.MinValue;
 
     /// <summary>How many runs are remembered.</summary>
     public int Count => _runs.Count;
@@ -40,6 +46,17 @@ internal sealed class RedisRuns
 
     /// <summary>Forgets the run under <paramref name="leaseToken"/>: an end of it got a reply.</summary>
     public void Forget(string leaseToken) => _runs.TryRemove(leaseToken, out _);
+
+    /// <summary>
+    /// Whether a walk of the runs is due at <paramref name="now"/>, the server's time in microseconds: true for one caller
+    /// at most per <see cref="PruneInterval"/>, which then walks them. A clock moved back by more than the interval makes
+    /// the walk due again, so a failover to a server behind does not stop it.
+    /// </summary>
+    public bool PruneDue(long now)
+    {
+        var next = Interlocked.Read(ref _nextPrune);
+        return (now >= next || next - now > PruneInterval) && Interlocked.CompareExchange(ref _nextPrune, now + PruneInterval, next) == next;
+    }
 
     /// <summary>
     /// Forgets every run whose remembered lease deadline is before <paramref name="deadline"/>, in microseconds by the

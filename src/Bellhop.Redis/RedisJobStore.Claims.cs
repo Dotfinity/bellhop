@@ -241,7 +241,11 @@ internal sealed partial class RedisJobStore
 
         // A run whose lease the store refused to renew, or whose end the node gave up, never gets an end call, so its
         // memory would stay: a run a day past its lease is let go. Its outcome is then no longer kept after a reset.
-        _runs.ForgetLeasesEndedBefore(now - RedisText.Microseconds(ForgottenRunAge));
+        if (_runs.PruneDue(now))
+        {
+            _runs.ForgetLeasesEndedBefore(now - RedisText.Microseconds(ForgottenRunAge));
+        }
+
         _runs.Remember(
             token, new RedisRun(record, claimRead.Marker, claimRead.LastReset, _generation.Epoch, record.IntegerOf(RedisJobFields.LeaseExpiresAt)!.Value));
         var enqueued = record.IntegerOf(RedisJobFields.EnqueuedAt) ?? now;

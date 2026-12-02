@@ -5,7 +5,7 @@ namespace Bellhop.Redis.Tests;
 /// <summary>
 /// The runs a store claimed and has not seen end, without a server: remembered by lease token, their deadline moved on
 /// only by a later renewal, forgotten by token, and forgotten once their lease ended before a bound, a run renewed
-/// past the bound kept.
+/// past the bound kept, by a walk due at most once a minute.
 /// </summary>
 public sealed class RedisRunsTests
 {
@@ -94,6 +94,39 @@ public sealed class RedisRunsTests
         runs.TryGet("renewed", out var renewed).Should().BeTrue("its renewal moved its deadline past the bound");
         renewed!.LeaseExpiresAt.Should().Be(Deadline + 10);
         runs.Count.Should().Be(3);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-130")]
+    public void PruneDue_IsTrueOncePerInterval_AndAgainWhenTheClockMovedBackFurther()
+    {
+        var runs = new RedisRuns();
+        const long Start = 5_000_000_000;
+
+        runs.PruneDue(Start).Should().BeTrue("no walk ran yet");
+        runs.PruneDue(Start).Should().BeFalse("the walk at this time took the turn");
+        runs.PruneDue(Start + RedisRuns.PruneInterval - 1).Should().BeFalse("less than the interval passed");
+        runs.PruneDue(Start + RedisRuns.PruneInterval).Should().BeTrue();
+        runs.PruneDue(Start + RedisRuns.PruneInterval).Should().BeFalse();
+        runs.PruneDue(Start - 1).Should().BeTrue("a server more than the interval behind would otherwise never walk again");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-130")]
+    public async Task PruneDue_GivesOneTurn_ToCallersAtOnce()
+    {
+        var runs = new RedisRuns();
+        using var start = new ManualResetEventSlim();
+        var turns = Enumerable.Range(0, 8).Select(_ => Task.Run(() =>
+        {
+            start.Wait(TestContext.Current.CancellationToken);
+            return runs.PruneDue(Deadline);
+        })).ToList();
+
+        start.Set();
+        var due = await Task.WhenAll(turns);
+
+        due.Count(d => d).Should().Be(1);
     }
 
     private static RedisRun Run(string id, long deadline) =>
