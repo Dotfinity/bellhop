@@ -144,7 +144,7 @@ public sealed class HttpJobTests(PostgresServer server)
 
         // The clock stands still until the request has arrived, so its timeout cannot pass on the way.
         await Eventually.Async(() => local.Requests.Count == 1, "the request reached the server");
-        await node.RunUntilAsync(id, JobState.Failed);
+        await node.RunUntilAsync(() => node.Job(id).State == JobState.Failed, "the request timed out");
 
         node.LastTransition(id).Failure!.ExceptionType.Should().Be(typeof(TimeoutException).FullName);
         node.FailedResponse(id).Should().BeNull();

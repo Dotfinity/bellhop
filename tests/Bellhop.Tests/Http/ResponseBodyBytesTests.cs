@@ -116,8 +116,9 @@ public sealed class ResponseBodyBytesTests
         };
         var id = await node.EnqueueAsync(new HttpRequestJob { Url = new Uri("https://api.example.com/") }, new EnqueueOptions { MaxAttempts = 3, RetryDelays = [TimeSpan.FromSeconds(1)] });
 
-        // The first attempt runs with the clock still, so it gets its 503 and only the second can time out.
-        await node.RunUntilAsync(id, JobState.Failed);
+        // The clock stands still while an attempt runs, so the first gets its 503, and the second's request arrives
+        // before the clock moves on to its timeout.
+        await node.RunUntilAsync([id], () => node.Transport.Count == 2, "the second attempt's request was sent");
         await node.RunUntilAsync(() => node.Job(id) is { Attempt: 2, State: JobState.Failed }, "the second attempt timed out");
 
         node.LastTransition(id).Failure!.ExceptionType.Should().Be(typeof(TimeoutException).FullName);

@@ -113,12 +113,13 @@ internal sealed class HttpJobNode : IAsyncDisposable
     public Task RunUntilAsync(JobId id, JobState state) => RunUntilAsync([id], () => Job(id).State == state, $"job {id} is {state}");
 
     /// <summary>
-    /// Moves the node's clock on a PollInterval at a time until the condition holds, but only while none of the jobs is
-    /// processing.
+    /// Moves the node's clock on a PollInterval at a time until the condition holds, and not while one of the jobs is
+    /// processing, except for at most one PollInterval after an attempt starts.
     /// </summary>
     /// <remarks>
     /// An attempt's timeouts, the job's and its request's, run on this clock. Moved while the attempt does real work, the
-    /// clock would let a slow attempt time out: a few hundred milliseconds pass the request's 30 seconds.
+    /// clock would let a slow attempt time out: a few hundred milliseconds of real time are enough polls to move it past
+    /// the request's 30 seconds.
     /// </remarks>
     public Task RunUntilAsync(IReadOnlyCollection<JobId> ids, Func<bool> condition, string what) =>
         Eventually.Async(condition, what, () =>
