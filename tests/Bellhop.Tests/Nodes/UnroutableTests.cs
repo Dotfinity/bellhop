@@ -181,7 +181,19 @@ public sealed class UnroutableTests
         var storeClock = new ManualClock(JobNode.Start);
         var store = new InMemoryJobStore(storeClock);
         var gate = new WaitGate();
-        await using var a = await JobNode.StartAsync(store, worker: true, configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Concurrency = 1));
+
+        // The store's clock jumps 10 minutes at a time, past a lease the node renews on its own clock between the jumps,
+        // and the node's clock passes the default 5-minute timeout over the heartbeat passes: either would end the first
+        // run and give its slot to the next job. So the lease and the timeout outlast the two hours, and the first job
+        // holds the only slot throughout, as on a node that renews its lease in time.
+        await using var a = await JobNode.StartAsync(
+            store,
+            worker: true,
+            configure: b => b.AddWaitJobs(gate).AddWorker(o => o.Concurrency = 1).Configure(o =>
+            {
+                o.LeaseDuration = TimeSpan.FromHours(12);
+                o.DefaultJobTimeout = TimeSpan.FromDays(1);
+            }));
         var ids = new List<JobId>();
         for (var i = 1; i <= 4; i++)
         {
@@ -195,7 +207,11 @@ public sealed class UnroutableTests
             await a.RunHeartbeatsAsync();
         }
 
+        (store.Job(ids[0]).State, store.Job(ids[0]).Attempt, gate.MaxRunning).Should().Be(
+            (JobState.Processing, 1, 1), "the first job held its lease and the only slot for the two hours");
+        a.Logged("HandlerLostLease").Should().BeEmpty("the node never lost the first job's lease");
         ids.Skip(1).Select(id => store.Job(id).State).Should().AllBeEquivalentTo(JobState.Enqueued, "two hours behind a backlog is not Unroutable");
+        ids.Skip(1).Select(id => store.Job(id).Attempt).Should().AllBeEquivalentTo(0, "no job behind the backlog has been claimed");
         gate.ReleaseAll();
         await a.RunUntilAsync(() => ids.All(id => store.Job(id).State == JobState.Succeeded), "the backlog ran");
         ids.Should().AllSatisfy(id => store.History(id).Should().NotContain(t => t.To == JobState.Unroutable));
