@@ -264,6 +264,8 @@ internal sealed partial class RedisJobStore
             call.Add(call.Key(_keys.Namespace(entry)));
             call.Add(entry);
         }
+
+        call.Add(call.Key(_keys.Queues));
     }
 
     private static JobCreation Creation(string result) => result[..2] switch

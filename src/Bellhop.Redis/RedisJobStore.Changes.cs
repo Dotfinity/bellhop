@@ -8,6 +8,9 @@ namespace Bellhop.Redis;
 // What an application or operator does to a job: cancel, requeue, delete; and the cancellation requests a node reads.
 internal sealed partial class RedisJobStore
 {
+    // The start of an entry that records a run's outcome rather than an index set.
+    private const string RunEntryPrefix = "run:";
+
     private static readonly RedisValue[] KeyFields = [RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.Name, RedisJobFields.UniqueKey];
 
     /// <inheritdoc/>
@@ -179,9 +182,13 @@ internal sealed partial class RedisJobStore
             keys.AddRange(Enum.GetValues<JobState>().Select(_keys.State));
             keys.AddRange([_keys.Finished(JobState.Succeeded), _keys.Finished(JobState.DeadLettered), _keys.Finished(JobState.Cancelled), _keys.CancelRequested]);
             keys.Add(unique is null ? _keys.Job(id) : _keys.Unique(unique));
-            keys.AddRange(entries.Select(_keys.Namespace));
+            var places = entries.Select(e => EntryPlace(id, e)).ToList();
+            keys.AddRange(places.Select(p => p.Set));
             var reply = await RedisScripts.DeleteJob.EvaluateAsync(
-                database, [.. keys], now, [id, priority, unique is null ? "" : "1", entries.Count, .. entries.Select(e => (RedisValue)e)])
+                database,
+                [.. keys],
+                now,
+                [id, priority, unique is null ? "" : "1", entries.Count, .. entries.Select(e => (RedisValue)e), .. places.Select(p => (RedisValue)p.Member)])
                 .ConfigureAwait(false);
             if (reply.IsNull)
             {
@@ -198,6 +205,21 @@ internal sealed partial class RedisJobStore
             var found = RedisJobRecord.From(id, parts[1])!.ToJobInfo();
             return (string?)parts[0] == "PROCESSING" ? new JobDeletion(found) : new JobDeletion(found, Resolved(parts[2]));
         }
+    }
+
+    /// <summary>
+    /// The set an entry of a job's entries set names, and the job's member in it: the job's id in an index set; the run's
+    /// lease token in the set of its outcome, for an entry <c>run:&lt;claim&gt;:&lt;outcome&gt;</c>.
+    /// </summary>
+    private (RedisKey Set, string Member) EntryPlace(string id, string entry)
+    {
+        if (entry.StartsWith(RunEntryPrefix, StringComparison.Ordinal))
+        {
+            var colon = entry.IndexOf(':', RunEntryPrefix.Length);
+            return (_keys.Namespace("runs:" + entry[(colon + 1)..]), id + "-" + entry[RunEntryPrefix.Length..colon]);
+        }
+
+        return (_keys.Namespace(entry), id);
     }
 
     private static JobState StateOf(RedisResult reply) => (JobState)int.Parse((string)reply!, NumberStyles.None, CultureInfo.InvariantCulture);

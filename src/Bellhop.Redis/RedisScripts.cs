@@ -69,12 +69,15 @@ internal static class RedisScripts
     /// <summary>Adds a tag to a held job and files it under the tag.</summary>
     public static RedisScript AddJobTag { get; } = Load("add-job-tag");
 
+    /// <summary>Counts the jobs in each state and the recent outcomes, in one step.</summary>
+    public static RedisScript CountJobs { get; } = Load("count-jobs");
+
     /// <summary>Every script, for the checks that read them all.</summary>
     public static IReadOnlyList<RedisScript> All { get; } =
     [
         MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, DeleteJob,
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
-        SetIndexEntry, AddJobTag,
+        SetIndexEntry, AddJobTag, CountJobs,
     ];
 
     private static RedisScript Load(string name, bool spansSharedTag = false)

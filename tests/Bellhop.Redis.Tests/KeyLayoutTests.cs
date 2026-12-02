@@ -29,6 +29,8 @@ public sealed class KeyLayoutTests
     [InlineData("<prefix>{<namespace>}:leases", "sorted set", "score: the deadline of the job's lease")]
     [InlineData("<prefix>{<namespace>}:state:<state>", "sorted set", "score: the job's sequence number")]
     [InlineData("<prefix>{<namespace>}:jobs", "sorted set", "score: the job's sequence number")]
+    [InlineData("<prefix>{<namespace>}:queues", "set", "queues jobs of the namespace were created in")]
+    [InlineData("<prefix>{<namespace>}:runs:<outcome>", "sorted set", "score: the time the run ended")]
     [InlineData("<prefix>{<namespace>}:queue:<queue>:jobs", "sorted set", "score: the job's sequence number")]
     [InlineData("<prefix>{<namespace>}:name:<name>:jobs", "sorted set", "score: the job's sequence number")]
     [InlineData("<prefix>{<namespace>}:index:<index>:<value>", "sorted set", "a job's tags under the index `tag`")]

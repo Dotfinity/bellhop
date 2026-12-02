@@ -13,7 +13,8 @@
 -- or '0'; r+10 the duplicate policy: 'i' leaves the holder, 'e' fails the whole call, 'r' moves a scheduled holder's
 -- time; r+11 the middle of the Created transition; r+12 the queue's wake channel; r+13 to r+18 the name, queue, payload,
 -- max attempts, retry delays and timeout; r+19 the number of further fields, then each field and its value; then the
--- number of index entries, then for each the KEYS position of its set and the member the entries set records.
+-- number of index entries, then for each the KEYS position of its set and the member the entries set records; then the
+-- KEYS position of the namespace's queues.
 -- Returns 'STALE' when what the store read has changed, so it reads again; {'ERROR', j, holder} when the policy of job j
 -- is 'e' and an active job holds its key, having written nothing; otherwise, per job in order, 'c:' and the new job's id,
 -- 'd:' and the id of the active job holding its key, or 'r:' and the id of the scheduled holder whose time it moved.
@@ -105,6 +106,8 @@ for j = 1, count do
       redis.call('SADD', KEYS[ek], ARGV[f + 1])
       f = f + 2
     end
+    local queues = tonumber(ARGV[f])
+    redis.call('SADD', KEYS[queues], ARGV[r + 14])
     local sk = tonumber(ARGV[r + 2])
     local place = tonumber(ARGV[r + 3])
     redis.call('ZADD', KEYS[sk], score, id)

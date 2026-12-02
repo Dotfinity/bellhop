@@ -56,6 +56,15 @@ internal sealed class RedisKeys
     /// <summary>The time-scored set of the namespace's enqueued jobs, by the time they last entered Enqueued.</summary>
     public RedisKey Enqueued => Namespace("enqueued");
 
+    /// <summary>The namespace's queues: every queue a job was created in.</summary>
+    public RedisKey Queues => Namespace("queues");
+
+    /// <summary>The runs that succeeded, by lease token, scored by the time of the success.</summary>
+    public RedisKey SucceededRuns => Namespace("runs:succeeded");
+
+    /// <summary>The attempts that failed, by lease token, scored by the time the attempt ended.</summary>
+    public RedisKey FailedAttempts => Namespace("runs:failed");
+
     /// <summary>The processing jobs whose cancellation was requested, by sequence.</summary>
     public RedisKey CancelRequested => Namespace("cancel-requested");
 

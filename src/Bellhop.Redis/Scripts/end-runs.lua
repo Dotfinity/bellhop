@@ -10,15 +10,17 @@
 -- index, the running counts, the LongRunning counts, the cancel-requested set, the processing controls, the Enqueued,
 -- Succeeded, Failed, DeadLettered and Cancelled indexes, the finished sets of Succeeded, DeadLettered and Cancelled
 -- jobs, the retry set and the enqueued set; ARGV[22] the namespace's wake channel; ARGV[23] the controls channel;
--- ARGV[23 + j] the ARGV position r of job j's record.
+-- ARGV[24] and ARGV[25] the KEYS positions of the succeeded runs and the failed attempts; ARGV[25 + j] the ARGV
+-- position r of job j's record.
 -- A record: r the run's end, 'succeed', 'retry', 'dead', 'cancel', 'release' or 'recover'; r+1 the id; r+2 the lease
 -- token the run holds; r+3 to r+11 the KEYS positions of the job's hash, history, the node's working list for its
 -- queue, its concurrency counter ('0' without a key), its unique key ('0' without one), its result, its log, its ready
 -- list and its queue's priorities; r+12 the queue; r+13 the priority; r+14 the middle of the transition; r+15 the
 -- time of the next attempt for 'retry'; r+16 '1' when a requested cancellation refuses the end ('retry', or a timeout);
--- r+17 the queue's wake channel; r+18 the node holding the lease; r+19 '1' for a LongRunning job; r+20 the number of
--- parameters that replace the job's, or '-' to keep them, then each key's field and its value; then the result: '' for
--- none, 'json' with the JSON and its size, or 'dropped' with its size.
+-- r+17 the queue's wake channel; r+18 the node holding the lease; r+19 '1' for a LongRunning job; r+20 the KEYS
+-- position of the job's entries set; r+21 the number of parameters that replace the job's, or '-' to keep them, then
+-- each key's field and its value; then the result: '' for none, 'json' with the JSON and its size, or 'dropped' with
+-- its size.
 -- Returns {moved, resolved}: moved holds, for each job whose run it ended, {id} and, for 'recover', {id, fields and
 -- values}; resolved holds the jobs the ends resolved, as {id, fields and values}.
 
@@ -39,6 +41,7 @@ local stateKeys = { ['1'] = tonumber(ARGV[12]), ['3'] = tonumber(ARGV[13]), ['4'
 local finishedKeys = { ['3'] = tonumber(ARGV[17]), ['5'] = tonumber(ARGV[18]), ['6'] = tonumber(ARGV[19]) }
 local yk = tonumber(ARGV[20])
 local qk = tonumber(ARGV[21])
+local runKeys = { succeeded = tonumber(ARGV[24]), failed = tonumber(ARGV[25]) }
 
 local moved = {}
 local resolved = {}
@@ -54,7 +57,7 @@ local function wakeOn(channel)
 end
 
 for j = 1, count do
-  local r = tonumber(ARGV[23 + j])
+  local r = tonumber(ARGV[25 + j])
   local mode = ARGV[r]
   local id = ARGV[r + 1]
   local jk = tonumber(ARGV[r + 3])
@@ -125,15 +128,15 @@ for j = 1, count do
     redis.call('HDEL', KEYS[jk], 'lease-owner', 'lease-token', 'lease-expires')
 
     -- The run's parameters replace the job's.
-    local f = r + 21
-    if ARGV[r + 20] ~= '-' then
+    local f = r + 22
+    if ARGV[r + 21] ~= '-' then
       local all = redis.call('HGETALL', KEYS[jk])
       for i = 1, #all, 2 do
         if string.sub(all[i], 1, 2) == 'p:' then
           redis.call('HDEL', KEYS[jk], all[i])
         end
       end
-      for _ = 1, tonumber(ARGV[r + 20]) do
+      for _ = 1, tonumber(ARGV[r + 21]) do
         redis.call('HSET', KEYS[jk], ARGV[f], ARGV[f + 1])
         f = f + 2
       end
@@ -154,6 +157,21 @@ for j = 1, count do
     local tk = stateKeys[target]
     redis.call('ZADD', KEYS[tk], seq, id)
     redis.call('RPUSH', KEYS[hk], '1:' .. target .. ARGV[r + 14] .. '~')
+
+    -- A success, and an attempt that failed or was interrupted, counts in the recent counts; the entries set records
+    -- the run, so the job's removal takes it out again.
+    local outcome
+    if mode == 'succeed' then
+      outcome = 'succeeded'
+    elseif mode ~= 'cancel' and mode ~= 'release' then
+      outcome = 'failed'
+    end
+    if outcome then
+      local ok = runKeys[outcome]
+      local ek = tonumber(ARGV[r + 20])
+      redis.call('ZADD', KEYS[ok], now, ARGV[r + 2])
+      redis.call('SADD', KEYS[ek], 'run:' .. string.sub(ARGV[r + 2], #id + 2) .. ':' .. outcome)
+    end
 
     if target == '1' then
       local rk = tonumber(ARGV[r + 10])

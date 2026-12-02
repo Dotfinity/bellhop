@@ -3,10 +3,10 @@
 -- the scheduled set, KEYS[7] the retry set, KEYS[8] its ready list, KEYS[9] its queue's priorities, KEYS[10] the
 -- enqueued set, KEYS[11] the Unroutable set of its name, KEYS[12] to KEYS[20] the indexes of the nine states, KEYS[21]
 -- to KEYS[23] the finished sets of Succeeded, DeadLettered and Cancelled jobs, KEYS[24] the cancel-requested set,
--- KEYS[25] its unique key when ARGV[4] is '1', then the index sets its entries set lists, from KEYS[26] on.
+-- KEYS[25] its unique key when ARGV[4] is '1', then the sets its entries set lists, from KEYS[26] on.
 -- ARGV[1] the call's time; ARGV[2] the id; ARGV[3] its priority; ARGV[4] '1' when it has a unique key; ARGV[5] the
--- number of its index entries the store read, then each entry as its entries set records it, in the order of their sets
--- in KEYS.
+-- number n of its entries the store read, then each entry as its entries set records it, in the order of their sets
+-- in KEYS, then for each the member it is in its set: the id for an index, the lease token for a run's outcome.
 -- Returns nil when there is no such job; 'STALE' when its index entries changed since the store read them; otherwise
 -- {'DELETED' or 'PROCESSING', its fields and values as the call found them, the jobs the deletion resolved as
 -- {id, fields and values}}.
@@ -40,7 +40,7 @@ for e = 1, entries do
 end
 for e = 1, entries do
   local ik = 25 + e
-  redis.call('ZREM', KEYS[ik], id)
+  redis.call('ZREM', KEYS[ik], ARGV[5 + entries + e])
 end
 
 if state == '1' then

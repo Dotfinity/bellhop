@@ -321,6 +321,8 @@ internal sealed partial class RedisJobStore
         call.Add(call.Key(_keys.Enqueued));
         call.Add(_keys.NamespaceChannelName);
         call.Add(_keys.ControlsChannelName);
+        call.Add(call.Key(_keys.SucceededRuns));
+        call.Add(call.Key(_keys.FailedAttempts));
         var records = call.NextArgument;
         foreach (var _ in ends)
         {
@@ -351,6 +353,7 @@ internal sealed partial class RedisJobStore
             call.Add(_keys.QueueChannelName(end.Queue));
             call.Add(end.Owner);
             call.Add(end.IsLongRunning ? "1" : "");
+            call.Add(call.Key(_keys.Entries(end.Id)));
             if (end.Parameters is { } parameters)
             {
                 call.Add(parameters.Count);
