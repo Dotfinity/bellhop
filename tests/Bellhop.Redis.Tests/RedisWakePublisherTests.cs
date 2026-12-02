@@ -167,16 +167,20 @@ public sealed class RedisWakePublisherTests : IDisposable
     [Trait("Req", "REQ-517")]
     public async Task ALoggerThatThrows_NeitherStopsLaterPublishes_NorFailsTheDisposal()
     {
+        using var logger = new ThrowingLoggerProvider();
         var store = new RedisNotifyingJobStore(
             _inner, ownsInner: false, new RedisConnection(_redis.Multiplexer), new RedisNotificationOptions(), StoreNamespace.Default,
-            new LoggerFactory([new ThrowingLoggerProvider()]));
+            new LoggerFactory([logger]));
         _redis.Fail(new InvalidOperationException("The test's client failed."));
         await CreateAsync(store);
-        await UntilAsync(() => _redis.Count(WakeChannel) == 1, "the failed PUBLISH was tried, and its log line threw");
-        _redis.Fail(null);
+        await logger.Entered.WaitAsync(Within, Ct);
+        _redis.Count(WakeChannel).Should().Be(1, "the failed PUBLISH was tried, and its log line is being written");
 
+        // Made while the failed PUBLISH's log line is still being written, so the lane is busy and takes it as one more.
+        _redis.Fail(null);
         await CreateAsync(store);
-        await UntilAsync(() => _redis.Count(WakeChannel) == 2, "a later write published again, though the logger threw");
+        logger.Release();
+        await UntilAsync(() => _redis.Count(WakeChannel) == 2, "the write made while the log line threw published once it had thrown");
         await CreateAsync(store);
         await UntilAsync(() => _redis.Count(WakeChannel) == 3, "the recovery's log line threw too, and the next write still published");
 
@@ -197,24 +201,44 @@ public sealed class RedisWakePublisherTests : IDisposable
 
     private static Task UntilAsync(Func<bool> condition, string what) => Polling.UntilAsync(() => Task.FromResult(condition()), what, Within);
 
-    /// <summary>Loggers that are enabled at every level and throw on every line, as a broken logging provider does.</summary>
+    /// <summary>
+    /// Loggers that are enabled at every level and throw on every line, as a broken logging provider does. The first line
+    /// is held until <see cref="Release"/>, so a test can act while it is being written.
+    /// </summary>
     private sealed class ThrowingLoggerProvider : ILoggerProvider
     {
-        public ILogger CreateLogger(string categoryName) => new ThrowingLogger();
+        private readonly TaskCompletionSource _entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly ManualResetEventSlim _released = new();
+
+        /// <summary>Completes when the first line is being written.</summary>
+        public Task Entered => _entered.Task;
+
+        public void Release() => _released.Set();
+
+        public ILogger CreateLogger(string categoryName) => new ThrowingLogger(this);
 
         public void Dispose()
         {
+            _released.Set();
+            _released.Dispose();
         }
 
-        private sealed class ThrowingLogger : ILogger
+        private sealed class ThrowingLogger(ThrowingLoggerProvider provider) : ILogger
         {
             public IDisposable? BeginScope<TState>(TState state)
                 where TState : notnull => null;
 
             public bool IsEnabled(LogLevel logLevel) => true;
 
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                if (provider._entered.TrySetResult())
+                {
+                    provider._released.Wait(Within);
+                }
+
                 throw new InvalidOperationException("The test's logger failed.");
+            }
         }
     }
 }

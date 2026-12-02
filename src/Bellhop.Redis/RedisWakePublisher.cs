@@ -113,24 +113,20 @@ internal sealed class RedisWakePublisher : IAsyncDisposable, IDisposable
     /// <summary>Publishes on the lane's channel, and again while requests arrived during the publish. Never fails.</summary>
     private async Task RunAsync(Lane lane)
     {
-        try
+        do
         {
-            do
+            try
             {
                 await PublishOnceAsync(lane.Channel).ConfigureAwait(false);
             }
-            while (TakeAgain(lane));
-        }
-        catch (Exception)
-        {
-            // Only a logger that throws gets here, and no caller waits to be told. Releasing the lane keeps later writes
-            // publishing; a lane left busy would take every later request as served, and the wake-ups would stop for good.
-            lock (_gate)
+            catch (Exception)
             {
-                lane.Again = false;
-                lane.Busy = false;
+                // Only a logger that throws gets here, and no caller waits to be told. The run goes on to TakeAgain, which
+                // serves a request made meanwhile or releases the lane: a lane left busy would take every later request as
+                // served, and one released without TakeAgain would drop the request made while the log line was written.
             }
         }
+        while (TakeAgain(lane));
     }
 
     private bool TakeAgain(Lane lane)
