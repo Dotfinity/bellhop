@@ -261,4 +261,107 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: done (2026-12-02)
+
+### What was built
+
+- **One store member evaluates a rule** (`IJobStore.EvaluateNotificationRuleAsync(leaseToken, NotificationEvaluation, ct)`): in one lease-checked step (PostgreSQL: one READ COMMITTED transaction that first locks the lease row FOR UPDATE, as ST-051's firings do) it finds what the rule fires for and creates the deliveries through ST-051's INV-409 decision. It returns `NotificationEvaluationResult` (`Started`, `Deliveries`, `More`), or null with nothing changed when the lease is not held.
+- **It reads every namespace on purpose.** The lease, rules, cooldowns and deliveries are the store's (ST-046), so one holder alerts for every application sharing the store. It is the only new store-wide read; every other per-job statement stays namespace-scoped, and the shared checks show both (see below).
+- **Once-only events (INV-412):** dead-letters (REQ-400), a failed attempt whose attempt number is the threshold (REQ-401), every REQ-242 miss record and every occurrence that started later than the tolerance (REQ-403), and lost nodes (REQ-404). Each is found after its rule version's cursor and marked delivered per rule name in the same write that creates its delivery; the mark is inserted only when absent, and is kept when INV-409 makes the delivery Suppressed.
+- **Rule versions (INV-413):** a version is the rule's name, trigger, threshold and tolerance. The first evaluation of a version the store has no record of records it with its cursors at the store's present and creates nothing (`Started`, logged as 1078). Versions are kept while no node loads them, so a re-add or rollback continues where it stopped.
+- **Conditions:** failure rate (REQ-402), queue depth (REQ-405), starved throttle keys (REQ-406) and RecurringLate's "has not started" branch are read every pass.
+- **Clean stops:** `IJobStore.RecordNodeStoppedAsync`, called by `HeartbeatDuty` when a worker stops (bounded by 5 s; 1080 on failure); `NodeRecord.StoppedAt`; a heartbeat clears it.
+- **The in-process dead-letter path of ST-051 is removed:** `DeadLetterNotifications`, `NotificationDuty.DeadLettered` and the dispatcher's hand-off. Events 1077 and 2056 are retired.
+- **The duty** evaluates each rule up to 10 calls of 100 firings per pass, stops starting calls once LeaseDuration / 3 has passed since its renewal (digests still run), and starts each pass with the first rule the last one did not reach. A rule whose evaluation fails is logged as a streak (1079 Warning at the first failure and once a minute, 1081 Debug between, 1082 on recovery) and the next rule is still evaluated.
+- **PostgreSQL positions.** Identity ids commit out of order, so events are positioned by (xact, id), xact being `txid_current()` of the inserting transaction (a column default, so the release before's inserts carry it too), and only rows below `txid_snapshot_xmin(txid_current_snapshot())`, read in the same statement, are read: no row can appear behind a passed position. An open write transaction anywhere on the server delays these alerts until it ends, and never loses one. PostgreSQL 12 functions only, as the docs promise.
+- **PostgreSQL failure rates** are kept by the holder as cumulative counts per job name and minute, caught up from `job_transitions` by primary key (at most 3 pages of 10,000 transitions per evaluation), so a rate never scans the window.
+- **Migration `0016-alert-events.sql`** (version 16; `StoreSchema.MinimumVersion` 16): `xact` on `job_transitions`, `jobs`, `recurring_misses` (added, then given its default, so no rewrite); `job_transitions.attempt`; `nodes.stopped_at`; seven partial indexes; `notification_rule_versions`, `notification_event_marks`, `notification_rate_progress`, `notification_rate_totals`, `notification_rate_counts`. The statement that marks a job failed writes `attempt`; the heartbeat clears `stopped_at`.
+- **Log events:** 1078 NotificationRuleStarted, 1079 NotificationRuleEvaluationFailed, 1080 NodeStopNotRecorded, 1081 NotificationRuleEvaluationStillFailing, 1082 NotificationRuleEvaluationRecovered (node range); 4003 NotificationEventPositionsAhead, 4004 NotificationRatesBehind, 4005 NotificationRatesCaughtUp (PostgreSQL range). 1077 and 2056 retired.
+- **Docs:** `docs/production.md` (each trigger, the horizon, the rate bound, schema 16 and its locks, mixed releases, moving the database to another cluster, nothing pruned) and `docs/event-ids.md`.
+
+### Decisions on the open questions
+
+1. **Failure rate (Q1):** failed attempts / ended attempts of a job name in the window. A failed attempt is one ended by an exception or a timeout (Failed, AttemptsExhausted, RetryDeclined, PermanentFailure, Timeout, InlineFailure); an interruption, a shutdown release or a cancellation is neither failed nor ended. It fires when the rate is above the threshold (strictly). No minimum number of attempts: one failed run of a rarely run job is a rate of 1, which is what such a job's owner wants to hear; a minimum can be added as an optional setting later. One job name across namespaces is one subject.
+   - Trade-off: PostgreSQL counts from the first FailureRate evaluation and in whole minutes (the window's start can be up to a minute late), and keeps a removed job's attempts until they leave the window; the in-memory store is exact over the job histories. A transition that commits after a higher id was counted is not counted (a rate, unlike an event, may miss one). Above about 1,500 transitions per second with one rule and the default lease the counts fall behind, logged as 4004 and 4005.
+2. **Repeats of state-based triggers (Q2):** a condition fires at every pass while it holds, but a condition firing records nothing while its subject cooldown is open, or once the cap suppressed that subject in the open rule cooldown. So a lasting condition is alerted again once per cooldown, a Failed delivery lets the next pass alert at once (REQ-433), and no Suppressed row is written every 20 s (deliveries have no retention yet). This reads "rises above" as "is above", and "the subject cooldown handles repeats" (INV-412's notes) as re-alerting once per cooldown.
+3. **Lost nodes (Q3):** only nodes that heartbeat can be reported, which are worker nodes (ST-012). Node ids are unique to each instance and records are kept for ever, so a level-triggered alert would repeat for every dead instance for ever: a loss (the node's silence after a given heartbeat) is instead a once-only event with the INV-412/413 machinery, as the model fires once per lost node. A node that stopped cleanly records it and is not reported, so a rolling deploy does not alert; one that heartbeats again and is lost again is reported again.
+   - Trade-off: a NodeLost rule has a start like the event rules, so a node lost before its first evaluation is never reported; a node of the release before records no stop and is reported after a rolling deploy stops it.
+4. **Queue depth and throttle wait (Q4):** depth is the Enqueued jobs of a queue, as the queue-depth gauge counts them (paused queues and jobs a queue limit holds back included), summed over namespaces since queues are shared by name. A throttle key is starved while it is at its limit now (Processing holders at its Max, 1 when unset, or its rate limit used up in the current window, judged with the claim's own SQL) and an Enqueued job with it, in a queue that is not paused, has waited since it last entered Enqueued for longer than the tolerance; nothing is starved during maintenance.
+   - Trade-off: the wait is measured from enqueue, not from the first claim the key refused, which would need a write on the claim path. A job that waited for another reason and then meets a full key is reported at once.
+5. **RecurringLate (Q5):** the subject is the recurring job's name for every branch. An occurrence "starts" in ST-026's sense, when its job is enqueued. Missed (each REQ-242 record) and started late (its job created more than the tolerance after its due instant) are once-only events, as INV-412 lists them; "has not started" is a condition on the stored nextRunAt of an active job and on Waiting occurrences, as REQ-403's notes describe it. One occurrence can give up to three deliveries with one subject, which the subject cooldown merges when they are close (A-23).
+   - Trade-off: an occurrence enqueued on time whose job waits in a backed-up queue is REQ-405's, not this rule's.
+6. **Defaults (Q6):** none. ST-049's validation stands: each trigger requires the settings it reads.
+7. **Pruning (Q7):** rule versions and event marks are never removed on either store (one mark per alerted event per rule name; the in-memory event log is pinned by the oldest version's position). Rate counts older than 30 days are pruned. For the owner.
+8. **The INV-412 write is one atomic step:** the find, the conditional mark and the delivery are one lease-checked store write, stronger than the model's two-step A-21. The stale-write criteria are proved as a holder that paused past LeaseDuration: its evaluation under the old token changes nothing, and once it takes the lease back its evaluation creates nothing for an event another holder delivered.
+
+### Review changes (2026-12-02)
+
+- **Plan tests (test writer):** the rate catch-up hash-joined all of `jobs`, and the rate prune seq-scanned the minute counts. Both now probe by primary key (7f411b3).
+- **Code review** (dotnet-code-reviewer), no Critical:
+  - **H1:** txid positions are cluster-local: after a dump/restore or logical replication into another cluster, the stored positions are above the new server's horizon and once-only alerts stopped silently. Now the position is kept and 4003 is logged once per version; `docs/production.md` gives the reset SQL. An automatic re-base is for the owner.
+  - **M1:** the rate catch-up fell behind silently above its bound: 4004/4005 and the bound in the docs.
+  - **M2:** a pass had no time budget against the lease: LeaseDuration / 3 and a rotating first rule.
+  - **M3:** the docs now say an old-release holder's dead-letter alerts carry no mark, so the next holder alerts them again; upgrade the alerts nodes in one step.
+  - **Low:** READ COMMITTED explicit (L11); the in-memory mark only once the delivery exists (L7); in-memory late starts of a removed occurrence fire nothing, as on PostgreSQL (L8); the not-started condition runs even when an event page is full (L9); 1079 as a per-rule streak (L5); docs on the migration's locks (they block reads too), pruning, wording and stale comments (L2, L3, L4, L6, L10); spec ids out of test comments and no wall clock in a plan test (L1, L12).
+  - Each fix has a test that fails without it, checked by reverting the fix. L8's PostgreSQL run passes with or without the fix, because PostgreSQL already skipped a late start whose occurrence is gone; only the in-memory run proves L8.
+- **Security review:** no finding at confidence 8 or above. SQL interpolates only the quoted schema, enum numbers and constants; the new subjects render through ST-050's neutralizing path; the evaluation's store-wide reads return only deliveries, which are store-wide; every delivery write is lease-fenced; the new logs hold no secret. Dropped: evaluator subjects skip `NotificationFiring.Validate` (they come from stored text), `RecordNodeStoppedAsync` has no namespace filter (needs database write access), 1079's exception detail.
+
+### How it is proved
+
+- **Store contract, both stores** (`NotificationEvaluationStoreChecks`, run by `NotificationEvaluationStoreTests` in Bellhop.Tests and Bellhop.PostgreSql.Tests, plus each store's own edge cases):
+  - INV-413: a version's first evaluation is Started and creates nothing, once; editing trigger, threshold or tolerance starts anew and ignores the backlog, editing channel, template or cooldown does not; remove and re-add continues; a RecurringLate tolerance edit rolled back alerts what its version still owes but not what the other version delivered; a rename is a new rule for both marks and its rollback alerts what happened while away; an event between two versions is alerted by neither; under a lease not held nothing changes.
+  - INV-412: a Suppressed delivery (duplicate or capped) still marks its event; two rule names each deliver; dead-letter, requeue (one and several) and dead-letter again gives one delivery each; a deleted or retention-removed job is not alerted; MaxFirings pages with More.
+  - REQ-401: threshold 3 of 5 attempts fires only at the third; the final dead-lettering attempt counts; a timeout counts; an interruption and a shutdown release do not; a requeue fires again; threshold 6 of 5 never.
+  - REQ-403: each miss record (trigger, schedule change, pause) fires once, also after the next occurrence finished; a late start beyond the tolerance fires, within it not; nextRunAt overdue beyond the tolerance fires as a condition, within it or paused not; the condition also runs when an event page is full; a late start whose occurrence is gone fires nothing.
+  - REQ-404: silent for NodeLostAfter (5 and 2 minutes) fires, less does not, a beating node never; a clean stop is not reported until a heartbeat clears it; lost twice fires twice; lost before the start never.
+  - REQ-402, REQ-405, REQ-406: above the threshold fires per subject, at it does not; interruptions and releases are not attempts; failures outside the window do not count; a paused queue counts for depth; a key not at its limit, a job in a paused queue, a shorter wait and maintenance give nothing; concurrency and rate-limit keys both fire.
+  - Conditions: nothing recorded while the subject cooldown is open or once capped (the digest lists the subject once); fires again after the cooldowns and at once after a Failed delivery (REQ-433).
+  - Namespaces: a store bound to namespace a alerts every trigger for namespace b, queue depths are summed, while a's own reads (job, queue depths, nodes, misses, recurring jobs) still do not see b's.
+  - Edges to the tick in memory (late start, not started, node lost, throttle wait, rate window); PostgreSQL rates count from the first FailureRate evaluation.
+- **Concurrency, both stores** (`NotificationEvaluationRaceChecks`, `AlertEventsPropertyRun`): SCN-406 at store level with a paused holder's stale evaluation changing nothing; two versions of one name alternating as the lease moves deliver each event once; evaluations at once deliver once and start a version once; a seeded random run of the model's moves (takes, pauses past LeaseDuration, crashes, edits, rollbacks, renames, removals, dead-letters, requeues, misses; minimum counts per move) checks Inv_OneDeliveryPerEvent and A-30, 40 × 200 steps in memory and 4 × 80 on PostgreSQL.
+- **PostgreSQL horizon:** an event inserted by a still-open transaction holds back a later committed one, and after its commit both are alerted in order; a version started while it is open owes its event. Positions ahead of the server's transactions are kept and logged once per version (4003); rate counts falling behind and catching up are logged once each (4004, 4005).
+- **Plans** (`EvaluationPlanTests`, at volume): every evaluation read is index-bound: dead-letters, failed attempts at N, misses, occurrence starts, lost nodes, deep queues (skip scan and an OFFSET probe bounded by the threshold), starved keys, not-started jobs, the rate catch-up (primary-key probes, after the review fix), the rate read and the prune.
+- **Engine** (`NotificationEvaluationDutyTests`): 1078 once per event-trigger version, never for conditions; a failing rule's streak (1079, 1081, 1082), the next rule still evaluated and digests run; More followed up to 10 × 100 in a check; lease gone ends the check; the LeaseDuration / 3 budget and the rotation; HeartbeatDuty records the clean stop, and a failing or hanging store logs 1080 with the stop done in 5 s of fake time; with ST-012's heartbeats only the crashed worker is reported; with ST-026's recurring writes the not-started, the misses and the late start are reported.
+- **Scenarios** (`AlertEventScenarioTests`): SCN-404 (a client node with the alerts and no worker sends one delivery for the crashed only worker, Sent through a webhook); SCN-406 with real nodes; a dead-letter on a worker node alerted by an alerts-only node.
+- **Kept:** ST-051's REQ-400, SCN-400, SCN-405, INV-409 tests unchanged but one: the two-node dead-letter test now expects the holder to alert the other node's dead-letter once (INV-412 added to its traits). ST-049's INV-411 tests unchanged.
+- **Each review fix has a test that fails without it**, checked by reverting the fix and running the one test. L8's PostgreSQL run passes with or without the fix, because PostgreSQL already skipped a late start whose occurrence is gone; only the in-memory run proves L8.
+- **Mutations** (test writer): dropping the per-name mark in memory fails 3 tests; dropping the horizon condition from the dead-letter read fails the horizon test.
+
+### What was verified
+
+- **Final gate** (`bash eng/gate.sh` on 64241ee, rebased onto main cfe302d, no other gate running): 7555 tests, 0 failed, 7529 passed, 26 skipped (the opt-in runs). Log: `artifacts/gate-st052-2.log`.
+- **First gate** (on 5a1e8b0): 3 failed, each fixed in its own commit (log `artifacts/gate-st052-1.log`):
+  - `SnippetSyncTests` on docs/production.md: the cluster-move repair used a ```sql block, which the docs do not allow (`docs: write the cluster-move repair as a plain block`).
+  - `NotificationMigrationTests.ADatabaseAtVersionFour_…`: a version list missed when the migration was renumbered 15 → 16 at the rebase (`test: expect migration 16 after version 4 …`). Every other place that pins a schema version was then checked: each says 16, or 15 on purpose for ST-045's migration.
+  - `NamespaceOldNodeTests.ANodeOfTheDefaultNamespace_StartsBesideALiveNodeOfTheReleaseBefore_…` (ST-046's): it read the new node's row as soon as the job ran, but the first heartbeat runs beside the claims. A 3 s delay injected before the heartbeat write reproduced it every time; the test now waits for the row and passes with the delay (`test: wait for the default node's first heartbeat …`).
+- **Acceptance** (`BELLHOP_ACCEPTANCE=1`, against the final gate's packages): 25 of 25 passed in 3m 19s. Log: `artifacts/acceptance-st052.log`.
+- **Per-commit builds:** every commit built on its own with `git rebase main --exec "dotnet build Bellhop.slnx -v q -nologo"`: 28 of 28 with 0 warnings and 0 errors.
+- During development only filtered runs were made (the owner's rule).
+
+### Contracts changed
+
+- **Public API:** `NotificationEvaluation`, `NotificationEvaluationResult`, `NodeRecord.StoppedAt`; two IJobStore members appended (`EvaluateNotificationRuleAsync`, `RecordNodeStoppedAsync`), implemented in both stores and every double.
+- **Behaviour:** the dead-letter rule now alerts dead-letters of every node and namespace from the store, after its first evaluation; HeartbeatDuty records a clean stop.
+- **PostgreSQL:** migration 16 (renumbered from 15 after ST-045 took 15 at the rebase); minimum schema 16. If another story takes 16, renumber: the file, the `EmbeddedMigrations` entry, `AdditiveMigrationTests`' `[16]` hash, the version lists in JobResult, JobLogMigration, NamespaceUpgrade, NotificationMigration, NotificationSendingMigration, SchemaUpgrade, TagMigration and ValidityWindowMigration tests, `SchemaMigrationTests`' minimum, `PostgreSqlJobStore.GetSchemaAsync`'s minimum and the docs.
+- **Log ids:** 1078–1082, 4003–4005 new; 1077 and 2056 retired.
+
+### Assumed
+
+- "Start" of an occurrence is ST-026's (its job enqueued).
+- A failed attempt written by a node of the release before carries no attempt number, so RepeatedFailures cannot count it.
+
+### For the owner
+
+- **H1 automatic re-base** after moving the database to another cluster (stamp the cluster's system identifier and re-base the positions), or keep detection and the documented repair.
+- **Pruning (Q7):** rule versions, event marks and `notification_deliveries` grow without bound.
+- **Record the decisions in the specs** with refiner-requirements: Q1 to Q5 above, NodeLost as once per loss with a start, and REQ-406's "threshold" as a tolerance (ST-049's question).
+- **A minimum number of attempts** for the failure rate, and whether one job name across namespaces should be one subject.
+- **Throttle wait** measured from the first refused claim instead of enqueue (needs a write on the claim path).
+- **Only worker nodes can be reported lost.** Client, dashboard and alerts-only nodes send no heartbeat.
+
+### Where to look hardest
+
+- `PostgreSqlRuleEvaluator`: the horizon in each page statement, the cursor advance (to the last row read, or to the horizon when a page is not full), the version start, the rate catch-up and prune.
+- `InMemoryJobStore`'s event log, versions and marks.
+- `NotificationDuty.EvaluateAsync`: the budget, the rotation, the streaks.
+- `0016-alert-events.sql`: its locks on `jobs` and `job_transitions` while the indexes build.
