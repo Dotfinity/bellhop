@@ -64,6 +64,9 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     // handling takes. It waits synchronously, so the attempts are kept short and ct is checked between them.
     private const int MigrationLockAttemptSeconds = 1;
 
+    // The savepoint a transactional enqueue writes its job under, in the application's transaction.
+    private const string CreateJobSavepoint = "bellhop_create_job";
+
     // Pooled, with foreign keys on, which the schema's ON DELETE CASCADE needs.
     private readonly string _connectionString;
 
@@ -303,6 +306,10 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// hold SQLite's write lock, which a write waiting on the gate would wait for in turn.
     /// </para>
     /// <para>
+    /// The statements run under a savepoint of the application's transaction: when one fails, or the call is cancelled,
+    /// the transaction is rolled back to before the job, and keeps everything else the application wrote in it.
+    /// </para>
+    /// <para>
     /// The job's times are the store's clock at the call, not at the commit, which is when workers first see the job.
     /// </para>
     /// </remarks>
@@ -313,8 +320,35 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
         var connection = await RequireStoreTransactionAsync(transaction, ct).ConfigureAwait(false);
-        var scope = new Scope(this, connection, (SqliteTransaction)transaction, Now());
-        return await CreateAsync(scope, job, node, ct).ConfigureAwait(false);
+        var sqlite = (SqliteTransaction)transaction;
+
+        // The job is several statements: a failure or a cancellation between them must not leave part of a job in the
+        // application's transaction, which the application may still commit.
+        sqlite.Save(CreateJobSavepoint);
+        try
+        {
+            var created = await CreateAsync(new Scope(this, connection, sqlite, Now()), job, node, ct).ConfigureAwait(false);
+            sqlite.Release(CreateJobSavepoint);
+            return created;
+        }
+        catch (Exception failure)
+        {
+            try
+            {
+                sqlite.Rollback(CreateJobSavepoint);
+                sqlite.Release(CreateJobSavepoint);
+            }
+            catch (SqliteException rollbackFailure)
+            {
+                throw new AggregateException(
+                    "Creating the job failed, and so did rolling the application's transaction back to before it: the " +
+                    "transaction may hold part of the job, so roll it back rather than commit it.",
+                    failure,
+                    rollbackFailure);
+            }
+
+            throw;
+        }
     }
 
     /// <inheritdoc/>
