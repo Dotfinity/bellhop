@@ -38,6 +38,8 @@ public class RedisServer : IAsyncLifetime
     private ConnectionMultiplexer? _admin;
     private MonitorRecorder? _recorder;
     private int _port;
+    private readonly List<int> _openScopes = [];
+    private readonly Lock _scopes = new();
 
     public RedisServer()
         : this(dedicated: false)
@@ -108,6 +110,38 @@ public class RedisServer : IAsyncLifetime
     /// before the call is in the recording; returns the recorder's count after the marker.
     /// </summary>
     public Task<int> SyncAsync() => SyncAsync(Recorder);
+
+    /// <summary>Registers a scope that reads the recording from now on; returns where its lines start.</summary>
+    internal int OpenScope()
+    {
+        lock (_scopes)
+        {
+            var start = Recorder.Count;
+            _openScopes.Add(start);
+            return start;
+        }
+    }
+
+    /// <summary>The scope is done: the lines before every open scope's start are dropped.</summary>
+    internal void CloseScope(int start)
+    {
+        lock (_scopes)
+        {
+            _openScopes.Remove(start);
+            Recorder.TrimBefore(_openScopes.Count == 0 ? Recorder.Count : _openScopes.Min());
+        }
+    }
+
+    /// <summary>The scope reads the new recorder of a restarted server from its start.</summary>
+    internal int ReopenScope(int start)
+    {
+        lock (_scopes)
+        {
+            _openScopes.Remove(start);
+            _openScopes.Add(0);
+            return 0;
+        }
+    }
 
     /// <summary>The server's clock in microseconds since the Unix epoch, read with TIME.</summary>
     public async Task<long> ServerMicrosecondsAsync()

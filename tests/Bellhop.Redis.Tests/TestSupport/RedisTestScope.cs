@@ -53,7 +53,7 @@ internal sealed class RedisTestScope : IAsyncDisposable
             await DeleteKeysAsync(server, prefix);
         }
 
-        return new RedisTestScope(server, prefix, server.Recorder.Count);
+        return new RedisTestScope(server, prefix, server.OpenScope());
     }
 
     /// <summary>The server's connection string with a client name of the scope's own, new at each call.</summary>
@@ -160,6 +160,7 @@ internal sealed class RedisTestScope : IAsyncDisposable
         finally
         {
             await DeleteKeysAsync(_server, Prefix);
+            _server.CloseScope(_start);
         }
     }
 
@@ -167,7 +168,7 @@ internal sealed class RedisTestScope : IAsyncDisposable
     /// Starts the window over on the server's new recorder, after the server restarted: what was recorded before is
     /// gone with the old recorder, so a test checks it before the restart.
     /// </summary>
-    public void RecorderRestarted() => _start = 0;
+    public void RecorderRestarted() => _start = _server.ReopenScope(_start);
 
     /// <summary>The names of the scope's open connections by address, as the server lists them.</summary>
     private async Task<IReadOnlyDictionary<string, string>> ListedNamesAsync() =>
@@ -183,7 +184,7 @@ internal sealed class RedisTestScope : IAsyncDisposable
 
     private bool IsScopes(string? name) => name is not null && name.StartsWith(Stem + "-", StringComparison.Ordinal);
 
-    private IReadOnlyList<MonitorLine> Window(int end) => [.. _server.Recorder.Since(_start).Take(end - _start)];
+    private IReadOnlyList<MonitorLine> Window(int end) => _server.Recorder.Range(_start, end);
 
     private static async Task<IReadOnlyList<string>> KeysAsync(RedisServer server, string prefix)
     {

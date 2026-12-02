@@ -11,10 +11,14 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// <param name="Microseconds">When the server received the command, in microseconds since the Unix epoch.</param>
 /// <param name="Database">The database the command ran on.</param>
 /// <param name="Client">The client's address, or <c>lua</c>.</param>
-/// <param name="Arguments">The command and its arguments, as UTF-8 text.</param>
 /// <param name="Bytes">The command and its arguments as the server received them.</param>
-internal sealed record MonitorLine(long Microseconds, int Database, string Client, IReadOnlyList<string> Arguments, IReadOnlyList<byte[]> Bytes)
+internal sealed record MonitorLine(long Microseconds, int Database, string Client, IReadOnlyList<byte[]> Bytes)
 {
+    private IReadOnlyList<string>? _arguments;
+
+    /// <summary>The command and its arguments, as UTF-8 text, read from <see cref="Bytes"/> when first asked for.</summary>
+    public IReadOnlyList<string> Arguments => _arguments ??= [.. Bytes.Select(b => Encoding.UTF8.GetString(b))];
+
     /// <summary>The command's name in upper case.</summary>
     public string Command => Arguments.Count == 0 ? "" : Arguments[0].ToUpperInvariant();
 
@@ -50,12 +54,12 @@ internal sealed record MonitorLine(long Microseconds, int Database, string Clien
         }
 
         var bytes = ParseArguments(text[(close + 2)..]);
-        return new MonitorLine(microseconds, database, source[(space + 1)..], [.. bytes.Select(b => Encoding.UTF8.GetString(b))], bytes);
+        return new MonitorLine(microseconds, database, source[(space + 1)..], bytes);
     }
 
     /// <summary>A line as MONITOR would write it, for canned recordings in the checks' own tests.</summary>
     public static MonitorLine Of(long microseconds, string client, params string[] arguments) =>
-        new(microseconds, 0, client, arguments, [.. arguments.Select(Encoding.UTF8.GetBytes)]);
+        new(microseconds, 0, client, [.. arguments.Select(Encoding.UTF8.GetBytes)]);
 
     /// <summary>The same command on another database.</summary>
     public MonitorLine OnDatabase(int database) => this with { Database = database };

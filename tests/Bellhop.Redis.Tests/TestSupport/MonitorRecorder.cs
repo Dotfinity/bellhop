@@ -9,7 +9,9 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// </summary>
 /// <remarks>
 /// Lines arrive a little after the commands ran; <see cref="RedisServer.SyncAsync"/> sends a marker and waits for it, so
-/// every command that completed before the call is recorded by the time it returns.
+/// every command that completed before the call is recorded by the time it returns. Lines are numbered from the start of
+/// the recording; those no open scope reads any more are dropped (<see cref="TrimBefore"/>), so the recording of a whole
+/// run never grows past what its open tests sent.
 /// </remarks>
 internal sealed class MonitorRecorder : IAsyncDisposable
 {
@@ -19,6 +21,7 @@ internal sealed class MonitorRecorder : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private Task _reading = Task.CompletedTask;
     private Exception? _failure;
+    private int _trimmed;
 
     private MonitorRecorder(TcpClient client) => _client = client;
 
@@ -29,7 +32,7 @@ internal sealed class MonitorRecorder : IAsyncDisposable
         {
             lock (_gate)
             {
-                return _lines.Count;
+                return _trimmed + _lines.Count;
             }
         }
     }
@@ -62,9 +65,11 @@ internal sealed class MonitorRecorder : IAsyncDisposable
         }
     }
 
-    /// <summary>The lines recorded from <paramref name="index"/> on.</summary>
-    /// <exception cref="InvalidOperationException">The recorder stopped reading: the recording is not whole.</exception>
-    public IReadOnlyList<MonitorLine> Since(int index)
+    /// <summary>The lines recorded from <paramref name="start"/> up to, not including, <paramref name="end"/>.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// The recorder stopped reading, so the recording is not whole, or the lines were already dropped.
+    /// </exception>
+    public IReadOnlyList<MonitorLine> Range(int start, int end)
     {
         lock (_gate)
         {
@@ -73,7 +78,24 @@ internal sealed class MonitorRecorder : IAsyncDisposable
                 throw new InvalidOperationException("The MONITOR recorder stopped reading, so the recording is not whole.", _failure);
             }
 
-            return _lines.Skip(index).ToList();
+            if (start < _trimmed)
+            {
+                throw new InvalidOperationException($"The lines from {start} were dropped; the recording keeps them from {_trimmed}.");
+            }
+
+            var from = start - _trimmed;
+            return _lines.GetRange(from, Math.Clamp(end - start, 0, _lines.Count - from));
+        }
+    }
+
+    /// <summary>Drops the lines before <paramref name="index"/>, which no reader needs any more.</summary>
+    public void TrimBefore(int index)
+    {
+        lock (_gate)
+        {
+            var drop = Math.Clamp(index - _trimmed, 0, _lines.Count);
+            _lines.RemoveRange(0, drop);
+            _trimmed += drop;
         }
     }
 
@@ -92,9 +114,9 @@ internal sealed class MonitorRecorder : IAsyncDisposable
                     throw new InvalidOperationException("The MONITOR recorder stopped reading.", _failure);
                 }
 
-                for (; next < _lines.Count; next++)
+                for (next = Math.Max(next, _trimmed); next < _trimmed + _lines.Count; next++)
                 {
-                    if (match(_lines[next]))
+                    if (match(_lines[next - _trimmed]))
                     {
                         return next + 1;
                     }
