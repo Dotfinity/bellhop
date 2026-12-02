@@ -90,7 +90,8 @@ public sealed class MarkerAdvanceTests(RedisServer server) : RedisTest(server), 
         var lines = await CallRecording.RecordAsync(Scope, () => store.ClaimJobAsync(Claim(), Ct));
 
         Mode(CallRecording.Scripts(lines).Single(l => CallRecording.ScriptName(l) == "generation")).Should().Be("advance");
-        lines.Where(l => l.Line.IsLua && l.Line.Command == "HSET").Should().BeEmpty("a flagged marker is never advanced");
+        lines.Where(l => l.Line.IsLua && l.Line.Command == "HSET" && l.Line.Arguments[1] == Scope.GenerationKey()).Should()
+            .BeEmpty("a flagged marker is never advanced");
         (await Scope.GenerationAsync()).Should().Be(seen with { Reconciling = seen.Marker });
         store.Readiness.State.Should().Be(RedisStoreState.Reconciling);
         _logs.Entries.Where(e => e.EventId.Name == "StoreReconciliationJoined").Should().ContainSingle();
@@ -149,7 +150,8 @@ public sealed class MarkerAdvanceTests(RedisServer server) : RedisTest(server), 
 
         var lines = await CallRecording.RecordAsync(Scope, () => store.ClaimJobAsync(Claim(), Ct));
 
-        var write = lines.Where(l => l.Line.IsLua && l.Line.Command == "HSET").Should().ContainSingle().Subject;
+        var write = lines.Where(l => l.Line.IsLua && l.Line.Command == "HSET" && l.Line.Arguments[1] == Scope.GenerationKey()).Should()
+            .ContainSingle().Subject;
         var call = lines[write.Parent].Line;
         (CallRecording.ScriptName(call), Mode(call)).Should().Be(("generation", "advance"));
         var time = CallRecording.Time(call);
@@ -194,7 +196,9 @@ public sealed class MarkerAdvanceTests(RedisServer server) : RedisTest(server), 
     private async Task<(long Time, string Mode)> ClaimAsync(RedisJobStore store)
     {
         var lines = await CallRecording.RecordAsync(Scope, () => store.ClaimJobAsync(Claim(), Ct));
-        CallRecording.ScriptCalls(CallRecording.Sent(lines)).Should().Equal(["generation"], "an idle worker's claim reads the marker once");
+        // A call that starts a reconciliation also records the layout version again, which LayoutRestoreTests pins.
+        CallRecording.ScriptCalls(CallRecording.Sent(lines)).Where(c => c != "restore-layout").Should()
+            .Equal(["generation"], "an idle worker's claim reads the marker once");
         var call = CallRecording.Scripts(lines)[^1];
         return (CallRecording.Time(call), Mode(call));
     }

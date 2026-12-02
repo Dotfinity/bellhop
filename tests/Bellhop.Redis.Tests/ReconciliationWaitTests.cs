@@ -177,7 +177,7 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
 
         var lines = await CallRecording.RecordAsync(Scope, () => store.ClaimJobAsync(Claim(), Ct));
 
-        var call = CallRecording.Scripts(lines)[^1];
+        var call = CallRecording.Scripts(lines).Last(l => CallRecording.ScriptName(l) == "generation");
         Mode(call).Should().Be("clear");
         var time = CallRecording.Time(call);
         (await Scope.GenerationAsync()).Should().Be(new GenerationHash(time, time, time));
@@ -235,7 +235,8 @@ public sealed class ReconciliationWaitTests(RedisServer server) : RedisTest(serv
     {
         ClaimedJob? claimed = null;
         var lines = await CallRecording.RecordAsync(Scope, async () => claimed = await store.ClaimJobAsync(Claim(), Ct));
-        var calls = CallRecording.ScriptCalls(CallRecording.Sent(lines));
+        // A call that starts a reconciliation also records the layout version again, which LayoutRestoreTests pins.
+        var calls = CallRecording.ScriptCalls(CallRecording.Sent(lines)).Where(c => c != "restore-layout").ToList();
         calls[0].Should().Be("generation", "a worker's claim reads the marker first while reconciling or idle");
         if (store.Readiness.State == RedisStoreState.Reconciling)
         {
