@@ -18,7 +18,7 @@ internal sealed class DashboardStoreReset(DashboardStoreReads reads, DashboardAc
 
     /// <summary>The 409 detail when the store records a reset other than the one named.</summary>
     public const string AnotherRecorded =
-        "The store records a later reset than the one named, so nothing was acknowledged; review that reset and acknowledge it.";
+        "The store records another reset, not the one named, so nothing was acknowledged; review that reset and acknowledge it.";
 
     private static readonly ImmutableArray<string> ResetAtOnly = ["resetAt"];
 

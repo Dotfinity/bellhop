@@ -1003,7 +1003,7 @@
       "post": {
         "operationId": "acknowledgeStoreReset",
         "summary": "Acknowledge the recorded store reset",
-        "description": "Records the reset named by resetAt as acknowledged, once what it erased has been reviewed and set again, so the nodes stop reporting Degraded for it. The body names the reset the operator saw, as the read answered it: when the store has recorded a later reset since, nothing is acknowledged, so that reset can be reviewed first. Acknowledging an acknowledged reset changes nothing and answers it as it is, so the request is safe to send twice. It needs only the store: the serving node needs neither the client nor the worker.",
+        "description": "Records the reset named by resetAt as acknowledged, once what it erased has been reviewed and set again, so the nodes stop reporting Degraded for it. The body names the reset the operator saw, as the read answered it: when the store records another reset, nothing is acknowledged, so that reset can be reviewed first. Acknowledging an acknowledged reset changes nothing and answers it as it is, so the request is safe to send twice. It needs only the store: the serving node needs neither the client nor the worker.",
         "requestBody": {
           "required": true,
           "description": "The reset to acknowledge.",
@@ -1046,7 +1046,7 @@
             }
           },
           "409": {
-            "description": "The store records a later reset than the one named, so nothing was acknowledged: read it, review it and acknowledge that one; or the store records no resets, so it does not support this action and nothing was changed.",
+            "description": "The store records another reset, not the one named, so nothing was acknowledged: read it, review it and acknowledge that one; or the store records no resets, so it does not support this action and nothing was changed.",
             "content": {
               "application/problem+json": {
                 "schema": {
