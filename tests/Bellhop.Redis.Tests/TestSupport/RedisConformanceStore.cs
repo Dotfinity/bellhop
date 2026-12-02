@@ -10,7 +10,8 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// The Redis store under the conformance suite: a store under the scope's prefix, migrated when it is created, with other
 /// nodes and namespaces on the same prefix. Time passes through the scope's offset, which every store of the scope adds
 /// to the server's clock. The writes no store member makes go through the server's admin connection, which the recording
-/// checks leave out as no store's; the stores are the scope's to dispose.
+/// checks leave out as no store's; the stores are the scope's to dispose. The stores' clock is the system's: it paces
+/// only their waits for the migration lock, which nodes that migrate at once take turns at.
 /// </summary>
 internal sealed class RedisConformanceStore : ConformanceStore
 {
@@ -55,7 +56,7 @@ internal sealed class RedisConformanceStore : ConformanceStore
     /// <summary>A store in the test's scope, which the test disposes.</summary>
     public static async Task<RedisConformanceStore> CreateAsync(RedisTestScope scope)
     {
-        var store = scope.CreateStore();
+        var store = scope.CreateStore(clock: TimeProvider.System);
         await store.MigrateAsync(TestContext.Current.CancellationToken);
         return new RedisConformanceStore(scope, store, ownsScope: false);
     }
@@ -69,7 +70,7 @@ internal sealed class RedisConformanceStore : ConformanceStore
         var scope = await RedisTestScope.CreateAsync(server);
         try
         {
-            var store = scope.CreateStore();
+            var store = scope.CreateStore(clock: TimeProvider.System);
             await store.MigrateAsync(TestContext.Current.CancellationToken);
             return new RedisConformanceStore(scope, store, ownsScope: true);
         }
@@ -80,10 +81,10 @@ internal sealed class RedisConformanceStore : ConformanceStore
         }
     }
 
-    public override Task<IJobStore> OpenNodeAsync(CancellationToken ct) => Task.FromResult<IJobStore>(_scope.CreateStore());
+    public override Task<IJobStore> OpenNodeAsync(CancellationToken ct) => Task.FromResult<IJobStore>(_scope.CreateStore(clock: TimeProvider.System));
 
     public override Task<IJobStore> ForNamespaceAsync(string namespaceName, CancellationToken ct) =>
-        Task.FromResult<IJobStore>(_scope.CreateStore(namespaceName));
+        Task.FromResult<IJobStore>(_scope.CreateStore(namespaceName, TimeProvider.System));
 
     public override Task PassTimeAsync(TimeSpan time, CancellationToken ct)
     {
