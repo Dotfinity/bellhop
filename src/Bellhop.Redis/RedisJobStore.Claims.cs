@@ -116,7 +116,7 @@ internal sealed partial class RedisJobStore
             }
 
             var call = ClaimCall("next", claim.Node, claim.LeaseDuration, claim.LongRunningLimit, now, candidates);
-            var (generation, reply) = Observe(await RedisScripts.ClaimJob.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false), now);
+            var (generation, reply) = await EvaluateObservedAsync(RedisScripts.ClaimJob, database, call, now).ConfigureAwait(false);
             read = true;
             if (!reply.IsNull)
             {
@@ -155,7 +155,7 @@ internal sealed partial class RedisJobStore
         var candidate = new Candidate(
             jobId.Value, (string)fields[1]!, (int)RedisText.ParseInteger((string)fields[2]!), (string?)fields[3], (string?)fields[4], fields[5] == "1");
         var call = ClaimCall("id", node, leaseDuration, null, now, [candidate]);
-        var (_, reply) = Observe(await RedisScripts.ClaimJob.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false), now);
+        var (_, reply) = await EvaluateObservedAsync(RedisScripts.ClaimJob, database, call, now).ConfigureAwait(false);
         if (reply.Resp2Type == ResultType.Array)
         {
             return new JobClaimById(Claimed(reply, now));

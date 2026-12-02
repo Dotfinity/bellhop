@@ -26,25 +26,40 @@ internal sealed partial class RedisJobStore
     /// </remarks>
     public void Reseeded(long pass) => _generation.Reseeded(pass);
 
-    /// <summary>Appends the generation part's arguments, which a script reads last: call it after every other argument.</summary>
+    /// <summary>
+    /// Appends the generation part's arguments, which a script reads last: call it after every other argument. The call
+    /// keeps their stamp, which <see cref="EvaluateObservedAsync"/> judges the reply by.
+    /// </summary>
     private void AddGeneration(ScriptCall call)
     {
-        var (lastSeen, worker) = _generation.Arguments();
+        var stamp = _generation.Arguments();
         call.Add(call.Key(_keys.Generation));
-        call.Add(lastSeen);
-        call.Add(worker);
+        call.Add(stamp.Seen is { } seen ? RedisText.Integer(seen) : "");
+        call.Add(stamp.Worker ? "1" : "");
+        call.Generation = stamp;
     }
 
     /// <summary>
-    /// Takes in the generation read a script answered with, {read, reply}, at the call's time; returns the read and the
-    /// script's own reply, null when it gave none.
+    /// Runs a script that reads the marker, with the call <see cref="AddGeneration"/> stamped, and takes in the generation
+    /// read it answers with, {read, reply}, at the call's time; returns the read and the script's own reply, null when it
+    /// gave none. The call counts as out from its sending until its reply is taken in or it fails.
     /// </summary>
-    private (RedisGenerationRead Read, RedisResult Reply) Observe(RedisResult reply, long now)
+    private async Task<(RedisGenerationRead Read, RedisResult Reply)> EvaluateObservedAsync(
+        RedisScript script, IDatabaseAsync database, ScriptCall call, long now)
     {
-        var parts = (RedisResult[])reply!;
-        var read = RedisGenerationRead.From(parts[0]);
-        _generation.Observe(read, now);
-        return (read, parts.Length > 1 ? parts[1] : NoReply);
+        var stamp = call.Generation ?? throw new InvalidOperationException($"The call of the script {script.Name} has no generation arguments.");
+        _generation.Sending(stamp);
+        try
+        {
+            var parts = (RedisResult[])(await script.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false))!;
+            var read = RedisGenerationRead.From(parts[0]);
+            _generation.Observe(read, now, stamp);
+            return (read, parts.Length > 1 ? parts[1] : NoReply);
+        }
+        finally
+        {
+            _generation.Settled(stamp);
+        }
     }
 
     /// <summary>
@@ -92,7 +107,7 @@ internal sealed partial class RedisJobStore
         call.Add(mode);
         call.Add(value is { } given ? RedisText.Integer(given) : "");
         AddGeneration(call);
-        Observe(await RedisScripts.Generation.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false), now);
+        await EvaluateObservedAsync(RedisScripts.Generation, database, call, now).ConfigureAwait(false);
     }
 
     private static bool IsReconciling(RedisResult reply) =>

@@ -41,7 +41,7 @@ internal sealed partial class RedisJobStore
         call.Add(leaseToken);
         call.Add(RedisText.Microseconds(leaseDuration));
         AddGeneration(call);
-        var (_, reply) = Observe(await RedisScripts.RenewLease.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false), now);
+        var (_, reply) = await EvaluateObservedAsync(RedisScripts.RenewLease, database, call, now).ConfigureAwait(false);
         return reply.IsNull ? null : RedisText.Time(RedisText.ParseInteger((string)reply!));
     }
 
@@ -351,10 +351,8 @@ internal sealed partial class RedisJobStore
 
             if (await plan.CompleteAsync().ConfigureAwait(false))
             {
-                var (_, reply) = Observe(
-                    await RedisScripts.EndRuns.EvaluateAsync(database, EndRunsCall(now, ends, node, plan, parents, out var arguments), now, arguments)
-                        .ConfigureAwait(false),
-                    now);
+                var (_, reply) = await EvaluateObservedAsync(RedisScripts.EndRuns, database, EndRunsCall(now, ends, node, plan, parents), now)
+                    .ConfigureAwait(false);
                 if (!IsStale(reply))
                 {
                     return (RedisResult[])reply!;
@@ -365,7 +363,7 @@ internal sealed partial class RedisJobStore
         }
     }
 
-    private RedisKey[] EndRunsCall(long now, IReadOnlyList<RunEnd> ends, string node, ResolutionPlan plan, List<int> parents, out RedisValue[] arguments)
+    private ScriptCall EndRunsCall(long now, IReadOnlyList<RunEnd> ends, string node, ResolutionPlan plan, List<int> parents)
     {
         var call = new ScriptCall();
         call.Add(ends.Count);
@@ -479,8 +477,7 @@ internal sealed partial class RedisJobStore
         call.Add(call.Key(_keys.RateTotals));
         call.Add(now - RedisText.Microseconds(NotificationRule.MaxDuration));
         AddGeneration(call);
-        arguments = call.Arguments;
-        return call.Keys;
+        return call;
     }
 
     /// <summary>

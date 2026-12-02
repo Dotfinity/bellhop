@@ -16,6 +16,9 @@ internal sealed class ScriptCall
 
     public RedisValue[] Arguments => [.. _arguments];
 
+    /// <summary>The stamp of the generation part's arguments, for a script that reads the marker; null for any other.</summary>
+    public RedisGenerationStamp? Generation { get; set; }
+
     /// <summary>The ARGV position the next argument takes.</summary>
     public int NextArgument => _arguments.Count + 2;
 

@@ -85,7 +85,7 @@ internal sealed partial class RedisJobStore
                 call.Set(decision, RedisText.Integer(AddDecision(call, occurrence, now, node)));
                 call.Set(resolution, RedisText.Integer(plan.Write(call, now, node, ExpirySeconds(_retention.Cancelled))));
                 AddGeneration(call);
-                var (_, reply) = Observe(await RedisScripts.DecideOccurrences.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false), now);
+                var (_, reply) = await EvaluateObservedAsync(RedisScripts.DecideOccurrences, database, call, now).ConfigureAwait(false);
                 if (IsReconciling(reply))
                 {
                     throw new InvalidOperationException(
@@ -382,7 +382,7 @@ internal sealed partial class RedisJobStore
             if (await plan.CompleteAsync().ConfigureAwait(false))
             {
                 var call = WriteRecurringCall(now, write, occurrences, plan, node);
-                var (_, reply) = Observe(await RedisScripts.WriteRecurring.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false), now);
+                var (_, reply) = await EvaluateObservedAsync(RedisScripts.WriteRecurring, database, call, now).ConfigureAwait(false);
                 if (!IsStale(reply))
                 {
                     // Only a write that wins answers an array; an add of a held or stored name and a lost write wrote nothing.
@@ -495,7 +495,7 @@ internal sealed partial class RedisJobStore
 
                 call.Set(resolution, RedisText.Integer(plan.Write(call, now, node, ExpirySeconds(_retention.Cancelled))));
                 AddGeneration(call);
-                var (_, reply) = Observe(await RedisScripts.DecideOccurrences.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false), now);
+                var (_, reply) = await EvaluateObservedAsync(RedisScripts.DecideOccurrences, database, call, now).ConfigureAwait(false);
                 if (IsReconciling(reply))
                 {
                     return null;

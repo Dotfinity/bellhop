@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using StackExchange.Redis;
 
 namespace Bellhop.Redis;
 
@@ -27,6 +26,15 @@ namespace Bellhop.Redis;
 /// just after another one started re-seeding sees the store Reconciling, and a reset taken in during the end of a
 /// reconciliation either ends before it or keeps the store Reconciling.
 /// </para>
+/// <para>
+/// A reply is also judged by what the node knew when its call was built (<see cref="RedisGenerationStamp"/>), as it can
+/// cross replies taken in since: a flagged value the node finished, read by a call built before that end, is the flag the
+/// end cleared, not a rollback; and a flagged value read while another call of the node that may have written it is still
+/// out, one sent with an older value seen or, for the first marker, with none, is left to that call's reply, which reports
+/// its own write. Replies are taken in on the thread pool in any order, so the reply of a call that ran just behind a reset
+/// can come first. A reply left so is not joined; the last reply of such calls, or the next call, joins a real rollback
+/// or another node's reset.
+/// </para>
 /// </remarks>
 internal sealed class RedisGeneration
 {
@@ -37,6 +45,9 @@ internal sealed class RedisGeneration
     private readonly long _leaseDuration;
     private readonly long _reconcileInterval;
     private readonly TimeSpan _wait;
+
+    // The worker calls sent and not yet taken in, by sequence, with the value each sent as seen.
+    private readonly Dictionary<long, long?> _sending = [];
     private bool _worker;
     private long? _lastSeen;
     private long? _reconciling;
@@ -46,6 +57,14 @@ internal sealed class RedisGeneration
     private long _epoch;
     private long _reseeded = -1;
     private int _duty;
+
+    // Bumped on every start and every end of a reconciliation; a stamp carries it.
+    private long _turn;
+    private long? _finished;
+    private long _finishedTurn;
+
+    // The stamps handed out.
+    private long _sequence;
 
     /// <param name="logger">The store's logger.</param>
     /// <param name="namespaceName">The store's namespace, which the events name.</param>
@@ -128,12 +147,39 @@ internal sealed class RedisGeneration
         }
     }
 
-    /// <summary>The generation part's arguments, which every script that reads the marker takes last.</summary>
-    public (RedisValue LastSeen, RedisValue Worker) Arguments()
+    /// <summary>
+    /// Stamps a call that reads the marker: what it sends as the generation part's arguments, which every such script takes
+    /// last, and what its reply is judged by.
+    /// </summary>
+    public RedisGenerationStamp Arguments()
     {
         lock (_gate)
         {
-            return (_lastSeen is { } seen ? RedisText.Integer(seen) : "", _worker ? "1" : "");
+            return new RedisGenerationStamp(++_sequence, _lastSeen, _worker, _turn);
+        }
+    }
+
+    /// <summary>The call stamped <paramref name="stamp"/> is sent; it is out until <see cref="Settled"/>.</summary>
+    public void Sending(RedisGenerationStamp stamp)
+    {
+        if (stamp.Worker)
+        {
+            lock (_gate)
+            {
+                _sending[stamp.Sequence] = stamp.Seen;
+            }
+        }
+    }
+
+    /// <summary>The call stamped <paramref name="stamp"/> failed, or was taken in, which <see cref="Observe"/> also marks.</summary>
+    public void Settled(RedisGenerationStamp stamp)
+    {
+        if (stamp.Worker)
+        {
+            lock (_gate)
+            {
+                _sending.Remove(stamp.Sequence);
+            }
         }
     }
 
@@ -143,12 +189,14 @@ internal sealed class RedisGeneration
     /// </summary>
     /// <param name="read">What the script read and wrote.</param>
     /// <param name="now">The call's time, in microseconds by the server's clock.</param>
+    /// <param name="stamp">The call's stamp, from <see cref="Arguments"/>.</param>
     /// <returns>Whether this node started re-seeding.</returns>
-    public bool Observe(RedisGenerationRead read, long now)
+    public bool Observe(RedisGenerationRead read, long now, RedisGenerationStamp stamp)
     {
         long? lastSeen;
         lock (_gate)
         {
+            _sending.Remove(stamp.Sequence);
             lastSeen = _lastSeen;
             var storeReconciling = _store.State == RedisStoreState.Reconciling;
             if (read.Initialised)
@@ -166,7 +214,7 @@ internal sealed class RedisGeneration
 
             // A flagged value older than the last seen comes from a reply that crossed a newer one; a worker's script
             // replaces a really older marker itself.
-            else if (_worker && read.Flagged && marker >= (lastSeen ?? marker) && !(storeReconciling && _reconciling == marker))
+            else if (_worker && read.Flagged && marker >= (lastSeen ?? marker) && !(storeReconciling && _reconciling == marker) && !Crossed(marker, stamp))
             {
                 Start(marker, now);
             }
@@ -226,12 +274,19 @@ internal sealed class RedisGeneration
         long value;
         lock (_gate)
         {
-            if (_epoch != epoch || _reconciling is not { } reconciled || !_store.LeaveReconciling())
+            if (_epoch != epoch || _reconciling is not { } reconciled)
             {
                 return false;
             }
 
+            // Finished even when the store is Connecting: the clear ran, and a reply that crosses it is judged so.
             value = reconciled;
+            _finished = value;
+            _finishedTurn = ++_turn;
+            if (!_store.LeaveReconciling())
+            {
+                return false;
+            }
         }
 
         RedisLog.StoreReconciled(_logger, _namespace, value);
@@ -263,5 +318,31 @@ internal sealed class RedisGeneration
         _reconciling = value;
         _reseedStart = now;
         _epoch++;
+        _turn++;
+    }
+
+    /// <summary>
+    /// Whether a flagged <paramref name="marker"/> may come from a reply that crossed another: it is the value this node
+    /// finished, read by a call stamped before that end; or another call of this node that may have written it is still
+    /// out. Under the lock.
+    /// </summary>
+    private bool Crossed(long marker, RedisGenerationStamp stamp)
+    {
+        if (marker == _finished && stamp.Turn < _finishedTurn)
+        {
+            return true;
+        }
+
+        // A worker's script writes the first marker, 0, when it saw none, and replaces a marker with a value above the
+        // one it saw; once this reply moved the last value seen to the marker, calls stamped after it wait for nothing.
+        foreach (var seen in _sending.Values)
+        {
+            if (seen is { } value ? value < marker : marker == 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
