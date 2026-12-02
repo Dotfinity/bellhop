@@ -32,11 +32,18 @@ public sealed class SentinelFailoverTests(ReplicatedRedisServer servers) : IClas
 
         await servers.SentinelFailoverAsync();
         await Reconnections.UntilConnectingAsync(store);
+
+        // Started once the failover is over: the Sentinel kills the normal clients of the server it promotes.
+        await using var recorder = await MonitorRecorder.StartAsync("127.0.0.1", servers.Second, SecretScan.CanaryPassword, Ct);
         await Reconnections.UntilAnsweredAsync(store);
 
         store.Readiness.Server!.Aof.Should().BeTrue("the settings reported are the new primary's");
-        host.Logged("ServerDetected").Should().HaveCountGreaterThanOrEqualTo(2, "the new primary was checked");
+        host.Logged("ServerDetected").Should().HaveCount(2, "one per connection: the first primary's and the new primary's");
         host.Logged("PersistenceWithoutAof").Should().ContainSingle("only the first primary writes no append-only file");
         host.Host.Node().State.Should().Be(NodeState.Running);
+        var sent = (await servers.RecordedAsync(recorder, servers.Second)).Where(l => l.Name == name && !l.Line.IsLua).Select(l => l.Line).ToList();
+        RecordingChecks.Checks(sent).Should().Equal(["HELLO", "INFO", "EVAL return 1 0"], "the new primary is checked once, on the store's connection to it");
+        sent.FindIndex(l => l.Command == "HGET").Should().BeGreaterThan(
+            sent.FindIndex(l => l.Command == "EVAL" && l.Arguments[1] == RecordingChecks.ProbeScript), "the call's own read waits for the check");
     }
 }

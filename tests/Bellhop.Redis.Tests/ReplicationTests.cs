@@ -68,7 +68,7 @@ public sealed class ReplicationTests(ReplicatedRedisServer servers) : IClassFixt
         host.Logged("ServerDetected").Should().HaveCount(2);
         host.Host.Node().State.Should().Be(NodeState.Running);
 
-        var lines = await RecordedAsync(recorder, servers.Second);
+        var lines = await servers.RecordedAsync(recorder, servers.Second);
         var sent = lines.Where(l => l.Name == _name && !l.Line.IsLua).Select(l => l.Line).ToList();
         RecordingChecks.Checks(sent)
             .Should().Equal(["HELLO", "INFO", "EVAL return 1 0"], "the new primary is checked once, on the store's connection to it");
@@ -175,6 +175,53 @@ public sealed class ReplicationTests(ReplicatedRedisServer servers) : IClassFixt
     private static long Bytes(IReadOnlyDictionary<string, string> info, string field) =>
         long.Parse(info[field], System.Globalization.CultureInfo.InvariantCulture);
 
+    [Fact]
+    [Trait("Req", "REQ-529")]
+    public async Task ServerThatAnswersAsAReplicaAfterAReconnection_IsAnOutage_ThatLogsNothing_AndKeepsTheLastCheck()
+    {
+        await using var host = RedisHost.Create(b => b.UseRedis(servers.FirstConnectionString + ",name=" + _name, o => o.KeyPrefix = _prefix).AddClient());
+        await host.StartAsync();
+        var store = (RedisJobStore)host.Store;
+        var checkedBefore = store.Readiness.Server;
+        var logged = ServerLogs(host);
+
+        // The store's connection string names the first server alone, which now answers as the replica.
+        await servers.SwapRolesAsync();
+        await Reconnections.KillAndReconnectAsync(servers.Admin(servers.First), _name, await store.Connection.GetMultiplexerAsync(Ct));
+        await FluentActions.Awaiting(() => store.GetSchemaAsync(Ct)).Should().ThrowAsync<RedisConnectionException>();
+
+        ServerLogs(host).Should().Be(logged, "an outage logs none of the server check's events");
+        store.Readiness.Server.Should().BeSameAs(checkedBefore, "the last passing check is kept");
+        store.Readiness.State.Should().Be(RedisStoreState.Connecting);
+        host.Host.Node().State.Should().Be(NodeState.Running);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-529")]
+    [Trait("Req", "TECH-69")]
+    public async Task ServerDemotedAndPromotedBackOnAConnectionThatStaysOpen_IsCheckedInFullAgain()
+    {
+        await using var host = RedisHost.Create(b => b.UseRedis(servers.FirstConnectionString + ",name=" + _name, o => o.KeyPrefix = _prefix).AddClient());
+        await host.StartAsync();
+        var store = (RedisJobStore)host.Store;
+        var multiplexer = await store.Connection.GetMultiplexerAsync(Ct);
+        var sockets = multiplexer.GetServers().Single().GetCounters().Interactive.SocketCount;
+        await using var recorder = await MonitorRecorder.StartAsync("127.0.0.1", servers.First, SecretScan.CanaryPassword, Ct);
+
+        await servers.SwapRolesAsync();
+        await multiplexer.ConfigureAsync();
+        await FluentActions.Awaiting(() => store.GetSchemaAsync(Ct)).Should().ThrowAsync<RedisConnectionException>("the server answers as a replica");
+        await servers.SwapRolesAsync();
+        await multiplexer.ConfigureAsync();
+        await store.GetSchemaAsync(Ct);
+
+        multiplexer.GetServers().Single().GetCounters().Interactive.SocketCount.Should().Be(sockets, "the connection stayed open");
+        var sent = (await servers.RecordedAsync(recorder, servers.First)).Where(l => l.Name == _name && !l.Line.IsLua).Select(l => l.Line).ToList();
+        RecordingChecks.Checks(sent).Should().EndWith(["HELLO", "INFO", "EVAL return 1 0"], "the promoted server is checked in full, not recognised by its HELLO");
+        host.Logged("ServerDetected").Should().HaveCount(2);
+        store.Readiness.State.Should().Be(RedisStoreState.Ready);
+    }
+
     public async ValueTask InitializeAsync()
     {
         if (!servers.IsContainer)
@@ -187,18 +234,6 @@ public sealed class ReplicationTests(ReplicatedRedisServer servers) : IClassFixt
 
     public async ValueTask DisposeAsync() => await servers.ResetAsync();
 
-    /// <summary>What the recorder recorded on the server so far, each line with its client's name.</summary>
-    private static async Task<IReadOnlyList<AttributedLine>> RecordedAsync(MonitorRecorder recorder, int port)
-    {
-        var from = recorder.Count;
-        var marker = $"bellhop-tests-sync-{Guid.NewGuid():N}";
-        await using var sync = await ConnectionMultiplexer.ConnectAsync($"127.0.0.1:{port},password={SecretScan.CanaryPassword},allowAdmin=true,name={RedisServer.AdminName}");
-        var admin = sync.GetServer(sync.GetEndPoints()[0]);
-        await admin.ExecuteAsync("ECHO", marker);
-        var end = await recorder.WaitForAsync(l => l.Command == "ECHO" && l.Arguments.Count == 2 && l.Arguments[1] == marker, from, Ct);
-        var known = (await admin.ClientListAsync())
-            .Where(c => c.Name is { Length: > 0 } && c.Address is System.Net.IPEndPoint)
-            .ToDictionary(c => $"{((System.Net.IPEndPoint)c.Address!).Address}:{((System.Net.IPEndPoint)c.Address!).Port}", c => c.Name!, StringComparer.Ordinal);
-        return RecordingChecks.Attribute(recorder.Range(0, end), known);
-    }
+    /// <summary>How many of the server check's events (4306 to 4314) the host has logged.</summary>
+    private static int ServerLogs(RedisHost host) => host.Logs.Entries.Count(e => e.EventId.Id is >= 4306 and <= 4314);
 }

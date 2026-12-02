@@ -17,9 +17,9 @@ internal static class Reconnections
     }
 
     /// <summary>
-    /// Kills the client's connections and waits until <paramref name="multiplexer"/> has raised the loss and the
-    /// restoration of its interactive connection, and the change of configuration it raises after a reconnection when it
-    /// does within a second, so every handler the store added before has run. The client raises them on other threads, in
+    /// Kills the client's connections and waits until <paramref name="multiplexer"/> has raised the restoration of its
+    /// interactive connection, and the loss and the change of configuration when it raises them within a second after
+    /// it, so every handler the store added before has run. The client raises them on other threads, in
     /// no fixed order, and may raise them after a first call went through on the new connection; waiting for them makes
     /// the store's first call meet a connection that changes no more.
     /// </summary>
@@ -53,8 +53,19 @@ internal static class Reconnections
         try
         {
             await KillAsync(admin, clientName);
-            await Task.WhenAll(failed.Task, restored.Task).WaitAsync(TimeSpan.FromSeconds(30), ct);
-            await Task.WhenAny(configured.Task, Task.Delay(TimeSpan.FromSeconds(1), ct));
+            try
+            {
+                await restored.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
+            }
+            catch (TimeoutException exception)
+            {
+                throw new TimeoutException(
+                    $"The client raised no restoration of its interactive connection within 30 seconds of the kill; connected: {multiplexer.IsConnected}.",
+                    exception);
+            }
+
+            // The client does not always raise the loss: the restoration is the one event every reconnection has.
+            await Task.WhenAny(Task.WhenAll(failed.Task, configured.Task), Task.Delay(TimeSpan.FromSeconds(1), ct));
         }
         finally
         {

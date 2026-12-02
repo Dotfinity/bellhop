@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
 namespace Bellhop.Redis.Tests;
@@ -5,7 +6,9 @@ namespace Bellhop.Redis.Tests;
 /// <summary>
 /// A lost connection makes the store Connecting, also from Reconciling, and the first call on the new connection checks
 /// the server again (HELLO, INFO, the trivial script) before its own commands, once per connection: after the store's
-/// connection is killed and after the server restarts. The restart is of a container of this class's own.
+/// connection is killed and after the server restarts. The restart is of a container of this class's own. The client
+/// raises its connection events in no fixed order, so each test asserts the rule rather than a timing: per connection
+/// one INFO, one trivial script and one 4306, with any bare HELLO a late event adds.
 /// </summary>
 public sealed class ReconnectionDetectionTests(DedicatedRedisServer server) : IClassFixture<DedicatedRedisServer>
 {
@@ -21,9 +24,11 @@ public sealed class ReconnectionDetectionTests(DedicatedRedisServer server) : IC
         SkipWithoutContainer();
         await using var scope = await RedisTestScope.CreateAsync(server);
         var connectionString = scope.ConnectionString();
+        var logs = new CapturingLoggerProvider();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
         var store = scope.Own(new RedisJobStore(
             new RedisConnection(connectionString), scope.Options(), new Microsoft.Extensions.Time.Testing.FakeTimeProvider(),
-            Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance, timeOffset: scope.TimeOffset));
+            factory, timeOffset: scope.TimeOffset));
         await store.GetSchemaAsync(Ct);
         if (reconciling)
         {
@@ -39,6 +44,7 @@ public sealed class ReconnectionDetectionTests(DedicatedRedisServer server) : IC
 
         store.Readiness.State.Should().Be(RedisStoreState.Ready, "the check passed on the new connection, which leaves Reconciling behind too");
         ShouldCheckOnceBeforeTheCallsOwnCommands([.. (await scope.RecordedAsync()).Skip(before)]);
+        logs.Entries.Where(e => e.EventId.Id == 4306).Should().HaveCount(2, "one per connection: the first and the new one");
         (await scope.ViolationsAsync()).Should().BeEmpty();
     }
 
@@ -49,7 +55,9 @@ public sealed class ReconnectionDetectionTests(DedicatedRedisServer server) : IC
     {
         SkipWithoutContainer();
         await using var scope = await RedisTestScope.CreateAsync(server);
-        var store = scope.CreateStore();
+        var logs = new CapturingLoggerProvider();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+        var store = scope.CreateStore(loggerFactory: factory);
         await store.GetSchemaAsync(Ct);
         var multiplexer = await store.Connection.GetMultiplexerAsync(Ct);
         (await scope.ViolationsAsync()).Should().BeEmpty();
@@ -62,6 +70,7 @@ public sealed class ReconnectionDetectionTests(DedicatedRedisServer server) : IC
 
         store.Readiness.State.Should().Be(RedisStoreState.Ready);
         ShouldCheckOnceBeforeTheCallsOwnCommands(await scope.RecordedAsync());
+        logs.Entries.Where(e => e.EventId.Id == 4306).Should().HaveCount(2, "one per connection: the first and the one after the restart");
         (await scope.ViolationsAsync()).Should().BeEmpty();
     }
 

@@ -83,10 +83,11 @@ public sealed class ReplicatedRedisServer : IAsyncLifetime
             ct)).Trim();
 
             // The image's entrypoint starts the first server; the second runs beside it as its replica.
+            // A directory of its own, so the two never write their append-only files over each other.
             await Docker.RunAsync(
                 [
                     "exec", _container, "sh", "-c",
-                    $"$(command -v valkey-server || command -v redis-server) --port {Text(Second)} --save '' --requirepass {SecretScan.CanaryPassword} " +
+                    $"mkdir -p /data/second && $(command -v valkey-server || command -v redis-server) --port {Text(Second)} --dir /data/second --save '' --requirepass {SecretScan.CanaryPassword} " +
                     $"--masterauth {SecretScan.CanaryPassword} --appendonly no --replicaof 127.0.0.1 {Text(First)} --daemonize yes",
                 ],
                 null,
@@ -205,6 +206,19 @@ public sealed class ReplicatedRedisServer : IAsyncLifetime
     {
         await _firstAdmin!.ConfigureAsync();
         await _secondAdmin!.ConfigureAsync();
+    }
+
+    /// <summary>What <paramref name="recorder"/>, a MONITOR of the server on <paramref name="port"/>, recorded so far, each line with its client's name.</summary>
+    internal async Task<IReadOnlyList<AttributedLine>> RecordedAsync(MonitorRecorder recorder, int port)
+    {
+        var from = recorder.Count;
+        var marker = $"bellhop-tests-sync-{Guid.NewGuid():N}";
+        await Admin(port).ExecuteAsync("ECHO", marker);
+        var end = await recorder.WaitForAsync(l => l.Command == "ECHO" && l.Arguments.Count == 2 && l.Arguments[1] == marker, from, TestContext.Current.CancellationToken);
+        var known = (await Admin(port).ClientListAsync())
+            .Where(c => c.Name is { Length: > 0 } && c.Address is System.Net.IPEndPoint)
+            .ToDictionary(c => $"{((System.Net.IPEndPoint)c.Address!).Address}:{((System.Net.IPEndPoint)c.Address!).Port}", c => c.Name!, StringComparer.Ordinal);
+        return RecordingChecks.Attribute(recorder.Range(0, end), known);
     }
 
     /// <summary>The INFO fields of the server on <paramref name="port"/>.</summary>
