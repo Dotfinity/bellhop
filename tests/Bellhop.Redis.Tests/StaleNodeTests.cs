@@ -110,6 +110,7 @@ public sealed class StaleNodeTests(RedisServer server) : RedisTest(server)
     [InlineData("-00:00:01")]
     public async Task ANonPositiveStaleNodeAge_FailsTheStart_NamingTheOption(string age)
     {
+        await Scope.RemoveGenerationAsync();
         await using var host = RedisHost.Create(b => b.UseRedis(Scope.ConnectionString(), o =>
         {
             o.KeyPrefix = Scope.Prefix;

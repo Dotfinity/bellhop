@@ -9,6 +9,9 @@ namespace Bellhop.Redis.Tests;
 /// </summary>
 public sealed class KeyPrefixTests(RedisServer server) : RedisTest(server)
 {
+    // Its tests check that nothing but what they name is written, and none claims.
+    protected override bool SeedsGeneration => false;
+
     [Fact]
     [Trait("Req", "TECH-68")]
     public async Task ConfiguredPrefix_StartsEveryKeyTheStoreTouches_AndNoneStartsWithBellhop()

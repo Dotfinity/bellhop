@@ -18,7 +18,13 @@ public abstract class RedisTest(RedisServer server) : IAsyncLifetime
     /// <summary>True for a test of the default prefix "bellhop:", which runs in <see cref="ServerWideTests"/>.</summary>
     protected virtual bool UsesDefaultPrefix => false;
 
-    public async ValueTask InitializeAsync() => _scope = await RedisTestScope.CreateAsync(server, UsesDefaultPrefix);
+    /// <summary>
+    /// False for a test class that starts from a server without the default namespace's generation marker, which the
+    /// scope otherwise seeds (<see cref="RedisTestScope.SeedGenerationAsync"/>).
+    /// </summary>
+    protected virtual bool SeedsGeneration => true;
+
+    public async ValueTask InitializeAsync() => _scope = await RedisTestScope.CreateAsync(server, UsesDefaultPrefix, SeedsGeneration);
 
     public async ValueTask DisposeAsync()
     {

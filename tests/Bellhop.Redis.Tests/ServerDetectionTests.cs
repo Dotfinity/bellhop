@@ -157,6 +157,7 @@ public sealed class ServerDetectionTests(RedisServer server) : RedisTest(server)
     [Trait("Req", "NFR-41")]
     public async Task AclUserWithoutEval_FailsTheStart_NamingEvalAndEvalsha_AndNoServerFlag_WithNoKeyWritten()
     {
+        await Scope.RemoveGenerationAsync();
         var user = Scope.Stem + "-noeval";
         await Server.AdminServer.ExecuteAsync("ACL", "SETUSER", user, "on", ">" + SecretScan.CanaryPassword, "~*", "&*", "+@all", "-eval", "-evalsha");
         try

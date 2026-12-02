@@ -13,6 +13,12 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// disposes what it created, then checks the store's recorded commands (<see cref="RecordingChecks"/>) and the keys under
 /// its prefix (<see cref="KeyLayout"/>) with the running counters (<see cref="RunningCounters"/>), and removes the keys.
 /// </summary>
+/// <remarks>
+/// A store claims nothing while its namespace's generation marker is missing, and only a worker node writes one, then
+/// pauses claims for a LeaseDuration; so a scope seeds the default namespace's marker when it is created, unflagged as a
+/// finished reconciliation leaves it, unless it is created without: <see cref="SeedGenerationAsync"/> seeds another
+/// namespace's, <see cref="RemoveGenerationAsync"/> takes one away again.
+/// </remarks>
 internal sealed class RedisTestScope : IAsyncDisposable
 {
     /// <summary>The prefix a store uses when none is configured.</summary>
@@ -24,6 +30,7 @@ internal sealed class RedisTestScope : IAsyncDisposable
     private readonly RedisServer _server;
     private readonly List<IAsyncDisposable> _owned = [];
     private readonly ConcurrentQueue<long> _offsets = new([0]);
+    private readonly ConcurrentDictionary<string, bool> _seeded = new(StringComparer.Ordinal);
     private int _start;
     private int _connections;
 
@@ -56,7 +63,12 @@ internal sealed class RedisTestScope : IAsyncDisposable
     /// A scope with a prefix of its own, or with the default prefix, whose keys are removed first: a test on the default
     /// prefix runs in <see cref="ServerWideTests"/>, so no other test has keys there.
     /// </summary>
-    public static async Task<RedisTestScope> CreateAsync(RedisServer server, bool defaultPrefix = false)
+    /// <param name="server">The server.</param>
+    /// <param name="defaultPrefix">Whether the scope's stores use the default prefix.</param>
+    /// <param name="seedsGeneration">
+    /// Whether the default namespace's generation marker is seeded; false for a test of an empty server.
+    /// </param>
+    public static async Task<RedisTestScope> CreateAsync(RedisServer server, bool defaultPrefix = false, bool seedsGeneration = true)
     {
         var prefix = defaultPrefix ? DefaultPrefix : $"bt-{Guid.NewGuid():N}:";
         if (defaultPrefix)
@@ -64,8 +76,37 @@ internal sealed class RedisTestScope : IAsyncDisposable
             await DeleteKeysAsync(server, prefix);
         }
 
-        return new RedisTestScope(server, prefix, server.OpenScope());
+        var scope = new RedisTestScope(server, prefix, server.OpenScope());
+        if (seedsGeneration)
+        {
+            await scope.SeedGenerationAsync();
+        }
+
+        return scope;
     }
+
+    /// <summary>
+    /// Writes the namespace's generation marker, unflagged, at the server's time, as a worker node leaves it once its
+    /// reconciliation ended, so the scope's stores claim at once; on the admin connection, which no store uses. Only the
+    /// first call for a namespace writes.
+    /// </summary>
+    public async Task SeedGenerationAsync(string namespaceName = StoreNamespace.Default)
+    {
+        if (!_seeded.TryAdd(namespaceName, true))
+        {
+            return;
+        }
+
+        var now = (RedisValue)(await _server.ServerMicrosecondsAsync()).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await _server.AdminDatabase.HashSetAsync(GenerationKey(namespaceName), [new("marker", now), new("last-reset", now)]);
+    }
+
+    /// <summary>Deletes the namespace's generation marker, for a test that starts from a server without one.</summary>
+    public async Task RemoveGenerationAsync(string namespaceName = StoreNamespace.Default) =>
+        await _server.AdminDatabase.KeyDeleteAsync(GenerationKey(namespaceName));
+
+    /// <summary>The namespace's generation hash under the scope's prefix.</summary>
+    public RedisKey GenerationKey(string namespaceName = StoreNamespace.Default) => $"{Prefix}{{{namespaceName}}}:generation";
 
     /// <summary>The server's connection string with a client name of the scope's own, new at each call.</summary>
     /// <param name="settings">More settings, such as <c>defaultDatabase=0</c>, appended as they are.</param>

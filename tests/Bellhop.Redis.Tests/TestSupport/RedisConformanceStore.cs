@@ -89,8 +89,11 @@ internal sealed class RedisConformanceStore : ConformanceStore
 
     public override Task<IJobStore> OpenNodeAsync(CancellationToken ct) => Task.FromResult<IJobStore>(_scope.CreateStore(clock: TimeProvider.System, staleNodeAge: StaleNodeAge));
 
-    public override Task<IJobStore> ForNamespaceAsync(string namespaceName, CancellationToken ct) =>
-        Task.FromResult<IJobStore>(_scope.CreateStore(namespaceName, TimeProvider.System, staleNodeAge: StaleNodeAge));
+    public override async Task<IJobStore> ForNamespaceAsync(string namespaceName, CancellationToken ct)
+    {
+        await _scope.SeedGenerationAsync(namespaceName);
+        return _scope.CreateStore(namespaceName, TimeProvider.System, staleNodeAge: StaleNodeAge);
+    }
 
     public override Task PassTimeAsync(TimeSpan time, CancellationToken ct)
     {

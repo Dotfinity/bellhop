@@ -57,6 +57,7 @@ public sealed class ServerCheckEdgeTests(RedisServer server) : RedisTest(server)
     [Trait("Req", "NFR-41")]
     public async Task MultiplexerWhoseCommandMapDisablesEval_FailsTheStart_NamingTheCommandMap_WithNothingWritten()
     {
+        await Scope.RemoveGenerationAsync();
         var application = await ConnectAsync(CommandMap.Create(new HashSet<string> { "EVAL" }, available: false));
         await using var host = RedisHost.Create(b => b.UseRedis(application, o => o.KeyPrefix = Scope.Prefix).AddWorker());
 

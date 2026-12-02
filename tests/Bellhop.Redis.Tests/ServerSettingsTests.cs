@@ -134,7 +134,8 @@ public sealed class ServerSettingsTests(DedicatedRedisServer server) : IClassFix
             Assert.Skip($"The suite was given a server ({RedisServer.ConnectionVariable}), whose settings it never changes.");
         }
 
-        _scope = await RedisTestScope.CreateAsync(server);
+        // Its tests check that a refused server gets nothing written, and none claims.
+        _scope = await RedisTestScope.CreateAsync(server, seedsGeneration: false);
     }
 
     public async ValueTask DisposeAsync()

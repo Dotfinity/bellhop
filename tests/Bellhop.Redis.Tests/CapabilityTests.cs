@@ -10,6 +10,9 @@ namespace Bellhop.Redis.Tests;
 /// </summary>
 public sealed class CapabilityTests(RedisServer server) : RedisTest(server)
 {
+    // Its tests check that nothing but what they name is written, and none claims.
+    protected override bool SeedsGeneration => false;
+
     [Fact]
     [Trait("Req", "REQ-512")]
     [Trait("Req", "REQ-153")]

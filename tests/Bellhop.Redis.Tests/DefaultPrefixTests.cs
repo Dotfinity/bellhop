@@ -7,6 +7,9 @@ namespace Bellhop.Redis.Tests;
 [Collection(ServerWideTests.Name)]
 public sealed class DefaultPrefixTests(RedisServer server) : RedisTest(server)
 {
+    // Its tests check that nothing but what they name is written, and none claims.
+    protected override bool SeedsGeneration => false;
+
     protected override bool UsesDefaultPrefix => true;
 
     [Fact]

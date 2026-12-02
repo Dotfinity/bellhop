@@ -12,6 +12,9 @@ namespace Bellhop.Redis.Tests;
 /// </summary>
 public sealed class LayoutMigrationTests(RedisServer server) : RedisTest(server)
 {
+    // Its tests check that nothing but what they name is written, and none claims.
+    protected override bool SeedsGeneration => false;
+
     private const string Migrated =
         "Bellhop migrated the store's schema from version 0 to version 1: applied 1 (records key-layout version 1, whose keys are created as they are first written)";
 
