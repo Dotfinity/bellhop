@@ -46,6 +46,13 @@ internal sealed class StoreSql
     /// <summary>The ticks of the latest time .NET and datetime2 represent, 9999-12-31 23:59:59.9999999.</summary>
     public const long MaxTicks = 3155378975999999999;
 
+    /// <summary>
+    /// The error a batch fails with when it lost a race on the unique index over the active jobs' keys to a job it could
+    /// not see, and cannot settle the race itself; the store runs it again. The store's own errors, which its batches
+    /// THROW and its code tells apart by number only, are numbered from 51000.
+    /// </summary>
+    public const int LostKeyRaceError = 51001;
+
     /// <summary>The collation of every identifier column, which text from a parameter or JSON is cast to.</summary>
     public const string Binary = "Latin1_General_100_BIN2";
 
@@ -135,6 +142,7 @@ internal sealed class StoreSql
             DECLARE @fits bit = CASE WHEN @delay IS NULL OR @delay BETWEEN -@now_ticks AND {MaxTicks} - @now_ticks THEN 1 ELSE 0 END;
             DECLARE @due datetime2(7) = CASE WHEN @fits = 1 THEN COALESCE(@scheduled_at, {FromTicks("@now_ticks + @delay")}) END;
             DECLARE @holder bigint, @holder_state int, @rescheduled bit = 0, @created bigint, @state int, @enqueue_order bigint;
+            DECLARE @writing_job bit = 0;
             SAVE TRANSACTION {CreateJobSavepoint};
             BEGIN TRY
                 IF @unique_key IS NOT NULL
@@ -156,12 +164,14 @@ internal sealed class StoreSql
                     IF @state = {enqueued}
                         SET @enqueue_order = NEXT VALUE FOR {s}.enqueue_order;
 
+                    SET @writing_job = 1;
                     INSERT INTO {s}.jobs (name, queue, priority, state, payload, created_at, scheduled_at, enqueued_at,
                         enqueue_order, max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key,
                         concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters, namespace)
                     VALUES (@name, @queue, @priority, @state, @payload, @now, @due, CASE WHEN @state = {enqueued} THEN @now END,
                         @enqueue_order, @max_attempts, @retry_delay_ticks, @timeout_ticks, @parent_id, @trace_parent, @trace_state,
                         @unique_key, @concurrency_key, @rate_limit_key, @long_running, @tags, @correlation_id, @parameters, @namespace);
+                    SET @writing_job = 0;
                     SET @created = SCOPE_IDENTITY();
 
                     INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
@@ -174,7 +184,7 @@ internal sealed class StoreSql
                 IF XACT_STATE() = 1
                 BEGIN
                     ROLLBACK TRANSACTION {CreateJobSavepoint};
-                    IF {IsUniqueKeyViolation}
+                    IF {IsLostKeyRace}
                     BEGIN
                         SELECT @fits, CAST(NULL AS bigint), CAST(NULL AS bigint), CAST(0 AS bit);
                         RETURN;
@@ -207,7 +217,7 @@ internal sealed class StoreSql
         CreateJobs = $"""
             SET XACT_ABORT ON;
             DECLARE @now datetime2(7) = SYSUTCDATETIME();
-            DECLARE @refused_ord int, @refused_holder bigint, @count int, @range_first sql_variant, @first_order bigint;
+            DECLARE @refused_ord int, @refused_holder bigint, @count int, @range_first sql_variant, @first_order bigint, @writing_job bit = 0;
             DECLARE @input TABLE (
                 ord int NOT NULL PRIMARY KEY,
                 name nvarchar(200) COLLATE {Binary} NOT NULL,
@@ -288,6 +298,7 @@ internal sealed class StoreSql
                             @range_first_value = @range_first OUTPUT;
                         SET @first_order = CAST(@range_first AS bigint);
 
+                        SET @writing_job = 1;
                         INSERT INTO {s}.jobs (name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
                             max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key,
                             concurrency_key, rate_limit_key, long_running, tags, correlation_id, parameters, namespace)
@@ -300,6 +311,7 @@ internal sealed class StoreSql
                         FROM @plan AS p
                         JOIN @input AS i ON i.ord = p.ord
                         ORDER BY p.ord;
+                        SET @writing_job = 0;
 
                         INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
                         SELECT c.id, NULL, {enqueued}, @now, @node, {Number(JobTransitionReason.Created)} FROM @created AS c;
@@ -313,6 +325,8 @@ internal sealed class StoreSql
                 IF @@TRANCOUNT > 0
                     ROLLBACK TRANSACTION;
                 SET XACT_ABORT OFF;
+                IF {IsLostKeyRace}
+                    {ThrowLostKeyRace}
                 THROW;
             END CATCH;
             SET XACT_ABORT OFF;
@@ -1260,6 +1274,7 @@ internal sealed class StoreSql
         RequeueJob = $"""
             DECLARE @now datetime2(7) = SYSUTCDATETIME();
             DECLARE @found bit = 0, @from_state int, @unique_key nvarchar(200), @holder bigint, @requeued bit = 0, @order bigint;
+            DECLARE @writing_job bit = 0;
             BEGIN TRY
                 SELECT @found = 1, @from_state = j.state, @unique_key = j.unique_key
                 FROM {s}.jobs AS j WITH (UPDLOCK, ROWLOCK)
@@ -1275,10 +1290,12 @@ internal sealed class StoreSql
                     AND @holder IS NULL
                 BEGIN
                     SET @order = NEXT VALUE FOR {s}.enqueue_order;
+                    SET @writing_job = 1;
                     UPDATE {s}.jobs
                     SET state = {enqueued}, attempt = 0, cancel_requested = 0, retry_at = NULL, result = NULL, result_size = NULL,
                         enqueued_at = @now, enqueue_order = @order
                     WHERE id = @id;
+                    SET @writing_job = 0;
 
                     INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
                     VALUES (@id, @from_state, {enqueued}, @now, @node, {Number(JobTransitionReason.Requeued)});
@@ -1286,6 +1303,8 @@ internal sealed class StoreSql
                 END
             END TRY
             BEGIN CATCH
+                IF {IsLostKeyRace}
+                    {ThrowLostKeyRace}
                 THROW;
             END CATCH;
             SELECT @requeued, {JobColumns("j")}, @from_state, CASE WHEN @requeued = 1 THEN NULL ELSE @holder END
@@ -1519,7 +1538,7 @@ internal sealed class StoreSql
                 condition int NULL,
                 continues bigint NULL);
             DECLARE @decided TABLE (ord int NOT NULL PRIMARY KEY, created bigint NULL, holder bigint NULL);
-            DECLARE @ord int = 0, @holder bigint, @created bigint, @order bigint, @lost bit = 0, @refused bit = 0;
+            DECLARE @ord int = 0, @holder bigint, @created bigint, @order bigint, @lost bit = 0, @refused bit = 0, @writing_job bit = 0;
             INSERT INTO @input
             SELECT CAST(a.[key] AS int) + 1, j.name, j.queue, j.priority, j.payload, j.max_attempts, j.retry_delay_ticks,
                 j.timeout_ticks, j.parent_id, j.trace_parent, j.trace_state, j.unique_key, j.rejects_duplicate, j.concurrency_key,
@@ -1567,6 +1586,7 @@ internal sealed class StoreSql
                         IF (SELECT i.state FROM @input AS i WHERE i.ord = @ord) = {enqueued}
                             SET @order = NEXT VALUE FOR {s}.enqueue_order;
 
+                        SET @writing_job = 1;
                         INSERT INTO {s}.jobs (name, queue, priority, state, payload, created_at, enqueued_at, enqueue_order,
                             max_attempts, retry_delay_ticks, timeout_ticks, parent_id, trace_parent, trace_state, unique_key,
                             continuation_condition, concurrency_key, rate_limit_key, long_running, batch_id, tags, correlation_id,
@@ -1579,6 +1599,7 @@ internal sealed class StoreSql
                             i.parameters, @namespace
                         FROM @input AS i
                         WHERE i.ord = @ord;
+                        SET @writing_job = 0;
                         SET @created = SCOPE_IDENTITY();
 
                         INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
@@ -1593,7 +1614,7 @@ internal sealed class StoreSql
                 END
             END TRY
             BEGIN CATCH
-                IF XACT_STATE() = 1 AND {IsUniqueKeyViolation}
+                IF XACT_STATE() = 1 AND {IsLostKeyRace}
                 BEGIN
                     ROLLBACK TRANSACTION bellhop_store_jobs;
                     SET @lost = 1;
@@ -2517,9 +2538,19 @@ internal sealed class StoreSql
 
     /// <summary>
     /// Whether the error a CATCH block handles is a lost race on the unique index over the active jobs' keys: only that
-    /// one is worth running again. Its message names the index.
+    /// one is worth running again. A batch sets <c>@writing_job</c> to 1 just before each statement that writes a jobs row
+    /// with its key, and to 0 just after. The jobs' identity never repeats, so the only unique index such a statement can
+    /// violate is jobs_unique_key; the error's text is not read, as SQL Server writes it in the session's language.
     /// </summary>
-    private const string IsUniqueKeyViolation = "ERROR_NUMBER() IN (2601, 2627) AND ERROR_MESSAGE() LIKE N'%''jobs[_]unique[_]key''%'";
+    private const string IsLostKeyRace = "ERROR_NUMBER() IN (2601, 2627) AND @writing_job = 1";
+
+    /// <summary>
+    /// Fails a batch with <see cref="LostKeyRaceError"/>, for a lost race the batch itself cannot run again; the caller
+    /// runs it again.
+    /// </summary>
+    private static string ThrowLostKeyRace => string.Create(
+        CultureInfo.InvariantCulture,
+        $"THROW {LostKeyRaceError}, N'A create or requeue lost the unique key of the active jobs to a job it could not see yet.', 1;");
 
     /// <summary>
     /// Takes a transaction-owned application lock on <paramref name="resource"/>, waiting for it without a limit, and

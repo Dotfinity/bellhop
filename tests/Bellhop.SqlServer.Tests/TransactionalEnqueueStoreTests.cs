@@ -315,6 +315,39 @@ public sealed class TransactionalEnqueueStoreTests(SqlServerServer server)
     }
 
     /// <summary>
+    /// The lost race is recognised by the error's number and the statement that raised it, not by the error's text, which
+    /// SQL Server writes in the language the application's session has set.
+    /// </summary>
+    [Theory]
+    [InlineData("Deutsch")]
+    [InlineData("Français")]
+    [Trait("Req", "INV-101")]
+    [Trait("Req", "TECH-44")]
+    public async Task ACreateInTheTransactionThatLosesTheKeyToAnotherTransaction_AnswersTheHolder_InAnySessionLanguage(string language)
+    {
+        await using var db = await server.CreateDatabaseAsync(readCommittedSnapshot: true);
+        await using var store = await db.CreateMigratedStoreAsync();
+        await using var holderSession = await db.OpenAsync();
+        await using var holding = (SqlTransaction)await holderSession.BeginTransactionAsync(Ct);
+        var holder = await store.CreateJobInTransactionAsync(Plain(Key), holding, "client", Ct);
+        await using var app = await db.OpenAsync();
+        // Not a parameter: SqlClient would run the command through sp_executesql, and the setting would end with it.
+        await using (var set = new SqlCommand($"SET LANGUAGE N'{language}'; SELECT @@LANGUAGE;", app))
+        {
+            (await set.ExecuteScalarAsync(Ct)).Should().Be(language);
+        }
+
+        await using var transaction = (SqlTransaction)await app.BeginTransactionAsync(Ct);
+        var create = Task.Run(() => store.CreateJobInTransactionAsync(Plain(Key), transaction, "client", Ct), Ct);
+        await Polling.UntilAsync(async () => (await db.BlockedByAsync(holderSession.ServerProcessId)).Count > 0, "the create waits for the other transaction's key");
+        await holding.CommitAsync(Ct);
+
+        (await create).Should().BeEquivalentTo(new JobCreation(holder.JobId, JobCreationOutcome.Duplicate));
+        await transaction.CommitAsync(Ct);
+        (await db.ScalarAsync<int>("SELECT COUNT(*) FROM bellhop.jobs")).Should().Be(1);
+    }
+
+    /// <summary>
     /// A create cut short between its writes, here by its token while a write waits for another session's lock, keeps
     /// none of them in the application's transaction: SQL Server ends only the batch, so the store rolls back to the
     /// create's savepoint, and the transaction stays usable. Under the application's <c>SET XACT_ABORT ON</c> SQL Server

@@ -121,7 +121,7 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.
     CREATE INDEX jobs_unroutable ON {schema}.jobs (name, id) WHERE state = 8;
 -- At most one active job (Scheduled, Enqueued, Processing, Failed, Awaiting, Unroutable) of a namespace holds a unique
 -- key. The index, not a read before the write, decides: of two writes that would make a second holder, the later one
--- fails on it, and the store recognises the lost race by its name.
+-- fails on it, and the store recognises the lost race by the error's number and the statement that raised it.
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.jobs') AND name = N'jobs_unique_key')
     CREATE UNIQUE INDEX jobs_unique_key ON {schema}.jobs (unique_key, namespace)
         WHERE unique_key IS NOT NULL AND state IN (0, 1, 2, 4, 7, 8);

@@ -2,6 +2,7 @@ using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Bellhop.SqlServer.Tests;
 
@@ -104,6 +105,39 @@ public sealed class UniqueKeyStoreTests(SqlServerServer server)
                 await store.DisposeAsync();
             }
         }
+    }
+
+    /// <summary>
+    /// A lost race on the unique index is recognised by the error's number and the statement that raised it, never by its
+    /// text, which SQL Server writes in the session's language. With READ_COMMITTED_SNAPSHOT on, the requeue reads the
+    /// key's committed holders, finds none, and its update waits on the index for the application's uncommitted holder;
+    /// once that commits, the update fails, and the store runs the requeue again and finds the holder.
+    /// </summary>
+    [Theory]
+    [InlineData("us_english")]
+    [InlineData("Deutsch")]
+    [InlineData("Français")]
+    [Trait("Req", "TECH-44")]
+    [Trait("Req", "INV-100")]
+    public async Task ARequeueThatLosesTheKeyToACreateItCouldNotSee_FindsTheHolder_InAnySessionLanguage(string language)
+    {
+        await using var db = await server.CreateDatabaseAsync(readCommittedSnapshot: true);
+        await using var store = await db.CreateMigratedStoreAsync();
+        var connectionString = new SqlConnectionStringBuilder(db.ConnectionString) { CurrentLanguage = language, ApplicationName = "localised" }.ConnectionString;
+        await using var localised = new SqlServerJobStore(connectionString, new SqlServerStoreOptions(), NullLoggerFactory.Instance);
+        var finished = (await store.CreateJobAsync(Keyed(), "client", Ct)).JobId;
+        await db.ExecuteAsync($"UPDATE bellhop.jobs SET state = {(int)JobState.Succeeded} WHERE id = {Number(finished)}");
+        await using var app = await db.OpenAsync();
+        await using var transaction = (SqlTransaction)await app.BeginTransactionAsync(Ct);
+        var holder = await store.CreateJobInTransactionAsync(Keyed(), transaction, "client", Ct);
+
+        var requeue = Task.Run(() => localised.RequeueJobAsync(finished, "admin", requiredState: null, Ct), Ct);
+        await Polling.UntilAsync(async () => (await db.BlockedByAsync(app.ServerProcessId)).Count > 0, "the requeue waits on the key the transaction took");
+        await transaction.CommitAsync(Ct);
+
+        var requeued = (await requeue)!;
+        (requeued.Outcome, requeued.KeyHolderId).Should().Be((JobRequeueOutcome.KeyHeld, holder.JobId));
+        (await store.GetJobAsync(finished, Ct))!.State.Should().Be(JobState.Succeeded);
     }
 
     [Fact]

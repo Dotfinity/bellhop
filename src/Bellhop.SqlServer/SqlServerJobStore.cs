@@ -73,13 +73,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     // in all.
     private const int MaxDeadlockAttempts = 5;
 
-    // SQL Server's errors: a duplicate key in a unique index or constraint, and a deadlock's victim.
-    private const int DuplicateKeyRow = 2601;
-    private const int UniqueConstraintViolation = 2627;
+    // SQL Server's error for a deadlock's victim.
     private const int DeadlockVictim = 1205;
-
-    // The unique index over the active jobs' keys: only a violation of it is a lost race worth running again.
-    private const string UniqueKeyIndex = "jobs_unique_key";
 
     private readonly string _connectionString;
     private readonly string _migrationConnectionString;
@@ -3406,9 +3401,9 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         }
     }
 
-    private static bool IsUniqueKeyViolation(SqlException exception) =>
-        exception.Number is DuplicateKeyRow or UniqueConstraintViolation
-        && exception.Message.Contains($"'{UniqueKeyIndex}'", StringComparison.Ordinal);
+    // A batch that lost the unique index over the active jobs' keys says so with an error of its own, by number, as the
+    // text of SQL Server's duplicate-key error is in the session's language.
+    private static bool IsUniqueKeyViolation(SqlException exception) => exception.Number == StoreSql.LostKeyRaceError;
 
     private static bool IsDeadlock(SqlException exception) => exception.Number == DeadlockVictim;
 
