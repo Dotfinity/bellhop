@@ -25,7 +25,21 @@ public sealed class LuaCompilers : IAsyncLifetime
             throw new InvalidOperationException($"The Lua compile check needs Docker to run {image}. {exception.Message}", exception);
         }
 
-        await Docker.RunAsync(["exec", _container, "apk", "add", "--no-cache", "lua5.1", "lua5.4"], null, ct);
+        // An image with both compilers is used as it is; the default one gets them from Alpine's packages, over the network.
+        if ((await Docker.TryRunAsync(["exec", _container, "which", "luac5.1", "luac5.4"], null, ct)).ExitCode == 0)
+        {
+            return;
+        }
+
+        var (exitCode, _, error) = await Docker.TryRunAsync(["exec", _container, "apk", "add", "--no-cache", "lua5.1", "lua5.4"], null, ct);
+        if (exitCode != 0)
+        {
+            await Docker.RemoveAsync(_container);
+            _container = null;
+            throw new InvalidOperationException(
+                $"The Lua compile check could not install lua5.1 and lua5.4 in {image}, which needs the network: {error.Trim()} " +
+                $"Set {ImageVariable} to an image that has luac5.1 and luac5.4 installed.");
+        }
     }
 
     /// <summary>Compiles the source with luac of the version ("5.1" or "5.4") without running it; null when it compiles, else the compiler's error.</summary>
