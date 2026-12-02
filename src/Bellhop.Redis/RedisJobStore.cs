@@ -131,11 +131,12 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
         ct.ThrowIfCancellationRequested();
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
         var token = Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture);
-        await TakeMigrationLockAsync(database, token, ct).ConfigureAwait(false);
-
         long? now = null;
         try
         {
+            // Inside the try: a SET whose reply was lost may still have taken the lock, and releasing a lock this call
+            // never took deletes nothing, as the release compares the token.
+            await TakeMigrationLockAsync(database, token, ct).ConfigureAwait(false);
             now = await ReadServerTimeAsync(_keys.Store, ct).ConfigureAwait(false);
             var stored = await ReadStoredVersionAsync(database).ConfigureAwait(false);
             var applied = new List<SchemaMigration>();
@@ -156,9 +157,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
         }
         finally
         {
-            // Released even when the call is cancelled, so the next node need not wait for the lock to expire.
-            now ??= await ReadServerTimeAsync(_keys.Store, CancellationToken.None).ConfigureAwait(false);
-            await RedisScripts.ReleaseMigrationLock.EvaluateAsync(database, [_keys.MigrationLock], now.Value, token).ConfigureAwait(false);
+            await ReleaseMigrationLockAsync(database, token, now).ConfigureAwait(false);
         }
     }
 
@@ -271,6 +270,27 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
 
             // The wait has no limit of its own: it ends when the holder releases the lock or it expires, or ct cancels it.
             await Task.Delay(MigrationLockPoll, _timeProvider, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Releases the migration lock when this call holds it, also when the call failed or was cancelled, so the next node
+    /// need not wait for it to expire. A release that fails is logged and not thrown, so it never hides the call's own
+    /// outcome: the lock then expires on its own.
+    /// </summary>
+    /// <param name="database">Database 0.</param>
+    /// <param name="token">The call's lock token.</param>
+    /// <param name="now">The call's time, when it was read; otherwise the release reads it.</param>
+    private async Task ReleaseMigrationLockAsync(IDatabaseAsync database, string token, long? now)
+    {
+        try
+        {
+            var time = now ?? await ReadServerTimeAsync(_keys.Store, CancellationToken.None).ConfigureAwait(false);
+            await RedisScripts.ReleaseMigrationLock.EvaluateAsync(database, [_keys.MigrationLock], time, token).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            RedisLog.LayoutMigrationLockNotReleased(_logger, _keyPrefix, exception);
         }
     }
 

@@ -297,5 +297,6 @@ The catalogue below is checked against the code by a test: an event added, remov
 | Event id | Name | Level | Message |
 |---|---|---|---|
 | 4300 | LayoutMigrationLockWaiting | Information | Another node holds the migration lock of the Bellhop keys under the prefix "{KeyPrefix}", so it is migrating the key layout. This node waits for the lock, then reads the layout version again and applies only what is still missing. |
+| 4301 | LayoutMigrationLockNotReleased | Warning | This node could not release the migration lock of the Bellhop keys under the prefix "{KeyPrefix}" after it tried to migrate the key layout. The lock expires within 30 seconds; until then, other nodes that start wait for it. |
 
 <!-- event-ids:end -->
