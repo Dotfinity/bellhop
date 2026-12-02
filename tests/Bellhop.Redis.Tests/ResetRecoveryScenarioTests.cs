@@ -13,8 +13,9 @@ namespace Bellhop.Redis.Tests;
 /// reconciliation's wait passes in real time on the server's clock: runs whose records a flush erased,
 /// which re-create them with their concurrency-key hold or unique key before claims resume, and cancel a duplicate that
 /// took the key during the pause; a second flush that restarts the wait; and a run whose lease expired during one
-/// reconciliation, which a later flush does not bring back. The hosts' clocks are fakes the test moves to drive their
-/// loops; the stores are driven call by call.
+/// reconciliation, which a later flush does not bring back; and a run whose lease expired during the reconciliation
+/// without re-asserting, whose detached handler's end still keeps its outcome in a minimal record. The hosts' clocks are
+/// fakes the test moves to drive their loops; the stores are driven call by call.
 /// </summary>
 public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(server), IDisposable
 {
@@ -378,6 +379,8 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         // Every call of j1's run that names its hash first fails before it is sent: its renewals and progress writes.
         blocked = jobKey;
         Volatile.Write(ref blocking, 1);
+
+        // Lets a renewal sent before the block finish against the hash, so none re-creates the record after the flush.
         await Task.Delay(100, Ct);
         await Scope.FlushAsync();
         await Pacing.HostsUntilAsync(
@@ -390,7 +393,7 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
             },
             "the reconciliation ended and j1's lease passed by the server's clock");
         host.Logged("StoreWasReset").Should().ContainSingle();
-        host.Logged("LeaseRenewalFailed").Should().NotBeEmpty("j1's renewals were sent during the reconciliation, and failed");
+        host.Logged("LeaseRenewalFailed").Should().NotBeEmpty("j1's renewals failed before they were sent");
         host.Logged("RunRecordRecreated").Should().BeEmpty();
 
         Volatile.Write(ref blocking, 0);
@@ -411,7 +414,11 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
             hold.Release.SetException(new InvalidOperationException("it failed"));
         }
 
-        await Pacing.HostsUntilAsync([host], async () => await store.GetJobAsync(j1, Ct) is not null, "j1's outcome was written");
+        // The log and the store's forgetting follow the script's reply, so the record alone is no sign the end is done.
+        await Pacing.HostsUntilAsync(
+            [host],
+            () => host.Logged("RunOutcomeRecreated").Count > 0 && !store.Runs.TryGet(token, out _),
+            "j1's outcome was written and its end got its reply");
 
         var state = succeeds ? JobState.Succeeded : JobState.DeadLettered;
         var info = (await store.GetJobAsync(j1, Ct))!;
