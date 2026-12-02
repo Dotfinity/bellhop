@@ -310,7 +310,8 @@ internal sealed partial class RedisJobStore
     /// end-runs script. Null, with nothing changed, when the job is unknown, not processing, held under another token,
     /// or its cancellation decides otherwise. When a reset erased the record of a run this store claimed, the outcome is
     /// kept in a minimal record instead (<see cref="RecordOutcomeAsync"/>), unless the store was not reset since the
-    /// claim. The store forgets the run once the call has a reply that ends it or shows it is no longer this run's to end.
+    /// claim, also when the record was there at the read and gone when the script ran. The store forgets the run once the
+    /// call has a reply that ends it or shows it is no longer this run's to end.
     /// </summary>
     private async Task<ResolvedContinuations?> EndRunAsync(
         IDatabase database,
@@ -340,10 +341,11 @@ internal sealed partial class RedisJobStore
 
             // A reset may have erased the record of a run this store claimed: its outcome is kept in a minimal record. A
             // hand-back at shutdown has no outcome to keep. A record there again ends the run as usual.
-            if (fields[0].IsNull && attempt == 1 && mode != "release" && TryGetRun(jobId, leaseToken, out var run))
+            if (fields[0].IsNull && mode != "release" && TryGetRun(jobId, leaseToken, out var run))
             {
                 if (await RecordOutcomeAsync(database, now, mode, node, run, failure, parameters).ConfigureAwait(false) is not { } written)
                 {
+                    RequireAnotherRead(attempt, "end the run");
                     continue;
                 }
 
@@ -361,6 +363,15 @@ internal sealed partial class RedisJobStore
                 database, now, [end with { Parameters = parameters, Result = result, RetryAt = retryAt, RefusedByCancellation = refusedByCancellation }], node, ct, plan)
                 .ConfigureAwait(false);
             var ended = ((RedisResult[])reply[0]!).Length != 0;
+
+            // A reset between the read and the script erases the record the read found: read again, so the run's outcome is
+            // kept in a minimal record rather than lost with it.
+            if (!ended && mode != "release" && TryGetRun(jobId, leaseToken, out _)
+                && (await database.HashGetAsync(_keys.Job(jobId), RedisJobFields.State).ConfigureAwait(false)).IsNull)
+            {
+                RequireAnotherRead(attempt, "end the run");
+                continue;
+            }
 
             // A requested cancellation that refused the end leaves the run held, and its caller cancels it next.
             if (ended || !refusedByCancellation)

@@ -252,6 +252,43 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
     }
 
     [Fact]
+    [Trait("Req", "REQ-521")]
+    [Trait("Req", "TECH-130")]
+    public async Task AnEndWhoseRecordAFlushErasesAfterItsRead_KeepsItsOutcomeInAMinimalRecord()
+    {
+        var flushing = 0;
+        RedisKey? jobKey = null;
+        RedisKey? leases = null;
+        var hooked = HookedMultiplexer.Wrap(await Scope.ConnectAsync(), beforeScript: async keys =>
+        {
+            // The end-runs call alone begins with the lease set and names the job's hash among its keys.
+            if (jobKey is { } watched && leases is { } first && keys.Length > 0 && keys[0] == first && keys.Contains(watched)
+                && Interlocked.Exchange(ref flushing, 0) == 1)
+            {
+                await Scope.FlushAsync();
+            }
+        });
+        var store = Scope.CreateStore(hooked, loggerFactory: Factory);
+        store.WorkerStarting();
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        jobKey = store.Keys.Job(job);
+        leases = store.Keys.Leases;
+        Volatile.Write(ref flushing, 1);
+
+        var ended = await store.MarkJobSucceededAsync(job, token, Finisher, null, Ct);
+
+        Volatile.Read(ref flushing).Should().Be(0, "the flush ran between the read and the end-runs script");
+        ended.Should().Be(ResolvedContinuations.None, "the outcome was kept");
+        (await store.GetJobAsync(job, Ct))!.State.Should().Be(JobState.Succeeded);
+        var history = (await store.GetJobHistoryAsync(job, Ct))!.Should().ContainSingle().Which;
+        (history.From, history.To, history.Reason, history.Node).Should().Be(
+            (JobState.Processing, JobState.Succeeded, JobTransitionReason.RecreatedAfterReset, Finisher));
+        _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "RunOutcomeRecreated");
+        store.Runs.TryGet(token, out _).Should().BeFalse("the end got its reply");
+    }
+
+    [Fact]
     [Trait("Req", "TECH-130")]
     [Trait("Req", "REQ-521")]
     public async Task AClaim_ForgetsTheRunsWhoseLeaseEndedMoreThanADayAgo_AndKeepsTheOthers()
