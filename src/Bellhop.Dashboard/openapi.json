@@ -970,6 +970,102 @@
           }
         }
       }
+    },
+    "/store/reset": {
+      "get": {
+        "operationId": "getStoreReset",
+        "summary": "The reset of the store's data that a node detected and recorded, acknowledged or not",
+        "description": "A store that records resets, such as the Redis store after a flush or a restore from an older copy, keeps the latest reset a node detected until an operator acknowledges it. Until then, runtime state the reset erased may be missing unnoticed: runtime-defined recurring jobs, the maintenance pause, queue pauses, runtime throttle limits and recurring-job pauses are back at their defaults, and every node using the store reports Degraded. A later reset replaces the record. A store that records no resets answers reset null. The store is read for each request.",
+        "responses": {
+          "200": {
+            "description": "The recorded reset; null when the store records none, or records no resets at all.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreResetRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/store/reset/acknowledge": {
+      "post": {
+        "operationId": "acknowledgeStoreReset",
+        "summary": "Acknowledge the recorded store reset",
+        "description": "Records the reset named by resetAt as acknowledged, once what it erased has been reviewed and set again, so the nodes stop reporting Degraded for it. The body names the reset the operator saw, as the read answered it: when the store has recorded a later reset since, nothing is acknowledged, so that reset can be reviewed first. Acknowledging an acknowledged reset changes nothing and answers it as it is, so the request is safe to send twice. It needs only the store: the serving node needs neither the client nor the worker.",
+        "requestBody": {
+          "required": true,
+          "description": "The reset to acknowledge.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreResetAt"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The reset, acknowledged by this request or before it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoreResetRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BodyRefused"
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/OperateForbidden"
+          },
+          "404": {
+            "description": "The store records no reset, so nothing was acknowledged.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store records a later reset than the one named, so nothing was acknowledged: read it, review it and acknowledge that one; or the store records no resets, so it does not support this action and nothing was changed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "$ref": "#/components/responses/BodyTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/NotJson"
+          },
+          "503": {
+            "$ref": "#/components/responses/ActionUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3009,6 +3105,71 @@
           }
         }
       },
+      "StoreResetRecord": {
+        "type": "object",
+        "description": "The reset the store records.",
+        "additionalProperties": false,
+        "required": [
+          "reset"
+        ],
+        "properties": {
+          "reset": {
+            "description": "The latest reset a node detected; null when the store records none.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoreReset"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "StoreReset": {
+        "type": "object",
+        "description": "A reset of the store's data that a node detected, such as a Redis flush.",
+        "additionalProperties": false,
+        "required": [
+          "resetAt",
+          "acknowledged",
+          "acknowledgedAt"
+        ],
+        "properties": {
+          "resetAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the reset was detected, in UTC by the store's clock, to the microsecond. It names the reset: send it as given to acknowledge it."
+          },
+          "acknowledged": {
+            "type": "boolean",
+            "description": "Whether an operator acknowledged it; while not, every node using the store reports Degraded."
+          },
+          "acknowledgedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was acknowledged, in UTC by the store's clock; null while it is not."
+          }
+        }
+      },
+      "StoreResetAt": {
+        "type": "object",
+        "description": "The reset an acknowledgement is for.",
+        "additionalProperties": false,
+        "required": [
+          "resetAt"
+        ],
+        "properties": {
+          "resetAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The resetAt of the reset to acknowledge, as GET store/reset answered it: ISO 8601 with its offset or Z. A time that is not the recorded reset's to the microsecond names another reset."
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "description": "An RFC 9457 problem.",
@@ -3113,7 +3274,7 @@
         }
       },
       "ActionUnavailable": {
-        "description": "The Bellhop node has not finished starting or is not running; it registers neither the client nor the worker (AddClient() or AddWorker()), which every action but a notification test needs; the registered IRecurringJobManager is not Bellhop's own, so a schedule cannot be edited through it; the host is stopping; or the store failed, in which case the action may or may not have been made. The detail says which, and never carries the store's error.",
+        "description": "The Bellhop node has not finished starting or is not running; it registers neither the client nor the worker (AddClient() or AddWorker()), which every action but a notification test and a store reset acknowledgement needs; the registered IRecurringJobManager is not Bellhop's own, so a schedule cannot be edited through it; the host is stopping; or the store failed, in which case the action may or may not have been made. The detail says which, and never carries the store's error.",
         "content": {
           "application/problem+json": {
             "schema": {

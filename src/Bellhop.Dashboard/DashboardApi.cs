@@ -55,6 +55,7 @@ internal static class DashboardApi
         var deadLetters = new DashboardDeadLetters(actions);
         var queues = new DashboardQueues(reads, actions);
         var notifications = new DashboardNotifications(reads, actions, services.GetRequiredService<NodeIdentity>().Id);
+        var storeReset = new DashboardStoreReset(reads, actions);
         endpoints.Map(HttpMethods.Get, Prefix + "/overview", DashboardPermission.View, overview.WriteAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/events", DashboardPermission.View, events.StreamAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/jobs", DashboardPermission.View, jobs.WriteListAsync);
@@ -71,6 +72,8 @@ internal static class DashboardApi
         endpoints.Map(HttpMethods.Post, Prefix + "/queues/resume", DashboardPermission.Operate, queues.ResumeAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/notifications", DashboardPermission.View, notifications.WriteAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/notifications/test", DashboardPermission.Operate, notifications.TestAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/store/reset", DashboardPermission.View, storeReset.WriteAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/store/reset/acknowledge", DashboardPermission.Operate, storeReset.AcknowledgeAsync);
         DashboardAssets.Map(endpoints);
     }
 
