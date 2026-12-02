@@ -55,7 +55,8 @@ internal static class ConformanceRun
 
     private static Type InMemoryClassOf(Type suite)
     {
-        var derived = typeof(ConformanceRun).Assembly.GetTypes().Where(t => !t.IsAbstract && t.BaseType == suite).ToList();
+        // Only public classes are xUnit test classes; a test may derive a suite privately to call its methods directly.
+        var derived = typeof(ConformanceRun).Assembly.GetTypes().Where(t => t.IsPublic && !t.IsAbstract && t.BaseType == suite).ToList();
         return derived.Count == 1
             ? derived[0]
             : throw new InvalidOperationException($"Bellhop.Tests has {derived.Count} classes that run {suite.Name} on the in-memory store, not one.");
