@@ -190,6 +190,17 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             ["another-token", "10", "", "1", "4", "4:line"], "NOTHELD"),
         ["set-job-progress, the run's job"] = (RedisScripts.SetJobProgress, ProcessingJob, [Job1], [Token1, "0.5", "1", "half way"], "1"),
         ["set-job-progress, another token"] = (RedisScripts.SetJobProgress, ProcessingJob, [Job1], ["another-token", "0.5", "", ""], "0"),
+        ["set-index-entry, an entry added"] = (RedisScripts.SetIndexEntry, (_, _) => Task.CompletedTask,
+            ["{default}:index:customer:42", Job1 + ":entries"], ["add", Id1, "1", "index:customer:42"], "1"),
+        ["set-index-entry, an entry removed that was never there"] = (RedisScripts.SetIndexEntry, (_, _) => Task.CompletedTask,
+            ["{default}:index:customer:42", Job1 + ":entries"], ["remove", Id1, "1", "index:customer:42"], "0"),
+        ["add-job-tag, a tag added by the run"] = (RedisScripts.AddJobTag, ProcessingJob,
+            [Job1, "{default}:index:tag:vip", Job1 + ":entries"], [Token1, "", "3:vip", Id1, "index:tag:vip"], "1"),
+        ["add-job-tag, tags changed since they were read"] = (RedisScripts.AddJobTag, async (db, p) =>
+        {
+            await ProcessingJob(db, p);
+            await db.HashSetAsync(p + Job1, "tags", "4:team");
+        }, [Job1, "{default}:index:tag:vip", Job1 + ":entries"], [Token1, "", "3:vip", Id1, "index:tag:vip"], "STALE"),
     };
 
     private const string AfterFrom = "16:1796193056000000" + "5:node1" + "2:13" + "~~~";

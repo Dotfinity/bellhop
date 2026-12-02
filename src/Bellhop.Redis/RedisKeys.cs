@@ -132,6 +132,9 @@ internal sealed class RedisKeys
     /// <summary>The Unroutable jobs of a job name, by sequence.</summary>
     public RedisKey Unroutable(string name) => Namespace("unroutable:" + RedisText.Part(name));
 
+    /// <summary>The secondary index set of an index and a value, by sequence.</summary>
+    public RedisKey Index(string index, string value) => Namespace(IndexEntry(index, value));
+
     /// <summary>The string that names the active job holding a unique key.</summary>
     public RedisKey Unique(string key) => Namespace("unique:" + RedisText.Part(key));
 

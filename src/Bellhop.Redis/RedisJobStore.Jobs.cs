@@ -168,7 +168,7 @@ internal sealed partial class RedisJobStore
         var first = 0;
         for (var slot = 1; slot <= slots; slot++)
         {
-            var id = IdOf(based + slot);
+            var id = _ids.IdOf(based + slot);
             var position = call.KeyAtEnd(_keys.Job(id));
             call.KeyAtEnd(_keys.History(id));
             call.KeyAtEnd(_keys.Entries(id));
@@ -265,10 +265,6 @@ internal sealed partial class RedisJobStore
             call.Add(entry);
         }
     }
-
-    /// <summary>The id of the namespace's job with the sequence number: 19 digits, then the namespace but in the default one.</summary>
-    private string IdOf(long sequence) =>
-        sequence.ToString("D19", CultureInfo.InvariantCulture) + (_namespace == StoreNamespace.Default ? "" : "-" + _namespace);
 
     private static JobCreation Creation(string result) => result[..2] switch
     {

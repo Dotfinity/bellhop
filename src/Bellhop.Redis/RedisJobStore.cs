@@ -56,6 +56,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
 
     private readonly RedisConnection _connection;
     private readonly RedisKeys _keys;
+    private readonly RedisJobIds _ids;
     private readonly string _namespace;
     private readonly string _keyPrefix;
     private readonly TimeProvider _timeProvider;
@@ -119,6 +120,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
         _connection = connection;
         _keyPrefix = options.KeyPrefix;
         _keys = new RedisKeys(options.KeyPrefix, namespaceName);
+        _ids = new RedisJobIds(namespaceName);
         _namespace = namespaceName;
         _timeProvider = timeProvider;
         _timeOffset = timeOffset ?? new RedisTimeOffset();

@@ -144,10 +144,6 @@ internal sealed partial class RedisJobStore
         throw NotRunningJobs();
 
     /// <inheritdoc/>
-    public Task<bool> AddJobTagAsync(JobId jobId, string leaseToken, string tag, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
     public Task<NotificationDelivery?> CreateRuleNotificationDeliveryAsync(string leaseToken, NotificationFiring firing, CancellationToken ct) =>
         throw NotRunningJobs();
 
@@ -157,21 +153,5 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<bool> AddAsync(JobId jobId, string index, string value, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<bool> RemoveAsync(JobId jobId, string index, string value, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<JobId>> QueryAsync(string index, string value, JobIndexPage page, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<long> CountAsync(string index, string value, CancellationToken ct) =>
         throw NotRunningJobs();
 }

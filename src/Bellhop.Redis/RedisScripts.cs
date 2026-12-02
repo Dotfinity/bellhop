@@ -63,11 +63,18 @@ internal static class RedisScripts
     /// <summary>Replaces a held job's progress.</summary>
     public static RedisScript SetJobProgress { get; } = Load("set-job-progress");
 
+    /// <summary>Adds or removes one secondary index entry.</summary>
+    public static RedisScript SetIndexEntry { get; } = Load("set-index-entry");
+
+    /// <summary>Adds a tag to a held job and files it under the tag.</summary>
+    public static RedisScript AddJobTag { get; } = Load("add-job-tag");
+
     /// <summary>Every script, for the checks that read them all.</summary>
     public static IReadOnlyList<RedisScript> All { get; } =
     [
         MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, DeleteJob,
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
+        SetIndexEntry, AddJobTag,
     ];
 
     private static RedisScript Load(string name, bool spansSharedTag = false)
