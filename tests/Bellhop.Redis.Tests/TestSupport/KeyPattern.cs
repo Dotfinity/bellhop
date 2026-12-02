@@ -22,8 +22,9 @@ internal sealed record KeyPattern(string Pattern, string Type, string Holds)
 
     /// <summary>
     /// The pattern as a regular expression for the keys under <paramref name="prefix"/>: <c>&lt;prefix&gt;</c> is the prefix,
-    /// <c>&lt;namespace&gt;</c> a valid namespace, any other placeholder one or more characters other than a brace; the
-    /// braces written in the pattern are the hash tag's, and every other character stands for itself.
+    /// <c>&lt;namespace&gt;</c> a valid namespace, any other placeholder an encoded key part: one or more characters other
+    /// than a brace or a colon. The braces written in the pattern are the hash tag's, and every other character stands
+    /// for itself.
     /// </summary>
     public Regex ToRegex(string prefix)
     {
@@ -39,7 +40,7 @@ internal sealed record KeyPattern(string Pattern, string Type, string Holds)
                 {
                     "prefix" => Regex.Escape(prefix),
                     "namespace" => NamespaceExpression,
-                    _ => "[^{}]+",
+                    _ => "[^{}:]+",
                 });
                 i = end + 1;
                 continue;

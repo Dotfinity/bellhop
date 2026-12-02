@@ -86,6 +86,8 @@ public sealed class KeyLayoutTests
     [InlineData("q:{default}:job:1", "hash", "matches no pattern")]
     [InlineData("p:{default}:job:", "hash", "matches no pattern")]
     [InlineData("p:{default}:job:{x}", "hash", "matches no pattern")]
+    [InlineData("p:{default}:queue:a:working:b:ready", "list", "matches no pattern")]
+    [InlineData("p:{default}:queue:a%3Aworking%3Ab:ready", "list", null)]
     [InlineData("p:{default}:store", "hash", "matches no pattern")]
     public void LayoutCheck_AcceptsADocumentedKeyOfItsType_AndRefusesEveryOther(string key, string type, string? problem)
     {
