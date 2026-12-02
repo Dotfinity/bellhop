@@ -5,7 +5,8 @@ using StackExchange.Redis;
 namespace Bellhop.Redis;
 
 /// <summary>
-/// The gate every store call passes to reach the server: a call goes through only once the store has checked the server
+/// The gate every command of the store passes to reach the server, except the wake-up subscriptions, which the client
+/// restores by itself on its subscription connection: a call goes through only once the store has checked the server
 /// on the current connection (<see cref="RedisServerProbe"/>), and the first call after every lost connection or change
 /// of roles checks it again.
 /// </summary>

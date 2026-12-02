@@ -30,9 +30,11 @@ namespace Bellhop.Redis;
 /// checks that its node still holds the lock before it records its version.
 /// </para>
 /// <para>
-/// Every call goes through <see cref="RedisReadiness"/>, which checks the server on each connection before the first call
-/// on it: HELLO and INFO identify it, and a trivial script probes scripting. A starting node refuses a server without
-/// scripting or with an evicting maxmemory-policy; what else the check finds is logged.
+/// Every command the store sends goes through <see cref="RedisReadiness"/>, which checks the server on each connection
+/// before the first command on it: HELLO and INFO identify it, and a trivial script probes scripting. The one exception
+/// is the wake-up subscriptions (<see cref="RedisWakeups"/>), on the subscription connection, which the client restores
+/// by itself. A starting node refuses a server without scripting or with an evicting maxmemory-policy; what else the
+/// check finds is logged.
 /// </para>
 /// </remarks>
 internal sealed partial class RedisJobStore : IJobStore, IServerStore, IAsyncDisposable, IDisposable
@@ -171,7 +173,7 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IAsyncDis
     /// <summary>The connection, for the checks of which multiplexer the store uses.</summary>
     internal RedisConnection Connection => _connection;
 
-    /// <summary>The gate every call passes, which checks the server on each connection.</summary>
+    /// <summary>The gate every command but the wake-up subscriptions passes, which checks the server on each connection.</summary>
     internal RedisReadiness Readiness => _readiness;
 
     /// <inheritdoc/>
