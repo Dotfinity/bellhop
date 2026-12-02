@@ -6,6 +6,7 @@
     <Project Path="src/Bellhop.EntityFrameworkCore/Bellhop.EntityFrameworkCore.csproj" />
     <Project Path="src/Bellhop.PostgreSql/Bellhop.PostgreSql.csproj" />
     <Project Path="src/Bellhop.Redis/Bellhop.Redis.csproj" />
+    <Project Path="src/Bellhop.Sqlite/Bellhop.Sqlite.csproj" />
     <Project Path="src/Bellhop.Storage.Conformance/Bellhop.Storage.Conformance.csproj" />
     <Project Path="src/Bellhop.Testing/Bellhop.Testing.csproj" />
   </Folder>

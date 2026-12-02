@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <PackageId>Bellhop.Sqlite</PackageId>
+    <RootNamespace>Bellhop.Sqlite</RootNamespace>
+    <Description>The SQLite store for Bellhop, selected with bellhop.UseSqlite(connectionString): plain ADO.NET over Microsoft.Data.Sqlite, for development and small deployments that run a single node, with its tables created and upgraded at startup by embedded migrations.</Description>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+
+  <!-- An application that installs only this package gets the core's analyzers too: NuGet keeps them back by default. -->
+  <ItemGroup>
+    <ProjectReference Include="..\Bellhop\Bellhop.csproj" PrivateAssets="contentfiles;build" />
+  </ItemGroup>
+
+  <!-- The migrations ship inside the assembly, so a node migrates with no file from outside the package. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations\*.sql" LogicalName="Bellhop.Sqlite.Migrations.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Bellhop.Sqlite.Tests" />
+  </ItemGroup>
+
+</Project>

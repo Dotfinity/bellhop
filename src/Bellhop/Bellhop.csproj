@@ -41,6 +41,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Bellhop.Tests" />
     <InternalsVisibleTo Include="Bellhop.PostgreSql.Tests" />
+    <InternalsVisibleTo Include="Bellhop.Sqlite.Tests" />
     <InternalsVisibleTo Include="Bellhop.EntityFrameworkCore.Tests" />
     <InternalsVisibleTo Include="Bellhop.Redis.Tests" />
     <!-- First-party packages pin each other exactly, so the dashboard always runs against this build's internals. -->
@@ -49,6 +50,7 @@
     <InternalsVisibleTo Include="Bellhop.EntityFrameworkCore" />
     <InternalsVisibleTo Include="Bellhop.PostgreSql" />
     <InternalsVisibleTo Include="Bellhop.Redis" />
+    <InternalsVisibleTo Include="Bellhop.Sqlite" />
     <InternalsVisibleTo Include="Bellhop.Storage.Conformance" />
     <InternalsVisibleTo Include="Bellhop.Testing" />
   </ItemGroup>
