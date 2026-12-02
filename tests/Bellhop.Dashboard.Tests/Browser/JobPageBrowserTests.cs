@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Bellhop.Jobs;
 using Bellhop.Storage;
+using Bellhop.Tests.TestSupport;
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
 
@@ -11,8 +13,9 @@ namespace Bellhop.Dashboard.Tests.Browser;
 /// <summary>
 /// A job's detail page in a browser: its payload, timeline, attempts (an interrupted one marked), parameters and trace
 /// id; its captured log grouped by attempt with the cut marked, and its latest progress, markup in them shown as text;
-/// a job without them; links to its parent and children that land on their pages; an unknown job; and a state change
-/// shown in the timeline without a reload.
+/// a job without them; links to its parent and children that land on their pages; an unknown job; a state change
+/// shown in the timeline without a reload; lines and progress arriving while the page is open, over the job's stream or
+/// by polling; the search of the log, which finds no unmasked [Sensitive] value; and a job deleted while its page is open.
 /// </summary>
 public sealed class JobPageBrowserTests(BrowserFixture browser)
 {
@@ -20,6 +23,8 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
     private const string NoProgress = "No progress was reported for this job.";
     private const string Truncated =
         "The log was cut here: later lines were not kept, because it reached its size limit or they could not be stored.";
+
+    private static readonly LocatorAssertionsToHaveJSPropertyOptions ToHaveValue = new() { Timeout = DashboardPages.Timeout };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -292,6 +297,243 @@ public sealed class JobPageBrowserTests(BrowserFixture browser)
         {
             polls.Should().NotBeEmpty();
         }
+    }
+
+    /// <summary>How the page gets the job's updates: its stream, or polling where the stream is unavailable.</summary>
+    public static TheoryData<string> JobTransports => ["stream", "no EventSource", "stream refused"];
+
+    [Theory]
+    [MemberData(nameof(JobTransports))]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-315")]
+    public async Task WhileThePageIsOpen_ALineWrittenAndAProgressReported_ShowWithoutAReload(string transport)
+    {
+        await using var host = await BrowserHost.StartAsync();
+        var (id, run) = await ProcessingAsync(host, Line("the export started"));
+        (await host.Store.SetJobProgressAsync(id, run.LeaseToken, 0.2, "starting", Ct)).Should().BeTrue();
+        await using var context = await browser.NewContextAsync();
+        await RefuseStreamAsync(context, transport);
+        var page = await context.NewPageAsync();
+        var errors = Errors(page);
+        var navigations = Navigations(page);
+        var (reads, streams) = JobRequests(page);
+        await page.GotoAsync(JobUrl(host, id));
+        await Expect(LogLines(page)).ToHaveCountAsync(1, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
+        await Expect(page.GetByTestId("job-progress-bar")).ToHaveJSPropertyAsync("value", 0.2, ToHaveValue);
+
+        await AppendAsync(host, id, run, Line("the export wrote 500 rows"));
+
+        await Expect(LogLines(page)).ToHaveCountAsync(2, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
+        await Expect(LogLines(page).Last.Locator(":scope > p")).ToHaveTextAsync("the export wrote 500 rows");
+
+        (await host.Store.SetJobProgressAsync(id, run.LeaseToken, 0.7, "most of the rows", Ct)).Should().BeTrue();
+
+        await Expect(page.GetByTestId("job-progress-bar")).ToHaveJSPropertyAsync("value", 0.7, ToHaveValue);
+        await Expect(page.GetByTestId("job-progress-message")).ToHaveTextAsync("most of the rows");
+        await Expect(page.GetByTestId("job-progress")).ToContainTextAsync("70%");
+        navigations().Should().Be(1, "the page was not reloaded");
+        if (transport == "stream")
+        {
+            reads.Should().BeEmpty("the job came on its stream, not by reading its detail");
+            streams.Should().ContainSingle("the page opened the job's stream once and kept it");
+        }
+        else
+        {
+            reads.Should().NotBeEmpty("where the stream is unavailable, the page reads the job's detail");
+        }
+
+        await Expect(page.GetByTestId("job-error")).ToHaveCountAsync(0);
+
+        // The browser reports the refused stream's 503 itself; nothing else may fail.
+        errors.Where(e => transport != "stream refused" || !e.Contains("503", StringComparison.Ordinal)).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "INV-126")]
+    public async Task TheSearch_ShowsOnlyTheLinesContainingTheText_WithoutCase_InTheirMessageCategoryPropertiesOrException_AndSaysHowMany()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        var (id, run) = await ProcessingAsync(
+            host,
+            Line("Exporting rows", properties: [new("Customer", "ACME-42")]),
+            Line("the mail server is slow", category: "Mail.Client"),
+            Line("the send failed", exception: "System.TimeoutException: the Gateway timed out"));
+        await using var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+        await page.GotoAsync(JobUrl(host, id));
+        await Expect(LogLines(page)).ToHaveCountAsync(3, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
+        await Expect(SearchStatus(page)).ToHaveTextAsync("");
+
+        foreach (var (search, shown, status) in new (string, string[], string)[]
+        {
+            ("acme", ["Exporting rows"], "1 of 3 lines contain “acme”."),
+            ("customer", ["Exporting rows"], "1 of 3 lines contain “customer”."),
+            ("MAIL.client", ["the mail server is slow"], "1 of 3 lines contain “MAIL.client”."),
+            ("gateway", ["the send failed"], "1 of 3 lines contain “gateway”."),
+            ("THE", ["the mail server is slow", "the send failed"], "2 of 3 lines contain “THE”."),
+            ("no such text", [], "No line contains “no such text”."),
+        })
+        {
+            await Search(page).FillAsync(search);
+
+            await Expect(SearchStatus(page)).ToHaveTextAsync(status);
+            await Expect(LogLines(page)).ToHaveCountAsync(shown.Length);
+            (await LogLines(page).Locator(":scope > p").AllInnerTextsAsync()).Should().Equal(shown, "the lines that contain \"{0}\", in any case", search);
+        }
+
+        await Search(page).FillAsync("acme");
+        await AppendAsync(host, id, run, truncated: true, Line("ACME's invoice was sent"), Line("an unrelated line"));
+
+        await Expect(SearchStatus(page)).ToHaveTextAsync("2 of 5 lines contain “acme”.", new LocatorAssertionsToHaveTextOptions { Timeout = DashboardPages.Timeout });
+        (await LogLines(page).Locator(":scope > p").AllInnerTextsAsync()).Should().Equal(
+            ["Exporting rows", "ACME's invoice was sent"], "a line that arrives while the search is typed shows when it matches");
+        await Expect(page.GetByTestId("job-log-truncated")).ToBeVisibleAsync(DashboardPages.Visible);
+
+        (await host.Store.MarkJobSucceededAsync(id, run.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        await Expect(page.GetByTestId("job-state")).ToHaveAttributeAsync("data-state", "succeeded", DashboardPages.Attribute);
+        await Search(page).FillAsync("");
+
+        await Expect(LogLines(page)).ToHaveCountAsync(5);
+        await Expect(SearchStatus(page)).ToHaveTextAsync("");
+        await Expect(page.GetByTestId("job-log-truncated")).ToBeVisibleAsync();
+        (await page.EvaluateAsync<bool>(
+            """
+            () => {
+              const lines = document.querySelectorAll("[data-testid=job-log-line]");
+              const cut = document.querySelector("[data-testid=job-log-truncated]");
+              return (lines[lines.length - 1].compareDocumentPosition(cut) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+            }
+            """)).Should().BeTrue("the finished job shows every line, then the cut");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "INV-124")]
+    public async Task SearchingForAnUnmaskedSensitiveValue_FindsNothing_WhileTheLineShowsTheMaskInItsPlace()
+    {
+        const string Key = "brw-key-5d1e";
+        await using var host = await BrowserHost.StartAsync(bellhop: b => b.AddSensitiveJobs(new SensitiveScript()));
+        var payload = JsonSerializer.Serialize(new SensitiveJob("browser", "visible-name", Key, 70123, new SensitiveLogin("visible-user", "brw-pw-77")));
+        var id = (await host.Store.CreateJobAsync(new NewJob(SensitiveJob.StoredName, payload, "default"), "client", Ct)).JobId;
+        var run = (await host.Store.ClaimJobByIdAsync(id, "node-a", TimeSpan.FromHours(1), Ct)).Claimed!;
+        await AppendAsync(host, id, run, Line($"charging with {Key}", properties: [new("Key", Key)]), Line("visible-user signed in"));
+        await using var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+        await page.GotoAsync(JobUrl(host, id));
+        await Expect(LogLines(page)).ToHaveCountAsync(2, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
+
+        await Search(page).FillAsync(Key);
+
+        await Expect(SearchStatus(page)).ToHaveTextAsync($"No line contains “{Key}”.");
+        await Expect(LogLines(page)).ToHaveCountAsync(0);
+
+        await Search(page).FillAsync("charging");
+
+        await Expect(LogLines(page)).ToHaveCountAsync(1);
+        await Expect(LogLines(page).First.Locator(":scope > p")).ToHaveTextAsync("charging with ***");
+        (await LogLines(page).First.Locator("ul[aria-label=Properties] li").AllInnerTextsAsync()).Should().Equal(["Key=***"]);
+        (await page.Locator("body").InnerTextAsync()).Should().NotContain(Key, "the value is on no part of the page");
+
+        await Search(page).FillAsync("brw-");
+        await Expect(SearchStatus(page)).ToHaveTextAsync("No line contains “brw-”.", new LocatorAssertionsToHaveTextOptions { Timeout = DashboardPages.Timeout });
+    }
+
+    [Theory]
+    [MemberData(nameof(JobTransports))]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-309")]
+    public async Task AJobDeletedWhileItsPageIsOpen_EndsInJobNotFound(string transport)
+    {
+        await using var host = await BrowserHost.StartAsync();
+        var id = await host.InStateAsync(JobState.Succeeded);
+        await using var context = await browser.NewContextAsync();
+        await RefuseStreamAsync(context, transport);
+        var page = await context.NewPageAsync();
+        await page.GotoAsync(JobUrl(host, id));
+        await Expect(DashboardPages.Detail(page)).ToHaveAttributeAsync("data-job-id", id.Value, DashboardPages.Attribute);
+
+        (await host.Store.DeleteJobAsync(id, "operator", Ct)).Should().NotBeNull();
+
+        await Expect(page.GetByTestId("job-not-found")).ToBeVisibleAsync(DashboardPages.Visible);
+        (await page.GetByTestId("job-not-found").InnerTextAsync()).Should().Contain(JobsApiChecks.UnknownJob);
+        await Expect(DashboardPages.Detail(page)).ToHaveCountAsync(0);
+    }
+
+    private static ILocator LogLines(IPage page) => page.GetByTestId("job-logs").GetByTestId("job-log-line");
+
+    private static ILocator Search(IPage page) => page.GetByTestId("job-log-search");
+
+    private static ILocator SearchStatus(IPage page) => page.GetByTestId("job-log-search-status");
+
+    private static JobLogLine Line(
+        string message, string category = "Billing.Export", IReadOnlyList<KeyValuePair<string, string?>>? properties = null, string? exception = null) => new()
+        {
+            At = new DateTimeOffset(2026, 11, 10, 9, 0, 0, TimeSpan.Zero),
+            Level = exception is null ? Microsoft.Extensions.Logging.LogLevel.Information : Microsoft.Extensions.Logging.LogLevel.Error,
+            Category = category,
+            Message = message,
+            Properties = properties ?? [],
+            Exception = exception,
+            Attempt = 1,
+        };
+
+    /// <summary>A job claimed through the store under a lease no test outlasts, whose run appended <paramref name="lines"/>.</summary>
+    private static async Task<(JobId Id, ClaimedJob Run)> ProcessingAsync(BrowserHost host, params JobLogLine[] lines)
+    {
+        var id = (await host.Store.CreateJobAsync(new NewJob("PlainJob", "{}", $"q-{Guid.NewGuid():N}"), "client", Ct)).JobId;
+        var run = (await host.Store.ClaimJobByIdAsync(id, "node-a", TimeSpan.FromHours(1), Ct)).Claimed!;
+        await AppendAsync(host, id, run, lines);
+        return (id, run);
+    }
+
+    private static Task AppendAsync(BrowserHost host, JobId id, ClaimedJob run, params JobLogLine[] lines) => AppendAsync(host, id, run, false, lines);
+
+    private static async Task AppendAsync(BrowserHost host, JobId id, ClaimedJob run, bool truncated, params JobLogLine[] lines) =>
+        (await host.Store.AppendJobLogAsync(id, run.LeaseToken, new JobLogAppend { Lines = lines, Truncated = truncated, Limit = 1024 * 1024 }, Ct))
+            .Should().Be(truncated ? JobLogAppendOutcome.Truncated : JobLogAppendOutcome.Appended);
+
+    /// <summary>Makes the job's stream unavailable as <paramref name="transport"/> says, so the page has to poll.</summary>
+    private static async Task RefuseStreamAsync(IBrowserContext context, string transport)
+    {
+        switch (transport)
+        {
+            case "no EventSource":
+                await context.AddInitScriptAsync("delete window.EventSource;");
+                break;
+            case "stream refused":
+                await context.RouteAsync("**/api/jobs/*/events", route => route.FulfillAsync(new RouteFulfillOptions { Status = 503 }));
+                break;
+        }
+    }
+
+    /// <summary>The page's reads of a job's detail and the job streams it opened, as they are requested.</summary>
+    private static (ConcurrentQueue<string> Reads, ConcurrentQueue<string> Streams) JobRequests(IPage page)
+    {
+        var reads = new ConcurrentQueue<string>();
+        var streams = new ConcurrentQueue<string>();
+        page.Request += (_, request) =>
+        {
+            var path = new Uri(request.Url).AbsolutePath;
+            if (path.Contains("/api/jobs/", StringComparison.Ordinal))
+            {
+                (path.EndsWith("/events", StringComparison.Ordinal) ? streams : reads).Enqueue(request.Url);
+            }
+        };
+        return (reads, streams);
+    }
+
+    private static Func<int> Navigations(IPage page)
+    {
+        var navigations = 0;
+        page.FrameNavigated += (_, frame) =>
+        {
+            if (frame == page.MainFrame)
+            {
+                Interlocked.Increment(ref navigations);
+            }
+        };
+        return () => Volatile.Read(ref navigations);
     }
 
     private static string JobUrl(BrowserHost host, JobId id) => host.DashboardUrl + "#/jobs/" + id.Value;

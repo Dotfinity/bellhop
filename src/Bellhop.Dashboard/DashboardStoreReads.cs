@@ -43,8 +43,7 @@ internal sealed class DashboardStoreReads(string path, NodeStore node, TimeProvi
         using var reading = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
         try
         {
-            var store = node.Current ?? throw new StoreUnavailableException(NotRunning, null);
-            await serve(store, reading.Token).ConfigureAwait(false);
+            await serve(CurrentStore(), reading.Token).ConfigureAwait(false);
         }
         catch (StoreUnavailableException exception)
         {
@@ -61,26 +60,42 @@ internal sealed class DashboardStoreReads(string path, NodeStore node, TimeProvi
         }
     }
 
+    /// <summary>The running node's store, for a read that outlasts <see cref="ServeAsync"/>'s, such as a stream's.</summary>
+    /// <exception cref="StoreUnavailableException">The node is not running.</exception>
+    public IJobStore CurrentStore() => node.Current ?? throw new StoreUnavailableException(NotRunning, null);
+
     /// <summary>
     /// Answers with the JSON <paramref name="write"/> produces, or 500 when it throws, as it does for a value from a
     /// third-party store or a newer node that this dashboard has no name for.
     /// </summary>
     public async Task RespondAsync(HttpContext context, Action<Utf8JsonWriter> write, int statusCode = StatusCodes.Status200OK)
     {
-        ReadOnlyMemory<byte> json;
-        try
+        if (TrySerialize(write) is not { } json)
         {
-            json = DashboardResponses.Serialize(write);
-        }
-        catch (Exception exception)
-        {
-            DashboardLog.JobsWriteFailed(logger, _display, exception);
-            await DashboardResponses.ProblemAsync(context, StatusCodes.Status500InternalServerError, WriteFailed).ConfigureAwait(false);
+            await WriteFailedAsync(context).ConfigureAwait(false);
             return;
         }
 
         await DashboardResponses.JsonAsync(context, json, statusCode).ConfigureAwait(false);
     }
+
+    /// <summary>The JSON <paramref name="write"/> produces; null, logged, when it throws, as <see cref="RespondAsync"/> says.</summary>
+    public ReadOnlyMemory<byte>? TrySerialize(Action<Utf8JsonWriter> write)
+    {
+        try
+        {
+            return DashboardResponses.Serialize(write);
+        }
+        catch (Exception exception)
+        {
+            DashboardLog.JobsWriteFailed(logger, _display, exception);
+            return null;
+        }
+    }
+
+    /// <summary>The 500 a read the dashboard cannot show answers, once <see cref="TrySerialize"/> has logged why.</summary>
+    public static Task WriteFailedAsync(HttpContext context) =>
+        DashboardResponses.ProblemAsync(context, StatusCodes.Status500InternalServerError, WriteFailed);
 
     /// <exception cref="StoreUnavailableException">The store could not be read; the failure is logged.</exception>
     public async Task<T> ReadAsync<T>(Func<CancellationToken, Task<T>> read, CancellationToken ct)

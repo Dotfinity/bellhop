@@ -100,10 +100,7 @@ public sealed class SensitivePayloadPropertyTests
 
                 foreach (var path in Paths(app, id))
                 {
-                    using var response = await app.GetAsync(path);
-                    var body = await response.Content.ReadAsStringAsync(Ct);
-                    response.StatusCode.Should().Be(HttpStatusCode.OK, path);
-                    SecretScan.Find(ResponseTexts.Of(body), all).Should().BeEmpty("GET {0} shows no [Sensitive] value", path);
+                    SecretScan.Find(ResponseTexts.Of(await app.ShownAsync(path)), all).Should().BeEmpty("GET {0} shows no [Sensitive] value", path);
                 }
 
                 var payload = await PayloadAsync(app, id);
@@ -165,7 +162,7 @@ public sealed class SensitivePayloadPropertyTests
 
     private static List<string> Paths(TestApp app, JobId id) =>
         [.. DashboardAccessTests.Classify(app.DashboardEndpoints(), new Dictionary<string, string> { [DashboardJobs.IdParameter] = id.Value })
-            .Where(e => e.Method == HttpMethod.Get && !e.Path.EndsWith("/api/events", StringComparison.Ordinal))
+            .Where(e => e.Method == HttpMethod.Get)
             .Select(e => e.Path)
             .Concat([$"{TestApp.Path}/api/jobs?state=deadLettered", $"{TestApp.Path}/api/jobs?name={nameof(ShapeJob)}"])];
 

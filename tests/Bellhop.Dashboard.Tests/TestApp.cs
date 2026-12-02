@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.Net;
 using Bellhop.Hosting;
+using Bellhop.Jobs;
 using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
@@ -163,6 +165,38 @@ internal sealed class TestApp : IAsyncDisposable
     /// <summary>Opens the dashboard's event stream and checks it is one.</summary>
     public async Task<EventStream> OpenStreamAsync(string path = Path + "/api/events", Principal? principal = null) =>
         await EventStream.FromAsync(await SendAsync(HttpMethod.Get, path, principal), path);
+
+    /// <summary>Opens the stream of <paramref name="id"/>'s live updates and checks it is one.</summary>
+    public Task<EventStream> OpenJobStreamAsync(JobId id, Principal? principal = null) =>
+        OpenStreamAsync($"{Path}/api/jobs/{Uri.EscapeDataString(id.Value)}/events", principal);
+
+    /// <summary>
+    /// What a GET of <paramref name="path"/> shows, which must answer 200, for a scan: its body; or, for an event stream,
+    /// the data of its first events, which hold everything it shows until something changes: the overview stream's
+    /// overview, a job stream's job and log events. The stream is closed once they are read.
+    /// </summary>
+    public async Task<string> ShownAsync(string path, Principal? principal = null)
+    {
+        if (!path.EndsWith("/events", StringComparison.Ordinal))
+        {
+            using var response = await GetAsync(path, principal);
+            var body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            response.StatusCode.Should().Be(HttpStatusCode.OK, "GET {0} answered {1}", path, body);
+            return body;
+        }
+
+        await using var stream = await OpenStreamAsync(path, principal);
+        string[] names = path.EndsWith("/api/events", StringComparison.Ordinal) ? ["overview"] : ["job", "log"];
+        var shown = new List<string>();
+        foreach (var name in names)
+        {
+            var message = await stream.NextEventAsync();
+            message.Event.Should().Be(name, "the stream at {0} opens with its {1} event", path, name);
+            shown.Add(message.Data!);
+        }
+
+        return string.Join(Environment.NewLine, shown);
+    }
 
     /// <summary>Every endpoint the dashboards of this app map, as the host serves them.</summary>
     public IReadOnlyList<RouteEndpoint> DashboardEndpoints() =>

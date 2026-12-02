@@ -228,16 +228,32 @@ public sealed class DashboardEndpointTests
         {
             var content = path.Value.GetProperty("get").GetProperty("responses").GetProperty("200").GetProperty("content");
             var mediaType = content.EnumerateObject().Should().ContainSingle(path.Name).Subject;
+            var requestPath = routeValues.Aggregate(path.Name, (p, v) => p.Replace("{" + v.Key + "}", v.Value, StringComparison.Ordinal));
             if (mediaType.Name == EventStream.ContentType)
             {
-                // The stream's events carry the Overview, so their data answers with its properties.
-                await using var stream = await app.OpenStreamAsync("/jobs/api" + path.Name);
-                ShouldMatch(await stream.NextOverviewAsync(), schemas.GetProperty("Overview"), schemas, path.Name + " overview event");
+                // Each event's data answers with the properties of its name's schema: the overview stream's first event is
+                // an overview, a job stream's a job and then a log.
+                (string Event, string Schema)[] first = path.Name == "/events"
+                    ? [("overview", "Overview")]
+                    : [("job", "JobStreamDetail"), ("log", "JobLogUpdate")];
+                await using var stream = await app.OpenStreamAsync("/jobs/api" + requestPath);
+                foreach (var (name, schema) in first)
+                {
+                    var message = await stream.ReadAsync();
+                    while (message.IsComment)
+                    {
+                        message = await stream.ReadAsync();
+                    }
+
+                    message.Event.Should().Be(name, path.Name);
+                    using var data = JsonDocument.Parse(message.Data!);
+                    ShouldMatch(data.RootElement, schemas.GetProperty(schema), schemas, $"{path.Name} {name} event");
+                }
+
                 continue;
             }
 
             mediaType.Name.Should().Be("application/json", path.Name);
-            var requestPath = routeValues.Aggregate(path.Name, (p, v) => p.Replace("{" + v.Key + "}", v.Value, StringComparison.Ordinal));
             var response = await Json.ReadAsync(await app.GetAsync("/jobs/api" + requestPath));
             ShouldMatch(response, Resolve(mediaType.Value.GetProperty("schema"), schemas), schemas, path.Name);
         }

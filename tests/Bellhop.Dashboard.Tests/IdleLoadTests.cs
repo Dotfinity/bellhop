@@ -108,6 +108,41 @@ public sealed class IdleLoadTests
         await stream.DisposeAsync();
     }
 
+    [Theory]
+    [MemberData(nameof(Closes))]
+    [Trait("Req", "NFR-11")]
+    [Trait("Req", "REQ-316")]
+    public async Task AnOpenJobStream_ReadsTheJobEachPollInterval_AndOnceTheServerSeesItClosed_NothingDoes(string close)
+    {
+        var requests = new InFlightRequests();
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient(), pipeline: a => a.Use(requests.CountAsync));
+        var id = await app.InStateAsync(JobState.Enqueued);
+        var stream = await app.App.OpenJobStreamAsync(id);
+        await stream.NextEventAsync("job");
+        await stream.NextEventAsync("log");
+        var opened = app.Store.JobReads;
+        opened.Should().Be(3, "the stream reads the job, its history and its children before it opens, as the detail does");
+        await Eventually.Async(() => app.Store.JobReads >= opened + 6, "the stream reads the job again each PollInterval", meanwhile: () => app.Clock.Advance(app.PollInterval));
+        requests.Stream!.Request.Path.Value.Should().EndWith($"/jobs/{id.Value}/events");
+
+        if (close == "connection lost")
+        {
+            requests.Stream!.Abort();
+        }
+        else
+        {
+            await stream.DisposeAsync();
+        }
+
+        await Eventually.Async(() => requests.Count == 0, "the server sees the stream closed");
+        var reads = app.Store.JobReads;
+        await RunWindowAsync(app);
+
+        app.Store.JobReads.Should().Be(reads, "nothing is open any more");
+        app.Store.JobCountReads.Should().Be(0, "a job's page reads no overview of its own");
+        await stream.DisposeAsync();
+    }
+
     /// <summary>Moves the apps' clocks through many PollIntervals, letting their background work run after each.</summary>
     private static async Task RunWindowAsync(params OverviewApp[] apps)
     {

@@ -49,6 +49,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _jobCountReads;
     private int _nodeReads;
     private int _jobReads;
+    private int _readsHeldNow;
     private int _notificationLeaseCalls;
     private int _dueDeliveryReads;
     private int _digestPasses;
@@ -273,6 +274,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     /// cancelled.
     /// </summary>
     public Task? HoldReads { get; set; }
+
+    /// <summary>The reads waiting on <see cref="HoldReads"/> now; one its call cancelled, or that went on, no longer counts.</summary>
+    public int ReadsHeldNow => Volatile.Read(ref _readsHeldNow);
 
     /// <summary>Replaces each job GetJobAsync reads, as a store holding a value this version has no name for would.</summary>
     public Func<JobInfo, JobInfo>? ChangeJob { get; set; }
@@ -1515,7 +1519,15 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     {
         if (HoldReads is { } hold)
         {
-            await hold.WaitAsync(ct);
+            Interlocked.Increment(ref _readsHeldNow);
+            try
+            {
+                await hold.WaitAsync(ct);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _readsHeldNow);
+            }
         }
     }
 

@@ -129,10 +129,14 @@ internal sealed class BrowserHost : IAsyncDisposable
     /// <summary>
     /// Starts the host, whose node has the client and the welcome job's type, so a recurring job of it can be triggered.
     /// <paramref name="front"/> adds what a set-up puts in front of the dashboard (forwarded headers, a path base); it
-    /// runs first in the pipeline. <paramref name="dashboard"/> configures the mapped dashboard, such as ReadOnly().
+    /// runs first in the pipeline. <paramref name="dashboard"/> configures the mapped dashboard, such as ReadOnly();
+    /// <paramref name="bellhop"/> registers more on the node, such as a job type with [Sensitive] members.
     /// </summary>
     public static async Task<BrowserHost> StartAsync(
-        string dashboardPath = "/jobs", Action<WebApplication>? front = null, Action<BellhopDashboardConventionBuilder>? dashboard = null)
+        string dashboardPath = "/jobs",
+        Action<WebApplication>? front = null,
+        Action<BellhopDashboardConventionBuilder>? dashboard = null,
+        Action<BellhopBuilder>? bellhop = null)
     {
         var findings = new ConcurrentQueue<string>();
         var clock = new JumpingClock();
@@ -148,7 +152,11 @@ internal sealed class BrowserHost : IAsyncDisposable
         builder.Logging.AddFilter<SecretScanningLoggerProvider>(null, LogLevel.Trace);
         builder.Services.AddRouting();
         builder.Services.AddSingleton<TimeProvider>(clock);
-        builder.Services.AddBellhop(b => b.UseStore(store).AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>());
+        builder.Services.AddBellhop(b =>
+        {
+            b.UseStore(store).AddClient().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>();
+            bellhop?.Invoke(b);
+        });
 
         var app = builder.Build();
         front?.Invoke(app);

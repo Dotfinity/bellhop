@@ -58,20 +58,17 @@ public sealed class DashboardHttpJobTests
 
         transport.Requests.Should().HaveCount(3).And.OnlyContain(r => r.Header("X-Api-Key") == Canary);
         var paths = DashboardAccessTests.Classify(app.DashboardEndpoints(), new Dictionary<string, string> { [DashboardJobs.IdParameter] = id.Value })
-            .Where(e => e.Method == HttpMethod.Get && !e.Path.EndsWith("/api/events", StringComparison.Ordinal))
+            .Where(e => e.Method == HttpMethod.Get)
             .Select(e => e.Path)
             .Concat([
                 $"{TestApp.Path}/api/jobs?state={JobStateText.ToText(JobState.DeadLettered)}",
                 $"{TestApp.Path}/api/jobs?name={HttpRequestJob.JobName}",
             ])
             .ToList();
-        paths.Should().Contain($"{TestApp.Path}/api/jobs/{id.Value}");
+        paths.Should().Contain([$"{TestApp.Path}/api/jobs/{id.Value}", $"{TestApp.Path}/api/jobs/{id.Value}/events"]);
         foreach (var path in paths)
         {
-            using var response = await app.GetAsync(path);
-            var body = await response.Content.ReadAsStringAsync(Ct);
-            response.StatusCode.Should().Be(HttpStatusCode.OK, path);
-            body.Should().NotContain(Canary, path);
+            (await app.ShownAsync(path)).Should().NotContain(Canary, path);
         }
 
         var detail = await DetailAsync(app, id);

@@ -82,7 +82,7 @@ function App() {
       ) : route.page === "jobs" ? (
         <JobsPage overview={live.overview} filters={route.filters} refresh={refresh} />
       ) : route.page === "job" ? (
-        <JobPage key={route.id} id={route.id} refresh={refresh} />
+        <JobPage key={route.id} id={route.id} />
       ) : route.page === "recurring" ? (
         <RecurringPage refresh={refresh} />
       ) : route.page === "deadLetters" ? (

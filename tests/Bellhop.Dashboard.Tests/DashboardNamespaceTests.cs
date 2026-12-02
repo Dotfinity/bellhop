@@ -60,6 +60,35 @@ public sealed class DashboardNamespaceTests
 
     [Fact]
     [Trait("Req", "INV-125")]
+    [Trait("Req", "REQ-316")]
+    public async Task AsJobStream_OfAnIdOnlyBHolds_AnswersExactlyAsTheDetailOfAnIdNeverCreated_WhileBsOpens()
+    {
+        await using var apps = await Apps.StartAsync();
+        var aJob = await Apps.CreateAsync(apps.A, "a1@example.com");
+        var bOnly = new List<JobId>
+        {
+            await Apps.CreateAsync(apps.B, "b1@example.com"),
+            await Apps.DeadLetteredAsync(apps.B, "b2@example.com"),
+            (await JobsApiChecks.LoggedJobAsync(apps.B)).Id,
+        };
+
+        var unknown = await Apps.GetAsync(apps.AppA, $"jobs/{NeverCreated.Value}");
+        unknown.Status.Should().Be(HttpStatusCode.NotFound);
+        (await Apps.GetAsync(apps.AppA, $"jobs/{NeverCreated.Value}/events")).Should().Be(unknown, "an id never created has no stream");
+        foreach (var id in bOnly)
+        {
+            (await Apps.GetAsync(apps.AppA, $"jobs/{id.Value}/events")).Should().Be(unknown, "job {0} exists only in B's namespace, and A's stream must not tell", id);
+            using var bs = await apps.AppB.SendAsync(HttpMethod.Get, $"{Path}/api/jobs/{id.Value}/events", Operator);
+            (bs.StatusCode, bs.Content.Headers.ContentType?.MediaType).Should().Be((HttpStatusCode.OK, EventStream.ContentType), "B's dashboard streams B's job {0}", id);
+        }
+
+        (await Apps.GetAsync(apps.AppB, $"jobs/{aJob.Value}/events")).Should().Be(await Apps.GetAsync(apps.AppB, $"jobs/{NeverCreated.Value}"), "and the other way round");
+        await using var aStream = await apps.AppA.OpenJobStreamAsync(aJob, Operator);
+        (await aStream.NextEventAsync("job")).GetRawText().Should().Contain("a1@example.com", "A's dashboard streams A's job");
+    }
+
+    [Fact]
+    [Trait("Req", "INV-125")]
     public async Task AsListsFiltersAndOverview_ShowNothingOfBs_AndBsShowOnlyBs()
     {
         await using var apps = await Apps.StartAsync();

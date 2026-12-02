@@ -37,6 +37,17 @@ internal abstract class JobsApi(QueryStore jobs, HttpClient client, string path)
         return (response.StatusCode, response.Content.Headers.ContentType?.MediaType, body);
     }
 
+    /// <summary>Opens the stream of <paramref name="id"/>'s live updates, its headers only read, and checks it is one.</summary>
+    public async Task<EventStream> OpenJobStreamAsync(JobId id)
+    {
+        var relative = JobEventsPath(id);
+        var response = await client.GetAsync($"{path}/api/{relative}", HttpCompletionOption.ResponseHeadersRead, Ct);
+        return await EventStream.FromAsync(response, relative);
+    }
+
+    /// <summary>The path of a job's stream under the API, as <c>jobs/{id}/events</c>.</summary>
+    public static string JobEventsPath(JobId id) => $"jobs/{Uri.EscapeDataString(id.Value)}/events";
+
     /// <summary>The JSON a request answers with 200.</summary>
     public async Task<JsonElement> ReadAsync(string relative)
     {

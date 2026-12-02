@@ -61,20 +61,17 @@ public sealed class DashboardSensitivePayloadTests
 
         script.Received["dashboard"].Should().Equal([enqueued], "the handler receives the payload as enqueued");
         var paths = DashboardAccessTests.Classify(app.DashboardEndpoints(), new Dictionary<string, string> { [DashboardJobs.IdParameter] = id.Value })
-            .Where(e => e.Method == HttpMethod.Get && !e.Path.EndsWith("/api/events", StringComparison.Ordinal))
+            .Where(e => e.Method == HttpMethod.Get)
             .Select(e => e.Path)
             .Concat([
                 $"{TestApp.Path}/api/jobs?state=deadLettered",
                 $"{TestApp.Path}/api/jobs?name={SensitiveJob.StoredName}",
             ])
             .ToList();
-        paths.Should().Contain($"{TestApp.Path}/api/jobs/{id.Value}");
+        paths.Should().Contain([$"{TestApp.Path}/api/jobs/{id.Value}", $"{TestApp.Path}/api/jobs/{id.Value}/events"]);
         foreach (var path in paths)
         {
-            using var response = await app.GetAsync(path);
-            var body = await response.Content.ReadAsStringAsync(Ct);
-            response.StatusCode.Should().Be(HttpStatusCode.OK, path);
-            SecretScan.Find(ResponseTexts.Of(body), Secrets).Should().BeEmpty("GET {0} shows no [Sensitive] value", path);
+            SecretScan.Find(ResponseTexts.Of(await app.ShownAsync(path)), Secrets).Should().BeEmpty("GET {0} shows no [Sensitive] value", path);
         }
 
         await using (var stream = await app.OpenStreamAsync())
@@ -160,6 +157,14 @@ public sealed class DashboardSensitivePayloadTests
             [("Account", "***"), ("Key", "***"), ("Note", null)], "property values are masked, keys and nulls kept");
         (shownLines[1].GetProperty("message").GetString(), shownLines[1].GetProperty("exception").GetString()).Should().Be(
             ("the charge failed", "System.InvalidOperationException: *** expired\n   at Billing.Charge(***)"));
+
+        await using var stream = await app.OpenJobStreamAsync(id);
+        var job = await stream.NextEventAsync("job");
+        var log = await stream.NextEventAsync("log");
+        SecretScan.Find(ResponseTexts.Of(job.GetRawText()) + ResponseTexts.Of(log.GetRawText()), [.. Secrets, escapedKey])
+            .Should().BeEmpty("no text of the job's stream shows a [Sensitive] value");
+        JobsApiChecks.ShouldBeTheDetailWithoutItsLog(job, detail);
+        JobsApiChecks.ShouldBeTheLogFrom(log, detail, 0);
     }
 
     public static TheoryData<string, string, bool> StoredNames => new()

@@ -48,6 +48,7 @@ internal static class DashboardApi
         var reads = new DashboardStoreReads(dashboard.Path, node, time, logger, stopping);
         var actions = new DashboardActions(reads, node, services, logger);
         var jobs = new DashboardJobs(reads, registry, services.GetRequiredService<PayloadMasks>());
+        var jobEvents = new DashboardJobEvents(jobs, reads, streams, services.GetRequiredService<IOptions<BellhopOptions>>());
         var recurring = new DashboardRecurring(
             dashboard.Path, reads, actions, services.GetRequiredService<DeclaredRecurringJobs>(), registry, logger);
         var deadLetters = new DashboardDeadLetters(actions);
@@ -57,6 +58,7 @@ internal static class DashboardApi
         endpoints.Map(HttpMethods.Get, Prefix + "/events", DashboardPermission.View, events.StreamAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/jobs", DashboardPermission.View, jobs.WriteListAsync);
         endpoints.Map(HttpMethods.Get, $"{Prefix}/jobs/{{{DashboardJobs.IdParameter}}}", DashboardPermission.View, jobs.WriteJobAsync);
+        endpoints.Map(HttpMethods.Get, $"{Prefix}/jobs/{{{DashboardJobs.IdParameter}}}/events", DashboardPermission.View, jobEvents.StreamAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/recurring", DashboardPermission.View, recurring.WriteListAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/recurring/trigger", DashboardPermission.Operate, recurring.TriggerAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/recurring/pause", DashboardPermission.Operate, recurring.PauseAsync);

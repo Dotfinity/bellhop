@@ -734,6 +734,127 @@ internal static class JobsApiChecks
         }
     }
 
+    // ---- The job's stream of live updates ----
+
+    public static async Task TheJobStream_OfAnUnknownMalformedOrDeletedId_AnswersExactlyAsTheDetail_BeforeAnyStreamByteAsync(JobsApi api)
+    {
+        var deleted = await api.Jobs.CreateAsync(JobState.Succeeded);
+        (await api.Store.DeleteJobAsync(deleted, "operator", Ct)).Should().NotBeNull();
+        var kept = await api.Jobs.CreateAsync();
+
+        foreach (var (id, what) in new[]
+        {
+            (deleted.Value, "a deleted job"),
+            ("9999999999999999999", "an id no job has"),
+            ("nosuchjob", "an id no job has"),
+            ("ABC", "an id with capitals"),
+            ("a%2Fb", "an id with an encoded slash"),
+            ("a%20b", "an id with a space"),
+            ("a.b", "an id with a dot"),
+            (new string('1', JobId.MaxLength + 1), "an id longer than the longest"),
+        })
+        {
+            var detail = await api.GetAsync("jobs/" + id);
+            var stream = await api.GetAsync($"jobs/{id}/events");
+
+            detail.Status.Should().Be(HttpStatusCode.NotFound, what);
+            stream.Should().Be(detail, "the stream of {0} answers exactly as its detail, with no stream byte", what);
+        }
+
+        await using var opened = await api.OpenJobStreamAsync(kept);
+        (await opened.NextEventAsync("job")).GetProperty("id").GetString().Should().Be(kept.Value, "a stored job's stream opens, so the 404s above are about the ids");
+    }
+
+    public static async Task TheJobStream_SendsTheJobThenEveryLine_ThenOnlyWhatChanged_AndEndsWhenTheJobIsDeletedAsync(JobsApi api)
+    {
+        var store = api.Store;
+        var id = await api.Jobs.CreateAsync();
+        var run = await ClaimAsync(store, id, "node-a");
+        await AppendAsync(store, id, run, [StreamLine("first", 0), StreamLine("second", 1)], truncated: false, JobLogAppendOutcome.Appended);
+        (await store.SetJobProgressAsync(id, run.LeaseToken, 0.25, "starting", Ct)).Should().BeTrue();
+        await using var stream = await api.OpenJobStreamAsync(id);
+
+        var opened = await stream.ReadAsync();
+        var job = await stream.NextEventAsync("job");
+        var log = await stream.NextEventAsync("log");
+
+        (opened.Comment, opened.Retry).Should().Be(("open", 2000), "the stream opens with a comment and asks for a reconnect after 2 s");
+        var detail = await api.DetailAsync(id);
+        ShouldBeTheDetailWithoutItsLog(job, detail);
+        ShouldBeTheLogFrom(log, detail, 0);
+        log.GetProperty("lines").GetArrayLength().Should().Be(2, "every stored line");
+
+        await AppendAsync(store, id, run, [StreamLine("third", 2)], truncated: false, JobLogAppendOutcome.Appended);
+        var added = await stream.NextEventAsync("log");
+
+        ShouldBeTheLogFrom(added, await api.DetailAsync(id), 2);
+        added.GetProperty("lines").EnumerateArray().Select(l => l.GetProperty("message").GetString()).Should().Equal(["third"], "only the line added");
+
+        (await store.SetJobProgressAsync(id, run.LeaseToken, 0.75, "most of it", Ct)).Should().BeTrue();
+        var reported = await stream.NextEventAsync("job");
+
+        ShouldBeTheDetailWithoutItsLog(reported, await api.DetailAsync(id));
+        (reported.GetProperty("progress").GetProperty("fraction").GetDouble(), reported.GetProperty("progress").GetProperty("message").GetString())
+            .Should().Be((0.75, "most of it"), "a report changes the job, so it is sent again, with no log event as no line was added");
+
+        await AppendAsync(store, id, run, [StreamLine("fourth", 3)], truncated: true, JobLogAppendOutcome.Truncated);
+        var cut = await stream.NextEventAsync("log");
+
+        ShouldBeTheLogFrom(cut, await api.DetailAsync(id), 3);
+        cut.GetProperty("truncated").GetBoolean().Should().BeTrue("the log was cut after its last line");
+
+        (await store.MarkJobSucceededAsync(id, run.LeaseToken, "node-a", null, Ct)).Should().NotBeNull();
+        var succeeded = await stream.NextEventAsync("job");
+
+        succeeded.GetProperty("state").GetString().Should().Be("succeeded");
+        ShouldBeTheDetailWithoutItsLog(succeeded, await api.DetailAsync(id));
+
+        (await store.DeleteJobAsync(id, "operator", Ct)).Should().NotBeNull();
+
+        (await stream.EndedAsync()).Should().BeTrue("the stream ends once its job is no longer stored");
+        var reconnect = await api.GetAsync(JobsApi.JobEventsPath(id));
+        reconnect.Status.Should().Be(HttpStatusCode.NotFound);
+        reconnect.Should().Be(await api.GetAsync("jobs/" + id.Value), "a reconnect gets the detail's 404");
+    }
+
+    /// <summary>
+    /// A job stream's job event: the job's detail as <c>GET jobs/{id}</c> answers it, every property but its log, which
+    /// log events carry, byte for byte.
+    /// </summary>
+    public static void ShouldBeTheDetailWithoutItsLog(JsonElement job, JsonElement detail)
+    {
+        job.EnumerateObject().Select(p => p.Name).Should().Equal(
+            detail.EnumerateObject().Select(p => p.Name).Where(n => n != "log"), "a job event is the detail without its log, in its order");
+        foreach (var property in job.EnumerateObject())
+        {
+            property.Value.GetRawText().Should().Be(detail.GetProperty(property.Name).GetRawText(), "the job event's {0} is the detail's", property.Name);
+        }
+    }
+
+    /// <summary>A job stream's log event: the detail's lines from line <paramref name="from"/> on, byte for byte, and its cut.</summary>
+    public static void ShouldBeTheLogFrom(JsonElement log, JsonElement detail, int from)
+    {
+        log.EnumerateObject().Select(p => p.Name).Should().Equal(["from", "lines", "truncated"], "a log event carries these and nothing else");
+        log.GetProperty("from").GetInt32().Should().Be(from);
+        var shown = detail.GetProperty("log");
+        log.GetProperty("lines").EnumerateArray().Select(l => l.GetRawText()).Should().Equal(
+            shown.GetProperty("lines").EnumerateArray().Skip(from).Select(l => l.GetRawText()), "the lines from {0} on, as the detail shows them", from);
+        log.GetProperty("truncated").GetBoolean().Should().Be(shown.GetProperty("truncated").GetBoolean());
+    }
+
+    private static JobLogLine StreamLine(string message, int second) => new()
+    {
+        At = JobNode.Start.AddSeconds(second),
+        Level = LogLevel.Information,
+        Category = "Mail.SendHandler",
+        Message = message,
+        Properties = [new("Second", second.ToString(CultureInfo.InvariantCulture))],
+        Attempt = 1,
+    };
+
+    private static async Task AppendAsync(IJobStore store, JobId id, ClaimedJob run, JobLogLine[] lines, bool truncated, JobLogAppendOutcome outcome) =>
+        (await store.AppendJobLogAsync(id, run.LeaseToken, new JobLogAppend { Lines = lines, Truncated = truncated, Limit = LogLimit }, Ct)).Should().Be(outcome);
+
     /// <summary>
     /// Stores a job through the store's own operations whose log holds lines of two attempts at three levels, with
     /// properties (a null value and a repeated key among them), quotes, markup and text outside ASCII in a message, an

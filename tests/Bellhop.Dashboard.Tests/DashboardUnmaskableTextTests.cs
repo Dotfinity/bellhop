@@ -80,6 +80,18 @@ public sealed class DashboardUnmaskableTextTests
             [("Key", Unmaskable), ("Account", Unmaskable), ("Note", null), ("Blank", "")], "property keys, nulls and empties are kept");
         (Text(lines[1]!["message"]), Text(lines[1]!["exception"])).Should().Be((Unmaskable, Unmaskable));
 
+        await using (var stream = await app.OpenJobStreamAsync(sensitive))
+        {
+            var job = await stream.NextEventAsync("job");
+            var log = await stream.NextEventAsync("log");
+            SecretScan.Find(ResponseTexts.Of(job.GetRawText()) + ResponseTexts.Of(log.GetRawText()), Secrets)
+                .Should().BeEmpty("no text of the job's stream can quote a value: {0}", what);
+            using var shownDetail = JsonDocument.Parse(body);
+            JobsApiChecks.ShouldBeTheDetailWithoutItsLog(job, shownDetail.RootElement);
+            JobsApiChecks.ShouldBeTheLogFrom(log, shownDetail.RootElement, 0);
+            log.GetProperty("lines")[0].GetProperty("message").GetString().Should().Be(Unmaskable, "the stream's lines carry the notice too");
+        }
+
         var shown = await DetailAsync(app, open);
         foreach (var section in FreeTextSections)
         {

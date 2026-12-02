@@ -1,8 +1,5 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
-using Bellhop.Http;
 using Bellhop.Jobs;
-using Bellhop.Serialization;
 using Bellhop.Storage;
 
 namespace Bellhop.Dashboard;
@@ -30,30 +27,19 @@ internal static class JobJson
     }
 
     /// <summary>
-    /// A job's detail; <paramref name="children"/> may hold one more than <paramref name="maxChildren"/>, which only says
-    /// more follow. <paramref name="mask"/> masks the payload's [Sensitive] members, and their values wherever else the
-    /// detail writes free text: the parameters' values, the attempts' failures, the progress message and the log lines.
-    /// When the payload may hold such values but they cannot be told apart, each of those texts is replaced by
-    /// <see cref="PayloadMask.UnmaskableText"/>, so nothing is shown that could quote one.
+    /// A job's detail, its free texts shown as <paramref name="texts"/> says; with its captured log unless
+    /// <paramref name="withLog"/> is false, as the job's stream sends the log in events of its own. The view's children
+    /// may hold one more than <paramref name="maxChildren"/>, which only says more follow.
     /// </summary>
-    public static void WriteDetail(
-        Utf8JsonWriter writer,
-        JobInfo job,
-        IReadOnlyList<JobTransition> history,
-        JobLog log,
-        IReadOnlyList<JobSummary> children,
-        int maxChildren,
-        PayloadMask mask)
+    public static void WriteDetail(Utf8JsonWriter writer, JobView view, int maxChildren, JobMasking texts, bool withLog)
     {
-        var withheld = !mask.TryGetMasker(job.Payload, out var masker);
-        var texts = new FreeText(masker, withheld);
+        var (job, history, log, children) = view;
         writer.WriteStartObject();
         WriteSummaryProperties(writer, Summarize(job));
         writer.WriteBoolean("cancellationRequested", job.CancellationRequested);
 
-        // A string, never raw JSON, so a payload that is not valid JSON cannot break the response. An HTTP job's is masked
-        // by its job name, not its registration, which a dashboard-only node may not have.
-        writer.WriteString("payload", job.Name == HttpRequestJob.JobName ? HttpJobMasking.MaskPayload(job.Payload) : mask.MaskJson(job.Payload));
+        // A string, never raw JSON, so a payload that is not valid JSON cannot break the response.
+        writer.WriteString("payload", texts.Payload);
 
         writer.WriteStartArray("parameters");
         foreach (var parameter in job.Parameters.OrderBy(p => p.Key, StringComparer.Ordinal))
@@ -95,7 +81,12 @@ internal static class JobJson
 
         writer.WriteEndArray();
         WriteProgress(writer, job.Progress, texts);
-        WriteLog(writer, log, texts);
+        if (withLog)
+        {
+            writer.WriteStartObject("log");
+            WriteLogLines(writer, log, 0, texts);
+            writer.WriteEndObject();
+        }
 
         writer.WriteStartArray("children");
         for (var i = 0; i < Math.Min(children.Count, maxChildren); i++)
@@ -171,7 +162,7 @@ internal static class JobJson
         writer.WriteEndObject();
     }
 
-    private static void WriteAttempt(Utf8JsonWriter writer, JobAttempt attempt, FreeText texts)
+    private static void WriteAttempt(Utf8JsonWriter writer, JobAttempt attempt, JobMasking texts)
     {
         writer.WriteStartObject();
         writer.WriteNumber("number", attempt.Number);
@@ -203,7 +194,7 @@ internal static class JobJson
         writer.WriteEndObject();
     }
 
-    private static void WriteProgress(Utf8JsonWriter writer, JobProgress? progress, FreeText texts)
+    private static void WriteProgress(Utf8JsonWriter writer, JobProgress? progress, JobMasking texts)
     {
         if (progress is null)
         {
@@ -225,12 +216,24 @@ internal static class JobJson
             ? progress.Fraction
             : throw new ArgumentOutOfRangeException(nameof(progress), progress.Fraction, "The progress is not a fraction from 0 to 1.");
 
-    private static void WriteLog(Utf8JsonWriter writer, JobLog log, FreeText texts)
+    /// <summary>
+    /// The lines of <paramref name="log"/> from the one numbered <paramref name="from"/>, as the job's stream sends them
+    /// in a log event, with whether the log was cut.
+    /// </summary>
+    public static void WriteLogUpdate(Utf8JsonWriter writer, JobLog log, int from, JobMasking texts)
     {
-        writer.WriteStartObject("log");
+        writer.WriteStartObject();
+        writer.WriteNumber("from", from);
+        WriteLogLines(writer, log, from, texts);
+        writer.WriteEndObject();
+    }
+
+    private static void WriteLogLines(Utf8JsonWriter writer, JobLog log, int from, JobMasking texts)
+    {
         writer.WriteStartArray("lines");
-        foreach (var line in log.Lines)
+        for (var i = from; i < log.Lines.Count; i++)
         {
+            var line = log.Lines[i];
             writer.WriteStartObject();
             writer.WriteString("at", line.At.ToUniversalTime());
             writer.WriteString("level", LogLevelText.ToText(line.Level));
@@ -253,21 +256,6 @@ internal static class JobJson
 
         writer.WriteEndArray();
         writer.WriteBoolean("truncated", log.Truncated);
-        writer.WriteEndObject();
-    }
-
-    /// <summary>
-    /// How the detail shows a free text: masked by <paramref name="Masker"/>, or, when <paramref name="Withheld"/>, replaced
-    /// by the notice. A null or empty text is kept, as it quotes nothing.
-    /// </summary>
-    private readonly record struct FreeText(SensitiveValueMasker? Masker, bool Withheld)
-    {
-        [return: NotNullIfNotNull(nameof(text))]
-        public string? Show(string? text) =>
-            string.IsNullOrEmpty(text) ? text
-            : Withheld ? PayloadMask.UnmaskableText
-            : Masker is null ? text
-            : Masker.Mask(text);
     }
 
     private static void WriteNullable(Utf8JsonWriter writer, string name, string? value)

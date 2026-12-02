@@ -21,7 +21,7 @@ export interface LiveFeed<T> {
   polled: (data: T) => void;
   pollFailed: (error: Error) => boolean;
   // The page starts polling, and keeps what it shows until the first read answers.
-  polling: () => void;
+  polling?: () => void;
 }
 
 // Opens the feed's stream, or polls where it does not work; returns what closes it.
@@ -60,7 +60,7 @@ export function openLiveFeed<T>(feed: LiveFeed<T>): () => void {
 
     if (!stopped && !polling) {
       polling = true;
-      feed.polling();
+      feed.polling?.();
       void poll();
     }
   };

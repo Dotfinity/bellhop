@@ -37,14 +37,14 @@ public sealed class DashboardHttpJobUserInfoTests
         payload.RootElement.GetProperty("url").GetString().Should().Be("https://***@api.example.com/hooks?id=7");
         payload.RootElement.GetProperty("headers").GetProperty("X-Trace").GetString().Should().Be("shown");
         var paths = DashboardAccessTests.Classify(app.DashboardEndpoints(), new Dictionary<string, string> { [DashboardJobs.IdParameter] = id.Value })
-            .Where(e => e.Method == HttpMethod.Get && !e.Path.EndsWith("/api/events", StringComparison.Ordinal))
+            .Where(e => e.Method == HttpMethod.Get)
             .Select(e => e.Path)
             .Append($"{TestApp.Path}/api/jobs?name={HttpRequestJob.JobName}")
             .ToList();
+        paths.Should().Contain($"{TestApp.Path}/api/jobs/{id.Value}/events");
         foreach (var path in paths)
         {
-            using var response = await app.GetAsync(path);
-            (await response.Content.ReadAsStringAsync(Ct)).Should().NotContain(Secret, path);
+            (await app.ShownAsync(path)).Should().NotContain(Secret, path);
         }
     }
 }

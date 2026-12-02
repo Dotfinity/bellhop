@@ -11,15 +11,21 @@ namespace Bellhop.Dashboard.Tests.Browser;
 /// </summary>
 public sealed class SecretScanBrowserTests(BrowserFixture browser)
 {
-    // Records each stream event's data as the page receives it.
+    // Records each stream event's data as the page receives it, and its name: the overview stream's and a job's.
     private const string RecordStreamEvents =
         """
         window.__streamData = [];
+        window.__streamNames = [];
         const Native = window.EventSource;
         window.EventSource = class extends Native {
           constructor(...args) {
             super(...args);
-            this.addEventListener("overview", e => window.__streamData.push(e.data));
+            for (const name of ["overview", "job", "log"]) {
+              this.addEventListener(name, e => {
+                window.__streamData.push(e.data);
+                window.__streamNames.push(name);
+              });
+            }
           }
         };
         """;
@@ -36,7 +42,7 @@ public sealed class SecretScanBrowserTests(BrowserFixture browser)
         var bodies = new ConcurrentQueue<Task>();
         context.Response += (_, response) =>
         {
-            if (!DashboardPages.IsEvents(response.Url))
+            if (!DashboardPages.IsEvents(response.Url) && !DashboardPages.IsJobEvents(response.Url))
             {
                 bodies.Enqueue(ScanAsync(response, findings));
             }
@@ -57,6 +63,11 @@ public sealed class SecretScanBrowserTests(BrowserFixture browser)
             foreach (var data in events)
             {
                 SecretScan.Scan(data, $"A stream event of {url}", findings);
+            }
+
+            if (await DashboardPages.Detail(page).CountAsync() > 0)
+            {
+                (await page.EvaluateAsync<string[]>("window.__streamNames")).Should().Contain(["job", "log"], "the job's page read its job's stream");
             }
 
             scanned += events.Length;

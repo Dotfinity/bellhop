@@ -139,5 +139,19 @@ public sealed class DashboardJobsTests(PostgresServer server)
     public Task EverySummary_ShowsOnlyTheProgressFraction_AndNullWithout_WhileTheDetailShowsItsWholeReportOnce() =>
         RunAsync(JobsApiChecks.EverySummary_ShowsOnlyTheProgressFraction_AndNullWithout_WhileTheDetailShowsItsWholeReportOnceAsync);
 
+    [Fact]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-309")]
+    [Trait("Req", "TECH-37")]
+    public Task TheJobStream_OfAnUnknownMalformedOrDeletedId_AnswersExactlyAsTheDetail_BeforeAnyStreamByte() =>
+        RunAsync(JobsApiChecks.TheJobStream_OfAnUnknownMalformedOrDeletedId_AnswersExactlyAsTheDetail_BeforeAnyStreamByteAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-315")]
+    [Trait("Req", "TECH-37")]
+    public Task TheJobStream_SendsTheJobThenEveryLine_ThenOnlyWhatChanged_AndEndsWhenTheJobIsDeleted() =>
+        RunAsync(JobsApiChecks.TheJobStream_SendsTheJobThenEveryLine_ThenOnlyWhatChanged_AndEndsWhenTheJobIsDeletedAsync);
+
     private Task RunAsync(Func<JobsApi, Task> check) => PostgresJobsApi.RunAsync(server, check);
 }

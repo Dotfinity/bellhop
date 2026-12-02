@@ -4,7 +4,7 @@ namespace Bellhop.Dashboard.Tests;
 
 /// <summary>
 /// The requests a host is serving, counted by a middleware in front of the dashboard, and the last event stream's
-/// context, so a test can tell when the server has seen a stream end or abort its connection.
+/// context (the overview's or a job's), so a test can tell when the server has seen a stream end or abort its connection.
 /// </summary>
 internal sealed class InFlightRequests
 {
@@ -16,7 +16,7 @@ internal sealed class InFlightRequests
 
     public async Task CountAsync(HttpContext context, RequestDelegate next)
     {
-        if (context.Request.Path.Value!.EndsWith("/api/events", StringComparison.Ordinal))
+        if (context.Request.Path.Value!.EndsWith("/events", StringComparison.Ordinal))
         {
             Stream = context;
         }

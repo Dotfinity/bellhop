@@ -305,6 +305,59 @@
         }
       }
     },
+    "/jobs/{id}/events": {
+      "get": {
+        "operationId": "getJobEvents",
+        "summary": "A job's live updates: its detail and captured log, as a Server-Sent Events stream",
+        "description": "A text/event-stream that stays open while the job is stored. The job is read before the stream opens, so an id GET /jobs/{id} answers 404 or 503 for is answered the same way here. The stream starts with a comment, then sends an event named job whose data is the JobStreamDetail as one line of JSON, and an event named log whose data is a JobLogUpdate holding every stored line. Once per PollInterval it reads the job again: a job event follows whenever the detail changed, and a log event whenever lines were added, holding only those, or the log was cut. A log event's from is the number of the lines the client already has; a from of 0 replaces them all, as when the store returns fewer lines than were sent. Comment lines keep the stream from looking idle at least every 15 seconds. While the store cannot be read it sends nothing new. It ends when the job is no longer stored, when the dashboard cannot show what the store returned, when the host stops, and after 5 minutes or when the request's authentication expires, whichever is sooner; the client then reconnects. A client that receives no event should poll GET /jobs/{id} instead, as the dashboard's own job page does.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The job's id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The stream.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "Server-Sent Events; each job event's data is a JobStreamDetail and each log event's a JobLogUpdate."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The dashboard has an authorization requirement and the request is not signed in; the response is the authentication scheme's challenge."
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "No job with this id is stored: it never existed, or it was deleted or removed by retention. An id that is not a valid job id is answered the same way. The detail never quotes the id.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/ShowFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
     "/recurring": {
       "get": {
         "operationId": "listRecurringJobs",
@@ -1475,6 +1528,174 @@
           }
         }
       },
+      "JobStreamDetail": {
+        "type": "object",
+        "description": "A job as its stream's job events show it: the JobDetail's properties but its log, which log events carry.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "queue",
+          "state",
+          "priority",
+          "attempt",
+          "maxAttempts",
+          "createdAt",
+          "scheduledAt",
+          "retryAt",
+          "parentId",
+          "cancellationRequested",
+          "payload",
+          "parameters",
+          "tags",
+          "correlationId",
+          "traceParent",
+          "traceId",
+          "timeline",
+          "attempts",
+          "progress",
+          "children",
+          "moreChildren"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/JobId"
+          },
+          "name": {
+            "type": "string",
+            "description": "The job's stored name."
+          },
+          "queue": {
+            "type": "string",
+            "description": "The queue the job is in."
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "The job's priority within its queue."
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The number of the job's latest attempt; 0 before its first claim, and again after it is requeued."
+          },
+          "maxAttempts": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many attempts the job gets in all."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the job was stored, in UTC by the store's clock."
+          },
+          "scheduledAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The time the job was scheduled for, in UTC by the store's clock; null for a job enqueued without a time."
+          },
+          "retryAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the failed job is enqueued again, in UTC by the store's clock; null when it is not waiting for a retry."
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the job whose execution created this one; null for a job created outside any execution."
+          },
+          "cancellationRequested": {
+            "type": "boolean",
+            "description": "Whether the job's cancellation was requested while it was processing; it stays set after the job left processing."
+          },
+          "payload": {
+            "type": "string",
+            "description": "The serialized job as stored, as a string: normally a JSON document, never parsed by the server, except an HTTP job's (job name Bellhop.HttpRequest), whose sensitive and credential header values are masked as ***, or which is replaced by a notice when it cannot be read to mask them."
+          },
+          "parameters": {
+            "type": "array",
+            "description": "The job's per-job parameters, ordered by key ordinally; empty when it has none.",
+            "items": {
+              "$ref": "#/components/schemas/JobParameter"
+            }
+          },
+          "tags": {
+            "type": "array",
+            "description": "The job's tags, each key or key:value, in the order they were first set; empty when it has none.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "correlationId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The job's correlation id, shared by the jobs of one flow; null for a job stored by a Bellhop version that kept none."
+          },
+          "traceParent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The W3C Trace Context traceparent the job carries; null when it carries none."
+          },
+          "traceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "The trace id of traceParent, 32 lower-case hex digits; null when there is no traceParent or it is not a valid one."
+          },
+          "timeline": {
+            "type": "array",
+            "description": "Every change of the job's state, oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/JobTimelineEntry"
+            }
+          },
+          "attempts": {
+            "type": "array",
+            "description": "The job's attempts, oldest first, read from its timeline: each starts when the job enters processing and ends when it leaves.",
+            "items": {
+              "$ref": "#/components/schemas/JobAttempt"
+            }
+          },
+          "progress": {
+            "description": "The latest progress the job's handler reported, from any attempt; null when none was reported.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "children": {
+            "type": "array",
+            "description": "The jobs this job's executions created, newest first, at most 50.",
+            "items": {
+              "$ref": "#/components/schemas/JobSummary"
+            }
+          },
+          "moreChildren": {
+            "type": "boolean",
+            "description": "Whether the job has more children than are listed; list them all with GET /jobs?parent={id}."
+          }
+        }
+      },
       "JobProgress": {
         "type": "object",
         "description": "A progress report of a job's handler.",
@@ -1523,6 +1744,34 @@
           "lines": {
             "type": "array",
             "description": "The stored lines in the order they were written, an unbroken run from the first; empty when none were captured.",
+            "items": {
+              "$ref": "#/components/schemas/JobLogLine"
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "Whether the log was cut: lines written after the last of lines were dropped, because the log reached its limit or they could not be stored, and no later line is kept. The cut sits after the last line."
+          }
+        }
+      },
+      "JobLogUpdate": {
+        "type": "object",
+        "description": "Lines of a job's captured log as its stream's log events send them, and whether the log was cut.",
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "lines",
+          "truncated"
+        ],
+        "properties": {
+          "from": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The number of the first line in lines, counted from 0: the number of lines the client already has, or 0 when lines replace them all."
+          },
+          "lines": {
+            "type": "array",
+            "description": "The stored lines from the one numbered from, in the order they were written; empty when there are none.",
             "items": {
               "$ref": "#/components/schemas/JobLogLine"
             }

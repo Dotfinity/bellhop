@@ -189,6 +189,16 @@ export interface JobDetail extends Omit<JobSummary, "progress"> {
   moreChildren: boolean;
 }
 
+// A job event of the job's stream: the detail, whose log comes in log events.
+export type JobStreamDetail = Omit<JobDetail, "log">;
+
+// A log event of the job's stream: the lines from the one numbered from, which replace every line from there on.
+export interface JobLogUpdate {
+  from: number;
+  lines: JobLogLine[];
+  truncated: boolean;
+}
+
 // The ids the store gives jobs. Only an id of this form is put in a link or a request path.
 const jobIdPattern = /^[a-z0-9_-]{1,64}$/;
 
@@ -203,6 +213,10 @@ export function jobsUrl(filters: JobFilters): string {
 
 export function jobUrl(id: string): string {
   return `api/jobs/${encodeURIComponent(id)}`;
+}
+
+export function jobEventsUrl(id: string): string {
+  return `${jobUrl(id)}/events`;
 }
 
 // A tag or correlation id is filed exactly as it was set, blanks included, so only the other filters are trimmed.

@@ -140,6 +140,19 @@ public sealed class DashboardJobsTests
     public Task EverySummary_ShowsOnlyTheProgressFraction_AndNullWithout_WhileTheDetailShowsItsWholeReportOnce() =>
         MemoryJobsApi.RunAsync(JobsApiChecks.EverySummary_ShowsOnlyTheProgressFraction_AndNullWithout_WhileTheDetailShowsItsWholeReportOnceAsync);
 
+    [Fact]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-309")]
+    public Task TheJobStream_OfAnUnknownMalformedOrDeletedId_AnswersExactlyAsTheDetail_BeforeAnyStreamByte() =>
+        MemoryJobsApi.RunAsync(JobsApiChecks.TheJobStream_OfAnUnknownMalformedOrDeletedId_AnswersExactlyAsTheDetail_BeforeAnyStreamByteAsync);
+
+    [Fact]
+    [Trait("Req", "REQ-316")]
+    [Trait("Req", "REQ-315")]
+    [Trait("Req", "TECH-89")]
+    public Task TheJobStream_SendsTheJobThenEveryLine_ThenOnlyWhatChanged_AndEndsWhenTheJobIsDeleted() =>
+        MemoryJobsApi.RunAsync(JobsApiChecks.TheJobStream_SendsTheJobThenEveryLine_ThenOnlyWhatChanged_AndEndsWhenTheJobIsDeletedAsync);
+
     /// <summary>Where a summary's fraction no report can make is read, and the fraction.</summary>
     public static TheoryData<string, double> UnshownSummaryFractions => new()
     {

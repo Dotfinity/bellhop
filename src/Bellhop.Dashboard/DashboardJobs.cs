@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Bellhop.Http;
 using Bellhop.Jobs;
 using Bellhop.Serialization;
@@ -43,7 +44,7 @@ internal sealed class DashboardJobs(DashboardStoreReads reads, JobRegistry jobs,
     /// <summary><c>GET {path}/api/jobs/{id}</c>.</summary>
     public async Task WriteJobAsync(HttpContext context)
     {
-        if (context.Request.RouteValues[IdParameter] is not string text || !JobId.TryCreate(text, out var id))
+        if (!TryGetId(context, out var id))
         {
             await NotFoundAsync(context).ConfigureAwait(false);
             return;
@@ -51,30 +52,53 @@ internal sealed class DashboardJobs(DashboardStoreReads reads, JobRegistry jobs,
 
         await reads.ServeAsync(context, async (store, ct) =>
         {
-            var job = await reads.ReadAsync(ct => store.GetJobAsync(id, ct), ct).ConfigureAwait(false);
-
-            // The job can be deleted or removed by retention between the reads.
-            var history = job is null ? null : await reads.ReadAsync(ct => store.GetJobHistoryAsync(id, ct), ct).ConfigureAwait(false);
-            var log = history is null ? null : await reads.ReadAsync(ct => store.GetJobLogAsync(id, ct), ct).ConfigureAwait(false);
-            if (job is null || history is null || log is null)
+            if (await ReadAsync(store, id, ct).ConfigureAwait(false) is not { } view)
             {
                 await NotFoundAsync(context).ConfigureAwait(false);
                 return;
             }
 
-            var children = await reads.ReadAsync(
-                ct => QueryAsync(store, new JobQuery(parentId: id), new JobIndexPage(MaxChildren + 1), ct), ct).ConfigureAwait(false);
-            var mask = MaskFor(job);
-            await reads.RespondAsync(context, writer => JobJson.WriteDetail(writer, job, history, log, children, MaxChildren, mask)).ConfigureAwait(false);
+            var texts = MaskingOf(view.Job);
+            await reads.RespondAsync(context, writer => JobJson.WriteDetail(writer, view, MaxChildren, texts, withLog: true)).ConfigureAwait(false);
         }).ConfigureAwait(false);
     }
+
+    /// <summary>The job id the request's route names; false when it names none a job can have.</summary>
+    public static bool TryGetId(HttpContext context, [NotNullWhen(true)] out JobId? id)
+    {
+        id = null;
+        return context.Request.RouteValues[IdParameter] is string text && JobId.TryCreate(text, out id);
+    }
+
+    /// <summary>What a job's detail shows, read through the dashboard's reads; null when no such job is stored.</summary>
+    /// <exception cref="StoreUnavailableException">The store could not be read; the failure is logged.</exception>
+    public async Task<JobView?> ReadAsync(IJobStore store, JobId id, CancellationToken ct)
+    {
+        var job = await reads.ReadAsync(ct => store.GetJobAsync(id, ct), ct).ConfigureAwait(false);
+
+        // The job can be deleted or removed by retention between the reads.
+        var history = job is null ? null : await reads.ReadAsync(ct => store.GetJobHistoryAsync(id, ct), ct).ConfigureAwait(false);
+        var log = history is null ? null : await reads.ReadAsync(ct => store.GetJobLogAsync(id, ct), ct).ConfigureAwait(false);
+        if (job is null || history is null || log is null)
+        {
+            return null;
+        }
+
+        var children = await reads.ReadAsync(
+            ct => QueryAsync(store, new JobQuery(parentId: id), new JobIndexPage(MaxChildren + 1), ct), ct).ConfigureAwait(false);
+        return new JobView(job, history, log, children);
+    }
+
+    /// <summary>How the dashboard shows the job's payload and free texts, by the mask of the type this node registers for it.</summary>
+    public JobMasking MaskingOf(JobInfo job) => JobMasking.For(job, MaskFor(job));
+
+    /// <summary>The 404 of a malformed id or one that names no stored job.</summary>
+    public static Task NotFoundAsync(HttpContext context) =>
+        DashboardResponses.ProblemAsync(context, StatusCodes.Status404NotFound, UnknownJob);
 
     // An HTTP job's payload has masking of its own, by its job name.
     private PayloadMask MaskFor(JobInfo job) =>
         job.Name != HttpRequestJob.JobName && jobs.TryResolve(job.Name, out var registration) ? masks.For(registration.JobType) : PayloadMask.None;
-
-    private static Task NotFoundAsync(HttpContext context) =>
-        DashboardResponses.ProblemAsync(context, StatusCodes.Status404NotFound, UnknownJob);
 
     private static async Task<IReadOnlyList<JobSummary>> QueryAsync(IJobStore store, JobQuery query, JobIndexPage page, CancellationToken ct) =>
         await store.QueryJobsAsync(query, page, ct).ConfigureAwait(false)

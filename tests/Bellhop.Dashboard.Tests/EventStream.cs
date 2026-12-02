@@ -80,6 +80,29 @@ internal sealed class EventStream : IAsyncDisposable
         }
     }
 
+    /// <summary>The next event, skipping comments.</summary>
+    /// <exception cref="EndOfStreamException">The stream ended first.</exception>
+    public async Task<Message> NextEventAsync()
+    {
+        while (true)
+        {
+            var message = await ReadAsync();
+            if (!message.IsComment)
+            {
+                return message;
+            }
+        }
+    }
+
+    /// <summary>The next event, which must be named <paramref name="name"/>, skipping comments; its data parsed.</summary>
+    public async Task<JsonElement> NextEventAsync(string name)
+    {
+        var message = await NextEventAsync();
+        message.Event.Should().Be(name, "the next event of the stream is a {0} event: {1}", name, message.Data);
+        using var document = JsonDocument.Parse(message.Data!);
+        return document.RootElement.Clone();
+    }
+
     /// <summary>Whether the server has ended the stream: true once the body ends.</summary>
     public async Task<bool> EndedAsync()
     {

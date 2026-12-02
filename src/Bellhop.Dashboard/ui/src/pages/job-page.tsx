@@ -1,14 +1,13 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { JobLink } from "@/components/job-link";
 import { ProgressBar } from "@/components/progress-bar";
 import { StateBadge } from "@/components/state-badge";
 import { TextLink } from "@/components/text-link";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import {
   ApiError,
-  fetchJob,
   isJobId,
-  jobUrl,
   unknownJobText,
   type JobAttempt,
   type JobDetail,
@@ -27,14 +26,15 @@ import {
   reasonLabel,
   stateLabel,
 } from "@/lib/format";
-import { useRefreshed } from "@/lib/refreshed";
+import { fieldBorder } from "@/lib/field-styles";
 import { jobsHash } from "@/lib/routes";
+import { useLiveJob } from "@/lib/use-live-job";
 import { cn } from "@/lib/utils";
 
-// One job: what it carries, how it moved between states, and each attempt to run it.
-export function JobPage({ id, refresh }: { id: string; refresh: string }) {
+// One job: what it carries, how it moved between states, and each attempt to run it, kept live while the page is open.
+export function JobPage({ id }: { id: string }) {
   const valid = isJobId(id);
-  const { data, error, loading } = useRefreshed(valid ? jobUrl(id) : null, fetchJob, refresh);
+  const { job: data, error, loading } = useLiveJob(valid ? id : null);
 
   if (!valid || (error instanceof ApiError && error.status === 404)) {
     return <NotFound detail={valid && error ? error.message : unknownJobText} />;
@@ -402,14 +402,65 @@ function byAttempt(lines: JobLogLine[]): { attempt: number; lines: JobLogLine[] 
   return runs;
 }
 
+// Every text a line shows, as the search reads it.
+function searchedTexts(line: JobLogLine): string[] {
+  const texts = [line.message, line.category];
+  for (const property of line.properties) {
+    texts.push(property.key);
+    if (property.value !== null) {
+      texts.push(property.value);
+    }
+  }
+
+  if (line.exception !== null) {
+    texts.push(line.exception);
+  }
+
+  return texts;
+}
+
+function searchStatus(search: string, found: number, total: number): string {
+  if (found === 0) {
+    return `No line contains “${search}”.`;
+  }
+
+  return `${found} of ${total} ${total === 1 ? "line" : "lines"} ${total === 1 ? "contains" : "contain"} “${search}”.`;
+}
+
+// The page holds every captured line, masked by the server, so the search runs here over all of them, without case.
 function CapturedLog({ log }: { log: JobLog }) {
+  const [search, setSearch] = useState("");
+  const wanted = search.toLowerCase();
+  const shown =
+    wanted === ""
+      ? log.lines
+      : log.lines.filter((line) => searchedTexts(line).some((text) => text.toLowerCase().includes(wanted)));
   return (
     <Part id="logs" title="Captured logs" testId="job-logs">
       {log.lines.length === 0 && !log.truncated ? (
         <Empty>No log lines were captured for this job.</Empty>
       ) : (
         <div className="flex flex-col gap-4">
-          {byAttempt(log.lines).map((run, index) => (
+          {log.lines.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="job-log-search" className="text-sm font-medium">
+                Search the log
+              </label>
+              <Input
+                id="job-log-search"
+                type="search"
+                data-testid="job-log-search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                autoComplete="off"
+                className={cn("max-w-md", fieldBorder)}
+              />
+              <p role="status" data-testid="job-log-search-status" className="text-sm text-muted-foreground">
+                {wanted === "" ? "" : searchStatus(search, shown.length, log.lines.length)}
+              </p>
+            </div>
+          )}
+          {byAttempt(shown).map((run, index) => (
             <div key={index} data-attempt={run.attempt} className="flex flex-col gap-2">
               <h3 className="font-medium">Attempt {run.attempt}</h3>
               <ol className="flex flex-col rounded-xl border">

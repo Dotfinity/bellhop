@@ -188,8 +188,14 @@ internal static partial class DashboardPages
     /// <summary>Whether a URL is a read of the jobs list or of a job's detail, under any prefix.</summary>
     public static bool IsJobsRead(string url) => JobsUrl().IsMatch(url);
 
+    /// <summary>Whether a URL is a job's event stream, under any prefix.</summary>
+    public static bool IsJobEvents(string url) => JobEventsUrl().IsMatch(url);
+
     [GeneratedRegex(@"/api/events(\?|$)")]
     private static partial Regex EventsUrl();
+
+    [GeneratedRegex(@"/api/jobs/[^/?]+/events(\?|$)")]
+    private static partial Regex JobEventsUrl();
 
     [GeneratedRegex(@"/api/overview(\?|$)")]
     private static partial Regex OverviewUrl();
