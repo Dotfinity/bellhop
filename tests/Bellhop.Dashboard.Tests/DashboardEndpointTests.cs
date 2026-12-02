@@ -433,6 +433,44 @@ public sealed class DashboardEndpointTests
 
     [Fact]
     [Trait("Req", "TECH-92")]
+    [Trait("Req", "REQ-525")]
+    public async Task TheStoreReset_NoneUnacknowledgedAndAcknowledged_AnswersWithTheDocumentedProperties()
+    {
+        await using var app = TestApp.Create("Development", a => a.MapBellhopDashboard(TestApp.Path), b => ResetRecordingStore.Decorate(b), recordingStore: false);
+        await app.StartAsync();
+        var resets = ResetRecordingStore.Of(app);
+        var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
+        var schemas = document.GetProperty("components").GetProperty("schemas");
+        var schema = Resolve(
+            document.GetProperty("paths").GetProperty("/store/reset").GetProperty("get").GetProperty("responses").GetProperty("200")
+                .GetProperty("content").GetProperty("application/json").GetProperty("schema"),
+            schemas);
+        var shown = new List<string>();
+
+        foreach (var step in new[] { "none", "unacknowledged", "acknowledged" })
+        {
+            switch (step)
+            {
+                case "unacknowledged":
+                    resets.Record(DashboardAccessTests.SampleResetAt);
+                    break;
+                case "acknowledged":
+                    (await resets.AcknowledgeResetAsync(DashboardAccessTests.SampleResetAt, TestContext.Current.CancellationToken)).Outcome
+                        .Should().Be(StoreResetAcknowledgementOutcome.Acknowledged);
+                    break;
+            }
+
+            var reset = await Json.ReadAsync(await app.GetAsync("/jobs/api/store/reset"));
+
+            ShouldMatch(reset, schema, schemas, $"the store reset, {step}");
+            shown.Add(reset.GetRawText());
+        }
+
+        shown.Should().OnlyHaveUniqueItems("each step answers differently");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-92")]
     public async Task EveryJsonAnswer_AProblemIncluded_TellsTheBrowserNotToSniffItsType()
     {
         await using var app = TestApp.Create(

@@ -317,7 +317,8 @@ public sealed class DashboardActionsTests
     }
 
     /// <summary>Each action with the store failure that makes it fail part-way.</summary>
-    public static TheoryData<string> StoreFailures => ["recurring/trigger", "recurring/pause", "recurring/resume", "recurring/edit", "dead-letters/requeue", "queues/pause", "queues/resume"];
+    public static TheoryData<string> StoreFailures =>
+        ["recurring/trigger", "recurring/pause", "recurring/resume", "recurring/edit", "dead-letters/requeue", "queues/pause", "queues/resume", "store/reset/acknowledge"];
 
     [Theory]
     [MemberData(nameof(StoreFailures))]
@@ -336,6 +337,9 @@ public sealed class DashboardActionsTests
                 break;
             case "queues/pause" or "queues/resume":
                 app.Store.ControlFailure = failure;
+                break;
+            case "store/reset/acknowledge":
+                ResetRecordingStore.Of(app.App).Failure = failure;
                 break;
             default:
                 app.Store.RecurringReadFailure = failure;
@@ -438,6 +442,7 @@ public sealed class DashboardActionsTests
         (await app.Memory.AddRecurringJobAsync(OperateApiChecks.Code("audited-code", "0 3 * * *", OverviewApp.Start.AddDays(1)) with { Payload = payload }, Ct))
             .Should().BeTrue();
         await OperateApiChecks.DeadLetterAsync(app.Memory, "audited-letter", "default", payload: payload);
+        ResetRecordingStore.Of(app.App).Record(DashboardAccessTests.SampleResetAt);
         var performed = new (string Action, string Body, string Audited, string Target)[]
         {
             ("recurring/trigger", OperateApiChecks.Body(("name", "audited")), "trigger recurring job", "recurring job \"audited\""),
@@ -448,6 +453,8 @@ public sealed class DashboardActionsTests
                 "requeue dead-lettered jobs", "the dead-lettered jobs with name \"audited-letter\", dead-lettered from 2026-11-10T08:00:00.0000000+00:00"),
             ("queues/pause", OperateApiChecks.Body(("queue", "audited-queue")), "pause queue", "queue \"audited-queue\""),
             ("queues/resume", OperateApiChecks.Body(("queue", "audited-queue")), "resume queue", "queue \"audited-queue\""),
+            ("store/reset/acknowledge", OperateApiChecks.Body(("resetAt", DashboardAccessTests.SampleResetAtText)), "acknowledge store reset",
+                "2026-11-10T08:30:00.1234560+00:00"),
         };
 
         foreach (var (action, body, _, _) in performed)
@@ -468,7 +475,7 @@ public sealed class DashboardActionsTests
             .Should().Equal(performed.Select(p => ((object?)Audited, (object?)p.Audited, (object?)p.Target)));
         done.Select(e => e.Value("Result")).Should().Equal(
             "occurrence 1 Started", "paused", "resumed", "schedule edited",
-            "requeued 1, skipped 0 whose state changed and 0 whose unique key is held", "paused", "resumed");
+            "requeued 1, skipped 0 whose state changed and 0 whose unique key is held", "paused", "resumed", "acknowledged");
         app.App.Logged("DashboardActionRejected").Select(e => (e.EventId.Id, e.Level, e.Value("Principal"), e.Value("Action"), e.Value("Target"), e.Value("Rejection")))
             .Should().Equal(
                 (3013, LogLevel.Information, (object?)Audited, (object?)"edit recurring job schedule", (object?)"recurring job \"audited-code\"", (object?)"DefinedInCode"),
