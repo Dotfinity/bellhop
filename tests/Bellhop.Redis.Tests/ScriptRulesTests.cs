@@ -6,11 +6,16 @@ namespace Bellhop.Redis.Tests;
 /// <summary>
 /// The static checks of every script the store embeds (<see cref="LuaScriptChecks"/>): the commands each calls, its
 /// declared keys and its Lua, and that the embedded scripts, the files under src/Bellhop.Redis/Scripts and the scripts
-/// the store runs are the same, each called by the SHA1 of its source. The checks are proved on canned sources too.
+/// the store runs are the same, each called by the SHA1 of its source: the parts it begins with, from Scripts/Parts, then
+/// its file. The checks are proved on canned sources too.
 /// </summary>
 public sealed class ScriptRulesTests
 {
     private const string ResourcePrefix = "Bellhop.Redis.Scripts.";
+
+    private const string PartPrefix = "Bellhop.Redis.ScriptParts.";
+
+    private static string PartsDirectory => Path.Combine(RepositoryFiles.ScriptsDirectory, "Parts");
 
     public static TheoryData<string> Scripts => new(RedisScripts.All.Select(s => s.Name));
 
@@ -51,10 +56,16 @@ public sealed class ScriptRulesTests
         resources.Should().BeEquivalentTo(RedisScripts.All.Select(s => s.Name), "every embedded script is one the store runs, and the other way round");
         files.Should().BeEquivalentTo(RedisScripts.All.Select(s => s.Name), "every script file is embedded");
         Directory.GetFiles(RepositoryFiles.ScriptsDirectory).Should().OnlyContain(f => f.EndsWith(".lua", StringComparison.Ordinal));
+        var parts = typeof(RedisScripts).Assembly.GetManifestResourceNames()
+            .Where(r => r.StartsWith(PartPrefix, StringComparison.Ordinal))
+            .Select(r => r[PartPrefix.Length..^".lua".Length]);
+        parts.Should().BeEquivalentTo(Directory.GetFiles(PartsDirectory).Select(Path.GetFileNameWithoutExtension), "every part file is embedded");
+        parts.Should().BeEquivalentTo(RedisScripts.All.SelectMany(s => s.Parts).Distinct(), "every embedded part is one a script begins with");
         foreach (var script in RedisScripts.All)
         {
-            File.ReadAllText(Path.Combine(RepositoryFiles.ScriptsDirectory, script.Name + ".lua")).ReplaceLineEndings("\n")
-                .Should().Be(script.Source, $"{script.Name} runs as its file says");
+            var file = string.Concat(script.Parts.Select(p => File.ReadAllText(Path.Combine(PartsDirectory, p + ".lua"))))
+                + File.ReadAllText(Path.Combine(RepositoryFiles.ScriptsDirectory, script.Name + ".lua"));
+            file.ReplaceLineEndings("\n").Should().Be(script.Source, $"{script.Name} runs as its parts and its file say");
         }
     }
 
@@ -64,9 +75,13 @@ public sealed class ScriptRulesTests
     public void EachScript_IsCalledByTheSha1OfItsSourceWithLfLineEndings(string name)
     {
         var script = RedisScripts.All.Single(s => s.Name == name);
-        using var stream = typeof(RedisScripts).Assembly.GetManifestResourceStream(ResourcePrefix + name + ".lua")!;
         using var memory = new MemoryStream();
-        stream.CopyTo(memory);
+        foreach (var resource in script.Parts.Select(p => PartPrefix + p + ".lua").Append(ResourcePrefix + name + ".lua"))
+        {
+            using var stream = typeof(RedisScripts).Assembly.GetManifestResourceStream(resource)!;
+            stream.CopyTo(memory);
+        }
+
         var lf = memory.ToArray().Where(b => b != (byte)'\r').ToArray();
 
         script.Source.Should().NotContain("\r", "a checkout with CRLF line endings must not change the SHA1");

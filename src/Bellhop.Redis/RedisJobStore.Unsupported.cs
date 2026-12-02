@@ -31,6 +31,7 @@ internal sealed partial class RedisJobStore
     public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
         throw NotRunningJobs();
 
+
     /// <inheritdoc/>
     public Task<JobRemoval> RemoveExpiredJobsAsync(TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>
         throw NotRunningJobs();
@@ -91,25 +92,10 @@ internal sealed partial class RedisJobStore
     public Task<IReadOnlyList<NotificationDelivery>> GetNotificationDeliveriesAsync(long after, int maxCount, CancellationToken ct) =>
         throw NotRunningJobs();
 
-    /// <inheritdoc/>
-    public Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
 
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<JobCreation>> CreateChainAsync(IReadOnlyList<NewJob> steps, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
 
-    /// <inheritdoc/>
-    public Task<BatchCreation> CreateBatchAsync(NewBatch batch, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
 
-    /// <inheritdoc/>
-    public Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct) =>
-        throw NotRunningJobs();
 
-    /// <inheritdoc/>
-    public Task<IReadOnlyList<BatchRemoval>> RemoveExpiredBatchesAsync(TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>
-        throw NotRunningJobs();
 
     /// <inheritdoc/>
     public Task<IReadOnlyList<NotificationDelivery>> GetDueNotificationDeliveriesAsync(int maxCount, CancellationToken ct) =>

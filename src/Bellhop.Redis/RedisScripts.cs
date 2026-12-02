@@ -3,6 +3,9 @@ namespace Bellhop.Redis;
 /// <summary>The store's scripts, read once from the resources embedded in this assembly.</summary>
 internal static class RedisScripts
 {
+    // The part that resolves continuations and batches, which every script that finishes or removes jobs begins with.
+    private const string Resolve = "resolve";
+
     /// <summary>Records the next layout version while the caller holds the migration lock.</summary>
     public static RedisScript MigrateLayout { get; } = Load("migrate-layout");
 
@@ -19,10 +22,11 @@ internal static class RedisScripts
     public static RedisScript ClaimJob { get; } = Load("claim-job", spansSharedTag: true);
 
     /// <summary>
-    /// Ends processing runs: success, failure, cancellation, hand-back and recovery. It spans the shared tag: a run that
-    /// ends frees its slot in the store-wide running counts and concurrency counters.
+    /// Ends processing runs: success, failure, cancellation, hand-back and recovery, resolving the continuations and
+    /// batches of the jobs they finish. It spans the shared tag: a run that ends frees its slot in the store-wide running
+    /// counts and concurrency counters.
     /// </summary>
-    public static RedisScript EndRuns { get; } = Load("end-runs", spansSharedTag: true);
+    public static RedisScript EndRuns { get; } = Load("end-runs", spansSharedTag: true, Resolve);
 
     /// <summary>Renews a processing job's lease.</summary>
     public static RedisScript RenewLease { get; } = Load("renew-lease");
@@ -30,14 +34,17 @@ internal static class RedisScripts
     /// <summary>Records an attempt's detachment.</summary>
     public static RedisScript RecordDetachment { get; } = Load("record-detachment");
 
-    /// <summary>Cancels a job, or records the request of a processing one's cancellation.</summary>
-    public static RedisScript CancelJob { get; } = Load("cancel-job");
+    /// <summary>Cancels a job, resolving its continuations and batch, or records the request of a processing one's cancellation.</summary>
+    public static RedisScript CancelJob { get; } = Load("cancel-job", spansSharedTag: false, Resolve);
 
     /// <summary>Requeues a finished job.</summary>
     public static RedisScript RequeueJob { get; } = Load("requeue-job");
 
-    /// <summary>Deletes a job that is not processing, with every key of it.</summary>
-    public static RedisScript DeleteJob { get; } = Load("delete-job");
+    /// <summary>
+    /// Removes jobs with every key of them, resolving their continuations and batches: a job deleted, the finished jobs
+    /// whose retention has passed, or a finished batch with its members.
+    /// </summary>
+    public static RedisScript RemoveJobs { get; } = Load("remove-jobs", spansSharedTag: false, Resolve);
 
     /// <summary>Moves due and returning Unroutable jobs into Enqueued.</summary>
     public static RedisScript EnqueueJobs { get; } = Load("enqueue-jobs");
@@ -75,17 +82,22 @@ internal static class RedisScripts
     /// <summary>Every script, for the checks that read them all.</summary>
     public static IReadOnlyList<RedisScript> All { get; } =
     [
-        MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, DeleteJob,
+        MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, RemoveJobs,
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
         SetIndexEntry, AddJobTag, CountJobs,
     ];
 
-    private static RedisScript Load(string name, bool spansSharedTag = false)
+    private static RedisScript Load(string name, bool spansSharedTag = false, params string[] parts)
     {
-        var resource = $"Bellhop.Redis.Scripts.{name}.lua";
+        var source = string.Concat(parts.Select(part => Read($"Bellhop.Redis.ScriptParts.{part}.lua"))) + Read($"Bellhop.Redis.Scripts.{name}.lua");
+        return new RedisScript(name, source, spansSharedTag, parts);
+    }
+
+    private static string Read(string resource)
+    {
         using var stream = typeof(RedisScripts).Assembly.GetManifestResourceStream(resource)
             ?? throw new InvalidOperationException($"The embedded script {resource} is missing from {typeof(RedisScripts).Assembly.FullName}.");
         using var reader = new StreamReader(stream);
-        return new RedisScript(name, reader.ReadToEnd(), spansSharedTag);
+        return reader.ReadToEnd();
     }
 }

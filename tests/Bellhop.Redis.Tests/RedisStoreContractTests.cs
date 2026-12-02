@@ -69,6 +69,11 @@ public sealed class RedisStoreContractTests
         nameof(IJobStore.GetJobCountsAsync),
         nameof(IJobStore.GetQueueDepthsAsync),
         nameof(IJobStore.GetSchedulingLagAsync),
+        nameof(IJobStore.CreateContinuationAsync),
+        nameof(IJobStore.CreateChainAsync),
+        nameof(IJobStore.CreateBatchAsync),
+        nameof(IJobStore.GetBatchAsync),
+        nameof(IJobStore.RemoveExpiredBatchesAsync),
     };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

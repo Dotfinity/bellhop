@@ -21,6 +21,7 @@
   <!-- The scripts ship inside the assembly, so a node runs and reloads them with no file from outside the package. -->
   <ItemGroup>
     <EmbeddedResource Include="Scripts\*.lua" LogicalName="Bellhop.Redis.Scripts.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Scripts\Parts\*.lua" LogicalName="Bellhop.Redis.ScriptParts.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

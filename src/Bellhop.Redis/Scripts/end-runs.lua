@@ -1,8 +1,8 @@
 -- Ends the processing runs of jobs: a success, with or without a result; a failed attempt, retried or dead-lettered; a
 -- cancellation; a hand-back at shutdown; or the recovery of an expired lease. Each job leaves its node's working list,
 -- the lease set and the counts of its queue, concurrency key and node, and enters the structures of its new state; a
--- finished job gives up its unique key and, unless it is a batch member, expires with every key of it after its state's
--- retention.
+-- finished job gives up its unique key, resolves its awaiting continuations and moves its batch (Parts/resolve.lua),
+-- and, unless its batch keeps it, expires with every key of it after its state's retention.
 -- KEYS: at the positions the arguments give; the processing controls, running counts and concurrency counters are
 -- store-wide keys, the rest the namespace's.
 -- ARGV[1] the call's time; ARGV[2] the number of jobs; ARGV[3] to ARGV[5] the retention, in whole seconds, of
@@ -10,19 +10,21 @@
 -- index, the running counts, the LongRunning counts, the cancel-requested set, the processing controls, the Enqueued,
 -- Succeeded, Failed, DeadLettered and Cancelled indexes, the finished sets of Succeeded, DeadLettered and Cancelled
 -- jobs, the retry set and the enqueued set; ARGV[22] the namespace's wake channel; ARGV[23] the controls channel;
--- ARGV[24] and ARGV[25] the KEYS positions of the succeeded runs and the failed attempts; ARGV[25 + j] the ARGV
--- position r of job j's record.
+-- ARGV[24] and ARGV[25] the KEYS positions of the succeeded runs and the failed attempts; ARGV[26] the ARGV position of
+-- the resolution block; ARGV[26 + j] the ARGV position r of job j's record.
 -- A record: r the run's end, 'succeed', 'retry', 'dead', 'cancel', 'release' or 'recover'; r+1 the id; r+2 the lease
 -- token the run holds; r+3 to r+11 the KEYS positions of the job's hash, history, the node's working list for its
 -- queue, its concurrency counter ('0' without a key), its unique key ('0' without one), its result, its log, its ready
 -- list and its queue's priorities; r+12 the queue; r+13 the priority; r+14 the middle of the transition; r+15 the
 -- time of the next attempt for 'retry'; r+16 '1' when a requested cancellation refuses the end ('retry', or a timeout);
 -- r+17 the queue's wake channel; r+18 the node holding the lease; r+19 '1' for a LongRunning job; r+20 the KEYS
--- position of the job's entries set; r+21 the number of parameters that replace the job's, or '-' to keep them, then
--- each key's field and its value; then the result: '' for none, 'json' with the JSON and its size, or 'dropped' with
--- its size.
--- Returns {moved, resolved}: moved holds, for each job whose run it ended, {id} and, for 'recover', {id, fields and
--- values}; resolved holds the jobs the ends resolved, as {id, fields and values}.
+-- position of the job's entries set; r+21 and r+22 the job's numbers among the parents and the batches of the
+-- resolution block ('0' when it is no member of a stored batch); r+23 the number of parameters that replace the job's,
+-- or '-' to keep them, then each key's field and its value; then the result: '' for none, 'json' with the JSON and its
+-- size, or 'dropped' with its size.
+-- Returns 'STALE', having changed nothing, when the continuations or batches the store read have changed; otherwise
+-- {moved, resolved}: moved holds, for each job whose run it ended, {id} and, for 'recover', {id, fields and values};
+-- resolved holds the jobs and the batches the ends resolved, each as {id, fields and values}.
 
 local function int(n)
   return string.format('%.0f', n)
@@ -43,26 +45,21 @@ local yk = tonumber(ARGV[20])
 local qk = tonumber(ARGV[21])
 local runKeys = { succeeded = tonumber(ARGV[24]), failed = tonumber(ARGV[25]) }
 
-local moved = {}
-local resolved = {}
-local wake = {}
-local seen = {}
-local controls = false
-
-local function wakeOn(channel)
-  if not seen[channel] then
-    seen[channel] = true
-    wake[#wake + 1] = channel
-  end
+resolve.read(tonumber(ARGV[26]))
+if not resolve.verify() then
+  return 'STALE'
 end
 
+local moved = {}
+local controls = false
+
 for j = 1, count do
-  local r = tonumber(ARGV[25 + j])
+  local r = tonumber(ARGV[26 + j])
   local mode = ARGV[r]
   local id = ARGV[r + 1]
   local jk = tonumber(ARGV[r + 3])
   local hk = tonumber(ARGV[r + 4])
-  local fields = redis.call('HMGET', KEYS[jk], 'state', 'lease-token', 'cancel', 'lease-expires', 'attempt', 'max-attempts', 'seq', 'batch', 'condition')
+  local fields = redis.call('HMGET', KEYS[jk], 'state', 'lease-token', 'cancel', 'lease-expires', 'attempt', 'max-attempts', 'seq')
   local held = fields[1] == '2' and fields[2] == ARGV[r + 2]
   local cancel = fields[3] == '1'
   if held then
@@ -128,15 +125,15 @@ for j = 1, count do
     redis.call('HDEL', KEYS[jk], 'lease-owner', 'lease-token', 'lease-expires')
 
     -- The run's parameters replace the job's.
-    local f = r + 22
-    if ARGV[r + 21] ~= '-' then
+    local f = r + 24
+    if ARGV[r + 23] ~= '-' then
       local all = redis.call('HGETALL', KEYS[jk])
       for i = 1, #all, 2 do
         if string.sub(all[i], 1, 2) == 'p:' then
           redis.call('HDEL', KEYS[jk], all[i])
         end
       end
-      for _ = 1, tonumber(ARGV[r + 21]) do
+      for _ = 1, tonumber(ARGV[r + 23]) do
         redis.call('HSET', KEYS[jk], ARGV[f], ARGV[f + 1])
         f = f + 2
       end
@@ -183,8 +180,8 @@ for j = 1, count do
       redis.call('RPUSH', KEYS[rk], id)
       redis.call('ZADD', KEYS[qp], int(-tonumber(ARGV[r + 13])), ARGV[r + 13])
       redis.call('ZADD', KEYS[qk], now, id)
-      wakeOn(ARGV[22])
-      wakeOn(ARGV[r + 17])
+      resolve.wakeOn(ARGV[22])
+      resolve.wakeOn(ARGV[r + 17])
     elseif target == '4' then
       redis.call('HSET', KEYS[jk], 'retry', ARGV[r + 15])
       redis.call('ZADD', KEYS[yk], ARGV[r + 15], id)
@@ -195,8 +192,13 @@ for j = 1, count do
       if uk > 0 and redis.call('GET', KEYS[uk]) == id then
         redis.call('DEL', KEYS[uk])
       end
-      -- A batch member stays while its batch is open or completed: the batch's removal removes it.
-      if not (fields[8] and not fields[9]) then
+      resolve.settle(tonumber(ARGV[r + 21]), target)
+      local b = tonumber(ARGV[r + 22])
+      if b > 0 then
+        resolve.member(b, 'u', target == '3' and '3' or 'x')
+      end
+      -- A member stays while its batch is open or completed: the batch's removal removes it.
+      if not (b > 0 and resolve.keeps(b)) then
         local sk = tonumber(ARGV[r + 8])
         local gk = tonumber(ARGV[r + 9])
         redis.call('EXPIRE', KEYS[jk], retention[target])
@@ -214,11 +216,9 @@ for j = 1, count do
   end
 end
 
-for c = 1, #wake do
-  redis.call('PUBLISH', wake[c], '1')
-end
+resolve.publish()
 if controls then
   redis.call('PUBLISH', ARGV[23], '1')
 end
 
-return { moved, resolved }
+return { moved, resolve.reply() }

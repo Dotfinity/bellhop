@@ -15,7 +15,7 @@ internal sealed partial class RedisJobStore
     private static readonly RedisValue[] RunFields =
     [
         RedisJobFields.State, RedisJobFields.LeaseToken, RedisJobFields.Queue, RedisJobFields.Priority, RedisJobFields.ConcurrencyKey,
-        RedisJobFields.UniqueKey, RedisJobFields.LeaseOwner, RedisJobFields.LongRunning,
+        RedisJobFields.UniqueKey, RedisJobFields.LeaseOwner, RedisJobFields.LongRunning, RedisJobFields.BatchId, RedisJobFields.Condition,
     ];
 
     private static readonly RedisValue Processing = ((int)JobState.Processing).ToString(CultureInfo.InvariantCulture);
@@ -110,6 +110,7 @@ internal sealed partial class RedisJobStore
             jobId,
             leaseToken,
             retryAt is null ? "dead" : "retry",
+            node,
             RedisHistory.Middle(JobState.Processing, now, node, reason, failure),
             parameters,
             retryAt: retryAt,
@@ -129,7 +130,7 @@ internal sealed partial class RedisJobStore
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         return await EndRunAsync(
-            database, now, jobId, leaseToken, "cancel", RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Cancelled, failure), parameters)
+            database, now, jobId, leaseToken, "cancel", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Cancelled, failure), parameters)
             .ConfigureAwait(false);
     }
 
@@ -144,7 +145,7 @@ internal sealed partial class RedisJobStore
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         return await EndRunAsync(
-            database, now, jobId, leaseToken, "release", RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Shutdown), null)
+            database, now, jobId, leaseToken, "release", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Shutdown), null)
             .ConfigureAwait(false) is not null;
     }
 
@@ -165,6 +166,7 @@ internal sealed partial class RedisJobStore
         var middle = RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Interrupted);
         var recovered = new List<JobInfo>();
         var resolved = new List<JobInfo>();
+        var batches = new List<BatchInfo>();
         for (var pass = 1; recovered.Count < maxCount; pass++)
         {
             var take = Math.Min(maxCount - recovered.Count, MaxJobsPerScript);
@@ -185,12 +187,14 @@ internal sealed partial class RedisJobStore
                 }
             }
 
-            var reply = ends.Count == 0 ? null : await EndRunsAsync(database, now, ends).ConfigureAwait(false);
+            var reply = ends.Count == 0 ? null : await EndRunsAsync(database, now, ends, node).ConfigureAwait(false);
             var moved = reply is null ? [] : (RedisResult[])reply[0]!;
             recovered.AddRange(moved.Select(m => (RedisResult[])m!).Select(m => RedisJobRecord.From((string)m[0]!, m[1])!.ToJobInfo()));
             if (reply is not null)
             {
-                resolved.AddRange(Resolved(reply[1]).Jobs);
+                var each = Resolved(reply[1]);
+                resolved.AddRange(each.Jobs);
+                batches.AddRange(each.Batches);
             }
 
             if (expired.Length < take)
@@ -205,7 +209,8 @@ internal sealed partial class RedisJobStore
             }
         }
 
-        return new LeaseRecovery(recovered, resolved.Count == 0 ? ResolvedContinuations.None : new ResolvedContinuations(resolved));
+        return new LeaseRecovery(
+            recovered, resolved.Count == 0 && batches.Count == 0 ? ResolvedContinuations.None : new ResolvedContinuations(resolved, batches));
     }
 
     /// <inheritdoc/>
@@ -247,7 +252,7 @@ internal sealed partial class RedisJobStore
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         return await EndRunAsync(
-            database, now, jobId, leaseToken, "succeed", RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Succeeded), parameters, result)
+            database, now, jobId, leaseToken, "succeed", node, RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.Succeeded), parameters, result)
             .ConfigureAwait(false);
     }
 
@@ -262,12 +267,16 @@ internal sealed partial class RedisJobStore
         JobId jobId,
         string leaseToken,
         string mode,
+        string node,
         string middle,
         IReadOnlyDictionary<string, string>? parameters,
         StoredResult? result = null,
         long? retryAt = null,
         bool refusedByCancellation = false)
     {
+        // The job's awaiting continuations are read in the same round trip as its fields.
+        var plan = new ResolutionPlan(database, _keys);
+        plan.AddParent(jobId.Value);
         var fields = await database.HashGetAsync(_keys.Job(jobId), RunFields).ConfigureAwait(false);
         if (fields[1] != leaseToken || RunEndOf(mode, jobId.Value, fields, leaseToken, middle) is not { } end)
         {
@@ -275,7 +284,7 @@ internal sealed partial class RedisJobStore
         }
 
         var reply = await EndRunsAsync(
-            database, now, [end with { Parameters = parameters, Result = result, RetryAt = retryAt, RefusedByCancellation = refusedByCancellation }])
+            database, now, [end with { Parameters = parameters, Result = result, RetryAt = retryAt, RefusedByCancellation = refusedByCancellation }], node, plan)
             .ConfigureAwait(false);
         return ((RedisResult[])reply[0]!).Length == 0 ? null : Resolved(reply[1]);
     }
@@ -294,9 +303,42 @@ internal sealed partial class RedisJobStore
                 (string?)fields[5],
                 (string)fields[6]!,
                 fields[7] == "1",
+                fields[9].IsNull ? (string?)fields[8] : null,
                 middle);
 
-    private async Task<RedisResult[]> EndRunsAsync(IDatabase database, long now, IReadOnlyList<RunEnd> ends)
+    /// <summary>
+    /// Runs the end-runs script for the ends, with what their jobs' ends may resolve, read first and read again while
+    /// other calls change it before the script runs.
+    /// </summary>
+    private async Task<RedisResult[]> EndRunsAsync(IDatabase database, long now, IReadOnlyList<RunEnd> ends, string node, ResolutionPlan? started = null)
+    {
+        for (var read = 1; ; read++)
+        {
+            var plan = read == 1 && started is not null ? started : new ResolutionPlan(database, _keys);
+            var parents = ends.Select(e => plan.AddParent(e.Id)).ToList();
+            foreach (var end in ends)
+            {
+                if (end.BatchId is { } batch)
+                {
+                    plan.AddBatch(batch);
+                }
+            }
+
+            if (await plan.CompleteAsync().ConfigureAwait(false))
+            {
+                var reply = await RedisScripts.EndRuns.EvaluateAsync(database, EndRunsCall(now, ends, node, plan, parents, out var arguments), now, arguments)
+                    .ConfigureAwait(false);
+                if (!IsStale(reply))
+                {
+                    return (RedisResult[])reply!;
+                }
+            }
+
+            RequireAnotherRead(read, "end the runs");
+        }
+    }
+
+    private RedisKey[] EndRunsCall(long now, IReadOnlyList<RunEnd> ends, string node, ResolutionPlan plan, List<int> parents, out RedisValue[] arguments)
     {
         var call = new ScriptCall();
         call.Add(ends.Count);
@@ -323,6 +365,7 @@ internal sealed partial class RedisJobStore
         call.Add(_keys.ControlsChannelName);
         call.Add(call.Key(_keys.SucceededRuns));
         call.Add(call.Key(_keys.FailedAttempts));
+        var block = call.Add(0);
         var records = call.NextArgument;
         foreach (var _ in ends)
         {
@@ -354,6 +397,8 @@ internal sealed partial class RedisJobStore
             call.Add(end.Owner);
             call.Add(end.IsLongRunning ? "1" : "");
             call.Add(call.Key(_keys.Entries(end.Id)));
+            call.Add(parents[i]);
+            call.Add(end.BatchId is { } batch ? plan.BatchNumber(batch) : 0);
             if (end.Parameters is { } parameters)
             {
                 call.Add(parameters.Count);
@@ -385,19 +430,26 @@ internal sealed partial class RedisJobStore
             }
         }
 
-        return (RedisResult[])(await RedisScripts.EndRuns.EvaluateAsync(database, call.Keys, now, call.Arguments).ConfigureAwait(false))!;
+        call.Set(block, RedisText.Integer(plan.Write(call, now, node, RetentionSeconds(_retention.Cancelled))));
+        arguments = call.Arguments;
+        return call.Keys;
     }
 
     /// <summary>
-    /// The jobs a write resolved, as a script's reply lists them: {id, fields and values} each. A transition resolves the
-    /// continuations and batches of the jobs it finishes in the same script, and reports them here.
+    /// The jobs and batches a write resolved, as a script's reply lists them (Scripts/Parts/resolve.lua): the jobs, then
+    /// the batches, as {id, fields and values} each. A transition resolves the continuations and batches of the jobs it
+    /// finishes in the same script, and reports them here.
     /// </summary>
     private static ResolvedContinuations Resolved(RedisResult reply)
     {
-        var jobs = (RedisResult[]?)reply ?? [];
-        return jobs.Length == 0
+        var parts = (RedisResult[])reply!;
+        var jobs = (RedisResult[])parts[0]!;
+        var batches = (RedisResult[])parts[1]!;
+        return jobs.Length == 0 && batches.Length == 0
             ? ResolvedContinuations.None
-            : new ResolvedContinuations([.. jobs.Select(j => (RedisResult[])j!).Select(j => RedisJobRecord.From((string)j[0]!, j[1])!.ToJobInfo())]);
+            : new ResolvedContinuations(
+                [.. jobs.Select(j => (RedisResult[])j!).Select(j => RedisJobRecord.From((string)j[0]!, j[1])!.ToJobInfo())],
+                [.. batches.Select(b => (RedisResult[])b!).Select(b => BatchRecord((string)b[0]!, b[1]))]);
     }
 
     /// <summary>A retention in whole seconds, rounded up, as EXPIRE takes it.</summary>
@@ -432,6 +484,7 @@ internal sealed partial class RedisJobStore
         string? UniqueKey,
         string Owner,
         bool IsLongRunning,
+        string? BatchId,
         string Middle)
     {
         public IReadOnlyDictionary<string, string>? Parameters { get; init; }

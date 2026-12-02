@@ -31,10 +31,15 @@ internal sealed class RedisScript
     /// Whether the script changes store-wide state atomically with a namespace's keys, so its KEYS may hold keys of the
     /// shared tag besides those of one namespace.
     /// </param>
-    public RedisScript(string name, string source, bool spansSharedTag = false)
+    /// <param name="parts">
+    /// The names of the parts under Scripts/Parts that <paramref name="source"/> begins with, in order: code several
+    /// scripts share, since a script cannot call another.
+    /// </param>
+    public RedisScript(string name, string source, bool spansSharedTag = false, IReadOnlyList<string>? parts = null)
     {
         Name = name;
         SpansSharedTag = spansSharedTag;
+        Parts = parts ?? [];
         Source = source.ReplaceLineEndings("\n");
 #pragma warning disable CA5350 // Redis names a cached script by the SHA1 of its source; nothing here relies on SHA1 for security.
         _hash = [.. SHA1.HashData(Encoding.UTF8.GetBytes(Source))];
@@ -44,6 +49,9 @@ internal sealed class RedisScript
 
     /// <summary>The script's file name under Scripts/, without <c>.lua</c>.</summary>
     public string Name { get; }
+
+    /// <summary>The parts under Scripts/Parts, by file name without <c>.lua</c>, that the source begins with, in order.</summary>
+    public IReadOnlyList<string> Parts { get; }
 
     public string Source { get; }
 

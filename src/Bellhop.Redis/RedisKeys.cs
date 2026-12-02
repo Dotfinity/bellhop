@@ -122,6 +122,24 @@ internal sealed class RedisKeys
     /// <summary>One job's stored result.</summary>
     public RedisKey Result(string id) => Namespace($"job:{id}:result");
 
+    /// <summary>One job's awaiting continuations, by sequence; kept after its hash expires so retention can cancel them.</summary>
+    public RedisKey Continuations(string id) => Namespace($"job:{id}:continuations");
+
+    /// <summary>The string counter whose value is the namespace's last batch sequence number.</summary>
+    public RedisKey BatchSequence => Namespace("batch-sequence");
+
+    /// <summary>One batch's hash.</summary>
+    public RedisKey Batch(string id) => Namespace("batch:" + id);
+
+    /// <summary>One batch's stored members, by sequence.</summary>
+    public RedisKey BatchMembers(string id) => Namespace($"batch:{id}:members");
+
+    /// <summary>One batch's awaiting batch continuations, by sequence.</summary>
+    public RedisKey BatchContinuations(string id) => Namespace($"batch:{id}:continuations");
+
+    /// <summary>The namespace's completed and succeeded batches, by batch sequence: what batch retention removes from.</summary>
+    public RedisKey FinishedBatches => Namespace("batches:finished");
+
     /// <summary>The ready list of a queue's enqueued jobs of one priority, first in first out.</summary>
     public RedisKey Ready(string queue, int priority) =>
         Namespace($"queue:{RedisText.Part(queue)}:ready:{priority.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
