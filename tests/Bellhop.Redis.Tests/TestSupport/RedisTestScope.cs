@@ -189,6 +189,12 @@ internal sealed class RedisTestScope : IAsyncDisposable
         return disposable;
     }
 
+    /// <summary>
+    /// Deletes every key under the scope's prefix, the shared tag's included, as FLUSHALL would for the scope's stores; a
+    /// real FLUSHALL would empty the server under the tests that run alongside.
+    /// </summary>
+    public Task FlushAsync() => DeleteKeysAsync(_server, Prefix);
+
     /// <summary>Every key under the scope's prefix, read with SCAN.</summary>
     public async Task<IReadOnlyList<string>> KeysAsync() => await KeysAsync(_server, Prefix);
 

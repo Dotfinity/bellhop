@@ -1,0 +1,164 @@
+using Bellhop.Nodes;
+using Bellhop.Storage;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Bellhop.Redis.Tests;
+
+/// <summary>
+/// A worker store detecting a flush across its connection's life, with every key under the test's prefix deleted as
+/// FLUSHALL would delete them: after a reconnection the first read still reports it; a reconnection while Reconciling
+/// makes the store Connecting, and the next read joins the value again and restarts the wait; a worker that joins the
+/// value of a detector that stopped clears it after its own wait; and while reconciling, heartbeats write the node's
+/// registration and its namespace in the register again. Real time, with LeaseDuration lowered to one second.
+/// </summary>
+public sealed class ResetDetectionTests(RedisServer server) : RedisTest(server), IDisposable
+{
+    private const string Node = "node-1";
+
+    private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(1);
+    private static readonly long LeaseMicroseconds = RedisText.Microseconds(LeaseDuration);
+    private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
+
+    private readonly CapturingLoggerProvider _logs = new();
+
+    [Fact]
+    [Trait("Req", "REQ-507")]
+    [Trait("Req", "REQ-529")]
+    public async Task AFlushWhileTheConnectionWasDown_IsReportedAtTheFirstReadAfterTheReconnection()
+    {
+        using var factory = Factory();
+        var (store, name) = Worker(factory);
+        await IdleClaimAsync(store);
+        var seen = store.Generation.LastSeen!.Value;
+
+        await Reconnections.KillAndReconnectAsync(Server.AdminServer, name, await store.Connection.GetMultiplexerAsync(Ct));
+        store.Readiness.State.Should().Be(RedisStoreState.Connecting);
+        await Scope.FlushAsync();
+        await Reconnections.UntilAnsweredAsync(store);
+        store.Readiness.State.Should().Be(RedisStoreState.Ready);
+        await IdleClaimAsync(store);
+
+        var reset = _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Should().ContainSingle("the node saw a marker since it started").Which;
+        reset.Value("LastSeen").Should().Be(seen);
+        (await Scope.GenerationAsync()).IsFlagged.Should().BeTrue();
+        store.Readiness.State.Should().Be(RedisStoreState.Reconciling);
+        _logs.Entries.Where(e => e.EventId.Name == "ServerDetected").Should().HaveCount(2, "one check per connection");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-529")]
+    [Trait("Req", "REQ-530")]
+    [Trait("Req", "REQ-509")]
+    [Trait("Req", "REQ-503")]
+    [Trait("Req", "REQ-504")]
+    [Trait("Req", "LIV-500")]
+    public async Task AReconnectionWhileReconciling_MakesTheStoreConnecting_AndTheNextReadJoinsAgain_RestartingTheWait()
+    {
+        using var factory = Factory();
+        var (store, name) = Worker(factory);
+        await IdleClaimAsync(store);
+        await Scope.RemoveGenerationAsync();
+        await IdleClaimAsync(store);
+        var reset = await Scope.GenerationAsync();
+        var stale = store.ReseedPassStarting();
+        store.Reseeded(stale);
+        var warnings = ServerWarnings().Count;
+
+        await Reconnections.KillAndReconnectAsync(Server.AdminServer, name, await store.Connection.GetMultiplexerAsync(Ct));
+        store.Readiness.State.Should().Be(RedisStoreState.Connecting, "a lost connection marks the store connecting, also from Reconciling");
+        await Reconnections.UntilAnsweredAsync(store);
+        await IdleClaimAsync(store);
+        var joined = _logs.Entries.Where(e => e.EventId.Name == "StoreReconciliationJoined").Should().ContainSingle().Which;
+        store.Readiness.State.Should().Be(RedisStoreState.Reconciling);
+        var rejoinedAt = await Server.ServerMicrosecondsAsync();
+        store.Reseeded(stale);
+        await Task.Delay(LeaseDuration, Ct);
+        await IdleClaimAsync(store);
+        var notReseeded = store.Readiness.State;
+        store.Reseeded(store.ReseedPassStarting());
+        await Polling.UntilAsync(async () =>
+        {
+            await IdleClaimAsync(store);
+            return store.Readiness.State == RedisStoreState.Ready;
+        }, "the store cleared the flag");
+
+        joined.Value("Marker").Should().Be(reset.Marker);
+        notReseeded.Should().Be(RedisStoreState.Reconciling, "the pass stamped before the rejoin re-seeded nothing of it");
+        (await Scope.GenerationAsync()).Should().Be(reset with { Reconciling = null });
+        (await Server.ServerMicrosecondsAsync()).Should().BeGreaterThanOrEqualTo(rejoinedAt + LeaseMicroseconds);
+        _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Should().ContainSingle("the rejoin reports nothing");
+        _logs.Entries.Where(e => e.EventId.Name == "ServerDetected").Should().HaveCount(2);
+        ServerWarnings().Count.Should().Be(2 * warnings, "the server's warnings are logged once per connection and not when the store leaves Reconciling");
+    }
+
+    [Fact]
+    [Trait("Req", "LIV-500")]
+    [Trait("Req", "REQ-530")]
+    [Trait("Req", "REQ-509")]
+    public async Task AWorkerThatJoinsTheValueOfADetectorThatStopped_ClearsItAfterItsOwnWait()
+    {
+        using var factory = Factory();
+        var (detector, _) = Worker(factory);
+        var (other, _) = Worker(factory);
+        await IdleClaimAsync(detector);
+        await IdleClaimAsync(other);
+        await Scope.RemoveGenerationAsync();
+        await IdleClaimAsync(detector);
+        var reset = await Scope.GenerationAsync();
+        await detector.DisposeAsync();
+
+        await IdleClaimAsync(other);
+        var joinedAt = await Server.ServerMicrosecondsAsync();
+        other.Reseeded(other.ReseedPassStarting());
+        await Polling.UntilAsync(async () =>
+        {
+            await IdleClaimAsync(other);
+            return other.Readiness.State == RedisStoreState.Ready;
+        }, "the other worker cleared the flag");
+
+        (await Scope.GenerationAsync()).Should().Be(reset with { Reconciling = null });
+        (await Server.ServerMicrosecondsAsync()).Should().BeGreaterThanOrEqualTo(joinedAt + LeaseMicroseconds - 1_000, "it waited its own LeaseDuration");
+        _logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Should().ContainSingle();
+        _logs.Entries.Where(e => e.EventId.Name == "StoreReconciliationJoined").Should().ContainSingle();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-507")]
+    [Trait("Req", "LIV-500")]
+    public async Task WhileReconciling_EveryHeartbeatWritesTheNodesRegistration_AndItsNamespaceInTheRegister_Again()
+    {
+        using var factory = Factory();
+        var (store, _) = Worker(factory);
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct);
+        await IdleClaimAsync(store);
+        await Scope.FlushAsync();
+        await IdleClaimAsync(store);
+        store.Readiness.State.Should().Be(RedisStoreState.Reconciling);
+
+        await store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct);
+
+        (await store.GetNodesAsync(Ct)).Should().ContainSingle().Which.Node.Should().Be(Node);
+        (await Server.AdminDatabase.SetMembersAsync(store.Keys.Namespaces)).Select(m => (string)m!).Should().Equal(StoreNamespace.Default);
+    }
+
+    public void Dispose() => _logs.Dispose();
+
+    private ILoggerFactory Factory() => LoggerFactory.Create(b => b.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
+
+    /// <summary>A worker store on a connection whose client name the test knows, so it can kill it.</summary>
+    private (RedisJobStore Store, string Name) Worker(ILoggerFactory factory)
+    {
+        var connectionString = Scope.ConnectionString();
+        var store = Scope.Own(new RedisJobStore(
+            new RedisConnection(connectionString), Scope.Options(), new FakeTimeProvider(), factory, StoreNamespace.Default,
+            new BellhopOptions { LeaseDuration = LeaseDuration }, Scope.TimeOffset));
+        store.WorkerStarting();
+        return (store, Reconnections.ClientName(connectionString));
+    }
+
+    private static Task IdleClaimAsync(RedisJobStore store) =>
+        store.ClaimJobAsync(new JobClaim(Node, ["idle"], ["PlainJob"], Lease), TestContext.Current.CancellationToken);
+
+    private List<int> ServerWarnings() => [.. _logs.Entries.Where(e => e.EventId.Id is 4308 or 4309 or 4310).Select(e => e.EventId.Id)];
+}
