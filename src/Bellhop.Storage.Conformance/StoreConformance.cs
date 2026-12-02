@@ -52,7 +52,7 @@ public abstract class StoreConformance
     /// <param name="store">The store under test.</param>
     /// <param name="capability">A single capability the test needs.</param>
     /// <param name="ct">Cancels the read of the store's capabilities.</param>
-    protected static async Task RequireAsync(ConformanceStore store, StoreCapabilities capability, CancellationToken ct)
+    private protected static async Task RequireAsync(ConformanceStore store, StoreCapabilities capability, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(store);
         if (!(await store.Store.GetCapabilitiesAsync(ct).ConfigureAwait(false)).HasFlag(capability))
@@ -76,7 +76,7 @@ public abstract class StoreConformance
     /// <param name="store">The store under test.</param>
     /// <param name="capability">A single capability the test checks the absence of.</param>
     /// <param name="ct">Cancels the read of the store's capabilities.</param>
-    protected static async Task RequireWithoutAsync(ConformanceStore store, StoreCapabilities capability, CancellationToken ct)
+    private protected static async Task RequireWithoutAsync(ConformanceStore store, StoreCapabilities capability, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(store);
         if ((await store.Store.GetCapabilitiesAsync(ct).ConfigureAwait(false)).HasFlag(capability))

@@ -1,4 +1,3 @@
-using Bellhop.Storage.Conformance.Checks;
 using static Bellhop.Storage.Conformance.Checks.ParameterChecks;
 
 namespace Bellhop.Storage.Conformance;
@@ -9,9 +8,6 @@ namespace Bellhop.Storage.Conformance;
 /// </summary>
 public abstract class ParameterConformance : StoreConformance
 {
-    /// <summary>Each outcome a run can end its attempt with, by name.</summary>
-    public static TheoryData<string> EveryOutcome => new(ParameterChecks.Outcomes);
-
     /// <summary>Parameters given at creation are read back with the job exactly as given, and carried by every claim.</summary>
     [Fact]
     [Trait("Req", "TECH-105")]
@@ -28,7 +24,10 @@ public abstract class ParameterConformance : StoreConformance
     [Trait("Req", "TECH-105")]
     [Trait("Req", "TECH-30")]
     [Trait("Req", "TECH-31")]
-    [MemberData(nameof(EveryOutcome), MemberType = typeof(ParameterConformance))]
+    [InlineData("succeeded")]
+    [InlineData("retried")]
+    [InlineData("dead-lettered")]
+    [InlineData("cancelled")]
     public Task ARunsOutcome_ReplacesTheParametersWhenItGivesThem_AndLeavesThemWhenItGivesNone(string outcome) =>
         StoreCheckAsync(s => ARunsOutcome_ReplacesTheParametersWhenItGivesThem_AndLeavesThemWhenItGivesNoneAsync(s, outcome));
 

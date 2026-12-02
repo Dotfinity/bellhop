@@ -14,9 +14,6 @@ internal static class ParameterChecks
 
     public const string Name = "PlainJob";
 
-    /// <summary>The outcomes a run can end its attempt with, each of which may give the parameters the run left.</summary>
-    public static readonly IReadOnlyList<string> Outcomes = ["succeeded", "retried", "dead-lettered", "cancelled"];
-
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
 
     private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
