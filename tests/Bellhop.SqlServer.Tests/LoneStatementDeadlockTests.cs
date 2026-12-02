@@ -1,6 +1,6 @@
+using System.Globalization;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
-using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 
 namespace Bellhop.SqlServer.Tests;
@@ -13,8 +13,6 @@ namespace Bellhop.SqlServer.Tests;
 /// </summary>
 public sealed class LoneStatementDeadlockTests(SqlServerServer server)
 {
-    private const int DeadlockRetried = 4101;
-
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -33,14 +31,14 @@ public sealed class LoneStatementDeadlockTests(SqlServerServer server)
         await store.CancelJobAsync(first.Job!.Id, "operator", Ct);
 
         // An occurrence the session is adding: the read of the names waits for its key in the index of waiting occurrences.
-        var started = await DeadlockOnceAsync(
+        var started = await DeadlockVictim.OnceAsync(
             db,
             $"INSERT INTO bellhop.recurring_occurrences (name, state, scheduled_for) VALUES (N'nightly', {(int)RecurringOccurrenceState.Waiting}, SYSUTCDATETIME());",
-            "recurring_occurrences",
+            WholeTable("recurring_occurrences"),
             () => store.StartWaitingOccurrencesAsync(10, "node-b", Ct));
 
         started.Should().ContainSingle().Which.Occurrence.Id.Should().Be(waiting.Occurrence.Id);
-        Retried(logs).Should().Equal(["waiting occurrence names read"]);
+        DeadlockVictim.Retried(logs).Should().Equal(["waiting occurrence names read"]);
     }
 
     [Fact]
@@ -55,66 +53,19 @@ public sealed class LoneStatementDeadlockTests(SqlServerServer server)
         var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", priority: 3), "client", Ct)).JobId;
 
         // The job's row, which the read waits for once its committed transitions show the job is there.
-        var job = await DeadlockOnceAsync(
+        var job = await DeadlockVictim.OnceAsync(
             db,
-            $"UPDATE bellhop.jobs SET priority = priority + 1 WHERE id = {long.Parse(id.Value, System.Globalization.CultureInfo.InvariantCulture)};",
-            "jobs",
+            $"UPDATE bellhop.jobs SET priority = priority + 1 WHERE id = {long.Parse(id.Value, CultureInfo.InvariantCulture)};",
+            WholeTable("jobs"),
             () => store.GetJobAsync(id, Ct));
 
         job.Should().NotBeNull();
         job!.Priority.Should().Be(3, "the session's change was rolled back before the read ran again");
-        Retried(logs).Should().Equal(["job read"]);
+        DeadlockVictim.Retried(logs).Should().Equal(["job read"]);
     }
 
-    /// <summary>
-    /// Makes the store's call a deadlock's victim once: a session takes <paramref name="holdRow"/>'s lock, the call's
-    /// statement waits for it, and the session, at a higher deadlock priority, then asks for <paramref name="table"/>
-    /// whole, which the waiting statement's intent lock keeps from it. The session rolls back once the statement, run
-    /// again, waits for it, and the call's result is returned.
-    /// </summary>
-    private static async Task<T> DeadlockOnceAsync<T>(TestDatabase db, string holdRow, string table, Func<Task<T>> call)
-    {
-        await using var session = await db.OpenAsync();
-        await using var holding = (SqlTransaction)await session.BeginTransactionAsync(Ct);
-        await ExecuteAsync(session, holding, $"SET DEADLOCK_PRIORITY HIGH; {holdRow}");
-        var run = call();
-        var holder = session.ServerProcessId;
-        await Polling.UntilAsync(
-            async () => await EndedAsync(run, "before it waited for the session") || (await db.BlockedByAsync(holder)).Count > 0,
-            "the call's statement waits for the session's row");
-
-        // Granted only once SQL Server has ended the deadlock, by rolling back the call's statement.
-        await ExecuteAsync(session, holding, $"SELECT COUNT(*) FROM bellhop.{table} WITH (TABLOCKX, HOLDLOCK);");
-        await Polling.UntilAsync(
-            async () => await EndedAsync(run, "after its statement was the deadlock's victim") || (await db.BlockedByAsync(holder)).Count > 0,
-            "the call's statement, run again, waits for the session's table");
-
-        await holding.RollbackAsync(Ct);
-        return await run;
-    }
-
-    // A call that ended while the test still holds its locks did not wait as the test needs: say how it ended.
-    private static async Task<bool> EndedAsync(Task run, string when)
-    {
-        if (!run.IsCompleted)
-        {
-            return false;
-        }
-
-        try
-        {
-            await run;
-        }
-        catch (Exception exception)
-        {
-            throw new InvalidOperationException($"The call failed {when}.", exception);
-        }
-
-        throw new InvalidOperationException($"The call succeeded {when}.");
-    }
-
-    private static List<string> Retried(CapturingLoggerProvider logs) =>
-        [.. logs.Entries.Where(e => e.EventId.Id == DeadlockRetried).Select(e => (string)e.Value("Operation")!)];
+    // Granted only once the waiting statement, which holds the table's intent lock, has been rolled back.
+    private static string WholeTable(string table) => $"SELECT COUNT(*) FROM bellhop.{table} WITH (TABLOCKX, HOLDLOCK);";
 
     private static RecurringJobRecord Recurring(string name) => new()
     {
@@ -129,11 +80,4 @@ public sealed class LoneStatementDeadlockTests(SqlServerServer server)
     };
 
     private static NewOccurrence Occurrence(string name) => new(name, new NewJob("PlainJob", "{}", name), OverlapPolicy.Queue, 1);
-
-    private static async Task ExecuteAsync(SqlConnection connection, SqlTransaction transaction, string sql)
-    {
-        await using var command = new SqlCommand(sql, connection, transaction);
-        command.CommandTimeout = 60;
-        await command.ExecuteNonQueryAsync(Ct);
-    }
 }

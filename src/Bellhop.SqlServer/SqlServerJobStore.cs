@@ -600,24 +600,28 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
+    public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
-        IReadOnlyList<JobId> promoted;
-        await using (var command = Command(_sql.PromoteDueJobs, connection, transaction))
-        {
-            Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
-            Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-            promoted = await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
-        }
+        return InTransactionAsync(
+            "due job promotion",
+            async (connection, transaction) =>
+            {
+                IReadOnlyList<JobId> promoted;
+                await using (var command = Command(_sql.PromoteDueJobs, connection, transaction))
+                {
+                    Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                    Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
+                    promoted = await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+                }
 
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return promoted;
+                await transaction.CommitAsync(ct).ConfigureAwait(false);
+                return promoted;
+            },
+            ct);
     }
 
     /// <inheritdoc/>
@@ -1249,22 +1253,25 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    public async Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct)
+    public Task<bool> SetMaintenanceAsync(bool maintenanceOn, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
-        await TakeControlsExclusiveAsync(connection, transaction, ct).ConfigureAwait(false);
+        return InTransactionAsync(
+            "maintenance change",
+            async (connection, transaction) =>
+            {
+                await TakeControlsExclusiveAsync(connection, transaction, ct).ConfigureAwait(false);
+                int changed;
+                await using (var command = Command(_sql.SetMaintenance, connection, transaction))
+                {
+                    Add(command.Parameters, "maintenance_on", SqlDbType.Bit, maintenanceOn);
+                    changed = await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
+                }
 
-        int changed;
-        await using (var command = Command(_sql.SetMaintenance, connection, transaction))
-        {
-            Add(command.Parameters, "maintenance_on", SqlDbType.Bit, maintenanceOn);
-            changed = await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
-        }
-
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return changed == 1;
+                await transaction.CommitAsync(ct).ConfigureAwait(false);
+                return changed == 1;
+            },
+            ct);
     }
 
     /// <inheritdoc/>
@@ -2574,19 +2581,24 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return false;
         }
 
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
-        (bool Had, bool Added)? row;
-        await using (var command = Command(_sql.AddJobTag, connection, transaction))
-        {
-            Add(command.Parameters, "id", SqlDbType.BigInt, id);
-            Add(command.Parameters, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
-            Add(command.Parameters, "tag", SqlDbType.NVarChar, tag, NewJob.MaxTagLength);
-            await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-            row = await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? (reader.GetBoolean(0), reader.GetBoolean(1)) : null;
-        }
+        var row = await InTransactionAsync<(bool Had, bool Added)?>(
+            "job tag add",
+            async (connection, transaction) =>
+            {
+                (bool Had, bool Added)? read;
+                await using (var command = Command(_sql.AddJobTag, connection, transaction))
+                {
+                    Add(command.Parameters, "id", SqlDbType.BigInt, id);
+                    Add(command.Parameters, "lease_token", SqlDbType.NVarChar, leaseToken, ClaimedJob.MaxLeaseTokenLength);
+                    Add(command.Parameters, "tag", SqlDbType.NVarChar, tag, NewJob.MaxTagLength);
+                    await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                    read = await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? (reader.GetBoolean(0), reader.GetBoolean(1)) : null;
+                }
 
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
+                await transaction.CommitAsync(ct).ConfigureAwait(false);
+                return read;
+            },
+            ct).ConfigureAwait(false);
         if (row is not { } decided)
         {
             return false;
@@ -2843,98 +2855,102 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// Sets a queue's pause and limit to what <paramref name="change"/> makes of the current ones, under the controls
     /// lock. A queue that is neither paused nor limited has no row.
     /// </summary>
-    private async Task<bool> ChangeQueueAsync(
-        string queue, Func<QueueSettings?, (bool IsPaused, int? Limit)> change, CancellationToken ct)
-    {
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
-        await TakeControlsExclusiveAsync(connection, transaction, ct).ConfigureAwait(false);
-
-        QueueSettings? current;
-        await using (var read = Command(_sql.GetQueue, connection, transaction))
-        {
-            Add(read.Parameters, "name", SqlDbType.NVarChar, queue, NewJob.MaxQueueLength);
-            await using var reader = await read.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-            current = await reader.ReadOrCancelAsync(ct).ConfigureAwait(false)
-                ? new QueueSettings { Name = queue, IsPaused = reader.GetBoolean(0), ConcurrencyLimit = reader.IsDBNull(1) ? null : reader.GetInt32(1) }
-                : null;
-        }
-
-        var (isPaused, limit) = change(current);
-        if ((current?.IsPaused ?? false) == isPaused && current?.ConcurrencyLimit == limit)
-        {
-            return false;
-        }
-
-        var keep = isPaused || limit is not null;
-        await using (var write = Command(keep ? _sql.UpsertQueue : _sql.DeleteQueue, connection, transaction))
-        {
-            Add(write.Parameters, "name", SqlDbType.NVarChar, queue, NewJob.MaxQueueLength);
-            if (keep)
+    private Task<bool> ChangeQueueAsync(
+        string queue, Func<QueueSettings?, (bool IsPaused, int? Limit)> change, CancellationToken ct) =>
+        InTransactionAsync(
+            "queue change",
+            async (connection, transaction) =>
             {
-                Add(write.Parameters, "is_paused", SqlDbType.Bit, isPaused);
-                Add(write.Parameters, "concurrency_limit", SqlDbType.Int, limit);
-            }
+                await TakeControlsExclusiveAsync(connection, transaction, ct).ConfigureAwait(false);
 
-            await write.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
-        }
+                QueueSettings? current;
+                await using (var read = Command(_sql.GetQueue, connection, transaction))
+                {
+                    Add(read.Parameters, "name", SqlDbType.NVarChar, queue, NewJob.MaxQueueLength);
+                    await using var reader = await read.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                    current = await reader.ReadOrCancelAsync(ct).ConfigureAwait(false)
+                        ? new QueueSettings { Name = queue, IsPaused = reader.GetBoolean(0), ConcurrencyLimit = reader.IsDBNull(1) ? null : reader.GetInt32(1) }
+                        : null;
+                }
 
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return true;
-    }
+                var (isPaused, limit) = change(current);
+                if ((current?.IsPaused ?? false) == isPaused && current?.ConcurrencyLimit == limit)
+                {
+                    return false;
+                }
+
+                var keep = isPaused || limit is not null;
+                await using (var write = Command(keep ? _sql.UpsertQueue : _sql.DeleteQueue, connection, transaction))
+                {
+                    Add(write.Parameters, "name", SqlDbType.NVarChar, queue, NewJob.MaxQueueLength);
+                    if (keep)
+                    {
+                        Add(write.Parameters, "is_paused", SqlDbType.Bit, isPaused);
+                        Add(write.Parameters, "concurrency_limit", SqlDbType.Int, limit);
+                    }
+
+                    await write.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
+                }
+
+                await transaction.CommitAsync(ct).ConfigureAwait(false);
+                return true;
+            },
+            ct);
 
     /// <summary>
     /// Sets a key's throttle settings to what <paramref name="change"/> makes of the current ones, under the controls
     /// lock, so every claim judges the key wholly before the change or wholly after it, and no claim records a start of
     /// a rate limit being removed. A key with nothing set has no row.
     /// </summary>
-    private async Task<bool> ChangeThrottleAsync(string key, Func<ThrottleRow, ThrottleRow> change, CancellationToken ct)
-    {
-        await using var connection = await OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
-        await TakeControlsExclusiveAsync(connection, transaction, ct).ConfigureAwait(false);
-
-        ThrottleRow current;
-        await using (var read = Command(_sql.GetThrottle, connection, transaction))
-        {
-            Add(read.Parameters, "key", SqlDbType.NVarChar, key, NewJob.MaxThrottleKeyLength);
-            await using var reader = await read.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
-            current = await reader.ReadOrCancelAsync(ct).ConfigureAwait(false)
-                ? new ThrottleRow(reader.IsDBNull(0) ? null : reader.GetInt32(0), ReadRateLimit(reader, 1))
-                : default;
-        }
-
-        var next = change(current);
-        if (next == current)
-        {
-            return false;
-        }
-
-        var keep = next.ConcurrencyKeyMax is not null || next.RateLimit is not null;
-        await using (var write = Command(keep ? _sql.UpsertThrottle : _sql.DeleteThrottle, connection, transaction))
-        {
-            Add(write.Parameters, "key", SqlDbType.NVarChar, key, NewJob.MaxThrottleKeyLength);
-            if (keep)
+    private Task<bool> ChangeThrottleAsync(string key, Func<ThrottleRow, ThrottleRow> change, CancellationToken ct) =>
+        InTransactionAsync(
+            "throttle change",
+            async (connection, transaction) =>
             {
-                Add(write.Parameters, "concurrency_key_max", SqlDbType.Int, next.ConcurrencyKeyMax);
-                Add(write.Parameters, "rate_limit", SqlDbType.Int, next.RateLimit?.Limit);
-                Add(write.Parameters, "window_ticks", SqlDbType.BigInt, next.RateLimit?.Window.Ticks);
-                Add(write.Parameters, "sliding", SqlDbType.Bit, next.RateLimit is { } limit ? limit.Kind == RateLimitWindow.Sliding : null);
-            }
+                await TakeControlsExclusiveAsync(connection, transaction, ct).ConfigureAwait(false);
 
-            await write.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
-        }
+                ThrottleRow current;
+                await using (var read = Command(_sql.GetThrottle, connection, transaction))
+                {
+                    Add(read.Parameters, "key", SqlDbType.NVarChar, key, NewJob.MaxThrottleKeyLength);
+                    await using var reader = await read.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                    current = await reader.ReadOrCancelAsync(ct).ConfigureAwait(false)
+                        ? new ThrottleRow(reader.IsDBNull(0) ? null : reader.GetInt32(0), ReadRateLimit(reader, 1))
+                        : default;
+                }
 
-        if (current.RateLimit is not null && next.RateLimit is null)
-        {
-            await using var forget = Command(_sql.DeleteThrottleStarts, connection, transaction);
-            Add(forget.Parameters, "key", SqlDbType.NVarChar, key, NewJob.MaxThrottleKeyLength);
-            await forget.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
-        }
+                var next = change(current);
+                if (next == current)
+                {
+                    return false;
+                }
 
-        await transaction.CommitAsync(ct).ConfigureAwait(false);
-        return true;
-    }
+                var keep = next.ConcurrencyKeyMax is not null || next.RateLimit is not null;
+                await using (var write = Command(keep ? _sql.UpsertThrottle : _sql.DeleteThrottle, connection, transaction))
+                {
+                    Add(write.Parameters, "key", SqlDbType.NVarChar, key, NewJob.MaxThrottleKeyLength);
+                    if (keep)
+                    {
+                        Add(write.Parameters, "concurrency_key_max", SqlDbType.Int, next.ConcurrencyKeyMax);
+                        Add(write.Parameters, "rate_limit", SqlDbType.Int, next.RateLimit?.Limit);
+                        Add(write.Parameters, "window_ticks", SqlDbType.BigInt, next.RateLimit?.Window.Ticks);
+                        Add(write.Parameters, "sliding", SqlDbType.Bit, next.RateLimit is { } limit ? limit.Kind == RateLimitWindow.Sliding : null);
+                    }
+
+                    await write.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
+                }
+
+                if (current.RateLimit is not null && next.RateLimit is null)
+                {
+                    await using var forget = Command(_sql.DeleteThrottleStarts, connection, transaction);
+                    Add(forget.Parameters, "key", SqlDbType.NVarChar, key, NewJob.MaxThrottleKeyLength);
+                    await forget.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
+                }
+
+                await transaction.CommitAsync(ct).ConfigureAwait(false);
+                return true;
+            },
+            ct);
 
     private Task<bool> ChangeIndexAsync(string sql, JobId jobId, string index, string value, CancellationToken ct) =>
         OnConnectionAsync(
