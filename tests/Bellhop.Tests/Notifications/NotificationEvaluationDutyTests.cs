@@ -208,6 +208,59 @@ public sealed class NotificationEvaluationDutyTests
     }
 
     [Fact]
+    [Trait("Req", "INV-411")]
+    public async Task ARuleThatKeepsFailing_IsWarnedOnceAMinute_LoggedAtDebugInBetween_AndItsRecoveryIsLoggedWithTheStreak()
+    {
+        var (store, _) = NewStore();
+        var failing = true;
+        var node = JobNode.Create(store, client: false, recordTimers: true, configure: b => b.AddAlerts(a => a.AddRule(NotificationEvaluationStoreChecks.DeadLetters("broken"))));
+        node.Store.BeforeEvaluation = (_, _) => failing ? Task.FromException(new InvalidOperationException("the evaluation failed")) : Task.CompletedTask;
+        await using var started = await StartAsync(node);
+
+        await RunChecksAsync(node, 3);
+        failing = false;
+        await RunChecksAsync(node, 2);
+
+        node.Logs.Entries.Where(e => e.EventId.Name?.StartsWith("NotificationRuleEvaluation", StringComparison.Ordinal) == true)
+            .Select(e => (e.EventId.Id, e.Level, e.Value("FailedChecks")))
+            .Should().Equal(
+                [(1079, LogLevel.Warning, (object?)1), (1081, LogLevel.Debug, 2), (1081, LogLevel.Debug, 3), (1079, LogLevel.Warning, 4), (1082, LogLevel.Information, 4)],
+                "a warning at the first failure and once a minute after, Debug in between, and one recovery with the failures in a row");
+    }
+
+    [Fact]
+    [Trait("Req", "INV-411")]
+    [Trait("Req", "REQ-410")]
+    public async Task AFailingRuleThatIsRemoved_LosesItsStreak_SoWhenItComesBackItsFirstFailureStartsANewOne()
+    {
+        var (store, _) = NewStore();
+        var withBroken = new Dictionary<string, string?>
+        {
+            ["Bellhop:Notifications:Rules:broken:Trigger"] = "DeadLettered",
+            ["Bellhop:Notifications:Rules:broken:Channel"] = "ops",
+            ["Bellhop:Notifications:Rules:keep:Trigger"] = "QueueDepth",
+            ["Bellhop:Notifications:Rules:keep:Channel"] = "ops",
+            ["Bellhop:Notifications:Rules:keep:Threshold"] = "1000",
+        };
+        var configuration = new ReloadableConfiguration(withBroken);
+        var node = JobNode.Create(store, client: false, configure: b => b.AddAlerts(), recordTimers: true);
+        ((Microsoft.Extensions.Configuration.IConfigurationBuilder)node.Host.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()).Add(configuration);
+        node.Store.BeforeEvaluation = (_, evaluation) =>
+            evaluation.Rule.Name == "broken" ? Task.FromException(new InvalidOperationException("the evaluation failed")) : Task.CompletedTask;
+        await using var started = await StartAsync(node);
+        await RunChecksAsync(node, 1);
+
+        configuration.Reload(withBroken.Where(e => !e.Key.Contains(":broken:", StringComparison.Ordinal)).ToDictionary());
+        await RunChecksAsync(node, 1);
+        configuration.Reload(withBroken);
+        await RunChecksAsync(node, 1);
+
+        node.Logs.Entries.Where(e => e.EventId.Name?.StartsWith("NotificationRuleEvaluation", StringComparison.Ordinal) == true)
+            .Select(e => (e.EventId.Id, e.Value("FailedChecks")))
+            .Should().Equal([(1079, (object?)1), (1081, 2), (1079, 1)], "the streak of the removed rule was dropped, not continued at 3");
+    }
+
+        [Fact]
     [Trait("Req", "REQ-404")]
     [Trait("Req", "REQ-60")]
     public async Task AWorkerThatStopsCleanly_RecordsTheStopInTheStore()
