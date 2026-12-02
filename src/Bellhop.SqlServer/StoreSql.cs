@@ -53,6 +53,15 @@ internal sealed class StoreSql
     /// </summary>
     public const int LostKeyRaceError = 51001;
 
+    /// <summary>
+    /// The error a batch fails with when sp_getapplock chose its transaction as a deadlock's victim: sp_getapplock reports
+    /// that by its result, not with SQL Server's error 1205, and the store runs the transaction again as it does after 1205.
+    /// </summary>
+    public const int AppLockDeadlockError = 51002;
+
+    /// <summary>The error a batch fails with when sp_getapplock refused its lock for any other reason.</summary>
+    public const int AppLockRefusedError = 51000;
+
     /// <summary>The collation of every identifier column, which text from a parameter or JSON is cast to.</summary>
     public const string Binary = "Latin1_General_100_BIN2";
 
@@ -2554,8 +2563,9 @@ internal sealed class StoreSql
 
     /// <summary>
     /// Takes a transaction-owned application lock on <paramref name="resource"/>, waiting for it without a limit, and
-    /// fails the batch with sp_getapplock's result when it is refused (a deadlock victim, cancelled or an error). The
-    /// batch declares <see cref="LockVariables"/>.
+    /// fails the batch with sp_getapplock's result when it is refused: with <see cref="AppLockDeadlockError"/> for a
+    /// deadlock's victim, with <see cref="AppLockRefusedError"/> when cancelled or for an error. The batch declares
+    /// <see cref="LockVariables"/>.
     /// </summary>
     private static string TakeLock(string resource, string mode) => TakeLockOn($"N'{resource}'", mode);
 
@@ -2568,7 +2578,9 @@ internal sealed class StoreSql
                 IF @lock_result < 0
                 BEGIN
                     SET @lock_message = CONCAT(N'SQL Server refused the application lock "', {resource}, N'" with sp_getapplock''s result ', @lock_result, N'.');
-                    THROW 51000, @lock_message, 1;
+                    IF @lock_result = -3
+                        THROW {AppLockDeadlockError}, @lock_message, 1;
+                    THROW {AppLockRefusedError}, @lock_message, 1;
                 END
         """;
 

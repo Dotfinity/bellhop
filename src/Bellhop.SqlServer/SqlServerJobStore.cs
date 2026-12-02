@@ -69,8 +69,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     // contended keys shares it among them.
     private const int MaxKeyAttempts = 10;
 
-    // A write SQL Server chose as a deadlock's victim was rolled back whole, so it is run again, at most this many times
-    // in all.
+    // A write chosen as a deadlock's victim, by SQL Server or by sp_getapplock, is rolled back whole, so it is run again,
+    // at most this many times in all.
     private const int MaxDeadlockAttempts = 5;
 
     // SQL Server's error for a deadlock's victim.
@@ -1627,8 +1627,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     /// version read and on the database's time being earlier than <see cref="RecurringJobWrite.LandsBefore"/>, and for a
     /// trigger on maintenance being off and the NextRunAt read having come; a write that loses ends the transaction with
     /// nothing changed. The skips of a write that stops the job, the trigger's occurrences and the miss record follow in
-    /// the same transaction, at the time read once the occurrence lock was taken. A write SQL Server chose as a
-    /// deadlock's victim was rolled back whole and runs again.
+    /// the same transaction, at the time read once the occurrence lock was taken. A write chosen as a deadlock's victim,
+    /// by SQL Server or by sp_getapplock, is rolled back whole and runs again.
     /// </remarks>
     public Task<RecurringJobWriteResult?> WriteRecurringJobAsync(RecurringJobWrite write, string node, CancellationToken ct)
     {
@@ -2782,8 +2782,9 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     /// <summary>
     /// Runs a claim batch in a transaction of its own, whose one row says whether the lease fits and holds the claimed
-    /// job or nulls, how long it waited, and, for <see cref="StoreSql.ClaimJobById"/>, the outcome. A batch SQL Server
-    /// chose as a deadlock's victim was rolled back whole and claimed nothing, so it runs again, a few times at most.
+    /// job or nulls, how long it waited, and, for <see cref="StoreSql.ClaimJobById"/>, the outcome. A batch chosen as a
+    /// deadlock's victim, by SQL Server or by sp_getapplock, is rolled back whole and claims nothing, so it runs again, a
+    /// few times at most.
     /// </summary>
     private Task<(ClaimedJob? Claimed, JobClaimByIdOutcome? Outcome)> ClaimAsync(
         string sql, Action<SqlParameterCollection> addParameters, string leaseParamName, TimeSpan leaseDuration, CancellationToken ct) =>
@@ -2826,9 +2827,9 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     /// <summary>
     /// Runs <paramref name="body"/> in a transaction of its own on a connection of its own, which the body commits when
-    /// it means to; leaving without a commit rolls back. A run SQL Server chose as a deadlock's victim was rolled back
-    /// whole and changed nothing, so it runs again in a new transaction, a few times at most; every body is safe to run
-    /// again, as each decides from what it reads.
+    /// it means to; leaving without a commit rolls back. A run chosen as a deadlock's victim, by SQL Server or by
+    /// sp_getapplock, is rolled back whole and changes nothing, so it runs again in a new transaction, a few times at most;
+    /// every body is safe to run again, as each decides from what it reads.
     /// </summary>
     internal async Task<T> InTransactionAsync<T>(
         string operation, Func<SqlConnection, SqlTransaction, Task<T>> body, CancellationToken ct)
@@ -3405,7 +3406,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     // text of SQL Server's duplicate-key error is in the session's language.
     private static bool IsUniqueKeyViolation(SqlException exception) => exception.Number == StoreSql.LostKeyRaceError;
 
-    private static bool IsDeadlock(SqlException exception) => exception.Number == DeadlockVictim;
+    // A deadlock's victim, as SQL Server reports it or as a batch reports sp_getapplock's.
+    private static bool IsDeadlock(SqlException exception) => exception.Number is DeadlockVictim or StoreSql.AppLockDeadlockError;
 
     private static bool IsLostKeyRace(SqlException exception) => IsUniqueKeyViolation(exception) || IsDeadlock(exception);
 
