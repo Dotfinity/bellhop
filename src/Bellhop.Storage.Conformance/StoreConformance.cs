@@ -1,0 +1,96 @@
+using Bellhop.Storage.Conformance.Checks;
+
+namespace Bellhop.Storage.Conformance;
+
+/// <summary>
+/// The base of every area suite of the conformance suite. A store's test project runs an area by deriving a sealed test
+/// class from that area's suite and creating its store in <see cref="CreateStoreAsync"/>; every test then runs on a store
+/// of its own.
+/// </summary>
+/// <remarks>
+/// A test that needs a capability the store does not report (<see cref="StoreCapabilities.ResultStorage"/>,
+/// <see cref="StoreCapabilities.Namespaces"/>) is skipped, naming the capability. The suite does not yet test
+/// <see cref="StoreCapabilities.TransactionalEnqueue"/> or <see cref="StoreCapabilities.PushNotifications"/>.
+/// </remarks>
+public abstract class StoreConformance
+{
+    /// <summary>
+    /// How many rounds each race check runs: callers start at once on the stores <see cref="ConformanceStore.OpenNodeAsync"/>
+    /// gives, and each round is judged on its own. A store whose calls are cheap raises it, so a rare interleaving is
+    /// likelier to be met.
+    /// </summary>
+    protected virtual int RaceRounds => 15;
+
+    /// <summary>
+    /// How many seeded random runs each property check makes, each of a fixed number of steps checked after every step. A
+    /// store whose calls are cheap raises it; a failure names the seed that reproduces it.
+    /// </summary>
+    protected virtual int RandomRuns => 8;
+
+    /// <summary>Creates a store for one test: an empty storage with its schema in place, which the test disposes.</summary>
+    /// <param name="ct">Cancels the creation.</param>
+    protected abstract Task<ConformanceStore> CreateStoreAsync(CancellationToken ct);
+
+    /// <summary>The cancellation of the running test, which every call of the suite takes.</summary>
+    private protected static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>
+    /// Skips the running test unless the store reports <paramref name="capability"/>, naming the store's type and what the
+    /// test would have checked.
+    /// </summary>
+    /// <param name="store">The store under test.</param>
+    /// <param name="capability">A single capability the test needs.</param>
+    /// <param name="ct">Cancels the read of the store's capabilities.</param>
+    protected static async Task RequireAsync(ConformanceStore store, StoreCapabilities capability, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        if (!(await store.Store.GetCapabilitiesAsync(ct).ConfigureAwait(false)).HasFlag(capability))
+        {
+            var what = capability switch
+            {
+                StoreCapabilities.ResultStorage => "it keeps no job result for the result checks to read",
+                StoreCapabilities.Namespaces => "it binds no other namespace for the namespace checks to use",
+                StoreCapabilities.TransactionalEnqueue => "it enqueues in no caller's transaction for the transaction checks to use",
+                StoreCapabilities.PushNotifications => "it pushes no new-job notification for the notification checks to wait for",
+                _ => "the checks that need it do not apply",
+            };
+            Assert.Skip($"{store.Store.GetType().Name} does not report StoreCapabilities.{capability}, so {what}.");
+        }
+    }
+
+    /// <summary>Runs <paramref name="check"/> on a store of its own, once it reports every capability given.</summary>
+    private protected async Task StoreCheckAsync(Func<ConformanceStore, Task> check, params StoreCapabilities[] needs)
+    {
+        await using var store = await CreateStoreAsync(Ct).ConfigureAwait(false);
+        foreach (var capability in needs)
+        {
+            await RequireAsync(store, capability, Ct).ConfigureAwait(false);
+        }
+
+        await check(store).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs a continuation check on a store of its own, once it reports every capability given.</summary>
+    private protected Task ContinuationCheckAsync(Func<ContinuationStore, Task> check, params StoreCapabilities[] needs) =>
+        StoreCheckAsync(store => check(new ConformanceContinuationStore(store)), needs);
+
+    /// <summary>Runs a jobs-list check on a store of its own.</summary>
+    private protected Task QueryCheckAsync(Func<QueryStore, Task> check) =>
+        StoreCheckAsync(store => check(new ConformanceQueryStore(store)));
+
+    /// <summary>Runs a rule-evaluation check on a store of its own, once it reports every capability given.</summary>
+    private protected Task EvaluationCheckAsync(Func<EvaluationStore, Task> check, params StoreCapabilities[] needs) =>
+        StoreCheckAsync(store => check(new ConformanceEvaluationStore(store)), needs);
+
+    /// <summary>Opens <paramref name="count"/> stores of the default namespace, the first <see cref="ConformanceStore.Store"/>.</summary>
+    private protected static async Task<IReadOnlyList<IJobStore>> NodesAsync(ConformanceStore store, int count)
+    {
+        var nodes = new List<IJobStore> { store.Store };
+        while (nodes.Count < count)
+        {
+            nodes.Add(await store.OpenNodeAsync(Ct).ConfigureAwait(false));
+        }
+
+        return nodes;
+    }
+}

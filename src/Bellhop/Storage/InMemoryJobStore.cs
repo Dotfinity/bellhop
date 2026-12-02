@@ -2298,6 +2298,108 @@ public sealed class InMemoryJobStore : IJobStore
         }
     }
 
+    /// <summary>
+    /// Rewrites a stored job's state directly, for tests that need a state no single operation ends in, such as
+    /// Unroutable or Awaiting. The job leaves its old state's place among the waiting, due and parked jobs and takes the
+    /// new state's, and its unique key is held or let go as the new state decides. No transition is recorded, and its
+    /// continuations and its batch are left as they are.
+    /// </summary>
+    /// <returns>True when the job was stored.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The new state holds the job's unique key, which another active job already holds.
+    /// </exception>
+    internal bool SetStateForTest(JobId jobId, JobState state)
+    {
+        lock (_shared.Gate)
+        {
+            if (_jobs.GetValueOrDefault(jobId) is not { } job)
+            {
+                return false;
+            }
+
+            if (job.UniqueKey is { } key)
+            {
+                var holder = FindKeyHolder(key);
+                if (HoldsKey(state) && holder is not null && holder != job)
+                {
+                    throw new InvalidOperationException(
+                        $"The active job {holder.Id} already holds the job's unique key, so a second active job cannot hold it.");
+                }
+
+                if (HoldsKey(state))
+                {
+                    _keyTakers[key] = job;
+                }
+                else if (holder == job)
+                {
+                    _keyTakers.Remove(key);
+                }
+            }
+
+            RemoveFromQueues(job);
+            job.State = state;
+            var due = state switch
+            {
+                JobState.Scheduled => job.ScheduledAt,
+                JobState.Failed => job.RetryAt,
+                _ => null,
+            };
+            if (due is { } at)
+            {
+                _due.Add((at, job.Id));
+            }
+            else if (state == JobState.Enqueued)
+            {
+                Enqueue(job, Now());
+            }
+            else if (state == JobState.Unroutable)
+            {
+                AddUnroutable(job);
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Rewrites a stored job's creation time directly, for tests that read jobs by when they were created. Nothing else of
+    /// the job changes.
+    /// </summary>
+    /// <returns>True when the job was stored.</returns>
+    internal bool SetCreatedAtForTest(JobId jobId, DateTimeOffset createdAt)
+    {
+        lock (_shared.Gate)
+        {
+            if (_jobs.GetValueOrDefault(jobId) is not { } job)
+            {
+                return false;
+            }
+
+            job.CreatedAt = createdAt.ToUniversalTime();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Drops every stored occurrence of the recurring job, keeping their jobs, as no member of the store does: for tests
+    /// of what a reader finds once an occurrence it would judge is gone.
+    /// </summary>
+    /// <returns>True when the recurring job had occurrences, in whichever namespace it is.</returns>
+    internal bool RemoveOccurrencesForTest(string recurringName)
+    {
+        lock (_shared.Gate)
+        {
+            var removed = false;
+            foreach (var store in _shared.Stores.Values)
+            {
+                removed |= store._occurrences.Remove(recurringName);
+                store._waitingNames.Remove(recurringName);
+            }
+
+            return removed;
+        }
+    }
+
     /// <inheritdoc/>
     /// <remarks>The lines are kept on the job, so every removal of the job removes them.</remarks>
     public Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct)
@@ -3776,7 +3878,7 @@ public sealed class InMemoryJobStore : IJobStore
 
         public bool IsLongRunning { get; } = job.IsLongRunning;
 
-        public DateTimeOffset CreatedAt { get; } = createdAt;
+        public DateTimeOffset CreatedAt { get; set; } = createdAt;
 
         public JobId? ParentId { get; init; }
 
