@@ -24,6 +24,7 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
     private readonly string _connectionString;
     private readonly IAsyncDisposable _database;
     private readonly ILoggerFactory? _loggerFactory;
+    private readonly Action<BellhopBuilder>? _configure;
     private readonly NpgsqlDataSource _sql;
     private readonly ServiceProvider _services;
     private readonly IJobStore _store;
@@ -34,11 +35,17 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
     private IJobStore? _frozenStore;
 
     private PostgresConformanceStore(
-        string connectionString, IAsyncDisposable database, ILoggerFactory? loggerFactory, NpgsqlDataSource sql, ServiceProvider services)
+        string connectionString,
+        IAsyncDisposable database,
+        ILoggerFactory? loggerFactory,
+        Action<BellhopBuilder>? configure,
+        NpgsqlDataSource sql,
+        ServiceProvider services)
     {
         _connectionString = connectionString;
         _database = database;
         _loggerFactory = loggerFactory;
+        _configure = configure;
         _sql = sql;
         _services = services;
         _store = services.GetRequiredService<IJobStore>();
@@ -68,10 +75,24 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
     /// store then runs on it as it is, as a node with AutoMigrate off does.
     /// </param>
     /// <param name="ct">Cancels the migration.</param>
+    public static Task<PostgresConformanceStore> CreateAsync(
+        string connectionString, IAsyncDisposable database, ILoggerFactory? loggerFactory, bool migrate, CancellationToken ct) =>
+        CreateAsync(connectionString, database, loggerFactory, migrate, configure: null, ct);
+
+    /// <summary>
+    /// As <see cref="CreateAsync(string, IAsyncDisposable, ILoggerFactory?, bool, CancellationToken)"/>, with
+    /// <paramref name="configure"/> adding to the Bellhop configuration of every store the adapter creates, such as
+    /// Redis notifications.
+    /// </summary>
     public static async Task<PostgresConformanceStore> CreateAsync(
-        string connectionString, IAsyncDisposable database, ILoggerFactory? loggerFactory, bool migrate, CancellationToken ct)
+        string connectionString,
+        IAsyncDisposable database,
+        ILoggerFactory? loggerFactory,
+        bool migrate,
+        Action<BellhopBuilder>? configure,
+        CancellationToken ct)
     {
-        var services = Services(connectionString, loggerFactory, StoreNamespace.Default);
+        var services = Services(connectionString, loggerFactory, StoreNamespace.Default, configure);
         var sql = NpgsqlDataSource.Create(connectionString);
         try
         {
@@ -88,7 +109,7 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
             throw;
         }
 
-        return new PostgresConformanceStore(connectionString, database, loggerFactory, sql, services);
+        return new PostgresConformanceStore(connectionString, database, loggerFactory, configure, sql, services);
     }
 
     /// <summary>
@@ -303,7 +324,8 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
         await base.DisposeAsyncCore();
     }
 
-    private static ServiceProvider Services(string connectionString, ILoggerFactory? loggerFactory, string namespaceName)
+    private static ServiceProvider Services(
+        string connectionString, ILoggerFactory? loggerFactory, string namespaceName, Action<BellhopBuilder>? configure)
     {
         var services = new ServiceCollection();
         if (loggerFactory is not null)
@@ -311,7 +333,11 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
             services.AddSingleton(loggerFactory);
         }
 
-        services.AddBellhop(bellhop => bellhop.UsePostgres(connectionString).Configure(options => options.Namespace = namespaceName));
+        services.AddBellhop(bellhop =>
+        {
+            bellhop.UsePostgres(connectionString).Configure(options => options.Namespace = namespaceName);
+            configure?.Invoke(bellhop);
+        });
         return services.BuildServiceProvider();
     }
 
@@ -325,7 +351,7 @@ internal sealed partial class PostgresConformanceStore : ConformanceStore
 
     private IJobStore Open(string connectionString, ILoggerFactory? loggerFactory, string namespaceName)
     {
-        var services = Services(connectionString, loggerFactory, namespaceName);
+        var services = Services(connectionString, loggerFactory, namespaceName, _configure);
         lock (_opened)
         {
             _opened.Add(services);

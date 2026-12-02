@@ -12,10 +12,11 @@ internal sealed partial class SqlServerConformanceStore
     /// <param name="server">The suite's server.</param>
     /// <param name="loggerFactory">Gives the stores their loggers, for what they log; none when null.</param>
     /// <param name="readCommittedSnapshot">Creates the database with READ_COMMITTED_SNAPSHOT on, as Azure SQL Database has it.</param>
+    /// <param name="configure">Adds to the Bellhop configuration of every store, such as Redis notifications; nothing when null.</param>
     public static async Task<SqlServerConformanceStore> CreateAsync(
-        SqlServerServer server, ILoggerFactory? loggerFactory = null, bool readCommittedSnapshot = false)
+        SqlServerServer server, ILoggerFactory? loggerFactory = null, bool readCommittedSnapshot = false, Action<BellhopBuilder>? configure = null)
     {
         var db = await server.CreateDatabaseAsync(readCommittedSnapshot);
-        return await CreateAsync(db.ConnectionString, db, loggerFactory, TestContext.Current.CancellationToken);
+        return await CreateAsync(db.ConnectionString, db, loggerFactory, configure, TestContext.Current.CancellationToken);
     }
 }

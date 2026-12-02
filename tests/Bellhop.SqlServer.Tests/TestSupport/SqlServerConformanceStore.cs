@@ -32,6 +32,7 @@ internal sealed partial class SqlServerConformanceStore : ConformanceStore
     private readonly string _connectionString;
     private readonly IAsyncDisposable _database;
     private readonly ILoggerFactory? _loggerFactory;
+    private readonly Action<BellhopBuilder>? _configure;
     private readonly ServiceProvider _services;
     private readonly IJobStore _store;
     private readonly List<ServiceProvider> _opened = [];
@@ -39,11 +40,16 @@ internal sealed partial class SqlServerConformanceStore : ConformanceStore
     private readonly Dictionary<string, IJobStore> _namespaces = new(StringComparer.Ordinal);
 
     private SqlServerConformanceStore(
-        string connectionString, IAsyncDisposable database, ILoggerFactory? loggerFactory, ServiceProvider services)
+        string connectionString,
+        IAsyncDisposable database,
+        ILoggerFactory? loggerFactory,
+        Action<BellhopBuilder>? configure,
+        ServiceProvider services)
     {
         _connectionString = connectionString;
         _database = database;
         _loggerFactory = loggerFactory;
+        _configure = configure;
         _services = services;
         _store = services.GetRequiredService<IJobStore>();
     }
@@ -55,11 +61,12 @@ internal sealed partial class SqlServerConformanceStore : ConformanceStore
     /// <param name="connectionString">The empty database's connection string.</param>
     /// <param name="database">Drops the database; disposed last, also when the migration fails.</param>
     /// <param name="loggerFactory">Gives the stores their loggers, for what they log; none when null.</param>
+    /// <param name="configure">Adds to the Bellhop configuration of every store the adapter creates, such as Redis notifications.</param>
     /// <param name="ct">Cancels the migration.</param>
     public static async Task<SqlServerConformanceStore> CreateAsync(
-        string connectionString, IAsyncDisposable database, ILoggerFactory? loggerFactory, CancellationToken ct)
+        string connectionString, IAsyncDisposable database, ILoggerFactory? loggerFactory, Action<BellhopBuilder>? configure, CancellationToken ct)
     {
-        var services = Services(connectionString, loggerFactory, StoreNamespace.Default);
+        var services = Services(connectionString, loggerFactory, StoreNamespace.Default, configure);
         try
         {
             await services.GetRequiredService<IJobStore>().MigrateAsync(ct);
@@ -71,7 +78,7 @@ internal sealed partial class SqlServerConformanceStore : ConformanceStore
             throw;
         }
 
-        return new SqlServerConformanceStore(connectionString, database, loggerFactory, services);
+        return new SqlServerConformanceStore(connectionString, database, loggerFactory, configure, services);
     }
 
     /// <summary>
@@ -274,7 +281,8 @@ internal sealed partial class SqlServerConformanceStore : ConformanceStore
         await base.DisposeAsyncCore();
     }
 
-    private static ServiceProvider Services(string connectionString, ILoggerFactory? loggerFactory, string namespaceName)
+    private static ServiceProvider Services(
+        string connectionString, ILoggerFactory? loggerFactory, string namespaceName, Action<BellhopBuilder>? configure)
     {
         var services = new ServiceCollection();
         if (loggerFactory is not null)
@@ -282,7 +290,11 @@ internal sealed partial class SqlServerConformanceStore : ConformanceStore
             services.AddSingleton(loggerFactory);
         }
 
-        services.AddBellhop(bellhop => bellhop.UseSqlServer(connectionString).Configure(options => options.Namespace = namespaceName));
+        services.AddBellhop(bellhop =>
+        {
+            bellhop.UseSqlServer(connectionString).Configure(options => options.Namespace = namespaceName);
+            configure?.Invoke(bellhop);
+        });
         return services.BuildServiceProvider();
     }
 
@@ -304,7 +316,7 @@ internal sealed partial class SqlServerConformanceStore : ConformanceStore
 
     private IJobStore Open(string namespaceName)
     {
-        var services = Services(_connectionString, _loggerFactory, namespaceName);
+        var services = Services(_connectionString, _loggerFactory, namespaceName, _configure);
         lock (_opened)
         {
             _opened.Add(services);
