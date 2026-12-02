@@ -35,6 +35,7 @@ public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(serve
         var ready = await store.ReadServerAsync(Ct);
         await Scope.RemoveGenerationAsync();
         await IdleClaimAsync(store);
+        await AcknowledgeResetAsync(store);
 
         var reconciling = await store.ReadServerAsync(Ct);
         store.Readiness.LeaveReconciling().Should().BeTrue();
@@ -71,6 +72,7 @@ public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(serve
         await DriveUntilAsync(host, () => Task.FromResult(store.Readiness.State == RedisStoreState.Reconciling), "the node reconciles");
         var reconciling = await CheckAsync(host);
         await DriveUntilAsync(host, () => Task.FromResult(store.Readiness.State == RedisStoreState.Ready), "the reconciliation ended");
+        await AcknowledgeResetAsync(store);
         var after = await RunsAsync(host, 3);
 
         reconciling.Status.Should().Be(HealthStatus.Degraded);
@@ -118,6 +120,15 @@ public sealed class ReconcilingHealthTests(RedisServer server) : RedisTest(serve
                 ["Bellhop:LeaseDuration"] = leaseDuration,
                 ["Bellhop:MinNodesAlive"] = minNodesAlive.ToString(System.Globalization.CultureInfo.InvariantCulture),
             });
+
+    // A detected reset holds the node Degraded until it is acknowledged, beyond the reconciliation these tests are about.
+    private static async Task AcknowledgeResetAsync(RedisJobStore store)
+    {
+        if (await store.ReadResetAsync(TestContext.Current.CancellationToken) is { } reset)
+        {
+            await store.AcknowledgeResetAsync(reset.ResetAt, TestContext.Current.CancellationToken);
+        }
+    }
 
     private static Task IdleClaimAsync(RedisJobStore store) =>
         store.ClaimJobAsync(new JobClaim("node-1", ["idle"], ["PlainJob"], TimeSpan.FromMinutes(5)), TestContext.Current.CancellationToken);

@@ -48,6 +48,7 @@ public sealed class EnumValuesTests
         [typeof(RecurringOccurrenceSkipReason)] = "Overlap=0 QueueFull=1 Paused=2 Orphaned=3 Removed=4",
         [typeof(RecurringOccurrenceState)] = "Waiting=0 Started=1 Skipped=2",
         [typeof(StoreCapabilities)] = "None=0 TransactionalEnqueue=1 PushNotifications=2 ResultStorage=4 Namespaces=8",
+        [typeof(StoreResetAcknowledgementOutcome)] = "Acknowledged=0 AlreadyAcknowledged=1 NoneRecorded=2 AnotherRecorded=3",
         [typeof(TimeMode)] = "Utc=0 Local=1",
     };
 

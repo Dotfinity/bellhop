@@ -37,7 +37,7 @@ namespace Bellhop.Redis;
 /// check finds is logged.
 /// </para>
 /// </remarks>
-internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedingStore, IAsyncDisposable, IDisposable
+internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedingStore, IResetRecordingStore, IAsyncDisposable, IDisposable
 {
     /// <summary>
     /// The store's default <see cref="BellhopOptions.PayloadHardLimit"/>, 256 KB: Redis keeps every payload in memory.
