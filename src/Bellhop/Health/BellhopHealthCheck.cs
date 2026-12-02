@@ -21,8 +21,10 @@ namespace Bellhop.Health;
 /// version nor the one before it, or, on a worker node, the worker's loops are not running, a loop has failed
 /// <see cref="StallWatch.StalledAfterFailedPasses"/> passes in a row, or fewer than MinNodesAlive worker nodes have
 /// sent a heartbeat within NodeLostAfter. Degraded while scheduling lag, this node's dead letters or its failed attempts
-/// pass their thresholds. A run that reads the store's clock also measures this node's clock skew
-/// (<see cref="ClockSkewMonitor"/>), which is logged and does not change the health.
+/// pass their thresholds, or while a store that checks its server (<see cref="IServerStore"/>) gives a reason, such as a
+/// Redis server near its maxmemory; such a store's data about its server is the result's data. A run that reads the
+/// store's clock also measures this node's clock skew (<see cref="ClockSkewMonitor"/>), which is logged and does not
+/// change the health.
 /// </para>
 /// <para>
 /// One instance holds the node's health, however many registrations or endpoints run it. Passing runs that overlap each
@@ -70,6 +72,7 @@ internal sealed class BellhopHealthCheck(
         var unhealthy = new List<string>();
         var degraded = new List<string>();
         Exception? storeFailure = null;
+        IReadOnlyDictionary<string, object>? data = null;
         var storeChecked = false;
 
         var node = FindNode();
@@ -86,7 +89,7 @@ internal sealed class BellhopHealthCheck(
             using var calls = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
             try
             {
-                await CheckStoreAsync(store, settings, unhealthy, degraded, calls.Token).ConfigureAwait(false);
+                data = await CheckStoreAsync(store, settings, unhealthy, degraded, calls.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -96,8 +99,9 @@ internal sealed class BellhopHealthCheck(
             {
                 // Past the deadline the store did not answer in time: reported, not thrown, so the run still counts.
                 storeFailure = exception;
-                unhealthy.Add(deadline.IsCancellationRequested
-                    ? $"the store did not answer within {Text(timeout)}"
+                unhealthy.Add(
+                    deadline.IsCancellationRequested ? $"the store did not answer within {Text(timeout)}"
+                    : exception is StoreServerRefusedException ? "the store refuses its server"
                     : $"the store could not be reached ({exception.GetType().Name})");
             }
 
@@ -138,7 +142,7 @@ internal sealed class BellhopHealthCheck(
             }
 
             reasons = Describe(next, unhealthy, degraded, settings.HealthyAfterPasses);
-            result = new HealthCheckResult(next.Status, $"Bellhop is {next.Status}: {reasons}.", storeFailure);
+            result = new HealthCheckResult(next.Status, $"Bellhop is {next.Status}: {reasons}.", storeFailure, data);
             _latest = result;
         }
 
@@ -176,7 +180,9 @@ internal sealed class BellhopHealthCheck(
 
     private static string Text(TimeSpan value) => value.ToString("c", CultureInfo.InvariantCulture);
 
-    private async Task CheckStoreAsync(IJobStore store, BellhopOptions settings, List<string> unhealthy, List<string> degraded, CancellationToken ct)
+    /// <returns>The data the store reports about its server (<see cref="IServerStore"/>); null for a store without one.</returns>
+    private async Task<IReadOnlyDictionary<string, object>?> CheckStoreAsync(
+        IJobStore store, BellhopOptions settings, List<string> unhealthy, List<string> degraded, CancellationToken ct)
     {
         var before = time.GetUtcNow();
         var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
@@ -211,6 +217,19 @@ internal sealed class BellhopHealthCheck(
                 $"a job has waited {Text(lag)} to be claimed, longer than " +
                 $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.SchedulingLagThreshold)} ({Text(settings.SchedulingLagThreshold)})");
         }
+
+        if (store is not IServerStore server)
+        {
+            return null;
+        }
+
+        var reading = await server.ReadServerAsync(ct).ConfigureAwait(false);
+        if (reading.Degraded is { } reason)
+        {
+            degraded.Add(reason);
+        }
+
+        return reading.Data;
     }
 
     private void CheckWorker(List<string> unhealthy)

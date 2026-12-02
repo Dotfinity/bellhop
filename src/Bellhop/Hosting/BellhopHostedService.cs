@@ -29,9 +29,10 @@ namespace Bellhop.Hosting;
 /// application down, and the node keeps trying in the background, with waits that double up to
 /// <see cref="LongestRetryDelay"/>. It stays Starting meanwhile, so it claims no job and its health check reports
 /// Unhealthy. The store counts as unreachable when it does not answer the schema read, or when a later step fails and
-/// the store then does not answer it; each attempt runs every step from the schema read on again. Once the store
-/// answers, the rest of the start runs in the same order, and a failure then stops the application with exit code 1, as
-/// the failed start of its host would have.
+/// the store then does not answer it; each attempt runs every step from the schema read on again. A store that reaches
+/// its server and refuses it (<see cref="StoreServerRefusedException"/>) has no outage: that fails the start. Once the
+/// store answers, the rest of the start runs in the same order, and a failure then stops the application with exit code
+/// 1, as the failed start of its host would have.
 /// </para>
 /// <para>
 /// A host stop while the node is starting, in the host's start or in the background, ends the start: the node is
@@ -363,7 +364,7 @@ internal sealed class BellhopHostedService(
         {
             read = await store.GetSchemaAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception exception) when (!IsCancelledBy(exception, ct))
+        catch (Exception exception) when (!IsCancelledBy(exception, ct) && exception is not StoreServerRefusedException)
         {
             LogUnreachable(failures, exception);
             return null;
@@ -393,7 +394,7 @@ internal sealed class BellhopHostedService(
                 await RunStepsAsync(steps, NodeStartupStage.Reconcile, store, ct).ConfigureAwait(false);
             }
         }
-        catch (Exception exception) when (!IsCancelledBy(exception, ct))
+        catch (Exception exception) when (!IsCancelledBy(exception, ct) && exception is not StoreServerRefusedException)
         {
             // The exception cannot tell a dropped connection from a failed check, so the store is asked once more: one
             // that no longer answers had an outage, retried like the first read; the steps are safe to run again.
@@ -487,6 +488,11 @@ internal sealed class BellhopHostedService(
             await store.GetSchemaAsync(ct).ConfigureAwait(false);
             return true;
         }
+        catch (StoreServerRefusedException)
+        {
+            // A store that refuses its server has reached it.
+            return true;
+        }
         catch (Exception exception) when (!IsCancelledBy(exception, ct))
         {
             return false;
@@ -543,6 +549,8 @@ internal sealed class BellhopHostedService(
             dashboard.Open();
         }
 
+        var server = store as IServerStore;
+        server?.NodeRunning();
         Volatile.Write(ref _state, (int)NodeState.Running);
         nodeStore.Running(store);
         if (worker is not null && !registration.IsDrivenByCaller)
@@ -557,9 +565,10 @@ internal sealed class BellhopHostedService(
             alerts.Start(store);
         }
 
+        var storeText = server?.DescribeServer() is { } described ? $"{store.GetType().Name} on {described}" : store.GetType().Name;
         BellhopLog.NodeRunning(
             logger,
-            store.GetType().Name,
+            storeText,
             options.Value.Namespace,
             schema.StoredVersion,
             schema.ExpectedVersion,
@@ -603,7 +612,7 @@ internal sealed class BellhopHostedService(
         {
             applied = await store.MigrateAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception exception) when (!IsCancelledBy(exception, ct))
+        catch (Exception exception) when (!IsCancelledBy(exception, ct) && exception is not StoreServerRefusedException)
         {
             throw new InvalidOperationException(
                 $"Bellhop could not migrate the store's schema from version {before.StoredVersion} to version " +
@@ -673,8 +682,8 @@ internal sealed class BellhopHostedService(
 
     /// <summary>
     /// The parts of the startup summary that need no store, except the dashboards, which their checks describe. The
-    /// store is added by its type name alone when the summary is logged: its ToString or connection details may hold a
-    /// secret.
+    /// store is added by its type name when the summary is logged, with the server it describes when it is an
+    /// <see cref="IServerStore"/>: its ToString or connection details may hold a secret.
     /// </summary>
     private NodeSummary Describe(BellhopWorker? worker, NotificationDuty? alerts, bool hasDashboard)
     {

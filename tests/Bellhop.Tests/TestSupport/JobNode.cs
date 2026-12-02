@@ -64,6 +64,10 @@ internal sealed class JobNode : IAsyncDisposable
     /// False leaves out <see cref="AttributedJob"/> and the recurring job it declares, for nodes of several namespaces on
     /// one store, where a recurring job name is one namespace's.
     /// </param>
+    /// <param name="present">
+    /// Gives the host another store over the observed one, such as one that adds an interface the host looks for; the
+    /// observed store itself when null.
+    /// </param>
     public static async Task<JobNode> StartAsync(
         IJobStore store,
         bool worker = false,
@@ -74,9 +78,10 @@ internal sealed class JobNode : IAsyncDisposable
         bool claims = true,
         FakeTimeProvider? nodeClock = null,
         bool recordTimers = false,
-        bool attributedJob = true)
+        bool attributedJob = true,
+        Func<ObservedStore, IJobStore>? present = null)
     {
-        var node = Create(store, worker, client, configure, configuration, clock, claims, nodeClock, recordTimers, attributedJob);
+        var node = Create(store, worker, client, configure, configuration, clock, claims, nodeClock, recordTimers, attributedJob, present);
         await node.Host.StartAsync(TestContext.Current.CancellationToken);
         return node;
     }
@@ -92,7 +97,8 @@ internal sealed class JobNode : IAsyncDisposable
         bool claims = true,
         FakeTimeProvider? nodeClock = null,
         bool recordTimers = false,
-        bool attributedJob = true)
+        bool attributedJob = true,
+        Func<ObservedStore, IJobStore>? present = null)
     {
         var observed = store as ObservedStore ?? new ObservedStore(store);
         nodeClock ??= new FakeTimeProvider(clock ?? Start);
@@ -104,7 +110,7 @@ internal sealed class JobNode : IAsyncDisposable
         builder.Services.AddSingleton<TimeProvider>(timers ?? (TimeProvider)nodeClock);
         builder.Services.AddBellhop(bellhop =>
         {
-            bellhop.UseStore(observed)
+            bellhop.UseStore(present?.Invoke(observed) ?? observed)
                 .AddJob<PlainJob, PlainJobHandler>()
                 .AddJob<BlobJob, NoopHandler<BlobJob>>()
                 .AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>();
