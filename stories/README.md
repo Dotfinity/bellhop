@@ -90,7 +90,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 56 | [ST-056 Store jobs in SQLite for a single node](completed/m2-1-0/056-sqlite-store.md) | m2-1-0 | M2 | ST-054 | 31 | done (2026-12-02) |
 | 57 | [ST-057 Connect the Redis store and lay out its data model and scripts](completed/m2-1-0/057-redis-store-model.md) | m2-1-0 | M2 | ST-054 | 31 | done (2026-12-02) |
 | 58 | [ST-058 Run the job lifecycle on Redis with one script per transition](completed/m2-1-0/058-redis-job-scripts.md) | m2-1-0 | M2 | ST-057 | 32 | done (2026-12-02) |
-| 59 | [ST-059 Detect the Redis server and disclose its durability](m2-1-0/059-redis-server-detection.md) | m2-1-0 | M2 | ST-058 | 33 | not started |
+| 59 | [ST-059 Detect the Redis server and disclose its durability](completed/m2-1-0/059-redis-server-detection.md) | m2-1-0 | M2 | ST-058 | 33 | done (2026-12-02) |
 | 60 | [ST-060 Detect a Redis flush or reset and pause while reconciling](m2-1-0/060-redis-reset-detection.md) | m2-1-0 | M2 | ST-059 | 34 | not started |
 | 61 | [ST-061 Keep runs, unique keys and the reset record consistent across a Redis reset](m2-1-0/061-redis-reset-recovery.md) | m2-1-0 | M2 | ST-060, ST-034 | 35 | not started |
 | 62 | [ST-062 Prove the Redis store on Tier 1 servers and topologies](m2-1-0/062-redis-tier-1.md) | m2-1-0 | M2 | ST-061 | 36 | not started |

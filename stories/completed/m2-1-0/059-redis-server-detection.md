@@ -266,4 +266,95 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: done (2026-12-02)
+
+### What was built
+
+- **Core (internal, `Bellhop.Storage`):** `IServerStore`, an optional interface for a store that checks its server: `DescribeServer()` for the startup summary, `ReadServerAsync` for each health-check run (`StoreServerReading`: data and a Degraded reason) and `NodeRunning()`, which the hosted service calls just before it marks the node Running. `StoreServerRefusedException` marks a store that reached its server and refuses it: the start fails, in the host's start or after a background retry, instead of being retried as an outage. No IJobStore member was added.
+  - The startup summary's store reads "RedisJobStore on Valkey 8.1.4"; event 1004's template is unchanged.
+  - The health check adds the store's Degraded reason under the existing precedence (Unhealthy wins; Unhealthy drops to Degraded on recovery) and passes the store's data as the result's data. A refused server is the Unhealthy reason "the store refuses its server".
+- **Redis store:**
+  - `RedisReadiness` is the gate every command of the store passes, except the wake-up subscriptions (the client restores them on its subscription connection). It holds the store's state (`RedisStoreState`: Connecting, Ready, Reconciling) per connection generation. A new multiplexer, the client's ConnectionFailed and ConnectionRestored (interactive) and ConfigurationChanged events, and the checked server found demoted or disconnected each start a new generation; the first call of a generation runs the check. Once Ready, a call costs a field read and two property reads of the server, no round trip.
+  - The check (`RedisServerProbe`), on the connected primary through `IServer.ExecuteAsync`: a bare `HELLO`, a bare `INFO`, `EVAL "return 1" 0`, and `CONFIG GET maxmemory-policy` / `CONFIG GET appendonly` only when INFO lacks the field. `RedisFamily` identifies Redis, Valkey, Garnet, Dragonfly, Kvrocks, KeyDB and Redict from HELLO and INFO (`<family>_version`, `server_name`, HELLO's `server`), and `DetectedServer` holds what was found.
+  - A starting node refuses a server whose trivial EVAL fails (message names `--lua` on Garnet, EVAL/EVALSHA for an ACL refusal, the application's CommandMap when it disables EVAL) or whose maxmemory-policy is not noeviction (message names maxmemory-policy and says eviction can silently delete job data without any reset being detected).
+  - Logged once per connection, before the store is marked Ready: 4306 ServerDetected, 4307 ServerFamilyNotRecognised, 4314 ServerNotIdentified, 4308 PersistenceWithoutAof (names `--aof` with `--aof-commit-wait` on Garnet, `appendonly yes` with `appendfsync always` on Redis-like servers), 4309 PersistenceUnknown, 4310 ReplicationAsynchronous, 4311 ServerMayEvict (Error, running node), 4312 EvictionPolicyUnknown, 4313 ScriptingUnavailable (Error, running node).
+  - Health (`RedisJobStore.Server.cs`): one INFO per run; data `redis.persistence` (`aof`, `snapshot-or-none`, `unknown`), `redis.used_memory` and `redis.maxmemory` (bytes, when INFO gives them); Degraded when used_memory is above `RedisStoreOptions.MemoryDegradedShare` of a set maxmemory.
+  - **Public API:** one new member, `RedisStoreOptions.MemoryDegradedShare` (double, 0.8 by default, above 0 and at most 1, else the start fails naming the option).
+  - The store's own multiplexer sets AllowAdmin, as StackExchange.Redis refuses INFO and CONFIG without it. On a borrowed multiplexer without it, INFO goes through `EVAL "return redis.call('INFO')" 0` and CONFIG settings are unknown.
+  - Reconciling: `Readiness.EnterReconciling()` and `LeaveReconciling()` (no check, no logs) exist for ST-060; a lost connection takes a reconciling store to Connecting.
+- **Docs:** docs/event-ids.md (4306–4314), docs/redis-key-layout.md (Commands: what the check sends and when), docs/production.md (the Redis health data), UseRedis remarks.
+- **Tests:** core `ServerStoreStartupTests` and `ServerStoreHealthTests`; Redis `ServerFamilyTests`, `ServerDetectionTests`, `ValkeyDetectionTests`, `GarnetDetectionTests`, `ServerSettingsTests`, `ReconnectionDetectionTests`, `ReplicationTests`, `SentinelFailoverTests`, `ServerCheckEdgeTests`, `ServerHealthTests`, `MemoryHealthTests`. Test support: Garnet (ghcr.io/microsoft/garnet:2.2.14, `BELLHOP_GARNET_IMAGE`) and Valkey (`BELLHOP_VALKEY_IMAGE`) containers, a replicated server (primary, replica and optional Sentinel in one container on published ports, so announced addresses resolve from the host), `Reconnections`, `HookedServer` and a reply rewrite on `HookedMultiplexer`. The recording rules accept the check's lines (a bare HELLO no longer starts a connection; the two probe scripts need no EVALSHA, TIME or KEYS) and `WithoutDetection`/`Checks` leave them out of tests that count a call's commands.
+
+### Decisions
+
+1. **Which EVAL failures refuse the server (open question 1).** Any error reply to the trivial script is a server that does not run the store's scripts; connection errors and timeouts are outages, retried. The message names the family's flag (`--lua` on Garnet), or EVAL and EVALSHA for a NOPERM / "no permissions" reply (no flag: an ACL is not a server setting), or the application's CommandMap when the client refuses EVAL, or "turn on Lua scripting" otherwise. Trade-off: other families' flags are not named until ST-082 verifies them.
+2. **A running node whose reconnection finds EVAL failing (open question 2).** The store stays Connecting; every call checks again and throws StoreServerRefusedException; 4313 is logged once per connection; the node keeps running and its health check reports Unhealthy ("the store refuses its server"). It recovers on its own when scripting is back. Trade-off: every call costs a check's round trips while the server refuses scripts.
+3. **Family adjustments (open question 3).** In M2 they are only the flags each family's messages name (scripting and durability advice). Behavioural adjustments (Garnet RESP3 off, Dragonfly flags) are ST-082's. An unrecognised family gets none, and 4307. A server that gives neither name nor version gets 4314.
+4. **Persistence (open question 4).** INFO `aof_enabled`, then `CONFIG GET appendonly`; when neither answers, 4309 says the store could not read it and that acknowledged jobs may be lost. Redis, Valkey, Redict and KeyDB name `appendonly yes` with `appendfsync always`; Garnet names `--aof` with `--aof-commit-wait`; Dragonfly names none. AOF on gives no warning, also on Garnet without `--aof-commit-wait`. Trade-off: the health check's mode cannot tell snapshot-only from no persistence (INFO does not say), so it reports `snapshot-or-none`.
+5. **The notice level (open question 5).** Information: the spec calls REQ-503 a warning and REQ-504 a notice, a lower level.
+6. **The eviction policy (open question 6).** Read from INFO `maxmemory_policy`, then `CONFIG GET maxmemory-policy`. A policy neither gives (Garnet, a managed service that restricts CONFIG, a borrowed multiplexer without allowAdmin) logs 4312 and never refuses the start. Trade-off: eviction cannot be ruled out on such servers, which the warning says.
+7. **maxmemory 0 (open question 7).** No limit: the memory rule reports nothing; the data still shows maxmemory 0.
+8. **Names and format (open question 8).** `RedisStoreOptions.MemoryDegradedShare`, a fraction (0.8), validated as above 0 and at most 1; health data keys `redis.persistence`, `redis.used_memory`, `redis.maxmemory` (long bytes, only when INFO gives them). Degraded strictly above the share.
+9. **An evicting running node and health (open question 9).** Log only (4311); health unchanged, as the criteria assert. The memory rule warns before eviction would start.
+10. **Where "starting" ends.** The store refuses (REQ-502, REQ-505) until the hosted service calls `NodeRunning()`, just before the node is marked Running; a store used without a host keeps the starting rules.
+11. **One check per connection.** HELLO's `id`, the server, its role and the client's socket count identify a connection. A duplicate or late client event costs one bare HELLO that matches the last passing check; an overtaken check's result is reused once when HELLO shows the same connection. A server that answers HELLO or INFO as a replica is an outage, retried, with nothing logged.
+12. **AllowAdmin on the store's own multiplexer.** StackExchange.Redis refuses INFO and CONFIG on its own side otherwise. Only the store's code sends on that multiplexer, with constant command names. Trade-off: an `allowAdmin=false` in the connection string is overridden (the UseRedis remarks say so).
+13. **Sentinel in this story.** A Sentinel failover is forced in one container (`SentinelFailoverTests`), only to prove REQ-529 and TECH-69; Sentinel support itself stays ST-062's.
+
+### How it is proved
+
+- **AC-1 (REQ-520):** `ServerHealthTests` (800/801 of 1000, a configured 0.9 and 1.0, maxmemory 0, option validation), `MemoryHealthTests` (memory filled past 80% on a server).
+- **AC-2 (REQ-500):** `ServerDetectionTests` (Redis summary and version, check logged before 1004, no secret), `ValkeyDetectionTests` (Valkey 8.1.x, not 7.2.4), `ServerFamilyTests` (the seven families, unknown, unidentified), core `ServerStoreStartupTests`; reconnection to a new primary in `ReplicationTests` and `SentinelFailoverTests`; EVAL failing in `GarnetDetectionTests`.
+- **AC-3 (REQ-501):** `ServerDetectionTests` (a hooked "pika 3.5.0": 4307 names it, node runs, logged again after a reconnection; none for a recognised family).
+- **AC-4, AC-12 (REQ-502, SCN-501):** `GarnetDetectionTests` (without `--lua`: StartupFailed, message names `--lua`, no key, no secret; with it: starts), `ServerDetectionTests` (ACL user without EVAL), `ServerCheckEdgeTests` (CommandMap without EVAL), core `ServerStoreStartupTests` (refusal not retried, also after an outage first).
+- **AC-5 (REQ-503):** `ServerSettingsTests` (AOF off, on, off again across reconnections; nothing on LeaveReconciling), `GarnetDetectionTests` (`--aof-commit-wait`), `ServerCheckEdgeTests` (4309).
+- **AC-6 (REQ-504):** `ReplicationTests` (4310 with a replica, again after a reconnection, not on LeaveReconciling); none without in `ServerDetectionTests`.
+- **AC-7 (REQ-505):** `ServerSettingsTests` (allkeys-lru, volatile-lru refused with no key and no secret; noeviction starts; a running node is not stopped).
+- **AC-8 (REQ-519):** `MemoryHealthTests` (Degraded from Healthy, Healthy again only through its passing runs, Unhealthy wins under CLIENT PAUSE), core `ServerStoreHealthTests` (from Healthy and from Unhealthy, Unhealthy wins).
+- **AC-9 (REQ-529):** `ReconnectionDetectionTests` (CLIENT KILL from Ready and from Reconciling, a server restart), `ReplicationTests` (REPLICAOF role change, a replica answering after reconnection, a flip on an open connection), `SentinelFailoverTests`, `ServerCheckEdgeTests` (EVAL lost on a running node).
+- **AC-10 (REQ-531):** `ServerSettingsTests` (4311 on a running node's reconnection; none on noeviction), `ReplicationTests`.
+- **AC-11 (REQ-506):** `ReplicationTests.EveryReadingWhileReachable_*` (seeded sequences of health runs, AOF toggles, maxmemory, growth, reconnections and failovers; each reading has the connected server's values read since its last connection), `ServerHealthTests`, core `ServerStoreHealthTests`.
+- **AC-13 (TECH-69):** recording: `ServerDetectionTests` (HELLO, INFO, EVAL once before the call's own commands; parallel first calls share one check in `ServerCheckEdgeTests`), `ReconnectionDetectionTests`, `ReplicationTests` and `SentinelFailoverTests` (the sequence on the new primary), rule proofs in `CommandRecordingChecksTests`. **Inspection:** the first connection and every reconnection go through `RedisReadiness.BecomeReadyAsync` → `CheckAsync` → `RedisServerProbe.ReadHelloAsync` / `DetectAsync`; there is no other path to Ready.
+- **Must keep holding:** core Hosting and Health namespaces green (REQ-12, REQ-18 startup order; NFR-41 secret scans in every failing-start and summary test).
+- **Not automated:** the messages' wording.
+
+### Verified
+
+- **Gate 1** (`bash eng/gate.sh`, tip 22b5f19d on main 0fd684c1): 11073 tests, 11023 passed, 46 skipped (the existing opt-in and capability skips), 4 failed. Log: `artifacts/gate-final.log`. Bellhop.RedisNotifications.Tests, the first run with this story's RecordingChecks change, passed.
+  - **Mine, fixed (commit ids after the final rebase):**
+    - `Bellhop.Packaging.Tests` `EnumRulesTests.EveryEnumUnderSrc_SetsEachMembersValue`: `RedisStoreState` left its members' values implicit. Fixed in 8df7e8c4 (explicit 0, 1, 2).
+    - `Bellhop.Redis.Tests` `ServerCheckEdgeTests.EventForTheConnectionTheStoreAlreadyChecked_CostsTheNextCallABareHello_AndLogsNothing`: "Expected State Ready, found Connecting". Killing the subscription connection makes the client raise ConfigurationChanged for the loss and again for the return, on its own threads; under the gate's load the second landed after the test's call and started a new generation. Fixed in 33532ae3: the test calls until the store is Ready, then checks that every check line is a bare HELLO and nothing was logged. This does not hide a defect: the late event is the subscription's own return, a real change notice the gate must honour, so a caller may legitimately see Connecting once more; what the test proves (the same interactive connection is recognised by a bare HELLO, with no INFO, no EVAL and no log) is still asserted over every check those calls made.
+    - `Bellhop.Redis.Tests` `SentinelFailoverTests`: RedisConnectionException SocketClosed in the fixture's replication wait (`ReplicatedRedisServer.UntilReplicatedAsync`), reading INFO on an admin connection the failover had closed. Fixed in 33532ae3: the wait counts a closed connection as not replicated yet.
+  - **Outside this story:** `Bellhop.Tests` `Notifications.ChannelHttpClientTests.AWebhookChannel_SendsThroughTheRegistrationItNames_AndEveryHandlerOfIt_WhichAloneAddsCredentials(type: Teams)`: expected (delivery.State, delivery.Attempts) = (Sent, 1), found (Pending, 1) (ChannelHttpClientTests.cs:39). The branch changes nothing under notifications; the coordinator records it.
+- **No second gate.** As the coordinator decided, the merge rests on gate 1 plus these targeted runs on the rebased tip, 33532ae3 on main 38dd77a0:
+  - `EnumRulesTests`: 2/2.
+  - `ServerCheckEdgeTests`, 5 runs one at a time: 7/7 each.
+  - `SentinelFailoverTests`, 5 runs one at a time: 1/1 each.
+  - Bellhop.Redis.Tests, whole, on Redis 7.2.17: 1255 total, 1252 passed, 3 skipped (the capability skips). Log: `artifacts/tip-redis-tests.log`.
+- **Every commit builds on its own:** `git rebase main --exec "dotnet build Bellhop.slnx -c Release"` over all 12 commits, each with 0 warnings and 0 errors. Log: `artifacts/commit-builds.log`.
+- **Before the gate:** Bellhop.Redis.Tests whole on Redis 7.2.17 (1079 total, 1076 passed, 3 skipped); the detection classes on Valkey 8.1 (58/58, `artifacts/redis-detection-valkey81.log`); after the rebase onto ST-063, the 13 detection-related Redis classes (166/166) and Bellhop.Tests Hosting and Health (497/497).
+- **While building,** only filtered runs, one class at a time.
+- **Mutation checks by the test writer,** each failing the tests meant to catch it: the refusal not excluded from the outage catch; `NodeRunning()` not called; the Degraded reason dropped; the probe EVAL never sent; `MayEvict` always false; `>=` instead of `>` for the memory share; the replication notice only above one replica; no generation on any client event; `_lastPassed` not cleared on demotion; 4313 logged on every call. One survived: no generation on Failed/Restored alone, as the client also raises ConfigurationChanged on a reconnection.
+- **Reviews:**
+  - Code review (`main...HEAD`): its findings are fixed, each in its own commit: a server answering as a replica (S1), a role flip on an open connection (S2), an overtaken check repeated on the same connection (S3), the wake-up subscriptions named as outside the gate (S4), odd INFO/HELLO/EVAL replies (S5), the unidentified-server wording and logging before Ready (nits); the missing tests (M1, S7) are in 5b258550.
+  - Security review of `main...HEAD`: nothing at confidence 8 or above (AllowAdmin reaches only constant commands; no secret in messages, logs, the summary or health data).
+- **Containers:** every redis, valkey, garnet and alpine container the runs started is removed.
+
+### For the owner
+
+- **The spec answers to record with refiner-requirements:** decisions 1–9 (open questions 1–9), and 10–12.
+- **A window AC-13 cannot close without a round trip per call.** The client raises its connection events on other threads after the new connection is up, so a call sent in the milliseconds between the reconnection and the first event reaches the server before the check; the check runs on the next call. Calls are not unsafe meanwhile (scripts are atomic), only the disclosure is one call late.
+- **A role flip with no store call in between goes unseen.** A server demoted (REPLICAOF) and promoted back on an open connection between two calls is never seen as a replica, so no check runs, though it may have re-synced its data as a replica. That is a reset under REQ-507 rather than a reconnection; ST-060's generation marker is what can catch it.
+- **A rule for any future decorator of a store:** it must forward `IServerStore` when the store it wraps implements it, or the node never calls NodeRunning (an evicting server after a failover is then refused on every call instead of logged) and the summary and health lose the server. ST-063's decorator does not arise today: it cannot be combined with UseRedis.
+- **AllowAdmin** is set on the store's own multiplexer (decision 12).
+- **Tier 2/3 identification is unverified against real servers** except Garnet: Dragonfly, Kvrocks, KeyDB (which may answer as plain Redis) and Redict are identified from documented fields. Kvrocks persists to disk but reports no `aof_enabled`, so it gets 4309 until ST-082 adjusts it.
+- **Cluster:** the check runs on the first connected primary only; other shards are ST-062's.
+- **The wake-up subscriptions bypass the gate** (the client restores them itself).
+- **Tests pull images** ghcr.io/microsoft/garnet:2.2.14 and valkey/valkey:8.1-alpine; the replica and Sentinel fixtures run on the suite's image (also Valkey on CI's leg; checked locally on Valkey 8.1).
+
+### Where to look hardest
+
+- `src/Bellhop.Redis/RedisReadiness.cs`: generations, the fast path, the same-connection shortcut and the overtaken-check candidate, the starting/running branches, logging before publishing Ready.
+- `src/Bellhop.Redis/RedisServerProbe.cs` and `RedisFamily.cs`: parsing of HELLO (RESP2 and RESP3) and INFO, fallbacks, identification order.
+- `src/Bellhop/Hosting/BellhopHostedService.cs`: the refusal excluded from the outage catches, and NodeRunning's place.
+- `tests/Bellhop.Redis.Tests/TestSupport/RecordingChecks.cs`: `IsDetection` exempts the two probe scripts and bare HELLO/INFO; check it cannot hide a store violation.
