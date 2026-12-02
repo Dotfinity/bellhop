@@ -226,7 +226,7 @@ The message is `1`, and receivers ignore what it holds: a message only makes a n
 
 On Redis the mode sends only PUBLISH, SUBSCRIBE and UNSUBSCRIBE, besides StackExchange.Redis's own commands when it connects: no TIME, no script, and no key is ever read or written. A multiplexer Bellhop opens from a connection string has no tie-breaker key, so its connect sends no GET either; a multiplexer the application gives is used as the application configured it. Pub/sub belongs to no database, so the connection string's `defaultDatabase` does not matter.
 
-The channels are the Redis store's, so an installation that keeps its jobs in Redis under the same prefix and namespace and the nodes of this mode wake each other, each such wake costing one claim that finds nothing. A distinct `KeyPrefix` keeps them apart.
+The channels are the Redis store's, so an installation that keeps its jobs in Redis under the same prefix can wake the nodes of this mode, and they its nodes, each such wake costing one claim that finds nothing. The controls channel carries both ways, whatever the namespaces. On the wake channel of a shared namespace, every enqueue of the Redis store wakes this mode's nodes, but this mode's signals reach a Redis-store node only until its first claim, after which it listens on its queues' channels instead. A distinct `KeyPrefix` keeps them apart.
 
 ## Commands
 
