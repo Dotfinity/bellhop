@@ -8,13 +8,13 @@ using static Bellhop.Tests.TestSupport.NotificationEvaluationStoreChecks;
 namespace Bellhop.Tests.TestSupport;
 
 /// <summary>
-/// A seeded random run of IntegrationsAlerts.tla's moves against a store: three alerts nodes take the notification lease,
+/// A seeded random run of the alerts' moves against a store: three alerts nodes take the notification lease,
 /// pause past LeaseDuration (their token goes stale), crash and restart (their token is forgotten), and are configured
 /// with rule versions that are edited, rolled back, renamed and removed, while jobs are dead-lettered (each also a failed
 /// first attempt), requeued and dead-lettered again, and occurrences are missed, at random moments between the nodes'
 /// evaluations. Observed throughout: an evaluation refused for its token changes nothing, and a version starts once;
-/// at the end, no event has two deliveries for one rule name (Inv_OneDeliveryPerEvent), and once every node runs one
-/// version of each name for good, every event that version watches after its start is delivered (A-30).
+/// at the end, no event has two deliveries for one rule name, and once every node runs one
+/// version of each name for good, every event that version watches after its start is delivered.
 /// </summary>
 internal static class AlertEventsPropertyRun
 {

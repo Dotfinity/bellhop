@@ -4,8 +4,8 @@ namespace Bellhop.Tests.Notifications;
 
 /// <summary>
 /// The in-memory store's rule evaluations as the lease moves between alerts nodes, on a manual clock: the handover of
-/// SCN-406, a paused holder's stale evaluation, two versions of one name alternating, evaluations made at once, and a
-/// seeded random run of IntegrationsAlerts.tla's moves. The checks are shared with the PostgreSQL store, see
+/// a handover after a pause, a paused holder's stale evaluation, two versions of one name alternating, evaluations made at once, and a
+/// seeded random run of lease moves, pauses, crashes and rule edits. The checks are shared with the PostgreSQL store, see
 /// <see cref="NotificationEvaluationRaceChecks"/> and <see cref="AlertEventsPropertyRun"/>.
 /// </summary>
 public sealed class NotificationEvaluationRaceTests

@@ -26,6 +26,9 @@ public sealed class EvaluationPlanTests(PostgresServer server)
 
     private static readonly string[] JobTables = ["jobs", "job_transitions"];
 
+    // Before every heartbeat the lost-node read is given: the database's clock decides the rest.
+    private static readonly DateTimeOffset LongAgo = new(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Theory]
@@ -133,7 +136,7 @@ public sealed class EvaluationPlanTests(PostgresServer server)
         var plan = await ExplainAsync(db, "_lostNodes", p =>
         {
             p.AddWithValue("lost_after_us", NpgsqlDbType.Bigint, 300_000_000L);
-            p.AddWithValue("after_at", NpgsqlDbType.TimestampTz, DateTimeOffset.UtcNow.AddDays(-2));
+            p.AddWithValue("after_at", NpgsqlDbType.TimestampTz, LongAgo);
             p.AddWithValue("after_node", NpgsqlDbType.Text, DBNull.Value);
             p.AddWithValue("max_count", NpgsqlDbType.Integer, Page);
         });

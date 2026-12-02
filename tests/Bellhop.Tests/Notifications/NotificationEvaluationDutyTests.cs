@@ -13,7 +13,7 @@ namespace Bellhop.Tests.Notifications;
 /// stop, in hosts the tests build on one in-memory store whose clock only the test moves; each node's own clock paces its
 /// checks and heartbeats. A rule version's first evaluation is logged, a rule whose evaluation fails is logged and the
 /// others still run, a full page is followed by another evaluation up to the bound of one check, and a lease lost in the
-/// middle ends the check. Also, with ST-026's recurring writes and ST-012's heartbeats, what an alerts-only node finds.
+/// middle ends the check. Also what an alerts-only node finds from the recurring jobs' writes and the workers' heartbeats.
 /// </summary>
 public sealed class NotificationEvaluationDutyTests
 {

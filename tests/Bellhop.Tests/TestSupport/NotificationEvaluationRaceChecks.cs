@@ -21,7 +21,7 @@ internal static class NotificationEvaluationRaceChecks
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     /// <summary>
-    /// SCN-406 at the store: a1 holds the lease and delivers e1; a1 pauses past LeaseDuration and e2 is dead-lettered while
+    /// A handover at the store: a1 holds the lease and delivers e1; a1 pauses past LeaseDuration and e2 is dead-lettered while
     /// no node holds the lease; a2 takes it and delivers e2, not e1 again. a1's evaluation under its old token, landing
     /// after a2's, returns null and changes nothing; once a1 takes the lease back, its evaluation creates nothing for either.
     /// </summary>

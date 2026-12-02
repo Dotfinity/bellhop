@@ -15,7 +15,7 @@ namespace Bellhop.Tests.TestSupport;
 /// </summary>
 /// <remarks>
 /// Every rule has a cooldown of 10 minutes and the cap is 1000 unless a check says otherwise, so a second delivery for a
-/// subject within a cooldown is created Suppressed: a check counts deliveries, which INV-412 is about, and looks at their
+/// subject within a cooldown is created Suppressed: a check counts deliveries, one per event and rule name, and looks at their
 /// state only where the decision matters.
 /// </remarks>
 internal static class NotificationEvaluationStoreChecks

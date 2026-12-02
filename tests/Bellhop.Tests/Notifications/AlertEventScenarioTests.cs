@@ -6,9 +6,9 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Bellhop.Tests.Notifications;
 
 /// <summary>
-/// ST-052's scenarios end to end, on alerts nodes and workers the tests host on one in-memory store and one fake clock,
-/// sending through a webhook: the last worker going down is reported by a client node with the alerts (SCN-404), a
-/// handover after a pause neither repeats nor loses a dead-letter alert (SCN-406), and a dead-letter on a worker node is
+/// Alerts for lost nodes and dead-letters end to end, on alerts nodes and workers the tests host on one in-memory store and one fake clock,
+/// sending through a webhook: the last worker going down is reported by a client node with the alerts, a
+/// handover after a pause neither repeats nor loses a dead-letter alert, and a dead-letter on a worker node is
 /// alerted by an alerts-only node, which learns of it only from the store.
 /// </summary>
 public sealed class AlertEventScenarioTests
