@@ -38,6 +38,15 @@ namespace Bellhop;
 /// mode and memory use, and Degraded above <see cref="RedisStoreOptions.MemoryDegradedShare"/> of its maxmemory.
 /// </para>
 /// <para>
+/// Worker nodes keep a generation marker in each namespace and move it forward every
+/// <see cref="RedisStoreOptions.RecurringReconcileInterval"/>. A worker that finds it missing or older than the value it
+/// saw, after a flush, a restore from an older copy or a failover to a lagging replica, logs StoreWasReset (4315); every
+/// worker then pauses claims and recurring occurrences while it writes its registration and code-defined recurring jobs
+/// again, for one LeaseDuration after that started, and the health check reports Degraded meanwhile. The first worker
+/// on a new server pauses the same way without a report. Nodes without the worker never write the marker, so on a server
+/// only they use nothing is claimed.
+/// </para>
+/// <para>
 /// The store reads INFO and CONFIG GET, which StackExchange.Redis sends only with allowAdmin: it sets allowAdmin on the
 /// multiplexer it opens. On a multiplexer the application gives it without allowAdmin, it reads INFO through a script
 /// and cannot read CONFIG, so a setting INFO lacks is logged as unknown.
