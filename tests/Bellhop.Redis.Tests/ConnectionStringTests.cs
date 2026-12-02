@@ -37,6 +37,32 @@ public sealed class ConnectionStringTests(RedisServer server) : RedisTest(server
     }
 
     [Theory]
+    [Trait("Req", "TECH-53")]
+    [InlineData("connectTimeout=not-a-number-7f3c")]
+    [InlineData("password-right-half-91ad=x")]
+    public async Task UnreadableConnectionString_FailsTheStart_RepeatingNoPartOfIt(string unreadable)
+    {
+        // The second reads as a password holding a comma, whose right half the client takes for a keyword.
+        const string host = "redis-unreadable.internal:6380";
+        var connectionString = $"{host},password={SecretScan.CanaryPassword},{unreadable}";
+        var parts = new[] { host, SecretScan.CanaryPassword, unreadable.Split('=')[0], unreadable.Split('=')[1] }.Where(p => p != "connectTimeout" && p.Length > 1).ToList();
+        await using var redis = RedisHost.Create(b => b.UseRedis(connectionString).AddClient());
+
+        var direct = FluentActions.Invoking(() => new RedisConnection(connectionString)).Should().Throw<ArgumentException>().Which;
+        var failure = await redis.TryStartAsync();
+
+        direct.ParamName.Should().Be("connectionString");
+        direct.Message.Should().StartWith("The Redis connection string given to UseRedis cannot be read: StackExchange.Redis refused one of its keywords or values.");
+        direct.InnerException.Should().BeNull("the client's own message may quote the password");
+        var refusal = Chain(failure!).OfType<ArgumentException>().Should().ContainSingle().Subject;
+        refusal.Message.Should().Be(direct.Message);
+        foreach (var part in parts)
+        {
+            failure!.ToString().Should().NotContain(part);
+        }
+    }
+
+    [Theory]
     [Trait("Req", "TECH-54")]
     [InlineData("defaultDatabase=0")]
     [InlineData(null)]
