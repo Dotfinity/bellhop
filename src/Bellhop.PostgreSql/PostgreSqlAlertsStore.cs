@@ -1,3 +1,4 @@
+using System.Data;
 using Bellhop.Notifications;
 using Bellhop.Storage;
 using Npgsql;
@@ -23,6 +24,10 @@ namespace Bellhop.PostgreSql;
 /// SHARE too: they take turns with each other and with every other write under the lease, the sender's included, so the
 /// cooldowns, versions and marks they read cannot change before they commit, and two firings at once never both see
 /// room under a cap.
+/// </para>
+/// <para>
+/// Every transaction this store opens is begun READ COMMITTED whatever the database's default, since each statement
+/// after the lock must take a new snapshot to see what committed while it waited.
 /// </para>
 /// </remarks>
 internal sealed class PostgreSqlAlertsStore
@@ -340,7 +345,7 @@ internal sealed class PostgreSqlAlertsStore
         ct.ThrowIfCancellationRequested();
 
         await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct).ConfigureAwait(false);
         string? node;
         await using (var command = new NpgsqlCommand(_lockLease, connection, transaction))
         {
@@ -449,7 +454,7 @@ internal sealed class PostgreSqlAlertsStore
         ct.ThrowIfCancellationRequested();
 
         await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct).ConfigureAwait(false);
         if (await LockLeaseForDecisionAsync(connection, transaction, leaseToken, ct).ConfigureAwait(false) is not { } node)
         {
             return null;
@@ -471,7 +476,7 @@ internal sealed class PostgreSqlAlertsStore
         ct.ThrowIfCancellationRequested();
 
         await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct).ConfigureAwait(false);
         if (await LockLeaseForDecisionAsync(connection, transaction, leaseToken, ct).ConfigureAwait(false) is not { } node)
         {
             return null;
@@ -548,7 +553,7 @@ internal sealed class PostgreSqlAlertsStore
         ct.ThrowIfCancellationRequested();
 
         await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct).ConfigureAwait(false);
         if (await LockLeaseForDecisionAsync(connection, transaction, leaseToken, ct).ConfigureAwait(false) is not { } node)
         {
             return null;
@@ -629,7 +634,7 @@ internal sealed class PostgreSqlAlertsStore
         }
 
         await using var connection = await _dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct).ConfigureAwait(false);
         await using (var command = new NpgsqlCommand(_lockRuleSet, connection, transaction))
         {
             if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is null)
