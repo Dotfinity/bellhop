@@ -319,6 +319,9 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         ["recreate-run, a run whose record a flush erased, while the marker is flagged"] = (RedisScripts.RecreateRun,
             (db, p) => db.HashSetAsync(p + Generation, [new("marker", "9"), new("reconciling", "9"), new("last-reset", "9")]),
             [.. RecreateKeys, Generation, Reset], [.. RecreateArguments, .. Seen(RecreateKeys)], "2 element(s)"),
+        ["recreate-run, the outcome of a run whose record a flush erased"] = (RedisScripts.RecreateRun,
+            (db, p) => db.HashSetAsync(p + Generation, [new("marker", "9"), new("reconciling", "9"), new("last-reset", "9")]),
+            [.. OutcomeKeys, Generation, Reset], [.. OutcomeArguments, .. Seen(OutcomeKeys)], "2 element(s)"),
         ["add-job-tag, tags changed since they were read"] = (RedisScripts.AddJobTag, async (db, p) =>
         {
             await ProcessingJob(db, p);
@@ -376,6 +379,22 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         "attempt", "1", "max-attempts", "3",
         "3", "11", "jobs", "12", "queue:mail:jobs", "13", "name:PlainJob:jobs",
         "0", "14", "15", "16", "17", "18", "19", "604800", "{default}:wake", Prefix, "0", "0",
+    ];
+
+    private static string[] OutcomeKeys =>
+    [
+        Job1, Job1 + ":history", Job1 + ":entries", "{default}:state:succeeded", "{default}:finished:succeeded", "{default}:sequence",
+        "{default}:jobs", "{default}:queue:mail:jobs", "{default}:name:PlainJob:jobs",
+    ];
+
+    // The 'outcome' call of Job1's success as its claim read it under marker 5: the fields at ARGV[19], the index entries
+    // at ARGV[34].
+    private static RedisValue[] OutcomeArguments =>
+    [
+        "outcome", Id1, "5", "5", "", "1", "2", "3", "19", "34", "13",
+        "3", Middle, "4", "5", "6", "604800",
+        "7", "seq", "1", "name", "PlainJob", "queue", "mail", "priority", "0", "claims", "1", "attempt", "1", "max-attempts", "3",
+        "3", "7", "jobs", "8", "queue:mail:jobs", "9", "name:PlainJob:jobs",
     ];
 
     private static string[] CancelKeys =>

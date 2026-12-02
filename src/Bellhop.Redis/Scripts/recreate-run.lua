@@ -1,5 +1,5 @@
--- Re-creates, after a reset erased it, the record of a run this node claimed and still runs, as the store remembers the
--- claim. Mode 'run', for the run's lease renewal or progress write that found its job's hash missing: while the hash is
+-- Re-creates, after a reset erased it, the record of a run this node claimed, from the claim as the store remembers it.
+-- Mode 'run', for the run's lease renewal or progress write that found its job's hash missing: while the hash is
 -- still missing, the marker is missing or flagged as reconciling, the store was reset since the claim and the run's
 -- lease has not passed by the call's time, the job becomes Processing again under the run's token, with its lease
 -- renewed, and enters every structure a Processing job is in, so queue limits, concurrency keys, unique keys and
@@ -14,9 +14,16 @@
 -- Not re-created: the history, which stays empty until the run ends; the run's batch, parent and continuation condition,
 -- whose structures the reset erased; its progress, cancellation request and detachments; its rate-limit start; and the
 -- secondary index entries other than its tags and correlation id.
+-- Mode 'outcome', for a run that ends, by success, failure or cancellation, and found its job's hash missing: while the
+-- hash is still missing and the store was reset since the claim, writes a minimal record of the outcome, from the claim
+-- as the store passes it: the job in its new state, Succeeded, DeadLettered or Cancelled, with one transition, from
+-- Processing, that names the finishing node and the reason RecreatedAfterReset, and a failure's details; its state's
+-- index, its finished set, its index entries, and its state's expiry on its hash and history; the job sequence counter
+-- is raised to it. It holds no unique key or concurrency slot, resolves no continuation or batch, and keeps no result,
+-- occurrence outcome, alert event or failure-rate count.
 -- KEYS: at the positions the arguments give; the running counts and the concurrency counter are store-wide keys, the
 -- rest the namespace's.
--- ARGV[1] the call's time; ARGV[2] 'run'; ARGV[3] the job's id; ARGV[4] and ARGV[5] the marker and its last-reset value
+-- ARGV[1] the call's time; ARGV[2] 'run' or 'outcome'; ARGV[3] the job's id; ARGV[4] and ARGV[5] the marker and its last-reset value
 -- the claim read ('' for none); ARGV[6] '1' when the node detected, joined or initialised a reconciliation since the
 -- claim, '' otherwise; ARGV[7] to ARGV[9] the KEYS positions of the job's hash, history and entries set; ARGV[10] the
 -- ARGV position f of the fields: f the number of fields, then each field and its value, the claim's minus those the
@@ -33,10 +40,14 @@
 -- key's holder the store read ('' for none); b+18 the KEYS position of that holder's hash, or '0'; b+19 the ARGV
 -- position of the holder's cancel record (Parts/cancel.lua), or '0' when the store found no hash; b+20 the end of the
 -- Cancelled transition, after the state the holder came from; b+21 the ARGV position of the resolution block.
+-- The 'outcome' block: b the new state ('3' Succeeded, '5' DeadLettered, '6' Cancelled); b+1 the middle of its
+-- transition; b+2 to b+4 the KEYS positions of the state's index, its finished set and the job sequence counter; b+5 the
+-- state's expiry in whole seconds.
 -- Returns {the generation read, the reply}. The reply is 'PRESENT', having changed nothing but the marker, when the
--- job's hash exists; 'REFUSED', likewise, when the conditions do not hold; 'STALE', likewise, when the key's holder, or
--- the continuations or batches the store read, have changed; otherwise {the lease's new deadline, the cancellation}:
--- {} when it cancelled no holder, or {the holder's id, the reply of cancel.job}.
+-- job's hash exists; 'REFUSED', likewise, when the conditions do not hold; for 'run', 'STALE', likewise, when the key's
+-- holder, or the continuations or batches the store read, have changed; otherwise, for 'run', {the lease's new
+-- deadline, the cancellation}: {} when it cancelled no holder, or {the holder's id, the reply of cancel.job}; for
+-- 'outcome', the minimal record's fields and values.
 
 local function int(n)
   return string.format('%.0f', n)
@@ -77,6 +88,26 @@ local g = generation.read()
 if redis.call('HGET', KEYS[jk], 'state') then
   return { g, 'PRESENT' }
 end
+
+if ARGV[2] == 'outcome' then
+  if not generation.resetSince(g, ARGV[4], ARGV[5], ARGV[6]) then
+    return { g, 'REFUSED' }
+  end
+  local hk = tonumber(ARGV[8])
+  local target = ARGV[b]
+  local tk = tonumber(ARGV[b + 2])
+  local fk = tonumber(ARGV[b + 3])
+  local seq = restore()
+  redis.call('HSET', KEYS[jk], 'state', target, 'changed', now)
+  redis.call('ZADD', KEYS[tk], seq, id)
+  redis.call('ZADD', KEYS[fk], now, id)
+  redis.call('RPUSH', KEYS[hk], '1:' .. target .. ARGV[b + 1] .. '~')
+  raise(tonumber(ARGV[b + 4]), seq)
+  redis.call('EXPIRE', KEYS[jk], ARGV[b + 5])
+  redis.call('EXPIRE', KEYS[hk], ARGV[b + 5])
+  return { g, redis.call('HGETALL', KEYS[jk]) }
+end
+
 if not (generation.paused(g) and generation.resetSince(g, ARGV[4], ARGV[5], ARGV[6])) or tonumber(ARGV[b]) <= tonumber(now) then
   return { g, 'REFUSED' }
 end

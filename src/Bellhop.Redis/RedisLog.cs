@@ -1,3 +1,4 @@
+using Bellhop.Jobs;
 using Microsoft.Extensions.Logging;
 
 namespace Bellhop.Redis;
@@ -159,6 +160,13 @@ internal static partial class RedisLog
             "cancelled job {CancelledJobId} with reason DuplicateAfterReset: it was created while claims were paused and " +
             "never ran. Enqueue it again once job {JobId} has finished if it is still wanted.")]
     public static partial void DuplicateCancelledAfterReset(ILogger logger, string cancelledJobId, string jobId, string @namespace);
+
+    [LoggerMessage(EventId = 4325, EventName = "RunOutcomeRecreated", Level = LogLevel.Warning,
+        Message = "Job {JobId} (\"{JobName}\") finished on this node after a reset of the Redis store in the namespace " +
+            "{Namespace} had erased its record, so its outcome is kept in a minimal record: {State}, recorded with reason " +
+            "RecreatedAfterReset. A failure is dead-lettered and not retried; a success's result, and the job's " +
+            "continuations and batch, were not kept.")]
+    public static partial void RunOutcomeRecreated(ILogger logger, string jobId, string jobName, JobState state, string @namespace);
 
     [LoggerMessage(EventId = 4330, EventName = "WakeupNotPublished", Level = LogLevel.Warning,
         Message = "This node could not publish a Redis wake-up after a store write. The job store is not affected: other " +

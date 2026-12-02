@@ -159,6 +159,67 @@ internal sealed partial class RedisJobStore
     }
 
     /// <summary>
+    /// Keeps the outcome of a remembered run that ended without its job's record, with the recreate-run script's mode
+    /// 'outcome': a success as Succeeded, any failure as DeadLettered, since no retry schedule survived and the claim's run
+    /// is over, and a cancellation as Cancelled, recorded with reason RecreatedAfterReset. True once written; false when
+    /// the store was not reset since the claim, which refuses the end as a stale token is refused; null when the job's
+    /// hash is there again, so the run ends as usual.
+    /// </summary>
+    private async Task<bool?> RecordOutcomeAsync(
+        IDatabase database, long now, string mode, string node, RedisRun run, JobFailure? failure, IReadOnlyDictionary<string, string>? parameters)
+    {
+        var state = mode switch
+        {
+            "succeed" => JobState.Succeeded,
+            "retry" or "dead" => JobState.DeadLettered,
+            "cancel" => JobState.Cancelled,
+            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Only a success, a failure or a cancellation has an outcome to keep."),
+        };
+        var claim = run.Claim;
+        var call = new ScriptCall();
+        var fields = AddRecreateHeader(call, "outcome", run);
+        var entries = call.Add(0);
+        var block = call.Add(0);
+
+        call.Set(block, RedisText.Integer(call.NextArgument));
+        call.Add(RedisText.Integer((int)state));
+        call.Add(RedisHistory.Middle(JobState.Processing, now, node, JobTransitionReason.RecreatedAfterReset, failure));
+        call.Add(call.Key(_keys.State(state)));
+        call.Add(call.Key(_keys.Finished(state)));
+        call.Add(call.Key(_keys.Sequence));
+        call.Add(ExpirySeconds(state switch
+        {
+            JobState.Succeeded => _retention.Succeeded,
+            JobState.DeadLettered => _retention.DeadLettered,
+            _ => _retention.Cancelled,
+        }));
+
+        // The run's parameters replace the job's, as they would at the end of a run that kept its record.
+        var kept = claim.Fields.Where(f => !NotRecreated.Contains(f.Key) && f.Key is not (RedisJobFields.LeaseOwner or RedisJobFields.LeaseToken)
+            && !f.Key.StartsWith(RedisJobFields.DetachmentPrefix, StringComparison.Ordinal)
+            && !(parameters is not null && f.Key.StartsWith(RedisJobFields.ParameterPrefix, StringComparison.Ordinal)));
+        var replaced = parameters?.Select(p => KeyValuePair.Create(RedisJobFields.ParameterPrefix + p.Key, p.Value)) ?? [];
+        AddRecreateFields(call, fields, kept.Concat(replaced));
+        call.Set(entries, RedisText.Integer(call.NextArgument));
+        AddIndexEntries(call, claim.Queue, claim.Name, TagsOf(claim), claim[RedisJobFields.CorrelationId]);
+        AddGeneration(call);
+
+        var (_, reply) = await EvaluateObservedAsync(RedisScripts.RecreateRun, database, call, now).ConfigureAwait(false);
+        if (IsReply(reply, PresentReply))
+        {
+            return null;
+        }
+
+        if (IsReply(reply, RefusedReply))
+        {
+            return false;
+        }
+
+        RedisLog.RunOutcomeRecreated(_logger, run.JobId, claim.Name, state, _namespace);
+        return true;
+    }
+
+    /// <summary>
     /// Adds the arguments every mode of recreate-run begins with, from ARGV[2]: the mode, the job's id, what the claim
     /// read of the marker, whether the node learned of a reconciliation since, and the KEYS positions of the job's hash,
     /// history and entries set. Returns the ARGV position of the argument that names where the fields begin, which the
