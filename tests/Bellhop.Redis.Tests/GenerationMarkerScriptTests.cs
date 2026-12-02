@@ -215,6 +215,36 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
         stores.Select(s => s.Generation.LastSeen).Should().AllBeEquivalentTo(marker.Marker);
     }
 
+    [Fact]
+    [Trait("Req", "REQ-528")]
+    [Trait("Req", "REQ-530")]
+    public async Task TwoWorkersStartingAtOnceOnAnEmptyServer_WriteOneFirstMarker_AndTheOtherJoinsIt_WithNoReset()
+    {
+        var logs = new CapturingLoggerProvider();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+        await Scope.RemoveGenerationAsync();
+        var stores = new[] { Scope.CreateStore(loggerFactory: factory), Scope.CreateStore(loggerFactory: factory) };
+        foreach (var store in stores)
+        {
+            store.WorkerStarting();
+        }
+
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var lines = await CallRecording.RecordAsync(Scope, async () => await Task.WhenAll(stores.Select(s => Task.Run(async () =>
+        {
+            await start.Task;
+            await IdleClaimAsync(s);
+        }, Ct)).Append(Task.Run(start.SetResult, Ct))));
+
+        GenerationWrites(lines).Should().ContainSingle("the second script found the first marker flagged");
+        (await Scope.GenerationAsync()).Should().Match<GenerationHash>(g => g.Marker == 0 && g.Reconciling == 0);
+        logs.Entries.Where(e => e.EventId.Name == "StoreInitialised").Should().ContainSingle();
+        logs.Entries.Where(e => e.EventId.Name == "StoreReconciliationJoined").Should().ContainSingle();
+        logs.Entries.Where(e => e.EventId.Name == "StoreWasReset").Should().BeEmpty();
+        stores.Should().AllSatisfy(s => s.Readiness.State.Should().Be(RedisStoreState.Reconciling));
+    }
+
     private static Task IdleClaimAsync(RedisJobStore store) =>
         store.ClaimJobAsync(new JobClaim(Node, ["idle"], ["PlainJob"], Lease), TestContext.Current.CancellationToken);
 
