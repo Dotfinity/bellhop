@@ -117,4 +117,5 @@ internal sealed partial class RedisJobStore
     private const string BatchStateField = "state";
     private const string BatchCreated = "created";
     private const string BatchMembers = "members";
+    private const string BatchUnfinished = "unfinished";
 }

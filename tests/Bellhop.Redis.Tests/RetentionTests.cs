@@ -130,6 +130,71 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
 
     [Fact]
     [Trait("Req", "TECH-67")]
+    [Trait("Req", "REQ-145")]
+    public async Task FinishedBatchesWithinTheShortestRetention_AreNotRead_NorAreAnyOfTheirMembers()
+    {
+        var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromHours(1) });
+        for (var b = 0; b < 3; b++)
+        {
+            await SucceedAsync(store, await CreateBatchAsync(store));
+        }
+
+        IReadOnlyList<BatchRemoval>? removals = null;
+        var hour = TimeSpan.FromHours(1);
+        var lines = await CallRecording.RecordAsync(Scope, async () => removals = await store.RemoveExpiredBatchesAsync(hour, hour, hour, 500, Node, Ct));
+
+        removals.Should().BeEmpty();
+        var sent = CallRecording.Sent(lines);
+        sent.Where(l => l.Arguments.Count > 1 && l.Arguments[1].Contains(":batch:", StringComparison.Ordinal)).Should().BeEmpty("no batch that finished within the retention is read");
+        sent.Where(l => l.Arguments.Count > 1 && l.Arguments[1].Contains(":job:", StringComparison.Ordinal)).Should().BeEmpty("nor any of its members");
+        sent.Should().ContainSingle(l => l.Command == "ZRANGEBYSCORE" && l.Arguments[1] == store.Keys.FinishedBatches.ToString(), "the finished batches are read by when they finished");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-67")]
+    [Trait("Req", "REQ-145")]
+    public async Task ABatchWithAMemberStillWithinItsRetention_IsKept_WithoutReadingAnyMembersEntries_WhileAnExpiredOneIsRemoved()
+    {
+        var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromHours(1) });
+        var expired = await CreateBatchAsync(store);
+        var kept = await CreateBatchAsync(store);
+        await SucceedAsync(store, expired.Members.Select(m => m.JobId!).ToList());
+        await SucceedAsync(store, kept.Members.Select(m => m.JobId!).ToList());
+        Scope.PassTime(TimeSpan.FromHours(2));
+        var again = kept.Members[1].JobId!;
+        (await store.RequeueJobAsync(again, "operator", JobState.Succeeded, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
+        await SucceedAsync(store, [again]);
+
+        IReadOnlyList<BatchRemoval>? removals = null;
+        var hour = TimeSpan.FromHours(1);
+        var lines = await CallRecording.RecordAsync(Scope, async () => removals = await store.RemoveExpiredBatchesAsync(hour, hour, hour, 500, Node, Ct));
+
+        removals!.Select(r => r.Batch.Id).Should().Equal([expired.BatchId], "the other batch has a member that succeeded again an hour ago");
+        (await store.GetBatchAsync(kept.BatchId!, Ct)).Should().NotBeNull();
+        CallRecording.Sent(lines).Where(l => l.Command == "SMEMBERS").Select(l => l.Arguments[1])
+            .Should().BeEquivalentTo(expired.Members.Select(m => store.Keys.Entries(m.JobId!.Value).ToString()), "only the batch removed has its members' entries read");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-67")]
+    [Trait("Req", "REQ-145")]
+    public async Task ABatchWhoseLastFinishedMemberWasDeleted_IsRemovedOnceTheOtherMembersRetentionHasPassed()
+    {
+        var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromHours(1) });
+        var batch = await CreateBatchAsync(store);
+        await SucceedAsync(store, [batch.Members[0].JobId]);
+        Scope.PassTime(TimeSpan.FromHours(2));
+        await SucceedAsync(store, [batch.Members[1].JobId]);
+        (await store.DeleteJobAsync(batch.Members[1].JobId, "operator", Ct)).Should().NotBeNull();
+
+        var hour = TimeSpan.FromHours(1);
+        var removals = await store.RemoveExpiredBatchesAsync(hour, hour, hour, 500, Node, Ct);
+
+        removals.Select(r => r.Batch.Id).Should().Equal([batch.BatchId], "the member left succeeded two hours ago, though the batch finished just now");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-67")]
     [Trait("Req", "REQ-40")]
     public async Task ANodeWithoutTheWorker_RunsNoJanitorPass_WhileAWorkerNodeRunsOneOf500()
     {
@@ -172,6 +237,20 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
         }
 
         return (removal!, [.. sent.Where(l => l.Command == "ZRANGEBYSCORE" && l.Arguments[1] == store.Keys.Finished(JobState.Succeeded).ToString()).Select(CallRecording.Limit)]);
+    }
+
+    private static Task<BatchCreation> CreateBatchAsync(RedisJobStore store) =>
+        store.CreateBatchAsync(new NewBatch("nightly", [new NewJob("PlainJob", "{}", "default"), new NewJob("PlainJob", "{}", "default")], []), "client", Ct);
+
+    private static Task SucceedAsync(RedisJobStore store, BatchCreation batch) => SucceedAsync(store, batch.Members.Select(m => m.JobId!).ToList());
+
+    private static async Task SucceedAsync(RedisJobStore store, IReadOnlyList<JobId> ids)
+    {
+        foreach (var id in ids)
+        {
+            var claim = (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
+            (await store.MarkJobSucceededAsync(id, claim.LeaseToken, Node, null, Ct)).Should().NotBeNull();
+        }
     }
 
     private static async Task<List<JobId>> SucceedAsync(RedisJobStore store, int count)

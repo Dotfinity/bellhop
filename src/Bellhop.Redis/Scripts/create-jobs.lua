@@ -198,7 +198,7 @@ if x > 0 and ARGV[x + 5] == '1' then
     'succeeded', '0', 'unfinished', int(members))
   if batchState == '1' then
     local fk = tonumber(ARGV[x + 11])
-    redis.call('ZADD', KEYS[fk], int(seq), batch.id)
+    redis.call('ZADD', KEYS[fk], now, batch.id)
   end
 end
 

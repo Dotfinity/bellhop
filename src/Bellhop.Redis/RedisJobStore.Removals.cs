@@ -85,9 +85,12 @@ internal sealed partial class RedisJobStore
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The batches that completed or succeeded are kept in a set by batch sequence, which the call reads lowest first;
-    /// a batch qualifies by its members' states and the times they entered them. Each batch is removed by one script call
-    /// with all of its members, however many it has, as the contract makes it one step.
+    /// The batches that completed or succeeded are kept in a set scored by when each last finished, which the call reads
+    /// with ZRANGEBYSCORE ... LIMIT up to the store's time minus the shortest retention: a batch that finished later
+    /// still has a member within its retention. A batch qualifies by its members' states and the times they entered
+    /// them, checked first from its hash and its members' hashes, stopping at the first member still kept, so only a
+    /// batch that will be removed has its members' entries and continuations read. Each batch is removed by one script
+    /// call with all of its members, however many it has, as the contract makes it one step.
     /// </remarks>
     public async Task<IReadOnlyList<BatchRemoval>> RemoveExpiredBatchesAsync(
         TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct)
@@ -102,23 +105,25 @@ internal sealed partial class RedisJobStore
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
         var before = Before(now, succeededRetention, deadLetteredRetention, cancelledRetention);
+        var finishedBefore = before.Max();
         var removals = new List<BatchRemoval>();
         var membersRemoved = 0;
-        var after = double.NegativeInfinity;
+
+        // Batches kept stay at the front of the set, so the next read starts after them.
+        var skip = 0;
         while (removals.Count < maxCount)
         {
-            var page = await database.SortedSetRangeByScoreWithScoresAsync(
-                _keys.FinishedBatches, after, double.PositiveInfinity, Exclude.Start, take: BatchPage).ConfigureAwait(false);
+            var page = await database.SortedSetRangeByScoreAsync(
+                _keys.FinishedBatches, double.NegativeInfinity, finishedBefore, Exclude.Stop, skip: skip, take: BatchPage).ConfigureAwait(false);
             foreach (var entry in page)
             {
-                after = entry.Score;
                 if (removals.Count == maxCount)
                 {
                     break;
                 }
 
                 var budget = removals.Count == 0 ? int.MaxValue : maxCount - membersRemoved;
-                var outcome = await RemoveBatchAsync(database, now, node, (string)entry.Element!, before, budget).ConfigureAwait(false);
+                var outcome = await RemoveBatchAsync(database, now, node, (string)entry!, before, budget).ConfigureAwait(false);
                 if (outcome.TooLarge)
                 {
                     return removals;
@@ -128,6 +133,10 @@ internal sealed partial class RedisJobStore
                 {
                     removals.Add(removal);
                     membersRemoved += removal.Members.Count;
+                }
+                else
+                {
+                    skip++;
                 }
             }
 
@@ -293,30 +302,36 @@ internal sealed partial class RedisJobStore
     {
         for (var read = 1; ; read++)
         {
-            var members = (await database.SortedSetRangeByRankAsync(_keys.BatchMembers(batchId)).ConfigureAwait(false)).Select(m => (string)m!).ToList();
-            var fieldReads = members.Select(id => database.HashGetAsync(_keys.Job(id), ExpiryFields)).ToList();
-            var entryReads = members.Select(id => database.SetMembersAsync(_keys.Entries(id))).ToList();
-            var jobs = new JobKeyFields?[members.Count];
-            var entries = new List<string>[members.Count];
-            var stored = 0;
-            for (var i = 0; i < members.Count; i++)
+            var batch = await database.HashGetAsync(_keys.Batch(batchId), [BatchStateField, BatchUnfinished]).ConfigureAwait(false);
+            if (batch[0].IsNull || batch[0] == RedisText.Integer((int)BatchState.Open) || RedisText.ParseInteger((string?)batch[1] ?? "0") > 0)
             {
-                var fields = await fieldReads[i].ConfigureAwait(false);
-                entries[i] = [.. (await entryReads[i].ConfigureAwait(false)).Select(e => (string)e!)];
-                if (fields[0].IsNull)
-                {
-                    continue;
-                }
+                return BatchOutcome.Kept;
+            }
 
-                var job = KeyFieldsOf(fields);
-                var state = Array.IndexOf(FinishedStates, job.State);
-                if (state < 0 || RedisText.ParseInteger((string)fields[^1]!) >= before[state])
+            var members = (await database.SortedSetRangeByRankAsync(_keys.BatchMembers(batchId)).ConfigureAwait(false)).Select(m => (string)m!).ToList();
+            var jobs = new JobKeyFields?[members.Count];
+            var stored = 0;
+            for (var first = 0; first < members.Count; first += BatchPage)
+            {
+                var chunk = members.Skip(first).Take(BatchPage).Select(id => database.HashGetAsync(_keys.Job(id), ExpiryFields)).ToList();
+                for (var c = 0; c < chunk.Count; c++)
                 {
-                    return BatchOutcome.Kept;
-                }
+                    var fields = await chunk[c].ConfigureAwait(false);
+                    if (fields[0].IsNull)
+                    {
+                        continue;
+                    }
 
-                jobs[i] = job;
-                stored++;
+                    var job = KeyFieldsOf(fields);
+                    if (!Expired(job, fields, before))
+                    {
+                        await Task.WhenAll(chunk).ConfigureAwait(false);
+                        return BatchOutcome.Kept;
+                    }
+
+                    jobs[first + c] = job;
+                    stored++;
+                }
             }
 
             if (stored > budget)
@@ -326,7 +341,14 @@ internal sealed partial class RedisJobStore
 
             var plan = new ResolutionPlan(database, _keys);
             var parents = members.Select(plan.AddParent).ToList();
+            var entryReads = members.Select(id => database.SetMembersAsync(_keys.Entries(id))).ToList();
             plan.AddBatch(batchId);
+            var entries = new List<string>[members.Count];
+            for (var i = 0; i < members.Count; i++)
+            {
+                entries[i] = [.. (await entryReads[i].ConfigureAwait(false)).Select(e => (string)e!)];
+            }
+
             if (await plan.CompleteAsync().ConfigureAwait(false))
             {
                 var number = plan.BatchNumber(batchId);

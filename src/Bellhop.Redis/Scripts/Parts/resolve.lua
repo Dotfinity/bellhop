@@ -200,11 +200,14 @@ end
 
 -- Counts a member of batch b moving from one kind of state to another: 'u' unfinished, '3' Succeeded, 'x' DeadLettered
 -- or Cancelled, 'gone' removed; and, when it finished or went, moves the batch as its counts decide and releases the
--- batch continuations its new state releases.
+-- batch continuations its new state releases. The finished batches are scored by when the batch last finished, a time
+-- no stored member finished after unless it was requeued since; a member's removal scores its finished batch by its
+-- creation instead, as the members left may all have finished long before.
 function resolve.member(b, from, to)
   local g = resolve
   local batch = g.batches[b]
   local bk = batch.bk
+  local fk = g.finishedBatches
   local state = redis.call('HGET', KEYS[bk], 'state')
   if not state then
     return
@@ -219,10 +222,17 @@ function resolve.member(b, from, to)
   elseif to == '3' then
     redis.call('HINCRBY', KEYS[bk], 'succeeded', 1)
   end
+  local finishedAt = g.now
+  if to == 'gone' then
+    finishedAt = redis.call('HGET', KEYS[bk], 'created')
+    if state ~= '0' then
+      redis.call('ZADD', KEYS[fk], finishedAt, batch.id)
+    end
+  end
   if to == 'u' or state == '1' then
     return
   end
-  local counts = redis.call('HMGET', KEYS[bk], 'unfinished', 'succeeded', 'members', 'seq')
+  local counts = redis.call('HMGET', KEYS[bk], 'unfinished', 'succeeded', 'members')
   if tonumber(counts[1]) > 0 then
     return
   end
@@ -232,12 +242,13 @@ function resolve.member(b, from, to)
   elseif state == '0' then
     next = '2'
   else
+    -- A completed batch whose requeued members have all finished again.
+    redis.call('ZADD', KEYS[fk], finishedAt, batch.id)
     return
   end
-  local fk = g.finishedBatches
   local ck = batch.ck
   redis.call('HSET', KEYS[bk], 'state', next)
-  redis.call('ZADD', KEYS[fk], counts[4], batch.id)
+  redis.call('ZADD', KEYS[fk], finishedAt, batch.id)
   for c = 0, batch.count - 1 do
     local i = tonumber(ARGV[batch.first + c])
     if not g.done[i] then
