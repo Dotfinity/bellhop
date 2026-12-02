@@ -1,6 +1,6 @@
 # Proving a store with the conformance suite
 
-A Bellhop store implements `IJobStore`, whose documentation states what each member must do. The `Bellhop.Storage.Conformance` package checks that a store does it: every member, the races between nodes (claims, unique keys, recurring triggers, the job index, the notification lease) and seeded random runs. It is the suite Bellhop's own stores run: the in-memory store and PostgreSQL pass it in CI, from the packed package, and SQLite passes it from its own test project. A store author runs it from the store's own test project.
+A Bellhop store implements `IJobStore`, whose documentation states what each member must do. The `Bellhop.Storage.Conformance` package checks that a store does it: every member, the races between nodes (claims, unique keys, recurring triggers, the job index, the notification lease) and seeded random runs. It is the suite Bellhop's own stores run: the in-memory store and PostgreSQL pass it in CI, from the packed package, and SQLite and SQL Server pass it from their own test projects. A store author runs it from the store's own test project.
 
 ## Installing
 
