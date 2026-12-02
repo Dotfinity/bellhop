@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Diagnostics.CodeAnalysis;
 using Bellhop.Jobs;
 using Bellhop.Storage;
@@ -19,12 +20,12 @@ internal sealed partial class RedisJobStore
 
     // The claim's fields a re-created record leaves out: the script writes them anew, or what they refer to is gone. The
     // log's size would charge the capture limit for lines the reset erased with the log.
-    private static readonly HashSet<string> NotRecreated = new(StringComparer.Ordinal)
+    private static readonly FrozenSet<string> NotRecreated = new[]
     {
         RedisJobFields.State, RedisJobFields.ChangedAt, RedisJobFields.LeaseExpiresAt, RedisJobFields.BatchId, RedisJobFields.ParentId,
         RedisJobFields.Condition, RedisJobFields.CancellationRequested, RedisJobFields.Progress, RedisJobFields.ProgressMessage,
         RedisJobFields.ProgressAttempt, RedisJobFields.ProgressAt, RedisJobFields.LogSize,
-    };
+    }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>
     /// The run this node claimed under <paramref name="leaseToken"/>, if it remembers one for the job: only such a run
