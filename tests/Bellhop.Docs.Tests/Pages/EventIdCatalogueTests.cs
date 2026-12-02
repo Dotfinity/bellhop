@@ -24,6 +24,7 @@ public sealed partial class EventIdCatalogueTests
         ("Bellhop", 1000, 2999),
         ("Bellhop.Dashboard", 3000, 3999),
         ("Bellhop.PostgreSql", 4000, 4099),
+        ("Bellhop.SqlServer", 4100, 4199),
         ("Bellhop.Sqlite", 4200, 4299),
         ("Bellhop.Redis", 4300, 4399),
     ];
@@ -62,7 +63,7 @@ public sealed partial class EventIdCatalogueTests
     [Trait("Req", "NFR-51")]
     public void TheEventsRead_AreThoseOfExactlyThePackagesUnderSrc()
     {
-        Packages.Should().Contain(["Bellhop", "Bellhop.Dashboard", "Bellhop.PostgreSql", "Bellhop.Redis", "Bellhop.Sqlite", "Bellhop.Testing"]);
+        Packages.Should().Contain(["Bellhop", "Bellhop.Dashboard", "Bellhop.PostgreSql", "Bellhop.Redis", "Bellhop.SqlServer", "Bellhop.Sqlite", "Bellhop.Testing"]);
         Read.Value.Assemblies.Select(assembly => assembly.GetName().Name).Should().Equal(Packages);
     }
 

@@ -8,6 +8,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 | 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls; from 2250 inline continuations and keys; from 2280 tags and correlation ids; from 2290 captured logs and progress |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000–4099 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
+| 4100–4199 | Bellhop.SqlServer | the SQL Server store's migrations, deadlock retries and notifications |
 | 4200–4299 | Bellhop.Sqlite | the SQLite store's migrations and notifications |
 | 4300–4399 | Bellhop.Redis | the Redis store's key-layout migrations |
 
@@ -299,6 +300,16 @@ The catalogue below is checked against the code by a test: an event added, remov
 |---|---|---|---|
 | 4300 | LayoutMigrationLockWaiting | Information | Another node holds the migration lock of the Bellhop keys under the prefix "{KeyPrefix}", so it is migrating the key layout. This node waits for the lock, then reads the layout version again and applies only what is still missing. |
 | 4301 | LayoutMigrationLockNotReleased | Warning | This node could not release the migration lock of the Bellhop keys under the prefix "{KeyPrefix}" after it tried to migrate the key layout. The lock expires within 30 seconds; until then, other nodes that start wait for it. |
+
+### Bellhop.SqlServer
+
+| Event id | Name | Level | Message |
+|---|---|---|---|
+| 4100 | SqlServerMigrationLockWaiting | Information | Another session holds the migration lock of the Bellhop schema "{Schema}", so it is migrating the schema. This node waits for the lock, then reads the schema version again and applies only what is still missing. |
+| 4101 | SqlServerDeadlockRetried | Warning | SQL Server chose the store's {Operation} as a deadlock's victim and rolled it back, so it changed nothing; the store runs it again (attempt {Attempt} failed). |
+| 4102 | SqlServerNotificationEventPositionsAhead | Error | Notification rule {Rule} has read the events of the Bellhop schema "{Schema}" up to rowversion {Position}, but the lowest rowversion still in use in this database is {Horizon}: the schema's rows were copied into another database (a bacpac import, for one) whose rowversion counter is lower; a restore, a database copy or a failover keeps the counter. The rule alerts none of the dead-letters, failed attempts or missed and late occurrences it watches until the database's rowversions pass that position. To start every rule afresh, with the alerts nodes stopped, set the event_xact of the schema's job_transitions and recurring_misses and the start_xact of its recurring_occurrences that are not null to 0, and every position of its notification_rule_versions (events_xact and starts_xact) to MIN_ACTIVE_ROWVERSION() as a bigint, and their events_id and starts_id to 0. |
+| 4103 | SqlServerNotificationRatesBehind | Warning | The failure-rate counts of the Bellhop schema "{Schema}" fall behind the job transitions: an evaluation counted {Transitions} transitions, the most it counts, and more were waiting. Failure-rate rules judge counts that lag the store until the lease holder catches up; SqlServerNotificationRatesCaughtUp is logged once it has. |
+| 4104 | SqlServerNotificationRatesCaughtUp | Information | The failure-rate counts of the Bellhop schema "{Schema}" have caught up with the job transitions. |
 
 ### Bellhop.Sqlite
 
