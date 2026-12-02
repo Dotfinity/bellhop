@@ -56,6 +56,9 @@ public sealed class RedisStoreContractTests
         nameof(IJobStore.ReturnUnroutableJobsAsync),
         nameof(IJobStore.MarkUnroutableJobsAsync),
         nameof(IJobStore.WaitForWorkAsync),
+        nameof(IJobStore.AppendJobLogAsync),
+        nameof(IJobStore.GetJobLogAsync),
+        nameof(IJobStore.SetJobProgressAsync),
     };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

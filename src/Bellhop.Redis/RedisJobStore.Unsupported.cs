@@ -156,18 +156,6 @@ internal sealed partial class RedisJobStore
         throw NotRunningJobs();
 
     /// <inheritdoc/>
-    public Task<JobLogAppendOutcome> AppendJobLogAsync(JobId jobId, string leaseToken, JobLogAppend append, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<JobLog?> GetJobLogAsync(JobId jobId, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
-    public Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct) =>
-        throw NotRunningJobs();
-
-    /// <inheritdoc/>
     public Task<NotificationEvaluationResult?> EvaluateNotificationRuleAsync(string leaseToken, NotificationEvaluation evaluation, CancellationToken ct) =>
         throw NotRunningJobs();
 

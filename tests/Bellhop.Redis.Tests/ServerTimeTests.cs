@@ -184,6 +184,12 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         ["record-node-stopped, a node with a record"] = (RedisScripts.RecordNodeStopped, (db, p) => db.HashSetAsync(p + "{default}:node:node1", "heartbeat", "5"),
             ["{default}:node:node1"], [], "1"),
         ["record-node-stopped, a node without one"] = (RedisScripts.RecordNodeStopped, (_, _) => Task.CompletedTask, ["{default}:node:node1"], [], "0"),
+        ["append-job-log, lines past the limit of a held job"] = (RedisScripts.AppendJobLog, ProcessingJob, [Job1, Job1 + ":log"],
+            [Token1, "10", "", "2", "4", "4:line", "8", "8:too long"], "TRUNCATED"),
+        ["append-job-log, a run that does not hold the job"] = (RedisScripts.AppendJobLog, ProcessingJob, [Job1, Job1 + ":log"],
+            ["another-token", "10", "", "1", "4", "4:line"], "NOTHELD"),
+        ["set-job-progress, the run's job"] = (RedisScripts.SetJobProgress, ProcessingJob, [Job1], [Token1, "0.5", "1", "half way"], "1"),
+        ["set-job-progress, another token"] = (RedisScripts.SetJobProgress, ProcessingJob, [Job1], ["another-token", "0.5", "", ""], "0"),
     };
 
     private const string AfterFrom = "16:1796193056000000" + "5:node1" + "2:13" + "~~~";

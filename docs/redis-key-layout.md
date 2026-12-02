@@ -34,7 +34,7 @@ The rows of the job lifecycle structures were refined by the change that first w
 | `<prefix>{<namespace>}:job:<id>` | hash | one job: its fields, as "The job hash" below lays them out | job lifecycle scripts |
 | `<prefix>{<namespace>}:job:<id>:history` | list | the job's transitions, oldest first, each a packed list (below) | job lifecycle scripts |
 | `<prefix>{<namespace>}:job:<id>:entries` | set | members: the index sets that list the job, each as the rest of its name after the hash tag and colon, such as `queue:mail:jobs`; it never expires, so retention can trim those sets once the job's hash has expired | the create and index scripts |
-| `<prefix>{<namespace>}:job:<id>:log` | list | the job's captured log lines | log scripts |
+| `<prefix>{<namespace>}:job:<id>:log` | list | the job's captured log lines, oldest first, each a packed list (below), and, once the log is marked truncated, the entry `truncated` after the last of them | the append-job-log script |
 | `<prefix>{<namespace>}:job:<id>:result` | hash | the result of the job's last success: fields `json` and `size`, or `size` and `dropped` ("1") for a result dropped for its size | the scripts that end a run |
 | `<prefix>{<namespace>}:queue:<queue>:ready:<priority>` | list | ids of the queue's enqueued jobs of the priority (a decimal integer), in the order they entered Enqueued: the claim takes from the head, a job entering Enqueued goes to the tail | job lifecycle scripts |
 | `<prefix>{<namespace>}:queue:<queue>:priorities` | sorted set | members: the priorities, as decimal integers, that have a ready list; score: minus the priority, so the highest comes first | job lifecycle scripts |
@@ -86,11 +86,12 @@ A job's hash holds one field per value the job has; a missing field is one it do
 | `cancel` | "1" once its cancellation was requested |
 | `parent`, `condition`, `batch` | the job it continues, its continuation condition (the decimal value of ContinuationCondition), its batch |
 | `traceparent`, `tracestate`, `correlation`, `tags` | its trace context, its correlation id and its tags (packed) |
-| `progress`, `progress-message`, `progress-attempt`, `progress-at` | the latest progress its handler reported |
+| `progress`, `progress-message`, `progress-attempt`, `progress-at` | the latest progress its handler reported: the fraction as the round-trip text of a double, the message, the attempt and the store's time of the report |
+| `log-size` | the sum of the sizes of its captured log's lines, in bytes, as the log limit counts them |
 | `p:<key>` | each parameter: the field is `p:` and the parameter's key, the value its JSON |
 | `detached:<token>` | the detachment of the attempt the claim with the lease token started: 0 Abandoned, 1 LeaseLost |
 
-A packed list is each text as its length in UTF-16 code units, a colon and the text, one after the other, with `~` for a missing text. A history entry is a packed list of the state the job went to, the state it came from, the time, the node, the reason (the decimal value of JobTransitionReason), the failure's exception type, message and stack trace, and, for a claim, the lease token.
+A packed list is each text as its length in UTF-16 code units, a colon and the text, one after the other, with `~` for a missing text. A history entry is a packed list of the state the job went to, the state it came from, the time, the node, the reason (the decimal value of JobTransitionReason), the failure's exception type, message and stack trace, and, for a claim, the lease token. A captured log line is a packed list of its time as UTC ticks, its offset in minutes, its level (the decimal value of LogLevel), category, message and exception, its attempt, the number of its properties, and each property's key and value.
 
 A lease token is the job's id, a hyphen and the number of the claim, so no two claims of any job share one.
 

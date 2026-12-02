@@ -57,11 +57,17 @@ internal static class RedisScripts
     /// <summary>Records that a node stopped cleanly.</summary>
     public static RedisScript RecordNodeStopped { get; } = Load("record-node-stopped");
 
+    /// <summary>Appends lines to a held job's captured log, up to its limit.</summary>
+    public static RedisScript AppendJobLog { get; } = Load("append-job-log");
+
+    /// <summary>Replaces a held job's progress.</summary>
+    public static RedisScript SetJobProgress { get; } = Load("set-job-progress");
+
     /// <summary>Every script, for the checks that read them all.</summary>
     public static IReadOnlyList<RedisScript> All { get; } =
     [
         MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, DeleteJob,
-        EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped,
+        EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
     ];
 
     private static RedisScript Load(string name, bool spansSharedTag = false)
