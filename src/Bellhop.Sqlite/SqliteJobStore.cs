@@ -233,14 +233,17 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         ct.ThrowIfCancellationRequested();
         await using var connection = new SqliteConnection(_migrationConnectionString);
         await connection.OpenAsync(ct).ConfigureAwait(false);
-        await ExecuteAsync(connection, SqliteStoreSql.WriteAheadLogging, ct).ConfigureAwait(false);
+
+        // Turning on write-ahead logging needs the file to itself, so it waits for the write lock as a migration does.
+        var waitLogged = await RunUnderMigrationLockAsync(connection, SqliteStoreSql.WriteAheadLogging, waitLogged: false, ct)
+            .ConfigureAwait(false);
 
         var stored = await ReadStoredVersionAsync(connection, ct).ConfigureAwait(false);
         var applied = new List<SchemaMigration>();
-        var waitLogged = false;
         foreach (var migration in EmbeddedMigrations.After(stored))
         {
-            waitLogged = await BeginMigrationTransactionAsync(connection, waitLogged, ct).ConfigureAwait(false);
+            waitLogged = await RunUnderMigrationLockAsync(connection, SqliteStoreSql.BeginImmediate, waitLogged, ct)
+                .ConfigureAwait(false);
 
             // A failure leaves the transaction open; closing the connection, which is not pooled, rolls it back.
             if (await ReadStoredVersionAsync(connection, ct).ConfigureAwait(false) < migration.Version)
@@ -701,21 +704,22 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Begins the write transaction a migration runs in, waiting for SQLite's write lock for as long as it takes, or
-    /// until <paramref name="ct"/> is cancelled. Logs once per call, when another connection holds the lock.
+    /// Runs a statement of a migration that needs SQLite's write lock (beginning its write transaction, or turning on
+    /// write-ahead logging), waiting for the lock for as long as it takes, or until <paramref name="ct"/> is cancelled.
+    /// Logs once per call, when another connection holds the lock.
     /// </summary>
     /// <returns>Whether the wait was logged, by this attempt or an earlier one of the call.</returns>
-    private async Task<bool> BeginMigrationTransactionAsync(SqliteConnection connection, bool waitLogged, CancellationToken ct)
+    private async Task<bool> RunUnderMigrationLockAsync(SqliteConnection connection, string sql, bool waitLogged, CancellationToken ct)
     {
         while (true)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                await using var begin = connection.CreateCommand();
-                begin.CommandText = SqliteStoreSql.BeginImmediate;
-                begin.CommandTimeout = MigrationLockAttemptSeconds;
-                await begin.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+                await using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                command.CommandTimeout = MigrationLockAttemptSeconds;
+                await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
                 return waitLogged;
             }
             catch (SqliteException exception) when (exception.SqliteErrorCode == SqliteBusy)
