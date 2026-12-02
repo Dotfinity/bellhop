@@ -53,4 +53,5 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 77 | [ST-077 Accept M2: run 1.0 end to end on every store](077-m2-acceptance.md) | ST-076 | 42 | not started |
 | 94 | [ST-094 Make the gate pass on a correct tree: fix the tests that fail intermittently](../completed/m2-1-0/094-flaky-tests.md) | ST-043 | 28 | done (2026-11-29) |
 | 95 | [ST-095 Stop Bellhop.Tests freezing under the gate's load, when tests hold pool threads](../completed/m2-1-0/095-thread-pool-freeze.md) | ST-094 | 28 | done (2026-11-30) |
+| 96 | [ST-096 Make the core tests independent of the tests running beside them](096-cross-test-flakes.md) | ST-095 | 31 | not started |
 <!-- refiner-stories:end stories -->
