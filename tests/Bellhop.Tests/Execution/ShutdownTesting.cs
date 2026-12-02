@@ -54,7 +54,9 @@ internal static class ShutdownTesting
     /// </summary>
     /// <remarks>
     /// The node works out how long to wait before it starts the wait, after its duties have stopped. A test that moved
-    /// the clock in between would push the wait's end out by as much, so the clock must stand still until then.
+    /// the clock in between would push the wait's end out by as much, so the clock must stand still until then. The
+    /// heartbeat duty's stop, which comes first, limits its record of the stop with a timer as long as a ShutdownTimeout
+    /// of 5 seconds, so a timer that limits a call is never taken for the wait.
     /// </remarks>
     public static async Task<(Task Stop, DateTimeOffset At)> BeginStopAsync(this JobNode node, CancellationToken? ct = null)
     {
@@ -67,7 +69,7 @@ internal static class ShutdownTesting
         await Eventually.Async(
             () => stop.IsCompleted
                 || (node.Host.Node().State == NodeState.Draining
-                    && timers.Timers.Skip(before).Any(t => t.StartedAt == at && t.DueTime == shutdownTimeout)),
+                    && timers.Timers.Skip(before).Any(t => t.StartedAt == at && t.DueTime == shutdownTimeout && !t.LimitsACall)),
             "the node began to wait for its jobs");
         return (stop, at);
     }
