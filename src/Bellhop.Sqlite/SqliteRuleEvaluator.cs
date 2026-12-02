@@ -16,7 +16,8 @@ namespace Bellhop.Sqlite;
 /// <remarks>
 /// <para>
 /// Events are positioned by their ids alone. SQLite has one writer at a time and the ids are AUTOINCREMENT, so ids are
-/// committed in the order they are drawn and never reused: no row can appear behind a position once it was passed.
+/// committed in the order they are drawn and a committed id is never reused: no row can appear behind a position once
+/// it was passed.
 /// The PostgreSQL store needs a transaction id with each position, and a horizon, for that; this store does not.
 /// </para>
 /// <para>

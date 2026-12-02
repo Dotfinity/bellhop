@@ -45,8 +45,10 @@ namespace Bellhop.Sqlite;
 /// one machine's. Times are kept as UTC ticks, so a time keeps every tick.
 /// </para>
 /// <para>
-/// Job ids are the rows' AUTOINCREMENT ids written as 19 digits, so their ordinal order is creation order and no id is
-/// reused; an id in any other form names no job here. Lease tokens come from a counter and are never issued twice.
+/// Job ids are the rows' AUTOINCREMENT ids written as 19 digits, so their ordinal order is creation order and no
+/// committed id is reused, even after its job is deleted; an id in any other form names no job here. AUTOINCREMENT's
+/// sequence rolls back with a transaction, so an id drawn in a transaction that rolls back may be drawn again: see
+/// <see cref="CreateJobInTransactionAsync"/>. Lease tokens come from a counter and are never issued twice.
 /// </para>
 /// <para>
 /// No notifications are pushed: <see cref="WaitForWorkAsync"/> ends only when cancelled, and an idle node polls every
@@ -310,9 +312,19 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     /// <remarks>
     /// <para>
     /// The transaction must be a <see cref="SqliteTransaction"/> whose open connection is on the store's own database
-    /// file, compared by the full path SQLite resolved. The job is written by the statements <see cref="CreateJobAsync"/>
-    /// runs, on that connection and in that transaction, without the store's write gate: the transaction may already
-    /// hold SQLite's write lock, which a write waiting on the gate would wait for in turn.
+    /// file, compared by the full path SQLite resolved: another path to the same file, through a symbolic link, a
+    /// substituted drive or a short 8.3 name, is refused. The job is written by the statements
+    /// <see cref="CreateJobAsync"/> runs, on that connection and in that transaction, without the store's write gate: the
+    /// transaction may already hold SQLite's write lock, which a write waiting on the gate would wait for in turn.
+    /// </para>
+    /// <para>
+    /// The transaction must be a write transaction, as Microsoft.Data.Sqlite's <c>BeginTransaction()</c> begins by
+    /// default (<c>BEGIN IMMEDIATE</c>). A deferred one that has read before the call cannot write once the store has
+    /// committed a write since that read: SQLite refuses the write with its stale-snapshot busy error, and the call fails.
+    /// </para>
+    /// <para>
+    /// The job id returned names the job only once the transaction commits. When the transaction rolls back, the id
+    /// names nothing, and SQLite may give it to the next job created.
     /// </para>
     /// <para>
     /// The statements run under a savepoint of the application's transaction: when one fails, or the call is cancelled,

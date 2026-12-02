@@ -7,7 +7,9 @@
 -- * Enums are their numeric value and booleans 0 or 1, in INTEGER columns.
 -- * Text compares with SQLite's default BINARY collation, byte by byte over UTF-8, which is PostgreSQL's "C" order.
 -- * Arrays and JSON objects are JSON text, which SQLite's built-in JSON functions read.
--- * Ids are INTEGER PRIMARY KEY AUTOINCREMENT, so an id is never reused, even after the newest row is deleted.
+-- * Ids are INTEGER PRIMARY KEY AUTOINCREMENT, so a committed id is never reused, even after the newest row is
+--   deleted. AUTOINCREMENT's sequence and the counters roll back with a transaction: an id drawn in a transaction
+--   that rolls back may be drawn again.
 -- * Sequences are rows of the counters table, which a write transaction increments.
 -- * There are no transaction-id columns: SQLite has one writer at a time, so ids are committed in the order they are
 --   drawn, and an event is positioned by its id alone.
@@ -21,7 +23,7 @@ CREATE TABLE IF NOT EXISTS "{prefix}_store_state" (
 
 INSERT OR IGNORE INTO "{prefix}_store_state" (singleton, schema_version) VALUES (1, 0);
 
--- The store's counters, in place of PostgreSQL's sequences: each value is the last one issued, so none is issued twice.
+-- The store's counters, in place of PostgreSQL's sequences: each value is the last one issued, so no value is committed twice.
 CREATE TABLE IF NOT EXISTS "{prefix}_counters" (
     name TEXT PRIMARY KEY,
     value INTEGER NOT NULL
