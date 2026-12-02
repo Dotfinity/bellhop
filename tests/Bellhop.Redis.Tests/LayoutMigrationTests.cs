@@ -209,6 +209,57 @@ public sealed class LayoutMigrationTests(RedisServer server) : RedisTest(server)
         (await Server.AdminDatabase.HashGetAsync(StoreHash, "layout")).IsNull.Should().BeTrue();
     }
 
+    [Theory]
+    [Trait("Req", "TECH-126")]
+    [InlineData("succeeds")]
+    [InlineData("loses its lock")]
+    [InlineData("is cancelled")]
+    public async Task ReleaseOfTheLockThatFails_IsLogged_AndNeverHidesTheMigrationsOwnOutcome(string migration)
+    {
+        var logs = new CapturingLoggerProvider();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs).AddProvider(new SecretScanningLoggerProvider()));
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var dropped = new RedisConnectionException(ConnectionFailureType.SocketClosed, CommandFlags.None, "The test dropped the release's connection.", null, CommandStatus.Unknown);
+        var application = await Scope.ConnectAsync();
+        var hooked = HookedMultiplexer.Wrap(
+            application,
+            beforeHashGet: async key =>
+            {
+                if (key == StoreHash && migration == "loses its lock")
+                {
+                    await Server.AdminDatabase.ExecuteAsync("SET", Lock, "another-node", "XX", "PX", "30000");
+                }
+                else if (key == StoreHash && migration == "is cancelled")
+                {
+                    await cancel.CancelAsync();
+                }
+            },
+            beforeScript: keys => keys is [var only] && only == Lock ? Task.FromException(dropped) : Task.CompletedTask);
+        var store = Scope.CreateStore(hooked, loggerFactory: factory);
+
+        var call = store.MigrateAsync(cancel.Token);
+
+        switch (migration)
+        {
+            case "succeeds":
+                (await call).Select(m => m.Version).Should().Equal([1], "the release's failure is not the migration's");
+                break;
+            case "loses its lock":
+                (await FluentActions.Awaiting(() => call).Should().ThrowAsync<InvalidOperationException>())
+                    .Which.InnerException.Should().BeOfType<RedisServerException>("the caller gets the migration's own failure");
+                break;
+            default:
+                await FluentActions.Awaiting(() => call).Should().ThrowAsync<OperationCanceledException>();
+                break;
+        }
+
+        var notReleased = logs.Entries.Should().ContainSingle(e => e.EventId.Id == 4301).Subject;
+        (notReleased.EventId.Name, notReleased.Level, notReleased.Value("KeyPrefix")).Should().Be(("LayoutMigrationLockNotReleased", LogLevel.Warning, Scope.Prefix));
+        notReleased.Exception.Should().BeSameAs(dropped);
+        (await Server.AdminDatabase.KeyTimeToLiveAsync(Lock)).Should().BeGreaterThan(TimeSpan.FromSeconds(25), "the lock is left to expire on its own");
+        await Server.AdminDatabase.KeyDeleteAsync(Lock);
+    }
+
     [Fact]
     [Trait("Req", "REQ-22")]
     [Trait("Req", "TECH-56")]
