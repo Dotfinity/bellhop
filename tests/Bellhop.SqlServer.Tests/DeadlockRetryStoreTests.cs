@@ -1,0 +1,106 @@
+using System.Globalization;
+using Bellhop.Jobs;
+using Bellhop.Storage;
+using Microsoft.Data.SqlClient;
+
+namespace Bellhop.SqlServer.Tests;
+
+/// <summary>
+/// A call that runs again after losing the unique index counts the runs SQL Server chooses as deadlock victims apart:
+/// they do not use up its attempts at the key, and, as for every other write, the last of the store's few deadlock retries
+/// fails the call with the deadlock's own error rather than one saying the key kept changing. Every run is made a victim
+/// here: a session of the test locks job_transitions, so the run waits to write its transition while it holds its job,
+/// and the session then asks for the jobs table at a higher deadlock priority.
+/// </summary>
+public sealed class DeadlockRetryStoreTests(SqlServerServer server)
+{
+    // The store's deadlock retries: a call's fifth deadlock fails it.
+    private const int MaxDeadlockAttempts = 5;
+
+    // SQL Server's error for a deadlock's victim.
+    private const int DeadlockVictim = 1205;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public static TheoryData<string> Calls => ["create", "bulk create", "requeue", "chain", "batch"];
+
+    private static NewJob Plain() => new("PlainJob", "{}", "default");
+
+    [Theory]
+    [MemberData(nameof(Calls))]
+    [Trait("Req", "TECH-44")]
+    public async Task ACallMadeADeadlocksVictimOnEveryRun_FailsWithTheDeadlock_AfterTheDeadlockRetries(string call)
+    {
+        await using var db = await server.CreateDatabaseAsync();
+        await using var store = await db.CreateMigratedStoreAsync();
+        var finished = (await store.CreateJobAsync(Plain(), "client", Ct)).JobId;
+        await db.ExecuteAsync($"UPDATE bellhop.jobs SET state = {(int)JobState.Succeeded} WHERE id = {long.Parse(finished.Value, CultureInfo.InvariantCulture)}");
+        var jobsBefore = await db.ScalarAsync<int>("SELECT COUNT(*) FROM bellhop.jobs");
+
+        SqlConnection? holder = null;
+        SqlTransaction? holding = null;
+        Task? run = null;
+        try
+        {
+            for (var round = 1; round <= MaxDeadlockAttempts; round++)
+            {
+                var next = await db.OpenAsync();
+                var nextTransaction = (SqlTransaction)await next.BeginTransactionAsync(Ct);
+                await ExecuteAsync(next, nextTransaction, "SET DEADLOCK_PRIORITY HIGH;");
+                if (holder is null)
+                {
+                    await ExecuteAsync(next, nextTransaction, LockTable("job_transitions"));
+                    run = Call(store, call, finished);
+                }
+                else
+                {
+                    // The run before this one is waiting for the jobs table, which the previous session holds; this session
+                    // takes job_transitions as that session lets go of both.
+                    var locking = ExecuteAsync(next, nextTransaction, LockTable("job_transitions"));
+                    var previous = holder.ServerProcessId;
+                    await Polling.UntilAsync(async () => (await db.BlockedByAsync(previous)).Contains(next.ServerProcessId), "the next session waits for job_transitions");
+                    await holding!.RollbackAsync(Ct);
+                    await locking;
+                    await holding.DisposeAsync();
+                    await holder.DisposeAsync();
+                }
+
+                (holder, holding) = (next, nextTransaction);
+                await Polling.UntilAsync(async () => (await db.BlockedByAsync(next.ServerProcessId)).Count > 0, $"run {round} waits to write its transition");
+                await ExecuteAsync(next, nextTransaction, LockTable("jobs"));
+            }
+
+            var failed = await FluentActions.Awaiting(() => run!.WaitAsync(TimeSpan.FromSeconds(30), Ct)).Should().ThrowAsync<SqlException>();
+            failed.Which.Number.Should().Be(DeadlockVictim, "the last deadlock's error is the call's");
+        }
+        finally
+        {
+            if (holder is not null)
+            {
+                await holding!.DisposeAsync();
+                await holder.DisposeAsync();
+            }
+        }
+
+        (await db.ScalarAsync<int>("SELECT COUNT(*) FROM bellhop.jobs")).Should().Be(jobsBefore, "every run was rolled back");
+        (await store.GetJobAsync(finished, Ct))!.State.Should().Be(JobState.Succeeded);
+    }
+
+    private static Task Call(SqlServerJobStore store, string call, JobId finished) => call switch
+    {
+        "create" => store.CreateJobAsync(Plain(), "client", Ct),
+        "bulk create" => store.CreateJobsAsync([Plain(), Plain()], "client", Ct),
+        "requeue" => store.RequeueJobAsync(finished, "admin", requiredState: null, Ct),
+        "chain" => store.CreateChainAsync([Plain(), Plain()], "client", Ct),
+        _ => store.CreateBatchAsync(new NewBatch("nightly", [Plain(), Plain()], []), "client", Ct),
+    };
+
+    private static string LockTable(string table) => $"SELECT COUNT(*) FROM bellhop.{table} WITH (TABLOCKX, HOLDLOCK);";
+
+    private static async Task ExecuteAsync(SqlConnection connection, SqlTransaction transaction, string sql)
+    {
+        await using var command = new SqlCommand(sql, connection, transaction);
+        command.CommandTimeout = 60;
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+}

@@ -323,7 +323,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         NewJob job, string node, SqlConnection? connection, SqlTransaction? transaction, CancellationToken ct)
     {
         var parameters = JsonText.Object(job.Parameters);
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        var (lostRaces, deadlocks) = (0, 0);
+        while (lostRaces < MaxKeyAttempts)
         {
             (bool Fits, long? Created, long? Holder, bool Rescheduled) row;
             if (connection is not null && transaction is not null)
@@ -352,10 +353,9 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
                     await own.CommitAsync(ct).ConfigureAwait(false);
                 }
-                catch (SqlException exception) when (IsDeadlock(exception))
+                catch (SqlException exception) when (RetriesDeadlock(exception, "job create", ref deadlocks))
                 {
                     // SQL Server rolled the transaction back, so nothing was written; the next run starts over.
-                    SqlServerLog.DeadlockRetried(_logger, "job create", attempt);
                     continue;
                 }
             }
@@ -376,6 +376,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             {
                 return new JobCreation(ToJobId(holder), row.Rescheduled ? JobCreationOutcome.Rescheduled : JobCreationOutcome.Duplicate);
             }
+
+            lostRaces++;
         }
 
         throw KeyKeptChanging();
@@ -456,7 +458,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         }
 
         var json = JsonText.Write(writer => WriteJobs(writer, jobs));
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        var (lostRaces, deadlocks) = (0, 0);
+        while (lostRaces < MaxKeyAttempts)
         {
             IReadOnlyList<(long? Created, long? Holder, int? RefusedOrdinal, long? RefusedHolder)> rows;
             try
@@ -477,13 +480,14 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             }
             catch (SqlException exception) when (IsLostKeyRace(exception))
             {
-                // The key's holder committed after this batch read the holders, or a call sharing keys was given the locks
-                // first and SQL Server rolled this one back; the next run sees the holder.
-                if (IsDeadlock(exception))
-                {
-                    SqlServerLog.DeadlockRetried(_logger, "bulk job create", attempt);
-                }
-
+                // The key's holder committed after this batch read the holders; the next run sees the holder.
+                lostRaces++;
+                continue;
+            }
+            catch (SqlException exception) when (RetriesDeadlock(exception, "bulk job create", ref deadlocks))
+            {
+                // A call sharing keys was given the locks first and SQL Server rolled this one back; the next run sees the
+                // holder.
                 continue;
             }
 
@@ -1035,7 +1039,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             return null;
         }
 
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        var (lostRaces, deadlocks) = (0, 0);
+        while (lostRaces < MaxKeyAttempts)
         {
             try
             {
@@ -1056,12 +1061,12 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             }
             catch (SqlException exception) when (IsLostKeyRace(exception))
             {
-                // The key's holder committed after this batch read the holders, or SQL Server rolled the batch back as a
-                // deadlock's victim; the next run sees the holder.
-                if (IsDeadlock(exception))
-                {
-                    SqlServerLog.DeadlockRetried(_logger, "job requeue", attempt);
-                }
+                // The key's holder committed after this batch read the holders; the next run sees the holder.
+                lostRaces++;
+            }
+            catch (SqlException exception) when (RetriesDeadlock(exception, "job requeue", ref deadlocks))
+            {
+                // SQL Server rolled the batch back as a deadlock's victim, so nothing changed; the next run starts over.
             }
         }
 
@@ -2023,7 +2028,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         }
 
         ct.ThrowIfCancellationRequested();
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        var (lostRaces, deadlocks) = (0, 0);
+        while (lostRaces < MaxKeyAttempts)
         {
             try
             {
@@ -2031,11 +2037,12 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 {
                     return creations;
                 }
+
+                lostRaces++;
             }
-            catch (SqlException exception) when (IsDeadlock(exception))
+            catch (SqlException exception) when (RetriesDeadlock(exception, "chain create", ref deadlocks))
             {
                 // SQL Server rolled this chain back so that a writer waiting on its rows could go on; it runs again.
-                SqlServerLog.DeadlockRetried(_logger, "chain create", attempt);
             }
         }
 
@@ -2114,7 +2121,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         }
 
         ct.ThrowIfCancellationRequested();
-        for (var attempt = 1; attempt <= MaxKeyAttempts; attempt++)
+        var (lostRaces, deadlocks) = (0, 0);
+        while (lostRaces < MaxKeyAttempts)
         {
             try
             {
@@ -2122,11 +2130,12 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 {
                     return creation;
                 }
+
+                lostRaces++;
             }
-            catch (SqlException exception) when (IsDeadlock(exception))
+            catch (SqlException exception) when (RetriesDeadlock(exception, "batch create", ref deadlocks))
             {
                 // SQL Server rolled this batch back so that a writer waiting on its rows could go on; it runs again.
-                SqlServerLog.DeadlockRetried(_logger, "batch create", attempt);
             }
         }
 
@@ -3404,12 +3413,27 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     // A batch that lost the unique index over the active jobs' keys says so with an error of its own, by number, as the
     // text of SQL Server's duplicate-key error is in the session's language.
-    private static bool IsUniqueKeyViolation(SqlException exception) => exception.Number == StoreSql.LostKeyRaceError;
+    private static bool IsLostKeyRace(SqlException exception) => exception.Number == StoreSql.LostKeyRaceError;
 
     // A deadlock's victim, as SQL Server reports it or as a batch reports sp_getapplock's.
     private static bool IsDeadlock(SqlException exception) => exception.Number is DeadlockVictim or StoreSql.AppLockDeadlockError;
 
-    private static bool IsLostKeyRace(SqlException exception) => IsUniqueKeyViolation(exception) || IsDeadlock(exception);
+    /// <summary>
+    /// Whether a call's run that failed as a deadlock's victim is run again, counting and logging it when it is. A call
+    /// counts its deadlocks apart from the runs it lost on the unique index, and, as in <see cref="InTransactionAsync"/>,
+    /// the last of <see cref="MaxDeadlockAttempts"/> deadlocks fails the call with its own error.
+    /// </summary>
+    private bool RetriesDeadlock(SqlException exception, string operation, ref int deadlocks)
+    {
+        if (!IsDeadlock(exception) || deadlocks >= MaxDeadlockAttempts - 1)
+        {
+            return false;
+        }
+
+        deadlocks++;
+        SqlServerLog.DeadlockRetried(_logger, operation, deadlocks);
+        return true;
+    }
 
     private static InvalidOperationException KeyKeptChanging() =>
         new("The SQL Server store could not decide on a unique key: the job holding it changed on every attempt. Nothing " +
