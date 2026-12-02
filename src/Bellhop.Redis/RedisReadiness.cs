@@ -392,9 +392,13 @@ internal sealed class RedisReadiness : IDisposable
             }
 
             throw new StoreServerRefusedException(
-                $"The Redis server {server.Describe()} refused the trivial script (EVAL \"{RedisServerProbe.ProbeScript}\" 0) " +
-                $"the Bellhop Redis store sends to check that it runs scripts: {error}. The store makes every change with a " +
-                $"script, so it cannot work on this server{(running ? "" : " and the node does not start")}. {advice}");
+                error == RedisServerProbe.EvalDisabledByClient
+                    ? "The multiplexer the application gave the Bellhop Redis store disables EVAL in its CommandMap, so the " +
+                        "store can send neither the trivial script it checks scripting with nor any of its own: it makes every " +
+                        $"change with a script, so it cannot work through this multiplexer{(running ? "" : " and the node does not start")}. {advice}"
+                    : $"The Redis server {server.Describe()} refused the trivial script (EVAL \"{RedisServerProbe.ProbeScript}\" 0) " +
+                        $"the Bellhop Redis store sends to check that it runs scripts: {error}. The store makes every change with a " +
+                        $"script, so it cannot work on this server{(running ? "" : " and the node does not start")}. {advice}");
         }
 
         if (!running && server.MayEvict)
@@ -492,11 +496,14 @@ internal sealed class RedisReadiness : IDisposable
 
     // An ACL user without EVAL is not a server without scripting, so it names no server flag.
     private static string ScriptingAdvice(DetectedServer server, string error) =>
-        error.Contains("NOPERM", StringComparison.OrdinalIgnoreCase) || error.Contains("no permissions", StringComparison.OrdinalIgnoreCase)
+        error == RedisServerProbe.EvalDisabledByClient
+            ? "Remove EVAL and EVALSHA from the commands the multiplexer's CommandMap disables, or pass UseRedis a " +
+                "connection string so that the store opens a multiplexer of its own."
+        : error.Contains("NOPERM", StringComparison.OrdinalIgnoreCase) || error.Contains("no permissions", StringComparison.OrdinalIgnoreCase)
             ? "The ACL user the store connects as may not run scripts: allow it EVAL and EVALSHA (+eval +evalsha)."
-            : server.Family?.ScriptingAdvice is { } flag
-                ? $"To run scripts, {flag}."
-                : "Turn on Lua scripting on the server.";
+        : server.Family?.ScriptingAdvice is { } flag
+            ? $"To run scripts, {flag}."
+        : "Turn on Lua scripting on the server.";
 
     private static string DurabilityAdvice(DetectedServer server) =>
         server.Family?.DurabilityAdvice is { } flag

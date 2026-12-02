@@ -16,6 +16,9 @@ internal static class RedisServerProbe
     /// <summary>The trivial script whose success shows that the server runs scripts.</summary>
     public const string ProbeScript = "return 1";
 
+    /// <summary>The scripting error when the client, not the server, refuses EVAL: its CommandMap disables the command.</summary>
+    public const string EvalDisabledByClient = "the multiplexer's CommandMap disables EVAL, so the client never sent it";
+
     // INFO through a script, for a multiplexer that refuses INFO itself (one without allowAdmin, which the application
     // gave the store): a script may call INFO but not CONFIG.
     private const string InfoScript = "return redis.call('INFO')";
@@ -52,7 +55,7 @@ internal static class RedisServerProbe
             {
                 reply = await ExecuteAsync(server, "EVAL", InfoScript, 0).ConfigureAwait(false);
             }
-            catch (RedisServerException)
+            catch (Exception exception) when (exception is RedisServerException or RedisCommandException)
             {
                 return RedisInfo.Parse(null);
             }
@@ -62,7 +65,10 @@ internal static class RedisServerProbe
             return RedisInfo.Parse(null);
         }
 
-        return RedisInfo.Parse((string?)reply);
+        // A server that answers INFO with anything but text gives no field rather than failing the check.
+        return reply.IsNull || reply.Resp2Type is not (ResultType.BulkString or ResultType.SimpleString)
+            ? RedisInfo.Parse(null)
+            : RedisInfo.Parse((string?)reply);
     }
 
     /// <summary>
@@ -107,8 +113,9 @@ internal static class RedisServerProbe
         {
             reply = await ExecuteAsync(server, "HELLO").ConfigureAwait(false);
         }
-        catch (RedisServerException)
+        catch (Exception exception) when (exception is RedisServerException or RedisCommandException)
         {
+            // A multiplexer whose CommandMap disables HELLO refuses it as a server without HELLO does.
             return fields;
         }
 
@@ -144,6 +151,10 @@ internal static class RedisServerProbe
         catch (RedisServerException exception)
         {
             return exception.Message;
+        }
+        catch (RedisCommandException)
+        {
+            return EvalDisabledByClient;
         }
     }
 
