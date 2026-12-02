@@ -86,7 +86,7 @@ public sealed class DashboardAccessTests
 
                 status.Should().Be(expected == Setup.Served ? endpoint.Success : expected, because);
 
-                // INV-301: served only with the permission it needs, and an operate action changes the store only then.
+                // Served only with the permission it needs, and an operate action changes the store only then.
                 if (served)
                 {
                     ((int)level).Should().BeGreaterThanOrEqualTo((int)endpoint.Needs, because);
@@ -103,13 +103,13 @@ public sealed class DashboardAccessTests
 
                 snapshot = after;
 
-                // INV-300: an authenticated request without the permission is forbidden, never challenged.
+                // An authenticated request without the permission is forbidden, never challenged.
                 if (principal.IsAuthenticated && level < endpoint.Needs)
                 {
                     response.StatusCode.Should().Be(HttpStatusCode.Forbidden, because);
                 }
 
-                // INV-302: read-only refuses every operate action, whoever asks.
+                // Read-only refuses every operate action, whoever asks.
                 if (readOnly && endpoint.Needs == DashboardPermission.Operate)
                 {
                     served.Should().BeFalse(because);

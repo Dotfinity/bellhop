@@ -24,7 +24,7 @@ namespace Bellhop.Dashboard.Tests.Browser;
 /// A web application with the dashboard on Kestrel at 127.0.0.1 on a free port, which a browser can reach, built the way
 /// <see cref="TestApp"/> is: only the canary secrets as configuration, every log entry and every response body it sends
 /// scanned for them. Its in-memory store runs on a <see cref="JumpingClock"/> the test drives, and every response
-/// carries <see cref="ScriptPolicy"/>, so every page is tested under a strict Content-Security-Policy (NFR-42).
+/// carries <see cref="ScriptPolicy"/>, so every page is tested under a strict Content-Security-Policy.
 /// </summary>
 internal sealed class BrowserHost : IAsyncDisposable
 {

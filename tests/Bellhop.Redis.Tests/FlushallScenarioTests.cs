@@ -9,10 +9,10 @@ using Microsoft.Extensions.Logging;
 namespace Bellhop.Redis.Tests;
 
 /// <summary>
-/// SCN-500 with LeaseDuration lowered to a few seconds: a FLUSHALL a worker host detects, whose code-defined recurring job
-/// comes back Active although it was paused, whose claims wait for the reconciliation, and whose reset keeps the node
-/// Degraded until it is acknowledged. The host's clock is a fake the test moves to drive its loops; the reconciliation's
-/// wait passes in real time on the server's clock.
+/// A FLUSHALL a worker host detects, with LeaseDuration lowered to a few seconds: its code-defined recurring job comes back
+/// Active although it was paused, its claims wait for the reconciliation, and its reset keeps the node Degraded until it is
+/// acknowledged. The host's clock is a fake the test moves to drive its loops; the reconciliation's wait passes in real
+/// time on the server's clock.
 /// </summary>
 public sealed class FlushallScenarioTests(RedisServer server) : RedisTest(server)
 {

@@ -196,8 +196,8 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
     [Trait("Req", "SCN-510")]
     public async Task Scn510_ARunWhoseLeaseExpiredDuringTheReconciliationWithoutRenewing_KeepsItsOutcome_WhenItsHandlerEndsBeforeItsNextRenewal()
     {
-        // The case of SCN-510 that ships: the handler ends before the run's next renewal tick. A run whose renewal the store
-        // refuses is detached by the core, which records no outcome for it, so it never reaches this end.
+        // The case that ships: the handler ends before the run's next renewal tick. A run whose renewal the store refuses is
+        // detached by the core, which records no outcome for it, so it never reaches this end.
         var leaseDuration = TimeSpan.FromSeconds(2);
         var store = Scope.CreateStore(loggerFactory: Factory, bellhop: new BellhopOptions { LeaseDuration = leaseDuration });
         store.WorkerStarting();
