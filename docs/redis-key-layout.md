@@ -18,8 +18,9 @@ Every key is the prefix, a hash tag in braces, a colon and the rest:
 - `<prefix>` is `RedisStoreOptions.KeyPrefix`, `bellhop:` by default: 1 to 64 printable ASCII characters with no space and no brace. Applications with different prefixes on one server do not see each other's keys.
 - `<namespace>` is the node's `Bellhop:Namespace`, `default` by default. Redis Cluster hashes a key by the text in its first braces, so all keys of a namespace are in one hash slot, and one script may touch any of them. Two namespaces have two tags, so their keys never meet.
 - `_shared` is the tag of the store-wide keys. A namespace starts with a letter, so `_shared` is never one.
+- Every other part of a key name, such as a queue name, a node id, a job name, a tag, a unique key or a recurring job name, is encoded before it goes into the name: `%` becomes `%25`, `:` becomes `%3A`, `{` becomes `%7B` and `}` becomes `%7D`, and nothing else changes. A part then never holds a colon or a brace, so two parts cannot run into each other (a queue `a:working:b` is not the working list of queue `a`) and no part changes the hash tag. A namespace and a job id need no encoding, as they hold none of these characters. In the table below, a placeholder other than `<prefix>` stands for the encoded part.
 
-The store uses database 0 only. A connection string that names another default database fails the host's start; on a multiplexer the application shares with the store, the store uses database 0 whatever its default.
+The store uses database 0 only. A connection string that names another default database fails the host's start; on a multiplexer the application shares with the store, the store uses database 0 whatever its default. The store never sends SELECT. When an application shares its multiplexer with the store and uses another database on it, StackExchange.Redis itself sends SELECT on that connection to switch between the application's database and database 0 around the store's commands.
 
 ## Keys
 
@@ -75,7 +76,7 @@ The store sends only these commands, directly or inside its scripts, on database
 | Scripts and transactions | EVAL, EVALSHA, SCRIPT LOAD, MULTI and EXEC with no EVAL or EVALSHA between them |
 | Server | TIME, once per store call; HELLO and INFO, for detecting the server |
 
-StackExchange.Redis also sends commands of its own when it connects, to keep the connection alive and to discover the topology: AUTH, HELLO, CLIENT SETNAME, CLIENT SETINFO, CLIENT ID, PING, ECHO, INFO, CONFIG GET, CLUSTER NODES, CLUSTER SLOTS, CLUSTER SHARDS, SENTINEL, ROLE, SUBSCRIBE to its own configuration channel, GET of its tie-breaker key, and QUIT. The store's own code sends none of them but TIME.
+StackExchange.Redis also sends commands of its own when it connects, to keep the connection alive and to discover the topology: AUTH, HELLO, CLIENT SETNAME, CLIENT SETINFO, CLIENT ID, PING, ECHO, INFO, CONFIG GET, CLUSTER NODES, CLUSTER SLOTS, CLUSTER SHARDS, SENTINEL, ROLE, SUBSCRIBE to its own configuration channel and UNSUBSCRIBE, GET of its tie-breaker key, and QUIT. The store's own code sends none of them but TIME.
 
 The store never uses modules, FUNCTION or FCALL, Streams, keyspace notifications, hash-field expiry (HEXPIRE and its family), CLIENT TRACKING, KEYS, ZRANGEBYLEX, SELECT, WAIT, MSET, or any command only Redis 8 has, so it runs on Redis 7.2, Valkey and other Redis-compatible servers with no module loaded.
 
