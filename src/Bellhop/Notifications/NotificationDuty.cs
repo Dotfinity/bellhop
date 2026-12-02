@@ -35,8 +35,10 @@ namespace Bellhop.Notifications;
 /// the lease: an event a worker node recorded is alerted once per rule name whichever node holds the lease, and a rule
 /// the store has no record of starts at the store's present. A rule with more to fire is evaluated again, up to
 /// <see cref="MaxEvaluationsPerRule"/> times a pass; the rest waits for the next pass. A rule whose evaluation fails is
-/// logged and the next one is evaluated. The evaluation then ends the rule cooldowns that have ended, creating their
-/// digests.
+/// logged and the next one is evaluated. No evaluation starts once LeaseDuration / 3 has passed since the pass renewed
+/// or took the lease, so a slow store never holds the next renewal back; the next pass starts with the first rule this
+/// one did not reach, or with the rule after this one's first when it reached them all, so no rule waits for good
+/// behind the others. The evaluation then ends the rule cooldowns that have ended, creating their digests.
 /// </para>
 /// <para>
 /// The duty starts and stops its <see cref="NotificationSender"/>, which sends the due deliveries while the duty holds
@@ -73,6 +75,9 @@ internal sealed class NotificationDuty(
     // sender reads the lease, so it is written and read with Volatile.
     private NotificationLease? _lease;
     private IReadOnlyList<PublishedNotificationRule>? _published;
+
+    // The place, among the rules, of the rule the next pass evaluates first. Only the loop uses it.
+    private int _firstRule;
 
     /// <summary>The rules the node evaluates while it holds the lease.</summary>
     /// <exception cref="InvalidOperationException">A configured rule is not valid.</exception>
@@ -223,6 +228,8 @@ internal sealed class NotificationDuty(
             return;
         }
 
+        var heldSince = time.GetTimestamp();
+
         if (!ReferenceEquals(_published, current))
         {
             if (!await store.PublishNotificationRulesAsync(holding.Token, current, stopping).ConfigureAwait(false))
@@ -234,34 +241,42 @@ internal sealed class NotificationDuty(
             _published = current;
         }
 
-        await EvaluateAsync(store, holding.Token, current, stopping).ConfigureAwait(false);
+        await EvaluateAsync(store, holding.Token, current, heldSince, stopping).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Evaluates the rules, on the lease holder only, in the store, each until the store has nothing more to fire or
-    /// <see cref="MaxEvaluationsPerRule"/> evaluations were made, then creates the digests of the rule cooldowns that
-    /// ended. Every call gives the lease's token, so one the lease no longer covers changes nothing and ends the
-    /// evaluation; the next pass's renewal finds the lease lost.
+    /// <see cref="MaxEvaluationsPerRule"/> evaluations were made, starting with the rule the last pass left first and
+    /// starting none once <see cref="Interval"/> has passed since <paramref name="heldSince"/>; then creates the digests
+    /// of the rule cooldowns that ended. Every call gives the lease's token, so one the lease no longer covers changes
+    /// nothing and ends the evaluation; the next pass's renewal finds the lease lost.
     /// </summary>
-    private async Task EvaluateAsync(IJobStore store, string token, IReadOnlyList<PublishedNotificationRule> current, CancellationToken stopping)
+    private async Task EvaluateAsync(
+        IJobStore store, string token, IReadOnlyList<PublishedNotificationRule> current, long heldSince, CancellationToken stopping)
     {
         stopping.ThrowIfCancellationRequested();
         var settings = options.Value;
         var cap = settings.NotificationMaxDeliveriesPerCooldown;
-        foreach (var published in current)
+        var first = _firstRule % current.Count;
+        var reached = 0;
+        while (reached < current.Count && !OverBudget(heldSince))
         {
             var evaluation = new NotificationEvaluation
             {
-                Rule = published.Rule,
+                Rule = current[(first + reached) % current.Count].Rule,
                 MaxDeliveriesPerCooldown = cap,
                 NodeLostAfter = settings.NodeLostAfter,
                 MaxFirings = MaxFiringsPerEvaluation,
             };
-            if (!await EvaluateRuleAsync(store, token, evaluation, stopping).ConfigureAwait(false))
+            if (!await EvaluateRuleAsync(store, token, evaluation, heldSince, stopping).ConfigureAwait(false))
             {
                 return;
             }
+
+            reached++;
         }
+
+        _firstRule = (reached < current.Count ? first + reached : first + 1) % current.Count;
 
         if (await store.CreateNotificationDigestsAsync(token, stopping).ConfigureAwait(false) is not { } digests)
         {
@@ -275,20 +290,25 @@ internal sealed class NotificationDuty(
             BellhopLog.NotificationDigestCreated(logger, rule, digest.Id, deliveries, subjects);
         }
 
-        BellhopLog.NotificationRulesEvaluated(logger, current.Count);
+        BellhopLog.NotificationRulesEvaluated(logger, reached);
     }
 
+    /// <summary>Whether a pass whose lease was renewed or taken at <paramref name="heldSince"/> starts no more evaluations.</summary>
+    private bool OverBudget(long heldSince) => time.GetElapsedTime(heldSince) >= Interval;
+
     /// <summary>
-    /// Evaluates one rule while the store finds more to fire, at most <see cref="MaxEvaluationsPerRule"/> times. A failed
-    /// evaluation is logged and ends this rule's turn: the store alerts what it has not alerted at the next pass.
+    /// Evaluates one rule while the store finds more to fire, at most <see cref="MaxEvaluationsPerRule"/> times, and starts
+    /// no evaluation after the first once the pass is over its budget. A failed evaluation is logged and ends this rule's
+    /// turn: the store alerts what it has not alerted at the next pass.
     /// </summary>
     /// <returns>False when the store refused an evaluation because the lease is no longer held under the token.</returns>
-    private async Task<bool> EvaluateRuleAsync(IJobStore store, string token, NotificationEvaluation evaluation, CancellationToken stopping)
+    private async Task<bool> EvaluateRuleAsync(
+        IJobStore store, string token, NotificationEvaluation evaluation, long heldSince, CancellationToken stopping)
     {
         var rule = ConfigurationText.Escape(evaluation.Rule.Name);
         try
         {
-            for (var evaluated = 0; evaluated < MaxEvaluationsPerRule; evaluated++)
+            for (var evaluated = 0; evaluated < MaxEvaluationsPerRule && (evaluated == 0 || !OverBudget(heldSince)); evaluated++)
             {
                 if (await store.EvaluateNotificationRuleAsync(token, evaluation, stopping).ConfigureAwait(false) is not { } result)
                 {
