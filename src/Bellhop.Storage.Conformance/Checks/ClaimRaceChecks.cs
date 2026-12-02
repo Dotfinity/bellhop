@@ -1,0 +1,228 @@
+using Bellhop.Jobs;
+using Bellhop.Storage;
+
+namespace Bellhop.Storage.Conformance.Checks;
+
+/// <summary>
+/// Claims racing across nodes, checked the same way on every store: many claimers drain one queue, many claim one job,
+/// and recovery on many nodes takes expired leases back, each round judged by what the calls returned and what the store
+/// then holds. A store that checks and claims in two steps claims a job twice once two callers meet in the gap.
+/// </summary>
+internal static class ClaimRaceChecks
+{
+    /// <summary>The queue every check's jobs wait in.</summary>
+    public const string Queue = "claimed";
+
+    public const string Name = "PlainJob";
+
+    /// <summary>The node every job is created by.</summary>
+    public const string Client = "client";
+
+    /// <summary>A lease no check outlasts, so a claim's lease ends only when a check ends it.</summary>
+    public static readonly TimeSpan Lease = TimeSpan.FromMinutes(10);
+
+    private static readonly JobFailure Failure = new("System.InvalidOperationException", "it failed", "at Somewhere()");
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public static NewJob Job(int maxAttempts = 5) => new(Name, "{}", Queue, maxAttempts: maxAttempts);
+
+    public static JobClaim Claim(string node) => new(node, [Queue], [Name], Lease);
+
+    /// <summary>
+    /// Each round, <paramref name="claimers"/> claimers spread over <paramref name="nodes"/> start at once and claim from one
+    /// queue until it is empty: every job of the round is claimed exactly once, by the claimer the store answered, under a
+    /// lease token no other claim of the run got.
+    /// </summary>
+    public static async Task ManyClaimersDrainingOneQueue_ClaimEveryJobExactlyOnce_UnderATokenOfItsOwnAsync(
+        IReadOnlyList<IJobStore> nodes, int claimers, int jobsPerRound, int rounds)
+    {
+        var store = nodes[0];
+        var tokens = new HashSet<string>(StringComparer.Ordinal);
+        for (var round = 0; round < rounds; round++)
+        {
+            var created = new List<JobId>();
+            for (var i = 0; i < jobsPerRound; i++)
+            {
+                created.Add((await store.CreateJobAsync(Job(), Client, Ct)).JobId);
+            }
+
+            using var go = new ManualResetEventSlim();
+            var drains = Enumerable.Range(0, claimers)
+                .Select(c => Task.Run(
+                    async () =>
+                    {
+                        go.Wait(Ct);
+                        var node = $"worker-{c}";
+                        var claimed = new List<(string Node, ClaimedJob Claim)>();
+                        while (await nodes[c % nodes.Count].ClaimJobAsync(Claim(node), Ct) is { } claim)
+                        {
+                            claimed.Add((node, claim));
+                        }
+
+                        return claimed;
+                    },
+                    Ct))
+                .ToList();
+            go.Set();
+            var claims = (await Task.WhenAll(drains)).SelectMany(c => c).ToList();
+
+            claims.Select(c => c.Claim.Job.Id).Should().OnlyHaveUniqueItems("round {0}: no job is claimed twice", round)
+                .And.BeEquivalentTo(created, "round {0}: every job of the round is claimed, and only those", round);
+            foreach (var (node, claim) in claims)
+            {
+                tokens.Add(claim.LeaseToken).Should().BeTrue("round {0}: the store never issues a lease token twice", round);
+                var job = await store.GetJobAsync(claim.Job.Id, Ct);
+                (job!.State, job.LeaseOwner, job.Attempt).Should().Be(
+                    (JobState.Processing, node, 1), "round {0}: job {1} is held by the one claimer the store gave it to", round, claim.Job.Id);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Each round, <paramref name="claimers"/> callers spread over <paramref name="nodes"/> start at once on one enqueued
+    /// job, half claiming it by id and half claiming from its queue: exactly one gets it, every other claim by id answers
+    /// not enqueued, and the job holds that one claim.
+    /// </summary>
+    public static async Task ManyCallersClaimingOneJob_ByIdOrFromItsQueue_GiveItToExactlyOneAsync(IReadOnlyList<IJobStore> nodes, int claimers, int rounds)
+    {
+        var store = nodes[0];
+        for (var round = 0; round < rounds; round++)
+        {
+            var id = (await store.CreateJobAsync(Job(), Client, Ct)).JobId;
+            using var go = new ManualResetEventSlim();
+            var calls = Enumerable.Range(0, claimers)
+                .Select(c => Task.Run(
+                    async () =>
+                    {
+                        go.Wait(Ct);
+                        var (node, on) = ($"node-{c}", nodes[c % nodes.Count]);
+                        if (c % 2 == 0)
+                        {
+                            var byId = await on.ClaimJobByIdAsync(id, node, Lease, Ct);
+                            return (Node: node, ById: (JobClaimByIdOutcome?)byId.Outcome, Claim: byId.Claimed);
+                        }
+
+                        return (Node: node, ById: null, Claim: await on.ClaimJobAsync(Claim(node), Ct));
+                    },
+                    Ct))
+                .ToList();
+            go.Set();
+            var answers = await Task.WhenAll(calls);
+
+            var winner = answers.Where(a => a.Claim is not null).Should().ContainSingle("round {0}: one claim gets job {1}", round, id).Subject;
+            winner.Claim!.Job.Id.Should().Be(id, "round {0}: the queue holds no other enqueued job", round);
+            answers.Where(a => a.Claim is null && a.ById is not null).Select(a => a.ById).Should()
+                .OnlyContain(o => o == JobClaimByIdOutcome.NotEnqueued, "round {0}: once one claim took it, the job is no longer enqueued", round);
+            var job = await store.GetJobAsync(id, Ct);
+            (job!.State, job.LeaseOwner, job.Attempt).Should().Be((JobState.Processing, winner.Node, 1), "round {0}", round);
+            (await store.GetJobHistoryAsync(id, Ct))!.Count(t => t.Reason == JobTransitionReason.Claimed)
+                .Should().Be(1, "round {0}: the store recorded one claim of job {1}", round, id);
+        }
+    }
+
+    /// <summary>
+    /// Each round, claimed jobs are not taken back while their leases last; once the leases end, recovery started at once on
+    /// every node takes each job back exactly once: one below its max attempts to enqueued, one that reached them to dead
+    /// lettered, both recorded as interrupted with no failure.
+    /// </summary>
+    public static async Task ExpiredLeases_AreTakenBackOnce_ByRecoveryOnManyNodesAtOnce_AndLiveOnesNeverAsync(
+        ConformanceStore conformance, IReadOnlyList<IJobStore> nodes, int jobsPerRound, int rounds)
+    {
+        var store = nodes[0];
+        for (var round = 0; round < rounds; round++)
+        {
+            // The last job of each round has used its only attempt, so recovery dead-letters it.
+            var claimed = new List<(JobId Id, int MaxAttempts)>();
+            for (var i = 0; i < jobsPerRound; i++)
+            {
+                var maxAttempts = i == jobsPerRound - 1 ? 1 : 5;
+                var id = (await store.CreateJobAsync(Job(maxAttempts), Client, Ct)).JobId;
+                (await store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed.Should().NotBeNull();
+                claimed.Add((id, maxAttempts));
+            }
+
+            (await store.RecoverExpiredLeasesAsync(100, "sweeper", Ct)).Should().BeEmpty("round {0}: every lease still lasts", round);
+            foreach (var (id, _) in claimed)
+            {
+                await conformance.ExpireLeaseAsync(id, Ct);
+            }
+
+            using var go = new ManualResetEventSlim();
+            var sweeps = nodes
+                .Select((node, n) => Task.Run(
+                    async () =>
+                    {
+                        go.Wait(Ct);
+                        var moved = new List<JobInfo>();
+                        while (await node.RecoverExpiredLeasesAsync(2, $"sweeper-{n}", Ct) is { Count: > 0 } recovered)
+                        {
+                            moved.AddRange(recovered);
+                        }
+
+                        return moved;
+                    },
+                    Ct))
+                .ToList();
+            go.Set();
+            var taken = (await Task.WhenAll(sweeps)).SelectMany(m => m).ToList();
+
+            taken.Select(j => j.Id).Should().OnlyHaveUniqueItems("round {0}: each expired job is taken back once", round)
+                .And.BeEquivalentTo(claimed.Select(c => c.Id), "round {0}: every expired job is taken back, and only those", round);
+            foreach (var (id, maxAttempts) in claimed)
+            {
+                var job = await store.GetJobAsync(id, Ct);
+                var expected = maxAttempts == 1 ? JobState.DeadLettered : JobState.Enqueued;
+                (job!.State, job.Attempt).Should().Be((expected, 1), "round {0}: job {1} keeps its attempt number", round, id);
+                var last = (await store.GetJobHistoryAsync(id, Ct))![^1];
+                (last.To, last.Reason, last.Failure).Should().Be((expected, JobTransitionReason.Interrupted, (JobFailure?)null), "round {0}", round);
+                last.Node.Should().StartWith("sweeper-", "round {0}: the node that took it back is recorded", round);
+            }
+
+            // The enqueued ones are run to the end, so no lease of this round is left for the next round's expiry to end.
+            foreach (var (id, maxAttempts) in claimed.Where(c => c.MaxAttempts > 1))
+            {
+                var again = (await store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed!;
+                (await store.MarkJobSucceededAsync(id, again.LeaseToken, "runner", null, Ct)).Should().NotBeNull();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Once recovery took a job back, the token of the claim whose lease ended no longer renews, completes, fails or releases
+    /// it, and the next claim's new token does, while the old one is still refused.
+    /// </summary>
+    public static async Task OnceRecoveryTookAJobBack_TheOldTokenNoLongerRenewsCompletesFailsOrReleasesIt_ButTheNextClaimsDoesAsync(
+        ConformanceStore conformance)
+    {
+        var store = conformance.Store;
+        var id = (await store.CreateJobAsync(Job(), Client, Ct)).JobId;
+        var old = (await store.ClaimJobByIdAsync(id, "runner", Lease, Ct)).Claimed!.LeaseToken;
+        await conformance.ExpireLeaseAsync(id, Ct);
+        (await store.RecoverExpiredLeasesAsync(10, "sweeper", Ct)).Select(j => j.Id).Should().Equal([id]);
+        var history = (await store.GetJobHistoryAsync(id, Ct))!.Count;
+
+        await RefusedAsync(store, id, old, "the job was taken back");
+        (await store.GetJobAsync(id, Ct))!.State.Should().Be(JobState.Enqueued, "no stale write moved the job");
+        (await store.GetJobHistoryAsync(id, Ct))!.Should().HaveCount(history, "no stale write recorded a transition");
+
+        var next = (await store.ClaimJobByIdAsync(id, "runner-2", Lease, Ct)).Claimed!;
+        next.LeaseToken.Should().NotBe(old, "a store never issues the same lease token twice");
+        await RefusedAsync(store, id, old, "another claim holds the job");
+        (await store.RenewLeaseAsync(id, next.LeaseToken, Lease, Ct)).Should().NotBeNull("the new claim holds the job");
+        (await store.MarkJobSucceededAsync(id, next.LeaseToken, "runner-2", null, Ct)).Should().NotBeNull("the new claim holds the job");
+        var job = await store.GetJobAsync(id, Ct);
+        (job!.State, job.Attempt).Should().Be((JobState.Succeeded, 2));
+    }
+
+    private static async Task RefusedAsync(IJobStore store, JobId id, string token, string because)
+    {
+        (await store.RenewLeaseAsync(id, token, Lease, Ct)).Should().BeNull("the old token cannot renew: {0}", because);
+        (await store.MarkJobSucceededAsync(id, token, "runner", null, Ct)).Should().BeNull("the old token cannot complete: {0}", because);
+        (await store.MarkJobFailedAsync(id, token, "runner", Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct))
+            .Should().BeNull("the old token cannot retry: {0}", because);
+        (await store.MarkJobFailedAsync(id, token, "runner", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
+            .Should().BeNull("the old token cannot dead-letter: {0}", because);
+        (await store.ReleaseJobAsync(id, token, "runner", Ct)).Should().BeFalse("the old token cannot release: {0}", because);
+    }
+}
