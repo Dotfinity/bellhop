@@ -27,7 +27,7 @@ public sealed class EnumValuesTests
         [typeof(JobLogAppendOutcome)] = "Appended=0 Truncated=1 NotHeld=2",
         [typeof(JobState)] = "Scheduled=0 Enqueued=1 Processing=2 Succeeded=3 Failed=4 DeadLettered=5 Cancelled=6 Awaiting=7 Unroutable=8",
         [typeof(JobTransitionReason)] =
-            "Created=0 Promoted=1 Claimed=2 Succeeded=3 Unroutable=4 HandlerRegistered=5 Failed=6 AttemptsExhausted=7 RetryDeclined=8 PermanentFailure=9 Interrupted=10 Timeout=11 Shutdown=12 Cancelled=13 Requeued=14 Superseded=15 InlineFailure=16 ConditionNotMet=17 ParentCancelled=18 ParentSucceeded=19 ParentDeadLettered=20 ParentRemoved=21 BatchSucceeded=22 BatchCompleted=23 BatchRemoved=24",
+            "Created=0 Promoted=1 Claimed=2 Succeeded=3 Unroutable=4 HandlerRegistered=5 Failed=6 AttemptsExhausted=7 RetryDeclined=8 PermanentFailure=9 Interrupted=10 Timeout=11 Shutdown=12 Cancelled=13 Requeued=14 Superseded=15 InlineFailure=16 ConditionNotMet=17 ParentCancelled=18 ParentSucceeded=19 ParentDeadLettered=20 ParentRemoved=21 BatchSucceeded=22 BatchCompleted=23 BatchRemoved=24 DuplicateAfterReset=25 RecreatedAfterReset=26",
         [typeof(JobRequeueOutcome)] = "Requeued=0 StateRefused=1 KeyHeld=2",
         [typeof(MisfirePolicy)] = "RunOnce=0 Skip=1 RunAll=2",
         [typeof(NodeStartupStage)] = "NeedsNoStore=0 ReadsStoredData=1 Reconcile=2",

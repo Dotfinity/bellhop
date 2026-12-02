@@ -32,6 +32,8 @@ internal static class JobTransitionReasonText
         JobTransitionReason.BatchSucceeded => "batchSucceeded",
         JobTransitionReason.BatchCompleted => "batchCompleted",
         JobTransitionReason.BatchRemoved => "batchRemoved",
+        JobTransitionReason.DuplicateAfterReset => "duplicateAfterReset",
+        JobTransitionReason.RecreatedAfterReset => "recreatedAfterReset",
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "The dashboard has no name for this transition reason."),
     };
 }

@@ -1230,7 +1230,9 @@
           "parentRemoved",
           "batchSucceeded",
           "batchCompleted",
-          "batchRemoved"
+          "batchRemoved",
+          "duplicateAfterReset",
+          "recreatedAfterReset"
         ]
       },
       "JobId": {

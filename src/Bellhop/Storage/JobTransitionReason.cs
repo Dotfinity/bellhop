@@ -144,4 +144,18 @@ public enum JobTransitionReason
     /// cancelled: an OnBatchSucceeded continuation of a batch that stayed completed.
     /// </summary>
     BatchRemoved = 24,
+
+    /// <summary>
+    /// The job took the unique key of a running job whose record a Redis store reset erased, and that run's record was
+    /// re-created with the key, so the job was cancelled in the same write: it was created while claims were paused after
+    /// the reset and never ran. Enqueue it again once the running job has finished if it is still wanted.
+    /// </summary>
+    DuplicateAfterReset = 25,
+
+    /// <summary>
+    /// A run finished after a Redis store reset had erased its job's record, so the store wrote a minimal record of the
+    /// outcome instead: the job's id, name, outcome and node, and what the claim read of it. A failure is dead-lettered
+    /// rather than retried, and a success's result, continuations and batch are not kept.
+    /// </summary>
+    RecreatedAfterReset = 26,
 }
