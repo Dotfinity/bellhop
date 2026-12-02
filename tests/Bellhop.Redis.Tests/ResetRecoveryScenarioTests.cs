@@ -3,6 +3,8 @@ using Bellhop.Jobs;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using StackExchange.Redis;
 
 namespace Bellhop.Redis.Tests;
 
@@ -345,6 +347,108 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         (await Server.AdminDatabase.SortedSetLengthAsync(client.Keys.ActiveOccurrences(Nightly))).Should().Be(1);
     }
 
+    [Theory]
+    [Trait("Req", "SCN-510")]
+    [Trait("Req", "REQ-521")]
+    [Trait("Req", "REQ-522")]
+    [Trait("Req", "REQ-191")]
+    [Trait("Req", "INV-128")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Scn510_ARunWhoseLeaseExpiredDuringTheReconciliationWithoutReasserting_KeepsItsOutcome_WhenItsDetachedHandlerEnds(bool succeeds)
+    {
+        var leaseDuration = TimeSpan.FromSeconds(2);
+        var hold = new JobHold();
+        var blocking = 0;
+        RedisKey? blocked = null;
+        var hooked = HookedMultiplexer.Wrap(await Scope.ConnectAsync(), beforeScript: keys =>
+            Volatile.Read(ref blocking) == 1 && blocked is { } watched && keys.Length > 0 && keys[0] == watched
+                ? throw new RedisConnectionException(ConnectionFailureType.SocketFailure, CommandFlags.None, "The connection dropped.", null, CommandStatus.Unknown)
+                : Task.CompletedTask);
+        await using var host = WorkerHost(leaseDuration, b => b.AddJob<HeldJob, HeldJobHandler>().Services.AddSingleton(hold), hooked);
+        await host.StartAsync();
+        var store = (RedisJobStore)host.Store;
+        var j1 = (await host.Client.EnqueueAsync(new HeldJob(), ct: Ct)).JobId;
+        await Pacing.HostsUntilAsync([host], () => hold.Started.Task.IsCompleted, "the host runs j1");
+        var claim = await ResetRuns.HashAsync(Server.AdminDatabase, store.Keys.Job(j1));
+        var (token, node) = (claim["lease-token"], claim["lease-owner"]);
+        var jobKey = store.Keys.Job(j1);
+        var historyKey = store.Keys.History(j1.Value);
+
+        // Every call of j1's run that names its hash first fails before it is sent: its renewals and progress writes.
+        blocked = jobKey;
+        Volatile.Write(ref blocking, 1);
+        await Task.Delay(100, Ct);
+        await Scope.FlushAsync();
+        await Pacing.HostsUntilAsync(
+            [host],
+            async () =>
+            {
+                (await Server.AdminDatabase.KeyExistsAsync(jobKey)).Should().BeFalse("j1 never re-asserts its record");
+                return host.Logged("StoreReconciled").Count == 1 && store.Readiness.State == RedisStoreState.Ready
+                    && store.Runs.TryGet(token, out var run) && await Server.ServerMicrosecondsAsync() > run.LeaseExpiresAt;
+            },
+            "the reconciliation ended and j1's lease passed by the server's clock");
+        host.Logged("StoreWasReset").Should().ContainSingle();
+        host.Logged("LeaseRenewalFailed").Should().NotBeEmpty("j1's renewals were sent during the reconciliation, and failed");
+        host.Logged("RunRecordRecreated").Should().BeEmpty();
+
+        Volatile.Write(ref blocking, 0);
+        await Pacing.HostsUntilAsync([host], () => host.Logged("HandlerLostLease").Count > 0, "the core let go of j1 after its renewal was refused");
+
+        host.Logged("LeaseRenewalRefused").Should().ContainSingle();
+        host.Logged("RunRecordRecreated").Should().BeEmpty("the lease had passed and the reconciliation had ended, so the renewal re-created nothing");
+        (await Server.AdminDatabase.KeyExistsAsync(jobKey)).Should().BeFalse();
+        hold.Release.Task.IsCompleted.Should().BeFalse("the handler still runs");
+        store.Runs.TryGet(token, out _).Should().BeTrue("a refused renewal does not end the run, so the store still remembers it");
+
+        if (succeeds)
+        {
+            hold.Release.SetResult();
+        }
+        else
+        {
+            hold.Release.SetException(new InvalidOperationException("it failed"));
+        }
+
+        await Pacing.HostsUntilAsync([host], async () => await store.GetJobAsync(j1, Ct) is not null, "j1's outcome was written");
+
+        var state = succeeds ? JobState.Succeeded : JobState.DeadLettered;
+        var info = (await store.GetJobAsync(j1, Ct))!;
+        (info.State, info.LeaseOwner, info.LeaseExpiresAt).Should().Be((state, (string?)null, (DateTimeOffset?)null), "a failure is not retried from a minimal record");
+        var history = (await store.GetJobHistoryAsync(j1, Ct))!.Should().ContainSingle().Which;
+        (history.From, history.To, history.Reason, history.Node).Should().Be((JobState.Processing, state, JobTransitionReason.RecreatedAfterReset, node));
+        if (succeeds)
+        {
+            history.Failure.Should().BeNull();
+        }
+        else
+        {
+            (history.Failure!.ExceptionType, history.Failure.Message).Should().Be(("System.InvalidOperationException", "it failed"));
+        }
+
+        var recreated = host.Logged("RunOutcomeRecreated").Should().ContainSingle().Which;
+        (recreated.EventId.Id, recreated.Level, recreated.Value("JobId")).Should().Be((4325, LogLevel.Warning, j1.Value));
+        var entries = host.Logs.Entries.ToList();
+        entries.FindIndex(e => e.EventId.Name == "HandlerLostLease").Should().BeLessThan(entries.IndexOf(recreated));
+        store.Runs.TryGet(token, out _).Should().BeFalse("the end got its reply, so the store forgot the run");
+
+        var lines = await CallRecording.RecordAsync(Scope, async () =>
+        {
+            for (var i = 0; i < 10; i++)
+            {
+                host.Clock.Advance(Pacing.Step);
+                await Task.Delay(20, Ct);
+            }
+        });
+        lines.Where(l => l.Line.IsLua && CallRecording.WriteCommands.Contains(l.Line.Command) && l.Line.Arguments.Count > 1
+                && (l.Line.Arguments[1] == jobKey.ToString() || l.Line.Arguments[1] == historyKey.ToString()))
+            .Should().BeEmpty("no second end or write of j1 follows");
+        (await store.GetJobHistoryAsync(j1, Ct)).Should().ContainSingle();
+        host.Logged("RunOutcomeRecreated").Should().ContainSingle();
+        host.Logged("JobCompletionRefused").Should().BeEmpty();
+    }
+
     public void Dispose()
     {
         foreach (var node in _nodes)
@@ -360,11 +464,13 @@ public sealed class ResetRecoveryScenarioTests(RedisServer server) : RedisTest(s
         return node;
     }
 
-    private RedisHost WorkerHost(TimeSpan leaseDuration, Action<BellhopBuilder>? configure = null) =>
+    private RedisHost WorkerHost(TimeSpan leaseDuration, Action<BellhopBuilder>? configure = null, IConnectionMultiplexer? multiplexer = null) =>
         RedisHost.Create(
             b =>
             {
-                b.UseRedis(Scope.ConnectionString(), o => o.KeyPrefix = Scope.Prefix).AddWorker();
+                (multiplexer is null
+                    ? b.UseRedis(Scope.ConnectionString(), o => o.KeyPrefix = Scope.Prefix)
+                    : b.UseRedis(multiplexer, o => o.KeyPrefix = Scope.Prefix)).AddWorker();
                 configure?.Invoke(b);
             },
             new Dictionary<string, string?>

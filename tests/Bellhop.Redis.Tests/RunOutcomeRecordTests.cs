@@ -1,9 +1,7 @@
 using System.Globalization;
 using Bellhop.Jobs;
-using Bellhop.Nodes;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Time.Testing;
 using StackExchange.Redis;
 
 namespace Bellhop.Redis.Tests;
@@ -188,39 +186,6 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
         _logs.Entries.Should().NotContain(e => e.EventId.Name == "RunOutcomeRecreated");
         (await Server.AdminDatabase.KeyExistsAsync(store.Keys.Unique("invoice-7"))).Should().BeFalse("the run gave its re-created key up as any run does");
         store.Runs.TryGet(token, out _).Should().BeFalse();
-    }
-
-    [Fact]
-    [Trait("Req", "REQ-521")]
-    [Trait("Req", "REQ-522")]
-    [Trait("Req", "SCN-510")]
-    public async Task Scn510_ARunWhoseLeaseExpiredDuringTheReconciliationWithoutRenewing_KeepsItsOutcome_WhenItsHandlerEndsBeforeItsNextRenewal()
-    {
-        // The case that ships: the handler ends before the run's next renewal tick. A run whose renewal the store refuses is
-        // detached by the core, which records no outcome for it, so it never reaches this end.
-        var leaseDuration = TimeSpan.FromSeconds(2);
-        var store = Scope.CreateStore(loggerFactory: Factory, bellhop: new BellhopOptions { LeaseDuration = leaseDuration });
-        store.WorkerStarting();
-        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue), "client", Ct)).JobId;
-        var token = (await store.ClaimJobByIdAsync(job, Node, leaseDuration, Ct)).Claimed!.LeaseToken;
-        var claimed = await Scope.GenerationAsync();
-        await Scope.FlushAsync();
-        await IdleClaimAsync(store);
-        store.Readiness.State.Should().Be(RedisStoreState.Reconciling);
-        Scope.PassTime(leaseDuration + TimeSpan.FromSeconds(1));
-        store.Reseeded(store.ReseedPassStarting());
-        await store.RecordHeartbeatAsync(new NodeHeartbeat(Node, ["PlainJob"]), Ct);
-        store.Readiness.State.Should().Be(RedisStoreState.Ready, "the reconciliation ended without the run re-asserting");
-        var marker = await Scope.GenerationAsync();
-        marker.IsFlagged.Should().BeFalse();
-        marker.LastReset.Should().BeGreaterThan(claimed.LastReset!.Value);
-
-        var ended = await store.MarkJobSucceededAsync(job, token, Finisher, null, Ct);
-
-        ended.Should().Be(ResolvedContinuations.None);
-        (await store.GetJobAsync(job, Ct))!.State.Should().Be(JobState.Succeeded);
-        (await store.GetJobHistoryAsync(job, Ct))!.Should().ContainSingle().Which.Reason.Should().Be(JobTransitionReason.RecreatedAfterReset);
-        _logs.Entries.Should().ContainSingle(e => e.EventId.Name == "RunOutcomeRecreated");
     }
 
     [Fact]
