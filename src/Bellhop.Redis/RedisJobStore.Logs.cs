@@ -111,6 +111,10 @@ internal sealed partial class RedisJobStore
     }
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// When the job's hash is missing and this store claimed the run, a reset may have erased it: the store re-creates the
+    /// record, keeping the lease's deadline, where the recreate-run script allows it, and writes the progress once more.
+    /// </remarks>
     public async Task<bool> SetJobProgressAsync(JobId jobId, string leaseToken, double fraction, string? message, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -120,15 +124,33 @@ internal sealed partial class RedisJobStore
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
-        var reply = await RedisScripts.SetJobProgress.EvaluateAsync(
-            database,
-            [_keys.Job(jobId)],
-            now,
-            leaseToken,
-            fraction.ToString("R", CultureInfo.InvariantCulture),
-            message is null ? "" : "1",
-            message ?? "").ConfigureAwait(false);
-        return (long)reply == 1;
+        for (var attempt = 1; ; attempt++)
+        {
+            var reply = await RedisScripts.SetJobProgress.EvaluateAsync(
+                database,
+                [_keys.Job(jobId)],
+                now,
+                leaseToken,
+                fraction.ToString("R", CultureInfo.InvariantCulture),
+                message is null ? "" : "1",
+                message ?? "").ConfigureAwait(false);
+            if (!IsReply(reply, MissingReply))
+            {
+                return (long)reply == 1;
+            }
+
+            // A reset may have erased the record of a run this store claimed: re-created, it takes the write once more.
+            if (attempt > 1 || !TryGetRun(jobId, leaseToken, out var run))
+            {
+                return false;
+            }
+
+            var recreation = await RecreateRunAsync(database, now, leaseToken, run, 0, ct).ConfigureAwait(false);
+            if (recreation.Deadline is null && !recreation.Present)
+            {
+                return false;
+            }
+        }
     }
 
     /// <summary>

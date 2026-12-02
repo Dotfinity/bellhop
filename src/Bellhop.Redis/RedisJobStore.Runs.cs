@@ -24,7 +24,11 @@ internal sealed partial class RedisJobStore
     private static readonly RedisValue Processing = ((int)JobState.Processing).ToString(CultureInfo.InvariantCulture);
 
     /// <inheritdoc/>
-    /// <remarks>The script reads the generation marker first, and a worker's script replaces a missing or older one.</remarks>
+    /// <remarks>
+    /// The script reads the generation marker first, and a worker's script replaces a missing or older one. When the job's
+    /// hash is missing and this store claimed the run, a reset may have erased it: the store re-creates the record, with
+    /// the lease renewed, where the recreate-run script allows it, and renews once more when the hash is there again.
+    /// </remarks>
     public async Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(jobId);
@@ -34,22 +38,44 @@ internal sealed partial class RedisJobStore
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
-        var call = new ScriptCall();
-        call.Key(_keys.Job(jobId));
-        call.Key(_keys.Leases);
-        call.Add(jobId.Value);
-        call.Add(leaseToken);
-        call.Add(RedisText.Microseconds(leaseDuration));
-        AddGeneration(call);
-        var (_, reply) = await EvaluateObservedAsync(RedisScripts.RenewLease, database, call, now).ConfigureAwait(false);
-        if (reply.IsNull)
+        for (var attempt = 1; ; attempt++)
         {
-            return null;
-        }
+            var call = new ScriptCall();
+            call.Key(_keys.Job(jobId));
+            call.Key(_keys.Leases);
+            call.Add(jobId.Value);
+            call.Add(leaseToken);
+            call.Add(RedisText.Microseconds(leaseDuration));
+            AddGeneration(call);
+            var (_, reply) = await EvaluateObservedAsync(RedisScripts.RenewLease, database, call, now).ConfigureAwait(false);
+            if (reply.IsNull)
+            {
+                return null;
+            }
 
-        var renewed = RedisText.ParseInteger((string)reply!);
-        _runs.Renewed(leaseToken, renewed);
-        return RedisText.Time(renewed);
+            if (!IsReply(reply, MissingReply))
+            {
+                var renewed = RedisText.ParseInteger((string)reply!);
+                _runs.Renewed(leaseToken, renewed);
+                return RedisText.Time(renewed);
+            }
+
+            if (attempt > 1 || !TryGetRun(jobId, leaseToken, out var run))
+            {
+                return null;
+            }
+
+            var recreation = await RecreateRunAsync(database, now, leaseToken, run, RedisText.Microseconds(leaseDuration), ct).ConfigureAwait(false);
+            if (recreation.Deadline is { } deadline)
+            {
+                return RedisText.Time(deadline);
+            }
+
+            if (!recreation.Present)
+            {
+                return null;
+            }
+        }
     }
 
     /// <inheritdoc/>

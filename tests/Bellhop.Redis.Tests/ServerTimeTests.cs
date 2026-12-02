@@ -316,6 +316,9 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         ["reset-record, an acknowledgement of the reset recorded"] = (RedisScripts.ResetRecord,
             (db, p) => db.HashSetAsync(p + Reset, [new("state", "unacknowledged"), new("reset", "5")]),
             [Reset], ["acknowledge", "5"], "4 element(s)"),
+        ["recreate-run, a run whose record a flush erased, while the marker is flagged"] = (RedisScripts.RecreateRun,
+            (db, p) => db.HashSetAsync(p + Generation, [new("marker", "9"), new("reconciling", "9"), new("last-reset", "9")]),
+            [.. RecreateKeys, Generation, Reset], [.. RecreateArguments, .. Seen(RecreateKeys)], "2 element(s)"),
         ["add-job-tag, tags changed since they were read"] = (RedisScripts.AddJobTag, async (db, p) =>
         {
             await ProcessingJob(db, p);
@@ -354,6 +357,26 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         db.HashSetAsync(prefix + "{_shared}:notifications", [new("token", LeaseToken), new("node", "node1"), new("expires", "9007199254740000"), new("tokens", "1")]);
 
     private const string AfterFrom = "16:1796193056000000" + "5:node1" + "2:13" + "~~~";
+
+    private static string[] RecreateKeys =>
+    [
+        Job1, Job1 + ":history", Job1 + ":entries", "{default}:leases", "{default}:state:processing", "{default}:queue:mail:working:node1",
+        "{_shared}:running", "{default}:long-running", "{default}:queues", "{default}:sequence", "{default}:jobs", "{default}:queue:mail:jobs",
+        "{default}:name:PlainJob:jobs", "{default}:state:awaiting", "{default}:state:enqueued", "{default}:state:cancelled",
+        "{default}:finished:cancelled", "{default}:enqueued", "{default}:batches:finished",
+    ];
+
+    // The 'run' call of Job1 as its claim read it under marker 5, its lease far ahead: no key, no occurrence and nothing
+    // to cancel; the fields at ARGV[35], the index entries at ARGV[54], the empty resolution block at ARGV[61].
+    private static RedisValue[] RecreateArguments =>
+    [
+        "run", Id1, "5", "5", "", "1", "2", "3", "35", "54", "13",
+        "9007199254740000", "60000000", "4", "5", "6", "7", "mail", "0", "8", "node1", "", "9", "10", "0", "0", "0", "0", "", "0", "0", AfterFrom, "61",
+        "9", "seq", "1", "name", "PlainJob", "queue", "mail", "priority", "0", "claims", "1", "lease-owner", "node1", "lease-token", Token1,
+        "attempt", "1", "max-attempts", "3",
+        "3", "11", "jobs", "12", "queue:mail:jobs", "13", "name:PlainJob:jobs",
+        "0", "14", "15", "16", "17", "18", "19", "604800", "{default}:wake", Prefix, "0", "0",
+    ];
 
     private static string[] CancelKeys =>
     [

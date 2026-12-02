@@ -133,6 +133,13 @@ internal static class RedisScripts
     /// </summary>
     public static RedisScript ResetRecord { get; } = Load("reset-record");
 
+    /// <summary>
+    /// Re-creates the record of a run a reset erased, for the run's lease renewal or progress write, cancelling a job that
+    /// took its unique key during the pause. It spans the shared tag: the run counts again in the store-wide running counts
+    /// and concurrency counters.
+    /// </summary>
+    public static RedisScript RecreateRun { get; } = Load("recreate-run", spansSharedTag: true, GenerationPart, Resolve, Outcome, Cancel);
+
     /// <summary>Removes expired miss records.</summary>
     public static RedisScript RemoveMisses { get; } = Load("remove-misses");
 
@@ -157,7 +164,7 @@ internal static class RedisScripts
         MigrateLayout, ReleaseMigrationLock, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, RemoveJobs,
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
         SetIndexEntry, AddJobTag, CountJobs, WriteRecurring, DecideOccurrences, RemoveMisses, NotificationLease, PublishNotificationRules,
-        WriteNotificationDelivery, EvaluateNotificationRule, Generation, ResetRecord,
+        WriteNotificationDelivery, EvaluateNotificationRule, Generation, ResetRecord, RecreateRun,
     ];
 
     private static RedisScript Load(string name, bool spansSharedTag = false, params string[] parts)

@@ -404,8 +404,18 @@ internal sealed partial class RedisJobStore
             call.Add(value);
         }
 
-        var entries = new List<string> { RedisKeys.AllJobsEntry, RedisKeys.QueueJobsEntry(job.Queue), RedisKeys.NameJobsEntry(job.Name) };
-        entries.AddRange(job.Tags.Select(tag => RedisKeys.IndexEntry(IJobIndex.TagIndex, tag)));
+        AddIndexEntries(call, job.Queue, job.Name, job.Tags, correlation);
+        call.Add(call.Key(_keys.Queues));
+    }
+
+    /// <summary>
+    /// Adds the index entries a job is filed under when it is created, as Scripts/Parts/create.lua reads them: their
+    /// number, then each one's KEYS position and its name in the job's entries set.
+    /// </summary>
+    private void AddIndexEntries(ScriptCall call, string queue, string name, IEnumerable<string> tags, string? correlation)
+    {
+        var entries = new List<string> { RedisKeys.AllJobsEntry, RedisKeys.QueueJobsEntry(queue), RedisKeys.NameJobsEntry(name) };
+        entries.AddRange(tags.Select(tag => RedisKeys.IndexEntry(IJobIndex.TagIndex, tag)));
         if (correlation is not null)
         {
             entries.Add(RedisKeys.IndexEntry(IJobIndex.CorrelationIdIndex, correlation));
@@ -417,8 +427,6 @@ internal sealed partial class RedisJobStore
             call.Add(call.Key(_keys.Namespace(entry)));
             call.Add(entry);
         }
-
-        call.Add(call.Key(_keys.Queues));
     }
 
     /// <summary>The record's extension: what the job continues, as the store read it, and its place in a batch.</summary>

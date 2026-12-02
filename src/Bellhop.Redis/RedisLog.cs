@@ -146,6 +146,20 @@ internal static partial class RedisLog
             "an operator, and no longer keeps it to write its record again.")]
     public static partial void StoreResetAcknowledged(ILogger logger, string @namespace, DateTimeOffset resetAt);
 
+    [LoggerMessage(EventId = 4323, EventName = "RunRecordRecreated", Level = LogLevel.Warning,
+        Message = "The record of job {JobId}, which this node is running, was missing from the Redis store in the namespace " +
+            "{Namespace} after a reset. The run's lease renewal or progress write re-created it as Processing, with its " +
+            "lease, queue, concurrency key, unique key and recurring occurrence, so no second job is admitted beside it, " +
+            "and the run goes on. Its history before the reset, its batch, its parent and its progress were lost.")]
+    public static partial void RunRecordRecreated(ILogger logger, string jobId, string @namespace);
+
+    [LoggerMessage(EventId = 4324, EventName = "DuplicateCancelledAfterReset", Level = LogLevel.Warning,
+        Message = "Job {CancelledJobId} took the unique key of job {JobId}, which this node is running, while a reset of " +
+            "the Redis store in the namespace {Namespace} had erased job {JobId}'s record. Re-creating that record " +
+            "cancelled job {CancelledJobId} with reason DuplicateAfterReset: it was created while claims were paused and " +
+            "never ran. Enqueue it again once job {JobId} has finished if it is still wanted.")]
+    public static partial void DuplicateCancelledAfterReset(ILogger logger, string cancelledJobId, string jobId, string @namespace);
+
     [LoggerMessage(EventId = 4330, EventName = "WakeupNotPublished", Level = LogLevel.Warning,
         Message = "This node could not publish a Redis wake-up after a store write. The job store is not affected: other " +
             "nodes find the work it made available at their next poll, within PollInterval. The node goes on publishing " +
