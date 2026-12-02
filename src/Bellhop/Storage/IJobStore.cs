@@ -95,6 +95,8 @@ namespace Bellhop.Storage;
 /// <see cref="StoreNamespace.Default"/>.
 /// </para>
 /// </remarks>
+// Bellhop.Redis's RedisNotifyingJobStore wakes nodes from each write's result: a member that comes to move jobs into
+// Enqueued, or to change what may admit claims, must be added to its publishes too, or those jobs wait for a poll.
 public interface IJobStore : IJobIndex
 {
     /// <summary>

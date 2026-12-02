@@ -30,6 +30,7 @@ namespace Bellhop.Redis;
 /// publish starts after the inner call returned and is never awaited, so Redis never delays or fails a store call (see
 /// <see cref="RedisWakePublisher"/>). A run that ends while holding a concurrency key or a slot of a queue's limit
 /// publishes nothing, as the PostgreSQL store's NOTIFY does not either: the work it admits is found at the next poll.
+/// A store member that comes to move jobs into Enqueued, or to change what admits claims, must be added here too.
 /// </para>
 /// </remarks>
 internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDisposable
