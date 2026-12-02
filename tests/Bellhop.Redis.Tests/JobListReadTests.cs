@@ -4,8 +4,9 @@ using Bellhop.Storage;
 namespace Bellhop.Redis.Tests;
 
 /// <summary>
-/// What the Redis store reads of its jobs as a whole: a page of the jobs list reads one page of an index set and the
-/// page's job hashes, however many jobs there are; the counts by state and of recent outcomes, which go with their jobs;
+/// What the Redis store reads of its jobs as a whole: a page of the jobs list, filtered by state, queue, name or tag, and
+/// of a secondary index, reads one page of an index set and the page's job hashes, however many jobs there are, and
+/// never scans; the counts by state and of recent outcomes, which go with their jobs;
 /// the queue depths; and the longest wait of a queue that is not paused.
 /// </summary>
 public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
@@ -32,6 +33,68 @@ public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
         lines.Select(l => l.Command).Distinct().Should().BeSubsetOf(["ZRANGE", "HMGET", "ZCARD"], "a page reads index sets and job hashes only");
         lines.Where(l => l.Command == "ZRANGE").Should().OnlyContain(l => l.Arguments.Skip(4).SequenceEqual(PageOfFive));
         lines.Count(l => l.Command == "HMGET").Should().BeLessThanOrEqualTo(15, "the first page reads its five jobs, the filtered one at most two pages of the smaller set");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-66")]
+    [Trait("Req", "TECH-32")]
+    [Trait("Req", "TECH-54")]
+    [Trait("Req", "TECH-55")]
+    public async Task PagesOfEachFilterAndOfTheIndex_Over2000Jobs_ReadOnlyIndexEntriesBoundedByThePage_AndThePagesJobHashes()
+    {
+        const int jobs = 2_000;
+        const int size = 20;
+        var store = Scope.CreateStore();
+        for (var chunk = 0; chunk < jobs / 500; chunk++)
+        {
+            await store.CreateJobsAsync(
+                [.. Enumerable.Range(chunk * 500, 500).Select(i => new NewJob(i % 3 == 0 ? "OtherJob" : "PlainJob", "{}", $"q-{i % 4}", tags: [$"t-{i % 5}"]))],
+                "client",
+                Ct);
+        }
+
+        for (var i = 0; i < 50; i++)
+        {
+            (await store.ClaimJobAsync(new JobClaim("node-a", ["q-1"], ["PlainJob", "OtherJob"], Lease), Ct)).Should().NotBeNull();
+        }
+
+        var first = await PageAsync(store, new JobQuery(state: JobState.Enqueued), new JobIndexPage(size));
+        var second = await PageAsync(store, new JobQuery(state: JobState.Enqueued), new JobIndexPage(size, first.Page[^1].Id));
+        var reads = new[]
+        {
+            first,
+            second,
+            await PageAsync(store, new JobQuery(state: JobState.Processing), new JobIndexPage(size)),
+            await PageAsync(store, new JobQuery(queue: "q-2"), new JobIndexPage(size)),
+            await PageAsync(store, new JobQuery(names: ["OtherJob"]), new JobIndexPage(size)),
+            await PageAsync(store, new JobQuery(tag: "t-3"), new JobIndexPage(size)),
+            await PageAsync(store, new JobQuery(state: JobState.Enqueued, tag: "t-3"), new JobIndexPage(size)),
+        };
+        var index = await CallRecording.RecordAsync(Scope, async () =>
+        {
+            (await store.QueryAsync(IJobIndex.TagIndex, "t-4", new JobIndexPage(size), Ct)).Should().HaveCount(size);
+            (await store.CountAsync(IJobIndex.TagIndex, "t-4", Ct)).Should().Be(jobs / 5);
+        });
+
+        reads.Should().OnlyContain(r => r.Page.Count == size, "every filter has more than a page of jobs");
+        second.Page.Select(j => j.Id).Should().NotIntersectWith(first.Page.Select(j => j.Id));
+        foreach (var (page, lines) in reads)
+        {
+            var sent = CallRecording.Sent(lines);
+            sent.Select(l => l.Command).Distinct().Should().BeSubsetOf(["ZRANGE", "ZCARD", "ZSCORE", "HMGET"], "a page reads index sets and job hashes only");
+            sent.Where(l => l.Command == "ZRANGE").Should().OnlyContain(l => Limit(l) <= size, "each read of an index is bounded by the page");
+            sent.Where(l => l.Command == "HMGET").Select(l => l.Arguments[1]).Should().OnlyHaveUniqueItems().And.HaveCountLessThanOrEqualTo(2 * size);
+        }
+
+        foreach (var single in reads.Take(6))
+        {
+            CallRecording.Sent(single.Lines).Where(l => l.Command == "ZRANGE").Should().ContainSingle("one page of one index is one read of {0} entries, out of {1} jobs", size, jobs);
+            CallRecording.Sent(single.Lines).Count(l => l.Command == "HMGET").Should().Be(size, "the page's jobs are the hashes read");
+        }
+
+        var indexSent = CallRecording.Sent(index);
+        indexSent.Select(l => l.Command).Distinct().Should().BeSubsetOf(["ZRANGE", "ZRANGEBYSCORE", "ZCARD"]);
+        indexSent.Where(l => l.Command is "ZRANGE" or "ZRANGEBYSCORE").Should().ContainSingle().Which.Should().Match<MonitorLine>(l => Limit(l) == size);
     }
 
     [Fact]
@@ -91,6 +154,21 @@ public sealed class JobListReadTests(RedisServer server) : RedisTest(server)
         (await store.GetSchedulingLagAsync(Ct)).Should().BeGreaterThanOrEqualTo(TimeSpan.FromMinutes(2)).And.BeLessThan(TimeSpan.FromMinutes(3), "a paused queue's job does not lag");
         (await store.SetMaintenanceAsync(true, Ct)).Should().BeTrue();
         (await store.GetSchedulingLagAsync(Ct)).Should().Be(TimeSpan.Zero);
+    }
+
+    private async Task<(IReadOnlyList<JobSummary> Page, IReadOnlyList<AttributedLine> Lines)> PageAsync(RedisJobStore store, JobQuery query, JobIndexPage page)
+    {
+        IReadOnlyList<JobSummary> read = [];
+        var lines = await CallRecording.RecordAsync(Scope, async () => read = await store.QueryJobsAsync(query, page, Ct));
+        return (read, lines);
+    }
+
+    // The count of a ZRANGE or ZRANGEBYSCORE ... LIMIT offset count, which every read of an index has.
+    private static long Limit(MonitorLine line)
+    {
+        var at = line.Arguments.ToList().FindIndex(a => a.Equals("LIMIT", StringComparison.OrdinalIgnoreCase));
+        at.Should().BePositive($"{line.Text} is bounded by LIMIT");
+        return long.Parse(line.Arguments[at + 2], System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static async Task<JobId> RunAsync(RedisJobStore store, bool succeed)
