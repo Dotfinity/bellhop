@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -22,6 +23,7 @@ internal sealed class RedisTestScope : IAsyncDisposable
 
     private readonly RedisServer _server;
     private readonly List<IAsyncDisposable> _owned = [];
+    private readonly ConcurrentQueue<long> _offsets = new([0]);
     private int _start;
     private int _connections;
 
@@ -40,6 +42,15 @@ internal sealed class RedisTestScope : IAsyncDisposable
     public string Stem { get; }
 
     public RedisServer Server => _server;
+
+    /// <summary>The offset every store of the scope adds to the server's clock: time passes for them only through it.</summary>
+    public RedisTimeOffset TimeOffset { get; } = new();
+
+    /// <summary>
+    /// Lets <paramref name="time"/> pass for every store of the scope, by moving their shared offset; the recording
+    /// checks accept ARGV[1] at every offset the scope has used.
+    /// </summary>
+    public void PassTime(TimeSpan time) => _offsets.Enqueue(TimeOffset.Advance(time));
 
     /// <summary>
     /// A scope with a prefix of its own, or with the default prefix, whose keys are removed first: a test on the default
@@ -83,12 +94,14 @@ internal sealed class RedisTestScope : IAsyncDisposable
         TimeProvider? clock = null,
         ILoggerFactory? loggerFactory = null,
         string? settings = null) =>
-        Own(new RedisJobStore(new RedisConnection(ConnectionString(settings)), Options(), clock ?? new FakeTimeProvider(), loggerFactory ?? NullLoggerFactory.Instance, namespaceName));
+        Own(new RedisJobStore(
+            new RedisConnection(ConnectionString(settings)), Options(), clock ?? new FakeTimeProvider(), loggerFactory ?? NullLoggerFactory.Instance, namespaceName, TimeOffset));
 
     /// <summary>A store under the scope's prefix on the given multiplexer, which it borrows; disposed with the scope.</summary>
     public RedisJobStore CreateStore(
         IConnectionMultiplexer multiplexer, string namespaceName = StoreNamespace.Default, TimeProvider? clock = null, ILoggerFactory? loggerFactory = null) =>
-        Own(new RedisJobStore(new RedisConnection(multiplexer), Options(), clock ?? new FakeTimeProvider(), loggerFactory ?? NullLoggerFactory.Instance, namespaceName));
+        Own(new RedisJobStore(
+            new RedisConnection(multiplexer), Options(), clock ?? new FakeTimeProvider(), loggerFactory ?? NullLoggerFactory.Instance, namespaceName, TimeOffset));
 
     /// <summary>The store options with the scope's prefix.</summary>
     public RedisStoreOptions Options() => new() { KeyPrefix = Prefix };
@@ -122,7 +135,7 @@ internal sealed class RedisTestScope : IAsyncDisposable
     public async Task<IReadOnlyList<string>> ViolationsAsync()
     {
         var end = await _server.SyncAsync();
-        var violations = RecordingChecks.Violations(Window(end), IsScopes, Rules(Prefix), await ListedNamesAsync()).ToList();
+        var violations = RecordingChecks.Violations(Window(end), IsScopes, Rules(Prefix, [.. _offsets]), await ListedNamesAsync()).ToList();
         var keys = new List<(string, string)>();
         foreach (var key in await KeysAsync())
         {
@@ -133,13 +146,18 @@ internal sealed class RedisTestScope : IAsyncDisposable
         return violations;
     }
 
-    /// <summary>The rules of the store's scripts and layout, for keys under <paramref name="prefix"/>.</summary>
-    public static RecordingRules Rules(string prefix) =>
+    /// <summary>
+    /// The rules of the store's scripts and layout, for keys under <paramref name="prefix"/>, with the time offsets the
+    /// stores used: zero only when none are given.
+    /// </summary>
+    public static RecordingRules Rules(string prefix, IReadOnlyCollection<long>? timeOffsets = null) =>
         new(
             prefix,
             KeyLayout.Document,
             RedisScripts.All.ToDictionary(s => s.Sha1, s => s.Source, StringComparer.Ordinal),
-            name => name.EndsWith(ApplicationSuffix, StringComparison.Ordinal));
+            name => name.EndsWith(ApplicationSuffix, StringComparison.Ordinal),
+            RedisScripts.All.Where(s => s.SpansSharedTag).Select(s => s.Sha1).ToHashSet(StringComparer.Ordinal),
+            timeOffsets);
 
     public async ValueTask DisposeAsync()
     {

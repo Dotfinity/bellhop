@@ -14,8 +14,8 @@ namespace Bellhop.Redis;
 /// </summary>
 /// <remarks>
 /// docs/redis-key-layout.md holds the rules every script follows: ARGV[1] is the time of the store call, read once
-/// from the server with TIME; every key the script touches is in KEYS, and all of them share one hash tag; numbers are
-/// decimal strings.
+/// from the server with TIME; every key the script touches is in KEYS, and all of them share one hash tag, but for a
+/// script declared to span the shared tag, whose KEYS may also hold store-wide keys; numbers are decimal strings.
 /// </remarks>
 internal sealed class RedisScript
 {
@@ -27,9 +27,14 @@ internal sealed class RedisScript
     /// <summary>Creates a script from its source, whose line endings become <c>\n</c> so its SHA1 is the same on every checkout.</summary>
     /// <param name="name">The script's file name, without <c>.lua</c>.</param>
     /// <param name="source">The Lua source.</param>
-    public RedisScript(string name, string source)
+    /// <param name="spansSharedTag">
+    /// Whether the script changes store-wide state atomically with a namespace's keys, so its KEYS may hold keys of the
+    /// shared tag besides those of one namespace.
+    /// </param>
+    public RedisScript(string name, string source, bool spansSharedTag = false)
     {
         Name = name;
+        SpansSharedTag = spansSharedTag;
         Source = source.ReplaceLineEndings("\n");
 #pragma warning disable CA5350 // Redis names a cached script by the SHA1 of its source; nothing here relies on SHA1 for security.
         _hash = [.. SHA1.HashData(Encoding.UTF8.GetBytes(Source))];
@@ -42,6 +47,12 @@ internal sealed class RedisScript
 
     public string Source { get; }
 
+    /// <summary>
+    /// Whether the script's KEYS may hold keys of two hash tags: one namespace's and <see cref="RedisKeys.SharedTag"/>.
+    /// On a single primary such a call is atomic like any other; on Redis Cluster the two tags are two slots.
+    /// </summary>
+    public bool SpansSharedTag { get; }
+
     /// <summary>The SHA1 of <see cref="Source"/> as 40 lowercase hex digits: the name EVALSHA calls the script by.</summary>
     public string Sha1 { get; }
 
@@ -53,10 +64,13 @@ internal sealed class RedisScript
     /// <param name="now">The store call's time, in microseconds since the Unix epoch, which the script gets as ARGV[1].</param>
     /// <param name="arguments">The script's other arguments, ARGV[2] on.</param>
     /// <returns>The script's reply.</returns>
-    /// <exception cref="ArgumentException">No key is given, or the keys do not share one hash tag.</exception>
+    /// <exception cref="ArgumentException">
+    /// No key is given, or the keys do not share one hash tag, or, for a script that spans the shared tag, they hold a
+    /// tag other than one namespace's and the shared one.
+    /// </exception>
     public async Task<RedisResult> EvaluateAsync(IDatabaseAsync database, RedisKey[] keys, long now, params RedisValue[] arguments)
     {
-        RequireOneHashTag(keys);
+        RequireHashTags(keys);
         var values = new RedisValue[arguments.Length + 1];
         values[0] = now.ToString(CultureInfo.InvariantCulture);
         arguments.CopyTo(values, 1);
@@ -75,22 +89,33 @@ internal sealed class RedisScript
         }
     }
 
-    // A script's keys must be in one Cluster slot; one hash tag guarantees it on every topology.
-    private void RequireOneHashTag(RedisKey[] keys)
+    // A script's keys must be in one Cluster slot; one hash tag guarantees it on every topology. A spanning script's
+    // keys may be in two: one namespace's tag and the shared one.
+    private void RequireHashTags(RedisKey[] keys)
     {
         if (keys.Length == 0)
         {
             throw new ArgumentException($"The script {Name} is called with no key; every key a script touches is in its KEYS.", nameof(keys));
         }
 
-        var first = (string?)keys[0];
-        var tag = RedisKeys.HashTag(first.AsSpan());
+        string? namespaceTag = null;
         foreach (var key in keys)
         {
-            if (!RedisKeys.HashTag(((string?)key).AsSpan()).SequenceEqual(tag))
+            var tag = RedisKeys.HashTag(((string?)key).AsSpan());
+            if (SpansSharedTag && tag.SequenceEqual(RedisKeys.SharedTag))
+            {
+                continue;
+            }
+
+            if (namespaceTag is null)
+            {
+                namespaceTag = tag.ToString();
+            }
+            else if (!tag.SequenceEqual(namespaceTag))
             {
                 throw new ArgumentException(
-                    $"The script {Name} is called with keys of different hash tags ({keys[0]} and {key}); all keys of one call share one.",
+                    $"The script {Name} is called with keys of different hash tags ({keys[0]} and {key}); all keys of one call share one" +
+                    (SpansSharedTag ? $", besides the shared tag {RedisKeys.SharedTag}." : "."),
                     nameof(keys));
             }
         }

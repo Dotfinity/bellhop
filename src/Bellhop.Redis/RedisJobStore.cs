@@ -49,6 +49,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     private readonly RedisKeys _keys;
     private readonly string _keyPrefix;
     private readonly TimeProvider _timeProvider;
+    private readonly RedisTimeOffset _timeOffset;
     private readonly ILogger _logger;
     private int _disposed;
 
@@ -58,6 +59,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     /// <param name="timeProvider">Paces the wait for the migration lock.</param>
     /// <param name="loggerFactory">Creates the store's logger.</param>
     /// <param name="namespaceName">The namespace the store works in.</param>
+    /// <param name="timeOffset">What the store adds to the server's clock: none when null, as in production.</param>
     /// <exception cref="ArgumentException"><paramref name="namespaceName"/> is not a valid namespace.</exception>
     /// <exception cref="OptionsValidationException">An option is not valid.</exception>
     public RedisJobStore(
@@ -65,7 +67,8 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
         RedisStoreOptions options,
         TimeProvider timeProvider,
         ILoggerFactory loggerFactory,
-        string namespaceName = StoreNamespace.Default)
+        string namespaceName = StoreNamespace.Default,
+        RedisTimeOffset? timeOffset = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(options);
@@ -88,6 +91,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
         _keyPrefix = options.KeyPrefix;
         _keys = new RedisKeys(options.KeyPrefix, namespaceName);
         _timeProvider = timeProvider;
+        _timeOffset = timeOffset ?? new RedisTimeOffset();
         _logger = loggerFactory.CreateLogger<RedisJobStore>();
     }
 
@@ -216,8 +220,9 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     }
 
     /// <summary>
-    /// The server's clock in microseconds since the Unix epoch, read with one TIME from the server that owns
-    /// <paramref name="route"/>'s hash slot: the server that runs the scripts on that slot's keys.
+    /// The store's time in microseconds since the Unix epoch: the server's clock, read with one TIME from the server that
+    /// owns <paramref name="route"/>'s hash slot (the server that runs the scripts on that slot's keys), plus the time
+    /// offset, which is zero but in tests.
     /// </summary>
     private async Task<long> ReadServerTimeAsync(RedisKey route, CancellationToken ct)
     {
@@ -232,7 +237,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
                 $"The Redis server answered TIME with {reply}, not with its time in seconds and microseconds, so the store cannot read its clock.");
         }
 
-        return (seconds * 1_000_000) + microseconds;
+        return (seconds * 1_000_000) + microseconds + _timeOffset.Microseconds;
     }
 
     /// <summary>The layout version in the store hash; 0 when it holds none.</summary>

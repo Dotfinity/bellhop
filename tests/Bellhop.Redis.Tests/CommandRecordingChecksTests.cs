@@ -82,6 +82,69 @@ public sealed class CommandRecordingChecksTests
         Check(lines).Should().BeEmpty();
     }
 
+    [Theory]
+    [Trait("Req", "TECH-58")]
+    [InlineData("{default}", true, true)]
+    [InlineData("{default}", false, false)]
+    [InlineData("{billing}", true, true)]
+    public void ScriptWithKeysOfANamespaceAndTheSharedTag_PassesOnlyWhenDeclaredToSpanIt(string tag, bool declared, bool passes)
+    {
+        var lines = Migration();
+        var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
+        var spanning = Prefix + tag + ":job:1";
+        lines[evalsha] = MonitorLine.Of(lines[evalsha].Microseconds, Store, "EVALSHA", MigrateSha, "3", StoreHash, Lock, spanning, Now, Token, "0", "1");
+        var rules = declared ? Rules with { SpanningScripts = new HashSet<string>(StringComparer.Ordinal) { MigrateSha } } : Rules;
+
+        var violations = RecordingChecks.Violations(lines, n => n.StartsWith("store-", StringComparison.Ordinal), rules);
+
+        if (passes)
+        {
+            violations.Should().BeEmpty("a spanning script may touch one namespace's keys and the shared ones");
+        }
+        else
+        {
+            violations.Should().ContainSingle().Which.Should().StartWith("TECH-58: the script's KEYS have different hash tags");
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-58")]
+    public void SpanningScript_WithKeysOfTwoNamespaces_Fails()
+    {
+        var lines = Migration();
+        var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
+        lines[evalsha] = MonitorLine.Of(
+            lines[evalsha].Microseconds, Store, "EVALSHA", MigrateSha, "4", StoreHash, Lock, Prefix + "{default}:job:1", Prefix + "{billing}:job:2", Now, Token, "0", "1");
+        var rules = Rules with { SpanningScripts = new HashSet<string>(StringComparer.Ordinal) { MigrateSha } };
+
+        RecordingChecks.Violations(lines, n => n.StartsWith("store-", StringComparison.Ordinal), rules)
+            .Should().ContainSingle().Which.Should().StartWith("TECH-58: the script's KEYS have different hash tags");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-59")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ArgvOneAheadOfTheTime_PassesOnlyByAnOffsetTheTestsStoresUsed(bool used)
+    {
+        const long Offset = 3_600_000_000;
+        var lines = Migration();
+        var evalsha = lines.FindIndex(l => l.Command == "EVALSHA");
+        lines[evalsha] = MonitorLine.Of(lines[evalsha].Microseconds, Store, "EVALSHA", MigrateSha, "2", StoreHash, Lock, Time(T + 5999 + Offset), Token, "0", "1");
+        var rules = RedisTestScope.Rules(Prefix, used ? [0, Offset] : [0, Offset + 1_000_000]);
+
+        var violations = RecordingChecks.Violations(lines, n => n.StartsWith("store-", StringComparison.Ordinal), rules);
+
+        if (used)
+        {
+            violations.Should().BeEmpty("ARGV[1] is the TIME reply plus the offset the stores added");
+        }
+        else
+        {
+            violations.Should().ContainSingle().Which.Should().StartWith("TECH-59: ARGV[1] is");
+        }
+    }
+
     [Fact]
     [Trait("Req", "TECH-61")]
     public void SecondEvalOfTheSameCall_AfterOneEvalsha_Fails()

@@ -16,6 +16,9 @@ namespace Bellhop.Redis.Tests.TestSupport;
 /// </remarks>
 internal static class RecordingChecks
 {
+    /// <summary>The hash tag of the store-wide keys.</summary>
+    public const string SharedTag = "_shared";
+
     /// <summary>The key the client library reads as it connects, to break ties between primaries.</summary>
     public const string TieBreakerKey = "__Booksleeve_TieBreak";
 
@@ -347,18 +350,30 @@ internal static class RecordingChecks
             return;
         }
 
+        var sha = line.Command == "EVALSHA"
+            ? line.Arguments[1].ToLowerInvariant()
+            : Sha1Of(line.Bytes[1]);
+        if (!rules.Scripts.ContainsKey(sha))
+        {
+            fail($"TECH-61: the script {sha} is not one of the store's.");
+        }
+
+        // One tag, or two for a script declared to span the shared tag: a namespace's and the shared one.
+        var tags = keys.Select(HashSlots.Tag).Distinct(StringComparer.Ordinal).ToList();
         if (keys.Count == 0)
         {
             fail("TECH-58: a script is called with no KEYS; every key it touches is declared.");
         }
-        else if (keys.Select(HashSlots.Tag).Distinct(StringComparer.Ordinal).Count() > 1)
+        else if (tags.Count > 1 && !(tags.Count == 2 && tags.Contains(SharedTag) && rules.SpanningScripts?.Contains(sha) == true))
         {
             fail($"TECH-58: the script's KEYS have different hash tags: {string.Join(", ", keys)}.");
         }
 
-        // ARGV[1] is the store call's time, read with a TIME on the same connection before the call. Calls of several
-        // store calls may interleave on one connection, so it is the reply of any earlier TIME there, not of the last.
+        // ARGV[1] is the store call's time, read with a TIME on the same connection before the call, plus an offset the
+        // test's stores added to it. Calls of several store calls may interleave on one connection, so it is the reply of
+        // any earlier TIME there, not of the last.
         var time = line.Arguments.Count > 3 + keys.Count ? line.Arguments[3 + keys.Count] : null;
+        var offsets = rules.TimeOffsets ?? [0];
         if (time is null || !Regex.IsMatch(time, "^[0-9]+$") || !long.TryParse(time, NumberStyles.None, CultureInfo.InvariantCulture, out var now))
         {
             fail($"TECH-59: ARGV[1] is \"{time}\", not the call's time as a decimal string of microseconds.");
@@ -367,17 +382,9 @@ internal static class RecordingChecks
         {
             fail("TECH-59: no TIME was sent on the connection before the script call.");
         }
-        else if (now > line.Microseconds || !times.Any(t => Math.Abs(now - t) <= TimeSlackMicroseconds))
+        else if (!offsets.Any(offset => now - offset <= line.Microseconds && times.Any(t => Math.Abs(now - offset - t) <= TimeSlackMicroseconds)))
         {
-            fail($"TECH-59: ARGV[1] is {now}, not the reply of a TIME sent on the connection before the call (TIME at {string.Join(", ", times)}).");
-        }
-
-        var sha = line.Command == "EVALSHA"
-            ? line.Arguments[1].ToLowerInvariant()
-            : Sha1Of(line.Bytes[1]);
-        if (!rules.Scripts.ContainsKey(sha))
-        {
-            fail($"TECH-61: the script {sha} is not one of the store's.");
+            fail($"TECH-59: ARGV[1] is {now}, not the reply of a TIME sent on the connection before the call (TIME at {string.Join(", ", times)}) plus an offset of the test's stores ({string.Join(", ", offsets)}).");
         }
 
         // An EVAL answers one earlier EVALSHA of the same script, KEYS and ARGV on the connection, which got NOSCRIPT;
