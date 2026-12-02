@@ -126,6 +126,43 @@ internal sealed class RedisTestScope : IAsyncDisposable
     /// <summary>The namespace's generation hash under the scope's prefix.</summary>
     public RedisKey GenerationKey(string namespaceName = StoreNamespace.Default) => $"{Prefix}{{{namespaceName}}}:generation";
 
+    /// <summary>The namespace's reset record under the scope's prefix.</summary>
+    public RedisKey ResetKey(string namespaceName = StoreNamespace.Default) => $"{Prefix}{{{namespaceName}}}:reset";
+
+    /// <summary>The namespace's reset record as the server holds it now, read on the admin connection.</summary>
+    public async Task<ResetHash> ResetAsync(string namespaceName = StoreNamespace.Default) =>
+        await ResetHash.ReadAsync(_server.AdminDatabase, ResetKey(namespaceName));
+
+    /// <summary>
+    /// Writes the namespace's reset record as given, on the admin connection, as a restore or a later reset would leave
+    /// it; <see cref="ResetHash.None"/> removes it.
+    /// </summary>
+    public async Task WriteResetAsync(ResetHash record, string namespaceName = StoreNamespace.Default)
+    {
+        var key = ResetKey(namespaceName);
+        await _server.AdminDatabase.KeyDeleteAsync(key);
+        var fields = new List<HashEntry>();
+        if (record.State is { } state)
+        {
+            fields.Add(new("state", state));
+        }
+
+        if (record.Reset is { } reset)
+        {
+            fields.Add(new("reset", reset));
+        }
+
+        if (record.AcknowledgedAt is { } at)
+        {
+            fields.Add(new("acknowledged-at", at));
+        }
+
+        if (fields.Count > 0)
+        {
+            await _server.AdminDatabase.HashSetAsync(key, [.. fields]);
+        }
+    }
+
     /// <summary>The server's connection string with a client name of the scope's own, new at each call.</summary>
     /// <param name="settings">More settings, such as <c>defaultDatabase=0</c>, appended as they are.</param>
     public string ConnectionString(string? settings = null) => ConnectionString(settings, "");

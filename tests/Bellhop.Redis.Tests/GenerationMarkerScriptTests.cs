@@ -34,6 +34,8 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
     [Theory]
     [Trait("Req", "REQ-507")]
     [Trait("Req", "REQ-526")]
+    [Trait("Req", "REQ-523")]
+    [Trait("Req", "TECH-130")]
     [MemberData(nameof(OperationsAndLosses))]
     public async Task AWorkersScript_ThatFindsTheMarkerMissingOrOlder_AfterItsNodeSawOne_ReplacesItInTheSameCall_AndItsEffectWaits(string operation, string loss)
     {
@@ -60,12 +62,19 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
         (reset.EventId.Name, reset.Level).Should().Be(("StoreWasReset", LogLevel.Error));
         reset.Value("LastSeen").Should().Be(seen);
         reset.Value("Marker").Should().Be(callTime);
+        var recorded = ResetWrites(lines);
+        recorded.Select(l => l.Line.Command).Should().Equal("HSET", "HDEL");
+        recorded.Should().AllSatisfy(l => l.Parent.Should().Be(write.Parent, "the reset is recorded in the same script call as the replacement"));
+        recorded[0].Line.Arguments.Skip(2).Should().Equal("state", "unacknowledged", "reset", callTime.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        (await Scope.ResetAsync()).Should().Be(ResetHash.Unacknowledged(callTime));
         await ShouldHaveWaitedAsync(operation, helper, prepared);
     }
 
     [Theory]
     [Trait("Req", "REQ-528")]
     [Trait("Req", "REQ-526")]
+    [Trait("Req", "REQ-523")]
+    [Trait("Req", "TECH-130")]
     [MemberData(nameof(AllOperations))]
     public async Task AWorkersScript_ThatFindsTheMarkerMissing_OnANodeThatSawNone_WritesTheFirstMarkerInTheSameCall_AndItsEffectWaits(string operation)
     {
@@ -86,6 +95,7 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
         store.Readiness.State.Should().Be(RedisStoreState.Reconciling);
         var initialised = logs.Entries.Where(e => e.EventId.Id is >= 4315 and <= 4318).Should().ContainSingle().Which;
         (initialised.EventId.Name, initialised.Level).Should().Be(("StoreInitialised", LogLevel.Information));
+        ResetWrites(lines).Should().BeEmpty("a first marker records no reset");
         (await Scope.KeysAsync()).Should().NotContain(k => k.EndsWith(":reset", StringComparison.Ordinal), "a new server records no unacknowledged reset");
         await ShouldHaveWaitedAsync(operation, helper, prepared);
     }
@@ -96,6 +106,7 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
     [Trait("Req", "REQ-526")]
     [Trait("Req", "REQ-40")]
     [Trait("Req", "SCN-506")]
+    [Trait("Req", "REQ-523")]
     [MemberData(nameof(OperationsAndPauses))]
     public async Task AScriptOfANodeWithoutTheWorker_WritesNoMarker_AndWhileTheMarkerIsMissingOrFlagged_ItsEffectWaits(string operation, string loss)
     {
@@ -114,6 +125,7 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
         var lines = await CallRecording.RecordAsync(Scope, () => ActAsync(operation, client, prepared));
 
         GenerationWrites(lines).Should().BeEmpty("only a worker writes the marker");
+        ResetWrites(lines).Should().BeEmpty("nor the reset record");
         (await Scope.GenerationAsync()).Should().Be(lost);
         client.Readiness.State.Should().Be(RedisStoreState.Ready, "a client never starts a reconciliation");
         logs.Entries.Where(e => e.EventId.Id is >= 4315 and <= 4318).Should().BeEmpty();
@@ -271,6 +283,12 @@ public sealed class GenerationMarkerScriptTests(RedisServer server) : RedisTest(
         write.Parent.Should().BeGreaterThanOrEqualTo(0, "the write is a script's");
         CallRecording.ScriptName(lines[write.Parent].Line).Should().Be(ScriptOf(operation), "the script whose read found the marker wrote it");
         return write;
+    }
+
+    private List<AttributedLine> ResetWrites(IReadOnlyList<AttributedLine> lines)
+    {
+        var key = Scope.ResetKey().ToString();
+        return [.. lines.Where(l => l.Line.IsLua && CallRecording.WriteCommands.Contains(l.Line.Command) && l.Line.Arguments.Count > 1 && l.Line.Arguments[1] == key)];
     }
 
     private List<AttributedLine> GenerationWrites(IReadOnlyList<AttributedLine> lines)
