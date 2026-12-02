@@ -35,8 +35,11 @@ local max = tonumber(ARGV[9])
 local deliveries = {}
 local more = 0
 
-if ARGV[11] == '1' and not redis.call('HGET', KEYS[1], 'rates') then
-  redis.call('HSET', KEYS[1], 'rates', now)
+-- Notes that failure rates are counted from now on; called once the call is known not to answer STALE.
+local function countRates()
+  if ARGV[11] == '1' and not redis.call('HGET', KEYS[1], 'rates') then
+    redis.call('HSET', KEYS[1], 'rates', now)
+  end
 end
 
 -- Fires the rule for the subject of an event whose mark, at KEYS position mk with the score given, the rule's name has
@@ -56,6 +59,7 @@ if ARGV[3] == 'events' then
   local stored = redis.call('HGET', KEYS[15], ARGV[4])
   local logs = tonumber(ARGV[p])
   if ARGV[5] == '' then
+    countRates()
     if stored then
       return { 0, {}, 0 }
     end
@@ -73,6 +77,7 @@ if ARGV[3] == 'events' then
   if stored ~= ARGV[5] then
     return 'STALE'
   end
+  countRates()
 
   local version, events, starts, nodesAt, nodesNode = string.match(stored, '^(%d+):(%d+):(%d+):(%-?%d+):(.*)$')
   p = p + 1
@@ -132,6 +137,7 @@ if ARGV[3] == 'events' then
 
   redis.call('HSET', KEYS[15], ARGV[4], version .. ':' .. events .. ':' .. starts .. ':' .. nodesAt .. ':' .. nodesNode)
 else
+  countRates()
   p = p + 2
 end
 

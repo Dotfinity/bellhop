@@ -80,6 +80,26 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         runs[1].Keys.Should().Equal(runs[0].Keys, "the second run wrote what the first did");
     }
 
+    public static TheoryData<string> StaleCases => new(Cases.Where(c => c.Value.Reply == "STALE").Select(c => c.Key));
+
+    // The store reads again after STALE and runs the script once more on what it read, so the first run must not have
+    // written anything.
+    [Theory]
+    [Trait("Req", "TECH-57")]
+    [MemberData(nameof(StaleCases))]
+    public async Task Script_ThatAnswersStale_HasChangedNothing(string name)
+    {
+        var (script, setUp, keys, arguments, _) = Cases[name];
+        var multiplexer = await Scope.ConnectAsync();
+        await setUp(Server.AdminDatabase, Scope.Prefix);
+        var before = await SnapshotAsync();
+
+        var reply = await script.EvaluateAsync(multiplexer.GetDatabase(0), [.. keys.Select(k => (RedisKey)(Scope.Prefix + k))], await TimeAsync(multiplexer), arguments);
+
+        reply.ToString().Should().Be("STALE");
+        (await SnapshotAsync()).Should().Equal(before);
+    }
+
     [Fact]
     [Trait("Req", "TECH-59")]
     public void EveryScript_HasADeterminismCase()
@@ -280,7 +300,7 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             await db.HashSetAsync(p + "{_shared}:alert-versions", "12:dead-letters1:0~~", "1:6:6:1796192756000000:");
         }, [.. NotificationKeys, "{_shared}:alert-versions", "{_shared}:alert-events:dead-letters", "{_shared}:alert-readers:dead-letters",
                 "{_shared}:alert-marks:dead-letters"],
-            [LeaseToken, "events", "12:dead-letters1:0~~", "1:4:4:1796192756000000:", "dead-letters", "1796193656000000", "1000", "1000", "1796192756000000", "",
+            [LeaseToken, "events", "12:dead-letters1:0~~", "1:4:4:1796192756000000:", "dead-letters", "1796193656000000", "1000", "1000", "1796192756000000", "1",
                 "1", "e", "16", "17", "18", "5", "0", "0", "0"], "STALE"),
         ["add-job-tag, tags changed since they were read"] = (RedisScripts.AddJobTag, async (db, p) =>
         {
