@@ -21,6 +21,7 @@ public sealed class ClockSkewTests(DemoApps apps)
     [Trait("Req", "NFR-4")]
     [Trait("Req", "REQ-26")]
     [Trait("Req", "INV-105")]
+    [Trait("Req", "NFR-57")]
     public async Task ANodeWhoseClockIsSkewedFromTheDatabase_WarnsNamingTheSkew_WhileClaimsDueTimesAndLeasesFollowTheDatabaseClock(int databaseAheadSeconds)
     {
         var offset = TimeSpan.FromSeconds(databaseAheadSeconds);

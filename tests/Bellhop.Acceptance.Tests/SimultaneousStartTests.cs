@@ -1,5 +1,6 @@
 using System.Globalization;
 using Bellhop.Jobs;
+using Bellhop.Storage;
 
 namespace Bellhop.Acceptance.Tests;
 
@@ -17,6 +18,8 @@ public sealed class SimultaneousStartTests(DemoApps apps)
     [Trait("Req", "REQ-42")]
     [Trait("Req", "INV-200")]
     [Trait("Req", "INV-203")]
+    [Trait("Req", "NFR-57")]
+    [Trait("Req", "INV-103")]
     public async Task NodesStartedAtTheSameMomentOnAnEmptyDatabase_MigrateOnce_StoreTheRecurringJobOnce_AndGiveEachInstantOneOccurrence()
     {
         await using var cluster = await AcceptanceCluster.StartAsync(apps, "simultaneous-start");
@@ -82,6 +85,11 @@ public sealed class SimultaneousStartTests(DemoApps apps)
         var started = occurrences.Where(o => o.JobId is not null).Select(o => o.JobId!).ToList();
         started.Should().OnlyHaveUniqueItems("an occurrence starts one job");
         tickJobs.Should().BeSubsetOf(started, "each job of the recurring job is one occurrence's");
+        foreach (var job in tickJobs)
+        {
+            (await cluster.Rows.TransitionsAsync(job)).Count(t => t.Reason == JobTransitionReason.Claimed)
+                .Should().Be(1, "six nodes polling one queue start job {0} once", job);
+        }
         cluster.ShouldNotHaveLeakedSecrets();
     }
 }

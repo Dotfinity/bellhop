@@ -25,6 +25,7 @@ public sealed class NodeKilledMidJobTests(DemoApps apps)
     [Trait("Req", "REQ-132")]
     [Trait("Req", "SCN-102")]
     [Trait("Req", "INV-105")]
+    [Trait("Req", "NFR-57")]
     public async Task AJobWhoseNodeIsKilledMidRun_IsRecoveredByTheOtherNodeAsInterrupted_AndCompletesThere(string killed, string recovering)
     {
         await using var cluster = await AcceptanceCluster.StartAsync(apps, $"node-killed-{killed}-recovered-by-{recovering}");
