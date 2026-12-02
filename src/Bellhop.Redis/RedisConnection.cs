@@ -38,7 +38,7 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
     public RedisConnection(string connectionString)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
-        var configuration = ConfigurationOptions.Parse(connectionString);
+        var configuration = Parse(connectionString);
         if (configuration.DefaultDatabase is { } database && database != Database)
         {
             var named = database.ToString(CultureInfo.InvariantCulture);
@@ -51,6 +51,26 @@ internal sealed class RedisConnection : IAsyncDisposable, IDisposable
         }
 
         _configuration = configuration;
+    }
+
+    // StackExchange.Redis quotes what it could not read ("Keyword 'x' requires an integer value; the value 'y' ..."),
+    // and a password holding a comma reads as further keywords, so its message, and the exception that carries it, may
+    // hold part of the password: neither is kept.
+    private static ConfigurationOptions Parse(string connectionString)
+    {
+        try
+        {
+            return ConfigurationOptions.Parse(connectionString);
+        }
+        catch (ArgumentException)
+        {
+            throw new ArgumentException(
+                "The Redis connection string given to UseRedis cannot be read: StackExchange.Redis refused one of its " +
+                "keywords or values. Check it against StackExchange.Redis's configuration options: endpoints and " +
+                "keyword=value pairs separated by commas. (The connection string and the client's own message are not " +
+                "repeated here, as they may hold a password.)",
+                nameof(connectionString));
+        }
     }
 
     /// <summary>A connection over the application's multiplexer, which it never disposes. Does no I/O.</summary>
