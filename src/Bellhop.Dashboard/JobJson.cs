@@ -96,7 +96,7 @@ internal static class JobJson
 
         writer.WriteEndArray();
         writer.WriteBoolean("moreChildren", children.Count > maxChildren);
-        WriteRelations(writer, job, parent, batch);
+        WriteRelations(writer, job, parent, batch, texts);
         if (link is null)
         {
             writer.WriteNull("link");
@@ -113,7 +113,7 @@ internal static class JobJson
     }
 
     // The parent is written as the jobs list writes a job, so its progress shows only as the fraction there too.
-    private static void WriteRelations(Utf8JsonWriter writer, JobInfo job, JobInfo? parent, BatchInfo? batch)
+    private static void WriteRelations(Utf8JsonWriter writer, JobInfo job, JobInfo? parent, BatchInfo? batch, JobMasking texts)
     {
         WriteNullable(writer, "continuationCondition", job.ContinuationCondition is { } condition ? ContinuationConditionText.ToText(condition) : null);
         writer.WritePropertyName("parent");
@@ -135,7 +135,8 @@ internal static class JobJson
 
         writer.WriteStartObject("batch");
         writer.WriteString("id", batch.Id);
-        writer.WriteString("name", batch.Name);
+        // The application names a batch, and may name it after a member's values.
+        writer.WriteString("name", texts.Show(batch.Name));
         writer.WriteString("state", BatchStateText.ToText(batch.State));
         writer.WriteNumber("memberCount", batch.MemberCount);
         writer.WriteEndObject();

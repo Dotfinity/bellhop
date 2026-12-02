@@ -104,6 +104,28 @@ public sealed class DashboardUnmaskableTextTests
 
     [Theory]
     [Trait("Req", "INV-124")]
+    [Trait("Req", "REQ-317")]
+    [MemberData(nameof(UnmaskableJobs))]
+    public async Task ABatchsName_OfAJobWhoseSensitiveValuesCannotBeToldApart_IsReplacedByTheNotice_InTheDetailAndTheStream(
+        string what, string payload, bool contextWithoutTheType)
+    {
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await using var app = await DashboardAsync(store, contextWithoutTheType);
+        var name = $"export for {Key}";
+        var id = (await store.CreateBatchAsync(new NewBatch(name, [new NewJob(SensitiveJob.StoredName, payload, "default")], []), "client", Ct)).Members[0].JobId;
+
+        var detail = await DetailAsync(app, id);
+        await using var stream = await app.OpenJobStreamAsync(id);
+        var job = await stream.NextEventAsync("job");
+
+        Text(detail["batch"]!["name"]).Should().Be(Unmaskable, "the name could quote a value that cannot be told apart: {0}", what);
+        job.GetProperty("batch").GetProperty("name").GetString().Should().Be(Unmaskable, "the stream too: {0}", what);
+        (Text(detail["batch"]!["id"]), Text(detail["batch"]!["state"])).Should().Be((Text(detail["batchId"]), "open"), "the rest of the batch is shown");
+        SecretScan.Find(ResponseTexts.Of(detail.ToJsonString()) + ResponseTexts.Of(job.GetRawText()), Secrets).Should().BeEmpty(what);
+    }
+
+    [Theory]
+    [Trait("Req", "INV-124")]
     [Trait("Req", "REQ-309")]
     [MemberData(nameof(UnmaskableJobs))]
     public async Task AJobTypeWithNoSensitiveMember_HoldingTheSameTexts_ShowsThemAsStored(string what, string payload, bool contextWithoutTheType)

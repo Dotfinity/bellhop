@@ -200,6 +200,36 @@ public sealed class DashboardSensitivePayloadTests
 
     [Fact]
     [Trait("Req", "INV-124")]
+    [Trait("Req", "REQ-317")]
+    public async Task ABatchNamedAfterASensitiveValue_ShowsTheMaskInItsName_InTheDetailAndTheStream_WhileAnOpenJobsBatchShowsItsNameAsStored()
+    {
+        var store = new InMemoryJobStore(new ManualClock(JobNode.Start));
+        await using var app = await DashboardAsync(store);
+        var name = $"export for {Key} and {Account}";
+        var sensitive = (await store.CreateBatchAsync(new NewBatch(name, [new NewJob(SensitiveJob.StoredName, StoredPayload, "default")], []), "client", Ct)).Members[0].JobId;
+        const string Open = """{"Label":"open","Name":"n","ApiKey":"open-key"}""";
+        var open = (await store.CreateBatchAsync(new NewBatch("export for open-key", [new NewJob(nameof(OpenJob), Open, "default")], []), "client", Ct)).Members[0].JobId;
+
+        using var response = await app.GetAsync($"{TestApp.Path}/api/jobs/{sensitive.Value}");
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        await using var stream = await app.OpenJobStreamAsync(sensitive);
+        var job = await stream.NextEventAsync("job");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        using var document = JsonDocument.Parse(body);
+        foreach (var (what, json) in new[] { ("detail", document.RootElement), ("stream's job event", job) })
+        {
+            json.GetProperty("batch").GetProperty("name").GetString().Should().Be("export for *** and ***", "the {0} masks the batch name by the job's values", what);
+        }
+
+        SecretScan.Find(ResponseTexts.Of(body) + ResponseTexts.Of(job.GetRawText()), [.. Secrets, JsonEncodedText.Encode(Key).ToString()])
+            .Should().BeEmpty("no [Sensitive] value is shown in the batch's name");
+        (await DetailAsync(app, open)).GetProperty("batch").GetProperty("name").GetString().Should().Be(
+            "export for open-key", "a job of a type with nothing marked shows its batch's name as stored");
+    }
+
+    [Fact]
+    [Trait("Req", "INV-124")]
     [Trait("Req", "REQ-309")]
     public async Task AJobTypeWithNoSensitiveMember_ShowsItsPayloadExactlyAsStored()
     {
