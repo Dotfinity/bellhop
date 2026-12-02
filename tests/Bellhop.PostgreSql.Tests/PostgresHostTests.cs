@@ -101,6 +101,16 @@ public sealed class PostgresHostTests(PostgresServer server)
         FluentActions.Invoking(() => builder.Build().Dispose()).Should().NotThrow("the store connects when the host starts, not before");
     }
 
+    [Fact]
+    [Trait("Req", "REQ-105")]
+    [Trait("Req", "REQ-513")]
+    public void UsePostgres_KeepsThe1MbDefaultPayloadHardLimit()
+    {
+        using var host = HostingTesting.Build(b => b.UsePostgres("Host=nowhere.invalid;Database=jobs;Username=u;Password=" + SecretScan.CanaryPassword).AddClient());
+
+        host.Services.GetRequiredService<IOptions<BellhopOptions>>().Value.PayloadHardLimit.Should().Be(1024 * 1024, "only the Redis store lowers it");
+    }
+
     private static bool IsDbContext(Type type)
     {
         for (var current = type; current is not null; current = current.BaseType)
