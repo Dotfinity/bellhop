@@ -36,4 +36,14 @@ internal static partial class RedisLog
         Message = "This node could not send the UNSUBSCRIBE of a Redis wake-up channel, after a failed subscription or as " +
             "it was disposed. The subscription ends with the multiplexer's subscription connection; until then, its messages are ignored.")]
     public static partial void WakeupsNotUnsubscribed(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 4330, EventName = "WakeupNotPublished", Level = LogLevel.Warning,
+        Message = "This node could not publish a Redis wake-up after a store write. The job store is not affected: other " +
+            "nodes find the work it made available at their next poll, within PollInterval. The node goes on publishing " +
+            "after its writes and logs WakeupsPublishedAgain once a publish succeeds.")]
+    public static partial void WakeupNotPublished(ILogger logger, Exception exception);
+
+    [LoggerMessage(EventId = 4331, EventName = "WakeupsPublishedAgain", Level = LogLevel.Information,
+        Message = "This node publishes Redis wake-ups again, so other nodes are woken when it makes work available.")]
+    public static partial void WakeupsPublishedAgain(ILogger logger);
 }

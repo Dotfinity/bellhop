@@ -10,7 +10,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 | 4000–4099 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
 | 4100–4199 | Bellhop.SqlServer | the SQL Server store's migrations, deadlock retries and notifications |
 | 4200–4299 | Bellhop.Sqlite | the SQLite store's migrations and notifications |
-| 4300–4399 | Bellhop.Redis | the Redis store's key-layout migrations and wake-ups |
+| 4300–4399 | Bellhop.Redis | the Redis store's key-layout migrations and wake-ups; from 4330 the publishes of Redis notifications for other stores |
 
 An id is never given to another event: the ids of events that were removed, such as 1077 and 2056, stay unused.
 
@@ -304,6 +304,8 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 4303 | WakeupsRestored | Information | The connection on which this node receives Redis wake-ups is back, and its subscriptions with it. The node claims once at once, for work that arrived while it was lost. |
 | 4304 | WakeupsNotSubscribed | Warning | This node could not subscribe to the Redis wake-up channels. It finds new work by polling, and tries to subscribe again when it next waits for work, or, for a queue's channel, when it next claims from the queue. |
 | 4305 | WakeupsNotUnsubscribed | Warning | This node could not send the UNSUBSCRIBE of a Redis wake-up channel, after a failed subscription or as it was disposed. The subscription ends with the multiplexer's subscription connection; until then, its messages are ignored. |
+| 4330 | WakeupNotPublished | Warning | This node could not publish a Redis wake-up after a store write. The job store is not affected: other nodes find the work it made available at their next poll, within PollInterval. The node goes on publishing after its writes and logs WakeupsPublishedAgain once a publish succeeds. |
+| 4331 | WakeupsPublishedAgain | Information | This node publishes Redis wake-ups again, so other nodes are woken when it makes work available. |
 
 ### Bellhop.SqlServer
 

@@ -3,7 +3,7 @@
   <PropertyGroup>
     <PackageId>Bellhop.Redis</PackageId>
     <RootNamespace>Bellhop.Redis</RootNamespace>
-    <Description>The Redis store for Bellhop, selected with bellhop.UseRedis(...): StackExchange.Redis over sorted sets, lists, hashes and Lua scripts, on Redis and Redis-compatible servers, with a documented key layout that the node migrates at startup.</Description>
+    <Description>The Redis store for Bellhop, selected with bellhop.UseRedis(...): StackExchange.Redis over sorted sets, lists, hashes and Lua scripts, on Redis and Redis-compatible servers, with a documented key layout that the node migrates at startup; and bellhop.UseRedisNotifications(...), which wakes the nodes of a SQL store through Redis pub/sub.</Description>
     <IsTrimmable>true</IsTrimmable>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
   </PropertyGroup>

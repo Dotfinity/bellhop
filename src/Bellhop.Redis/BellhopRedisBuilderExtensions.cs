@@ -8,7 +8,10 @@ using StackExchange.Redis;
 #pragma warning disable IDE0130 // In the namespace of the builder it extends, so UseRedis needs no using.
 namespace Bellhop;
 
-/// <summary>Selects the Redis store for Bellhop.</summary>
+/// <summary>
+/// Selects the Redis store for Bellhop, or adds Redis notifications to another store
+/// (<see cref="UseRedisNotifications(BellhopBuilder, string, Action{RedisNotificationOptions})"/>).
+/// </summary>
 /// <remarks>
 /// <para>
 /// The store works on Redis and Redis-compatible servers through StackExchange.Redis, in database 0, with every key under
@@ -87,6 +90,109 @@ public static class BellhopRedisBuilderExtensions
                 "IConnectionMultiplexer registered in the application's services, but none is registered. Register one, " +
                 "or pass a connection string or a multiplexer to UseRedis.")),
             configure);
+    }
+
+    /// <summary>
+    /// Wakes idle nodes through Redis when work arrives in a store that keeps its jobs elsewhere, such as the PostgreSQL,
+    /// SQL Server or SQLite store, through a multiplexer Bellhop opens from <paramref name="connectionString"/>, owns and
+    /// disposes with the store.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A store write that makes work available publishes a wake-up on Redis, and every node's wait for work also ends on
+    /// the wake-ups the others publish, so a node claims at once rather than at its next poll. The configured store stays
+    /// the only source of truth: Bellhop sends Redis only PUBLISH, SUBSCRIBE and UNSUBSCRIBE, never reads or writes a
+    /// key, and a claim reads the store as a poll does. docs/redis-key-layout.md, under "Channels", names the channels.
+    /// </para>
+    /// <para>
+    /// Redis never delays or fails a store call: the publish runs after the call, and a failed one is logged once per
+    /// outage (WakeupNotPublished, 4330). While Redis is unavailable the nodes find work by polling the store at
+    /// PollInterval, as without Redis; nothing checks Redis when the host starts. A job created in the application's own
+    /// transaction publishes nothing, as Bellhop does not see the commit: it is found at the next poll.
+    /// </para>
+    /// <para>
+    /// It works with whichever store is configured, before or after this call, but not with <c>UseRedis</c>, whose store
+    /// wakes its nodes itself: the host's start then fails. Registering does no I/O.
+    /// </para>
+    /// </remarks>
+    /// <param name="builder">The Bellhop builder.</param>
+    /// <param name="connectionString">
+    /// The StackExchange.Redis connection string; it is never logged. Its default database does not matter, as pub/sub
+    /// is server-wide.
+    /// </param>
+    /// <param name="configure">Sets the notifications' options, or null for the defaults.</param>
+    /// <returns>The builder.</returns>
+    /// <exception cref="ArgumentException"><paramref name="connectionString"/> is empty or white space.</exception>
+    /// <exception cref="InvalidOperationException">Redis notifications are already configured.</exception>
+    public static BellhopBuilder UseRedisNotifications(
+        this BellhopBuilder builder, string connectionString, Action<RedisNotificationOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+        return UseRedisNotifications(builder, _ => RedisConnection.ForNotifications(connectionString), configure);
+    }
+
+    /// <summary>
+    /// Wakes idle nodes through Redis when work arrives in a store that keeps its jobs elsewhere, as
+    /// <see cref="UseRedisNotifications(BellhopBuilder, string, Action{RedisNotificationOptions})"/> does, through
+    /// <paramref name="multiplexer"/>, which Bellhop shares with the application and never disposes.
+    /// </summary>
+    /// <remarks>
+    /// The multiplexer is used as the application configured it: its own connect may read StackExchange.Redis's
+    /// tie-breaker key, which Bellhop's own multiplexer is configured not to.
+    /// </remarks>
+    /// <param name="builder">The Bellhop builder.</param>
+    /// <param name="multiplexer">The application's multiplexer.</param>
+    /// <param name="configure">Sets the notifications' options, or null for the defaults.</param>
+    /// <returns>The builder.</returns>
+    /// <exception cref="InvalidOperationException">Redis notifications are already configured.</exception>
+    public static BellhopBuilder UseRedisNotifications(
+        this BellhopBuilder builder, IConnectionMultiplexer multiplexer, Action<RedisNotificationOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(multiplexer);
+        return UseRedisNotifications(builder, _ => new RedisConnection(multiplexer), configure);
+    }
+
+    /// <summary>
+    /// Wakes idle nodes through Redis when work arrives in a store that keeps its jobs elsewhere, as
+    /// <see cref="UseRedisNotifications(BellhopBuilder, string, Action{RedisNotificationOptions})"/> does, through the
+    /// <see cref="IConnectionMultiplexer"/> registered in the application's services, which Bellhop shares and never
+    /// disposes.
+    /// </summary>
+    /// <remarks>
+    /// The host's start fails when no <see cref="IConnectionMultiplexer"/> is registered. To use another server than the
+    /// registered multiplexer's, pass a connection string or a multiplexer instead: an argument always wins.
+    /// </remarks>
+    /// <param name="builder">The Bellhop builder.</param>
+    /// <param name="configure">Sets the notifications' options, or null for the defaults.</param>
+    /// <returns>The builder.</returns>
+    /// <exception cref="InvalidOperationException">Redis notifications are already configured.</exception>
+    public static BellhopBuilder UseRedisNotifications(this BellhopBuilder builder, Action<RedisNotificationOptions>? configure = null)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        return UseRedisNotifications(builder, static services => new RedisConnection(services.GetService<IConnectionMultiplexer>()
+            ?? throw new InvalidOperationException(
+                "UseRedisNotifications was called without a connection string or a multiplexer, so Bellhop's Redis " +
+                "notifications use the IConnectionMultiplexer registered in the application's services, but none is " +
+                "registered. Register one, or pass a connection string or a multiplexer to UseRedisNotifications.")),
+            configure);
+    }
+
+    private static BellhopBuilder UseRedisNotifications(
+        BellhopBuilder builder, Func<IServiceProvider, RedisConnection> connect, Action<RedisNotificationOptions>? configure)
+    {
+        var options = new RedisNotificationOptions();
+        configure?.Invoke(options);
+        return builder.DecorateStore(
+            (services, store, ownsStore) => new RedisNotifyingJobStore(
+                store,
+                ownsStore,
+                connect(services),
+                options,
+                services.GetRequiredService<IOptions<BellhopOptions>>().Value.Namespace,
+                services.GetService<ILoggerFactory>() ?? NullLoggerFactory.Instance),
+            "the Redis notifications of UseRedisNotifications");
     }
 
     private static BellhopBuilder UseRedis(
