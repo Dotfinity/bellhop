@@ -18,10 +18,19 @@ public sealed class UniqueKeyStoreTests
     private const int SqliteConstraint = 19;
     private const int SqliteConstraintUnique = 2067;
 
+    // A unique index over the payload, as a DBA might add: two jobs of one payload conflict on it.
+    private const string OnePayloadIndex = "CREATE UNIQUE INDEX \"test_one_payload\" ON \"bellhop_jobs\" (payload)";
+
+    private const string JobAndHistoryCounts =
+        "SELECT (SELECT count(*) FROM \"bellhop_jobs\") || ',' || (SELECT count(*) FROM \"bellhop_job_transitions\")";
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static NewJob Keyed(string key, int n) =>
         new("PlainJob", string.Create(CultureInfo.InvariantCulture, $"{{\"To\":\"p\",\"Count\":{n}}}"), "default", uniqueKey: key);
+
+    // The payload of Keyed(_, 1).
+    private static NewJob SamePayload(string? key) => new("PlainJob", "{\"To\":\"p\",\"Count\":1}", "default", uniqueKey: key);
 
     [Fact]
     [Trait("Req", "TECH-44")]
@@ -95,6 +104,46 @@ public sealed class UniqueKeyStoreTests
             .Should().Equal(["default:1", "default:3", "other:1"], "only the second active holder of the namespace was refused");
         (await store.CreateJobAsync(Keyed(Key, 2), "client", Ct)).Should().BeEquivalentTo(
             new JobCreation(holder, JobCreationOutcome.Duplicate), "the store's holder still holds the key");
+    }
+
+    // A unique index the store does not know, added by hand: its conflict is not a held key, so the store must not
+    // answer it as a duplicate, or swallow it.
+    [Theory]
+    [Trait("Req", "TECH-44")]
+    [InlineData(null)]
+    [InlineData("free-key")]
+    public async Task AConflictOnAnotherUniqueIndex_ASingleCreate_FailsWithTheConstraintError_NotADuplicate_AndStoresNothing(string? key)
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = db.CreateStore();
+        await store.MigrateAsync(Ct);
+        await store.CreateJobAsync(Keyed("first", 1), "client", Ct);
+        await db.ExecuteAsync(OnePayloadIndex);
+
+        var refused = await FluentActions.Awaiting(() => store.CreateJobAsync(SamePayload(key), "client", Ct))
+            .Should().ThrowAsync<SqliteException>();
+
+        (refused.Which.SqliteErrorCode, refused.Which.SqliteExtendedErrorCode).Should().Be((SqliteConstraint, SqliteConstraintUnique));
+        refused.Which.Message.Should().Contain("bellhop_jobs.payload");
+        (await db.ReadAsync(JobAndHistoryCounts)).Should().Equal(["1,1"], "the refused job's write rolled back");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-44")]
+    [Trait("Req", "INV-102")]
+    public async Task AConflictOnAnotherUniqueIndex_ABulkCreate_FailsWithTheConstraintError_AndStoresNoneOfItsJobs()
+    {
+        await using var db = SqliteTestDatabase.Create();
+        var store = db.CreateStore();
+        await store.MigrateAsync(Ct);
+        await store.CreateJobAsync(Keyed("first", 1), "client", Ct);
+        await db.ExecuteAsync(OnePayloadIndex);
+
+        var refused = await FluentActions.Awaiting(() => store.CreateJobsAsync([Keyed("a", 2), SamePayload("b"), Keyed("c", 3)], "client", Ct))
+            .Should().ThrowAsync<SqliteException>();
+
+        (refused.Which.SqliteErrorCode, refused.Which.SqliteExtendedErrorCode).Should().Be((SqliteConstraint, SqliteConstraintUnique));
+        (await db.ReadAsync(JobAndHistoryCounts)).Should().Equal(["1,1"], "the call is one write transaction, rolled back whole");
     }
 
     private static string Insert(string namespaceName, JobState state) => $"""
