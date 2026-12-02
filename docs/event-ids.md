@@ -10,7 +10,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 | 4000–4099 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
 | 4100–4199 | Bellhop.SqlServer | the SQL Server store's migrations, deadlock retries and notifications |
 | 4200–4299 | Bellhop.Sqlite | the SQLite store's migrations and notifications |
-| 4300–4399 | Bellhop.Redis | the Redis store's key-layout migrations |
+| 4300–4399 | Bellhop.Redis | the Redis store's key-layout migrations and wake-ups |
 
 An id is never given to another event: the ids of events that were removed, such as 1077 and 2056, stay unused.
 
@@ -300,6 +300,10 @@ The catalogue below is checked against the code by a test: an event added, remov
 |---|---|---|---|
 | 4300 | LayoutMigrationLockWaiting | Information | Another node holds the migration lock of the Bellhop keys under the prefix "{KeyPrefix}", so it is migrating the key layout. This node waits for the lock, then reads the layout version again and applies only what is still missing. |
 | 4301 | LayoutMigrationLockNotReleased | Warning | This node could not release the migration lock of the Bellhop keys under the prefix "{KeyPrefix}" after it tried to migrate the key layout. The lock expires within 30 seconds; until then, other nodes that start wait for it. |
+| 4302 | WakeupsLost | Warning | The connection on which this node receives the Redis store's wake-ups failed ({FailureType}). Until it returns, the node finds new work only by polling; the client connects again and subscribes again by itself. |
+| 4303 | WakeupsRestored | Information | The connection on which this node receives the Redis store's wake-ups is back, and its subscriptions with it. The node claims once at once, for work that arrived while it was lost. |
+| 4304 | WakeupsNotSubscribed | Warning | This node could not subscribe to the Redis store's wake-up channels. It finds new work by polling, and tries to subscribe again when it next waits for work. |
+| 4305 | WakeupsNotUnsubscribed | Warning | The Redis store could not take its wake-up subscriptions off the application's multiplexer as it was disposed. They end with the multiplexer; until then, their messages are ignored. |
 
 ### Bellhop.SqlServer
 

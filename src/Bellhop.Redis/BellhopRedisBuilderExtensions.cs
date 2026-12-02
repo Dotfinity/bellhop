@@ -22,7 +22,8 @@ namespace Bellhop;
 /// is 256 KB rather than 1 MB, as Redis keeps every payload in memory; a configured limit still applies.
 /// </para>
 /// <para>
-/// This preview of the store connects, keeps its key layout and migrates it, but runs no jobs yet.
+/// This preview of the store runs jobs through their lifecycle; captured logs, job lists, notifications, recurring jobs,
+/// continuations, batches and retention removal are not supported yet.
 /// </para>
 /// </remarks>
 public static class BellhopRedisBuilderExtensions

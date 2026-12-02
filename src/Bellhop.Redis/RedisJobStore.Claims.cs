@@ -26,9 +26,10 @@ internal sealed partial class RedisJobStore
         ArgumentNullException.ThrowIfNull(claim);
         ct.ThrowIfCancellationRequested();
 
+        var queues = claim.Queues.Distinct(StringComparer.Ordinal).ToList();
+        _wakeups.Claimed(queues);
         var database = await _connection.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(_keys.NamespaceRoute, ct).ConfigureAwait(false);
-        var queues = claim.Queues.Distinct(StringComparer.Ordinal).ToList();
         var controls = database.HashGetAsync(
             _keys.Processing, [ControlFields.Maintenance, .. queues.Select(q => (RedisValue)ControlFields.Paused(q))]);
         var priorities = queues.Select(q => database.SortedSetRangeByRankAsync(_keys.Priorities(q))).ToList();

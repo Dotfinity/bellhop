@@ -14,9 +14,11 @@ namespace Bellhop.Redis;
 /// </summary>
 /// <remarks>
 /// <para>
-/// In this preview the store connects, reads the server's clock, reports its capabilities and keeps its key layout,
-/// which <see cref="MigrateAsync"/> records and upgrades; it runs no jobs yet, and every other member throws
-/// <see cref="NotSupportedException"/>.
+/// The store keeps its key layout, which <see cref="MigrateAsync"/> records and upgrades, and runs jobs through their
+/// lifecycle: every change of a job's state, and every write of the shared processing controls, throttles and node
+/// registry, is one Lua script call. In this preview the captured logs, progress, tags, secondary index and job lists,
+/// the notifications, and the recurring jobs, continuations, batches and retention removal throw
+/// <see cref="NotSupportedException"/>, naming the member.
 /// </para>
 /// <para>
 /// Every decision about time uses the server's clock, read with TIME once per store call and passed to the call's
@@ -63,6 +65,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     // How long, in microseconds, a node may go without a heartbeat before its registration is removed.
     private readonly long _staleNodeAge;
     private readonly ILogger _logger;
+    private readonly RedisWakeups _wakeups;
     private int _disposed;
 
     /// <summary>Creates the store for a namespace. Does no I/O: the first call connects.</summary>
@@ -125,6 +128,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
         // Three heartbeat intervals: a node sends one every LeaseDuration / 3.
         _staleNodeAge = RedisText.Microseconds(options.StaleNodeAge ?? bellhop.LeaseDuration);
         _logger = loggerFactory.CreateLogger<RedisJobStore>();
+        _wakeups = new RedisWakeups(connection, _keys, _logger);
     }
 
     /// <summary>The store's key names.</summary>
@@ -224,11 +228,14 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     }
 
     /// <inheritdoc/>
-    public Task WaitForWorkAsync(CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-        throw NotRunningJobs();
-    }
+    /// <remarks>
+    /// The first call subscribes, with SUBSCRIBE, to the controls channel and to the wake channels of the queues this
+    /// store has claimed from, or to its namespace's wake channel until its first claim; every script that makes a job
+    /// Enqueued publishes on its queue's channel and its namespace's, and every change that may admit claims on the
+    /// controls channel. The first subscription completes a wait, as work may have arrived before it. A lost subscription
+    /// keeps the call waiting, is logged (4302) and returns by itself; its return completes a wait too.
+    /// </remarks>
+    public Task WaitForWorkAsync(CancellationToken ct) => _wakeups.WaitAsync(ct);
 
     /// <summary>
     /// Disposes the connection, and with it the multiplexer the store opened; one the application gave is left open.
@@ -238,6 +245,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
         {
+            await _wakeups.DisposeAsync().ConfigureAwait(false);
             await _connection.DisposeAsync().ConfigureAwait(false);
         }
     }
@@ -247,6 +255,7 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)
         {
+            _wakeups.Dispose();
             _connection.Dispose();
         }
     }
@@ -374,6 +383,6 @@ internal sealed partial class RedisJobStore : IJobStore, IAsyncDisposable, IDisp
     }
 
     private static NotSupportedException NotRunningJobs([System.Runtime.CompilerServices.CallerMemberName] string member = "") =>
-        new($"The Redis store (Bellhop.Redis) does not support {member} yet: this preview connects to the server, keeps its " +
-            "key layout and migrates it, but runs no jobs. Use another store, such as Bellhop.PostgreSql, to run jobs.");
+        new($"The Redis store (Bellhop.Redis) does not support {member} yet: this preview runs jobs through their lifecycle, " +
+            $"but not what {member} does. Use another store, such as Bellhop.PostgreSql, where that is needed.");
 }

@@ -8,7 +8,8 @@ namespace Bellhop.Redis.Tests;
 
 /// <summary>
 /// The Redis store is reached through IJobStore alone, with IJobIndex, reports a fixed capability set, and refuses every
-/// member it does not support yet by name, before it sends anything: its store here points at a port where no server
+/// member it does not support yet by name, before it sends anything: the job lifecycle is supported, and what later
+/// changes add is refused; its store here points at a port where no server
 /// listens, so a member that tried to connect would fail with a connection error instead.
 /// </summary>
 public sealed class RedisStoreContractTests
@@ -22,6 +23,39 @@ public sealed class RedisStoreContractTests
         nameof(IJobStore.MigrateAsync),
         nameof(IJobStore.GetCapabilitiesAsync),
         nameof(IJobStore.CreateJobInTransactionAsync),
+        nameof(IJobStore.CreateJobAsync),
+        nameof(IJobStore.CreateJobsAsync),
+        nameof(IJobStore.GetJobAsync),
+        nameof(IJobStore.GetJobHistoryAsync),
+        nameof(IJobStore.PromoteDueJobsAsync),
+        nameof(IJobStore.ClaimJobAsync),
+        nameof(IJobStore.ClaimJobByIdAsync),
+        nameof(IJobStore.RenewLeaseAsync),
+        nameof(IJobStore.MarkJobSucceededAsync),
+        nameof(IJobStore.MarkJobSucceededWithResultAsync),
+        nameof(IJobStore.GetJobResultAsync),
+        nameof(IJobStore.MarkJobFailedAsync),
+        nameof(IJobStore.CancelJobAsync),
+        nameof(IJobStore.GetCancellationRequestsAsync),
+        nameof(IJobStore.MarkJobCancelledAsync),
+        nameof(IJobStore.ReleaseJobAsync),
+        nameof(IJobStore.RecordDetachmentAsync),
+        nameof(IJobStore.RequeueJobAsync),
+        nameof(IJobStore.DeleteJobAsync),
+        nameof(IJobStore.RecoverExpiredLeasesAsync),
+        nameof(IJobStore.SetQueuePausedAsync),
+        nameof(IJobStore.SetQueueConcurrencyLimitAsync),
+        nameof(IJobStore.SetMaintenanceAsync),
+        nameof(IJobStore.GetProcessingControlsAsync),
+        nameof(IJobStore.SetConcurrencyKeyMaxAsync),
+        nameof(IJobStore.SetRateLimitAsync),
+        nameof(IJobStore.GetThrottlesAsync),
+        nameof(IJobStore.RecordHeartbeatAsync),
+        nameof(IJobStore.RecordNodeStoppedAsync),
+        nameof(IJobStore.GetNodesAsync),
+        nameof(IJobStore.ReturnUnroutableJobsAsync),
+        nameof(IJobStore.MarkUnroutableJobsAsync),
+        nameof(IJobStore.WaitForWorkAsync),
     };
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -73,8 +107,8 @@ public sealed class RedisStoreContractTests
 
             failure.Should().BeOfType<NotSupportedException>($"{method} does no I/O before it refuses");
             failure!.Message.Should().Be(
-                $"The Redis store (Bellhop.Redis) does not support {member} yet: this preview connects to the server, keeps its " +
-                "key layout and migrates it, but runs no jobs. Use another store, such as Bellhop.PostgreSql, to run jobs.");
+                $"The Redis store (Bellhop.Redis) does not support {member} yet: this preview runs jobs through their lifecycle, " +
+                $"but not what {member} does. Use another store, such as Bellhop.PostgreSql, where that is needed.");
         }
     }
 
@@ -110,7 +144,7 @@ public sealed class RedisStoreContractTests
         capabilities.Should().Be(StoreCapabilities.PushNotifications | StoreCapabilities.ResultStorage | StoreCapabilities.Namespaces);
         capabilities.HasFlag(StoreCapabilities.TransactionalEnqueue).Should().BeFalse("no Redis server joins the application's SQL transaction");
         typeof(RedisStoreOptions).GetProperties().Select(p => p.Name).Should().Equal(
-            [nameof(RedisStoreOptions.KeyPrefix)], "no option touches the capabilities");
+            [nameof(RedisStoreOptions.KeyPrefix), nameof(RedisStoreOptions.StaleNodeAge)], "no option touches the capabilities");
     }
 
     [Theory]
