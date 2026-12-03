@@ -83,7 +83,8 @@ public static class ResultFormat
     private static void Row(StringBuilder text, string name, string value) =>
         text.Append("| ").Append(Cell(name)).Append(" | ").Append(Cell(value)).Append(" |\n");
 
-    private static string Cell(string text) => text.Replace("|", "\\|", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);
+    private static string Cell(string text) =>
+        text.Replace("|", "\\|", StringComparison.Ordinal).ReplaceLineEndings(" ");
 
     private static string Number(double? value) => value is { } v ? v.ToString("0.###", CultureInfo.InvariantCulture) : "n/a";
 
