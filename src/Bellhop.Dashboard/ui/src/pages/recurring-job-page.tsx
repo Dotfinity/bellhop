@@ -1,6 +1,7 @@
+import { Field } from "@/components/field";
 import { JobLink } from "@/components/job-link";
+import { RecurringStateBadge } from "@/components/recurring-state-badge";
 import { TextLink } from "@/components/text-link";
-import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { fetchRecurring, fetchRecurringHistory, recurringHistoryUrl, recurringUrl, type RecurringJob } from "@/lib/api";
 import {
@@ -11,11 +12,9 @@ import {
   occurrenceOutcomeText,
   originLabel,
   overlapText,
-  recurringStateLabel,
 } from "@/lib/format";
 import { useRefreshed } from "@/lib/refreshed";
 import { zonedIso } from "@/lib/zones";
-import { Field, stateTones } from "@/pages/recurring-page";
 
 // A cell with nothing in it, read out as such rather than as a dash.
 const none = (
@@ -44,9 +43,7 @@ export function RecurringJobPage({ name, refresh }: { name: string; refresh: str
           {name}
         </h1>
         {job !== null && (
-          <Badge variant="outline" className={stateTones[job.state]} data-testid="recurring-state">
-            {recurringStateLabel(job.state)}
-          </Badge>
+          <RecurringStateBadge state={job.state} data-testid="recurring-state" />
         )}
       </div>
       {jobs.error && (

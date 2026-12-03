@@ -2,12 +2,13 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { ActionButton } from "@/components/action-button";
 import { ActionMessageView } from "@/components/action-message";
 import { ConfirmPrompt } from "@/components/confirm-prompt";
+import { Field } from "@/components/field";
 import { JobLink } from "@/components/job-link";
 import { LeftNotice } from "@/components/left-notice";
 import { OperateNote } from "@/components/operate-note";
+import { RecurringStateBadge } from "@/components/recurring-state-badge";
 import { SchedulePreview } from "@/components/schedule-preview";
 import { TextLink } from "@/components/text-link";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { fetchRecurring, recurringUrl, type RecurringJob, type RecurringOutcome, type TimeMode } from "@/lib/api";
 import { fieldBorder, selectClass } from "@/lib/field-styles";
@@ -19,7 +20,6 @@ import {
   originLabel,
   outcomeKindLabel,
   overlapText,
-  recurringStateLabel,
   skipReasonText,
 } from "@/lib/format";
 import { canOperate, editRecurring, pauseRecurring, resumeRecurring, triggerRecurring, type Triggered } from "@/lib/operate";
@@ -71,21 +71,6 @@ export function RecurringPage({ refresh }: { refresh: string }) {
   );
 }
 
-export const stateTones: Record<string, string> = {
-  active: "border-success/50 text-success",
-  paused: "border-warning/50 text-warning",
-  orphaned: "border-destructive/50 text-destructive",
-};
-
-export function Field({ term, children, wide }: { term: string; children: ReactNode; wide?: boolean }) {
-  return (
-    <div className={cn("flex min-w-0 flex-col gap-1", wide && "sm:col-span-2")}>
-      <dt className="text-sm text-muted-foreground">{term}</dt>
-      <dd className="break-words">{children}</dd>
-    </div>
-  );
-}
-
 function RecurringItem({ job, operate, onDone }: { job: RecurringJob; operate: boolean; onDone: (message: ActionMessage) => void }) {
   const action = useAction(onDone);
   const [editing, setEditing] = useState(false);
@@ -114,9 +99,7 @@ function RecurringItem({ job, operate, onDone }: { job: RecurringJob; operate: b
               {job.name}
             </TextLink>
           </h2>
-          <Badge variant="outline" className={stateTones[job.state]} data-testid="recurring-state">
-            {recurringStateLabel(job.state)}
-          </Badge>
+          <RecurringStateBadge state={job.state} data-testid="recurring-state" />
         </div>
         <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <Field term="Origin">{originLabel(job.origin)}</Field>
