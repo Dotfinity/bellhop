@@ -2035,12 +2035,59 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    public Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct) =>
-        throw new NotSupportedException("The PostgreSQL store does not read tag summaries yet.");
+    /// <remarks>
+    /// One statement. Tags are in the order of their UTF-8 bytes (the "C" collation), and a page's cursor is its last
+    /// tag. A page reads each of its tags' entries and probes each entry's job, so its cost follows its tags' entries,
+    /// however many jobs the store holds.
+    /// </remarks>
+    public async Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = Command(_sql.GetTagSummaries);
+        Add(command.Parameters, "after", NpgsqlDbType.Text, page.After);
+        Add(command.Parameters, "size", NpgsqlDbType.Integer, page.Size);
+        var rows = await ReadAllAsync(
+            command,
+            static reader => new TagSummary
+            {
+                Tag = reader.GetString(0),
+                Jobs = reader.GetInt64(1),
+                Succeeded = reader.GetInt64(2),
+                DeadLettered = reader.GetInt64(3),
+            },
+            ct).ConfigureAwait(false);
+
+        // The statement adds the tag after the page, uncounted, when one follows.
+        var tags = rows.Count > page.Size ? rows.Take(page.Size).ToArray() : rows;
+        return new TagSummaryList { Tags = tags, Next = rows.Count > page.Size ? tags[^1].Tag : null };
+    }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) =>
-        throw new NotSupportedException("The PostgreSQL store does not read throttle keys yet.");
+    /// <remarks>One statement. Waiting jobs are counted among every enqueued job of the namespace.</remarks>
+    public async Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        ThrottleKeyState.ValidateRead(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = Command(_sql.GetThrottleKeys);
+        Add(command.Parameters, "after", NpgsqlDbType.Text, after);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        return await ReadAllAsync(
+            command,
+            static reader => new ThrottleKeyState
+            {
+                Key = reader.GetString(0),
+                ConcurrencyKeyMax = reader.IsDBNull(1) ? null : reader.GetInt32(1),
+                RateLimit = ReadRateLimit(reader, 2),
+                Running = reader.GetInt64(5),
+                Holders = [.. reader.GetFieldValue<long[]>(6).Select(ToJobId)],
+                Waiting = reader.GetInt64(7),
+                WaitingSince = ReadTime(reader, 8),
+            },
+            ct).ConfigureAwait(false);
+    }
 
     /// <inheritdoc/>
     /// <remarks>

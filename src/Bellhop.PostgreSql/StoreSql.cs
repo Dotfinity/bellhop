@@ -2,6 +2,7 @@ using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
+using Bellhop.Throttling;
 
 namespace Bellhop.PostgreSql;
 
@@ -1854,6 +1855,81 @@ internal sealed class StoreSql
             ORDER BY id DESC
             LIMIT @max_count
             """;
+
+        // The namespace's first tag past the one given, found through job_index's key, which skips the given tag's entries.
+        string NextTag(string previous) => $"""
+            SELECT x.value FROM {s}.job_index AS x
+            WHERE x.index_name = '{IJobIndex.TagIndex}' AND x.value > {previous} AND x.namespace = @namespace
+            ORDER BY x.value
+            LIMIT 1
+            """;
+
+        // The page's tags are found one at a time, each by NextTag from the one before, so the page reads no entry of a tag
+        // outside it; one more tells whether a tag follows, and is not counted. Each page tag's entries are then walked
+        // through the key and each entry's job probed by its key: the LIMIT keeps the probe from becoming a join, which
+        // for a common tag the planner may run as a scan of jobs. Entries are the namespace's by their own column, as
+        // CountIndex counts them; an entry whose job is gone counts in jobs alone.
+        GetTagSummaries = $"""
+            WITH RECURSIVE tags (tag, position) AS (
+                SELECT ({NextTag("coalesce(@after, '')")}), 1
+                UNION ALL
+                SELECT ({NextTag("tags.tag")}), tags.position + 1
+                FROM tags
+                WHERE tags.tag IS NOT NULL AND tags.position <= @size
+            )
+            SELECT tags.tag, counts.jobs, counts.succeeded, counts.dead_lettered
+            FROM tags
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS jobs,
+                    count(*) FILTER (WHERE j.state = {succeeded}) AS succeeded,
+                    count(*) FILTER (WHERE j.state = {deadLettered}) AS dead_lettered
+                FROM {s}.job_index AS x
+                LEFT JOIN LATERAL (
+                    SELECT j.state FROM {s}.jobs AS j
+                    WHERE j.id = {StoreIdOf("x.job_id")} AND j.namespace = @namespace
+                    LIMIT 1
+                ) AS j ON true
+                WHERE x.index_name = '{IJobIndex.TagIndex}' AND x.value = tags.tag AND x.namespace = @namespace
+                    AND tags.position <= @size
+            ) AS counts
+            WHERE tags.tag IS NOT NULL
+            ORDER BY tags.position
+            """;
+
+        // The keys are the settings' and those the processing jobs of every namespace hold, in ordinal order (OrdinalKey),
+        // so the read is bounded by the settings and the processing jobs. Running counts every namespace's holders, as a
+        // claim judges the Max; holders and waiting are the namespace's. The waiting jobs are found through
+        // jobs_enqueued_concurrency_key, which leads with the key: a key's waiting jobs of every namespace are read.
+        GetThrottleKeys = $"""
+            WITH keys AS (
+                SELECT k.key
+                FROM (
+                    SELECT t.key FROM {s}.throttles AS t
+                    UNION
+                    SELECT j.concurrency_key FROM {s}.jobs AS j WHERE j.state = {processing} AND j.concurrency_key IS NOT NULL
+                ) AS k
+                WHERE @after IS NULL OR {OrdinalKey("k.key")} > {OrdinalKey("@after")}
+                ORDER BY {OrdinalKey("k.key")}
+                LIMIT @max_count
+            )
+            SELECT keys.key, t.concurrency_key_max, t.rate_limit, t.window_ticks, t.sliding,
+                (SELECT count(*) FROM {s}.jobs AS r WHERE r.state = {processing} AND r.concurrency_key = keys.key) AS running,
+                ARRAY(
+                    SELECT h.id FROM {s}.jobs AS h
+                    WHERE h.state = {processing} AND h.concurrency_key = keys.key AND h.namespace = @namespace
+                    ORDER BY h.id
+                    LIMIT {ThrottleKeyState.MaxListedHolders}
+                ) AS holders,
+                waiting.count, waiting.since
+            FROM keys
+            LEFT JOIN {s}.throttles AS t ON t.key = keys.key
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS count, min(e.enqueued_at) AS since
+                FROM {s}.jobs AS e
+                WHERE e.state = {enqueued} AND e.namespace = @namespace AND e.concurrency_key = keys.key
+            ) AS waiting
+            ORDER BY {OrdinalKey("keys.key")}
+            """;
     }
 
     /// <summary>The table that holds the schema version, for a check that it exists.</summary>
@@ -2122,6 +2198,19 @@ internal sealed class StoreSql
     public string GetLaunches { get; }
 
     /// <summary>
+    /// The namespace's tags after <c>@after</c> (null for the first), in byte order: up to <c>@size</c> rows of tag,
+    /// entries, succeeded and dead-lettered jobs, then one more tag, whose counts are not read, when another follows.
+    /// </summary>
+    public string GetTagSummaries { get; }
+
+    /// <summary>
+    /// The throttle keys after <c>@after</c> (null for the first), ordinally, at most <c>@max_count</c>: each key, its
+    /// settings, how many processing jobs of every namespace hold it, the namespace's first holders' ids, and how many of
+    /// the namespace's enqueued jobs wait for it and since when.
+    /// </summary>
+    public string GetThrottleKeys { get; }
+
+    /// <summary>
     /// The job columns in the order <see cref="PostgreSqlJobStore"/> reads them, <see cref="JobColumnCount"/> of them;
     /// parameters as JSON text. The occurrence id is there for the statements that record an occurrence's outcome.
     /// </summary>
@@ -2153,6 +2242,15 @@ internal sealed class StoreSql
     /// </summary>
     private static string StoreIdOf(string jobId) =>
         $"CASE WHEN length({jobId}) = 19 AND {jobId} ~ '^[0-9]+$' AND {jobId} COLLATE \"C\" <= '9223372036854775807' THEN {jobId}::bigint END";
+
+    /// <summary>
+    /// A text that orders as <paramref name="text"/> does ordinally, by UTF-16 code units, in the "C" collation, which
+    /// orders by UTF-8 bytes: those put U+E000 to U+FFFF (lead bytes EE and EF) before the supplementary characters
+    /// (F0 to F4), and UTF-16 after them. The bytes are read as one character each and the two lead bytes moved past F4,
+    /// where no other UTF-8 byte lies.
+    /// </summary>
+    private static string OrdinalKey(string text) =>
+        $"translate(convert_from(convert_to({text}, 'UTF8'), 'LATIN1'), chr(238) || chr(239), chr(245) || chr(246)) COLLATE \"C\"";
 
     /// <summary>An enum value as the number a statement's text names it by.</summary>
     public static string Number<T>(T value)
