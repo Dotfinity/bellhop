@@ -30,8 +30,8 @@ internal sealed partial class RedisJobStore
         var latest = RedisText.Microseconds(DateTimeOffset.MaxValue);
         var until = ahead >= latest - now ? latest : now + ahead;
         var promoted = new List<JobId>();
-        Task<SortedSetEntry[]>? nextScheduled = null;
-        Task<SortedSetEntry[]>? nextRetried = null;
+        SortedSetEntry[] nextScheduled = [];
+        SortedSetEntry[] nextRetried = [];
         for (var pass = 1; promoted.Count < maxCount; pass++)
         {
             // Once jobs are promoted the call goes on, as its caller must learn of them.
@@ -45,8 +45,13 @@ internal sealed partial class RedisJobStore
             var retried = database.SortedSetRangeByScoreWithScoresAsync(_keys.Retry, double.NegativeInfinity, now, skip: 0, take: take);
             if (pass == 1)
             {
-                nextScheduled = database.SortedSetRangeByScoreWithScoresAsync(_keys.Scheduled, now, until, Exclude.Start, skip: 0, take: 1);
-                nextRetried = database.SortedSetRangeByScoreWithScoresAsync(_keys.Retry, now, until, Exclude.Start, skip: 0, take: 1);
+                var nextScheduledRead = database.SortedSetRangeByScoreWithScoresAsync(_keys.Scheduled, now, until, Exclude.Start, skip: 0, take: 1);
+                var nextRetriedRead = database.SortedSetRangeByScoreWithScoresAsync(_keys.Retry, now, until, Exclude.Start, skip: 0, take: 1);
+
+                // Awaited together, so no read is left unobserved when another fails; they share one round trip.
+                await Task.WhenAll(scheduled, retried, nextScheduledRead, nextRetriedRead).ConfigureAwait(false);
+                nextScheduled = await nextScheduledRead.ConfigureAwait(false);
+                nextRetried = await nextRetriedRead.ConfigureAwait(false);
             }
 
             var due = (await scheduled.ConfigureAwait(false)).Select(e => (Due: e.Score, Id: (string)e.Element!, From: JobState.Scheduled))
@@ -81,16 +86,16 @@ internal sealed partial class RedisJobStore
             }
         }
 
-        return new JobPromotion(promoted, await NextDueInAsync(now, nextScheduled, nextRetried).ConfigureAwait(false));
+        return new JobPromotion(promoted, NextDueIn(now, nextScheduled, nextRetried));
     }
 
     /// <summary>How long after <paramref name="now"/> the earlier of the two reads' first entries falls due, if either has one.</summary>
-    private static async Task<TimeSpan?> NextDueInAsync(long now, Task<SortedSetEntry[]>? scheduled, Task<SortedSetEntry[]>? retried)
+    private static TimeSpan? NextDueIn(long now, SortedSetEntry[] scheduled, SortedSetEntry[] retried)
     {
         double? next = null;
         foreach (var read in new[] { scheduled, retried })
         {
-            if (read is not null && await read.ConfigureAwait(false) is [var first, ..] && (next is null || first.Score < next))
+            if (read is [var first, ..] && (next is null || first.Score < next))
             {
                 next = first.Score;
             }
