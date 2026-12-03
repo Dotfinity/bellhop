@@ -105,9 +105,10 @@ internal static partial class DashboardPages
     /// on the nodes page a node writes a sample with jobs in flight, which its row shows; on the launch page, which reads
     /// its recent launches on entry and after a launch only, a job is launched from the page, which enqueues it, and its
     /// launch is listed; on a recurring job's page an occurrence of it starts, which enqueues its job, and the page lists
-    /// it; on the tags page a job is enqueued with a new tag, which it lists; on the throttles page a new key gets a Max
-    /// and a job is enqueued, so the page reads again and lists the key; on any other page a job is enqueued, which its
-    /// counts show (on the queues page, the total of the depths).
+    /// it; on the tags page, which reads on entry, after an action and on Refresh only, a job is enqueued with a new tag,
+    /// so the stream carries an update, and Refresh is selected, which lists it; on the throttles page a new key gets a
+    /// Max and a job is enqueued, so the page reads again and lists the key; on any other page a job is enqueued, which
+    /// its counts show (on the queues page, the total of the depths).
     /// </summary>
     public static async Task<Func<Task>> ChangeAsync(IPage page, BrowserHost host)
     {
@@ -180,7 +181,12 @@ internal static partial class DashboardPages
         {
             var tag = $"live-{Guid.NewGuid():N}";
             await host.Store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", tags: [tag]), "node-live", TestContext.Current.CancellationToken);
-            return () => Expect(page.Locator($"tr[data-tag='{tag}']")).ToBeVisibleAsync(Visible);
+            await host.InStateAsync(JobState.Enqueued);
+            return async () =>
+            {
+                await page.GetByTestId("tags-refresh").ClickAsync();
+                await Expect(page.Locator($"tr[data-tag='{tag}']")).ToBeVisibleAsync(Visible);
+            };
         }
 
         if (await Throttles(page).CountAsync() > 0)

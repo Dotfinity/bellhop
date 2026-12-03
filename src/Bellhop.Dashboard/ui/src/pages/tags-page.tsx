@@ -5,6 +5,7 @@ import { ConfirmPrompt } from "@/components/confirm-prompt";
 import { LeftNotice } from "@/components/left-notice";
 import { OperateNote } from "@/components/operate-note";
 import { TextLink } from "@/components/text-link";
+import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { fetchTags, tagsUrl, type TagSummary } from "@/lib/api";
 import { formatCount, plural } from "@/lib/format";
@@ -17,9 +18,10 @@ import { useLastAction } from "@/lib/use-last-action";
 import { useReread } from "@/lib/use-reread";
 
 // The tags stored jobs carry, a page at a time in the store's order, each with its job counts and a link to its jobs,
-// and the bulk requeue, cancel and delete of the jobs with a tag.
-export function TagsPage({ after, refresh }: { after: string | undefined; refresh: string }) {
-  const [key, reread] = useReread(refresh);
+// and the bulk requeue, cancel and delete of the jobs with a tag. The page is read on entry, after each action and on
+// Refresh, not as the overview changes: a read counts the outcomes of every job of the page's tags.
+export function TagsPage({ after }: { after: string | undefined }) {
+  const [key, reread] = useReread("");
   const access = useAccess();
   const { data, error, loading } = useRefreshed(tagsUrl(after), fetchTags, key);
   const operate = canOperate(access);
@@ -33,6 +35,14 @@ export function TagsPage({ after, refresh }: { after: string | undefined; refres
         dead-lettered. A job awaiting a retry, a cancelled job and a job in any other state count in neither. The counts are
         over the jobs still stored, so deleting jobs and retention lower them. Select a tag to list its jobs.
       </p>
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <Button variant="outline" size="sm" onClick={reread} data-testid="tags-refresh">
+          Refresh
+        </Button>
+        <span className="text-muted-foreground">
+          The counts are read when the page opens, after an action and on Refresh; they do not follow the jobs live.
+        </span>
+      </div>
       {error && (
         <p role="status" data-testid="tags-error" className="rounded-md border border-destructive/50 px-4 py-3 text-sm">
           {error.message}
@@ -145,6 +155,19 @@ function question(action: TagAction, tag: string): ReactNode {
   }
 }
 
+// The continuation of a delete that stopped at the server's bound asks again: it deletes jobs the first answer did not.
+function restQuestion(tag: string): ReactNode {
+  return (
+    <>
+      Delete the rest of the jobs tagged <strong className="break-all">{tag}</strong> that are not processing, with their
+      history, logs and parameters? This cannot be undone; processing jobs are left as they are.
+    </>
+  );
+}
+
+// The action name a delete continuation waits for its confirmation under, which no button of the row has.
+const confirmingRest = "delete-rest";
+
 function resultText(action: TagAction, result: TaggedJobsResult): ReactNode {
   const { changed, skipped, skippedKeyHeld: held } = result;
   const sentences: string[] = [];
@@ -187,6 +210,7 @@ function TagRow({ summary, operate, onDone }: { summary: TagSummary; operate: bo
   // Where the last run stopped, while it stopped at the server's bound, so the rest can be done without asking again.
   const [rest, setRest] = useState<Rest | null>(null);
   const buttons = useRef<Partial<Record<TagAction, HTMLButtonElement | null>>>({});
+  const restButton = useRef<HTMLButtonElement | null>(null);
   const confirming = tagActions.find((a) => a === action.confirming) ?? null;
   const target = `the jobs tagged ${summary.tag}`;
 
@@ -204,6 +228,11 @@ function TagRow({ summary, operate, onDone }: { summary: TagSummary; operate: bo
     if (confirming !== null) {
       buttons.current[confirming]?.focus();
     }
+  };
+
+  const cancelRest = () => {
+    action.setConfirming(null);
+    restButton.current?.focus();
   };
 
   return (
@@ -258,12 +287,30 @@ function TagRow({ summary, operate, onDone }: { summary: TagSummary; operate: bo
               />
             )}
             <ActionMessageView message={action.message} ref={action.messageRef} />
-            {rest !== null && action.confirming === null && (
+            {rest !== null && (action.confirming === null || action.confirming === confirmingRest) && (
               <div>
-                <ActionButton variant="outline" size="sm" busy={action.busy} target={target} data-testid="tag-rest" onClick={() => run(rest.action, rest.after)}>
+                <ActionButton
+                  ref={restButton}
+                  variant="outline"
+                  size="sm"
+                  busy={action.busy}
+                  target={target}
+                  aria-expanded={rest.action === "delete" ? action.confirming === confirmingRest : undefined}
+                  data-testid="tag-rest"
+                  onClick={() => (rest.action === "delete" ? action.setConfirming(confirmingRest) : run(rest.action, rest.after))}
+                >
                   {restLabels[rest.action]}
                 </ActionButton>
               </div>
+            )}
+            {rest !== null && action.confirming === confirmingRest && (
+              <ConfirmPrompt
+                question={restQuestion(summary.tag)}
+                target={`delete of the rest of ${target}`}
+                busy={action.busy}
+                onConfirm={() => run(rest.action, rest.after)}
+                onCancel={cancelRest}
+              />
             )}
           </div>
         </TableCell>

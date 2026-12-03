@@ -11,7 +11,7 @@ import { fetchThrottles, throttlesUrl, type RateLimit, type RateLimitKind, type 
 import { fieldBorder, selectClass } from "@/lib/field-styles";
 import { formatCount, formatDuration, formatUtc, plural } from "@/lib/format";
 import { canOperate, setConcurrencyKeyMax, setRateLimit } from "@/lib/operate";
-import { useRefreshed } from "@/lib/refreshed";
+import { useRefreshed, useThrottledKey } from "@/lib/refreshed";
 import { throttlesHash } from "@/lib/routes";
 import { useAccess } from "@/lib/use-access";
 import { type Action, type ActionMessage, useAction } from "@/lib/use-action";
@@ -21,10 +21,14 @@ import { cn } from "@/lib/utils";
 
 const columns = 7;
 
+// How often at most the page reads the keys again as the overview changes: a read counts every key's holders and
+// waiting jobs. An action's result is read back at once.
+const rereadIntervalMs = 15000;
+
 // The throttle keys, a page at a time in key order: each key's limits, the jobs holding it and the jobs waiting for
 // it, and for operators the change of a key's Max or rate limit, a listed key's or any other.
 export function ThrottlesPage({ after, refresh }: { after: string | undefined; refresh: string }) {
-  const [key, reread] = useReread(refresh);
+  const [key, reread] = useReread(useThrottledKey(refresh, rereadIntervalMs));
   const access = useAccess();
   const { data, error, loading } = useRefreshed(throttlesUrl(after), fetchThrottles, key);
   const operate = canOperate(access);
@@ -38,7 +42,8 @@ export function ThrottlesPage({ after, refresh }: { after: string | undefined; r
         without a Max is a mutex: one of its jobs runs at a time. Running counts the processing jobs of every namespace
         sharing the store, which the Max is judged against; holders and waiting jobs are this namespace's. A limit changed
         here is stored, so it holds on every node, also after restarts, until it is changed again or the application sets
-        it in code when it starts. Jobs already running are never stopped by a lower limit.
+        it in code when it starts. Jobs already running are never stopped by a lower limit. The list follows the jobs at
+        most every {rereadIntervalMs / 1000} seconds.
       </p>
       {error && (
         <p role="status" data-testid="throttles-error" className="rounded-md border border-destructive/50 px-4 py-3 text-sm">

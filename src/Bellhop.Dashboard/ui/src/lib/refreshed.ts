@@ -8,6 +8,36 @@ export function refreshKey(overview: Overview | null): string {
   return overview === null ? "" : JSON.stringify([overview.counts, overview.recent]);
 }
 
+// Follows key, changing at most once every intervalMs, for a page whose read costs too much to make at every change
+// the overview shows. A change is taken in at once when the last was intervalMs ago or more, else when the interval
+// ends, the latest one only. The overview's first arrival, from the empty key, is taken in at once and starts no
+// interval, as the page has only just been read.
+export function useThrottledKey(key: string, intervalMs: number): string {
+  const [shown, setShown] = useState(key);
+  const changed = useRef(Number.NEGATIVE_INFINITY);
+
+  useEffect(() => {
+    if (key === shown) {
+      return;
+    }
+
+    const first = shown === "";
+    const timer = window.setTimeout(
+      () => {
+        if (!first) {
+          changed.current = Date.now();
+        }
+
+        setShown(key);
+      },
+      first ? 0 : Math.max(0, changed.current + intervalMs - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [key, shown, intervalMs]);
+
+  return shown;
+}
+
 export interface Refreshed<T> {
   // The last data read for this URL, kept while a later read runs or fails.
   data: T | null;

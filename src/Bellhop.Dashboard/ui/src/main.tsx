@@ -124,7 +124,7 @@ function App() {
       ) : route.page === "deadLetters" ? (
         <DeadLettersPage overview={live.overview} filters={route.filters} refresh={refresh} />
       ) : route.page === "tags" ? (
-        <TagsPage after={route.after} refresh={refresh} />
+        <TagsPage after={route.after} />
       ) : route.page === "queues" ? (
         <QueuesPage refresh={refresh} />
       ) : route.page === "throttles" ? (
