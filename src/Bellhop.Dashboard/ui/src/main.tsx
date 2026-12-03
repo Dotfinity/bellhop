@@ -17,6 +17,8 @@ import { OverviewPage } from "@/pages/overview-page";
 import { QueuesPage } from "@/pages/queues-page";
 import { RecurringJobPage } from "@/pages/recurring-job-page";
 import { RecurringPage } from "@/pages/recurring-page";
+import { TagsPage } from "@/pages/tags-page";
+import { ThrottlesPage } from "@/pages/throttles-page";
 import "./index.css";
 
 // Only fragments that start with "#/" name a page; any other is an anchor within the page shown.
@@ -38,8 +40,12 @@ function title(route: Route): string {
       return `${route.name} · Recurring jobs · Bellhop`;
     case "deadLetters":
       return "Dead letters · Bellhop";
+    case "tags":
+      return "Tags · Bellhop";
     case "queues":
       return "Queues · Bellhop";
+    case "throttles":
+      return "Throttles · Bellhop";
     case "nodes":
       return "Nodes · Bellhop";
     case "notifications":
@@ -117,8 +123,12 @@ function App() {
         <RecurringJobPage key={route.name} name={route.name} refresh={refresh} />
       ) : route.page === "deadLetters" ? (
         <DeadLettersPage overview={live.overview} filters={route.filters} refresh={refresh} />
+      ) : route.page === "tags" ? (
+        <TagsPage after={route.after} refresh={refresh} />
       ) : route.page === "queues" ? (
         <QueuesPage refresh={refresh} />
+      ) : route.page === "throttles" ? (
+        <ThrottlesPage after={route.after} refresh={refresh} />
       ) : route.page === "nodes" ? (
         <NodesPage />
       ) : route.page === "notifications" ? (

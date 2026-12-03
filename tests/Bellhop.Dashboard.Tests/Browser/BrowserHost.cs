@@ -9,6 +9,7 @@ using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
+using Bellhop.Throttling;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -199,8 +200,9 @@ internal sealed class BrowserHost : IAsyncDisposable
     /// <summary>
     /// What the operate pages show in every page check, stored on the first call: a recurring job in local time with
     /// its actions, and a dead-lettered job; for the notifications page, the <see cref="NotificationExamples"/>
-    /// published by a lease holder that then released the lease, so the page shows its warning and the rules; and, for
-    /// the launch page's recent launches, a launch of each of them.
+    /// published by a lease holder that then released the lease, so the page shows its warning and the rules; for the
+    /// launch page's recent launches, a launch of each of them; for the tags page, a tag on the dead-lettered job; and for
+    /// the throttles page, a concurrency key with a Max, a job holding it and one waiting for it, and a rate limit.
     /// </summary>
     public Task<OperatedExamples> ExamplesAsync() => _examples.Value;
 
@@ -327,6 +329,12 @@ internal sealed class BrowserHost : IAsyncDisposable
             new NewLaunch { Kind = LaunchKind.RunNow, JobName = jobName, JobId = dead, LaunchedBy = "apikey:deploy-bot", LaunchedAt = Clock.GetUtcNow() },
             keep: 1000,
             ct);
+        (await Store.AddAsync(dead, IJobIndex.TagIndex, "customer:42", ct)).Should().BeTrue();
+        (await Store.SetConcurrencyKeyMaxAsync("reports", 2, ct)).Should().BeTrue();
+        (await Store.SetRateLimitAsync("mail", new RateLimit(100, TimeSpan.FromMinutes(1), RateLimitWindow.Sliding), ct)).Should().BeTrue();
+        var holder = (await Store.CreateJobAsync(new NewJob("PlainJob", "{}", "throttled", concurrencyKey: "reports"), "client", ct)).JobId;
+        (await Store.ClaimJobByIdAsync(holder, "node-examples", TimeSpan.FromHours(1), ct)).Outcome.Should().Be(JobClaimByIdOutcome.Claimed);
+        await Store.CreateJobAsync(new NewJob("PlainJob", "{}", "throttled", concurrencyKey: "reports"), "client", ct);
         return new OperatedExamples(name, dead);
     }
 

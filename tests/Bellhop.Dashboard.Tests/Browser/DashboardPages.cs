@@ -26,6 +26,7 @@ internal static partial class DashboardPages
         "[data-testid=dead-letters] [data-testid=jobs-table], [data-testid=dead-letters] [data-testid=jobs-empty], " +
         "[data-testid=notification-rules], [data-testid=notification-rules-empty], [data-testid=nodes-table], [data-testid=nodes-empty], " +
         "[data-testid=occurrences][data-loaded=true], " +
+        "[data-testid=tags-table], [data-testid=tags-empty], [data-testid=throttles-table], [data-testid=throttles-empty], " +
         "[data-testid=launch][data-loaded=true] ~ [data-testid=launches] :is([data-testid=launches-table], [data-testid=launches-empty])";
 
     public static LocatorAssertionsToBeVisibleOptions Visible { get; } = new() { Timeout = Timeout };
@@ -104,7 +105,9 @@ internal static partial class DashboardPages
     /// on the nodes page a node writes a sample with jobs in flight, which its row shows; on the launch page, which reads
     /// its recent launches on entry and after a launch only, a job is launched from the page, which enqueues it, and its
     /// launch is listed; on a recurring job's page an occurrence of it starts, which enqueues its job, and the page lists
-    /// it; on any other page a job is enqueued, which its counts show (on the queues page, the total of the depths).
+    /// it; on the tags page a job is enqueued with a new tag, which it lists; on the throttles page a new key gets a Max
+    /// and a job is enqueued, so the page reads again and lists the key; on any other page a job is enqueued, which its
+    /// counts show (on the queues page, the total of the depths).
     /// </summary>
     public static async Task<Func<Task>> ChangeAsync(IPage page, BrowserHost host)
     {
@@ -173,6 +176,21 @@ internal static partial class DashboardPages
             };
         }
 
+        if (await Tags(page).CountAsync() > 0)
+        {
+            var tag = $"live-{Guid.NewGuid():N}";
+            await host.Store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", tags: [tag]), "node-live", TestContext.Current.CancellationToken);
+            return () => Expect(page.Locator($"tr[data-tag='{tag}']")).ToBeVisibleAsync(Visible);
+        }
+
+        if (await Throttles(page).CountAsync() > 0)
+        {
+            var key = $"live-{Guid.NewGuid():N}";
+            (await host.Store.SetConcurrencyKeyMaxAsync(key, 2, TestContext.Current.CancellationToken)).Should().BeTrue();
+            await host.InStateAsync(JobState.Enqueued);
+            return () => Expect(page.Locator($"tr[data-throttle-key='{key}']")).ToBeVisibleAsync(Visible);
+        }
+
         if (await Detail(page).CountAsync() > 0)
         {
             var id = new JobId((await Detail(page).GetAttributeAsync("data-job-id"))!);
@@ -216,6 +234,12 @@ internal static partial class DashboardPages
     /// <summary>A recurring job's page's list of its occurrences, with its table or its note that there is none.</summary>
     public static ILocator Occurrences(IPage page) => page.GetByTestId("occurrences");
 
+    /// <summary>The tags page's table, or its note that no stored job carries a tag.</summary>
+    public static ILocator Tags(IPage page) => page.Locator("[data-testid=tags-table], [data-testid=tags-empty]");
+
+    /// <summary>The throttles page's table, or its note that no key is listed.</summary>
+    public static ILocator Throttles(IPage page) => page.Locator("[data-testid=throttles-table], [data-testid=throttles-empty]");
+
     /// <summary>The recurring page's list of jobs, or its note that none is stored.</summary>
     public static ILocator RecurringJobs(IPage page) => page.Locator("[data-testid=recurring-list], [data-testid=recurring-empty]");
 
@@ -223,9 +247,9 @@ internal static partial class DashboardPages
     /// Waits until the shell reports <paramref name="transport"/> and the page's own data has rendered: the enqueued
     /// count of the overview, the jobs list and the queues page, a job's detail, the recurring jobs (or the note that
     /// there are none), the dead letters' table (or the note that none matches), the notification rules (or the note
-    /// that none is published), the nodes (or the note that none is listed), the launch page's job types and its
-    /// recent launches (or the note that there are none), or a recurring job's occurrences (or the note that there are
-    /// none).
+    /// that none is published), the nodes (or the note that none is listed), the tags or the throttle keys (or the note
+    /// that there are none), the launch page's job types and its recent launches (or the note that there are none), or a
+    /// recurring job's occurrences (or the note that there are none).
     /// </summary>
     public static async Task LoadedAsync(IPage page, string transport)
     {

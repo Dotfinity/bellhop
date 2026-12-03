@@ -660,3 +660,61 @@ export const launchesUrl = "api/launches";
 export function fetchLaunches(url: string, signal: AbortSignal): Promise<LaunchList> {
   return fetchJson<LaunchList>(url, signal, false);
 }
+
+export interface TagSummary {
+  tag: string;
+  // How many stored jobs carry the tag, and how many of those succeeded and were dead-lettered.
+  jobs: number;
+  succeeded: number;
+  failed: number;
+}
+
+export interface TagList {
+  tags: TagSummary[];
+  // The store's own cursor of the next page; null when no more tags follow.
+  next: string | null;
+}
+
+export function tagsUrl(after: string | undefined): string {
+  return after === undefined ? "api/tags" : `api/tags?${new URLSearchParams({ after }).toString()}`;
+}
+
+export function fetchTags(url: string, signal: AbortSignal): Promise<TagList> {
+  return fetchJson<TagList>(url, signal, true);
+}
+
+export type RateLimitKind = "fixed" | "sliding";
+
+export interface RateLimit {
+  limit: number;
+  // As durations are written: [d.]hh:mm:ss[.fffffff].
+  window: string;
+  kind: RateLimitKind;
+}
+
+export interface ThrottleKey {
+  key: string;
+  // Null when none is set: the key is then a mutex, one job at a time.
+  max: number | null;
+  rateLimit: RateLimit | null;
+  // Processing jobs of every namespace that hold the key, which the Max is judged against.
+  running: number;
+  // This namespace's processing jobs that hold it, at most 20.
+  holders: string[];
+  waiting: number;
+  // When the longest-waiting job entered Enqueued, by the store's clock; null when none waits.
+  waitingSince: string | null;
+}
+
+export interface ThrottleList {
+  keys: ThrottleKey[];
+  next: string | null;
+}
+
+export function throttlesUrl(after: string | undefined): string {
+  return after === undefined ? "api/throttles" : `api/throttles?${new URLSearchParams({ after }).toString()}`;
+}
+
+export function fetchThrottles(url: string, signal: AbortSignal): Promise<ThrottleList> {
+  return fetchJson<ThrottleList>(url, signal, true);
+}

@@ -9,7 +9,9 @@ export type Route =
   | { page: "recurring" }
   | { page: "recurringJob"; name: string }
   | { page: "deadLetters"; filters: DeadLetterFilters }
+  | { page: "tags"; after?: string }
   | { page: "queues" }
+  | { page: "throttles"; after?: string }
   | { page: "nodes" }
   | { page: "notifications" }
   | { page: "apiKeys" }
@@ -52,8 +54,12 @@ export function parseRoute(hash: string): Route {
         return { page: "recurring" };
       case "dead-letters":
         return { page: "deadLetters", filters: readFilters(query, deadLetterFilterKeys) };
+      case "tags":
+        return { page: "tags", after: readAfter(query) };
       case "queues":
         return { page: "queues" };
+      case "throttles":
+        return { page: "throttles", after: readAfter(query) };
       case "nodes":
         return { page: "nodes" };
       case "notifications":
@@ -81,6 +87,11 @@ function readFilters(query: string, keys: readonly JobFilterKey[]): JobFilters {
   return filters;
 }
 
+// Where a paged list starts: the next of the page before, as the server gave it.
+function readAfter(query: string): string | undefined {
+  return new URLSearchParams(query).get("after") || undefined;
+}
+
 function decode(segment: string): string {
   try {
     return decodeURIComponent(segment);
@@ -97,6 +108,14 @@ export function jobsHash(filters: JobFilters = {}): string {
 export function deadLettersHash(filters: DeadLetterFilters = {}): string {
   const query = filterQuery(filters);
   return query === "" ? "#/dead-letters" : `#/dead-letters?${query}`;
+}
+
+export function tagsHash(after?: string): string {
+  return after === undefined ? "#/tags" : `#/tags?${new URLSearchParams({ after }).toString()}`;
+}
+
+export function throttlesHash(after?: string): string {
+  return after === undefined ? "#/throttles" : `#/throttles?${new URLSearchParams({ after }).toString()}`;
 }
 
 // Null for an id that is not one the store gives, so no link is ever built from other text.
@@ -123,8 +142,12 @@ export function navHref(route: Route): string | null {
       return "#/recurring";
     case "deadLetters":
       return "#/dead-letters";
+    case "tags":
+      return "#/tags";
     case "queues":
       return "#/queues";
+    case "throttles":
+      return "#/throttles";
     case "nodes":
       return "#/nodes";
     case "notifications":

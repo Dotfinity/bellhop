@@ -5,6 +5,7 @@ import {
   type ApiKeyScope,
   type LaunchKindName,
   type NotificationDelivery,
+  type RateLimitKind,
   type StoreResetRecord,
   type TimeMode,
 } from "@/lib/api";
@@ -252,4 +253,40 @@ export interface Launched {
 // The payload goes in the body only, never in the URL, so no value of it reaches a log of addresses.
 export function launchJob(jobName: string, payload: unknown, mode: LaunchMode): Promise<Launched> {
   return post<Launched>("api/launch", { jobName, payload, ...mode });
+}
+
+export type TagAction = "requeue" | "cancel" | "delete";
+
+export interface TaggedJobsResult {
+  changed: number;
+  skipped: number;
+  // The part of skipped that a requeue left because another active job holds the unique key.
+  skippedKeyHeld: number;
+  // The action took as many jobs as one takes, so more may carry the tag; next is where a further one goes on.
+  more: boolean;
+  next: string | null;
+}
+
+export const maxTaggedPerRun = 1000;
+
+// after is the next of an earlier run on the same tag.
+export function actOnTag(action: TagAction, tag: string, after: string | null): Promise<TaggedJobsResult> {
+  return post<TaggedJobsResult>(`api/tags/${action}`, after === null ? { tag } : { tag, after });
+}
+
+// A number is sent as a JSON number; text that is not one is sent as it is, so the server explains why it is refused.
+// null removes the Max.
+export function setConcurrencyKeyMax(key: string, max: number | string | null): Promise<Changed> {
+  return post<Changed>("api/throttles/max", { key, max });
+}
+
+export interface RateLimitInput {
+  limit: number | string;
+  window: string;
+  kind: RateLimitKind;
+}
+
+// null removes the rate limit.
+export function setRateLimit(key: string, limit: RateLimitInput | null): Promise<Changed> {
+  return post<Changed>("api/throttles/rate", limit === null ? { key } : { key, ...limit });
 }
