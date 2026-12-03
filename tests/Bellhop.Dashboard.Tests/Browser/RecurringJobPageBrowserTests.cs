@@ -49,6 +49,8 @@ public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
             Ct);
         var succeeded = await StartedAsync(host, OverlapPolicy.Skip);
         await RunAsync(host, succeeded, TimeSpan.FromSeconds(2.5), failed: false);
+        var roundedUp = await StartedAsync(host, OverlapPolicy.Skip);
+        await RunAsync(host, roundedUp, TimeSpan.FromSeconds(59.96), failed: false);
         var deadLettered = await StartedAsync(host, OverlapPolicy.Skip);
         await RunAsync(host, deadLettered, TimeSpan.FromSeconds(75), failed: true);
         var processing = await StartedAsync(host, OverlapPolicy.Allow);
@@ -69,19 +71,21 @@ public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
         await Expect(settings.GetByTestId("schedule")).ToHaveTextAsync("30 2 * * *");
         await Expect(settings.GetByTestId("time-zone")).ToHaveTextAsync("Europe/Berlin");
         var rows = page.GetByTestId("occurrence-history").Locator("tr[data-occurrence]");
-        await Expect(rows).ToHaveCountAsync(5, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
+        await Expect(rows).ToHaveCountAsync(6, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
         (await rows.EvaluateAllAsync<string[]>("rows => rows.map(r => r.dataset.occurrence)")).Should().Equal(
-            [.. new[] { waiting, skipped, processing.Id, deadLettered.Id, succeeded.Id }.Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))],
+            [.. new[] { waiting, skipped, processing.Id, deadLettered.Id, roundedUp.Id, succeeded.Id }.Select(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture))],
             "newest first");
         (await rows.EvaluateAllAsync<string[]>("rows => rows.map(r => r.dataset.outcome)")).Should().Equal(
-            "waiting", "skipped", "unfinished", "deadLettered", "succeeded");
+            "waiting", "skipped", "unfinished", "deadLettered", "succeeded", "succeeded");
         (await rows.GetByTestId("occurrence-outcome").AllInnerTextsAsync()).Select(t => t.Trim()).Should().Equal(
             "Waiting for the earlier occurrences to finish",
             "Skipped because an earlier occurrence was still waiting or running (overlap policy Skip)",
             "Processing",
             "Dead-lettered",
+            "Succeeded",
             "Succeeded");
         await Expect(Row(page, succeeded.Id).GetByTestId("occurrence-duration")).ToHaveTextAsync("2.5 s");
+        await Expect(Row(page, roundedUp.Id).GetByTestId("occurrence-duration")).ToHaveTextAsync("1 min");
         await Expect(Row(page, deadLettered.Id).GetByTestId("occurrence-duration")).ToHaveTextAsync("1 min 15 s");
         foreach (var id in new[] { waiting, skipped, processing.Id })
         {
@@ -93,7 +97,7 @@ public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
 
         var next = await StartedAsync(host, OverlapPolicy.Allow);
 
-        await Expect(rows).ToHaveCountAsync(6, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
+        await Expect(rows).ToHaveCountAsync(7, new LocatorAssertionsToHaveCountOptions { Timeout = DashboardPages.Timeout });
         await Expect(rows.First).ToHaveAttributeAsync("data-occurrence", next.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
         await Expect(rows.First).ToHaveAttributeAsync("data-outcome", "unfinished");
     }
@@ -131,6 +135,31 @@ public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
             "data-occurrence", occurrence.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), DashboardPages.Attribute);
     }
 
+    [Fact]
+    [Trait("Req", "REQ-329")]
+    public async Task AnOccurrenceWhoseJobIsNoLongerStored_ShowsTheJobsIdAsText_NotAsALinkToAPageThatCannotFindIt()
+    {
+        await using var host = await BrowserHost.StartAsync();
+        await host.Recurring.AddAsync(Name, "0 * * * *", new SendWelcomeEmail("daily@example.com"), ct: Ct);
+        var removed = await StartedAsync(host, OverlapPolicy.Skip);
+        await RunAsync(host, removed, TimeSpan.FromSeconds(4), failed: false);
+        (await host.Store.DeleteJobAsync(removed.JobId!, Node, Ct)).Should().NotBeNull();
+        var kept = await StartedAsync(host, OverlapPolicy.Skip);
+        await using var context = await browser.NewContextAsync();
+        var page = await context.NewPageAsync();
+
+        await page.GotoAsync(host.DashboardUrl + "#/recurring/" + Uri.EscapeDataString(Name));
+
+        var row = Row(page, removed.Id);
+        await Expect(row).ToHaveAttributeAsync("data-outcome", "jobRemoved", DashboardPages.Attribute);
+        await Expect(row.GetByTestId("occurrence-outcome")).ToHaveTextAsync("Job no longer stored");
+        await Expect(row).ToContainTextAsync(removed.JobId!.Value);
+        await Expect(row.GetByRole(AriaRole.Link)).ToHaveCountAsync(0);
+        await Expect(row.GetByTestId("occurrence-duration")).ToContainTextAsync("None");
+        await Expect(Row(page, kept.Id).GetByRole(AriaRole.Link)).ToHaveAttributeAsync(
+            "href", "#/jobs/" + kept.JobId!.Value);
+    }
+
     private static ILocator Row(IPage page, long id) =>
         page.Locator($"tr[data-occurrence='{id.ToString(System.Globalization.CultureInfo.InvariantCulture)}']");
 
@@ -147,16 +176,27 @@ public sealed class RecurringJobPageBrowserTests(BrowserFixture browser)
     private static async Task<long> DecidedAsync(BrowserHost host, OverlapPolicy policy) =>
         (await host.Store.CreateOccurrenceAsync(Occurrence(policy), Node, Ct)).Occurrence.Id;
 
-    /// <summary>Claims the occurrence's job, jumps the clock by <paramref name="runFor"/> and ends the attempt.</summary>
+    /// <summary>
+    /// Claims the occurrence's job, jumps the clock by <paramref name="runFor"/> and ends the attempt, with the clock
+    /// held throughout, so the attempt runs exactly <paramref name="runFor"/> and the page's duration text is fixed.
+    /// </summary>
     private static async Task RunAsync(BrowserHost host, RecurringOccurrence occurrence, TimeSpan runFor, bool failed)
     {
         var id = occurrence.JobId!;
-        var claim = (await host.Store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
-        host.Clock.Jump(runFor);
-        var ended = failed
-            ? await host.Store.MarkJobFailedAsync(
-                id, claim.LeaseToken, Node, new JobFailure("System.InvalidOperationException", "the report failed", "at Report.Run()"), null, JobTransitionReason.AttemptsExhausted, null, Ct)
-            : await host.Store.MarkJobSucceededAsync(id, claim.LeaseToken, Node, null, Ct);
-        ended.Should().NotBeNull();
+        host.Clock.Hold();
+        try
+        {
+            var claim = (await host.Store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
+            host.Clock.Jump(runFor);
+            var ended = failed
+                ? await host.Store.MarkJobFailedAsync(
+                    id, claim.LeaseToken, Node, new JobFailure("System.InvalidOperationException", "the report failed", "at Report.Run()"), null, JobTransitionReason.AttemptsExhausted, null, Ct)
+                : await host.Store.MarkJobSucceededAsync(id, claim.LeaseToken, Node, null, Ct);
+            ended.Should().NotBeNull();
+        }
+        finally
+        {
+            host.Clock.Release();
+        }
     }
 }
