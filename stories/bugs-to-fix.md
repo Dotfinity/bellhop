@@ -23,6 +23,13 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ## To watch
 
+### Test support: `JobNode` declares an hourly recurring job by default
+
+- **Seen:** on 2026-12-03, as the cause of `TransactionalEnqueueNodeTests` finding one job more than committed in ST-073's gate 1. The same flake was then shown, by injection, in `BulkEnqueueTests`, `RecurringWriteStoreTests` and `ThrottleNodeTests`. All four are fixed.
+- **Known:** `JobNode.StartAsync` registers `AttributedJob` unless told `attributedJob: false`, and with it the recurring jobs "hourly" (`0 * * * *`) and "nightly" (`0 3 * * *`) in `attribute-queue`. When the store's clock passes the top of the hour while a test's worker nodes run, a trigger pass stores one occurrence job there, which no default worker claims. A test that counts every row of `bellhop.jobs`, groups every row by its payload, or waits for every row to end then fails, but only in a test that spans the hour. To prove one, set the hourly job's `next_run_at` to `date_trunc('hour', statement_timestamp())` and run `JobNode.RunTriggersAsync` on the workers.
+- **Idea, not done:** make `attributedJob` default to false, so only the tests that need `AttributedJob` or its recurring jobs ask for it. That touches every test that relies on it today, so it was left for a story of its own.
+- **If it comes back:** a test with worker nodes that fails with one extra row, a null payload field, or a wait for every job to end, is this. Start its nodes with `attributedJob: false`, or, in a recurring test, count the declared jobs' occurrences too.
+
 ### Redis: `NotificationWaitTests.AWait_EndsOnTheWakeupAnotherNodesWritePublished_RoundAfterRound`
 
 - **Seen:** once, in ST-062's gate on 2026-12-03 (`story/st-062`, tip a76d02f3). The log is `.claude/worktrees/st-062/artifacts/gate-final.log`.
