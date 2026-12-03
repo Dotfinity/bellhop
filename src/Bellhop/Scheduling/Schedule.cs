@@ -51,4 +51,36 @@ public static class Schedule
 
         return next?.ToUniversalTime();
     }
+
+    /// <summary>
+    /// A schedule's occurrences from <paramref name="first"/> on: <paramref name="first"/>, then each UTC
+    /// <see cref="NextOccurrence"/> after the one before, at most <paramref name="count"/>, fewer when the schedule has
+    /// no more. Every list of next occurrences the core gives is built here, so a preview and a stored job's next runs
+    /// agree.
+    /// </summary>
+    /// <param name="schedule">The schedule, already limited to any validity window.</param>
+    /// <param name="first">The first occurrence, or null when the schedule has none.</param>
+    /// <param name="timeZone">The zone the schedule is evaluated in.</param>
+    /// <param name="count">The most occurrences to give, at least 1.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is less than 1.</exception>
+    /// <exception cref="InvalidOperationException">The schedule returned an occurrence that does not move on.</exception>
+    internal static IReadOnlyList<DateTimeOffset> NextOccurrences(ISchedule schedule, DateTimeOffset? first, TimeZoneInfo timeZone, int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
+
+        var occurrences = new List<DateTimeOffset>(count);
+        var next = first;
+        while (next is { } occurrence)
+        {
+            occurrences.Add(occurrence);
+            if (occurrences.Count == count)
+            {
+                break;
+            }
+
+            next = NextOccurrence(schedule, occurrence, timeZone);
+        }
+
+        return occurrences;
+    }
 }

@@ -128,23 +128,11 @@ internal sealed class DeclaredRecurringJobs : IDisposable
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
         var (schedule, zone) = ScheduleOf(stored);
-        var occurrences = new List<DateTimeOffset>(count);
-        var next = stored.State == RecurringJobState.Active
+        var first = stored.State == RecurringJobState.Active
             ? stored.NextRunAt
             : Scheduling.Schedule.NextOccurrence(
                 schedule, now ?? throw new ArgumentNullException(nameof(now), "A job that is not Active runs again from now."), zone);
-        while (next is { } occurrence)
-        {
-            occurrences.Add(occurrence);
-            if (occurrences.Count == count)
-            {
-                break;
-            }
-
-            next = Scheduling.Schedule.NextOccurrence(schedule, occurrence, zone);
-        }
-
-        return (occurrences, zone);
+        return (Scheduling.Schedule.NextOccurrences(schedule, first, zone, count), zone);
     }
 
     private Declarations BuildAtStart()
