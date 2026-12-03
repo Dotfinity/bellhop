@@ -55,7 +55,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 95 | [ST-095 Stop Bellhop.Tests freezing under the gate's load, when tests hold pool threads](../completed/m2-1-0/095-thread-pool-freeze.md) | ST-094 | 28 | done (2026-11-30) |
 | 96 | [ST-096 Make the core tests independent of the tests running beside them](../completed/m2-1-0/096-cross-test-flakes.md) | ST-095 | 31 | done (2026-12-02) |
 | 97 | [ST-097 Send one end call when a run whose lease was lost finishes](../completed/m2-1-0/097-detached-run-end-call.md) | ST-061 | 36 | done (2026-12-03) |
-| 98 | [ST-098 Stop counting a fast schedule's on-time instants as missed](098-recurring-misfire-fast-schedules.md) | ST-026, ST-074 | 38 | not started |
+| 98 | [ST-098 Stop counting a fast schedule's on-time instants as missed](../completed/m2-1-0/098-recurring-misfire-fast-schedules.md) | ST-026, ST-074 | 38 | done (2026-12-03) |
 | 99 | [ST-099 Keep the claim's cost flat as the backlog grows](../completed/m2-1-0/099-claim-cost-with-backlog.md) | ST-074 | 38 | done (2026-12-03) |
 | 100 | [ST-100 Start a scheduled job close to its due time when notifications are on](100-promotion-latency.md) | ST-007, ST-074 | 38 | not started |
 <!-- refiner-stories:end stories -->

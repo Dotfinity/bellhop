@@ -29,7 +29,7 @@ ST-094's Notes already flagged INV-207 against `DueInstants` as an owner item. S
 
 ## Notes
 
-Status: in progress
+Status: done (2026-12-03)
 
 ### Blast radius (mapped before the change)
 
@@ -97,6 +97,30 @@ Status: in progress
   - Left: `RecurringMissReports.PassedOver`'s explicit `maxOnTime: int.MaxValue`. It does nothing at a zero threshold, but it says that a pass-over must never stop early.
 - **Security review** (`/security-review` on `main...HEAD`): nothing at confidence 8 or more. There is no new trust boundary, store query or SQL. The only new logged value is a computed `TimeSpan`.
 
+### Verified
+
+- **Gate** (`artifacts/gate-final.log`, tip 9e00c9c7 on main dfb34bd4): 12,760 tests, 12,700 passed, 3 failed, 57 skipped. Audit, restore, build and pack passed.
+  - **`Bellhop.Docs.Tests` `CitedTestsTests`** (this branch): `docs/concepts.md` cited the misfire test this story renamed. Fixed in its own docs commit: the citation names the new test.
+  - **`Bellhop.Dashboard.Tests` `DashboardOperateTests.Pause_…`** (this branch): the check makes its control job due at 08:59:59 while the in-memory store's clock sits on the hour. Under the per-instant rule, 09:00 is on time too, and the check waited for exactly one occurrence. Fixed in two test commits. The check now asserts the exact outcome, computed from the store's time: the next run made due and every hour after it up to the new next run, the first started and the rest skipped by the overlap policy. That is two on the in-memory store and usually one on PostgreSQL's real clock.
+  - **`Bellhop.SqlServer.Tests` `RequestRecordingTests.ARequestStillRunningWhenTheRecordingIsRead_IsRecorded`**: outside this branch, already listed in `stories/bugs-to-fix.md`.
+  - The coordinator decided against a second gate, because both fixes are test-only. Targeted runs after them, all passing:
+    - in-memory `DashboardOperateTests`: 26/26, three times;
+    - PostgreSQL `DashboardOperateTests`: 25/25, once, in its own container, removed after;
+    - Docs `CitedTestsTests`: 3/3.
+- **Per-commit build:** `git rebase main --exec "bash -o pipefail -c 'dotnet build Bellhop.slnx -c Release -m:4 -v q'"` built each of the 14 commits with 0 errors.
+- **ST-074's NFR-8, short mode** (`bash eng/benchmark.sh short NFR-8`, at a30e7f58 on main e0917012; `artifacts/benchmarks/20261203T165021Z/` in the worktree):
+  - 5 due instants: 5 on time, 0 late, 0 missing, 0 not run, no duplicates, and no RecurringMiss warning.
+  - Lag after the due instant: p50 19.5 ms, max 23.5 ms. ST-074's full run had p50 515 ms.
+  - Indicative only: Docker Desktop, cpuset 0,1. Short mode covers too few instants to show the drift ST-074 saw over minutes. The fake-clock duty tests carry that proof: a 1-second schedule over 60 passes that each take 40 ms, and PollInterval 5 s.
+- **Regressions fail without the fix,** each checked by mutation:
+  - The old rule put back in `DueInstants` (an instant is late when a later one is due too): 22 MisfireTests cases and 8 DueInstantsTests cases fail.
+  - The fixed wait put back (`WaitFor` returns PollInterval): the fast-schedule and slow-pass duty tests fail.
+  - No memory across passes: the two-job duty test and the trigger's memory tests fail.
+  - No millisecond margin: the early-timer test fails.
+  - No upper clamp, or no MaxPassesAtOnce guard: their own tests fail.
+  - The next due left in store time: the clock-offset tests fail.
+- **Container classes,** each run alone and its container removed: PostgreSQL `RecurringScaleTests` 4/4 and `NamespaceHostTests` 7/7, after the pacing change, as they count the duty's waits through `TriggerWaitClock`.
+
 ### For the owner (spec changes, through refiner-requirements)
 
 - **Recurring A-3** ("with two or more instants due, the older ones are always missed, which assumes the schedule interval exceeds MisfireThreshold") no longer holds. Each instant is late or on time by its own lateness. A-5 ("a trigger creates at most one occurrence") was already loose for RunAll; it is now loose for every policy.
@@ -108,8 +132,13 @@ Status: in progress
 - **REQ-216:** "advance nextRunAt to the next occurrence after now" is not true of a write that stops at the limit. It advances to the first instant it did not cover, and the next trigger follows at once.
 - **ST-026's Notes** (Assumed, and Review changes "Fixed (medium): several on-time instants in one trigger") record the decision this story reverses; they are left as history.
 
+- **Not a spec change, but the owner's call:** a node does not know the next run of a job it has not triggered yet (Decisions, "Not covered"). That means the job's first instants after it is added or resumed, or after another node won its writes. With PollInterval longer than the schedule's interval, the first pass can find several instants, and overlap Skip runs one of them. Closing this needs a new `IJobStore` member that returns the earliest NextRunAt not yet due, on all five stores.
+- **ST-100's `DueWait`:** the coordinator has said that whichever of ST-098 and ST-100 lands second converts the other's duty onto the shared helper, in a separate refactor commit. `RecurringTriggerDuty.WaitFor` is self-contained for that.
+
 ### Where to look hardest
 
 - `RecurringTrigger.RunAll`: how many late instants it keeps and the last one it drops, against `DueInstants.MostRecent` and `BeforeMostRecent`.
 - `DueInstants.TriggerLandsBefore` for a partial scan, and `NextAfterNow` meaning "the first instant not covered" for one.
 - `RecurringTrigger.TriggerDueAsync`'s conversion of the store's next run to the node's clock, and `RecurringTriggerDuty.WaitFor`.
+- `RecurringTrigger._dueSoon`: what is remembered across passes and when it is forgotten (`Remember`, `Earliest`).
+- `OperateApiChecks.Pause_…`: its expected instants are computed from the store's time, which differs between the in-memory store and PostgreSQL.
