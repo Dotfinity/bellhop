@@ -153,6 +153,7 @@ Derive one for each of the 25 suites, also those whose capability the store leav
 | `NotificationEvaluationConformance` | Alert rules evaluated by the store alert each event once per rule version, and judge failure rate, queue depth and throttle starvation by the store's time. |
 | `NotificationEvaluationRaceConformance` | Evaluations stay once per event as the notification lease moves between nodes, through pauses, crashes and rule edits. |
 | `ParameterConformance` | Typed parameters are stored exactly as given, carried by claims, replaced only by an outcome that gives them, and kept by a requeue. |
+| `PromotionConformance` | Due scheduled jobs and retries are promoted once however many nodes promote at once, and each promotion reports how soon the next one of its namespace falls due by the store's clock, within the look-ahead it is given and never beyond it. |
 | `QueryJobsConformance` | The jobs list reads newest first, page by page from a cursor, under every filter, matching what the store holds. |
 | `RecurringDefinitionConformance` | A recurring job's validity window and configuration origin are kept by every write. |
 | `RecurringTriggerConformance` | Triggers of one due instant from several nodes land once through the compare-and-set, a stale read or the maintenance pause makes a write lose, and the sweeps beside them do each piece of work once. |

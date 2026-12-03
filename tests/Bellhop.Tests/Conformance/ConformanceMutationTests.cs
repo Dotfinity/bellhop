@@ -67,6 +67,18 @@ public sealed class ConformanceMutationTests
     public Task ARecordThatRemovesBeforeItInserts_FailsTheLaunchSuite() =>
         BrokenStoreFailsAsync(inner => new LateInsertKeepStore(inner), typeof(LaunchConformance));
 
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-122")]
+    public Task APromotionThatNeverReportsTheNextDueTime_FailsThePromotionSuite() =>
+        BrokenStoreFailsAsync(inner => new SilentNextDueStore(inner), typeof(PromotionConformance));
+
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-122")]
+    public Task APromotionThatIgnoresItsLookAhead_FailsThePromotionSuite() =>
+        BrokenStoreFailsAsync(inner => new UnboundedLookAheadStore(inner), typeof(PromotionConformance));
+
     private static async Task BrokenStoreFailsAsync(Func<IJobStore, IJobStore> broken, params Type[] suites)
     {
         var sound = await ConformanceRun.RunAsync(suites, inner => new ForwardingJobStore(inner));
