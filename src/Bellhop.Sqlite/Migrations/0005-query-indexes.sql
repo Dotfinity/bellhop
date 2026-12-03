@@ -8,3 +8,19 @@
 -- is written here: SQLite uses a partial index only for a query that has the index's own terms.
 CREATE INDEX IF NOT EXISTS "{prefix}_job_transitions_finished" ON "{prefix}_job_transitions" (to_state, at, job_id)
     WHERE to_state IN (3, 5, 6);
+
+-- The dashboard's jobs list, newest first, an index for each filter it seeks by: the state (which also serves the dead
+-- letters, and the overview's counts by state from the index alone), the name and the queue, each led by the namespace,
+-- the parent, which only a job another job created has, and the creation time, whose range the list reads from the
+-- index alone and sorts by id, as ids rise with creation time but not strictly. A filter that matches fewer jobs than a
+-- page reads those jobs, not the table. Each is written on every job created and every change of a job's state.
+-- Each is partial on a term that holds for every job, namespace <> '', which only the dashboard's statements name, so
+-- SQLite never plans another statement with them: planning without statistics, it took jobs_by_state over the claim's,
+-- promotion's and lease recovery's own partial indexes for any statement that names a namespace and a state. The
+-- statements that use them repeat the terms.
+CREATE INDEX IF NOT EXISTS "{prefix}_jobs_by_state" ON "{prefix}_jobs" (namespace, state, id) WHERE namespace <> '';
+CREATE INDEX IF NOT EXISTS "{prefix}_jobs_by_name" ON "{prefix}_jobs" (namespace, name, id) WHERE namespace <> '';
+CREATE INDEX IF NOT EXISTS "{prefix}_jobs_by_queue" ON "{prefix}_jobs" (namespace, queue, id) WHERE namespace <> '';
+CREATE INDEX IF NOT EXISTS "{prefix}_jobs_by_parent" ON "{prefix}_jobs" (parent_id, id)
+    WHERE parent_id IS NOT NULL AND namespace <> '';
+CREATE INDEX IF NOT EXISTS "{prefix}_jobs_by_created" ON "{prefix}_jobs" (namespace, created_at) WHERE namespace <> '';

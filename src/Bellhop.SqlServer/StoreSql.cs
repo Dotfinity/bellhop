@@ -67,6 +67,12 @@ internal sealed class StoreSql
     public const string Binary = "Latin1_General_100_BIN2";
 
     /// <summary>
+    /// The filter the dashboard's indexes of jobs have, true of every job. A plan made for any namespace cannot match it,
+    /// so only the dashboard's statements, which name it and are planned for their values, use those indexes.
+    /// </summary>
+    private const string DashboardFilter = "namespace <> N''";
+
+    /// <summary>
     /// Which database a connection is on (<see cref="DatabaseIdentity"/>), from sys.databases, whose row of the
     /// connection's own database every login can see. It touches no Bellhop table, so it works on a database without
     /// Bellhop's schema and leaves a transaction it runs in usable.
@@ -101,9 +107,12 @@ internal sealed class StoreSql
     // The ticks of the Unix epoch, where fixed rate-limit windows start, as the other stores align them.
     private const long UnixEpochTicks = 621355968000000000;
 
+    private readonly string _schema;
+
     public StoreSql(string schema)
     {
         var s = SchemaName.Quote(schema);
+        _schema = s;
         var scheduled = Number(JobState.Scheduled);
         var enqueued = Number(JobState.Enqueued);
         var processing = Number(JobState.Processing);
@@ -1363,11 +1372,6 @@ internal sealed class StoreSql
             ORDER BY {order}
             """;
 
-        QueryDeadLetteredJobs = DeadLettered(
-            $"FROM {s}.jobs AS j WITH (READPAST)",
-            $"(@after IS NULL OR {IdText("j.id")} COLLATE {Binary} > @after)",
-            "j.id");
-
         // QueryDeadLetteredJobs for one tag, walked from the tag's index entries in id order, so a rare tag costs a few
         // entries and a common one stops at the page's end. Entries are passed over while another session holds them, as
         // QueryIndex does. The namespace is judged on the job alone: an entry's job is in the namespace that wrote it.
@@ -2297,18 +2301,6 @@ internal sealed class StoreSql
                 AND (@before IS NULL OR j.created_at < @before)
             """;
 
-        // Of the two cursors at most one is given: @after_id when the cursor is a store id, which lets the primary key
-        // bound the scan; @after, the 19-digit text in the binary collation, for any other.
-        QueryJobs = $"""
-            SELECT TOP (@size) {SummaryColumns("j")}
-            FROM {s}.jobs AS j WITH (READPAST)
-            WHERE j.namespace = @namespace
-                AND (@after_id IS NULL OR j.id < @after_id)
-                AND (@after IS NULL OR {IdText("j.id")} COLLATE {Binary} < @after)
-                {queryFilters}
-            ORDER BY j.id DESC
-            """;
-
         // QueryJobs filtered by a tag or a correlation id, walked from that value's index entries in descending id
         // order, so a rare value costs a few pages and a common one stops at the page's end: matching the entries to jobs
         // by the text of their ids could not use the jobs' key. @index_name and @value are the walked entries; @also_index
@@ -2744,8 +2736,6 @@ internal sealed class StoreSql
 
     public string RequeueJob { get; }
 
-    public string QueryDeadLetteredJobs { get; }
-
     /// <summary><see cref="QueryDeadLetteredJobs"/> for one tag, driven by the tag's index entries.</summary>
     public string QueryDeadLetteredJobsByTag { get; }
 
@@ -2837,8 +2827,6 @@ internal sealed class StoreSql
     public string GetQueueDepths { get; }
 
     public string GetJobCounts { get; }
-
-    public string QueryJobs { get; }
 
     /// <summary><see cref="QueryJobs"/> for a tag or a correlation id, driven by that value's index entries.</summary>
     public string QueryJobsByIndex { get; }
@@ -2995,6 +2983,123 @@ internal sealed class StoreSql
                             ELSE {FromTicks($"@now_ticks - (@now_ticks - {UnixEpochTicks}) % {throttle}.window_ticks")} END
                     ) >= {throttle}.rate_limit
         """;
+
+    /// <summary>
+    /// The jobs list for the criteria of <paramref name="query"/> other than a tag and a correlation id, newest first: up
+    /// to <c>@size</c> jobs of the namespace below <c>@after_id</c> when <paramref name="afterId"/>, of the state
+    /// <c>@state</c>, the name <c>@name</c> (one name) or one of <c>@names</c> (several), the queue <c>@queue</c>, the
+    /// parent <c>@parent_id</c> and created from <c>@from</c> and before <c>@before</c>, each only where the query gives
+    /// it. Jobs whose rows another session holds are passed over.
+    /// </summary>
+    /// <remarks>
+    /// The statement names only the criteria given, each as a plain comparison the optimizer can seek an index by, and
+    /// RECOMPILE plans it for the request's values. A dashboard read runs once per request, so the compile is affordable,
+    /// and a plan cached for one value would serve every other: a seek sized for a rare state reused for a common one,
+    /// or a walk of the primary key that suits a common value reused for a rare one, which then reads the table. The
+    /// values stay parameters, and the text is one of a closed set.
+    /// </remarks>
+    public string QueryJobs(JobQuery query, int nameCount, bool afterId)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var filters = new List<string> { $"j.namespace = @namespace AND j.{DashboardFilter}" };
+        if (afterId)
+        {
+            filters.Add("j.id < @after_id");
+        }
+
+        if (query.State is not null)
+        {
+            filters.Add("j.state = @state");
+        }
+
+        AddNames(filters, nameCount);
+        if (query.Queue is not null)
+        {
+            filters.Add("j.queue = @queue");
+        }
+
+        if (query.ParentId is not null)
+        {
+            // The parent's index holds only jobs that have one, which the optimizer matches by this filter.
+            filters.Add("j.parent_id = @parent_id AND j.parent_id IS NOT NULL");
+        }
+
+        AddRange(filters, "j.created_at", query.CreatedFrom is not null, query.CreatedBefore is not null);
+        return $"""
+            SELECT TOP (@size) {SummaryColumns("j")}
+            FROM {_schema}.jobs AS j WITH (READPAST)
+            WHERE {string.Join("\n    AND ", filters)}
+            ORDER BY j.id DESC
+            OPTION (RECOMPILE)
+            """;
+    }
+
+    /// <summary>
+    /// The dead-lettered jobs of the namespace <paramref name="query"/> matches, for a query without a tag, oldest id
+    /// first: up to <c>@size</c> above <c>@after_id</c> when <paramref name="afterId"/>, of the name <c>@name</c> (one
+    /// name) or one of <c>@names</c> (several), the queue <c>@queue</c>, and dead-lettered from <c>@from</c> and before
+    /// <c>@before</c>, each only where the query gives it.
+    /// </summary>
+    /// <remarks>
+    /// Composed and recompiled as <see cref="QueryJobs"/> is, and for the same reason: the page is a walk of
+    /// jobs_by_state's dead letters from the cursor, or of a rare name's or queue's entries. A dead-lettered job's latest
+    /// transition is the one into DeadLettered; it is read only for a time bound, which is judged on each dead letter
+    /// walked. Rows another session holds are passed over, as in <see cref="QueryDeadLetteredJobsByTag"/>.
+    /// </remarks>
+    public string QueryDeadLetteredJobs(DeadLetterQuery query, int nameCount, bool afterId)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var filters = new List<string> { $"j.namespace = @namespace AND j.state = {Number(JobState.DeadLettered)} AND j.{DashboardFilter}" };
+        if (afterId)
+        {
+            filters.Add("j.id > @after_id");
+        }
+
+        AddNames(filters, nameCount);
+        if (query.Queue is not null)
+        {
+            filters.Add("j.queue = @queue");
+        }
+
+        var timed = query.DeadLetteredFrom is not null || query.DeadLetteredBefore is not null;
+        AddRange(filters, "latest.at", query.DeadLetteredFrom is not null, query.DeadLetteredBefore is not null);
+        var latest = timed
+            ? $"CROSS APPLY (SELECT TOP (1) t.at FROM {_schema}.job_transitions AS t WHERE t.job_id = j.id ORDER BY t.id DESC) AS latest"
+            : string.Empty;
+        return $"""
+            SELECT TOP (@size) j.id
+            FROM {_schema}.jobs AS j WITH (READPAST)
+            {latest}
+            WHERE {string.Join("\n    AND ", filters)}
+            ORDER BY j.id
+            OPTION (RECOMPILE)
+            """;
+    }
+
+    private static void AddNames(List<string> filters, int nameCount)
+    {
+        if (nameCount == 1)
+        {
+            filters.Add("j.name = @name");
+        }
+        else if (nameCount > 1)
+        {
+            filters.Add($"j.name IN {JsonTexts("@names", NewJob.MaxNameLength)}");
+        }
+    }
+
+    private static void AddRange(List<string> filters, string column, bool from, bool before)
+    {
+        if (from)
+        {
+            filters.Add($"{column} >= @from");
+        }
+
+        if (before)
+        {
+            filters.Add($"{column} < @before");
+        }
+    }
 
     /// <summary>
     /// The job columns in the order <see cref="SqlServerJobStore"/> reads them, <see cref="JobColumnCount"/> of them;

@@ -9,3 +9,22 @@
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.job_transitions') AND name = N'job_transitions_finished')
     CREATE INDEX job_transitions_finished ON {schema}.job_transitions (to_state, at, id) INCLUDE (job_id)
         WHERE to_state IN (3, 5, 6);
+
+-- The dashboard's jobs list, newest first, an index for each filter it seeks by: the state (which also serves the dead
+-- letters, and the overview's counts by state from the index alone), the name and the queue, each led by the namespace,
+-- the parent, which only a job another job created has, and the creation time, whose range the list reads and sorts by
+-- id, or, for a range of many jobs, walks the ids down from the newest: ids rise with creation time but not strictly. A
+-- filter that matches fewer jobs than a page reads those jobs, not the table. Each is written on every job created and
+-- every change of a job's state. Each is filtered on a term that holds for every job, namespace <> N'', which only the
+-- dashboard's statements name: a plan made for any namespace cannot match it, so the other statements keep the filtered
+-- indexes they were written for. The statements that use them repeat the filters.
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.jobs') AND name = N'jobs_by_state')
+    CREATE INDEX jobs_by_state ON {schema}.jobs (namespace, state, id) WHERE namespace <> N'';
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.jobs') AND name = N'jobs_by_name')
+    CREATE INDEX jobs_by_name ON {schema}.jobs (namespace, name, id) WHERE namespace <> N'';
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.jobs') AND name = N'jobs_by_queue')
+    CREATE INDEX jobs_by_queue ON {schema}.jobs (namespace, queue, id) WHERE namespace <> N'';
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.jobs') AND name = N'jobs_by_parent')
+    CREATE INDEX jobs_by_parent ON {schema}.jobs (parent_id, id) WHERE parent_id IS NOT NULL AND namespace <> N'';
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.jobs') AND name = N'jobs_by_created')
+    CREATE INDEX jobs_by_created ON {schema}.jobs (namespace, created_at) WHERE namespace <> N'';

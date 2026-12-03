@@ -1014,16 +1014,18 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = Command(query.Tag is null ? _sql.QueryDeadLetteredJobs : _sql.QueryDeadLetteredJobsByTag);
+        // Without a tag the cursor is a bound on ids; with one, the entries are walked by their own text.
+        long? afterId = query.Tag is null && page.After is { } after ? IdCursor.Above(after) : null;
+        await using var command = Command(query.Tag is null
+            ? _sql.QueryDeadLetteredJobs(query, query.Names?.Count ?? 0, afterId is not null)
+            : _sql.QueryDeadLetteredJobsByTag);
         var p = command.Parameters;
+        Add(p, "after_id", NpgsqlDbType.Bigint, afterId);
         Add(p, "after", NpgsqlDbType.Text, page.After?.Value);
+        Add(p, "tag", NpgsqlDbType.Text, query.Tag);
+        Add(p, "name", NpgsqlDbType.Text, query.Names?[0]);
         Add(p, "names", NpgsqlDbType.Array | NpgsqlDbType.Text, query.Names?.ToArray());
         Add(p, "queue", NpgsqlDbType.Text, query.Queue);
-        if (query.Tag is not null)
-        {
-            Add(p, "tag", NpgsqlDbType.Text, query.Tag);
-        }
-
         Add(p, "from", NpgsqlDbType.TimestampTz, query.DeadLetteredFrom);
         Add(p, "before", NpgsqlDbType.TimestampTz, query.DeadLetteredBefore);
         Add(p, "size", NpgsqlDbType.Integer, page.Size);
@@ -1748,13 +1750,20 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
-        await using var command = Command(query.Tag is null && query.CorrelationId is null ? _sql.QueryJobs : _sql.QueryJobsByIndex);
-        var p = command.Parameters;
-        if (query.Tag is null && query.CorrelationId is null)
+        var byIndex = query.Tag is not null || query.CorrelationId is not null;
+        long? afterId = !byIndex && page.After is { } after ? IdCursor.Below(after) : null;
+        if (afterId == 0)
         {
-            long? afterId = page.After is { } after && TryParseId(after, out var id) ? id : null;
+            // No id's text sorts before the cursor.
+            return [];
+        }
+
+        await using var command = Command(byIndex ? _sql.QueryJobsByIndex : _sql.QueryJobs(query, query.Names?.Count ?? 0, afterId is not null));
+        var p = command.Parameters;
+        if (!byIndex)
+        {
             Add(p, "after_id", NpgsqlDbType.Bigint, afterId);
-            Add(p, "after", NpgsqlDbType.Text, afterId is null ? page.After?.Value : null);
+            Add(p, "name", NpgsqlDbType.Text, query.Names?[0]);
         }
         else
         {

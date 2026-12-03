@@ -7,3 +7,16 @@
 -- walk reads no table row for a transition it passes over.
 CREATE INDEX IF NOT EXISTS job_transitions_finished ON {schema}.job_transitions (to_state, at, id) INCLUDE (job_id)
     WHERE to_state IN (3, 5, 6);
+
+-- The dashboard's jobs list, newest first, an index for each filter it seeks by: the state (which also serves the dead
+-- letters, and the overview's counts by state from the index alone), the name and the queue, each led by the namespace,
+-- and the parent, which only a job another job created has. A filter that matches fewer jobs than a page reads those
+-- jobs, not the table. Each is written on every job created and every change of a job's state.
+CREATE INDEX IF NOT EXISTS jobs_by_state ON {schema}.jobs (namespace, state, id);
+CREATE INDEX IF NOT EXISTS jobs_by_name ON {schema}.jobs (namespace, name, id);
+CREATE INDEX IF NOT EXISTS jobs_by_queue ON {schema}.jobs (namespace, queue, id);
+CREATE INDEX IF NOT EXISTS jobs_by_parent ON {schema}.jobs (parent_id, id) WHERE parent_id IS NOT NULL;
+-- The jobs list's creation time range. Ids rise with creation time but not strictly, so a range cannot be turned into
+-- one of ids: the list reads the jobs created in it and sorts them by id, or, for a range of many jobs, walks the ids
+-- down from the newest.
+CREATE INDEX IF NOT EXISTS jobs_by_created ON {schema}.jobs (namespace, created_at);

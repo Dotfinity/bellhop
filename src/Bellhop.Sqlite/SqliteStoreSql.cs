@@ -52,6 +52,12 @@ internal sealed class SqliteStoreSql
 
     public const string Commit = "COMMIT";
 
+    /// <summary>
+    /// The term the dashboard's indexes of jobs are partial on, true of every job: SQLite uses a partial index only for a
+    /// statement that names its terms, so only the dashboard's statements, which name this one, are planned with them.
+    /// </summary>
+    private const string DashboardTerm = "namespace <> ''";
+
     public SqliteStoreSql(string prefix)
     {
         StoreStateTableName = $"{prefix}_store_state";
@@ -475,10 +481,8 @@ internal sealed class SqliteStoreSql
             RETURNING {JobColumns(string.Empty)}
             """;
 
-        // A dead-lettered job's latest transition is the one into DeadLettered. Ids are compared as the 19-digit text a
-        // JobId holds, byte by byte, which is their ordinal order.
-        const string LatestAt = "(SELECT t.at FROM {0} AS t WHERE t.job_id = j.id ORDER BY t.id DESC LIMIT 1)";
-        var latestAt = string.Format(CultureInfo.InvariantCulture, LatestAt, JobTransitions);
+        // A dead-lettered job's latest transition is the one into DeadLettered.
+        var latestAt = LatestAt();
         var deadLetterFilters = $"""
             AND j.state = {deadLettered} AND j.namespace = @namespace
                 AND (@names IS NULL OR j.name IN (SELECT value FROM json_each(@names)))
@@ -486,16 +490,8 @@ internal sealed class SqliteStoreSql
                 AND (@from IS NULL OR {latestAt} >= @from)
                 AND (@before IS NULL OR {latestAt} < @before)
             """;
-        QueryDeadLetteredJobs = $"""
-            SELECT j.id
-            FROM {jobs} AS j
-            WHERE (@after IS NULL OR printf('%019d', j.id) > @after)
-                {deadLetterFilters}
-            ORDER BY j.id
-            LIMIT @size
-            """;
 
-        // The same for one tag, walked from the tag's index entries in id order, so a rare tag costs a few rows.
+        // QueryDeadLetteredJobs for one tag, walked from the tag's index entries in id order, so a rare tag costs a few rows.
         QueryDeadLetteredJobsByTag = $"""
             SELECT j.id
             FROM {JobIndex} AS x
@@ -590,19 +586,6 @@ internal sealed class SqliteStoreSql
                 AND (@parent_id IS NULL OR j.parent_id = @parent_id)
                 AND (@from IS NULL OR j.created_at >= @from)
                 AND (@before IS NULL OR j.created_at < @before)
-            """;
-
-        // Of the two cursors at most one is given: @after_id when the cursor is a store id, which lets the primary key
-        // bound the scan; @after, the 19-digit text compared byte by byte, for any other.
-        QueryJobs = $"""
-            SELECT {SummaryColumns("j.")}
-            FROM {jobs} AS j
-            WHERE j.namespace = @namespace
-                AND (@after_id IS NULL OR j.id < @after_id)
-                AND (@after IS NULL OR printf('%019d', j.id) < @after)
-                {queryFilters}
-            ORDER BY j.id DESC
-            LIMIT @size
             """;
 
         // Filtered by a tag or a correlation id, walked from that value's index entries in descending id order; every
@@ -1366,8 +1349,6 @@ internal sealed class SqliteStoreSql
 
     public string RequeueJob { get; }
 
-    public string QueryDeadLetteredJobs { get; }
-
     public string QueryDeadLetteredJobsByTag { get; }
 
     public string DeleteJob { get; }
@@ -1401,8 +1382,6 @@ internal sealed class SqliteStoreSql
     public string GetRecentCounts { get; }
 
     public string GetStateCounts { get; }
-
-    public string QueryJobs { get; }
 
     public string QueryJobsByIndex { get; }
 
@@ -1592,6 +1571,171 @@ internal sealed class SqliteStoreSql
     /// <summary>The batch columns in the order <see cref="SqliteJobStore"/> reads them, <see cref="BatchColumnCount"/> of them.</summary>
     private static string BatchColumns(string alias) =>
         $"{alias}id, {alias}name, {alias}state, {alias}member_count, {alias}created_at";
+
+    /// <summary>
+    /// The jobs list for the criteria of <paramref name="query"/> other than a tag and a correlation id, newest first: up
+    /// to <c>@size</c> jobs of the namespace below <c>@after_id</c> when <paramref name="afterId"/>, of the state
+    /// <c>@state</c>, one of the names <c>@name_0</c> to <c>@name_{n-1}</c> (<paramref name="nameCount"/> distinct
+    /// names), the queue <c>@queue</c>, the parent <c>@parent_id</c> and created from <c>@from</c> and before
+    /// <c>@before</c>, each only where the query gives it.
+    /// </summary>
+    /// <remarks>
+    /// SQLite plans without statistics and cannot use an index through <c>@x IS NULL OR col = @x</c>, so the statement
+    /// names only the criteria given and chooses the index that drives it: the parent's, whose jobs are few; else the
+    /// name's, a walk per name merged in id order; else the state's; else the queue's; else the creation time's; else
+    /// the primary key's, from the cursor. Ids rise with creation time but not strictly, so a creation time range cannot
+    /// bound a walk by id: its jobs' ids are read from the index alone and sorted, and only the page's rows are read.
+    /// The other criteria are filters, written with a unary + so that SQLite cannot drive by them instead: a guess of its
+    /// own read every job of the namespace and sorted them for the unfiltered list. The values stay parameters, and the
+    /// text is one of a closed set.
+    /// </remarks>
+    public string QueryJobs(JobQuery query, int nameCount, bool afterId)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var byParent = query.ParentId is not null;
+        var byName = !byParent && nameCount > 0;
+        var byState = !byParent && !byName && query.State is not null;
+        var byQueue = !byParent && !byName && !byState && query.Queue is not null;
+        var byCreated = !byParent && !byName && !byState && !byQueue && (query.CreatedFrom is not null || query.CreatedBefore is not null);
+        var byKey = !byParent && !byName && !byState && !byQueue && !byCreated;
+
+        static string Term(bool drives, string term) => drives ? term : "+" + term;
+
+        if (byCreated)
+        {
+            // The cursor is a filter on the ids the range's entries end with, so that no walk of the primary key from
+            // it is taken instead.
+            var range = new List<string> { $"c.namespace = @namespace AND c.{DashboardTerm}" };
+            if (afterId)
+            {
+                range.Add("+c.id < @after_id");
+            }
+
+            AddRange(range, "c.created_at", query.CreatedFrom is not null, query.CreatedBefore is not null);
+            return $"""
+                SELECT {SummaryColumns("j.")}
+                FROM {Jobs} AS j
+                WHERE j.id IN (
+                    SELECT c.id FROM {Jobs} AS c
+                    WHERE {string.Join(" AND ", range)}
+                    ORDER BY c.id DESC
+                    LIMIT @size)
+                ORDER BY j.id DESC
+                LIMIT @size
+                """;
+        }
+
+        var filters = new List<string> { Term(byName || byState || byQueue, "j.namespace = @namespace") };
+        if (!byKey)
+        {
+            filters.Add($"j.{DashboardTerm}");
+        }
+
+        if (afterId)
+        {
+            // Within any index the cursor bounds the walk, by the id each entry ends with.
+            filters.Add("j.id < @after_id");
+        }
+
+        if (byParent)
+        {
+            filters.Add("j.parent_id = @parent_id AND j.parent_id IS NOT NULL");
+        }
+
+        if (query.State is not null)
+        {
+            filters.Add(Term(byState, "j.state = @state"));
+        }
+
+        if (query.Queue is not null)
+        {
+            filters.Add(Term(byQueue, "j.queue = @queue"));
+        }
+
+        AddRange(filters, "+j.created_at", query.CreatedFrom is not null, query.CreatedBefore is not null);
+
+        string Select(IEnumerable<string> terms) => $"""
+            SELECT {SummaryColumns("j.")}
+            FROM {Jobs} AS j
+            WHERE {string.Join("\n    AND ", terms)}
+            """;
+
+        var arms = nameCount == 0
+            ? Select(filters)
+            : string.Join(
+                "\nUNION ALL\n",
+                Enumerable.Range(0, nameCount).Select(i => Select(filters.Append(Term(byName, $"j.name = @name_{i}")))));
+        return $"""
+            {arms}
+            ORDER BY id DESC
+            LIMIT @size
+            """;
+    }
+
+    /// <summary>
+    /// The dead-lettered jobs of the namespace <paramref name="query"/> matches, for a query without a tag, oldest id
+    /// first: up to <c>@size</c> above <c>@after_id</c> when <paramref name="afterId"/>, of one of the names
+    /// <c>@names</c>, the queue <c>@queue</c>, and dead-lettered from <c>@from</c> and before <c>@before</c>, each only
+    /// where the query gives it.
+    /// </summary>
+    /// <remarks>
+    /// The page is a walk of jobs_by_state's dead letters from the cursor; the other criteria are filters, written with a
+    /// unary + so that SQLite, which plans without statistics, keeps to it. A dead-lettered job's latest transition is the
+    /// one into DeadLettered; it is read only for a time bound.
+    /// </remarks>
+    public string QueryDeadLetteredJobs(DeadLetterQuery query, bool afterId)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var filters = new List<string> { $"j.namespace = @namespace AND j.state = {Number(JobState.DeadLettered)} AND j.{DashboardTerm}" };
+        if (afterId)
+        {
+            filters.Add("j.id > @after_id");
+        }
+
+        if (query.Names is not null)
+        {
+            filters.Add("+j.name IN (SELECT value FROM json_each(@names))");
+        }
+
+        if (query.Queue is not null)
+        {
+            filters.Add("+j.queue = @queue");
+        }
+
+        if (query.DeadLetteredFrom is not null)
+        {
+            filters.Add($"{LatestAt()} >= @from");
+        }
+
+        if (query.DeadLetteredBefore is not null)
+        {
+            filters.Add($"{LatestAt()} < @before");
+        }
+
+        return $"""
+            SELECT j.id
+            FROM {Jobs} AS j
+            WHERE {string.Join("\n    AND ", filters)}
+            ORDER BY j.id
+            LIMIT @size
+            """;
+    }
+
+    private static void AddRange(List<string> filters, string column, bool from, bool before)
+    {
+        if (from)
+        {
+            filters.Add($"{column} >= @from");
+        }
+
+        if (before)
+        {
+            filters.Add($"{column} < @before");
+        }
+    }
+
+    /// <summary>The time of the latest transition of the job <c>j</c>.</summary>
+    private string LatestAt() => $"(SELECT t.at FROM {JobTransitions} AS t WHERE t.job_id = j.id ORDER BY t.id DESC LIMIT 1)";
 
     /// <summary>The columns of a job's summary: no payload or parameters, whose size has no bound.</summary>
     private static string SummaryColumns(string alias) =>

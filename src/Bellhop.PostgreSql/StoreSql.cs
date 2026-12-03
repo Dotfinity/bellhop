@@ -95,9 +95,12 @@ internal sealed class StoreSql
             ) >= {throttle}.rate_limit
         """;
 
+    private readonly string _schema;
+
     public StoreSql(string schema)
     {
         var s = SchemaName.Quote(schema);
+        _schema = s;
         var scheduled = Number(JobState.Scheduled);
         var enqueued = Number(JobState.Enqueued);
         var processing = Number(JobState.Processing);
@@ -744,24 +747,6 @@ internal sealed class StoreSql
             WHERE NOT EXISTS (SELECT 1 FROM changed)
             """;
 
-        // A dead-lettered job's latest transition is the one into DeadLettered. Ids are compared as the 19-digit text
-        // JobId holds, in the "C" collation, which is their ordinal order.
-        QueryDeadLetteredJobs = $"""
-            SELECT j.id
-            FROM {s}.jobs AS j
-            CROSS JOIN LATERAL (
-                SELECT t.at FROM {s}.job_transitions AS t WHERE t.job_id = j.id ORDER BY t.id DESC LIMIT 1
-            ) AS latest
-            WHERE j.state = {deadLettered} AND j.namespace = @namespace
-                AND (@after IS NULL OR lpad(j.id::text, 19, '0') COLLATE "C" > @after)
-                AND (@names IS NULL OR j.name = ANY(@names))
-                AND (@queue IS NULL OR j.queue = @queue)
-                AND (@from IS NULL OR latest.at >= @from)
-                AND (@before IS NULL OR latest.at < @before)
-            ORDER BY j.id
-            LIMIT @size
-            """;
-
         // QueryDeadLetteredJobs for one tag, walked from the tag's index entries in id order, so a rare tag costs a few
         // pages and a common one stops at the page's end, however many jobs are stored: matching the entries to jobs
         // by the text of their ids could not use the jobs' key. A common tag few of whose jobs are dead-lettered costs a
@@ -931,24 +916,6 @@ internal sealed class StoreSql
             SELECT now(), recent.succeeded, recent.failed_attempts, states.state, states.count
             FROM recent
             LEFT JOIN states ON true
-            """;
-
-        // One statement, so one snapshot. Of the two cursors at most one is given: @after_id when the cursor is a store id,
-        // which lets the primary key bound the scan; @after, the 19-digit text in the "C" collation, for any other.
-        QueryJobs = $"""
-            SELECT {SummaryColumns("j")}
-            FROM {s}.jobs AS j
-            WHERE j.namespace = @namespace
-                AND (@after_id IS NULL OR j.id < @after_id)
-                AND (@after IS NULL OR lpad(j.id::text, 19, '0') COLLATE "C" < @after)
-                AND (@state IS NULL OR j.state = @state)
-                AND (@names IS NULL OR j.name = ANY(@names))
-                AND (@queue IS NULL OR j.queue = @queue)
-                AND (@parent_id IS NULL OR j.parent_id = @parent_id)
-                AND (@from IS NULL OR j.created_at >= @from)
-                AND (@before IS NULL OR j.created_at < @before)
-            ORDER BY j.id DESC
-            LIMIT @size
             """;
 
         // QueryJobs filtered by a tag or a correlation id, walked from that value's index entries in descending id
@@ -2031,8 +1998,6 @@ internal sealed class StoreSql
 
     public string RequeueJob { get; }
 
-    public string QueryDeadLetteredJobs { get; }
-
     /// <summary><see cref="QueryDeadLetteredJobs"/> for one tag, driven by the tag's index entries.</summary>
     public string QueryDeadLetteredJobsByTag { get; }
 
@@ -2067,8 +2032,6 @@ internal sealed class StoreSql
     public string GetQueueDepths { get; }
 
     public string GetJobCounts { get; }
-
-    public string QueryJobs { get; }
 
     /// <summary><see cref="QueryJobs"/> filtered by a tag or a correlation id, driven by that value's index entries.</summary>
     public string QueryJobsByIndex { get; }
@@ -2247,6 +2210,123 @@ internal sealed class StoreSql
     /// the namespace's enqueued jobs wait for it and since when.
     /// </summary>
     public string GetThrottleKeys { get; }
+
+    /// <summary>
+    /// The jobs list for the criteria of <paramref name="query"/> other than a tag and a correlation id, newest first: up
+    /// to <c>@size</c> jobs of the namespace below <c>@after_id</c> when <paramref name="afterId"/>, of the state
+    /// <c>@state</c>, the name <c>@name</c> (one name) or one of <c>@names</c> (several), the queue <c>@queue</c>, the
+    /// parent <c>@parent_id</c> and created from <c>@from</c> and before <c>@before</c>, each only where the query gives
+    /// it.
+    /// </summary>
+    /// <remarks>
+    /// The statement names only the criteria given, each as a plain comparison, so the planner can seek the index that
+    /// serves it, whether it plans the statement for its values or, once prepared, for any: <c>@x IS NULL OR col = @x</c>
+    /// can be neither. The values stay parameters, and the text is one of a closed set. With statistics the planner picks
+    /// the index of the criterion that matches fewest jobs and filters the others: a common value walks jobs_pkey from
+    /// the cursor and stops at the page's end. A creation time range is read through jobs_by_created and sorted by id, or,
+    /// when the planner expects many jobs in it, filtered on a walk of jobs_pkey, which passes every job created after
+    /// it: ids rise with creation time but not strictly, so the range bounds no walk by id.
+    /// </remarks>
+    public string QueryJobs(JobQuery query, int nameCount, bool afterId)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var filters = new List<string> { "j.namespace = @namespace" };
+        if (afterId)
+        {
+            filters.Add("j.id < @after_id");
+        }
+
+        if (query.State is not null)
+        {
+            filters.Add("j.state = @state");
+        }
+
+        AddNames(filters, nameCount);
+        if (query.Queue is not null)
+        {
+            filters.Add("j.queue = @queue");
+        }
+
+        if (query.ParentId is not null)
+        {
+            filters.Add("j.parent_id = @parent_id");
+        }
+
+        AddRange(filters, "j.created_at", query.CreatedFrom is not null, query.CreatedBefore is not null);
+        return $"""
+            SELECT {SummaryColumns("j")}
+            FROM {_schema}.jobs AS j
+            WHERE {string.Join("\n    AND ", filters)}
+            ORDER BY j.id DESC
+            LIMIT @size
+            """;
+    }
+
+    /// <summary>
+    /// The dead-lettered jobs of the namespace <paramref name="query"/> matches, for a query without a tag, oldest id
+    /// first: up to <c>@size</c> above <c>@after_id</c> when <paramref name="afterId"/>, of the name <c>@name</c> (one
+    /// name) or one of <c>@names</c> (several), the queue <c>@queue</c>, and dead-lettered from <c>@from</c> and before
+    /// <c>@before</c>, each only where the query gives it.
+    /// </summary>
+    /// <remarks>
+    /// Composed as <see cref="QueryJobs"/> is, and for the same reason: the page is a walk of jobs_by_state's dead
+    /// letters from the cursor, or of a rare name's or queue's entries. A dead-lettered job's latest transition is the one
+    /// into DeadLettered; it is read only for a time bound, which is judged on each dead letter walked.
+    /// </remarks>
+    public string QueryDeadLetteredJobs(DeadLetterQuery query, int nameCount, bool afterId)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var filters = new List<string> { $"j.namespace = @namespace AND j.state = {Number(JobState.DeadLettered)}" };
+        if (afterId)
+        {
+            filters.Add("j.id > @after_id");
+        }
+
+        AddNames(filters, nameCount);
+        if (query.Queue is not null)
+        {
+            filters.Add("j.queue = @queue");
+        }
+
+        var timed = query.DeadLetteredFrom is not null || query.DeadLetteredBefore is not null;
+        AddRange(filters, "latest.at", query.DeadLetteredFrom is not null, query.DeadLetteredBefore is not null);
+        var latest = timed
+            ? $"CROSS JOIN LATERAL (SELECT t.at FROM {_schema}.job_transitions AS t WHERE t.job_id = j.id ORDER BY t.id DESC LIMIT 1) AS latest"
+            : string.Empty;
+        return $"""
+            SELECT j.id
+            FROM {_schema}.jobs AS j
+            {latest}
+            WHERE {string.Join("\n    AND ", filters)}
+            ORDER BY j.id
+            LIMIT @size
+            """;
+    }
+
+    private static void AddNames(List<string> filters, int nameCount)
+    {
+        if (nameCount == 1)
+        {
+            filters.Add("j.name = @name");
+        }
+        else if (nameCount > 1)
+        {
+            filters.Add("j.name = ANY(@names)");
+        }
+    }
+
+    private static void AddRange(List<string> filters, string column, bool from, bool before)
+    {
+        if (from)
+        {
+            filters.Add($"{column} >= @from");
+        }
+
+        if (before)
+        {
+            filters.Add($"{column} < @before");
+        }
+    }
 
     /// <summary>
     /// The job columns in the order <see cref="PostgreSqlJobStore"/> reads them, <see cref="JobColumnCount"/> of them;

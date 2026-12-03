@@ -980,10 +980,15 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
+        // Without a tag the cursor is a bound on ids; with one, the entries are walked by their own text.
+        long? afterId = query.Tag is null && page.After is { } after ? IdCursor.Above(after) : null;
         return await ReadAsync(async connection =>
         {
-            await using var command = Command(query.Tag is null ? _sql.QueryDeadLetteredJobs : _sql.QueryDeadLetteredJobsByTag, connection);
+            await using var command = Command(
+                query.Tag is null ? _sql.QueryDeadLetteredJobs(query, afterId is not null) : _sql.QueryDeadLetteredJobsByTag,
+                connection);
             var p = command.Parameters;
+            Add(p, "after_id", SqliteType.Integer, afterId);
             Add(p, "after", SqliteType.Text, page.After?.Value);
             Add(p, "names", SqliteType.Text, query.Names is { } names ? SqliteJson.Strings(names) : null);
             Add(p, "queue", SqliteType.Text, query.Queue);
@@ -1681,15 +1686,26 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
         var byIndex = query.Tag is not null || query.CorrelationId is not null;
+        long? afterId = !byIndex && page.After is { } after ? IdCursor.Below(after) : null;
+        if (afterId == 0)
+        {
+            // No id's text sorts before the cursor.
+            return [];
+        }
+
+        // Each name is a walk of its own, so a name given twice would list its jobs twice.
+        var names = query.Names?.Distinct(StringComparer.Ordinal).ToArray() ?? [];
         return await ReadAsync(async connection =>
         {
-            await using var command = Command(byIndex ? _sql.QueryJobsByIndex : _sql.QueryJobs, connection);
+            await using var command = Command(byIndex ? _sql.QueryJobsByIndex : _sql.QueryJobs(query, names.Length, afterId is not null), connection);
             var p = command.Parameters;
             if (!byIndex)
             {
-                long? afterId = page.After is { } after && TryParseId(after, out var id) ? id : null;
                 Add(p, "after_id", SqliteType.Integer, afterId);
-                Add(p, "after", SqliteType.Text, afterId is null ? page.After?.Value : null);
+                for (var i = 0; i < names.Length; i++)
+                {
+                    Add(p, string.Create(CultureInfo.InvariantCulture, $"name_{i}"), SqliteType.Text, names[i]);
+                }
             }
             else
             {
@@ -1705,7 +1721,7 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
             }
 
             Add(p, "state", SqliteType.Integer, (int?)query.State);
-            Add(p, "names", SqliteType.Text, query.Names is { } names ? SqliteJson.Strings(names) : null);
+            Add(p, "names", SqliteType.Text, query.Names is { } given ? SqliteJson.Strings(given) : null);
             Add(p, "queue", SqliteType.Text, query.Queue);
             Add(p, "parent_id", SqliteType.Text, query.ParentId?.Value);
             AddTime(p, "from", query.CreatedFrom);

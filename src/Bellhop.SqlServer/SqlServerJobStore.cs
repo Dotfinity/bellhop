@@ -1171,13 +1171,19 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ArgumentNullException.ThrowIfNull(page);
         ct.ThrowIfCancellationRequested();
 
+        // Without a tag the cursor is a bound on ids; with one, the entries are walked by their own text.
+        long? afterId = query.Tag is null && page.After is { } after ? IdCursor.Above(after) : null;
         return await OnConnectionAsync(
             "dead-letter query",
             async connection =>
             {
-                await using var command = Command(query.Tag is null ? _sql.QueryDeadLetteredJobs : _sql.QueryDeadLetteredJobsByTag, connection);
+                await using var command = Command(
+                    query.Tag is null ? _sql.QueryDeadLetteredJobs(query, query.Names?.Count ?? 0, afterId is not null) : _sql.QueryDeadLetteredJobsByTag,
+                    connection);
                 var p = command.Parameters;
+                Add(p, "after_id", SqlDbType.BigInt, afterId);
                 Add(p, "after", SqlDbType.NVarChar, page.After?.Value, JobId.MaxLength);
+                Add(p, "name", SqlDbType.NVarChar, query.Names?[0], NewJob.MaxNameLength);
                 Add(p, "names", SqlDbType.NVarChar, query.Names is { } names ? JsonText.Array(names) : null, MaxText);
                 Add(p, "queue", SqlDbType.NVarChar, query.Queue, NewJob.MaxQueueLength);
                 if (query.Tag is not null)
@@ -2023,17 +2029,24 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ct.ThrowIfCancellationRequested();
 
         var byIndex = query.Tag is not null || query.CorrelationId is not null;
+        long? afterId = !byIndex && page.After is { } after ? IdCursor.Below(after) : null;
+        if (afterId == 0)
+        {
+            // No id's text sorts before the cursor.
+            return [];
+        }
+
         return await OnConnectionAsync(
             "job query",
             async connection =>
             {
-                await using var command = Command(byIndex ? _sql.QueryJobsByIndex : _sql.QueryJobs, connection);
+                await using var command = Command(
+                    byIndex ? _sql.QueryJobsByIndex : _sql.QueryJobs(query, query.Names?.Count ?? 0, afterId is not null), connection);
                 var p = command.Parameters;
                 if (!byIndex)
                 {
-                    long? afterId = page.After is { } after && TryParseId(after, out var id) ? id : null;
                     Add(p, "after_id", SqlDbType.BigInt, afterId);
-                    Add(p, "after", SqlDbType.NVarChar, afterId is null ? page.After?.Value : null, JobId.MaxLength);
+                    Add(p, "name", SqlDbType.NVarChar, query.Names?[0], NewJob.MaxNameLength);
                 }
                 else
                 {

@@ -24,6 +24,10 @@ public sealed class TagQueryPlanTests(PostgresServer server)
     private const string IndexKey = "job_index_pkey";
     private const string JobsKey = "jobs_pkey";
 
+    // A dead letter is probed by its id in the index of the namespace's jobs by state, which ends with the id: a key probe
+    // too, and one that reads no table row.
+    private const string JobsByState = "jobs_by_state";
+
     private static readonly StoreSql Sql = new("bellhop");
 
     /// <summary>The statements and filters whose reads must not grow with the table, by name: see <see cref="Case"/>.</summary>
@@ -137,7 +141,8 @@ public sealed class TagQueryPlanTests(PostgresServer server)
         plan.ScansOf("job_index").Should().NotBeEmpty().And.OnlyContain(
             n => QueryPlan.Text(n, "Index Name") == IndexKey, "the entries are read through the index's key: {0}", plan.Describe());
         var jobs = plan.ScansOf("jobs").Should().ContainSingle("each job is read once: {0}", plan.Describe()).Subject;
-        QueryPlan.Text(jobs, "Index Name").Should().Be(JobsKey, "jobs are reached by their key: {0}", plan.Describe());
+        QueryPlan.Text(jobs, "Index Name").Should().BeOneOf([JobsKey, JobsByState], "jobs are reached by their key: {0}", plan.Describe());
+        QueryPlan.Text(jobs, "Index Cond").Should().Contain("(id = ", "each job is probed by its id: {0}", plan.Describe());
     }
 
     /// <summary>

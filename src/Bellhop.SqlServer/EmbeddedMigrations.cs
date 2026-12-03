@@ -18,7 +18,7 @@ internal static class EmbeddedMigrations
         new(2, "adds the dashboard API keys of each namespace", Load("0002-api-keys.sql")),
         new(3, "adds the metrics samples of each namespace's nodes", Load("0003-node-samples.sql")),
         new(4, "adds the dashboard launches of each namespace", Load("0004-launches.sql")),
-        new(5, "adds the index of the transitions into a finished state, by state and time, that retention walks", Load("0005-query-indexes.sql")),
+        new(5, "adds the indexes that retention cleanup and the dashboard's reads walk", Load("0005-query-indexes.sql")),
     ];
 
     public static int ExpectedVersion => All[^1].Version;
