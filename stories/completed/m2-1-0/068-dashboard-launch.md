@@ -247,4 +247,129 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: done (2026-12-03).
+
+### Decisions and trade-offs
+
+- **Open question 1: which job types are offered.** Every type registered through AddBellhop on the node that serves the dashboard (`JobRegistry`): AddJob, AddJobsFromAssemblyContaining and, when registered, the built-in HTTP job. The form needs the payload type in that process. Trade-off: an ops portal must register the job types it wants to launch, as it already must for job links. Its handlers are never run there.
+- **Open question 2: Make recurring.**
+  - The operator gives the name, the schedule, the time mode (utc or local) and the zone, checked exactly as the recurring edit checks them (one shared helper). An invalid schedule or zone is refused with 400 (REQ-209).
+  - Every policy takes RecurringJobOptions' defaults. The job is created Runtime and Active, with nextRunAt from now (REQ-208), through `RecurringJobManager`'s new non-generic AddAsync.
+  - A taken name is refused with 409, with the core's NameTaken text, which says where the existing job is defined. Nothing is stored.
+  - Trade-off: no policy can be chosen on the page; an edit (ST-034, ST-072) changes the schedule afterwards.
+- **Open question 3: recent launches.**
+  - Every launch is recorded in the store, per namespace. IJobStore gains `RecordLaunchAsync(NewLaunch, keep)` and `GetLaunchesAsync(maxCount)`, with `NewLaunch`, `LaunchInfo` and `LaunchKind` (RunNow=0, Schedule=1, Recurring=2, pinned in EnumValuesTests).
+  - A record holds the kind, the job name, the job id or recurring job name, who launched it, and when, by the launching node's clock.
+  - "Recent" is the newest 100, listed newest first. Each record keeps the newest 1000 of the namespace, pruned in the same atomic step as the insert, so no worker duty is needed and a dashboard-only node keeps the table bounded.
+  - A record outlives its job: retention and delete leave it, and its link then finds no job.
+  - Every dashboard over the namespace lists the same launches; there is no dashboard column.
+  - Migrations: PostgreSQL 0019, SQL Server 0004 and SQLite 0004 add `launches`, after ST-071's node samples. Each store's minimum schema version rises to them, as ST-066 did. Redis extends layout version 1 in place with `launch-sequence` and `launches` and the script `record-launch.lua`.
+  - Trade-off: the job and its record are two writes. A failed record leaves the launch made but unlisted: the answer says `recorded: false`, and warning 3020 names what was launched and by whom.
+- **Open question 4: the principal name.**
+  - It is the name the dashboard's guard gives the request: the host user's name as ST-031 decided, `apikey:<name>` (REQ-305) or `anonymous` (REQ-300). It is never taken from the body.
+  - On a job it is the job parameter `Bellhop.LaunchedBy` (public const `JobParameters.LaunchedByKey`), a JSON string, set before enqueue middleware runs, so middleware sees it in `ctx.Parameters`.
+  - A recurring job has no parameters, so its principal is kept only in its launch record, and its occurrences do not carry the parameter.
+  - Trade-off (code review M1, accepted): after 1000 later launches, or a failed record, only the audit log says who added a recurring job. Keeping it on the recurring definition would need a column on every store's recurring table.
+- **Open question 5: Schedule for.**
+  - The form gives a date, a time and an IANA zone (or UTC), resolved like TECH-24's recurring zones.
+  - The wall time is converted with the recurring scheduler's own rule (`CronSchedule.ToUtc`): a time the zone skips runs at the gap's end, a repeated one at its first instance (as REQ-228 and REQ-229).
+  - An instant not after the node's now is refused with 400, "choose Run now", unlike REQ-182 for code callers. An operator who types a past time has most likely made a mistake.
+  - The form's own date-time payload fields use the same gap-end rule.
+- **Open question 6: custom editors (REQ-324).**
+  - `MapBellhopDashboard(...).AddLaunchEditor<TJob>(modulePath)` registers a JavaScript module that the host serves on the dashboard's origin. The path starts with `/` (not `//` or `/\`), has no white space or control characters, and is at most 2048 characters. The type must be registered on the node, and each type may have one editor per dashboard.
+  - The page imports the module and calls its default export `mount(element, { jobName, schema, value, setValue, disabled })`, which may return a cleanup.
+  - The page's CSP (`default-src 'self'`) allows the import, because the module is same-origin.
+  - Submissions go through the same JSON API, so REQ-319 still applies on the server. A module that fails to load shows an error and the generated form.
+  - Trade-off: the module runs with the operator's rights; it is the host's own code.
+- **Open question 7: the API's answers and the schema.**
+  - An invalid launch is 400 `application/problem+json` with `detail` and, for payload fields, `errors`: `{ "<path>": [messages] }`. Paths use the serializer's JSON names joined by `.`, with `[i]` for items and `""` for the payload itself.
+  - The schema is JSON Schema draft 2020-12 from System.Text.Json's JsonSchemaExporter, documented in openapi.json as part of the JSON API.
+  - DataAnnotations map to keywords as follows:
+    - `[Display]` gives title and description.
+    - `[Required]` puts the field in the parent's `required`.
+    - `[Range]` gives minimum and maximum.
+    - `[StringLength]`, `[MinLength]` and `[MaxLength]` give lengths or item counts.
+    - `[DataType]` gives `format`.
+    - `[Sensitive]` gives `writeOnly`, and its default is left out.
+    - Enums written as numbers get `oneOf` const/title.
+    - DateTimeOffset is `date-time`; DateTime is `local-date-time`.
+  - Endpoints: `GET {path}/api/launch` (view), `GET {path}/api/launches` (view), `POST {path}/api/launch` (operate).
+- **Validation (REQ-319).**
+  - The server reads the payload with the node's serializer and walks it through the same System.Text.Json metadata. It runs every `ValidationAttribute` on each member and on a positional record's constructor parameter, through nested records, collection items and dictionary values.
+  - What it cannot check is refused rather than accepted unchecked: more than 64 levels deep, a dictionary it cannot walk, or a rule or getter that throws.
+  - Not checked: rules on a type, and `IValidatableObject`. With no System.Text.Json metadata (a custom serializer in a trimmed app), only deserialization applies.
+  - Trade-off: `Validator.TryValidateObject` is not trim-safe and ignores parameter attributes, so the walk is the dashboard's own.
+- **No value is ever quoted back.** A field's error is always the rule's template, filled with the field's display name and the rule's own settings (`FormatErrorMessage`), for `[Sensitive]` members and others alike. Trade-off: a custom rule that builds a message from the value in `IsValid` shows its template instead (the coordinator's decision on the security review's Low).
+- **Logging.**
+  - Refusals before anything is attempted (400s) are answered and not audited, as for the other actions.
+  - Where the application's serializer, a rule, or the core and its enqueue middleware throw (`SerializerFailed`, `PayloadUncheckable`, `NotValid`), warning 3021 names the exception's type, and Debug 3022 carries the exception, whose message could quote the payload.
+  - New dashboard events: 3019 (schema unavailable, Debug), 3020 (launch not recorded, Warning), 3021 and 3022.
+- **INV-309.**
+  - The operate actions no longer need AddClient() or AddWorker(). The dashboard uses the registered IJobClient, IQueueManager and IRecurringJobManager when there are any, else Bellhop's own, created once per dashboard from AddBellhop's services. The 503 "NoClient" refusal from ST-034, a stand-in until this story, is gone.
+  - Launches always use Bellhop's own JobClient and RecurringJobManager, because their launch entry points are internal. An application that replaces IJobClient with a policy decorator is not called for launches; docs/production.md says so.
+- **HTTP jobs (INV-408).** `HttpRequestJobRules` is checked on the read payload in all three modes before anything is created, and the core checks again when it writes the payload. The answer is 400 with the rule's text, which points to named HttpClient registrations.
+- **Body size.** A launch reads up to `PayloadHardLimit` + 16 KiB (413 past it); the other actions keep 16 KiB.
+- **Store details.**
+  - A job id of a form the store never gives is refused with ArgumentException: the SQL stores keep job ids as integers, and Redis ids outside the default namespace carry a suffix.
+  - The Redis prune finds the newest record past `keep` with `ZRANGE … BYSCORE REV LIMIT`, then `ZREMRANGEBYSCORE`. That does not assume consecutive ids and keeps to TECH-54's command list, which has no `ZREMRANGEBYRANK`.
+  - A kind this version does not know is listed as its number.
+- **No new options type**, so docs/options.md is unchanged. The kept and listed counts are constants.
+
+### Review changes
+
+- **Code review (dotnet-code-reviewer).** Each fix has its own commit and a test that fails without it:
+  - H1: the migrations collided with ST-071's. Renumbered at the rebase to PostgreSQL 19, SQL Server 4 and SQLite 4, with minimum versions, docs and migration tests.
+  - M1: accepted (see open question 4).
+  - M2: serializer failures and the core's refusals are logged (3021/3022).
+  - M3: the record is written under the host-stopping token, so a client that leaves after the job is created does not lose its record.
+  - L1: the form's date-time fields put a skipped time at the gap's end, as Schedule for does.
+  - L2: the validator fails closed where it cannot check.
+  - L3: docs and comments now say exactly what is never quoted.
+  - L4: Redis prunes by rank.
+  - L5/L6: spec ids were taken out of test comments, and three overlapping tests were removed or narrowed.
+  - L8: an unknown kind no longer breaks the list.
+  - L9: docs on replaced clients.
+- **Security review** (`/security-review` on main...HEAD): no High or Medium finding. Lows:
+  - a custom validation message could echo a value, so messages are now always the template;
+  - a `[Sensitive]` member's default showed in the schema, so it is now left out;
+  - launches bypass a replaced client (documented);
+  - name collisions with `apikey:` and `anonymous` (existing; see For the owner);
+  - a recurring principal only in its record (M1).
+- **Coordinator's security finding on the M2 fix (Medium):** the core's ArgumentException was attached to the Information audit entry 3013, and an application's middleware message could quote a value. It is now logged like a payload failure (3021 type only, 3022 Debug). The test makes the middleware quote a value and checks no Information-or-higher line and no answer holds it.
+
+### What was verified
+
+- **The gate:** ran on story/st-068 rebased onto main e0917012, at tip 18c3ddc7 (`artifacts/gate-final.log` in the worktree). Audit, build, pack and the package checks passed. Of 12706 tests, 12648 passed, 57 were skipped (the opt-in measurements and topology-bound cases) and 1 failed, outside this branch: `Bellhop.Redis.Tests.ReconcilingHostTests.AWorkerWithEverySlotBusy_WritesAMissingMarker_AtItsNextLeaseRenewal` ("end-runs" before "renew-lease"), the known entry under "To watch" in bugs-to-fix.md, where this gate is recorded as its second sighting. ST-068 changes no reconciliation, run-ending or lease code. By the coordinator's rule it was reported, not re-gated; every other project passed.
+- **Per-commit build:** `git rebase main --exec "bash -o pipefail -c 'dotnet build Bellhop.slnx -c Release -m:4 -v q | tail -3'"` built all 24 commits with 0 errors (warnings are errors), at tip 18c3ddc7.
+- **Filtered runs, one class at a time, one store at a time**, containers removed after each:
+  - Launch conformance (10 each): in-memory, PostgreSQL, SQL Server, SQLite, Redis, and PostgreSQL and SQL Server with Redis notifications.
+  - Migration and schema tests on every SQL store, after the renumbering too. SQL Server ran with the coordinator's go-ahead.
+  - The SQL Server crash on start was seen once, in RedisNotifications' fixture, with Reason 0x00000002; the immediate rerun passed.
+  - Redis: KeyLayoutTests, ServerTimeTests, ScriptRulesTests and LaunchRecordTests.
+  - Dashboard.Tests:
+    - LaunchSchemaTests, LaunchPayloadValidatorTests and DashboardLaunchTests;
+    - DashboardLaunchEditorTests, LaunchPropertyTests (REQ-319 over 20 seeds × 30 submissions; INV-304 over 25 seeds of registrations), DashboardNodeRegistrationTests (INV-309 over four registrations with a worker host), and DashboardLaunchNodesTests and its PostgreSQL twin;
+    - LaunchPageBrowserTests, plus the shared page checks (accessibility, CSP, secret scan, live updates, hosting setups).
+  - Bellhop.Tests: LaunchTests, RecurringAddByTypeTests and WallClockToUtcTests.
+  - Docs.Tests: event ids, snippets and cited tests.
+
+### For the owner
+
+- **Spec answers to write with refiner-requirements:** open questions 1 to 7 as decided above, and REQ-322's principal kept only in the launch record for a recurring job.
+- **Recurring jobs have no "created by".** If launches must stay attributable past the newest 1000, or through a failed record, the recurring definition needs a launcher column on every store.
+- **Launch records are pruned by count (1000 per namespace), not by age.** A busy script can push an operator's launch out of the list within a day. Decide whether an age-based retention, or a larger count, is wanted.
+- **Principal name collisions** (carried from ST-066): a host user named `apikey:x` or `anonymous` reads like a key or an anonymous launch in the list and the parameter. The server tells them apart; the stored name does not.
+- **Launches bypass an application's replaced IJobClient or IRecurringJobManager.** Requeue and pause go through the replacement. Decide whether launches should be refused, or routed through a public API, when the client is replaced.
+- **Past instants:** Schedule for refuses them (400), while ScheduleAsync in code enqueues them at once (REQ-182). Confirm the difference.
+- **Validation scope:** class-level rules and `IValidatableObject` are not run, and an app whose serializer has no System.Text.Json metadata gets deserialization only.
+- **Custom editors run with the operator's rights.** The module is the host's code; the docs say so.
+- **Minimum schema versions rose** (PostgreSQL 19, SQL Server 4, SQLite 4): with AutoMigrate off, older schemas are refused at start.
+
+### Where to look hardest
+
+- `DashboardLaunches` (`ReadPayload`, `CreateAsync`/`AddRecurringAsync`, `Refusal`/`LogNotValid`, `RecordAsync`) and `LaunchRequest` (body parsing, the Schedule-for instant).
+- `LaunchPayloadValidator`: the walk, the depth limit and cycle guard, path building, and the fixed messages.
+- `LaunchSchemas`: the transform, with attributes from the property and its constructor parameter.
+- The SQL Server `RecordLaunch` batch (applock inside the transaction, SCOPE_IDENTITY, OFFSET/FETCH in the DELETE), the PostgreSQL three-statement batch, and `record-launch.lua`.
+- `DashboardActions`: the fallback to Bellhop's own client and managers (INV-309).
+- `ui/src/lib/schema-form.ts`, `zones.ts` and `launch-editor.tsx`.

@@ -85,6 +85,7 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 - **Seen:** once, in ST-074's gate on 2026-12-03 (`story/st-074`, tip 9fa7f0c3 on main c92e0220). The log is `.claude/worktrees/st-074/artifacts/gate-final.log`.
 - **Failure:** "Expected Writer(lines)[0] to be the same string because with no slot free the lease renewal is the read that finds the marker missing, but they differ at index 0": the first write of the marker was by `end-runs`, not `renew-lease` (`ReconcilingHostTests.cs:69`).
+- **Seen again:** ST-068's gate on 2026-12-03 (`story/st-068`, tip 18c3ddc7 on main e0917012), with the same message: "Expected Writer(lines)[0] to be the same string because with no slot free the lease renewal is the read that finds the marker missing", actual `end-runs`, expected `renew-lease`. The log is `.claude/worktrees/st-068/artifacts/gate-final.log`. ST-068 changes no reconciliation, run-ending or lease code.
 - **Known:** an earlier cause of this test's failure was fixed in ST-060 (62c0bc02: the marker is removed inside the recording; see ST-060's notes). This is a different ordering: a run ended, and its `end-runs` call found the marker missing, before the next lease renewal did. ST-074 changes no product code and no existing test project. Not investigated.
 - **If it comes back:** check whether a held run can end (its handler's hold released, or a timeout) before the renewal the test waits for, under a loaded machine.
 
