@@ -189,7 +189,8 @@ public sealed class ThrottleNodeTests(PostgresServer server)
         {
             var store = Db.CreateStore();
             _stores.Add(store);
-            var node = await JobNode.StartAsync(store, worker: true, configure: Jobs, clock: _now);
+            // No recurring job: a test waits for every row to end, and an hourly occurrence is in a queue no worker drains.
+            var node = await JobNode.StartAsync(store, worker: true, configure: Jobs, clock: _now, attributedJob: false);
             _nodes.Add(node);
             return node;
         }
