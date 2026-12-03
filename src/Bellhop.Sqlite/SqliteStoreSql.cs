@@ -1033,11 +1033,12 @@ internal sealed class SqliteStoreSql
 
         // The batches retention removes next: no longer open, every stored member finished for longer than its state's
         // retention; of those, lowest id first, whole batches while their members stay within @max_count, the first
-        // however many it has.
+        // however many it has. The candidates are a walk of batches_finished, which holds only the batches no longer
+        // open, in id order; named, since SQLite, which plans without statistics, chose to read the whole table.
         GetRemovableBatches = $"""
             WITH candidate AS (
                 SELECT b.id
-                FROM {Batches} AS b
+                FROM {Batches} AS b INDEXED BY {TablePrefix.Quote(prefix, "batches_finished")}
                 WHERE b.state <> {batchOpen} AND b.namespace = @namespace
                     AND NOT EXISTS (
                         SELECT 1 FROM {jobs} AS m
