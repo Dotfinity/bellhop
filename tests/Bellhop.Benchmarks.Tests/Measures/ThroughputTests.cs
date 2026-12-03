@@ -63,7 +63,7 @@ public sealed class ThroughputTests
             .Where(e => e.EndTimestamp is not null)
             .Select(e => time.GetElapsedTime(runStarted, e.EndTimestamp!.Value))
             .ToList();
-        var steady = ends.Count >= 2 ? SteadyRate.Of(ends) : null;
+        var steady = SteadyRate.TryOf(ends, out var noRate);
 
         await run.CompleteAsync(
             new MeasureResult
@@ -76,6 +76,7 @@ public sealed class ThroughputTests
                 EndedAt = time.GetUtcNow(),
                 Statistic = "steady completion rate",
                 Value = steady?.JobsPerSecond,
+                NoValueReason = noRate,
                 Unit = "jobs/s",
                 Bound = Bound.NotBelow(1_000, "jobs/s"),
                 Distribution = null,

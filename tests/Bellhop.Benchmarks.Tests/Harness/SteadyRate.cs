@@ -11,7 +11,13 @@ public sealed record SteadyRate(double JobsPerSecond, int Count, TimeSpan Window
 {
     /// <param name="ends">When each job ended, from any common origin, in any order.</param>
     /// <exception cref="ArgumentException">There are fewer than two ends, or the steady part spans no time.</exception>
-    public static SteadyRate Of(IEnumerable<TimeSpan> ends)
+    public static SteadyRate Of(IEnumerable<TimeSpan> ends) =>
+        TryOf(ends, out var whyNone) ?? throw new ArgumentException(whyNone, nameof(ends));
+
+    /// <summary>The rate, or null with the reason when the ends give none, so a run can report it rather than throw.</summary>
+    /// <param name="ends">When each job ended, from any common origin, in any order.</param>
+    /// <param name="whyNone">Why there is no rate: fewer than two ends, or a steady part that spans no time.</param>
+    public static SteadyRate? TryOf(IEnumerable<TimeSpan> ends, out string? whyNone)
     {
         ArgumentNullException.ThrowIfNull(ends);
         var sorted = ends.Order().ToArray();
@@ -19,16 +25,19 @@ public sealed record SteadyRate(double JobsPerSecond, int Count, TimeSpan Window
         var last = sorted.Length - 1 - (sorted.Length / 10);
         if (last <= first)
         {
-            throw new ArgumentException($"A steady rate needs at least two job ends; there are {sorted.Length}.", nameof(ends));
+            whyNone = $"a steady rate needs at least two job ends, and there are {sorted.Length}";
+            return null;
         }
 
         var window = sorted[last] - sorted[first];
         if (window <= TimeSpan.Zero)
         {
-            throw new ArgumentException("The steady part of the run spans no time, so it has no rate.", nameof(ends));
+            whyNone = "the steady part of the run spans no time, so it has no rate";
+            return null;
         }
 
         var count = last - first;
+        whyNone = null;
         return new SteadyRate(count / window.TotalSeconds, count, window);
     }
 }
