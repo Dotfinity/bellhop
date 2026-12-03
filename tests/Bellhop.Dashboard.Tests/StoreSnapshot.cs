@@ -7,12 +7,15 @@ namespace Bellhop.Dashboard.Tests;
 /// <summary>
 /// Everything a store can read back, as text, so a test can show that a refused action changed nothing: every job with
 /// its history, every recurring job with its version, occurrences and last outcome, the recurring misses, the queue
-/// controls and depths, the index entries of the values the test names, every API key record, and the store reset a
-/// store that records resets holds. The PostgreSQL tests share it.
+/// controls and depths, the index entries of the values the test names, every API key and launch record, and the store
+/// reset a store that records resets holds. The PostgreSQL tests share it.
 /// </summary>
 internal sealed class StoreSnapshot
 {
     private const int PageSize = 500;
+
+    // Past the newest a store keeps per namespace, so the snapshot holds every launch.
+    private const int LaunchPage = 10_000;
 
     private StoreSnapshot(IReadOnlyList<string> lines) => Lines = lines;
 
@@ -73,6 +76,11 @@ internal sealed class StoreSnapshot
         foreach (var key in await store.GetApiKeysAsync(Ct))
         {
             lines.Add("api key " + Serialize(key));
+        }
+
+        foreach (var launch in await store.GetLaunchesAsync(LaunchPage, Ct))
+        {
+            lines.Add("launch " + Serialize(launch));
         }
 
         if (store is IResetRecordingStore resets)

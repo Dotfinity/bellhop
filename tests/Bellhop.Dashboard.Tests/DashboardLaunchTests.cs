@@ -28,6 +28,9 @@ public sealed class DashboardLaunchTests
 
     private static string LaunchFormName => LaunchForm.StoredName;
 
+    /// <summary>A theory value for a member the payload leaves out.</summary>
+    private const string Missing = "(missing)";
+
     // ---- What is offered ----
 
     [Fact]
@@ -417,19 +420,242 @@ public sealed class DashboardLaunchTests
         app.App.Logged("DashboardActionRejected").Should().ContainSingle().Which.Value("Rejection").Should().Be("PayloadTooLarge");
     }
 
+    // ---- The scenarios, and launches by every kind of principal on two nodes ----
+
+    [Fact]
+    [Trait("Req", "SCN-302")]
+    [Trait("Req", "REQ-320")]
+    [Trait("Req", "REQ-323")]
+    public async Task Olga_LaunchesSendReportWithRunNow_AndOneJobIsEnqueuedWithHerNameAndTheValues_ListedInRecentLaunches()
+    {
+        await using var app = await StartAsync();
+        (await GetAsync(app, "/api/launch", Operator)).Body.GetProperty("jobTypes").EnumerateArray()
+            .Select(t => t.GetProperty("name").GetString()).Should().Contain(SendReport.Name, "SendReport is a registered job type");
+
+        var (status, answer) = await LaunchAsync(app, ReportLaunch(LaunchRequest.Now, Report("olga@example.com", "Weekly sales", 2)));
+
+        status.Should().Be(HttpStatusCode.OK, answer.ToString());
+        var job = (await app.Memory.QueryJobsAsync(new JobQuery(), new JobIndexPage(10), Ct)).Should().ContainSingle("exactly one job is stored").Subject;
+        (job.Id.Value, job.Name, job.State).Should().Be((answer.GetProperty("jobId").GetString()!, SendReport.Name, JobState.Enqueued));
+        var stored = (await app.Memory.GetJobAsync(job.Id, Ct))!;
+        ReadReport(stored.Payload).Should().Be(new SendReport("olga@example.com", "Weekly sales", 2), "the job holds the values Olga entered");
+        stored.Parameters[JobParameters.LaunchedByKey].Should().Be("\"olga\"");
+        (await ListAsync(app)).Should().Equal(new Listed(LaunchRequest.Now, SendReport.Name, job.Id.Value, null, "olga", OverviewApp.Start));
+    }
+
+    public static TheoryData<string, string> EmailsLeftEmpty
+    {
+        get
+        {
+            var data = new TheoryData<string, string>();
+            foreach (var mode in new[] { LaunchRequest.Now, LaunchRequest.Schedule, LaunchRequest.Recurring })
+            {
+                foreach (var email in new[] { Missing, "null", "\"\"", "\"   \"" })
+                {
+                    data.Add(mode, email);
+                }
+            }
+
+            return data;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(EmailsLeftEmpty))]
+    [Trait("Req", "SCN-305")]
+    [Trait("Req", "REQ-319")]
+    [Trait("Req", "REQ-323")]
+    public async Task SendReport_WithItsRequiredEmailLeftEmpty_Is400WithTheEmailsErrors_AndCreatesAndListsNothing(string mode, string email)
+    {
+        await using var app = await StartAsync();
+        var before = await StoreSnapshot.TakeAsync(app.Memory);
+        var payload = new JsonObject { ["title"] = "Weekly sales", ["copies"] = 2 };
+        if (email != Missing)
+        {
+            payload["email"] = JsonNode.Parse(email);
+        }
+
+        var (status, problem) = await LaunchAsync(app, ReportLaunch(mode, payload.ToJsonString()));
+
+        status.Should().Be(HttpStatusCode.BadRequest, problem.ToString());
+        problem.GetProperty("detail").GetString().Should().Be(DashboardLaunches.PayloadInvalid);
+        problem.GetProperty("errors").EnumerateObject().Select(e => e.Name).Should().Equal(["email"], "only the email breaks a rule");
+        problem.GetProperty("errors").GetProperty("email").EnumerateArray().Should().NotBeEmpty();
+        await before.ShouldBeUnchangedAsync(app.Memory, "no job, recurring job or launch is created");
+        (await ListAsync(app)).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-323")]
+    [Trait("Req", "REQ-320")]
+    [Trait("Req", "REQ-321")]
+    [Trait("Req", "REQ-322")]
+    [Trait("Req", "REQ-305")]
+    [Trait("Req", "REQ-300")]
+    public async Task LaunchesByAUserAKeyAndAnAnonymousDevelopmentRequest_InEveryMode_AreListedOnBothNodes_WithThePrincipalWhatWasCreatedAndWhen()
+    {
+        await using var guarded = await StartAsync();
+        await using var open = await StartAsync(protect: d => d, environment: "Development", shared: guarded);
+        var key = await CreateKeyAsync(guarded, "deploy-bot", "operate");
+        var launchers = new (string Name, OverviewApp Node, Principal? Principal, string? Key)[]
+        {
+            ("olga", guarded, Operator, null),
+            ("apikey:deploy-bot", guarded, null, key),
+            ("anonymous", open, Principal.Anonymous, null),
+        };
+        var expected = new List<Listed>();
+
+        foreach (var (name, node, principal, apiKey) in launchers)
+        {
+            foreach (var mode in new[] { LaunchRequest.Now, LaunchRequest.Schedule, LaunchRequest.Recurring })
+            {
+                // A minute apart, so each entry's time tells it from the others.
+                guarded.Clock.Advance(TimeSpan.FromMinutes(1));
+                var recurringName = $"report-{expected.Count + 1}";
+                var (status, answer) = await LaunchAsync(node, ReportLaunch(mode, Report("ops@example.com", $"Report by {name}", 1), recurringName), principal, apiKey);
+
+                status.Should().Be(HttpStatusCode.OK, "{0} launching with {1} answered {2}", name, mode, answer);
+                var jobId = answer.GetProperty("jobId").GetString();
+                expected.Add(new Listed(mode, SendReport.Name, jobId, mode == LaunchRequest.Recurring ? recurringName : null, name, guarded.Clock.GetUtcNow()));
+                if (jobId is null)
+                {
+                    (await guarded.Memory.GetRecurringJobsAsync(Ct)).Should().ContainSingle(r => r.Name == recurringName)
+                        .Which.Origin.Should().Be(RecurringJobOrigin.Runtime);
+                    continue;
+                }
+
+                var job = (await guarded.Memory.GetJobAsync(new JobId(jobId), Ct))!;
+                job.State.Should().Be(mode == LaunchRequest.Now ? JobState.Enqueued : JobState.Scheduled);
+                job.Parameters[JobParameters.LaunchedByKey].Should().Be(JsonSerializer.Serialize(name), "the job carries who launched it");
+            }
+        }
+
+        expected.Reverse();
+        (await ListAsync(guarded)).Should().Equal(expected, "the list shows every launch, newest first, with who made it, what it created and when");
+        (await ListAsync(open)).Should().Equal(expected, "a launch made on either node is listed on the other");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-323")]
+    [Trait("Req", "REQ-319")]
+    [Trait("Req", "INV-408")]
+    [Trait("Req", "SCN-303")]
+    [Trait("Req", "SCN-304")]
+    [Trait("Req", "SCN-309")]
+    [Trait("Req", "INV-301")]
+    [Trait("Req", "INV-302")]
+    public async Task RefusedAndRejectedSubmissions_InEveryMode_StoreNothing_AndNoNodeListsThem()
+    {
+        await using var node = await StartAsync();
+        await using var readOnly = await StartAsync(d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy).RequireApiKey().ReadOnly(), shared: node);
+        await using var anonymous = await StartAsync(d => d.AllowAnonymous(), shared: node);
+        var viewKey = await CreateKeyAsync(node, "view-bot", "view");
+        var operateKey = await CreateKeyAsync(node, "operate-bot", "operate");
+        (await LaunchAsync(node, ReportLaunch(LaunchRequest.Now, Report("ops@example.com", "Before", 1)))).Status.Should().Be(HttpStatusCode.OK);
+        var listed = await ListAsync(node);
+        var before = await StoreSnapshot.TakeAsync(node.Memory);
+        var credentials = JsonSerializer.Serialize(new { url = $"https://ops:{SecretScan.CanaryPassword}@reports.example/run" });
+
+        foreach (var mode in new[] { LaunchRequest.Now, LaunchRequest.Schedule, LaunchRequest.Recurring })
+        {
+            var valid = ReportLaunch(mode, Report("ops@example.com", "Refused", 1));
+            var attempts = new (string What, OverviewApp Node, string Body, Principal? Principal, string? Key, HttpStatusCode Status)[]
+            {
+                ("a viewer", node, valid, OperateApi.Viewer, null, HttpStatusCode.Forbidden),
+                ("a view key", node, valid, null, viewKey, HttpStatusCode.Forbidden),
+                ("an operator on a read-only dashboard", readOnly, valid, Operator, null, HttpStatusCode.Forbidden),
+                ("an operate key on a read-only dashboard", readOnly, valid, null, operateKey, HttpStatusCode.Forbidden),
+                ("an anonymous request outside Development", anonymous, valid, Principal.Anonymous, null, HttpStatusCode.Forbidden),
+                ("an anonymous request to a guarded dashboard", node, valid, Principal.Anonymous, null, HttpStatusCode.Unauthorized),
+                ("values that break the rules", node, ReportLaunch(mode, Report("not an email", "x", 11)), Operator, null, HttpStatusCode.BadRequest),
+                ("an HTTP job with credentials", node, ForMode(mode, credentials, HttpRequestJob.JobName), Operator, null, HttpStatusCode.BadRequest),
+                ("a job type not registered", node, ReportLaunch(mode, Report("ops@example.com", "Refused", 1), jobName: "NotRegistered"), Operator, null, HttpStatusCode.BadRequest),
+            };
+
+            foreach (var (what, target, body, principal, key, refusal) in attempts)
+            {
+                var (status, problem) = await LaunchAsync(target, body, principal, key);
+
+                status.Should().Be(refusal, "{0} with {1} answered {2}", what, mode, problem);
+            }
+        }
+
+        await before.ShouldBeUnchangedAsync(node.Memory, "no refused or rejected submission creates a job, a recurring job or a launch");
+        (await ListAsync(node)).Should().Equal(listed, "no entry names anything for a refused or rejected submission");
+        (await ListAsync(readOnly)).Should().Equal(listed);
+    }
+
+    public static TheoryData<string, string, string?> RecurringRefusals => new()
+    {
+        { "61 * * * *", "utc", null },
+        { "* * *", "utc", null },
+        { "@every 00:00:00", "utc", null },
+        { "0 9 * * 1", "local", "Mars/Olympus" },
+        { "0 9 * * 1", "local", "" },
+        { "0 9 * * 1", "local", "W. Europe Standard Time" },
+        { "0 9 * * 1", "sometimes", null },
+    };
+
+    [Theory]
+    [MemberData(nameof(RecurringRefusals))]
+    [Trait("Req", "REQ-322")]
+    [Trait("Req", "REQ-209")]
+    [Trait("Req", "REQ-323")]
+    public async Task MakeRecurring_WithAScheduleThatIsNotOne_OrLocalTimeWithoutAValidIanaZone_Is400SayingWhat_AndStoresNothing(
+        string schedule, string timeMode, string? zone)
+    {
+        await using var app = await StartAsync();
+        var before = await StoreSnapshot.TakeAsync(app.Memory);
+
+        var (status, problem) = await LaunchAsync(app, Recurring(Report("ops@example.com", "Weekly", 1), "weekly-report", schedule, timeMode, zone, SendReport.Name));
+
+        status.Should().Be(HttpStatusCode.BadRequest, problem.ToString());
+        problem.GetProperty("detail").GetString().Should().NotBeNullOrWhiteSpace();
+        problem.TryGetProperty("errors", out _).Should().BeFalse("the payload is valid; the schedule or zone is what is wrong");
+        await before.ShouldBeUnchangedAsync(app.Memory, "a refused recurring launch stores nothing");
+        (await ListAsync(app)).Should().BeEmpty();
+    }
+
+    public static TheoryData<string, string> OneWinterInstant => new()
+    {
+        { "UTC", "08:00" },
+        { "Europe/Berlin", "09:00" },
+        { "America/New_York", "03:00" },
+        { "Asia/Tokyo", "17:00:00" },
+        { "Asia/Kolkata", "13:30" },
+        { "Australia/Sydney", "19:00" },
+    };
+
+    [Theory]
+    [MemberData(nameof(OneWinterInstant))]
+    [Trait("Req", "REQ-321")]
+    public async Task ScheduleFor_OneInstantEnteredAsTheWallClockOfAnyZone_SchedulesTheJobForThatInstant(string zone, string time)
+    {
+        await using var app = await StartAsync();
+
+        var (status, answer) = await LaunchAsync(app, Scheduled(Report("ops@example.com", "Winter", 1), "2027-01-15", time, zone, SendReport.Name));
+
+        status.Should().Be(HttpStatusCode.OK, answer.ToString());
+        var job = (await app.Memory.GetJobAsync(new JobId(answer.GetProperty("jobId").GetString()!), Ct))!;
+        (job.State, job.ScheduledAt).Should().Be((JobState.Scheduled, new DateTimeOffset(2027, 1, 15, 8, 0, 0, TimeSpan.Zero)));
+        job.Parameters[JobParameters.LaunchedByKey].Should().Be("\"olga\"");
+    }
+
     // ---- Helpers ----
 
     /// <summary>
-    /// A node with the conformance record, the welcome email and HTTP jobs registered, neither the client nor the worker,
-    /// a serializer writing camel case unless one is given, and the dashboard behind the view and operate policies,
-    /// accepting API keys, unless <paramref name="protect"/> maps it otherwise.
+    /// A node with the conformance record, the welcome email, the scenarios' report and HTTP jobs registered, neither the
+    /// client nor the worker, a serializer writing camel case unless one is given, and the dashboard behind the view and
+    /// operate policies, accepting API keys, unless <paramref name="protect"/> maps it otherwise; on the clock and store of
+    /// <paramref name="shared"/> when given, as a second node of the deployment.
     /// </summary>
     private static Task<OverviewApp> StartAsync(
         Func<BellhopDashboardConventionBuilder, BellhopDashboardConventionBuilder>? protect = null,
         string environment = "Production",
         IJobSerializer? serializer = null,
         Action<BellhopOptions>? options = null,
-        bool countJob = false) =>
+        bool countJob = false,
+        OverviewApp? shared = null) =>
         OverviewApp.StartAsync(
             b =>
             {
@@ -441,11 +667,15 @@ public sealed class DashboardLaunchTests
                     return;
                 }
 
-                b.AddJob<LaunchForm, NoopHandler<LaunchForm>>().AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>().AddHttpJobs();
+                b.AddJob<LaunchForm, NoopHandler<LaunchForm>>()
+                    .AddJob<SendWelcomeEmail, NoopHandler<SendWelcomeEmail>>()
+                    .AddJob<SendReport, NoopHandler<SendReport>>()
+                    .AddHttpJobs();
             },
             options,
             protect: protect ?? (d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy).RequireApiKey()),
-            environment: environment);
+            environment: environment,
+            shared: shared);
 
     private static string CountName(OverviewApp app) =>
         app.App.App.Services.GetRequiredService<JobRegistry>().TryGet(typeof(CountJob), out var registration) ? registration.Name : throw new InvalidOperationException();
@@ -480,7 +710,9 @@ public sealed class DashboardLaunchTests
     private static async Task<JsonElement> ReadAsync(HttpResponseMessage response)
     {
         var text = await response.Content.ReadAsStringAsync(Ct);
-        using var document = JsonDocument.Parse(text);
+
+        // A challenge (401) has no body.
+        using var document = JsonDocument.Parse(text.Length == 0 ? "{}" : text);
         return document.RootElement.Clone();
     }
 
@@ -495,10 +727,10 @@ public sealed class DashboardLaunchTests
     private static string Now(string jobName, string payload) =>
         new JsonObject { ["jobName"] = jobName, ["payload"] = JsonNode.Parse(payload), ["mode"] = "now" }.ToJsonString();
 
-    private static string Scheduled(string payload, string date, string time, string zone) =>
+    private static string Scheduled(string payload, string date, string time, string zone, string? jobName = null) =>
         new JsonObject
         {
-            ["jobName"] = LaunchFormName, ["payload"] = JsonNode.Parse(payload), ["mode"] = "schedule", ["date"] = date, ["time"] = time, ["timeZone"] = zone,
+            ["jobName"] = jobName ?? LaunchFormName, ["payload"] = JsonNode.Parse(payload), ["mode"] = "schedule", ["date"] = date, ["time"] = time, ["timeZone"] = zone,
         }.ToJsonString();
 
     private static string Recurring(string payload, string name, string schedule, string timeMode, string? zone, string? jobName = null) =>
@@ -538,6 +770,47 @@ public sealed class DashboardLaunchTests
 
             f["lines"] = lines;
         });
+
+    /// <summary>A launch of the scenarios' report in <paramref name="mode"/>, for a time and schedule that are valid.</summary>
+    private static string ReportLaunch(string mode, string payload, string? recurringName = null, string jobName = SendReport.Name) => mode switch
+    {
+        LaunchRequest.Now => Now(jobName, payload),
+        LaunchRequest.Schedule => Scheduled(payload, "2027-01-04", "09:00", "Europe/Berlin", jobName),
+        _ => Recurring(payload, recurringName ?? "weekly-report", "0 9 * * 1", "utc", null, jobName),
+    };
+
+    private static string Report(string email, string title, int copies) =>
+        new JsonObject { ["email"] = email, ["title"] = title, ["copies"] = copies }.ToJsonString();
+
+    private static SendReport ReadReport(string json) => (SendReport)LaunchMetadata.Serializer(LaunchMetadata.Reflection).Deserialize(json, typeof(SendReport))!;
+
+    /// <summary>Creates an API key as the operator and returns it.</summary>
+    private static async Task<string> CreateKeyAsync(OverviewApp app, string name, string scope)
+    {
+        var (status, created) = await PostAsync(app, "/api/keys/create", ApiKeyApp.CreateBody(name, scope), Operator);
+        status.Should().Be(HttpStatusCode.OK, created.ToString());
+        return created.GetProperty("key").GetString()!;
+    }
+
+    /// <summary>Every launch the list shows, in its order, read as the viewer.</summary>
+    private static async Task<List<Listed>> ListAsync(OverviewApp app)
+    {
+        var (status, body) = await GetAsync(app, "/api/launches", OperateApi.Viewer);
+        status.Should().Be(HttpStatusCode.OK, body.ToString());
+        return
+        [
+            .. body.GetProperty("launches").EnumerateArray().Select(l => new Listed(
+                l.GetProperty("kind").GetString()!,
+                l.GetProperty("jobName").GetString()!,
+                l.GetProperty("jobId").GetString(),
+                l.GetProperty("recurringJobName").GetString(),
+                l.GetProperty("launchedBy").GetString()!,
+                l.GetProperty("launchedAt").GetDateTimeOffset())),
+        ];
+    }
+
+    /// <summary>A launch as the recent launches list shows it, without its id.</summary>
+    private sealed record Listed(string Kind, string JobName, string? JobId, string? RecurringJobName, string LaunchedBy, DateTimeOffset LaunchedAt);
 
     private static string Change(string json, Action<JsonObject> change)
     {
