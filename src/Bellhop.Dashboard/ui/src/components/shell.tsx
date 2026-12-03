@@ -14,6 +14,7 @@ export const pages = [
   { href: "#/queues", label: "Queues" },
   { href: "#/nodes", label: "Nodes" },
   { href: "#/notifications", label: "Notifications" },
+  { href: "#/launch", label: "Launch" },
 ] as const;
 
 // Linked only where the dashboard accepts API keys; the page itself is still reached by its address, to revoke old keys.

@@ -196,8 +196,9 @@ internal sealed class BrowserHost : IAsyncDisposable
 
     /// <summary>
     /// What the operate pages show in every page check, stored on the first call: a recurring job in local time with
-    /// its actions, and a dead-lettered job; and, for the notifications page, the <see cref="NotificationExamples"/>
-    /// published by a lease holder that then released the lease, so the page shows its warning and the rules.
+    /// its actions, and a dead-lettered job; for the notifications page, the <see cref="NotificationExamples"/>
+    /// published by a lease holder that then released the lease, so the page shows its warning and the rules; and, for
+    /// the launch page's recent launches, a launch of each of them.
     /// </summary>
     public Task<OperatedExamples> ExamplesAsync() => _examples.Value;
 
@@ -305,7 +306,18 @@ internal sealed class BrowserHost : IAsyncDisposable
             new RecurringJobOptions { TimeMode = TimeMode.Local, TimeZone = "Europe/Sofia" },
             TestContext.Current.CancellationToken);
         await PublishRulesAsync(NotificationExamples.Rules, holdLease: false);
-        return new OperatedExamples(name, await InStateAsync(JobState.DeadLettered));
+        var dead = await InStateAsync(JobState.DeadLettered);
+        var ct = TestContext.Current.CancellationToken;
+        var jobName = (await Store.GetJobAsync(dead, ct))!.Name;
+        await Store.RecordLaunchAsync(
+            new NewLaunch { Kind = LaunchKind.Recurring, JobName = jobName, RecurringJobName = name, LaunchedBy = "anonymous", LaunchedAt = Clock.GetUtcNow() },
+            keep: 1000,
+            ct);
+        await Store.RecordLaunchAsync(
+            new NewLaunch { Kind = LaunchKind.RunNow, JobName = jobName, JobId = dead, LaunchedBy = "apikey:deploy-bot", LaunchedAt = Clock.GetUtcNow() },
+            keep: 1000,
+            ct);
+        return new OperatedExamples(name, dead);
     }
 
     private static async Task ServeAsync(HttpContext context, RequestDelegate next, ConcurrentQueue<string> findings)

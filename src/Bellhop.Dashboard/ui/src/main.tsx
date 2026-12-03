@@ -10,6 +10,7 @@ import { ApiKeysPage } from "@/pages/api-keys-page";
 import { DeadLettersPage } from "@/pages/dead-letters-page";
 import { JobPage } from "@/pages/job-page";
 import { JobsPage } from "@/pages/jobs-page";
+import { LaunchPage } from "@/pages/launch-page";
 import { NodesPage } from "@/pages/nodes-page";
 import { NotificationsPage } from "@/pages/notifications-page";
 import { OverviewPage } from "@/pages/overview-page";
@@ -42,6 +43,8 @@ function title(route: Route): string {
       return "Notifications · Bellhop";
     case "apiKeys":
       return "API keys · Bellhop";
+    case "launch":
+      return "Launch a job · Bellhop";
     default:
       return "Page not found · Bellhop";
   }
@@ -109,6 +112,8 @@ function App() {
         <NotificationsPage refresh={refresh} />
       ) : route.page === "apiKeys" ? (
         <ApiKeysPage />
+      ) : route.page === "launch" ? (
+        <LaunchPage />
       ) : (
         <>
           <h1 className="text-2xl font-semibold tracking-tight">Page not found</h1>

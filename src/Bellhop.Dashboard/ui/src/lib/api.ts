@@ -522,3 +522,72 @@ export async function fetchApiKeys(url: string, signal: AbortSignal): Promise<Ap
   const list = await fetchJson<ApiKeyList>(url, signal, false);
   return { apiKeys: list.apiKeys, keys: list.keys.map(apiKeyRecord) };
 }
+
+// A JSON schema (draft 2020-12) as the launch page reads it: only the keywords its form uses are named.
+export interface JsonSchema {
+  $ref?: string;
+  type?: string | string[];
+  title?: string;
+  description?: string;
+  format?: string;
+  pattern?: string;
+  writeOnly?: boolean;
+  enum?: unknown[];
+  oneOf?: JsonSchema[];
+  anyOf?: JsonSchema[];
+  const?: unknown;
+  default?: unknown;
+  properties?: Record<string, JsonSchema | boolean>;
+  required?: string[];
+  additionalProperties?: JsonSchema | boolean;
+  items?: JsonSchema | boolean;
+  minimum?: number;
+  maximum?: number;
+  exclusiveMinimum?: number;
+  exclusiveMaximum?: number;
+  minLength?: number;
+  maxLength?: number;
+  minItems?: number;
+  maxItems?: number;
+}
+
+export interface LaunchJobType {
+  name: string;
+  // Null where the node's serializer cannot describe the payload: it is then given as JSON text.
+  schema: JsonSchema | null;
+  // The path, on the dashboard's origin, of the module of an editor the application registered for the type.
+  editor: string | null;
+}
+
+export interface LaunchJobTypes {
+  jobTypes: LaunchJobType[];
+}
+
+export const launchUrl = "api/launch";
+
+export function fetchLaunchJobTypes(url: string, signal: AbortSignal): Promise<LaunchJobTypes> {
+  return fetchJson<LaunchJobTypes>(url, signal, false);
+}
+
+export type LaunchKindName = "now" | "schedule" | "recurring";
+
+export interface Launch {
+  id: number;
+  kind: LaunchKindName;
+  jobName: string;
+  // The job a now or schedule launch created, which may be gone since; null for a recurring launch.
+  jobId: string | null;
+  recurringJobName: string | null;
+  launchedBy: string;
+  launchedAt: string;
+}
+
+export interface LaunchList {
+  launches: Launch[];
+}
+
+export const launchesUrl = "api/launches";
+
+export function fetchLaunches(url: string, signal: AbortSignal): Promise<LaunchList> {
+  return fetchJson<LaunchList>(url, signal, false);
+}

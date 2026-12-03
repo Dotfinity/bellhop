@@ -23,7 +23,8 @@ internal static partial class DashboardPages
     private const string Ready =
         "[data-state=enqueued] [data-count], [data-testid=job-detail], [data-testid=recurring-list], [data-testid=recurring-empty], " +
         "[data-testid=dead-letters] [data-testid=jobs-table], [data-testid=dead-letters] [data-testid=jobs-empty], " +
-        "[data-testid=notification-rules], [data-testid=notification-rules-empty], [data-testid=nodes-table], [data-testid=nodes-empty]";
+        "[data-testid=notification-rules], [data-testid=notification-rules-empty], [data-testid=nodes-table], [data-testid=nodes-empty], " +
+        "[data-testid=launch][data-loaded=true] ~ [data-testid=launches] :is([data-testid=launches-table], [data-testid=launches-empty])";
 
     public static LocatorAssertionsToBeVisibleOptions Visible { get; } = new() { Timeout = Timeout };
 
@@ -90,8 +91,10 @@ internal static partial class DashboardPages
     /// dead-lettered, which its list and count show; on the recurring page a recurring job is added and a job enqueued,
     /// since the page re-reads when the overview changes and a recurring job alone does not change it; on the
     /// notifications page a rule is published, which it lists, and a job enqueued, so the stream carries an update too;
-    /// on the nodes page a node writes a sample with jobs in flight, which its row shows; on any other page a job is
-    /// enqueued, which its counts show (on the queues page, the total of the depths).
+    /// on the nodes page a node writes a sample with jobs in flight, which its row shows; on the launch page, which reads
+    /// its recent launches on entry and after a launch only, a job is launched from the page, which enqueues it, and its
+    /// launch is listed; on any other page a job is enqueued, which its counts show (on the queues page, the total of the
+    /// depths).
     /// </summary>
     public static async Task<Func<Task>> ChangeAsync(IPage page, BrowserHost host)
     {
@@ -135,6 +138,20 @@ internal static partial class DashboardPages
             return () => Expect(Figure(page, node, "in-flight")).ToHaveAttributeAsync("data-value", "3", Attribute);
         }
 
+        if (await Launch(page).CountAsync() > 0)
+        {
+            var rows = page.GetByTestId("launches-table").Locator("tbody tr");
+            var listed = await rows.CountAsync();
+            var submit = page.GetByTestId("launch-submit");
+            await Expect(submit).Not.ToHaveAttributeAsync("aria-disabled", "true", Attribute);
+            await submit.ClickAsync();
+            return async () =>
+            {
+                await Expect(page.GetByTestId("launch-result")).ToBeVisibleAsync(Visible);
+                await Expect(rows).ToHaveCountAsync(listed + 1, new LocatorAssertionsToHaveCountOptions { Timeout = Timeout });
+            };
+        }
+
         if (await Detail(page).CountAsync() > 0)
         {
             var id = new JobId((await Detail(page).GetAttributeAsync("data-job-id"))!);
@@ -172,6 +189,9 @@ internal static partial class DashboardPages
     /// <summary>A latest figure of a node's row on the nodes page, its value in data-value.</summary>
     public static ILocator Figure(IPage page, string node, string figure) => page.Locator($"tr[data-node='{node}'] [data-figure={figure}]");
 
+    /// <summary>The launch page's form, which says in data-loaded whether its job types have arrived.</summary>
+    public static ILocator Launch(IPage page) => page.GetByTestId("launch");
+
     /// <summary>The recurring page's list of jobs, or its note that none is stored.</summary>
     public static ILocator RecurringJobs(IPage page) => page.Locator("[data-testid=recurring-list], [data-testid=recurring-empty]");
 
@@ -179,7 +199,8 @@ internal static partial class DashboardPages
     /// Waits until the shell reports <paramref name="transport"/> and the page's own data has rendered: the enqueued
     /// count of the overview, the jobs list and the queues page, a job's detail, the recurring jobs (or the note that
     /// there are none), the dead letters' table (or the note that none matches), the notification rules (or the note
-    /// that none is published), or the nodes (or the note that none is listed).
+    /// that none is published), the nodes (or the note that none is listed), or the launch page's job types and its
+    /// recent launches (or the note that there are none).
     /// </summary>
     public static async Task LoadedAsync(IPage page, string transport)
     {

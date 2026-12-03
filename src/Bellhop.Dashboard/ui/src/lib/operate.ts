@@ -1,4 +1,13 @@
-import { apiKeyRecord, type Access, type ApiKey, type ApiKeyScope, type NotificationDelivery, type StoreResetRecord, type TimeMode } from "@/lib/api";
+import {
+  apiKeyRecord,
+  type Access,
+  type ApiKey,
+  type ApiKeyScope,
+  type LaunchKindName,
+  type NotificationDelivery,
+  type StoreResetRecord,
+  type TimeMode,
+} from "@/lib/api";
 
 // Operate actions. Each is a POST with a JSON body: the server refuses any other content type, which also keeps
 // HTML forms on other sites from sending one. Names and queues travel in the body, never in the URL, since they may
@@ -19,15 +28,20 @@ export function noActionsText(access: Access | null): string | null {
     : `Actions need operate permission; this session has ${access.permission} permission.`;
 }
 
-// The text is the server's problem detail where it gave one: it is text, never markup.
+// The text is the server's problem detail where it gave one: it is text, never markup. errors is a launch's refused
+// payload fields, each path with why, when the server gave them.
 export class ActionError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly errors: FieldErrors | null = null,
   ) {
     super(message);
   }
 }
+
+// A payload's refused fields: the JSON property names joined by ".", "[i]" for an item, "" for the payload itself.
+export type FieldErrors = Record<string, string[]>;
 
 const unreachableText = "The dashboard's server could not be reached, so the action may or may not have been made.";
 
@@ -50,17 +64,44 @@ function fallbackText(status: number): string {
   }
 }
 
-async function problemDetail(response: Response): Promise<string | null> {
+interface Problem {
+  detail: string | null;
+  errors: FieldErrors | null;
+}
+
+async function readProblem(response: Response): Promise<Problem> {
   if (!(response.headers.get("content-type") ?? "").startsWith("application/problem+json")) {
-    return null;
+    return { detail: null, errors: null };
   }
 
   try {
-    const problem = (await response.json()) as { detail?: unknown };
-    return typeof problem.detail === "string" && problem.detail !== "" ? problem.detail : null;
+    const problem = (await response.json()) as { detail?: unknown; errors?: unknown };
+    return {
+      detail: typeof problem.detail === "string" && problem.detail !== "" ? problem.detail : null,
+      errors: fieldErrors(problem.errors),
+    };
   } catch {
+    return { detail: null, errors: null };
+  }
+}
+
+// Only string messages under each path are kept: they are shown as text.
+function fieldErrors(value: unknown): FieldErrors | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return null;
   }
+
+  const errors: FieldErrors = {};
+  for (const [path, messages] of Object.entries(value)) {
+    if (Array.isArray(messages)) {
+      const texts = messages.filter((m): m is string => typeof m === "string");
+      if (texts.length > 0) {
+        errors[path] = texts;
+      }
+    }
+  }
+
+  return Object.keys(errors).length > 0 ? errors : null;
 }
 
 async function post<T>(url: string, body: Record<string, unknown>): Promise<T> {
@@ -77,7 +118,8 @@ async function post<T>(url: string, body: Record<string, unknown>): Promise<T> {
   }
 
   if (!response.ok) {
-    throw new ActionError(response.status, (await problemDetail(response)) ?? fallbackText(response.status));
+    const problem = await readProblem(response);
+    throw new ActionError(response.status, problem.detail ?? fallbackText(response.status), problem.errors);
   }
 
   // A host whose sign-in expired may redirect to its login page, which answers 200 with HTML.
@@ -190,4 +232,24 @@ export async function createApiKey(name: string, scope: ApiKeyScope, expiresAt: 
 
 export function revokeApiKey(name: string): Promise<Changed> {
   return post<Changed>("api/keys/revoke", { name });
+}
+
+export type LaunchMode =
+  | { mode: "now" }
+  | { mode: "schedule"; date: string; time: string; timeZone: string }
+  | { mode: "recurring"; name: string; schedule: string; timeMode: TimeMode; timeZone: string | null };
+
+export interface Launched {
+  kind: LaunchKindName;
+  jobName: string;
+  jobId: string | null;
+  recurringJobName: string | null;
+  // False when the store failed to record the launch for the recent launches; it was made either way.
+  recorded: boolean;
+  launchId: number | null;
+}
+
+// The payload goes in the body only, never in the URL, so no value of it reaches a log of addresses.
+export function launchJob(jobName: string, payload: unknown, mode: LaunchMode): Promise<Launched> {
+  return post<Launched>("api/launch", { jobName, payload, ...mode });
 }

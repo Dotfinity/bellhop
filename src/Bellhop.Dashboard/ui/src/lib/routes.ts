@@ -12,6 +12,7 @@ export type Route =
   | { page: "nodes" }
   | { page: "notifications" }
   | { page: "apiKeys" }
+  | { page: "launch" }
   | { page: "notFound" };
 
 // The dead letters list is the jobs list in state DeadLettered, filtered by these.
@@ -54,6 +55,8 @@ export function parseRoute(hash: string): Route {
         return { page: "notifications" };
       case "api-keys":
         return { page: "apiKeys" };
+      case "launch":
+        return { page: "launch" };
     }
   }
 
@@ -116,6 +119,8 @@ export function navHref(route: Route): string | null {
       return "#/notifications";
     case "apiKeys":
       return "#/api-keys";
+    case "launch":
+      return "#/launch";
     default:
       return null;
   }
