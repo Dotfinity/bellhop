@@ -61,6 +61,10 @@ public sealed class InMemoryJobStore : IJobStore
             return byTime != 0 ? byTime : string.CompareOrdinal(x.Id.Value, y.Id.Value);
         });
 
+    // No valid id sorts before the first or after the second, so with a due time they bound a range of ByDueTime.
+    private static readonly JobId LowestId = new("-");
+    private static readonly JobId HighestId = new(new string('z', JobId.MaxLength));
+
     // The earliest NextRunAt first; names break ties.
     private static readonly Comparer<(DateTimeOffset NextRunAt, string Name)> ByNextRunAt =
         Comparer<(DateTimeOffset NextRunAt, string Name)>.Create((x, y) =>
@@ -334,15 +338,18 @@ public sealed class InMemoryJobStore : IJobStore
     /// <summary>How long after <paramref name="now"/> the earliest later due time comes, if within the look-ahead.</summary>
     private TimeSpan? NextDueIn(DateTimeOffset now, TimeSpan lookAhead)
     {
+        if (now == DateTimeOffset.MaxValue)
+        {
+            return null;
+        }
+
         var until = lookAhead >= DateTimeOffset.MaxValue - now ? DateTimeOffset.MaxValue : now + lookAhead;
 
-        // In due order: entries due already, which a full batch leaves, come first and are passed over.
-        foreach (var (due, _) in _due)
+        // Seeks past the entries due already, which a full batch leaves. The view's first entry is found in log time;
+        // its Count would walk the whole view.
+        foreach (var (due, _) in _due.GetViewBetween((now.AddTicks(1), LowestId), (until, HighestId)))
         {
-            if (due > now)
-            {
-                return due <= until ? due - now : null;
-            }
+            return due - now;
         }
 
         return null;
