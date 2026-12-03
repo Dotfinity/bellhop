@@ -23,6 +23,9 @@ internal sealed class DashboardOverview(
     /// <summary>How far back the throughput and failure counts reach.</summary>
     public static readonly TimeSpan RecentWindow = TimeSpan.FromMinutes(1);
 
+    /// <summary>The most worker nodes the overview lists; the nodes page lists the rest.</summary>
+    public const int MaxListedNodes = DashboardNodes.PageSize;
+
     private readonly string _display = DashboardPath.Display(path);
     private readonly Lock _gate = new();
     private readonly FailureStreak _failures = new(time);
@@ -84,6 +87,8 @@ internal sealed class DashboardOverview(
         {
             var counts = await store.GetJobCountsAsync(RecentWindow, stopping).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"The store {store.GetType().FullName} returned no counts from GetJobCountsAsync.");
+            // Every record, as whether a worker runs and when one was last seen are over all of them, and no paged read
+            // answers either; only the list is cut to a page.
             var nodes = await store.GetNodesAsync(stopping).ConfigureAwait(false)
                 ?? throw new InvalidOperationException($"The store {store.GetType().FullName} returned no nodes from GetNodesAsync.");
             var namespaceName = options.Value.Namespace;
@@ -147,7 +152,8 @@ internal sealed class DashboardOverview(
     /// <summary>
     /// Writes the overview's JSON. A worker is running while any node record, which only nodes with the worker write,
     /// had a heartbeat within NodeLostAfter at the store's time of the counts. The caller passes only the records of
-    /// the node's namespace.
+    /// the node's namespace; the first <see cref="MaxListedNodes"/> by id are listed, and <c>moreNodes</c> says whether
+    /// others are left out.
     /// </summary>
     public static byte[] Write(JobCounts counts, IReadOnlyList<NodeRecord> nodes, TimeSpan nodeLostAfter)
     {
@@ -172,12 +178,19 @@ internal sealed class DashboardOverview(
 
             var running = false;
             DateTimeOffset? lastSeen = null;
+            var listed = 0;
             writer.WriteStartArray("nodes");
             foreach (var record in nodes.OrderBy(n => n.Node, StringComparer.Ordinal))
             {
                 var alive = record.IsAliveAt(counts.At, nodeLostAfter);
                 running |= alive;
                 lastSeen = lastSeen is { } seen && seen >= record.LastHeartbeatAt ? seen : record.LastHeartbeatAt;
+                if (listed == MaxListedNodes)
+                {
+                    continue;
+                }
+
+                listed++;
                 writer.WriteStartObject();
                 writer.WriteString("node", record.Node);
                 writer.WriteBoolean("alive", alive);
@@ -186,6 +199,7 @@ internal sealed class DashboardOverview(
             }
 
             writer.WriteEndArray();
+            writer.WriteBoolean("moreNodes", nodes.Count > listed);
 
             writer.WriteStartObject("worker");
             writer.WriteBoolean("running", running);

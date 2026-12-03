@@ -1634,15 +1634,38 @@
     "/nodes": {
       "get": {
         "operationId": "listNodes",
-        "summary": "Every node with its heartbeat, its latest metrics sample and its last 24 hours of samples",
-        "description": "Every node of the dashboard's namespace that sent a heartbeat, by the store's clock, or took a metrics sample, by the serving node's, in the last 24 hours, ordered by id; a node that has done neither for longer is no longer listed. Only nodes with the worker send heartbeats; every running node, with or without the worker, takes a sample of itself every NodeSampleInterval. The history is in five-minute steps, each the mean of the step's samples. The 24 hours are judged by the serving node's clock, heartbeats by the store's. The store is read for each request.",
+        "summary": "A page of the worker nodes, each with its heartbeat, its latest metrics sample and its last 24 hours of samples",
+        "description": "A page of 25 of the node records of the dashboard's namespace, ascending by node id (ordinal), of which those that sent a heartbeat, by the store's clock, or took a metrics sample, by the serving node's, in the last 24 hours are listed; a node that has done neither for longer is not. Only nodes with the worker send heartbeats and have a record, so a node without the worker is not listed. Node records are kept after their node stops, so a page can list fewer than 25 nodes, none even, while next is not null. The history is in five-minute steps, each the mean of the step's samples. The 24 hours are judged by the serving node's clock, heartbeats by the store's. To read the next page, pass the response's next as after. While a caller pages through, a node whose record is kept the whole time is read exactly once; one that comes meanwhile may or may not be. The parameter may be given once; an empty value is taken as not given. The store is read for each request.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The node id the page starts after: the next of the previous page. Leave it out for the first page. It need not be a node's.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "The nodes; empty when no node sent a heartbeat or took a sample in the last 24 hours.",
+            "description": "The page; its nodes are empty when none of its records sent a heartbeat or took a sample in the last 24 hours.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/NodeList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query has a parameter this operation does not take, a parameter more than once, or a value that is not valid; the detail names the parameter and why, without quoting the value.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -1665,8 +1688,21 @@
     "/nodes/events": {
       "get": {
         "operationId": "getNodeEvents",
-        "summary": "The nodes' live updates, as a Server-Sent Events stream",
-        "description": "A text/event-stream that stays open. The nodes are read before the stream opens, so the store's failures are answered as GET /nodes answers them. The stream starts with a comment, then sends an event named nodes whose data is the NodeList as one line of JSON, and again once per NodeSampleInterval, as often as samples are taken. Comment lines keep the stream from looking idle at least every 15 seconds. While the store cannot be read it sends nothing new. It ends when the dashboard cannot show what the store returned, when the host stops, and after 5 minutes or when the request's authentication expires, whichever is sooner; the client then reconnects. A client that receives no event should poll GET /nodes instead, as the dashboard's own nodes page does.",
+        "summary": "A page of the nodes' live updates, as a Server-Sent Events stream",
+        "description": "A text/event-stream that stays open. It follows the page of nodes that after names, as GET /nodes reads it, the first page when it is left out. The query is checked and the nodes read before the stream opens, so a refused query and the store's failures are answered as GET /nodes answers them. The stream starts with a comment, then sends an event named nodes whose data is the NodeList as one line of JSON, and again once per NodeSampleInterval, as often as samples are taken. Comment lines keep the stream from looking idle at least every 15 seconds. While the store cannot be read it sends nothing new. It ends when the dashboard cannot show what the store returned, when the host stops, and after 5 minutes or when the request's authentication expires, whichever is sooner; the client then reconnects. A client that receives no event should poll GET /nodes instead, as the dashboard's own nodes page does.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The node id the page starts after: the next of the previous page. Leave it out for the first page. It need not be a node's.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The stream.",
@@ -1675,6 +1711,16 @@
                 "schema": {
                   "type": "string",
                   "description": "Server-Sent Events; each nodes event's data is a NodeList."
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query has a parameter this operation does not take, a parameter more than once, or a value that is not valid; the detail names the parameter and why, without quoting the value.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -2057,14 +2103,15 @@
       },
       "NodeList": {
         "type": "object",
-        "description": "The nodes page's nodes.",
+        "description": "A page of the nodes page's nodes.",
         "additionalProperties": false,
         "required": [
           "at",
           "sampleIntervalSeconds",
           "historySeconds",
           "stepSeconds",
-          "nodes"
+          "nodes",
+          "next"
         ],
         "properties": {
           "at": {
@@ -2089,10 +2136,17 @@
           },
           "nodes": {
             "type": "array",
-            "description": "The nodes, ordered by id.",
+            "description": "The page's nodes, ordered by id.",
             "items": {
               "$ref": "#/components/schemas/NodeStatus"
             }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last node id of the store's page, to pass as after for the next page; null when no more nodes follow. It may name a node that is not listed."
           }
         }
       },
@@ -2301,7 +2355,8 @@
           "counts",
           "recent",
           "nodes",
-          "worker"
+          "worker",
+          "moreNodes"
         ],
         "properties": {
           "counts": {
@@ -2312,10 +2367,14 @@
           },
           "nodes": {
             "type": "array",
-            "description": "Every worker node the store has a record of, alive or lost, ordered by id. Nodes without the worker send no heartbeat, so they are not listed.",
+            "description": "The first 25 worker nodes the store has a record of, alive or lost, ordered by id. Nodes without the worker send no heartbeat, so they are not listed.",
             "items": {
               "$ref": "#/components/schemas/WorkerNode"
             }
+          },
+          "moreNodes": {
+            "type": "boolean",
+            "description": "Whether the store has records of more worker nodes than nodes lists; the nodes page lists them."
           },
           "worker": {
             "$ref": "#/components/schemas/WorkerStatus"

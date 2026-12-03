@@ -1632,8 +1632,11 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) =>
         CallAsync(() => inner.GetThrottleKeysAsync(after, maxCount, ct), null);
 
-    public Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct) =>
-        CallAsync(() => inner.GetNodePageAsync(after, maxCount, ct), null);
+    public Task<IReadOnlyList<NodeRecord>> GetNodePageAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _nodeReads);
+        return CallAsync(() => inner.GetNodePageAsync(after, maxCount, ct), null);
+    }
 
     public Task<IReadOnlyList<NodeSample>> GetSamplesOfNodesAsync(DateTimeOffset since, IReadOnlyCollection<string> nodes, CancellationToken ct)
     {

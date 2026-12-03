@@ -203,6 +203,7 @@ public sealed class DashboardEndpointTests
                         "/queues" => DashboardQueues.ListParameters,
                         "/recurring" => DashboardRecurring.ListParameters,
                         "/keys" => DashboardApiKeys.ListParameters,
+                        "/nodes" or "/nodes/events" => DashboardNodes.ListParameters,
                         _ => [],
                     },
                     path);

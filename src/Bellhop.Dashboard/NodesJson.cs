@@ -4,13 +4,14 @@ using Bellhop.Nodes;
 namespace Bellhop.Dashboard;
 
 /// <summary>
-/// The nodes page's JSON: every node that sent a heartbeat or took a sample in the last 24 hours, ordered by id, with
-/// its heartbeat, its latest sample and its history in five-minute steps.
+/// The nodes page's JSON: of a page of node records, every node that sent a heartbeat or took a sample in the last 24
+/// hours, ordered by id, with its heartbeat, its latest sample and its history in five-minute steps, and where the next
+/// page starts.
 /// </summary>
 /// <remarks>
 /// <para>
 /// Only nodes with the worker send heartbeats, so a node with a record, or whose samples give a concurrency, is a worker
-/// node, its heartbeat shown alive, lost (past NodeLostAfter) or stopped; a client-only or dashboard-only node is listed
+/// node, its heartbeat shown alive, lost (past NodeLostAfter) or stopped. A node given samples but no record is listed
 /// from its samples alone, with no heartbeat, concurrency or utilisation, since it runs no job.
 /// </para>
 /// <para>
@@ -34,6 +35,7 @@ internal static class NodesJson
     /// <param name="storeNow">The store's time, by which heartbeats are judged.</param>
     /// <param name="nodeLostAfter">How long a node may go without a heartbeat before it is lost.</param>
     /// <param name="sampleInterval">How often nodes take samples.</param>
+    /// <param name="next">The node id the next page starts after; null on the last page.</param>
     public static void Write(
         Utf8JsonWriter writer,
         IReadOnlyList<NodeRecord> records,
@@ -41,7 +43,8 @@ internal static class NodesJson
         DateTimeOffset now,
         DateTimeOffset storeNow,
         TimeSpan nodeLostAfter,
-        TimeSpan sampleInterval)
+        TimeSpan sampleInterval,
+        string? next)
     {
         var byNode = new SortedDictionary<string, (NodeRecord? Record, List<NodeSample> Samples)>(StringComparer.Ordinal);
         // Node ids are new at each start and records are kept, so only a heartbeat within the window, by the store's
@@ -81,6 +84,15 @@ internal static class NodesJson
         }
 
         writer.WriteEndArray();
+        if (next is null)
+        {
+            writer.WriteNull("next");
+        }
+        else
+        {
+            writer.WriteString("next", next);
+        }
+
         writer.WriteEndObject();
     }
 

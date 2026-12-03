@@ -133,6 +133,28 @@ public sealed class OverviewTests
 
     [Fact]
     [Trait("Req", "REQ-307")]
+    [Trait("Req", "NFR-16")]
+    public async Task MoreNodesThanAPage_ListsTheFirstPageById_SaysMoreFollow_AndStillSeesALiveWorkerPastIt()
+    {
+        await using var app = await OverviewApp.StartAsync();
+        var ids = Enumerable.Range(0, DashboardOverview.MaxListedNodes + 1).Select(i => $"worker-{i:D3}").ToList();
+        foreach (var id in ids.SkipLast(1))
+        {
+            await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat(id, []), Ct);
+        }
+
+        app.Clock.Advance(TimeSpan.FromMinutes(5));
+        await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat(ids[^1], []), Ct);
+
+        var overview = await app.FreshOverviewAsync();
+
+        overview.GetProperty("nodes").EnumerateArray().Select(n => n.GetProperty("node").GetString()).Should().Equal(ids.SkipLast(1));
+        overview.GetProperty("moreNodes").GetBoolean().Should().BeTrue();
+        overview.GetProperty("worker").GetProperty("running").GetBoolean().Should().BeTrue("the one live worker is past the listed page");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-307")]
     [Trait("Req", "NFR-11")]
     public async Task ConcurrentRequestsWithinAPollInterval_ShareOneStoreRead_AndOnlyARequestReads()
     {

@@ -87,19 +87,14 @@ public sealed class DashboardNodesTests
 
     [Fact]
     [Trait("Req", "REQ-313")]
-    public async Task ANodeWithoutTheWorker_IsListedFromItsSamples_WithNoHeartbeat_ConcurrencyOrUtilisation()
+    [Trait("Req", "NFR-16")]
+    public async Task ANodeWithoutTheWorker_HasNoNodeRecord_SoThePagesOfRecordsLeaveItOut_AndItsSamplesAreNotRead()
     {
         await using var app = await OverviewApp.StartAsync(b => b.AddClient());
-        var latest = Sample("client-1", Now.AddSeconds(-15), cpu: 0.125, workingSet: 50_000_000, gcHeap: 10_000_000, queue: 2, inFlight: 0, concurrency: null, utilisation: null);
-        await WriteAsync(app, latest);
+        await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("worker-1", []), Ct);
+        await WriteAsync(app, Sample("client-1", Now.AddSeconds(-15), cpu: 0.125, workingSet: 50_000_000, gcHeap: 10_000_000, queue: 2, inFlight: 0, concurrency: null, utilisation: null));
 
-        var node = Node(await GetAsync(app), "client-1");
-
-        node.GetProperty("worker").GetBoolean().Should().BeFalse();
-        node.GetProperty("heartbeat").ValueKind.Should().Be(JsonValueKind.Null);
-        ShouldShow(node.GetProperty("latest"), latest);
-        var point = node.GetProperty("history").EnumerateArray().Should().ContainSingle().Subject;
-        point.GetProperty("workerUtilisation").ValueKind.Should().Be(JsonValueKind.Null);
+        Ids(await GetAsync(app)).Should().Equal("worker-1");
     }
 
     [Fact]
@@ -141,11 +136,10 @@ public sealed class DashboardNodesTests
         await WriteAsync(app, Sample("sampling-worker", app.Clock.GetUtcNow(), cpu: 0.1, workingSet: 1, gcHeap: 1, queue: 0, inFlight: 0, concurrency: 2, utilisation: 0));
         var after = await GetAsync(app);
 
-        // The dashboard's own node samples itself meanwhile, and is listed for that; it is left out here.
-        var own = app.App.App.Services.GetRequiredService<NodeIdentity>().Id;
-        Ids(atTheEdge).Where(id => id != own).Should().Equal(
-            ["client-node", "sampling-worker", "stopped-node"], "a heartbeat or a sample exactly 24 hours old is still in the window");
-        Ids(after).Where(id => id != own).Should().Equal(
+        // The client node has no record, so no page lists it.
+        Ids(atTheEdge).Should().Equal(
+            ["sampling-worker", "stopped-node"], "a heartbeat or a sample exactly 24 hours old is still in the window");
+        Ids(after).Should().Equal(
             ["sampling-worker"], "a node id is new at each start, so a node silent for longer is gone for good");
         var worker = Node(after, "sampling-worker");
         worker.GetProperty("heartbeat").ValueKind.Should().Be(JsonValueKind.Null);
@@ -153,9 +147,8 @@ public sealed class DashboardNodesTests
     }
 
     [Fact]
-    [Trait("Req", "REQ-313")]
     [Trait("Req", "REQ-314")]
-    public async Task ADashboardOnlyNode_WritesItsOwnSamples_AndListsItselfAsANodeWithoutTheWorker()
+    public async Task ADashboardOnlyNode_WritesItsOwnSamples_WithoutTheWorkersFigures()
     {
         await using var app = await OverviewApp.StartAsync();
         var id = app.App.App.Services.GetRequiredService<NodeIdentity>().Id;
@@ -164,9 +157,64 @@ public sealed class DashboardNodesTests
 
         var stored = await app.Memory.GetNodeSamplesAsync(DateTimeOffset.MinValue, Ct);
         stored.Should().HaveCountGreaterThanOrEqualTo(2).And.OnlyContain(s => s.Node == id && s.Concurrency == null && s.WorkerUtilisation == null && s.InFlight == 0);
-        var node = Node(await GetAsync(app), id);
-        node.GetProperty("worker").GetBoolean().Should().BeFalse();
-        node.GetProperty("heartbeat").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-313")]
+    [Trait("Req", "NFR-16")]
+    public async Task TheNodesList_IsPaged_AndWalkingNext_ReadsEveryRecordOnce_ListingThoseOfTheLast24Hours_WithTheirSamples()
+    {
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient());
+        var ids = Enumerable.Range(0, DashboardNodes.PageSize + 1).Select(i => $"worker-{i:D3}").ToList();
+        foreach (var id in ids)
+        {
+            await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat(id, []), Ct);
+            await WriteAsync(app, Sample(id, Now, cpu: 0.5, workingSet: 1, gcHeap: 1, queue: 0, inFlight: 1, concurrency: 2, utilisation: 0.5));
+        }
+
+        var pages = new List<List<string?>>();
+        string? after = null;
+        do
+        {
+            var list = await Json.ReadAsync(await app.App.GetAsync(after is null ? NodesPath : $"{NodesPath}?after={Uri.EscapeDataString(after)}"));
+            var page = Ids(list);
+            pages.Add(page);
+            page.Should().OnlyContain(id => Node(list, id!).GetProperty("latest").ValueKind == JsonValueKind.Object, "each listed node's samples are read");
+            after = list.GetProperty("next").GetString();
+            if (after is not null)
+            {
+                after.Should().Be(page[^1], "the next page starts after the last record read");
+            }
+
+            pages.Count.Should().BeLessThan(5, "the walk ends");
+        }
+        while (after is not null);
+
+        pages.Select(p => p.Count).Should().Equal(DashboardNodes.PageSize, 1);
+        pages.SelectMany(p => p).Should().Equal(ids);
+        var (status, _) = await StatusAsync(app, NodesPath + "?after=%20lead");
+        status.Should().Be(HttpStatusCode.BadRequest);
+        (status, _) = await StatusAsync(app, StreamPath + "?after=a&after=b");
+        status.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-313")]
+    [Trait("Req", "REQ-315")]
+    [Trait("Req", "NFR-16")]
+    public async Task TheStream_FollowsThePageItWasOpenedWith()
+    {
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient());
+        foreach (var id in new[] { "worker-a", "worker-b" })
+        {
+            await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat(id, []), Ct);
+        }
+
+        await using var stream = await app.App.OpenStreamAsync(StreamPath + "?after=worker-a");
+        var first = await stream.NextEventAsync("nodes");
+
+        Ids(first).Should().Equal("worker-b");
+        first.GetProperty("next").ValueKind.Should().Be(JsonValueKind.Null);
     }
 
     [Fact]
@@ -291,6 +339,12 @@ public sealed class DashboardNodesTests
         {
             await app.Memory.WriteNodeSampleAsync(sample, Ct);
         }
+    }
+
+    private static async Task<(HttpStatusCode Status, string Body)> StatusAsync(OverviewApp app, string path)
+    {
+        using var response = await app.App.GetAsync(path);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync(Ct));
     }
 
     private static async Task<JsonElement> GetAsync(OverviewApp app) => await Json.ReadAsync(await app.App.GetAsync(NodesPath));

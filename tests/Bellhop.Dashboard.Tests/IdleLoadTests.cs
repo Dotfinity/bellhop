@@ -1,5 +1,6 @@
 using System.Net;
 using Bellhop.Jobs;
+using Bellhop.Nodes;
 using Bellhop.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
 
@@ -156,6 +157,9 @@ public sealed class IdleLoadTests
     {
         var requests = new InFlightRequests();
         await using var app = await OverviewApp.StartAsync(b => b.AddClient(), pipeline: a => a.Use(requests.CountAsync));
+
+        // A worker's record, so the page has a node whose samples are read.
+        await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("worker-1", []), TestContext.Current.CancellationToken);
         var stream = await app.App.OpenStreamAsync(TestApp.Path + "/api/nodes/events");
         await stream.NextEventAsync("nodes");
         (app.Store.SampleReads, app.Store.NodeReads).Should().Be((1, 1), "the stream reads the nodes and their samples before it opens");

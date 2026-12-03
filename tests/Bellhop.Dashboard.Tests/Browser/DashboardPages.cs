@@ -102,7 +102,7 @@ internal static partial class DashboardPages
     /// dead-lettered, which its list and count show; on the recurring page a recurring job is added and a job enqueued,
     /// since the page re-reads when the overview changes and a recurring job alone does not change it; on the
     /// notifications page a rule is published, which it lists, and a job enqueued, so the stream carries an update too;
-    /// on the nodes page a node writes a sample with jobs in flight, which its row shows; on the launch page, which reads
+    /// on the nodes page a worker node sends a heartbeat and writes a sample with jobs in flight, which its row shows; on the launch page, which reads
     /// its recent launches on entry and after a launch only, a job is launched from the page, which enqueues it, and its
     /// launch is listed; on a recurring job's page an occurrence of it starts, which enqueues its job, and the page lists
     /// it; on the tags page, which reads on entry, after an action and on Refresh only, a job is enqueued with a new tag,
@@ -156,7 +156,9 @@ internal static partial class DashboardPages
 
         if (await Nodes(page).CountAsync() > 0)
         {
+            // A worker's record first: the page lists the nodes of the store's node records.
             var node = $"live-{Guid.NewGuid():N}";
+            await host.Store.RecordHeartbeatAsync(new NodeHeartbeat(node, []), TestContext.Current.CancellationToken);
             await host.Store.WriteNodeSampleAsync(
                 new NodeSample { Node = node, TakenAt = host.Clock.GetUtcNow(), Cpu = 0.5, WorkingSet = 1 << 20, GcHeap = 1 << 19, ThreadPoolQueue = 0, InFlight = 3 },
                 TestContext.Current.CancellationToken);
