@@ -195,6 +195,13 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
 
 - **Open question 1, answered by the owner on 2026-12-04:** each configured basic-auth user has its own permission, View or Operate, and View is the default when a user names none, so a missing setting fails closed. The user's configured name is the principal name its actions carry. The spec text (REQ-303) is to be updated with refiner-requirements.
+
+### Review changes
+
+- **Automated security review (MEDIUM): a lockout race.** The lockout was checked before the slow PBKDF2 check and the failure recorded after it, so parallel sign-ins could all find a name or an address unlocked and get far more than MaxFailedLogins guesses.
+  - Fix: `BasicAuthLockout.TryBegin` reserves the check on the address and on the presented name under the lockout's lock, counting checks in flight with the failures against the limit; `End` settles it and records the failure on a miss. A sign-in turned away because the slots are taken is refused with the same 401 and is not counted, as a locked one is not. A cached verification needs no slot: only the right password can hit it.
+  - Trade-off: after the cache's 5 minutes run out, a browser that sends more than MaxFailedLogins requests at once (less the failures already in the window) gets the surplus refused with 401 until one check settles.
+  - Commit "fix: reserve each basic-auth password check against the lockout before it starts". Test: `BasicAuthConcurrentSignInTests` (12 wrong sign-ins at once, for one user and address, one user from many addresses, and many names from one address); without the fix all 12 were checked in each case.
