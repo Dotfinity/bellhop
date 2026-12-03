@@ -80,6 +80,11 @@ public sealed class ConnectionStringTests(RedisServer server) : RedisTest(server
     [Trait("Req", "TECH-53")]
     public async Task ApplicationsMultiplexerWithAnotherDefaultDatabase_TheStoreStillUsesDatabaseZero()
     {
+        if (Server.Target.Topology == RedisTopology.Cluster)
+        {
+            Assert.Skip("The run's topology is Cluster, which has database 0 only, so there is no other database to look into.");
+        }
+
         var application = await Scope.ConnectAsync("defaultDatabase=3");
         var store = Scope.CreateStore(application);
 
@@ -101,6 +106,13 @@ public sealed class ConnectionStringTests(RedisServer server) : RedisTest(server
     [Trait("Req", "TECH-53")]
     public async Task ApplicationUsingAnotherDatabaseOnTheMultiplexerItShares_TheClientLibrarySwitchesDatabases_AndTheStoreStaysOnZero()
     {
+        if (Server.Target.Topology == RedisTopology.Cluster || Server.Target.Acl)
+        {
+            Assert.Skip(Server.Target.Topology == RedisTopology.Cluster
+                ? "The run's topology is Cluster, which has database 0 only, so there is no other database to switch to."
+                : $"The stores connect as {RedisAclGrants.User}, which may not SELECT nor write the application's own key.");
+        }
+
         var application = await Scope.ConnectAsync("defaultDatabase=3");
         var key = Scope.Stem + "-the-applications-key";
         var store = Scope.CreateStore(application);
