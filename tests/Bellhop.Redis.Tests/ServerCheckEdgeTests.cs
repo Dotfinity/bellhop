@@ -172,7 +172,12 @@ public sealed class ServerCheckEdgeTests(RedisServer server) : RedisTest(server)
         using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
         var store = Scope.CreateStore(loggerFactory: factory);
         await store.GetSchemaAsync(Ct);
-        var name = (await store.Connection.GetMultiplexerAsync(Ct)).ClientName;
+        var multiplexer = await store.Connection.GetMultiplexerAsync(Ct);
+        var name = multiplexer.ClientName;
+
+        // An ACL user is refused the client's own SUBSCRIBE, which leaves the subscription connection without a channel
+        // to tell it apart by; one of the store's channels gives it one, on the server that holds the store's keys.
+        await multiplexer.GetSubscriber().SubscribeAsync(store.Keys.ControlsChannel, (_, _) => { });
         var logged = logs.Entries.Count;
         var before = (await Scope.RecordedAsync()).Count;
 
