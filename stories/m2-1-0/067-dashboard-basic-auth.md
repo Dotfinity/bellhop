@@ -195,9 +195,45 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in progress
+Status: implemented and reviewed; the gate is pending (not run before 08:00 on the owner's machine).
 
 - **Open question 1, answered by the owner on 2026-12-04:** each configured basic-auth user has its own permission, View or Operate, and View is the default when a user names none, so a missing setting fails closed. The user's configured name is the principal name its actions carry. The spec text (REQ-303) is to be updated with refiner-requirements.
+
+### Decisions and trade-offs
+
+- **Open question 1 (owner):** each user has View or Operate, View by default; the configured name is the principal.
+- **Open question 2, the answer to a refused sign-in:** one 401 for every cause (no credentials, unreadable, unknown name, wrong password, locked name or address, no free check slot), with the same detail and `WWW-Authenticate: Basic realm="Bellhop dashboard", charset="UTF-8"`. Event 3003 at Debug says why. Trade-off: a locked-out user only sees the browser's prompt again; event 3023 tells operators. A 429 for lockouts would have told an attacker which names exist.
+- **Open question 3, the window:** sliding. A failure at t counts the failures in (t − W, t]. The one that reaches MaxFailedLogins locks the key until t + W and clears the count. An attempt refused by a lockout is never counted and never extends it, so an attacker cannot keep a user locked beyond one window per MaxFailedLogins fresh failures. A success resets nothing, as REQ-304 counts failures within the window.
+- **Open question 4, per node:** counts live in memory on each node and reset on restart. N nodes allow N × MaxFailedLogins guesses per window. Trade-off: no store contract, migration or store read per request, and every guess still costs 600,000 PBKDF2 iterations. A store-backed count would need new IJobStore members on five stores.
+- **Open question 5, the contracts:**
+  - The configuration section is `Bellhop:Dashboard:BasicAuth`, read at the start, then `RequireBasicAuth(options => ...)` (code over configuration).
+  - `DashboardBasicAuthOptions` has `Users`, `MaxFailedLogins` (1–100) and `LoginLockoutWindow` (> 0, at most 1 day). `DashboardBasicAuthUser` has `Name`, `PasswordHash` and `Permission`.
+  - The hash text is PHC-style: `$pbkdf2-sha256$i=<n>$<salt>$<hash>`, standard Base64 without padding, a 16–64 byte salt and a 32-byte hash.
+  - The helper is `DashboardPasswordHash.Create(password)`, with `Iterations` (600,000) a property.
+- **Open question 6:** fewer than 600,000 iterations is "not a supported salted hash", so the start fails (fail closed). So does more than 10,000,000, since the dashboard pads every miss to the highest configured count.
+- **Open question 7:** only the helper exists in 1.0. TECH-94's "and the CLI" waits for ST-086; the wording is the owner's to settle.
+- **Names:** 1–64 of ASCII letters, digits, `.`, `_`, `-` and `@`, starting with a letter or digit. They cannot contain `:` (RFC 7617), so no name can read as `apikey:<name>`. `anonymous` and `unnamed` are refused in any case, as are duplicates ignoring case. Matching is exact. This settles the ST-066/ST-068 collision item for basic-auth users.
+- **No user enumeration:**
+  - An unknown name is checked against a dummy hash at the highest configured iteration count, and a user with fewer iterations is padded to it (`DashboardPasswordHash.Spend`).
+  - Unknown names are counted and locked like users' names, so a lockout's fast answer is the same for both.
+  - Names that are no user's are never logged; they may be a mistyped password.
+- **Client addresses:** `Connection.RemoteIpAddress`. IPv4-mapped addresses count as IPv4, other IPv6 addresses by their /64, and an unknown address under one shared key. Behind a proxy the host must configure forwarded headers (documented).
+- **Bounded tables:** at most 100,000 keys per table. When a table is full of live keys, new ones are not tracked and event 3024 is logged once per window; the other table still counts. Walks are at least 1 s apart and at most a window apart. A passed check frees its entry. Trade-off: an attacker with very many addresses can stop new addresses being counted, but each guess still costs a full check, and per-name counting still applies.
+- **The verification cache:** a browser sends the password with every request, and 600,000 iterations cost about 0.1–0.3 s of CPU. A user's verified password is kept for 5 minutes as HMAC-SHA256 under a random per-start key, compared with `FixedTimeEquals`, checked only after the lockout checks, and dropped and zeroed when it lapses. Identical sign-ins in flight share one check. Trade-off: a memory dump inside those 5 minutes gives a fast-hash target.
+- **Exclusive requirement:** `RequireBasicAuth()` is an authorization requirement for REQ-300/301/342. Combined with RequireAuthorization, RequirePermissionPolicies, RequireRole or RequireClaim, the start fails. The host's fallback policy does not apply: the endpoints carry the internal `OwnCheckAllowAnonymous` marker, renamed from ST-066's `ApiKeyAllowAnonymous`, and the dashboard's guard is the only check. `AllowAnonymous()` still grants View to requests without credentials. No `AddAuthorization()` is needed.
+- **Interactions:** a request with `Bellhop-Api-Key` is judged by the key alone, so keys are never counted or locked out (SCN-310, INV-308). ReadOnly() gives 403, then a permission below the need gives 403. Operate requests pass the cross-site check, since browsers send Basic credentials as they send cookies.
+- **Events:** 3023 DashboardBasicAuthLockedOut, 3024 DashboardBasicAuthTrackingFull and 3025 DashboardNoBasicAuthOperator (Warning). 3000's and 3004's texts and REQ-301's message now name RequireBasicAuth().
+- **openapi.json** gains a `basicAuth` http/basic scheme.
+
+### Inspection records
+
+- **NFR-43:**
+  - `src/Bellhop.Dashboard/DashboardPasswordHash.cs:132` compares the PBKDF2-derived bytes with the stored hash through `CryptographicOperations.FixedTimeEquals`.
+  - `src/Bellhop.Dashboard/DashboardBasicAuth.cs:395` compares the cached digest the same way.
+  - No other code compares hash bytes. The `_checks` lookup compares the hex of a keyed HMAC of the presented password with other sign-ins in flight only; it is never the stored hash and cannot be computed without the per-start key.
+- **TECH-94:**
+  - `Rfc2898DeriveBytes.Pbkdf2(..., HashAlgorithmName.SHA256)` is called at `DashboardPasswordHash.cs:95` (Create), `:131` (Verify) and `:152` (Spend, the cost equaliser).
+  - `Bellhop.Dashboard.csproj` references only the ASP.NET Core framework and Bellhop, with no third-party cryptography. `DashboardPasswordHashTests` checks the assembly's references.
 
 ### Review changes
 
@@ -211,3 +247,41 @@ Status: in progress
 - **Automated security review (MEDIUM, denial of service): a full table re-walked on every request.** A key with a check in flight set the next prune to now, so while any check ran, every new key walked the whole table (up to 100,000 entries) under its lock.
   - Fix: a key with a check in flight delays the next walk by at least `BasicAuthLockout.PendingPruneDelay` (1 s), or until it could expire, whichever is later.
   - Commit "fix: walk a full lockout table at most once a second while checks are in flight". Test: `BasicAuthLockoutTests.AFullTableWithChecksInFlight_IsNotWalkedAgainForEveryNewKey_ButOnlyAfterTheDelay`, which failed with the old rule.
+- **Code review (dotnet-code-reviewer), each fix in its own commit:**
+  - M1: a walk that emptied a table stopped all later walks, so the lockout failed open. Now the next walk is at most a window and at least 1 s away (this also covers L1). Commit "fix: keep walking a full lockout table after a walk empties it, at most once a second"; tests in `BasicAuthLockoutTests`.
+  - A passed check now frees its entry. Commit "fix: free a lockout table's place when a key's check passes with nothing to count".
+  - L4 and a nit: a lapsed verification is dropped and zeroed, and the sign-in digest is zeroed on every path. Test: `ConfiguredBasicAuthUserTests`.
+  - L3: a faulted shared check task is observed.
+  - L9: `Iterations` is a property.
+  - L7: docs.
+  - L2: `ChecksRun` is kept, on purpose, as the internal counter that proves one shared check.
+  - Not taken (see For the owner): L5, a global cap on concurrent checks; L6, tests of a throwing check and of a binder conversion failure; L10, the docs test hashing twice per case; the nit treating names over 64 characters as unreadable.
+- **Security review (/security-review on main...HEAD, after the fixes above):** no finding at or above the confidence bar. Seen and set aside as denial-of-service or hardening: filling the tables from a huge address pool, and a right password refused when it joins a check that found no free slot.
+
+### What was verified
+
+- Release build of the solution after rebasing onto main d6522c84: 0 warnings, 0 errors.
+- Every basic-auth class, run on its own in Debug:
+  - `BasicAuthLockoutTests` 22, `BasicAuthConcurrentSignInTests` 4, `BasicAuthCredentialsTests` 38, `DashboardPasswordHashTests` 49, `DashboardBasicAuthTests` 71, `DashboardBasicAuthOptionsTests` 7, `ConfiguredBasicAuthUserTests` 2;
+  - `DashboardBasicAuthStartupTests` 24, `DashboardBasicAuthSignInTests` 16, `DashboardBasicAuthLockoutTests` 12, `BasicAuthPropertyTests` 4;
+  - Docs `DashboardBasicAuthTests` 6, `SnippetSyncTests` 25, `OptionReferenceTests`, `EventIdCatalogueTests`.
+  - Existing classes: `DashboardApiKeyAuthenticationTests` 32, `DashboardApiKeyStartupTests` 11, `DashboardStartupTests` 48, `DashboardAccessTests` 54, `DashboardEndpointTests` 18.
+- Each fix's regression test was shown to fail without its fix: the race (12 of 12 checked), the burst (refusals), the pending interval, and M1 by the reviewer's scratch run and by reading.
+- **Not yet run:** the gate, and the per-commit build (`git rebase main --exec ...`), held for the night rules.
+
+### For the owner
+
+- Spec answers to write with refiner-requirements: open questions 1–7 as decided above, REQ-303's permission and principal, and TECH-94's "and the CLI" for 1.0.
+- **Per-node counting** (open question 4). If N × MaxFailedLogins is too many, a store-backed count is a story of its own.
+- **No global cap on concurrent PBKDF2 checks** (review L5). Many addresses and names can each run 5 checks per window, on a process that may also run the worker. A small semaphore is possible.
+- **HTTPS is not enforced.** Basic auth over plain HTTP sends the password in clear. Refusing non-HTTPS requests would break TLS-terminating proxies without forwarded headers, so it is documented only.
+- **No sign-out**, a browser limit of Basic auth; documented.
+- **The binder's own error** on an unconvertible value (e.g. `"Permission": "Admin"`) fails the start with a message that names the configuration path but not the dashboard.
+- **The locked-out user's experience:** the same 401 as a wrong password, so the user sees the prompt again with no reason given.
+
+### Where to look hardest
+
+- `DashboardBasicAuth.Start` / `Check` / `JoinAsync`: lock checks, then the cache, then the shared check, then the reservations on address and name, then PBKDF2, then settling in `finally`.
+- `BasicAuthLockout`: `TryBegin`/`End`, `Prune`'s scheduling, and freeing an entry after a passed check.
+- `MappedDashboard.GuardByBasicAuthAsync` and `DashboardAccessRules.For` with basic auth on, and `CreateBasicAuth`'s refusal of host requirements.
+- `BasicAuthCredentials.Read`: the header parsing.
