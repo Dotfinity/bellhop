@@ -7,9 +7,9 @@ using Microsoft.Extensions.Logging;
 namespace Bellhop.Dashboard.Tests;
 
 /// <summary>
-/// RequireApiKey() at the node's start: it adds a way in and protects nothing, so REQ-301's start failure only gains a
-/// sentence saying so, REQ-300's open Development dashboard is unchanged, the summary says keys are accepted, and it is
-/// configuration that cannot change once the host has started.
+/// RequireApiKey() at the node's start: it adds a way in and protects nothing, so the start failure of an unprotected
+/// dashboard only gains a sentence saying so, the open Development dashboard is unchanged, the summary says keys are
+/// accepted, and it is configuration that cannot change once the host has started.
 /// </summary>
 public sealed class DashboardApiKeyStartupTests
 {

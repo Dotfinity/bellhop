@@ -294,7 +294,7 @@ public sealed class ApiKeyPropertyTests
         return (holder.Key, holder);
     }
 
-    // REQ-339's mark, as the list and a revoke make it: every active key whose expiry is at or before now.
+    // The expiry mark, as the list and a revoke make it: every active key whose expiry is at or before now.
     private static void Mark(List<ModelKey> model, DateTimeOffset now)
     {
         foreach (var key in model.Where(k => k.State == ApiKeyState.Active && k.ExpiresAt <= now))

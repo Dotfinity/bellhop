@@ -7,7 +7,7 @@ using Bellhop.Tests.TestSupport;
 namespace Bellhop.Dashboard.Tests;
 
 /// <summary>
-/// Every API key a dashboard of this suite created, with its hash, for NFR-41's scan: <see cref="TestApp"/> adds each
+/// Every API key a dashboard of this suite created, with its hash, for the secret scan: <see cref="TestApp"/> adds each
 /// key its create answer shows and scans every other response, and at its end every log entry, for all of them, the
 /// hashes included. Only the create answer that shows a key may hold it; a finding fails the run as a canary does.
 /// </summary>
