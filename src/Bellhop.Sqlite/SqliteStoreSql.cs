@@ -247,6 +247,11 @@ internal sealed class SqliteStoreSql
                         OR (SELECT count(*) FROM {jobs} AS p WHERE p.state = {processing} AND p.queue = q.value) < c.concurrency_limit)))
             )
             """;
+
+        // Each admitted queue's first waiting job is found by one ordered seek, and the first queue in the claim's order
+        // that has one wins: no index gives an order led by the queue's position, so a single ORDER BY would read and
+        // sort the whole backlog. MATERIALIZED runs each seek once; inlined, SQLite runs it in both the WHERE and the
+        // result.
         ClaimCandidate = $"""
             WITH {admitted}, full_keys AS MATERIALIZED (
                 SELECT p.concurrency_key AS key
@@ -257,17 +262,24 @@ internal sealed class SqliteStoreSql
                 HAVING count(*) >= coalesce(max(t.concurrency_key_max), 1)
             ), exhausted_keys AS MATERIALIZED (
                 SELECT t.key FROM {Throttles} AS t WHERE {RateExhausted("t")}
+            ), picked AS MATERIALIZED (
+                SELECT a.position, (
+                    SELECT j.id
+                    FROM {jobs} AS j
+                    WHERE j.queue = a.name AND j.state = {enqueued} AND j.namespace = @namespace
+                        AND j.name IN (SELECT value FROM json_each(@names))
+                        AND (j.concurrency_key IS NULL OR j.concurrency_key NOT IN (SELECT key FROM full_keys))
+                        AND (j.rate_limit_key IS NULL OR j.rate_limit_key NOT IN (SELECT key FROM exhausted_keys))
+                        AND (j.long_running = 0 OR @long_running_limit IS NULL
+                            OR (SELECT count(*) FROM {jobs} AS p WHERE p.state = {processing} AND p.long_running = 1 AND p.lease_owner = @node)
+                                < @long_running_limit)
+                    ORDER BY j.priority DESC, j.enqueue_order
+                    LIMIT 1) AS id
+                FROM admitted AS a
             )
-            SELECT j.id
-            FROM {jobs} AS j
-            JOIN admitted AS a ON j.queue = a.name
-            WHERE j.state = {enqueued} AND j.namespace = @namespace AND j.name IN (SELECT value FROM json_each(@names))
-                AND (j.concurrency_key IS NULL OR j.concurrency_key NOT IN (SELECT key FROM full_keys))
-                AND (j.rate_limit_key IS NULL OR j.rate_limit_key NOT IN (SELECT key FROM exhausted_keys))
-                AND (j.long_running = 0 OR @long_running_limit IS NULL
-                    OR (SELECT count(*) FROM {jobs} AS p WHERE p.state = {processing} AND p.long_running = 1 AND p.lease_owner = @node)
-                        < @long_running_limit)
-            ORDER BY a.position, j.priority DESC, j.enqueue_order
+            SELECT id FROM picked
+            WHERE id IS NOT NULL
+            ORDER BY position
             LIMIT 1
             """;
 
