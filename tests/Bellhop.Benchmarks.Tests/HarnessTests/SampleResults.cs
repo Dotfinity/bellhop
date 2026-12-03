@@ -58,4 +58,22 @@ internal static class SampleResults
             Machine = machine ?? Machine(),
             Server = server ?? new ServerInfo("PostgreSQL", "17.2", "postgres:17.2", "same host"),
         };
+
+    /// <summary>The record of a measure that threw, with no server unless one is given.</summary>
+    public static AbortedMeasure Aborted(
+        string error = "InvalidOperationException: The node ran no probe job within 60 s.",
+        MachineInfo? machine = null,
+        ServerInfo? server = null) =>
+        new()
+        {
+            MeasureId = "NFR-5-postgres-enqueue",
+            Requirement = "NFR-5",
+            Title = "Enqueue latency, PostgreSQL",
+            Mode = BenchmarkRun.FullModeName,
+            StartedAt = StartedAt,
+            EndedAt = StartedAt.AddMinutes(1),
+            Error = error,
+            Machine = machine ?? Machine(),
+            Server = server,
+        };
 }

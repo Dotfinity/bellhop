@@ -201,6 +201,79 @@ public sealed class BenchmarkSettingsTests
         settings.ToString().Should().NotContain(Canary);
     }
 
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData("Failed to connect with " + PostgresConnection + ".", "Failed to connect with ***.")]
+    [InlineData("Failed to connect with " + RedisConnection + ".", "Failed to connect with ***.")]
+    [InlineData("password authentication failed: " + Canary, "password authentication failed: ***")]
+    [InlineData("Username=bench;Host=bench-db;Password=" + Canary, "Username=bench;Host=bench-db;Password=***")]
+    [InlineData(Canary + " and " + Canary, "*** and ***")]
+    public void Redact_ConnectionStringOrPasswordInTheText_IsReplaced(string text, string expected)
+    {
+        var settings = Read(new()
+        {
+            [BenchmarkSettings.PostgresVariable] = PostgresConnection,
+            [BenchmarkSettings.RedisVariable] = RedisConnection,
+        });
+
+        settings.Redact(text).Should().Be(expected);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Redact_EachServersPassword_IsReplacedOnItsOwn()
+    {
+        var settings = Read(new()
+        {
+            [BenchmarkSettings.PostgresVariable] = "Host=bench-db;Username=bench;Password=pg-secret",
+            [BenchmarkSettings.RedisVariable] = "bench-redis:6379,password=redis-secret",
+        });
+
+        settings.Redact("pg-secret, then redis-secret").Should().Be("***, then ***");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Redact_NoSecretInTheText_LeavesItAsItIs()
+    {
+        var settings = Read(new()
+        {
+            [BenchmarkSettings.PostgresVariable] = PostgresConnection,
+            [BenchmarkSettings.RedisVariable] = RedisConnection,
+        });
+
+        settings.Redact("Timed out after 60 s.").Should().Be("Timed out after 60 s.");
+        settings.Redact(string.Empty).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Redact_NoServersSet_LeavesTheTextAsItIs()
+    {
+        var settings = Read([]);
+
+        settings.Redact("Password=" + Canary).Should().Be("Password=" + Canary);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Redact_UnparseableConnectionString_IsStillReplacedWhole()
+    {
+        const string unparseable = "Host=bench-db;Not A Keyword=1;Password=" + Canary;
+        var settings = Read(new() { [BenchmarkSettings.PostgresVariable] = unparseable });
+
+        settings.Redact("Bad connection string: " + unparseable).Should().Be("Bad connection string: ***");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Redact_NoText_IsRejected()
+    {
+        var act = () => Read([]).Redact(null!);
+
+        act.Should().ThrowExactly<ArgumentNullException>().WithParameterName("text");
+    }
+
     [Fact]
     [Trait("Req", "TECH-123")]
     public void Read_NullArguments_AreRejected()

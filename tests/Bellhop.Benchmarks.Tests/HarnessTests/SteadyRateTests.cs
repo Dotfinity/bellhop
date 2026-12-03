@@ -6,7 +6,6 @@ public sealed class SteadyRateTests
 {
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-7")]
     public void Of_TenEnds_DropsTheFirstAndLastTenthAndRatesBetweenTheMarks()
     {
         // A slow start and a long tail, which the steady part must not see.
@@ -21,7 +20,6 @@ public sealed class SteadyRateTests
 
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-7")]
     public void Of_HundredEnds_UsesTheEndsFromTheTenthToTheNinetiethPercent()
     {
         var ends = Enumerable.Range(0, 100).Select(i => TimeSpan.FromMilliseconds(i * 10)).ToList();
@@ -85,7 +83,6 @@ public sealed class SteadyRateTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-7")]
     [InlineData(10_000, Verdict.Pass)]
     [InlineData(10_010, Verdict.Fail)]
     public void Of_ThousandCompletionsOverTheSteadySecond_PassesTheThroughputBoundExactly(long ticksBetweenEnds, Verdict expected)
@@ -98,6 +95,66 @@ public sealed class SteadyRateTests
 
         rate.Count.Should().Be(1_000);
         verdict.Should().Be(expected);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void TryOf_EndsThatGiveARate_GivesTheSameRateAsOfAndNoReason()
+    {
+        var ends = Milliseconds(0, 1_000, 1_100, 1_200, 1_300, 1_400, 1_500, 1_600, 1_700, 60_000);
+
+        var rate = SteadyRate.TryOf(ends, out var whyNone);
+
+        rate.Should().Be(SteadyRate.Of(ends));
+        whyNone.Should().BeNull();
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void TryOf_FewerThanTwoEnds_IsNullSayingHowManyThereAre(int count)
+    {
+        var ends = Enumerable.Range(0, count).Select(i => TimeSpan.FromSeconds(i)).ToList();
+
+        var rate = SteadyRate.TryOf(ends, out var whyNone);
+
+        rate.Should().BeNull();
+        whyNone.Should().Be($"a steady rate needs at least two job ends, and there are {count}");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData(new double[] { 500, 500 })]
+    [InlineData(new double[] { 500, 500, 500 })]
+    [InlineData(new double[] { 0, 500, 500, 500, 500, 500, 500, 500, 500, 9_000 })]
+    public void TryOf_SteadyPartSpansNoTime_IsNullSayingSoRatherThanThrowing(double[] endsMs)
+    {
+        var rate = SteadyRate.TryOf(Milliseconds(endsMs), out var whyNone);
+
+        rate.Should().BeNull();
+        whyNone.Should().Be("the steady part of the run spans no time, so it has no rate");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Of_NoSteadySpan_ThrowsWithTryOfsReason()
+    {
+        var ends = Milliseconds(500, 500);
+        SteadyRate.TryOf(ends, out var whyNone);
+
+        var act = () => SteadyRate.Of(ends);
+
+        act.Should().ThrowExactly<ArgumentException>().WithParameterName("ends").WithMessage(whyNone + "*");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void TryOf_NoEnds_IsRejected()
+    {
+        var act = () => SteadyRate.TryOf(null!, out _);
+
+        act.Should().ThrowExactly<ArgumentNullException>().WithParameterName("ends");
     }
 
     private static List<TimeSpan> Milliseconds(params double[] values) => [.. values.Select(TimeSpan.FromMilliseconds)];

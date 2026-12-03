@@ -164,7 +164,6 @@ public sealed class ResultFormatTests
 
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-5")]
     public void FailureMessage_FailedRun_SaysItFailedWithTheValueBoundAndJobs()
     {
         var result = SampleResults.Result(value: 2, jobs: new JobTally(Enqueued: 10, Executed: 10, Duplicates: 1));
@@ -222,6 +221,325 @@ public sealed class ResultFormatTests
         ResultFormat.FailureMessage(result).Should().NotContain(Canary).And.NotContain("bench-db").And.NotContain("bench-redis");
     }
 
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData(1.9996, false, 2, "1.9996")]
+    [InlineData(2.0004, false, 2, "2.0004")]
+    [InlineData(999.9996, true, 1000, "999.9996")]
+    [InlineData(1000.0004, true, 1000, "1000.0004")]
+    public void Judged_RoundingWouldReadAsTheLimit_IsWrittenInFull(double value, bool atLeast, double limit, string expected)
+    {
+        ResultFormat.Judged(value, new Bound(limit, "ms", atLeast)).Should().Be(expected);
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData(2, false, 2, "2")]
+    [InlineData(1000, true, 1000, "1000")]
+    [InlineData(1.9994, false, 2, "1.999")]
+    [InlineData(1.25, false, 2, "1.25")]
+    [InlineData(1.23456, false, 2, "1.235")]
+    [InlineData(1234.56789, true, 1000, "1234.568")]
+    public void Judged_ExactlyTheLimitOrRoundingAwayFromIt_IsRoundedLikeTheOtherNumbers(double value, bool atLeast, double limit, string expected)
+    {
+        ResultFormat.Judged(value, new Bound(limit, "ms", atLeast)).Should().Be(expected);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Judged_NoValue_IsNotAvailable()
+    {
+        ResultFormat.Judged(null, Bound.Below(2, "ms")).Should().Be("n/a");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void Judged_NoBound_IsRejected()
+    {
+        var act = () => ResultFormat.Judged(1, null!);
+
+        act.Should().ThrowExactly<ArgumentNullException>().WithParameterName("bound");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void HeadlineAndMessage_LatencyJustBelowTheBound_ShowTheValueInFullSoThePassDoesNotReadAsTheBound()
+    {
+        var result = SampleResults.Result(value: 1.9996, bound: Bound.Below(2, "ms"));
+
+        result.Verdict.Should().Be(Verdict.Pass);
+        ResultFormat.ToMarkdown(result).Should().Contain(": p50 enqueue latency 1.9996 ms, bound < 2 ms.");
+        ResultFormat.FailureMessage(result).Should().Contain("p50 enqueue latency 1.9996 ms, bound < 2 ms;");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void HeadlineAndMessage_ThroughputJustBelowTheBound_ShowTheValueInFullSoTheFailDoesNotReadAsTheBound()
+    {
+        var result = SampleResults.Result(value: 999.9996, bound: Bound.NotBelow(1000, "jobs/s")) with
+        {
+            Statistic = "steady throughput",
+            Unit = "jobs/s",
+        };
+
+        result.Verdict.Should().Be(Verdict.Fail);
+        ResultFormat.ToMarkdown(result).Should().Contain("**Fail** on ").And.Contain(": steady throughput 999.9996 jobs/s, bound ≥ 1000 jobs/s.");
+        ResultFormat.FailureMessage(result).Should().StartWith("NFR-5-postgres-enqueue failed: steady throughput 999.9996 jobs/s, bound ≥ 1000 jobs/s;");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData(true, "**Pass** on the reference machine, short mode, not a result: ")]
+    [InlineData(false, "**Pass** on an indicative machine, short mode, not a result: ")]
+    public void ToMarkdown_ShortMode_SaysItIsNotAResultEvenOnTheReferenceMachine(bool reference, string expected)
+    {
+        var machine = reference ? SampleResults.ReferenceMachine() : SampleResults.Machine();
+        var result = SampleResults.Result(machine: machine) with { Mode = BenchmarkRun.ShortModeName };
+
+        ResultFormat.ToMarkdown(result).Should().Contain("\n\n" + expected + "p50 enqueue latency 1.25 ms");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData(1.25, 10, "passed")]
+    [InlineData(2.5, 10, "failed")]
+    [InlineData(1.25, 9, "is incomplete")]
+    public void FailureMessage_ShortMode_EndsSayingItIsNotAResult(double value, int executed, string verdict)
+    {
+        var result = SampleResults.Result(value: value, jobs: new JobTally(10, executed, 0), machine: SampleResults.ReferenceMachine()) with
+        {
+            Mode = BenchmarkRun.ShortModeName,
+        };
+
+        var message = ResultFormat.FailureMessage(result);
+
+        message.Should().StartWith("NFR-5-postgres-enqueue " + verdict).And.EndWith(". Short mode, not a result.");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void HeadlineAndMessage_FullMode_DoNotMentionShortMode()
+    {
+        var result = SampleResults.Result(machine: SampleResults.ReferenceMachine());
+
+        ResultFormat.ToMarkdown(result).Should().NotContain("short mode");
+        ResultFormat.FailureMessage(result).Should().NotContain("Short mode");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData(1.25, "**Pass**")]
+    [InlineData(2.5, "**Fail**")]
+    public void ToMarkdown_DuplicateExecutions_AreNamedInTheHeadlineWithoutChangingTheVerdict(double value, string verdict)
+    {
+        var result = SampleResults.Result(value: value, jobs: new JobTally(Enqueued: 10, Executed: 10, Duplicates: 3));
+
+        var headline = Headline(ResultFormat.ToMarkdown(result));
+
+        headline.Should().StartWith(verdict).And.EndWith(", bound < 2 ms; 3 duplicate executions.");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void ToMarkdown_NoDuplicateExecutions_SaysNothingOfThemInTheHeadline()
+    {
+        var headline = Headline(ResultFormat.ToMarkdown(SampleResults.Result(jobs: new JobTally(10, 10, 0))));
+
+        headline.Should().NotContain("duplicate");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void ToMarkdown_CarriageReturnsInACell_AreEscapedSoTheRowHoldsTogether()
+    {
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal) { ["BELLHOP_BENCH_HOST"] = "vm\rone" };
+        var details = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["crlf"] = "line one\r\nline two",
+            ["cr"] = "line one\rline two",
+            ["a\r\nkey"] = "value",
+        };
+
+        var markdown = ResultFormat.ToMarkdown(SampleResults.Result(machine: SampleResults.Machine(environment), details: details));
+
+        markdown.Should().NotContain("\r");
+        markdown.Should().Contain("| crlf | line one line two |\n");
+        markdown.Should().Contain("| cr | line one line two |\n");
+        markdown.Should().Contain("| a key | value |\n");
+        markdown.Should().Contain("| Environment | BELLHOP_BENCH_HOST=vm one |\n");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void HeadlineAndMessage_ClockDisagreement_GiveItAsTheReasonForNoValue()
+    {
+        var reason = new ClockOffset(TimeSpan.FromMilliseconds(12.5), TimeSpan.FromMilliseconds(1)).Disagreement!;
+        var result = SampleResults.Result(value: null) with { NoValueReason = reason };
+
+        result.Verdict.Should().Be(Verdict.Incomplete);
+        Headline(ResultFormat.ToMarkdown(result)).Should().EndWith(", bound < 2 ms. No value: " + reason + ".");
+        ResultFormat.FailureMessage(result).Should().StartWith("NFR-5-postgres-enqueue is incomplete, so it is no result: " + reason + " (p50 enqueue latency n/a ms");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void HeadlineAndMessage_LateScheduling_GiveItAsTheReasonForNoValue()
+    {
+        var reason = ScheduleLeads.LateScheduling([TimeSpan.FromMilliseconds(5), TimeSpan.Zero], warmUp: 0)!;
+        var result = SampleResults.Result(value: null) with { NoValueReason = reason };
+
+        Headline(ResultFormat.ToMarkdown(result)).Should().EndWith(" No value: " + reason + ".");
+        ResultFormat.FailureMessage(result).Should().Contain("so it is no result: " + reason + " (");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void FailureMessage_NoValueReasonAndMissingJobs_GivesBothReasons()
+    {
+        var reason = ScheduleLeads.LateScheduling([TimeSpan.Zero], warmUp: 0)!;
+        var result = SampleResults.Result(value: null, jobs: new JobTally(10, 9, 0)) with { NoValueReason = reason };
+
+        ResultFormat.FailureMessage(result).Should().Contain("so it is no result: not every enqueued job ran; " + reason + " (");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void FailureMessage_NothingMeasuredWithNoReason_SaysNothingWasMeasured()
+    {
+        var result = SampleResults.Result(value: null);
+
+        ResultFormat.FailureMessage(result).Should().Contain("so it is no result: nothing was measured (");
+        Headline(ResultFormat.ToMarkdown(result)).Should().NotContain("No value:");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void ToMarkdown_MachineRow_GivesTheMemoryLimitAndWhereItWasRead()
+    {
+        var machine = SampleResults.Machine(memoryLimitBytes: 8 * SampleResults.GiB, availableMemoryBytes: 6 * SampleResults.GiB) with
+        {
+            MemoryLimitSource = "cgroup v2 memory.max",
+        };
+
+        var markdown = ResultFormat.ToMarkdown(SampleResults.Result(machine: machine));
+
+        markdown.Should().Contain(", 8.0 GiB memory limit (cgroup v2 memory.max), 6.0 GiB available to the GC, ");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void ToJson_RecordsTheMemoryLimitAndItsSource()
+    {
+        var machine = SampleResults.Machine(memoryLimitBytes: 8 * SampleResults.GiB) with { MemoryLimitSource = "cgroup v2 memory.max" };
+
+        using var json = JsonDocument.Parse(ResultFormat.ToJson(SampleResults.Result(machine: machine)));
+        var recorded = json.RootElement.GetProperty("machine");
+
+        recorded.GetProperty("memoryLimitBytes").GetInt64().Should().Be(8 * SampleResults.GiB);
+        recorded.GetProperty("memoryLimitSource").GetString().Should().Be("cgroup v2 memory.max");
+    }
+
+    [Theory]
+    [Trait("Req", "TECH-123")]
+    [InlineData(null, "worker concurrency the node default")]
+    [InlineData(4, "worker concurrency 4")]
+    public void ToMarkdown_OptionsRow_NamesTheNodeDefaultConcurrencyRatherThanRestatingIt(int? concurrency, string expected)
+    {
+        const string store = "PostgreSQL, UsePostgres with LISTEN/NOTIFY";
+        var result = SampleResults.Result() with { Options = new RunOptions(TimeSpan.FromMilliseconds(250), concurrency, store) };
+
+        ResultFormat.ToMarkdown(result).Should().Contain($"| Options | PollInterval 250 ms, {expected}, store {store} |\n");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void ToJson_NodeDefaultConcurrency_IsNull()
+    {
+        var result = SampleResults.Result() with { Options = new RunOptions(TimeSpan.FromSeconds(1), WorkerConcurrency: null, "Redis") };
+
+        using var json = JsonDocument.Parse(ResultFormat.ToJson(result));
+
+        json.RootElement.GetProperty("options").GetProperty("workerConcurrency").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void ToMarkdown_AbortedMeasure_IsIncompleteAndNoResultWithTheErrorOnOneLine()
+    {
+        var aborted = SampleResults.Aborted(error: "TimeoutException: the probe\r\ntimed out\nInner: IOException: reset");
+
+        var markdown = ResultFormat.ToMarkdown(aborted);
+
+        markdown.Should().StartWith(
+            "### NFR-5-postgres-enqueue: Enqueue latency, PostgreSQL\n\n" +
+            "**Incomplete** on an indicative machine, not a result: the measure stopped before it had a value, so it is no result. " +
+            "TimeoutException: the probe timed out Inner: IOException: reset\n\n");
+        markdown.Should().Contain("| Requirement | NFR-5 |\n").And.Contain("| Mode | full |\n").And.Contain("| Machine | indicative: ");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void ToMarkdown_AbortedMeasureInShortModeOnTheReferenceMachine_SaysItIsNotAResult()
+    {
+        var aborted = SampleResults.Aborted(machine: SampleResults.ReferenceMachine()) with { Mode = BenchmarkRun.ShortModeName };
+
+        ResultFormat.ToMarkdown(aborted).Should().Contain("**Incomplete** on the reference machine, short mode, not a result: ");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void AbortedMeasure_ServerKnown_IsRecorded()
+    {
+        var aborted = SampleResults.Aborted(server: new ServerInfo("PostgreSQL", "17.2", "postgres:17.2", "same host"));
+
+        using var json = JsonDocument.Parse(ResultFormat.ToJson(aborted));
+
+        ResultFormat.ToMarkdown(aborted).Should().Contain("| Server | PostgreSQL 17.2, image postgres:17.2, location same host |\n");
+        json.RootElement.GetProperty("server").GetProperty("kind").GetString().Should().Be("PostgreSQL");
+        json.RootElement.GetProperty("server").GetProperty("version").GetString().Should().Be("17.2");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void AbortedMeasure_ServerNotReached_SaysSo()
+    {
+        var aborted = SampleResults.Aborted(server: null);
+
+        using var json = JsonDocument.Parse(ResultFormat.ToJson(aborted));
+
+        ResultFormat.ToMarkdown(aborted).Should().Contain("| Server | not reached |\n");
+        json.RootElement.GetProperty("server").ValueKind.Should().Be(JsonValueKind.Null);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void ToJson_AbortedMeasure_RecordsAnIncompleteVerdictTheErrorAndTheMachine()
+    {
+        var aborted = SampleResults.Aborted(error: "OperationCanceledException: The operation was canceled.");
+
+        using var json = JsonDocument.Parse(ResultFormat.ToJson(aborted));
+        var root = json.RootElement;
+
+        root.GetProperty("verdict").GetString().Should().Be("Incomplete");
+        root.GetProperty("measureId").GetString().Should().Be("NFR-5-postgres-enqueue");
+        root.GetProperty("requirement").GetString().Should().Be("NFR-5");
+        root.GetProperty("mode").GetString().Should().Be("full");
+        root.GetProperty("error").GetString().Should().Be("OperationCanceledException: The operation was canceled.");
+        root.GetProperty("machine").GetProperty("processorCount").GetInt32().Should().Be(2);
+        root.TryGetProperty("value", out _).Should().BeFalse("an aborted measure has no value to record");
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-123")]
+    public void AbortedMeasureTexts_NoRecord_AreRejected()
+    {
+        var json = () => ResultFormat.ToJson((AbortedMeasure)null!);
+        var markdown = () => ResultFormat.ToMarkdown((AbortedMeasure)null!);
+
+        json.Should().ThrowExactly<ArgumentNullException>();
+        markdown.Should().ThrowExactly<ArgumentNullException>();
+    }
+
     [Fact]
     [Trait("Req", "TECH-123")]
     public void EveryText_NoResult_IsRejected()
@@ -234,4 +552,6 @@ public sealed class ResultFormatTests
         markdown.Should().ThrowExactly<ArgumentNullException>();
         message.Should().ThrowExactly<ArgumentNullException>();
     }
+
+    private static string Headline(string markdown) => markdown.Split("\n\n")[1];
 }
