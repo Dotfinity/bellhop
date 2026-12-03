@@ -15,6 +15,9 @@ export const pages = [
   { href: "#/notifications", label: "Notifications" },
 ] as const;
 
+// Linked only where the dashboard accepts API keys; the page itself is still reached by its address, to revoke old keys.
+const apiKeysPage = { href: "#/api-keys", label: "API keys" } as const;
+
 const transportText: Record<Transport, string> = {
   connecting: "Connecting…",
   stream: "Live",
@@ -30,14 +33,17 @@ function skipToMain(event: MouseEvent<HTMLAnchorElement>) {
 interface ShellProps {
   // The nav link of the page shown, or null when the address names no page.
   current: string | null;
+  // Whether the dashboard accepts API keys, so the navigation links to their page.
+  apiKeys: boolean;
   worker: WorkerStatus | null;
   transport: Transport;
   error: string | null;
   children: ReactNode;
 }
 
-export function Shell({ current, worker, transport, error, children }: ShellProps) {
+export function Shell({ current, apiKeys, worker, transport, error, children }: ShellProps) {
   const [theme, setTheme] = useTheme();
+  const linked = apiKeys ? [...pages, apiKeysPage] : pages;
 
   return (
     <div className="min-h-screen" data-transport={transport}>
@@ -52,7 +58,7 @@ export function Shell({ current, worker, transport, error, children }: ShellProp
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
           <span className="text-lg font-semibold tracking-tight">Bellhop</span>
           <nav aria-label="Dashboard pages" className="flex flex-1 flex-wrap gap-1">
-            {pages.map((page) => (
+            {linked.map((page) => (
               <a
                 key={page.href}
                 href={page.href}

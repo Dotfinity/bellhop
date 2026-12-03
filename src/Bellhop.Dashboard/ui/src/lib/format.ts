@@ -317,3 +317,22 @@ const deliveryStateLabels: Record<string, string> = {
 export function deliveryStateLabel(state: string): string {
   return deliveryStateLabels[state] ?? state;
 }
+
+const apiKeyScopeLabels: Record<string, string> = {
+  view: "View",
+  operate: "Operate",
+};
+
+export function apiKeyScopeLabel(scope: string): string {
+  return apiKeyScopeLabels[scope] ?? scope;
+}
+
+const apiKeyStateLabels: Record<string, string> = {
+  active: "Active",
+  revoked: "Revoked",
+  expired: "Expired",
+};
+
+export function apiKeyStateLabel(state: string): string {
+  return apiKeyStateLabels[state] ?? state;
+}

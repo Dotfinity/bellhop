@@ -404,6 +404,8 @@ export interface Access {
   authenticated: boolean;
   permission: Permission;
   readOnly: boolean;
+  // Whether this dashboard accepts API keys: RequireApiKey() was called on it.
+  apiKeys: boolean;
 }
 
 export const accessUrl = "api/access";
@@ -428,4 +430,44 @@ export const storeResetUrl = "api/store/reset";
 
 export function fetchStoreReset(url: string, signal: AbortSignal): Promise<StoreResetRecord> {
   return fetchJson<StoreResetRecord>(url, signal, false);
+}
+
+export type ApiKeyScope = "view" | "operate";
+
+export type ApiKeyState = "active" | "revoked" | "expired";
+
+// A key's record as listed: never the key, which only its creation shows, and never its hash.
+export interface ApiKey {
+  name: string;
+  scope: ApiKeyScope;
+  state: ApiKeyState;
+  createdBy: string;
+  createdAt: string;
+  // Null for a key that never expires.
+  expiresAt: string | null;
+}
+
+export interface ApiKeyList {
+  // Whether this dashboard accepts API keys; keys are listed either way, so old ones can be revoked.
+  apiKeys: boolean;
+  keys: ApiKey[];
+}
+
+export const apiKeysUrl = "api/keys";
+
+export function apiKeyRecord(key: ApiKey): ApiKey {
+  return {
+    name: key.name,
+    scope: key.scope,
+    state: key.state,
+    createdBy: key.createdBy,
+    createdAt: key.createdAt,
+    expiresAt: key.expiresAt,
+  };
+}
+
+// Only the fields the page shows are kept, so nothing else a server might send lingers in the page's state.
+export async function fetchApiKeys(url: string, signal: AbortSignal): Promise<ApiKeyList> {
+  const list = await fetchJson<ApiKeyList>(url, signal, false);
+  return { apiKeys: list.apiKeys, keys: list.keys.map(apiKeyRecord) };
 }

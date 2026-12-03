@@ -1,4 +1,4 @@
-import type { Access, NotificationDelivery, StoreResetRecord, TimeMode } from "@/lib/api";
+import { apiKeyRecord, type Access, type ApiKey, type ApiKeyScope, type NotificationDelivery, type StoreResetRecord, type TimeMode } from "@/lib/api";
 
 // Operate actions. Each is a POST with a JSON body: the server refuses any other content type, which also keeps
 // HTML forms on other sites from sending one. Names and queues travel in the body, never in the URL, since they may
@@ -170,4 +170,24 @@ export function sendNotificationTest(rule: string): Promise<NotificationTestRequ
 // resetAt is the reset as read, so a reset recorded since is not acknowledged unseen: the server refuses it with 409.
 export function acknowledgeStoreReset(resetAt: string): Promise<StoreResetRecord> {
   return post<StoreResetRecord>("api/store/reset/acknowledge", { resetAt });
+}
+
+// Creating and revoking keys is for operators on the dashboard: a request authenticated by a key is refused both.
+export function canManageApiKeys(access: Access | null): boolean {
+  return canOperate(access) && !(access?.principal ?? "").startsWith("apikey:");
+}
+
+export interface CreatedApiKey extends ApiKey {
+  // The key itself: this is the only answer that ever holds it.
+  key: string;
+}
+
+// expiresAt is an ISO 8601 instant, "never", or null for the server's default of 90 days.
+export async function createApiKey(name: string, scope: ApiKeyScope, expiresAt: string | null): Promise<CreatedApiKey> {
+  const created = await post<CreatedApiKey>("api/keys/create", { name, scope, expiresAt });
+  return { ...apiKeyRecord(created), key: created.key };
+}
+
+export function revokeApiKey(name: string): Promise<Changed> {
+  return post<Changed>("api/keys/revoke", { name });
 }

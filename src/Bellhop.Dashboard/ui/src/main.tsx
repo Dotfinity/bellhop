@@ -3,8 +3,10 @@ import { createRoot } from "react-dom/client";
 import { Shell } from "@/components/shell";
 import { TextLink } from "@/components/text-link";
 import { useLiveOverview } from "@/lib/live";
+import { useAccess } from "@/lib/use-access";
 import { refreshKey } from "@/lib/refreshed";
 import { navHref, parseRoute, type Route } from "@/lib/routes";
+import { ApiKeysPage } from "@/pages/api-keys-page";
 import { DeadLettersPage } from "@/pages/dead-letters-page";
 import { JobPage } from "@/pages/job-page";
 import { JobsPage } from "@/pages/jobs-page";
@@ -35,6 +37,8 @@ function title(route: Route): string {
       return "Queues · Bellhop";
     case "notifications":
       return "Notifications · Bellhop";
+    case "apiKeys":
+      return "API keys · Bellhop";
     default:
       return "Page not found · Bellhop";
   }
@@ -48,6 +52,7 @@ function place(route: Route): string {
 function App() {
   const [hash, setHash] = useState(routeHash);
   const live = useLiveOverview();
+  const access = useAccess();
   const route = parseRoute(hash);
   const refresh = refreshKey(live.overview);
 
@@ -76,7 +81,13 @@ function App() {
   });
 
   return (
-    <Shell current={navHref(route)} worker={live.overview?.worker ?? null} transport={live.transport} error={live.error}>
+    <Shell
+      current={navHref(route)}
+      apiKeys={access?.apiKeys === true}
+      worker={live.overview?.worker ?? null}
+      transport={live.transport}
+      error={live.error}
+    >
       {route.page === "overview" ? (
         <OverviewPage overview={live.overview} refresh={refresh} />
       ) : route.page === "jobs" ? (
@@ -91,6 +102,8 @@ function App() {
         <QueuesPage refresh={refresh} />
       ) : route.page === "notifications" ? (
         <NotificationsPage refresh={refresh} />
+      ) : route.page === "apiKeys" ? (
+        <ApiKeysPage refresh={refresh} />
       ) : (
         <>
           <h1 className="text-2xl font-semibold tracking-tight">Page not found</h1>
