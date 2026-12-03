@@ -17,6 +17,7 @@ namespace Bellhop.Dashboard;
 internal sealed class DashboardNodes(DashboardStoreReads reads, DashboardEventStream streams, IOptions<BellhopOptions> options, TimeProvider time)
 {
     private static readonly ImmutableArray<byte> NodesEvent = DashboardEventStream.EventHeader("nodes");
+    private static readonly TimeSpan MaxSlack = TimeSpan.FromSeconds(1);
 
     /// <summary><c>GET {path}/api/nodes</c>.</summary>
     public Task WriteListAsync(HttpContext context) =>
@@ -34,12 +35,14 @@ internal sealed class DashboardNodes(DashboardStoreReads reads, DashboardEventSt
 
     /// <summary>
     /// <c>GET {path}/api/nodes/events</c>: the nodes as a Server-Sent Events stream, a <c>nodes</c> event each
-    /// NodeSampleInterval. The first read is made before the stream opens, so a store that cannot be read gets the list's
+    /// NodeSampleInterval, read from the store no more often. The first read is made before the stream opens, so a store that cannot be read gets the list's
     /// 503; the stream ends when the dashboard cannot write what the store returned, so a reconnect gets the list's 500.
     /// </summary>
     public Task StreamAsync(HttpContext context) =>
         reads.ServeAsync(context, async (store, ct) =>
         {
+            var interval = options.Value.NodeSampleInterval;
+            var readAt = time.GetTimestamp();
             var pending = await ReadAsync(store, ct).ConfigureAwait(false);
             if (pending is null)
             {
@@ -47,8 +50,20 @@ internal sealed class DashboardNodes(DashboardStoreReads reads, DashboardEventSt
                 return;
             }
 
-            await streams.RunAsync(context, options.Value.NodeSampleInterval, async (writer, tickCt) =>
+            await streams.RunAsync(context, interval, async (writer, tickCt) =>
             {
+                // The stream also ticks for its keep-alive, every 15 seconds, so a longer interval reads only once due.
+                // A tenth of the interval, at most a second, allows for a timer that wakes a moment early.
+                if (pending is null && time.GetElapsedTime(readAt) < interval - Slack(interval))
+                {
+                    return true;
+                }
+
+                if (pending is null)
+                {
+                    readAt = time.GetTimestamp();
+                }
+
                 // The first tick sends what the read before the stream opened found.
                 var json = pending ?? await ReadAsync(reads.CurrentStore(), tickCt).ConfigureAwait(false);
                 pending = null;
@@ -61,6 +76,8 @@ internal sealed class DashboardNodes(DashboardStoreReads reads, DashboardEventSt
                 return true;
             }).ConfigureAwait(false);
         });
+
+    private static TimeSpan Slack(TimeSpan interval) => interval / 10 < MaxSlack ? interval / 10 : MaxSlack;
 
     /// <summary>The nodes as JSON; null, logged, when the dashboard cannot write what the store returned.</summary>
     /// <exception cref="StoreUnavailableException">The store could not be read; the failure is logged.</exception>

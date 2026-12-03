@@ -206,6 +206,46 @@ public sealed class DashboardNodesTests
 
     [Fact]
     [Trait("Req", "REQ-313")]
+    [Trait("Req", "REQ-315")]
+    [Trait("Req", "NFR-11")]
+    public async Task WithANodeSampleIntervalLongerThanTheKeepAlive_TheStream_ReadsTheStoreOncePerInterval()
+    {
+        var interval = TimeSpan.FromMinutes(1);
+        var clock = new WaitRecordingClock(Now);
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient(), o => o.NodeSampleInterval = interval, clock: clock);
+        await app.Memory.RecordHeartbeatAsync(new NodeHeartbeat("worker-a", []), Ct);
+
+        // A second on, so the stream's waits start at a time none of the node's own waits did.
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var opened = clock.GetUtcNow();
+        await using var stream = await app.App.OpenStreamAsync(StreamPath);
+        await stream.NextEventAsync("nodes");
+        var reads = app.Store.SampleReads;
+        var next = stream.NextEventAsync("nodes");
+
+        // Each keep-alive tick before the interval is up reads nothing and sends no event.
+        for (var keepAlive = 1; keepAlive <= 3; keepAlive++)
+        {
+            var at = opened + (DashboardEventStream.KeepAliveInterval * keepAlive);
+            // The tick's deadline and the wait for the next tick both end there: the stream is parked.
+            await Eventually.Async(() => clock.Started.Count(w => w.StartedAt + w.DueTime == at) >= 2, "the stream waits for its keep-alive tick");
+            clock.Advance(at - clock.GetUtcNow());
+            await Task.Delay(50, Ct);
+            next.IsCompleted.Should().BeFalse("no read is due {0} into a one-minute interval", at - opened);
+            app.Store.SampleReads.Should().Be(reads);
+        }
+
+        var due = opened + interval;
+        await Eventually.Async(() => clock.Started.Count(w => w.StartedAt + w.DueTime == due) >= 2, "the stream waits for its next tick");
+        clock.Advance(due - clock.GetUtcNow());
+        var changed = await next.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        changed.GetProperty("at").GetDateTimeOffset().Should().Be(due);
+        app.Store.SampleReads.Should().Be(reads + 1, "one read per NodeSampleInterval");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-313")]
     [Trait("Req", "INV-301")]
     public async Task TheNodesListAndStream_NeedViewPermissionOnly()
     {
