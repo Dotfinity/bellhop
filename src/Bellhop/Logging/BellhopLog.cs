@@ -417,6 +417,32 @@ internal static partial class BellhopLog
             "not answer, the job may still have been deleted; calling again is safe.")]
     public static partial void JobDeleteFailed(ILogger logger, JobId jobId, Exception exception);
 
+    [LoggerMessage(EventId = 2486, EventName = "TaggedJobsActed", Level = LogLevel.Information,
+        Message = "Node {Node} ran a bulk {Action} of the jobs tagged {Tag}: of the {Count} it took, which had the tag when " +
+            "it started, it changed {Changed} and skipped {Skipped}, {SkippedKeyHeld} of them because another active job " +
+            "holds their unique key. One action takes at most 1000 jobs; those after job {Next} are left for an action that " +
+            "starts after it (none: no job was left).")]
+    public static partial void TaggedJobsActed(
+        ILogger logger, string node, string action, string tag, int count, int changed, int skipped, int skippedKeyHeld, string next);
+
+    [LoggerMessage(EventId = 2487, EventName = "TaggedJobsActionFailed", Level = LogLevel.Error,
+        Message = "Bellhop could not finish a bulk {Action} of the jobs tagged {Tag}. The failure is thrown to the caller. " +
+            "Before it, node {Node} changed {Changed} and skipped {Skipped} ({SkippedKeyHeld} because their unique key is " +
+            "held); those stay as they are, and the jobs after them are unchanged, so running the action again is safe: it " +
+            "skips the jobs already changed. The failure came at job {JobId}, which may or may not have been changed (none: " +
+            "while reading the tagged jobs).")]
+    public static partial void TaggedJobsActionFailed(
+        ILogger logger, string action, string tag, string node, int changed, int skipped, int skippedKeyHeld, string jobId, Exception exception);
+
+    [LoggerMessage(EventId = 2488, EventName = "TaggedJobsActionStopped", Level = LogLevel.Warning,
+        Message = "A bulk {Action} of the jobs tagged {Tag} on node {Node} was stopped before it finished, as its caller " +
+            "cancelled it or the node is stopping. Before it, the action changed {Changed} and skipped {Skipped} " +
+            "({SkippedKeyHeld} because their unique key is held); those stay as they are, and the jobs after them are " +
+            "unchanged, so running the action again is safe. It stopped at job {JobId}, which may or may not have been " +
+            "changed (none: while reading the tagged jobs).")]
+    public static partial void TaggedJobsActionStopped(
+        ILogger logger, string action, string tag, string node, int changed, int skipped, int skippedKeyHeld, string jobId);
+
     [LoggerMessage(EventId = 2010, EventName = "JobsPromoted", Level = LogLevel.Debug,
         Message = "Bellhop moved {Count} due jobs to enqueued.")]
     public static partial void JobsPromoted(ILogger logger, int count);

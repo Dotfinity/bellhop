@@ -207,24 +207,33 @@ internal sealed class JobClient(
             throw;
         }
 
-        if (cancellation is not { Job: var job, Changed: var changed })
+        if (cancellation is null)
         {
             return null;
         }
 
-        if (changed && job.State == JobState.Cancelled)
+        await ReportCancellationAsync(cancellation, ct).ConfigureAwait(false);
+        return cancellation.Job.State;
+    }
+
+    /// <summary>
+    /// Logs and reports what a cancellation the store made changed: a job cancelled raises its event and reports its
+    /// continuations; a processing job's recorded request is logged.
+    /// </summary>
+    private async Task ReportCancellationAsync(JobCancellation cancellation, CancellationToken ct)
+    {
+        var job = cancellation.Job;
+        if (cancellation.Changed && job.State == JobState.Cancelled)
         {
             BellhopLog.JobCancelled(logger, job.Id, job.Name, cancellation.PreviousState, identity.Id);
             await events.CancelledAsync(
                 new JobEvent { JobId = job.Id, JobName = job.Name, Queue = job.Queue, Attempt = job.Attempt, Node = identity.Id }, ct).ConfigureAwait(false);
             await continuations.ReportAsync(cancellation.Continuations, ct).ConfigureAwait(false);
         }
-        else if (changed)
+        else if (cancellation.Changed)
         {
             BellhopLog.JobCancellationRequested(logger, job.Id, job.Name, job.LeaseOwner, job.Attempt);
         }
-
-        return job.State;
     }
 
     public async Task<bool> RequeueAsync(JobId jobId, CancellationToken ct = default)
@@ -386,9 +395,165 @@ internal sealed class JobClient(
                 $"{nameof(IJobClient)}.{nameof(CancelAsync)}, and delete it once it has left processing.");
         }
 
-        BellhopLog.JobDeleted(logger, job.Id, job.Name, job.State, identity.Id);
-        await continuations.ReportAsync(deletion.Continuations, ct).ConfigureAwait(false);
+        await ReportDeletionAsync(deletion, ct).ConfigureAwait(false);
         return true;
+    }
+
+    /// <summary>Logs a job the store removed and reports its continuations.</summary>
+    private async Task ReportDeletionAsync(JobDeletion deletion, CancellationToken ct)
+    {
+        BellhopLog.JobDeleted(logger, deletion.Job.Id, deletion.Job.Name, deletion.Job.State, identity.Id);
+        await continuations.ReportAsync(deletion.Continuations, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Requeues, as <see cref="RequeueAsync"/> does, each job that has <paramref name="tag"/> when the call starts and is
+    /// succeeded, dead-lettered or cancelled at its own step, for the dashboard's tags page.
+    /// </summary>
+    /// <remarks>
+    /// A job in any other state, one that is gone and one whose unique key another active job holds are left unchanged
+    /// and counted as skipped, the last also in <see cref="TaggedJobsBatch.SkippedKeyHeld"/>. See
+    /// <see cref="ActOnTaggedJobsAsync"/> for which jobs one call takes and what a failure leaves.
+    /// </remarks>
+    /// <param name="tag">The tag.</param>
+    /// <param name="after">The <see cref="TaggedJobsBatch.Next"/> of the call before; null to start at the first job with the tag.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <exception cref="ArgumentException"><paramref name="tag"/> is not a valid tag; nothing was changed.</exception>
+    internal Task<TaggedJobsBatch> RequeueTaggedAsync(string tag, JobId? after, CancellationToken ct) =>
+        ActOnTaggedJobsAsync("requeue", tag, after, async (store, id, token) =>
+        {
+            var requeue = await store.RequeueJobAsync(id, identity.Id, requiredState: null, token).ConfigureAwait(false);
+            switch (requeue?.Outcome)
+            {
+                case JobRequeueOutcome.Requeued:
+                    BellhopLog.JobRequeued(logger, requeue.Job.Id, requeue.Job.Name, requeue.PreviousState, identity.Id);
+                    return TaggedJobStep.Change;
+                case null or JobRequeueOutcome.StateRefused:
+                    return TaggedJobStep.Skip;
+                case JobRequeueOutcome.KeyHeld:
+                    return TaggedJobStep.SkipKeyHeld;
+                case { } unknown:
+                    throw UnknownRequeueOutcome(store, unknown);
+            }
+        }, ct);
+
+    /// <summary>
+    /// Cancels, as <see cref="CancelAsync"/> does, each job that has <paramref name="tag"/> when the call starts: a job
+    /// that has not started is cancelled, and a processing job has its cancellation recorded and its token signalled.
+    /// </summary>
+    /// <remarks>
+    /// A job the store did not change, because it had finished, its cancellation was already requested or it is gone, is
+    /// counted as skipped. See <see cref="ActOnTaggedJobsAsync"/> for which jobs one call takes and what a failure leaves.
+    /// </remarks>
+    /// <param name="tag">The tag.</param>
+    /// <param name="after">The <see cref="TaggedJobsBatch.Next"/> of the call before; null to start at the first job with the tag.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <exception cref="ArgumentException"><paramref name="tag"/> is not a valid tag; nothing was changed.</exception>
+    internal Task<TaggedJobsBatch> CancelTaggedAsync(string tag, JobId? after, CancellationToken ct) =>
+        ActOnTaggedJobsAsync("cancel", tag, after, async (store, id, token) =>
+        {
+            var cancellation = await store.CancelJobAsync(id, identity.Id, token).ConfigureAwait(false);
+            if (cancellation is not { Changed: true })
+            {
+                return TaggedJobStep.Skip;
+            }
+
+            await ReportCancellationAsync(cancellation, token).ConfigureAwait(false);
+            return TaggedJobStep.Change;
+        }, ct);
+
+    /// <summary>
+    /// Deletes, as <see cref="DeleteAsync"/> does, each job that has <paramref name="tag"/> when the call starts and is not
+    /// processing at its own step, with its history, parameters, captured logs and tags, logging each removal.
+    /// </summary>
+    /// <remarks>
+    /// A processing job and one that is gone are left unchanged and counted as skipped. See
+    /// <see cref="ActOnTaggedJobsAsync"/> for which jobs one call takes and what a failure leaves.
+    /// </remarks>
+    /// <param name="tag">The tag.</param>
+    /// <param name="after">The <see cref="TaggedJobsBatch.Next"/> of the call before; null to start at the first job with the tag.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <exception cref="ArgumentException"><paramref name="tag"/> is not a valid tag; nothing was changed.</exception>
+    internal Task<TaggedJobsBatch> DeleteTaggedAsync(string tag, JobId? after, CancellationToken ct) =>
+        ActOnTaggedJobsAsync("delete", tag, after, async (store, id, token) =>
+        {
+            var deletion = await store.DeleteJobAsync(id, identity.Id, token).ConfigureAwait(false);
+            if (deletion is null || deletion.Job.State == JobState.Processing)
+            {
+                return TaggedJobStep.Skip;
+            }
+
+            await ReportDeletionAsync(deletion, token).ConfigureAwait(false);
+            return TaggedJobStep.Change;
+        }, ct);
+
+    /// <summary>
+    /// Runs one bulk action by tag: reads the jobs that have <paramref name="tag"/> after <paramref name="after"/> once,
+    /// at most <see cref="JobIndexPage.MaxSize"/> of them, which is the action's snapshot, then gives each its own atomic
+    /// store step through <paramref name="act"/>, in the index's order.
+    /// </summary>
+    /// <remarks>
+    /// A job tagged after the read is neither touched nor counted. A refused job never fails the call. A failure or a
+    /// cancellation midway leaves each job whole or untouched: those already changed stay changed and the rest are
+    /// unchanged, it is logged with the counts so far and the job it came at, and it is thrown; running the action again
+    /// is safe, as the jobs already changed are skipped.
+    /// </remarks>
+    private async Task<TaggedJobsBatch> ActOnTaggedJobsAsync(
+        string action, string tag, JobId? after, Func<IJobStore, JobId, CancellationToken, Task<TaggedJobStep>> act, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(tag);
+        if (StoreText.FindProblem(tag, IJobIndex.MaxValueLength, allowBlank: true) is { } problem)
+        {
+            throw new ArgumentException($"The tag is not valid, so nothing was changed. {problem}", nameof(tag));
+        }
+
+        var store = node.Get();
+        var quotedTag = ConfigurationText.Quote(tag);
+        int changed = 0, skipped = 0, keyHeld = 0;
+        JobId? acting = null;
+        IReadOnlyList<JobId> snapshot;
+        try
+        {
+            snapshot = await store.QueryAsync(IJobIndex.TagIndex, tag, new JobIndexPage(JobIndexPage.MaxSize, after), ct).ConfigureAwait(false);
+            foreach (var id in snapshot)
+            {
+                acting = id;
+                var step = await act(store, id, ct).ConfigureAwait(false);
+                if (step.Changed)
+                {
+                    changed++;
+                }
+                else
+                {
+                    skipped++;
+                    keyHeld += step.KeyHeld ? 1 : 0;
+                }
+            }
+        }
+        catch (Exception exception) when (IsCallersCancellation(exception, ct))
+        {
+            BellhopLog.TaggedJobsActionStopped(logger, action, quotedTag, identity.Id, changed, skipped, keyHeld, acting?.Value ?? "none");
+            throw;
+        }
+        catch (Exception exception)
+        {
+            BellhopLog.TaggedJobsActionFailed(logger, action, quotedTag, identity.Id, changed, skipped, keyHeld, acting?.Value ?? "none", exception);
+            throw;
+        }
+
+        var next = snapshot.Count == JobIndexPage.MaxSize ? snapshot[^1] : null;
+        BellhopLog.TaggedJobsActed(logger, identity.Id, action, quotedTag, snapshot.Count, changed, skipped, keyHeld, next?.Value ?? "none");
+        return new TaggedJobsBatch(changed, skipped, keyHeld, next);
+    }
+
+    /// <summary>What one job's step of a bulk action by tag did: changed it, or skipped it, for a held unique key or not.</summary>
+    private readonly record struct TaggedJobStep(bool Changed, bool KeyHeld)
+    {
+        public static TaggedJobStep Change => new(Changed: true, KeyHeld: false);
+
+        public static TaggedJobStep Skip => new(Changed: false, KeyHeld: false);
+
+        public static TaggedJobStep SkipKeyHeld => new(Changed: false, KeyHeld: true);
     }
 
     public async Task<BatchInfo?> GetBatchAsync(string batchId, CancellationToken ct = default)
