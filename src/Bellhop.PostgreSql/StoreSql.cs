@@ -1200,15 +1200,17 @@ internal sealed class StoreSql
             LIMIT @max_count
             """;
 
-        // Each record is locked before it is removed, so callers on several nodes at once remove each one once.
+        // Each record is locked before it is removed, so callers on several nodes at once remove each one once. The ids go
+        // to the delete as an array, so it probes the primary key once per record: with IN (subquery), a batch of records
+        // was planned as a hash join over the whole table.
         RemoveExpiredMisses = $"""
             DELETE FROM {s}.recurring_misses
-            WHERE id IN (
+            WHERE id = ANY(ARRAY(
                 SELECT id FROM {s}.recurring_misses
                 WHERE recorded_at < now() - @retention AND namespace = @namespace
                 ORDER BY recorded_at, id
                 LIMIT @max_count
-                FOR UPDATE SKIP LOCKED)
+                FOR UPDATE SKIP LOCKED))
             """;
 
         RemoveRecurringJob = $"""
