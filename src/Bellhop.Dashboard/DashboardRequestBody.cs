@@ -55,11 +55,25 @@ internal static class DashboardRequestBody
     /// </summary>
     /// <returns>Why the body is refused; null when it is read.</returns>
     public static string? FindProblem(
-        ReadOnlySpan<byte> json, ImmutableArray<string> properties, ImmutableArray<string> numbers, out Dictionary<string, string> values)
+        ReadOnlySpan<byte> json, ImmutableArray<string> properties, ImmutableArray<string> numbers, out Dictionary<string, string> values) =>
+        FindProblem(json, properties, numbers, out values, out _);
+
+    /// <summary>
+    /// Reads the body as <see cref="FindProblem(ReadOnlySpan{byte}, ImmutableArray{string}, ImmutableArray{string}, out Dictionary{string, string})"/>
+    /// does, and also gives the properties the body has, those given as null included, for an action where a null
+    /// value means something a property left out must not.
+    /// </summary>
+    /// <returns>Why the body is refused; null when it is read.</returns>
+    public static string? FindProblem(
+        ReadOnlySpan<byte> json,
+        ImmutableArray<string> properties,
+        ImmutableArray<string> numbers,
+        out Dictionary<string, string> values,
+        out HashSet<string> given)
     {
         values = new Dictionary<string, string>(StringComparer.Ordinal);
         var notAnObject = $"The body is not a JSON object of this action's properties: {string.Join(", ", properties)}.";
-        var given = new HashSet<string>(StringComparer.Ordinal);
+        given = new HashSet<string>(StringComparer.Ordinal);
         var reader = new Utf8JsonReader(json);
         try
         {

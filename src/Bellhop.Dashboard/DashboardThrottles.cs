@@ -81,16 +81,24 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
         }).ConfigureAwait(false);
     }
 
-    /// <summary><c>POST {path}/api/throttles/max</c>: sets a concurrency key's Max, or removes it with a null max.</summary>
+    /// <summary>
+    /// <c>POST {path}/api/throttles/max</c>: sets a concurrency key's Max, or removes it with a null max. The body must
+    /// give max, so a client that leaves the property out does not turn the key into a mutex.
+    /// </summary>
     public Task SetMaxAsync(HttpContext context) =>
-        actions.RunAsync(context, "set concurrency key Max", MaxProperties, MaxNumbers, values =>
+        actions.RunAsync(context, "set concurrency key Max", DashboardRequestBody.MaxBytes, DashboardRequestBody.TooLarge, body =>
         {
+            if (DashboardRequestBody.FindProblem(body, MaxProperties, MaxNumbers, out var values, out var given) is { } bodyProblem)
+            {
+                return DashboardAction.Refused(bodyProblem);
+            }
+
             if (FindKeyProblem(values, out var key) is { } keyProblem)
             {
                 return DashboardAction.Refused(keyProblem);
             }
 
-            if (FindMaxProblem(values, out var max) is { } maxProblem)
+            if (FindMaxProblem(values, given, out var max) is { } maxProblem)
             {
                 return DashboardAction.Refused(maxProblem);
             }
@@ -224,9 +232,14 @@ internal sealed class DashboardThrottles(DashboardStoreReads reads, DashboardAct
             : null;
     }
 
-    private static string? FindMaxProblem(IReadOnlyDictionary<string, string> values, out int? max)
+    private static string? FindMaxProblem(Dictionary<string, string> values, HashSet<string> given, out int? max)
     {
         max = null;
+        if (!given.Contains("max"))
+        {
+            return "The body has no max; give the Max, or null to remove it so the key is a mutex again.";
+        }
+
         if (!values.TryGetValue("max", out var text))
         {
             return null;

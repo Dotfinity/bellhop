@@ -252,7 +252,7 @@ public sealed class DashboardThrottlesTests
             ("""{"key":"k","max":3}""", false, 3, "the Max already was 3"),
             ("""{"key":"k","max":2147483647}""", true, int.MaxValue, "set the Max to 2147483647"),
             ("""{"key":"k","max":null}""", true, null, "set the Max to none"),
-            ("""{"key":"k"}""", false, null, "the Max already was none"),
+            ("""{"key":"k","max":null}""", false, null, "the Max already was none"),
         };
         foreach (var (body, changed, stored, _) in steps)
         {
@@ -305,6 +305,7 @@ public sealed class DashboardThrottlesTests
 
     public static TheoryData<string, string> BadBodies => new()
     {
+        { "max", """{"key":"k"}""" },
         { "max", """{"key":"k","max":0}""" },
         { "max", """{"key":"k","max":-1}""" },
         { "max", """{"key":"k","max":1.5}""" },

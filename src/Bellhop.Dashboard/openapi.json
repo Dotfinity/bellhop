@@ -4929,7 +4929,8 @@
         "description": "A concurrency key's new Max, or none.",
         "additionalProperties": false,
         "required": [
-          "key"
+          "key",
+          "max"
         ],
         "properties": {
           "key": {
@@ -4945,7 +4946,7 @@
             ],
             "minimum": 1,
             "maximum": 2147483647,
-            "description": "The Max, a JSON number. null or left out removes it, so the key is a mutex again."
+            "description": "The Max, a JSON number, or null to remove it, so the key is a mutex again. It must be given: a body without max is refused, so a client that drops the property does not remove the Max by mistake."
           }
         }
       },
