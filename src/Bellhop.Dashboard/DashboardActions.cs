@@ -144,7 +144,7 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
     /// <param name="statusCode">The answer's status code.</param>
     /// <param name="detail">The answer's detail, which never quotes the request.</param>
     public Task RefuseAsync(HttpContext context, string action, string target, string kind, int statusCode, string detail) =>
-        RejectAsync(context, Quote(Access(context).Principal ?? Unnamed), action, target, kind, statusCode, detail);
+        RejectAsync(context, Quote(Access(context).Principal ?? Unnamed), action, target, kind, statusCode, detail, exception: null);
 
     /// <summary>What the dashboard's access check granted the request.</summary>
     public static DashboardAccess Access(HttpContext context) =>
@@ -166,7 +166,8 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
         }
         catch (DashboardActionRefusedException refused)
         {
-            await RejectAsync(context, principal, action, target, refused.Kind, refused.StatusCode, refused.Message).ConfigureAwait(false);
+            await RejectAsync(context, principal, action, target, refused.Kind, refused.StatusCode, refused.Message, refused.InnerException)
+                .ConfigureAwait(false);
             return;
         }
         catch (RecurringJobRejectedException rejected)
@@ -180,18 +181,21 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
                 target,
                 rejected.Reason.ToString(),
                 notFound ? StatusCodes.Status404NotFound : StatusCodes.Status409Conflict,
-                notFound ? UnknownRecurringJob : rejected.Message).ConfigureAwait(false);
+                notFound ? UnknownRecurringJob : rejected.Message,
+                exception: null).ConfigureAwait(false);
             return;
         }
         catch (JobPayloadException exception)
         {
-            await RejectAsync(context, principal, action, target, "Payload", StatusCodes.Status409Conflict, exception.Message).ConfigureAwait(false);
+            await RejectAsync(context, principal, action, target, "Payload", StatusCodes.Status409Conflict, exception.Message, exception: null)
+                .ConfigureAwait(false);
             return;
         }
         catch (NotSupportedException) when (prepared.SingleWrite)
         {
             // The store contract makes it a refusal before anything changed.
-            await RejectAsync(context, principal, action, target, "NotSupported", StatusCodes.Status409Conflict, NotSupported).ConfigureAwait(false);
+            await RejectAsync(context, principal, action, target, "NotSupported", StatusCodes.Status409Conflict, NotSupported, exception: null)
+                .ConfigureAwait(false);
             return;
         }
         catch (OperationCanceledException exception) when (context.RequestAborted.IsCancellationRequested)
@@ -217,9 +221,10 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
         await reads.RespondAsync(context, result.Write, result.StatusCode).ConfigureAwait(false);
     }
 
-    private Task RejectAsync(HttpContext context, string principal, string action, string target, string kind, int statusCode, string detail)
+    private Task RejectAsync(
+        HttpContext context, string principal, string action, string target, string kind, int statusCode, string detail, Exception? exception)
     {
-        DashboardLog.ActionRejected(logger, principal, action, target, kind);
+        DashboardLog.ActionRejected(logger, principal, action, target, kind, exception);
         return DashboardResponses.ProblemAsync(context, statusCode, detail);
     }
 }

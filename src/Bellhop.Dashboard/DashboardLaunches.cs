@@ -25,8 +25,9 @@ namespace Bellhop.Dashboard;
 /// recorded in the store, which keeps the newest <see cref="Keep"/> of its namespace.
 /// </para>
 /// <para>
-/// No answer and no log entry holds a payload or any value of one: an error names the field and the rule, and the audit
-/// log names the job type and what was created.
+/// No answer and no log message holds a payload or any value of one: an error names the field and the rule, and the audit
+/// log names the job type and what was created. Where the application's code fails over a payload, the Warning names
+/// the exception's type only, and the exception, whose message could quote the payload, goes to Debug.
 /// </para>
 /// </remarks>
 internal sealed class DashboardLaunches(
@@ -77,6 +78,8 @@ internal sealed class DashboardLaunches(
     public const string NotValid = "The node refused to create the job from this launch, so nothing was created.";
 
     private const string Action = "launch job";
+
+    private const string ReadingStep = "reading the payload with the node's serializer";
 
     private readonly string _display = DashboardPath.Display(dashboard.Path);
 
@@ -231,7 +234,7 @@ internal sealed class DashboardLaunches(
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
-            return DashboardAction.Refused(SerializerFailed);
+            return PayloadFailed(registration, ReadingStep, SerializerFailed, exception);
         }
 
         if (!registration.JobType.IsInstanceOfType(job))
@@ -251,6 +254,18 @@ internal sealed class DashboardLaunches(
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Refuses a launch whose payload the application's code failed over with <paramref name="answer"/>, a fixed text, and
+    /// logs it: the exception's type at Warning, the exception at Debug, as its message could quote the payload.
+    /// </summary>
+    private DashboardAction PayloadFailed(JobRegistration registration, string step, string answer, Exception exception)
+    {
+        var exceptionType = exception.GetType().FullName ?? exception.GetType().Name;
+        DashboardLog.LaunchPayloadFailed(logger, _display, registration.Name, step, exceptionType);
+        DashboardLog.LaunchPayloadFailedDetail(logger, _display, registration.Name, step, exception);
+        return DashboardAction.Refused(answer);
     }
 
     /// <summary>Why the serializer cannot store the launcher as a job parameter, as the core would find it; null when it can.</summary>
@@ -331,12 +346,14 @@ internal sealed class DashboardLaunches(
 
     /// <summary>
     /// The refusal the dashboard answers for an exception of the core that says nothing was created, in its own words: the
-    /// core's message can name the payload's size or quote what the job holds.
+    /// core's message can name the payload's size, and an application's enqueue middleware may throw any text. The audit
+    /// log entry carries an <see cref="ArgumentException"/>, whose core messages name what is wrong without quoting the
+    /// payload, so the reason a launch was not valid can be found.
     /// </summary>
     private static DashboardActionRefusedException? Refusal(Exception exception) => exception switch
     {
         JobPayloadTooLargeException => new(StatusCodes.Status413PayloadTooLarge, "PayloadTooLarge", PayloadTooLarge),
-        ArgumentException => new(StatusCodes.Status400BadRequest, "NotValid", NotValid),
+        ArgumentException => new(StatusCodes.Status400BadRequest, "NotValid", NotValid, exception),
         _ => null,
     };
 

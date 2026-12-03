@@ -71,9 +71,11 @@ internal static partial class DashboardLog
         Message = "{Principal} performed the Bellhop dashboard action {Action} on {Target}: {Result}.")]
     public static partial void ActionPerformed(ILogger logger, string principal, string action, string target, string result);
 
+    // The exception is the core's behind a refusal, such as a launch's NotValid, whose message names what is wrong
+    // without quoting the payload; null for the dashboard's own refusals.
     [LoggerMessage(EventId = 3013, EventName = "DashboardActionRejected", Level = LogLevel.Information,
         Message = "The Bellhop dashboard action {Action} of {Principal} on {Target} was refused ({Rejection}); nothing was changed.")]
-    public static partial void ActionRejected(ILogger logger, string principal, string action, string target, string rejection);
+    public static partial void ActionRejected(ILogger logger, string principal, string action, string target, string rejection, Exception? exception);
 
     [LoggerMessage(EventId = 3014, EventName = "DashboardActionFailed", Level = LogLevel.Warning,
         Message = "The Bellhop dashboard action {Action} of {Principal} on {Target} failed, so it may or may not have been " +
@@ -113,4 +115,17 @@ internal static partial class DashboardLog
         Message = "{Principal} launched {Launched} from the Bellhop dashboard at {Path}, but the store could not record the " +
             "launch, so the recent launches list does not show it. The launch itself was made.")]
     public static partial void LaunchNotRecorded(ILogger logger, string path, string principal, string launched, Exception exception);
+
+    // The application's code threw over a launch's payload, and its message could quote the payload, so only the
+    // exception's type is given here; DashboardLaunchPayloadFailedDetail gives the exception itself at Debug.
+    [LoggerMessage(EventId = 3021, EventName = "DashboardLaunchPayloadFailed", Level = LogLevel.Warning,
+        Message = "The Bellhop dashboard at {Path} refused a launch of the job type {JobName} with 400: {Step} failed with " +
+            "{ExceptionType}, so nothing was created. The exception is logged at Debug as DashboardLaunchPayloadFailedDetail, " +
+            "since its message could quote the payload.")]
+    public static partial void LaunchPayloadFailed(ILogger logger, string path, string jobName, string step, string exceptionType);
+
+    [LoggerMessage(EventId = 3022, EventName = "DashboardLaunchPayloadFailedDetail", Level = LogLevel.Debug,
+        Message = "The Bellhop dashboard at {Path} refused a launch of the job type {JobName}: {Step} failed. The exception's " +
+            "message could quote the payload.")]
+    public static partial void LaunchPayloadFailedDetail(ILogger logger, string path, string jobName, string step, Exception exception);
 }

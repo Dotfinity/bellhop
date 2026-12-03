@@ -377,6 +377,47 @@ public sealed class DashboardLaunchTests
         (await app.Memory.QueryJobsAsync(new JobQuery(), new JobIndexPage(10), Ct)).Should().BeEmpty();
     }
 
+    [Fact]
+    [Trait("Req", "REQ-319")]
+    public async Task ASerializerThatThrows_RefusesTheLaunchWithAFixedText_LoggingTheExceptionsTypeAtWarning_AndNoValue()
+    {
+        var failure = new FormatException("The title 'Monthly sales' for olga@example.com is not a report.");
+        await using var app = await StartAsync(serializer: new ThrowingSerializer(LaunchMetadata.Serializer(LaunchMetadata.Reflection), failure));
+
+        var (status, problem) = await LaunchAsync(app, Now(LaunchFormName, LaunchForm.ValidJson));
+
+        (status, problem.GetProperty("detail").GetString()).Should().Be((HttpStatusCode.BadRequest, DashboardLaunches.SerializerFailed));
+        problem.ToString().Should().NotContain("Monthly sales");
+        var warning = app.App.Logged("DashboardLaunchPayloadFailed").Should().ContainSingle().Subject;
+        (warning.EventId.Id, warning.Level).Should().Be((3021, LogLevel.Warning));
+        warning.Exception.Should().BeNull("the exception's message could quote the payload");
+        warning.Value("JobName").Should().Be(LaunchFormName);
+        warning.Value("ExceptionType").Should().Be(typeof(FormatException).FullName);
+        var detail = app.App.Logged("DashboardLaunchPayloadFailedDetail").Should().ContainSingle().Subject;
+        (detail.EventId.Id, detail.Level).Should().Be((3022, LogLevel.Debug));
+        detail.Exception.Should().BeSameAs(failure);
+        NoLogQuotes(app, "Monthly sales", "olga@example.com");
+        (await app.Memory.QueryJobsAsync(new JobQuery(), new JobIndexPage(10), Ct)).Should().BeEmpty();
+        (await app.Memory.GetLaunchesAsync(10, Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-320")]
+    public async Task ALaunchTheCoreRefusesAsNotValid_Is400WithAFixedText_AndTheRefusalIsLoggedWithTheCoresException()
+    {
+        var refusal = new ArgumentException("The enqueue middleware refused the job.");
+        await using var app = await StartAsync(configure: b => b.Services.AddSingleton<IEnqueueMiddleware>(new RefusingMiddleware(refusal)));
+
+        var (status, problem) = await LaunchAsync(app, Now(LaunchFormName, LaunchForm.ValidJson));
+
+        (status, problem.GetProperty("detail").GetString()).Should().Be((HttpStatusCode.BadRequest, DashboardLaunches.NotValid));
+        var rejected = app.App.Logged("DashboardActionRejected").Should().ContainSingle().Subject;
+        rejected.Value("Rejection").Should().Be("NotValid");
+        rejected.Exception.Should().BeSameAs(refusal, "the log says why the core refused the launch");
+        (await app.Memory.QueryJobsAsync(new JobQuery(), new JobIndexPage(10), Ct)).Should().BeEmpty();
+        (await app.Memory.GetLaunchesAsync(10, Ct)).Should().BeEmpty();
+    }
+
     // ---- Recording, and the payload's size ----
 
     [Fact]
@@ -647,7 +688,8 @@ public sealed class DashboardLaunchTests
     /// A node with the conformance record, the welcome email, the scenarios' report and HTTP jobs registered, neither the
     /// client nor the worker, a serializer writing camel case unless one is given, and the dashboard behind the view and
     /// operate policies, accepting API keys, unless <paramref name="protect"/> maps it otherwise; on the clock and store of
-    /// <paramref name="shared"/> when given, as a second node of the deployment.
+    /// <paramref name="shared"/> when given, as a second node of the deployment; with what <paramref name="configure"/>
+    /// adds to Bellhop.
     /// </summary>
     private static Task<OverviewApp> StartAsync(
         Func<BellhopDashboardConventionBuilder, BellhopDashboardConventionBuilder>? protect = null,
@@ -655,12 +697,14 @@ public sealed class DashboardLaunchTests
         IJobSerializer? serializer = null,
         Action<BellhopOptions>? options = null,
         bool countJob = false,
-        OverviewApp? shared = null) =>
+        OverviewApp? shared = null,
+        Action<BellhopBuilder>? configure = null) =>
         OverviewApp.StartAsync(
             b =>
             {
                 // Before AddBellhop registers its own, which it does only when none is.
                 b.Services.AddSingleton(serializer ?? LaunchMetadata.Serializer(LaunchMetadata.Reflection));
+                configure?.Invoke(b);
                 if (countJob)
                 {
                     b.AddJob<CountJob, NoopHandler<CountJob>>();
@@ -833,4 +877,18 @@ public sealed class DashboardLaunchTests
 
     private static void NoLogQuotes(OverviewApp app, params string[] values) =>
         app.App.Logs.Entries.Should().NotContain(e => values.Any(v => e.Message.Contains(v, StringComparison.Ordinal)), "no log entry quotes a payload value");
+
+    /// <summary>The node's serializer, but one that throws <paramref name="failure"/> when it reads a <see cref="LaunchForm"/>.</summary>
+    private sealed class ThrowingSerializer(IJobSerializer inner, Exception failure) : IJobSerializer
+    {
+        public string Serialize(object job, Type jobType) => inner.Serialize(job, jobType);
+
+        public object? Deserialize(string payload, Type jobType) => jobType == typeof(LaunchForm) ? throw failure : inner.Deserialize(payload, jobType);
+    }
+
+    /// <summary>Enqueue middleware that refuses every job with <paramref name="refusal"/>.</summary>
+    private sealed class RefusingMiddleware(Exception refusal) : IEnqueueMiddleware
+    {
+        public Task OnEnqueueAsync(EnqueueContext ctx, CancellationToken ct) => Task.FromException(refusal);
+    }
 }
