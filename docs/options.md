@@ -2,7 +2,7 @@
 
 Every option of every Bellhop package, with its default and when to change it. The defaults are chosen so that a small deployment, a few nodes and a few thousand jobs a day, runs in production without changing any of them: change one when the statement next to it describes your case, not before.
 
-The tables are checked against the code by a test: an option added to an options type, or a default changed, without its row here fails the build. The Default column gives the value the code sets, as you would write it in configuration (a duration is .NET TimeSpan text, `00:01:00` for one minute, `7.00:00:00` for seven days), and in brackets what it means where that is not plain.
+The tables are checked against the code by a test: an option added to an options type, or a default changed, without its row here fails the docs tests. The Default column gives the value the code sets, as you would write it in configuration (a duration is .NET TimeSpan text, `00:01:00` for one minute, `7.00:00:00` for seven days), and in brackets what it means where that is not plain.
 
 ## Setting options
 
