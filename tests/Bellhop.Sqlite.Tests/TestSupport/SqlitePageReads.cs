@@ -29,8 +29,8 @@ internal sealed class SqlitePageReads
             var fetched = 0L;
             foreach (var handle in _handles)
             {
-                raw.sqlite3_db_status(handle, raw.SQLITE_DBSTATUS_CACHE_HIT, out var hits, out _, 0);
-                raw.sqlite3_db_status(handle, raw.SQLITE_DBSTATUS_CACHE_MISS, out var misses, out _, 0);
+                raw.sqlite3_db_status(handle, raw.SQLITE_DBSTATUS_CACHE_HIT, out var hits, out _, 0).Should().Be(raw.SQLITE_OK);
+                raw.sqlite3_db_status(handle, raw.SQLITE_DBSTATUS_CACHE_MISS, out var misses, out _, 0).Should().Be(raw.SQLITE_OK);
                 fetched += hits + misses;
             }
 

@@ -73,7 +73,6 @@ public sealed class ClaimCostTests
             SELECT '{StoreNamespace.Default}', 'PlainJob', 'q' || (1 + n % 3), (n / 3 % 3) * 5, {(int)JobState.Enqueued}, '{"{}"}', 0, 0, n, 5, '[]', 0 FROM g;
             INSERT INTO bellhop_job_transitions (job_id, from_state, to_state, at, node, reason)
             SELECT id, NULL, state, created_at, 'seed', 0 FROM bellhop_jobs;
-            ANALYZE;
             """));
 
         var measures = new Dictionary<string, double>(StringComparer.Ordinal);
@@ -91,6 +90,7 @@ public sealed class ClaimCostTests
         }
 
         claimPages.Should().BePositive("the store claims on the counted connections");
+        completionPages.Should().BePositive("the store completes on the counted connections");
         measures["pages per claim"] = (double)claimPages / Calls;
         measures["pages per completion"] = (double)completionPages / Calls;
 
