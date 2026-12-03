@@ -28,3 +28,9 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.
     CREATE INDEX jobs_by_parent ON {schema}.jobs (parent_id, id) WHERE parent_id IS NOT NULL AND namespace <> N'';
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.jobs') AND name = N'jobs_by_created')
     CREATE INDEX jobs_by_created ON {schema}.jobs (namespace, created_at) WHERE namespace <> N'';
+
+-- The overview's failed attempts within its window (the successes are read from job_transitions_finished). The count
+-- repeats the filter.
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'{schema}.job_transitions') AND name = N'job_transitions_failed_at')
+    CREATE INDEX job_transitions_failed_at ON {schema}.job_transitions (at) INCLUDE (job_id)
+        WHERE reason IN (6, 7, 8, 9, 10, 11, 16);

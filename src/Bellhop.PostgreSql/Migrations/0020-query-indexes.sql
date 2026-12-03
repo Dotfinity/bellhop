@@ -20,3 +20,7 @@ CREATE INDEX IF NOT EXISTS jobs_by_parent ON {schema}.jobs (parent_id, id) WHERE
 -- one of ids: the list reads the jobs created in it and sorts them by id, or, for a range of many jobs, walks the ids
 -- down from the newest.
 CREATE INDEX IF NOT EXISTS jobs_by_created ON {schema}.jobs (namespace, created_at);
+
+-- The overview's failed attempts within its window (the successes are read from job_transitions_finished).
+CREATE INDEX IF NOT EXISTS job_transitions_failed_at ON {schema}.job_transitions (at) INCLUDE (job_id)
+    WHERE reason IN (6, 7, 8, 9, 10, 11, 16);

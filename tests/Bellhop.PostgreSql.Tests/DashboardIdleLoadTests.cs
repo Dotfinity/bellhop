@@ -80,7 +80,7 @@ public sealed class DashboardIdleLoadTests(PostgresServer server)
     {
         var statements = await StatementStatistics.ReadAsync(db, role, evictionsAtReset);
         return (
-            statements.Where(s => s.Query.Contains("WITH recent AS", StringComparison.Ordinal)).Sum(s => s.Calls),
+            statements.Where(s => s.Query.Contains("recent.failed_attempts", StringComparison.Ordinal)).Sum(s => s.Calls),
             statements.Where(s => s.Query.StartsWith("SELECT node, names", StringComparison.Ordinal)).Sum(s => s.Calls),
             statements.Where(s => s.Query.Contains("ORDER BY j.id DESC", StringComparison.Ordinal)).Sum(s => s.Calls));
     }

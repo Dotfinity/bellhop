@@ -2272,8 +2272,13 @@ internal sealed class StoreSql
             """;
 
         // A row per state that has jobs, each carrying the window's counts and the batch's time; a single row with no
-        // state when no job is stored. The window starts at the earliest time when it reaches back past it. Transitions
-        // carry no namespace: they count by their job's.
+        // state when no job is stored. The window starts at the earliest time when it reaches back past it. The counts
+        // read indexes, never a table: the window's successes and failed attempts are range seeks of
+        // job_transitions_finished and job_transitions_failed_at, each repeating its index's filter, with a probe of its
+        // job's namespace, as transitions carry none; the counts by state read jobs_by_state alone, one entry per stored
+        // job of the namespace. RECOMPILE plans the seeks for @since and @now's values: for a local variable the optimizer
+        // would guess a third of the table matches and read it all. LOOP JOIN keeps the namespace a probe of each
+        // transition's job, so that a window of many transitions is not joined to every job of the table.
         var failedAttemptReasons = string.Join(", ", JobCounts.FailedAttemptReasons.Order().Select(static reason => Number(reason)));
         GetJobCounts = $"""
             DECLARE @now datetime2(7) = SYSUTCDATETIME();
@@ -2281,15 +2286,19 @@ internal sealed class StoreSql
             DECLARE @since datetime2(7) = CASE WHEN @window < @now_ticks THEN {FromTicks("@now_ticks - @window")} ELSE {TickZero} END;
             SELECT @now, recent.succeeded, recent.failed_attempts, states.state, states.job_count
             FROM (
-                SELECT COUNT_BIG(CASE WHEN t.to_state = {succeeded} THEN 1 END) AS succeeded,
-                    COUNT_BIG(CASE WHEN t.reason IN ({failedAttemptReasons}) THEN 1 END) AS failed_attempts
-                FROM {s}.job_transitions AS t WITH (READPAST)
-                JOIN {s}.jobs AS j WITH (READPAST) ON j.id = t.job_id AND j.namespace = @namespace
-                WHERE t.at > @since AND t.at <= @now
+                SELECT
+                    (SELECT COUNT_BIG(*) FROM {s}.job_transitions AS t WITH (READPAST)
+                        JOIN {s}.jobs AS j WITH (READPAST) ON j.id = t.job_id AND j.namespace = @namespace
+                        WHERE t.to_state IN ({finished}) AND t.to_state = {succeeded} AND t.at > @since AND t.at <= @now) AS succeeded,
+                    (SELECT COUNT_BIG(*) FROM {s}.job_transitions AS t WITH (READPAST)
+                        JOIN {s}.jobs AS j WITH (READPAST) ON j.id = t.job_id AND j.namespace = @namespace
+                        WHERE t.reason IN ({failedAttemptReasons}) AND t.at > @since AND t.at <= @now) AS failed_attempts
             ) AS recent
             LEFT JOIN (
-                SELECT j.state, COUNT_BIG(*) AS job_count FROM {s}.jobs AS j WITH (READPAST) WHERE j.namespace = @namespace GROUP BY j.state
+                SELECT j.state, COUNT_BIG(*) AS job_count FROM {s}.jobs AS j WITH (READPAST)
+                WHERE j.namespace = @namespace AND j.{DashboardFilter} GROUP BY j.state
             ) AS states ON 1 = 1
+            OPTION (RECOMPILE, LOOP JOIN);
             """;
 
         var queryFilters = $"""

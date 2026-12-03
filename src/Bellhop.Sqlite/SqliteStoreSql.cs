@@ -568,16 +568,21 @@ internal sealed class SqliteStoreSql
 
         GetQueueDepths = $"SELECT j.queue, count(*) FROM {jobs} AS j WHERE j.state = {enqueued} AND j.namespace = @namespace GROUP BY j.queue";
 
-        // Transitions carry no namespace: they count by their job's.
+        // The overview's counts read indexes, never a table. The window's successes and failed attempts are range seeks of
+        // job_transitions_finished and job_transitions_failed_at, each with a probe of its job's namespace, as transitions
+        // carry none; each repeats its index's WHERE term, and its namespace is a filter (+) that SQLite, which plans
+        // without statistics, cannot start from, as it did by reading every job of the namespace. The counts by state read
+        // jobs_by_state alone, one entry per stored job of the namespace.
         var failedAttemptReasons = string.Join(", ", JobCounts.FailedAttemptReasons.Order().Select(static reason => Number(reason)));
         GetRecentCounts = $"""
-            SELECT coalesce(sum(t.to_state = {succeeded}), 0), coalesce(sum(t.reason IN ({failedAttemptReasons})), 0)
-            FROM {JobTransitions} AS t
-            JOIN {jobs} AS j ON j.id = t.job_id AND j.namespace = @namespace
-            WHERE t.at > @from AND t.at <= @now
+            SELECT
+                (SELECT count(*) FROM {JobTransitions} AS t JOIN {jobs} AS j ON j.id = t.job_id AND +j.namespace = @namespace
+                    WHERE t.to_state IN ({finished}) AND t.to_state = {succeeded} AND t.at > @from AND t.at <= @now),
+                (SELECT count(*) FROM {JobTransitions} AS t JOIN {jobs} AS j ON j.id = t.job_id AND +j.namespace = @namespace
+                    WHERE t.reason IN ({failedAttemptReasons}) AND t.at > @from AND t.at <= @now)
             """;
 
-        GetStateCounts = $"SELECT j.state, count(*) FROM {jobs} AS j WHERE j.namespace = @namespace GROUP BY j.state";
+        GetStateCounts = $"SELECT j.state, count(*) FROM {jobs} AS j WHERE j.namespace = @namespace AND j.{DashboardTerm} GROUP BY j.state";
 
         var queryFilters = """
             AND (@state IS NULL OR j.state = @state)

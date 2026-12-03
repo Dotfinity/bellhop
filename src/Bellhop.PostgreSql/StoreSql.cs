@@ -899,23 +899,33 @@ internal sealed class StoreSql
 
         GetQueueDepths = $"SELECT j.queue, count(*) FROM {s}.jobs AS j WHERE j.state = {enqueued} AND j.namespace = @namespace GROUP BY j.queue";
 
-        // One statement, so one snapshot: a row per state that has jobs, each carrying the window's counts and now(); a
-        // single row with no state when no job is stored. The window is capped at the earliest .NET time, which keeps
-        // now() minus it inside PostgreSQL's range. Transitions carry no namespace: they count by their job's.
+        // One statement, so one snapshot: a row per state, each carrying the window's counts and now(). The counts read
+        // indexes, never a table: the window's successes and failed attempts are range seeks of job_transitions_finished
+        // and job_transitions_failed_at, each transition with a probe of its job's namespace, as transitions carry none,
+        // written as a scalar subquery so that a window of many transitions is not joined to every job of the table;
+        // each state's count reads that state's entries of jobs_by_state alone. A count per state, rather than one
+        // grouping, keeps the planner from reading the table instead, as it does for a grouping of most of it. The count
+        // still reads one index entry per stored job. The window is capped at the earliest .NET time, which keeps now()
+        // minus it inside PostgreSQL's range.
         var failedAttemptReasons = string.Join(", ", JobCounts.FailedAttemptReasons.Order().Select(static reason => Number(reason)));
+        var states = string.Join(", ", Enum.GetValues<JobState>().Select(static state => Number(state)));
         GetJobCounts = $"""
-            WITH recent AS (
-                SELECT count(*) FILTER (WHERE t.to_state = {succeeded}) AS succeeded,
-                    count(*) FILTER (WHERE t.reason IN ({failedAttemptReasons})) AS failed_attempts
-                FROM {s}.job_transitions AS t
-                JOIN {s}.jobs AS j ON j.id = t.job_id AND j.namespace = @namespace
-                WHERE t.at > now() - least(@window, now() - {MinTime}) AND t.at <= now()
-            ), states AS (
-                SELECT j.state, count(*) AS count FROM {s}.jobs AS j WHERE j.namespace = @namespace GROUP BY j.state
+            WITH since AS (
+                SELECT now() - least(@window, now() - {MinTime}) AS at
+            ), recent AS (
+                SELECT
+                    (SELECT count(*) FROM {s}.job_transitions AS t
+                        WHERE t.to_state = {succeeded} AND t.at > since.at AND t.at <= now()
+                            AND (SELECT j.namespace FROM {s}.jobs AS j WHERE j.id = t.job_id) = @namespace) AS succeeded,
+                    (SELECT count(*) FROM {s}.job_transitions AS t
+                        WHERE t.reason IN ({failedAttemptReasons}) AND t.at > since.at AND t.at <= now()
+                            AND (SELECT j.namespace FROM {s}.jobs AS j WHERE j.id = t.job_id) = @namespace) AS failed_attempts
+                FROM since
             )
-            SELECT now(), recent.succeeded, recent.failed_attempts, states.state, states.count
+            SELECT now(), recent.succeeded, recent.failed_attempts, listed.state,
+                (SELECT count(*) FROM {s}.jobs AS j WHERE j.namespace = @namespace AND j.state = listed.state)
             FROM recent
-            LEFT JOIN states ON true
+            CROSS JOIN unnest(ARRAY[{states}]) AS listed(state)
             """;
 
         // QueryJobs filtered by a tag or a correlation id, walked from that value's index entries in descending id

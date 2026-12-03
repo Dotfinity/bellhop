@@ -24,3 +24,8 @@ CREATE INDEX IF NOT EXISTS "{prefix}_jobs_by_queue" ON "{prefix}_jobs" (namespac
 CREATE INDEX IF NOT EXISTS "{prefix}_jobs_by_parent" ON "{prefix}_jobs" (parent_id, id)
     WHERE parent_id IS NOT NULL AND namespace <> '';
 CREATE INDEX IF NOT EXISTS "{prefix}_jobs_by_created" ON "{prefix}_jobs" (namespace, created_at) WHERE namespace <> '';
+
+-- The overview's failed attempts within its window (the successes are read from the finished transitions above). The
+-- count repeats the WHERE term.
+CREATE INDEX IF NOT EXISTS "{prefix}_job_transitions_failed_at" ON "{prefix}_job_transitions" (at, job_id)
+    WHERE reason IN (6, 7, 8, 9, 10, 11, 16);
