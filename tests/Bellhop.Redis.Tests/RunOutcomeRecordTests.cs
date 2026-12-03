@@ -336,6 +336,29 @@ public sealed class RunOutcomeRecordTests(RedisServer server) : RedisTest(server
         store.Runs.TryGet(third.LeaseToken, out _).Should().BeTrue();
     }
 
+    [Theory]
+    [Trait("Req", "REQ-325")]
+    [Trait("Req", "REQ-521")]
+    [Trait("Req", "TECH-130")]
+    [Trait("Req", "TECH-56")]
+    [MemberData(nameof(Ends))]
+    public async Task AnOutcomeKeptInAMinimalRecord_EntersItsTagsAmongTheNamespacesTags_AndCountsInTheirSummaries(string end)
+    {
+        var store = Worker();
+        var client = Scope.CreateStore();
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, tags: ["billing", "team:ops"]), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        await Scope.FlushAsync();
+        await client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, tags: ["billing"]), "client", Ct);
+
+        (await EndAsync(end, store, job, token)).Should().Be(ResolvedContinuations.None, "the outcome was kept");
+
+        await TagRegistry.ShouldHoldAsync(Server.AdminDatabase, store.Keys, ("billing", 1), ("team:ops", 2));
+        var (succeeded, deadLettered) = end == "succeed" ? (1L, 0L) : end == "cancel" ? (0L, 0L) : (0L, 1L);
+        (await store.GetTagSummariesAsync(new TagSummaryPage(10), Ct)).Tags.Select(t => (t.Tag, t.Jobs, t.Succeeded, t.DeadLettered)).Should().Equal(
+            [("billing", 2L, succeeded, deadLettered), ("team:ops", 1L, succeeded, deadLettered)], "the minimal record is filed under both its tags, in its kept state");
+    }
+
     public void Dispose()
     {
         _factory?.Dispose();

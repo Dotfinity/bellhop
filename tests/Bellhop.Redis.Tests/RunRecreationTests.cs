@@ -361,6 +361,28 @@ public sealed class RunRecreationTests(RedisServer server) : RedisTest(server), 
         (await ResetRuns.ActiveHoldersAsync(Scope, Unique)).Should().Equal([job.Value]);
     }
 
+    [Theory]
+    [Trait("Req", "REQ-325")]
+    [Trait("Req", "REQ-522")]
+    [Trait("Req", "TECH-130")]
+    [Trait("Req", "TECH-56")]
+    [MemberData(nameof(Writes))]
+    public async Task ARecreatedRecord_EntersItsTagsAmongTheNamespacesTags_AndATagAlreadyBackInUseKeepsItsScore(string write)
+    {
+        var store = Worker();
+        var client = Scope.CreateStore();
+        var job = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, tags: ["billing", "team:ops"]), "client", Ct)).JobId;
+        var token = (await store.ClaimJobByIdAsync(job, Node, Lease, Ct)).Claimed!.LeaseToken;
+        await Scope.FlushAsync();
+        await client.CreateJobAsync(new NewJob("PlainJob", "{}", Queue, tags: ["team:ops"]), "client", Ct);
+
+        (await WriteAsync(write, store, job, token)).Written.Should().BeTrue();
+
+        await TagRegistry.ShouldHoldAsync(Server.AdminDatabase, store.Keys, ("team:ops", 1), ("billing", 2));
+        (await store.GetTagSummariesAsync(new TagSummaryPage(10), Ct)).Tags.Select(t => (t.Tag, t.Jobs)).Should().Equal(
+            [("team:ops", 2L), ("billing", 1L)], "the re-created run is filed under both its tags again");
+    }
+
     public void Dispose()
     {
         _factory?.Dispose();

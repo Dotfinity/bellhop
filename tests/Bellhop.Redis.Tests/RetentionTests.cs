@@ -195,6 +195,52 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
 
     [Fact]
     [Trait("Req", "TECH-67")]
+    [Trait("Req", "REQ-325")]
+    [Trait("Req", "TECH-56")]
+    public async Task AJanitorPass_TakesOutOfTheNamespacesTagsEachTagItsRemovalsAndTrimsLeaveWithoutJobs_AndKeepsTheRestWithTheirScores()
+    {
+        var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromSeconds(1) });
+        var expired = await SucceedTaggedAsync(store, "trimmed", "shared", "odd:{tag}%");
+        var removed = await SucceedTaggedAsync(store, "removed", "shared");
+        await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", tags: ["shared", "kept"]), "client", Ct);
+        await TagRegistry.ShouldHoldAsync(Admin, store.Keys, ("trimmed", 1), ("shared", 2), ("odd:{tag}%", 3), ("removed", 4), ("kept", 5));
+        await ExpireAsync(store, [expired]);
+
+        var pass = await JanitorPassAsync(store, 500);
+
+        pass.Removal.Jobs.Select(j => j.Id).Should().Equal([removed], "the job whose hash is left is removed, the other's entries trimmed");
+        await TagRegistry.ShouldHoldAsync(Admin, store.Keys, ("shared", 2), ("kept", 5));
+        (await store.GetTagSummariesAsync(new TagSummaryPage(10), Ct)).Tags.Select(t => (t.Tag, t.Jobs)).Should().Equal([("shared", 1L), ("kept", 1L)]);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-67")]
+    [Trait("Req", "REQ-145")]
+    [Trait("Req", "REQ-325")]
+    [Trait("Req", "TECH-56")]
+    public async Task ABatchsRemoval_TakesOutOfTheNamespacesTagsEachTagItsMembersLeaveWithoutJobs()
+    {
+        var store = Scope.CreateStore(bellhop: new BellhopOptions { RetentionSucceeded = TimeSpan.FromHours(1) });
+        var batch = await store.CreateBatchAsync(
+            new NewBatch(
+                "nightly",
+                [new NewJob("PlainJob", "{}", "default", tags: ["batch-only", "shared"]), new NewJob("PlainJob", "{}", "default", tags: ["batch:{only}"])],
+                []),
+            "client",
+            Ct);
+        await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", tags: ["shared"]), "client", Ct);
+        await SucceedAsync(store, batch);
+        Scope.PassTime(TimeSpan.FromHours(2));
+
+        var hour = TimeSpan.FromHours(1);
+        (await store.RemoveExpiredBatchesAsync(hour, hour, hour, 500, Node, Ct)).Select(r => r.Batch.Id).Should().Equal([batch.BatchId]);
+
+        await TagRegistry.ShouldHoldAsync(Admin, store.Keys, ("shared", 2));
+        (await store.GetTagSummariesAsync(new TagSummaryPage(10), Ct)).Tags.Select(t => (t.Tag, t.Jobs)).Should().Equal([("shared", 1L)]);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-67")]
     [Trait("Req", "REQ-40")]
     public async Task ANodeWithoutTheWorker_RunsNoJanitorPass_WhileAWorkerNodeRunsOneOf500()
     {
@@ -251,6 +297,13 @@ public sealed class RetentionTests(RedisServer server) : RedisTest(server)
             var claim = (await store.ClaimJobByIdAsync(id, Node, Lease, Ct)).Claimed!;
             (await store.MarkJobSucceededAsync(id, claim.LeaseToken, Node, null, Ct)).Should().NotBeNull();
         }
+    }
+
+    private static async Task<JobId> SucceedTaggedAsync(RedisJobStore store, params string[] tags)
+    {
+        var id = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", tags: tags), "client", Ct)).JobId;
+        await SucceedAsync(store, [id]);
+        return id;
     }
 
     private static async Task<List<JobId>> SucceedAsync(RedisJobStore store, int count)
