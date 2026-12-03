@@ -16,7 +16,8 @@ ST-094's Notes already flagged INV-207 against `DueInstants` as an owner item. S
 
 - An instant the trigger reaches within MisfireThreshold of its due time is not counted as missed, however many other instants are due in the same pass, for every misfire policy (REQ-217 to REQ-219). Older instants that are still on time are each handled by their policy as on time. Only instants more than MisfireThreshold late are missed.
 - Event 2127 is logged only for instants that were really missed, and its text states how late they were.
-- The trigger's pacing does not make a schedule faster than PollInterval lose instants. If the fix paces the trigger to the next due instant instead of a fixed delay, the Notes say so and show it keeps every store's single-occurrence guarantee (INV-209 and the write rules of ST-022/ST-026).
+- The trigger's pacing does not make a schedule faster than PollInterval lose instants. If the fix paces the trigger to the next due instant instead of a fixed delay, the Notes say so and show it keeps every store's single-occurrence guarantee (INV-203, REQ-216 and INV-212, and the write rules of ST-022/ST-026).
+  - *Corrected 2026-12-03:* this criterion first cited INV-209, which in `specs/recurring.json` is about recurring jobs defined in configuration. The single-occurrence guarantee is INV-203 (at most one occurrence per due instant), kept by REQ-216's and INV-212's compare-and-set.
 - Regression tests on the fake clock, on every store through the conformance suite where the rule lives in the store:
   - a 1-second schedule whose trigger pass finds two and three instants due, all within MisfireThreshold;
   - a mix of on-time and late instants;
