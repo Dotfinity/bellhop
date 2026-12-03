@@ -300,7 +300,7 @@ Applications that share one store each set `Bellhop:Namespace`, as the concepts 
 - **The store must keep namespaces.** A node with a namespace refuses to start on a store that does not report it can. The in-memory, PostgreSQL, SQL Server and SQLite stores can; on SQLite one node still owns the file, so applications cannot share it.
 - **What stays shared:** queue pauses and concurrency limits, the maintenance pause, throttles, the notification lease and its rules, and recurring job names. Pausing queue `email` from one application's dashboard pauses it for every application. The store has one notification lease and one set of alert rules, so every application's dashboard shows the same ones.
 - **Moving an application into a namespace** starts it on an empty one: its jobs and recurring jobs stay in the namespace it left. Drain it first, or leave the application that already has data on `default` and give the newcomer the namespace.
-- **On PostgreSQL** a namespace is a column of the one schema. A sweep of one namespace (promotion, unroutable marking, the scheduling lag) reads past the due or waiting jobs of the others in the same index, so a namespace with a large backlog and no running node slows the others' sweeps.
+- **On PostgreSQL** a namespace is a column of the one schema. A sweep of one namespace (promotion, unroutable marking, the scheduling lag) reads past the due or waiting jobs of the others in the same index, and promotion's look for its next due job reads past theirs due within the next `PollInterval`, so a namespace with a large backlog and no running node slows the others' sweeps.
 
 ## Alerts
 
