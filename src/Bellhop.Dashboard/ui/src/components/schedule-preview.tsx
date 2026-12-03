@@ -23,11 +23,9 @@ export function SchedulePreview({ schedule, timeMode, timeZone, name }: Schedule
     return null;
   }
 
-  // The server's refusal, or why it cannot compute the runs of a schedule it reads; an unanswered read is not the
-  // schedule's fault, so it is told apart.
-  const shownProblem = problem ?? preview?.problem ?? null;
+  // The server's refusal; an unanswered read is not the schedule's fault, so it is told apart.
   const failed = problem !== null && !refused;
-  const runs = shownProblem === null ? preview : null;
+  const runs = problem === null ? preview : null;
   return (
     <div
       data-testid="schedule-preview-panel"
@@ -37,13 +35,13 @@ export function SchedulePreview({ schedule, timeMode, timeZone, name }: Schedule
     >
       {/* Polite, so a refused schedule is announced once typing pauses, not on every key. */}
       <div role="status" aria-live="polite">
-        {shownProblem !== null && (
+        {problem !== null && (
           <p data-testid={failed ? "schedule-preview-error" : "schedule-preview-problem"} className={cn(!failed && "text-destructive")}>
-            {shownProblem}
+            {problem}
           </p>
         )}
       </div>
-      {shownProblem === null && preview === null && <p className="text-muted-foreground">Previewing the next runs…</p>}
+      {problem === null && preview === null && <p className="text-muted-foreground">Previewing the next runs…</p>}
       {runs !== null && (
         <>
           <p id={`${id}-heading`} className="font-medium">

@@ -247,7 +247,7 @@ The **Recurring** page lists every recurring job with its schedule and time zone
 - **Now** is the store's clock, the one saving reads, not the browser's.
 - **The validity window** of the job being edited trims the preview, as the scheduler creates no occurrence outside it. Make recurring adds a job without a window, so its preview has none.
 - **A refused schedule**, an expression that does not read or local time without a valid IANA zone, shows the explanation saving would answer with, and no run. The preview never stops a save: the server checks what is saved again.
-- **Fewer runs** show when the schedule or the window has fewer left, and "The schedule has no further run." when it has none. Where the node cannot evaluate a schedule it reads, the preview says so and Debug event 3015 has the cause.
+- **Fewer runs** show when the schedule or the window has fewer left, and "The schedule has no further run." when it has none.
 
 **A recurring job's page** (`#/recurring/` and the job's name) shows its settings: the schedule and zone, the misfire policy (RunOnce, Skip, or RunAll with its maximum), the overlap policy (Skip, Queue with how many occurrences may wait, Allow or CancelPrevious) and the validity window, From and Until, or None. A job that sets no policy shows RunOnce and Skip. Below them are its last 50 occurrences, newest first, each with the time it was for in the job's zone, its outcome, its job and its duration:
 
@@ -257,7 +257,7 @@ The **Recurring** page lists every recurring job with its schedule and time zone
 
 Both pages read the store again as the overview changes. The JSON API behind them, which a script can call with a view API key:
 
-- `GET /jobs/api/recurring/preview?schedule=…&timeMode=utc|local&timeZone=…&name=…` answers `timeZone`, up to five `occurrences` in that zone's offset, and `problem`, set when the node cannot evaluate the schedule. A refused query or schedule is 400 with the explanation in `detail`; `name`, optional, names the stored job whose window trims the runs, and is 404 when no such job is stored.
+- `GET /jobs/api/recurring/preview?schedule=…&timeMode=utc|local&timeZone=…&name=…` answers `timeZone` and up to five `occurrences` in that zone's offset. A refused query or schedule is 400 with the explanation in `detail`; `name`, optional, names the stored job whose window trims the runs, and is 404 when no such job is stored.
 - `GET /jobs/api/recurring/history?name=…` answers the job's last 50 occurrences, newest first, each with its `state`, `scheduledFor`, `jobId`, `skipReason`, its job's `jobState`, an `outcome` (`succeeded`, `deadLettered`, `cancelled`, `unfinished`, `jobRemoved`, `waiting` or `skipped`), the attempt's `startedAt` and `endedAt`, and `durationSeconds`. The job need not be stored any more.
 - `GET /jobs/api/recurring` gives each job's `misfirePolicy`, `maxRunAllOccurrences`, `overlapPolicy`, `maxQueuedOccurrences`, `activeFrom` and `activeUntil` too.
 

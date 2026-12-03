@@ -45,18 +45,11 @@ internal sealed class DashboardRecurring(
     public const string UnknownPreviewJob =
         "No recurring job with this name is stored, so its validity window cannot be applied to the preview.";
 
-    /// <summary>The <c>problem</c> of a preview whose schedule this node cannot evaluate.</summary>
-    public const string PreviewUnavailable =
-        "This node cannot evaluate the schedule in this time zone, so it shows no run. See the server's log at Debug.";
-
     /// <summary>Every query parameter the schedule preview takes, as the OpenAPI document names them.</summary>
     public static readonly ImmutableArray<string> PreviewParameters = ["schedule", "timeMode", "timeZone", "name"];
 
     /// <summary>Every query parameter the recurring history takes, as the OpenAPI document names them.</summary>
     public static readonly ImmutableArray<string> HistoryParameters = ["name"];
-
-    // The log's name for a previewed schedule that is not a stored job's.
-    private const string NotSaved = "(not saved)";
 
     private static readonly ImmutableArray<string> NameOnly = ["name"];
     private static readonly ImmutableArray<string> EditProperties = ["name", "schedule", "timeMode", "timeZone"];
@@ -108,26 +101,13 @@ internal sealed class DashboardRecurring(
 
             var now = await reads.ReadAsync(store.GetUtcNowAsync, ct).ConfigureAwait(false);
             var zoneName = timeMode == TimeMode.Utc ? "UTC" : timeZone ?? string.Empty;
-            IReadOnlyList<DateTimeOffset> occurrences;
-            string? unavailable = null;
-            try
-            {
-                var zone = ScheduleTimeZone.Resolve(timeMode, timeZone);
-                occurrences = [.. SchedulePreview
-                    .NextOccurrences(Schedule.Parse(schedule), zone, stored?.ActiveFrom, stored?.ActiveUntil, now, NextRunCount)
-                    .Select(o => TimeZoneInfo.ConvertTime(o, zone))];
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                // The schedule and zone were checked, so this is a schedule that does not move on, or a time past the
-                // calendar's end; neither is the viewer's to read.
-                DashboardLog.NextRunsUnavailable(logger, _display, name ?? NotSaved, exception);
-                occurrences = [];
-                unavailable = PreviewUnavailable;
-            }
 
-            await reads.RespondAsync(context, writer => RecurringJson.WritePreview(writer, zoneName, occurrences, unavailable))
-                .ConfigureAwait(false);
+            // Checked above, and a parsed schedule is Bellhop's own, so this does not throw: a failure is a bug, not the viewer's.
+            var zone = ScheduleTimeZone.Resolve(timeMode, timeZone);
+            IReadOnlyList<DateTimeOffset> occurrences = [.. SchedulePreview
+                .NextOccurrences(Schedule.Parse(schedule), zone, stored?.ActiveFrom, stored?.ActiveUntil, now, NextRunCount)
+                .Select(o => TimeZoneInfo.ConvertTime(o, zone))];
+            await reads.RespondAsync(context, writer => RecurringJson.WritePreview(writer, zoneName, occurrences)).ConfigureAwait(false);
         });
     }
 

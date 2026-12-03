@@ -212,7 +212,6 @@ public sealed class DashboardSchedulePreviewTests
         Instants(until).Should().Equal(await api.Manager.GetNextOccurrencesAsync("until", 5, Ct), "the stored job lists the same runs");
         Instants(from).Should().Equal(Enumerable.Range(20, 5).Select(d => OperateApiChecks.At(2026, 11, d, 12)), "ActiveFrom moves the first run to the window's start");
         Instants(ended).Should().BeEmpty("the window has passed, so no run is left");
-        ended.GetProperty("problem").ValueKind.Should().Be(JsonValueKind.Null, "no run left is no problem");
         Instants(unsaved).Should().HaveCount(5, "a schedule not saved has no window");
         Instants(everySecond).Should().Equal(Enumerable.Range(1, 5).Select(s => start.AddHours(9).AddSeconds(s)), "a schedule with more runs still previews five");
     }
@@ -302,12 +301,11 @@ public sealed class DashboardSchedulePreviewTests
         return query.ToString();
     }
 
-    /// <summary>The preview a viewer is answered with 200, after checking it carries its three properties.</summary>
+    /// <summary>The preview a viewer is answered with 200, after checking it carries its two properties.</summary>
     private static async Task<JsonElement> PreviewAsync(OperateApi api, string query)
     {
         var preview = await api.ReadAsync("recurring/preview" + query);
-        preview.EnumerateObject().Select(p => p.Name).Should().Equal(["timeZone", "occurrences", "problem"], "a preview carries these and nothing else");
-        preview.GetProperty("problem").ValueKind.Should().Be(JsonValueKind.Null, "the node evaluates {0}", query);
+        preview.EnumerateObject().Select(p => p.Name).Should().Equal(["timeZone", "occurrences"], "a preview carries these and nothing else in {0}", query);
         Shown(preview).Should().HaveCountLessThanOrEqualTo(5, "a preview never shows more than five runs");
         return preview;
     }

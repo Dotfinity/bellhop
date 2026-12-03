@@ -444,7 +444,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The next runs, or why this node cannot compute them.",
+            "description": "The next runs.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3301,8 +3301,7 @@
         "additionalProperties": false,
         "required": [
           "timeZone",
-          "occurrences",
-          "problem"
+          "occurrences"
         ],
         "properties": {
           "timeZone": {
@@ -3312,18 +3311,11 @@
           "occurrences": {
             "type": "array",
             "maxItems": 5,
-            "description": "Up to 5 next runs after the store's time, each with the offset of the zone at that instant, so a daylight-saving change shows. Empty when the schedule or the window has none, or problem says why they cannot be computed.",
+            "description": "Up to 5 next runs after the store's time, each with the offset of the zone at that instant, so a daylight-saving change shows. Empty when the schedule or the window has none.",
             "items": {
               "type": "string",
               "format": "date-time"
             }
-          },
-          "problem": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why the dashboard's node cannot compute the runs of a schedule it reads, such as one that does not move on; null when it can."
           }
         }
       },

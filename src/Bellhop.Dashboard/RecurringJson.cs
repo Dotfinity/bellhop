@@ -33,7 +33,7 @@ internal static class RecurringJson
     }
 
     /// <summary>A schedule's preview: its next runs, each in the zone's offset at that instant, or why there are none.</summary>
-    public static void WritePreview(Utf8JsonWriter writer, string timeZone, IReadOnlyList<DateTimeOffset> occurrences, string? problem)
+    public static void WritePreview(Utf8JsonWriter writer, string timeZone, IReadOnlyList<DateTimeOffset> occurrences)
     {
         writer.WriteStartObject();
         writer.WriteString("timeZone", timeZone);
@@ -44,7 +44,6 @@ internal static class RecurringJson
         }
 
         writer.WriteEndArray();
-        WriteNullable(writer, "problem", problem);
         writer.WriteEndObject();
     }
 

@@ -321,7 +321,6 @@ export interface SchedulePreview {
   timeZone: string;
   // In that zone's offset at each instant, so they read as wall-clock times there.
   occurrences: string[];
-  problem: string | null;
 }
 
 // name: the stored job whose schedule is edited, so its validity window trims the preview; null for a new job.
