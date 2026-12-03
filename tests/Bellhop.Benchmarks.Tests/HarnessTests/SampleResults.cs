@@ -53,7 +53,7 @@ internal static class SampleResults
             Jobs = jobs ?? new JobTally(Enqueued: 10, Executed: 10, Duplicates: 0),
             WarmUp = 5,
             Samples = 10,
-            Options = new RunOptions(TimeSpan.FromSeconds(1), WorkerConcurrency: 4, DefaultConcurrency: true, "PostgreSQL, UsePostgres with LISTEN/NOTIFY"),
+            Options = new RunOptions(TimeSpan.FromSeconds(1), WorkerConcurrency: 4, "PostgreSQL, UsePostgres with LISTEN/NOTIFY"),
             Details = details ?? new Dictionary<string, object>(StringComparer.Ordinal) { ["jobs"] = 10 },
             Machine = machine ?? Machine(),
             Server = server ?? new ServerInfo("PostgreSQL", "17.2", "postgres:17.2", "same host"),

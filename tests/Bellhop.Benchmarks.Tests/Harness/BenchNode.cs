@@ -69,11 +69,7 @@ public sealed class BenchNode : IAsyncDisposable
 
     /// <summary>The options in force on this node's worker.</summary>
     public RunOptions OptionsInForce(string store) =>
-        RunOptions.For(
-            Options,
-            Services.GetRequiredService<IOptions<BellhopWorkerOptions>>().Value.Concurrency,
-            Environment.ProcessorCount,
-            store);
+        RunOptions.For(Options, Services.GetRequiredService<IOptions<BellhopWorkerOptions>>().Value, store);
 
     /// <summary>
     /// How far the store's clock is ahead of this machine's, from the least uncertain of several readings: a server in

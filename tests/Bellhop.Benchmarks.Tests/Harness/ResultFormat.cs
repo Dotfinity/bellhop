@@ -47,8 +47,8 @@ public static class ResultFormat
         Row(text, "Jobs", Invariant($"enqueued {result.Jobs.Enqueued}, executed {result.Jobs.Executed}, duplicates {result.Jobs.Duplicates}"));
         Row(text, "Warm-up / samples", Invariant($"{result.WarmUp} / {result.Samples}"));
         Row(text, "Options", Invariant(
-            $"PollInterval {result.Options.PollInterval.TotalMilliseconds:0.###} ms, worker concurrency {result.Options.WorkerConcurrency}") +
-            Invariant($"{(result.Options.DefaultConcurrency ? " (default, 2 × processors)" : string.Empty)}, store {result.Options.Store}"));
+            $"PollInterval {result.Options.PollInterval.TotalMilliseconds:0.###} ms, ") +
+            Invariant($"worker concurrency {(result.Options.WorkerConcurrency is { } concurrency ? Invariant($"{concurrency}") : "the node default")}, store {result.Options.Store}"));
         Row(text, "Server", Server(result.Server));
         MachineRows(text, machine);
         foreach (var (name, value) in result.Details)
