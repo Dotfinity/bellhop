@@ -19,6 +19,8 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
     <ProjectReference Include="..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
+    <!-- Job types in two assemblies (Beta references Alpha), so the launch page is tested over an assembly scan. -->
+    <ProjectReference Include="..\Bellhop.ScanFixtures.Beta\Bellhop.ScanFixtures.Beta.csproj" />
   </ItemGroup>
 
   <ItemGroup>
