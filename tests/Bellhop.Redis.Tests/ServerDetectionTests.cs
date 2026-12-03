@@ -45,6 +45,7 @@ public sealed class ServerDetectionTests(RedisServer server) : RedisTest(server)
     [Trait("Req", "REQ-12")]
     [Trait("Req", "REQ-18")]
     [Trait("Req", "NFR-41")]
+    [Trait("Req", "REQ-511")]
     public async Task HostOnTheSuitesServer_SummaryNamesItsFamilyAndVersion_AfterTheCheck_WithNoSecret()
     {
         await using var host = RedisHost.Create(b => b.UseRedis(Scope.ConnectionString(), o => o.KeyPrefix = Scope.Prefix).AddClient());
@@ -163,6 +164,7 @@ public sealed class ServerDetectionTests(RedisServer server) : RedisTest(server)
     [Trait("Req", "REQ-12")]
     [Trait("Req", "REQ-18")]
     [Trait("Req", "NFR-41")]
+    [Trait("Req", "REQ-511")]
     public async Task AclUserWithoutEval_FailsTheStart_NamingEvalAndEvalsha_AndNoServerFlag_WithNoKeyWritten()
     {
         await Scope.RemoveGenerationAsync();
