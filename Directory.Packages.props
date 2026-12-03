@@ -53,6 +53,11 @@
          12.5.0, its last Apache-2.0 release: 13 and later are commercially licensed. -->
     <PackageVersion Include="MediatR" Version="12.5.0" />
     <PackageVersion Include="DistributedLock.Core" Version="1.0.9" />
+    <!-- Docs only: the Hangfire migration guide's "before" snippets compile against Hangfire.Core (LGPL-3.0), in their own
+         snippet project; no first-party package, sample or test references it. Newtonsoft.Json is its dependency, pinned
+         above the versions with a high-severity advisory that Hangfire.Core's lowest bound allows. -->
+    <PackageVersion Include="Hangfire.Core" Version="1.8.25" />
+    <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
   </ItemGroup>
 
 </Project>

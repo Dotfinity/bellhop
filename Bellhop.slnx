@@ -13,6 +13,7 @@
   </Folder>
   <Folder Name="/docs/">
     <Project Path="docs/snippets/Bellhop.Docs.GettingStarted/Bellhop.Docs.GettingStarted.csproj" />
+    <Project Path="docs/snippets/Bellhop.Docs.Migration/Bellhop.Docs.Migration.csproj" />
     <Project Path="docs/snippets/Bellhop.Docs.Snippets/Bellhop.Docs.Snippets.csproj" />
   </Folder>
   <Folder Name="/tests/">

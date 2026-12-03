@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Hangfire migration guide's snippets: each code block is a region of a file here, Before/ holding the Hangfire
+       code a call starts from and After/ the Bellhop code it becomes. Hangfire.Core is referenced so its side compiles
+       too; nothing else in the repository references it. -->
+  <PropertyGroup>
+    <RootNamespace>Bellhop.Docs.Migration</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\Bellhop\Bellhop.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Hangfire.Core" />
+  </ItemGroup>
+
+</Project>
