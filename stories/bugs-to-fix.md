@@ -130,3 +130,17 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Seen:** during the ST-055 follow-up (`fix/st-055-deadlocks`), on 2026-12-02. The test failed once in 40 runs while it was first being looped, and its output was not kept.
 - **Known:** 70 later runs, and 20 more on the final build, all passed.
 - **If it comes back:** keep the output, and check whether the forced deadlock formed before the call it targets.
+
+### Core: `Telemetry.MetricsTests.MeterListenerThatThrowsAtEveryMeasurement_IsLoggedOnce_AndJobsRunAsWithoutIt`
+
+- **Seen:** once, in ST-071's gate on 2026-12-03 (`story/st-071`, tip 5c26577a on main f32320ae). The log is `.claude/worktrees/st-071/artifacts/gate-final.log`.
+- **Failure:** "Expected node.Logged("TelemetryListenerFailed")[0] "A listener of Bellhop's activity source or meter threw while Bellhop recorded bellhop.jobs.started; ..." to contain "bellhop.jobs.enqueued"" (`MetricsTests.cs:352`).
+- **Known:** ST-071 changes no telemetry, and its node sampler records no measurement. The test passed 5/5 run alone right after. An unverified guess: the test's process-wide MeterListener saw a measurement from another test running in parallel, so the first failure it logged was not its own node's enqueue. That is the same shape as ST-096's listener interference.
+- **If it comes back:** check whether the listener's callback receives measurements of another node's meter (the instrument's scope), and filter by the node's scope at the callback as well as at publication.
+
+### SQL Server: `RequestRecordingTests.ARequestStillRunningWhenTheRecordingIsRead_IsRecorded`
+
+- **Seen:** once, in ST-071's gate on 2026-12-03 (`story/st-071`, tip 5c26577a on main f32320ae). The log is `.claude/worktrees/st-071/artifacts/gate-final.log`.
+- **Failure:** "Expected requests to contain a single item, but the collection is empty." (`RequestRecordingTests.cs:36`).
+- **Known:** the test belongs to the ST-055 follow-up c75c0600 ("read the SQL Server request recording only once the recorded requests have ended"), and failed on its own subject: a request still running when the recording was read was not recorded. ST-071 does not touch the SQL Server test support. Not investigated.
+- **If it comes back:** check whether the request had reached the server, and the recording's session started, before the read; the recording may not yet see a request that is still being sent.

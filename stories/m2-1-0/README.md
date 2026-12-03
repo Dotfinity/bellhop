@@ -44,7 +44,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 68 | [ST-068 Launch jobs from the dashboard](068-dashboard-launch.md) | ST-048, ST-066, ST-055, ST-056, ST-062 | 38 | not started |
 | 69 | [ST-069 Stream job logs and progress, and show job relationships](../completed/m2-1-0/069-dashboard-job-logs-and-graph.md) | ST-045, ST-039 | 30 | done (2026-12-02) |
 | 70 | [ST-070 Show the tags and throttles pages](070-dashboard-tags-and-throttles.md) | ST-044, ST-042, ST-068, ST-055, ST-056, ST-062 | 39 | not started |
-| 71 | [ST-071 Sample node metrics and show the nodes page](071-dashboard-nodes.md) | ST-034, ST-055, ST-056, ST-062 | 37 | not started |
+| 71 | [ST-071 Sample node metrics and show the nodes page](../completed/m2-1-0/071-dashboard-nodes.md) | ST-034, ST-055, ST-056, ST-062 | 37 | done (2026-12-03) |
 | 72 | [ST-072 Build and review recurring schedules in the dashboard](072-dashboard-recurring-builder.md) | ST-047, ST-034, ST-068, ST-055, ST-056, ST-062 | 39 | not started |
 | 73 | [ST-073 Publish the 1.0 option reference, guides and samples](../completed/m2-1-0/073-docs-1-0.md) | ST-035, ST-041, ST-044, ST-055, ST-061, ST-062 | 37 | done (2026-12-03) |
 | 74 | [ST-074 Benchmark enqueue, scheduling, throughput and cron punctuality](../completed/m2-1-0/074-benchmarks.md) | ST-055, ST-062 | 37 | done (2026-12-03) |
