@@ -125,4 +125,80 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: not started
+Status: in progress
+
+### What was built
+
+No package code changed (TECH-123): nothing under `src/`, no InternalsVisibleTo.
+
+- **The harness, `tests/Bellhop.Benchmarks.Tests`** (one line in `Bellhop.slnx`):
+  - `Harness/` drives Bellhop as an application does: a `Host.CreateApplicationBuilder()` host with `AddBellhop(...)`, `UsePostgres`/`UseRedis`, `AddJob`, `AddRecurring`, and `IJobClient` to enqueue and schedule. The jobs are `BenchJob(long Sequence)`, a no-op whose handler records its start and end by sequence, and `CronTick` for the 1-second schedule.
+  - `Measures/` holds one measurement test per NFR, in one collection that never runs in parallel: `EnqueueLatencyTests` (NFR-5), `ScheduleToStartTests` (NFR-6, three variants), `ThroughputTests` (NFR-7), `CronPunctualityTests` (NFR-8), `RedisEnqueueToStartTests` (NFR-9). Each also carries TECH-123.
+  - The measures skip unless `BELLHOP_BENCHMARK` is `short` or `full`, so the gate and CI never run them; `short` is a few seconds and a handful of samples per measure, to check the harness, and is never a result. The servers come from `BELLHOP_BENCH_POSTGRES` and `BELLHOP_BENCH_REDIS`.
+  - The measured node is built with `HostApplicationBuilderSettings { DisableDefaults = true }`, so no `Bellhop__` environment variable or appsettings file can change a run's options unseen; the record carries PollInterval and the worker concurrency Bellhop resolved ("the node default" when unset).
+- `HarnessTests/` are the gate's unit tests of the harness's own logic: the statistics, every bound at its exact limit, the verdicts, the steady rate, the cron accounting, the reference-machine rule, the recorders, the notification-less store and the result records.
+  - The project removes the test props' `ThreadPoolMinThreads=128`, so the measured node runs with an application's thread pool.
+- **`eng/benchmark.sh [short|full] [NFR-5 ...]`** runs it the same way on any machine with Docker: it publishes the harness, then runs PostgreSQL, Redis and the harness (on `mcr.microsoft.com/dotnet/runtime:10.0`) each in a container on a network of its own, all three on one 2-CPU cpuset (`BELLHOP_BENCH_CPUS`, default `0,1`), the harness limited to 8 GB. No port is published; every container and the network are removed on exit. Results go to `artifacts/benchmarks/<UTC time>/`: a JSON file and a Markdown fragment per measure, and `summary.md`, which also names any selected measure that left no record and the exit code.
+- **`.github/workflows/benchmarks.yml`** runs the script on `workflow_dispatch` only, on `ubuntu-latest`, shows the summary on the run's page and uploads the results. It never runs on a push or a pull request.
+
+How each measure runs (one node; fresh schema or key prefix per measure, removed after; a probe job must run before measuring starts):
+
+- **NFR-5:** sequential `EnqueueAsync` calls on a node with client and worker, each timed from its start to its return on the monotonic clock; warm-up calls dropped. Full: 500 warm-up, 10,000 samples.
+- **NFR-6:** due instants 2 s after the start and then 137 ms apart; a loop schedules each job with `ScheduleAsync` 1.5 s before it is due. Lag = handler start (wall clock) − due instant. Full: 420 jobs, the first 20 warm-up, per variant. Three variants: PostgreSQL with LISTEN/NOTIFY; PostgreSQL without notifications; Redis with pub/sub. The store's clock offset is sampled before the run: a store clock more than 5 ms off the harness's makes the run Incomplete, as the lags could not be trusted. A job whose schedule call returned after its due instant makes it Incomplete too.
+- **NFR-7:** a node with only the client fills the queue with `EnqueueManyAsync` (chunks of 1,000) and is stopped; the worker node then starts with the queue full. Rate = completions between the 10% and 90% marks of the sorted handler ends, divided by the time between them. Full: 60,000 jobs.
+- **NFR-8:** `AddRecurring<CronTick>("bench-cron", "* * * * * *")`. After a warm-up, every whole UTC second of the window is a due instant; the node runs 3 s past the window. Occurrences come from `IJobStore.GetOccurrencesAsync` (`ScheduledFor` is the due instant, `JobId` the job). An instant is on time when an occurrence for it started its job less than 1 s after it; one with no occurrence, or whose job never ran, is not on time and stays in the count. Full: 10 s warm-up, 600 s window.
+- **NFR-9:** one job at a time: a timestamp, `EnqueueAsync`, a wait for its handler to start, a random 0–20 ms pause. Lag = handler start − enqueue call start, monotonic. Full: 100 warm-up, 2,000 samples.
+
+### Inspection (TECH-123)
+
+- **Compared systems: Bellhop only** (decision 1). The harness is in the public repository.
+- **Results come only from executed jobs.** Every measure counts the jobs it enqueued and the distinct ones whose handler ran (`ExecutionRecorder`, `CronTickRecorder`), and reports both with duplicates. When fewer ran than were enqueued the verdict is Incomplete, never Pass or Fail (`Verdicts.Judge`, `MeasureResult.Verdict`, `JobTally`); a measure that throws writes an Incomplete record before it fails. Duplicate runs are named in the headline.
+
+### Decisions
+
+1. **Open question 1 (TECH-123): the harness compares Bellhop only.** No item names another system; the specs mention Hangfire only as a migration source, and NFR-5 to NFR-9 are measured on Bellhop alone. Another library would add a dependency to keep current (Hangfire's core is LGPL-3.0) for no acceptance criterion.
+   - Trade-off: no number says how Bellhop compares. The harness has no plug-in point for other systems; adding one later means a measure class per system with the same counting.
+2. **Open question 2: the servers run on the same machine as the harness, in Docker, on the harness's CPUs; PostgreSQL 18 and Redis 7.2.17.** NFR-9 says "a local server", and only the same machine is reproducible on a runner; a separate server would put network latency into a 2 ms median. PostgreSQL 18 is the newest of TECH-37's three and the PostgreSQL suite's default; Redis 7.2.17 is the Redis suite's default and the first Tier 1 target. Both run as production runs them: PostgreSQL's defaults with fsync on (the tests' `fsync=off` and tmpfs are not used), Redis with the append-only file, which the Redis store warns about when it is off (event 4308). `BELLHOP_BENCH_POSTGRES_IMAGE` and `BELLHOP_BENCH_REDIS_IMAGE` run any other version or Valkey.
+   - Trade-off: the servers share the harness's 2 CPUs, as on a one-machine deployment; on a deployment with a separate database server the numbers would be better for CPU and worse for the network. The servers have no memory limit; only the harness's 8 GB is enforced, and the record says so.
+3. **The reference machine is emulated on the runner.** This repository is public, and a public repository's `ubuntu-latest` runner has 4 vCPU and 16 GB, not the 2 vCPU and 8 GB the owner set (that is the private-repository size). The script confines the harness and both servers to one 2-CPU cpuset and the harness to 8 GB, so the same run on the runner has the reference machine's size. A result is marked **reference** only when it ran on a GitHub-hosted runner with 2 processors and a memory limit of at most 8 GiB (`MachineInfo.IsReferenceMachine`); every other result, including every number from a developer machine, is marked **indicative**.
+   - Trade-off: a cpuset on a 4-vCPU VM is two of its vCPUs, which may be hyper-threads of one core, not a 2-vCPU VM.
+4. **Open question 3 (NFR-6): one node; the lag is measured on Redis as well as PostgreSQL.** The measure says "one node, PostgreSQL" and names Redis pub/sub among the notification mechanisms, so the harness measures PostgreSQL with and without notifications and Redis with pub/sub, each on one node. The one-node run with notifications measures the node waking its own workers. A job due on one node and started on another is not measured: several nodes are ST-088's (NFR-3, NFR-61).
+5. **NFR-6 without notifications is a store whose wait for work never ends.** No public option turns LISTEN off and the PostgreSQL store type is internal, so the harness builds the store through `UsePostgres` on a side service collection and wraps it in a `DispatchProxy` (`NotificationlessStore`) that forwards every member except two: `WaitForWorkAsync` ends only when cancelled, as a store without notifications behaves, and `GetCapabilitiesAsync` drops PushNotifications. The node gets it through `UseStore(IJobStore)`.
+   - Trade-off: the store still sends NOTIFY; nothing listens. It is not a server where LISTEN fails, which the node would log.
+6. **Open question 4 (NFR-7): default options.** NFR-2 promises defaults that need no tuning, so the worker runs with its default concurrency (recorded with the processor count). The queue is filled before the worker starts, so the rate is processing alone, not processing while enqueuing.
+7. **Open question 5 (NFR-8): PostgreSQL**, as NFR-5 to NFR-7 name it. Due instants are read from the store's occurrences, as nothing on `JobContext` carries an occurrence's instant; this is the harness's only store read.
+8. **Open question 6: a missed measure fails the on-demand Benchmarks run, never CI.** The measures are should items, timed on shared runners, and slow (about 20 minutes in full). They skip in the gate and in CI; the Benchmarks workflow and `eng/benchmark.sh` exit non-zero on a Fail or an Incomplete, so a miss is visible where it is measured. A miss is recorded here and its fix becomes a new story (Out of scope).
+9. **The measures are xUnit tests run as a published executable.** The story asks for one test per NFR; running the published test executable inside a container keeps the run the same on Windows and Linux, and needs only the runtime image. The script passes xunit's own filters (`-namespace`, `-trait`), since Microsoft.Testing.Platform's `dotnet test` is not in the runtime image.
+10. **Redis measures wait out a LeaseDuration first.** A worker on a fresh key prefix pauses claims for one LeaseDuration while it writes the store's generation marker (documented Redis store behaviour), so each Redis measure spends up to about 2 minutes before its probe runs. The probe's wait allows for it.
+
+### For the owner
+
+1. **Product finding, NFR-6: notifications cannot bring a scheduled job's lag under 100 ms, because promotion runs only once per PollInterval.** Not fixed here (Out of scope); it needs a story of its own.
+   - **Code path:** `src/Bellhop/Nodes/PromotionDuty.cs` `RunAsync` promotes due jobs (`PromoteDueJobsAsync`), then waits `Task.Delay(PollInterval)` (line 151) unless the batch was full. Nothing wakes it at a job's due instant. PostgreSQL's promotion statement (`StoreSql.PromoteDueJobs`) sends `pg_notify` for the jobs it moves, so the claim that follows is immediate; but a job due just after a pass waits for the next pass. With the default PollInterval of 1 s the lag is spread from 0 to 1 s, a median of about 500 ms, with or without notifications. ST-007's open question 8 chose this interval.
+   - **Evidence (two short-mode runs on this machine, indicative, 12 samples each):** PostgreSQL with LISTEN/NOTIFY, p50 504 and 549 ms (bound < 100 ms), with lags spread from near 0 to about 1,040 ms; Redis with pub/sub, p50 399 and 487 ms; PostgreSQL without notifications, p50 700 and 778 ms (bound < 1 s, passed). Every job was scheduled at least 1.4 s ahead and the store's clock was within 1 ms of the harness's, so the lag is Bellhop's. The full run's numbers are under Verified.
+   - **Options:** wake the promotion duty at the earliest due time it knows of (the store already orders by due time), or promote due jobs in the claim itself; either changes ST-007's decision, so it is the owner's call.
+2. The other misses, if the full run confirms them (NFR-5 enqueue latency, NFR-7 throughput), are under Verified; each is a new story.
+3. **Spec updates:** TECH-123's compared systems (Bellhop only); NFR-5's notes on where the server runs and its settings (decision 2); the reference machine on a public repository's runner (decision 3); NFR-6's "on any node" and Redis (decision 4); NFR-7's defaults; NFR-8's store; and whether a miss fails anything (decision 8).
+4. **The reference run itself:** a run of the Benchmarks workflow on GitHub (Actions → Benchmarks → Run workflow, mode full) gives the reference numbers. It was not run from here: nothing was pushed.
+5. **A stray folder:** `E:\e\Projects\bellhop\.claude\worktrees\st-074\artifacts\benchmarks\app`, harness publish output from an early version of the script (a Git Bash path conversion, fixed). Deleting `E:\e` was blocked for this agent.
+
+### Review changes
+
+- **dotnet-code-reviewer**, all fixed, each in its own commit:
+  - M1: lags compare the harness's clock with due instants the store's clock decides. The store's clock offset is now read 5 times (the quickest round trip kept), and an offset beyond 5 ms makes NFR-6 and NFR-8 Incomplete rather than corrected, as one reading is uncertain by half a round trip.
+  - M2: a measure that throws now writes an Incomplete record (the exception chain, connection strings and passwords redacted) before it fails, and `summary.md` names any selected measure with no record and the exit code.
+  - S1: a failing stop, schema drop or key delete is written to the test output instead of replacing the measure's own failure; the host is always disposed; Redis cleanup is bounded and scans the connection's database.
+  - S2: the judged value is written in full when rounding would make it read as the bound. S3: no steady span is Incomplete, not a throw. S4: the reference rule reads the cgroup memory limit, not the GC's 75% of it. S5: short-mode results say "short mode, not a result". S6, S7: the script's empty-array expansion and a named harness container. S8: unit tests carry TECH-123 only. S9: tests for the recorders and the notification-less store. S10: a job scheduled after its due instant makes the run Incomplete.
+  - Nits: `` in Markdown cells, duplicates named in the headline, the resolved concurrency recorded, only transient PostgreSQL errors retried, no environment configuration in the measured node, spec ids out of script and workflow comments, the summary on the workflow's run page.
+- **Security review** (`main...HEAD`): nothing at confidence 8 or more. Inputs reach the workflow's script as variables and are validated; `contents: read`, pinned actions, no secrets; the PostgreSQL password is random per run on a network with no published port; result files carry no connection string.
+- Left as is: `BenchmarkRun.ReportCleanupFailure` writes cleanup exceptions to the test output unredacted; Npgsql and StackExchange.Redis keep connection strings out of their messages, and the aborted record, which is uploaded, is redacted.
+
+### Where to look hardest
+
+- `Measures/ScheduleToStartTests.cs` and `Harness/CronAccounting.cs`: the only measures that compare the harness's wall clock with instants the store decides; the clock-offset check is what keeps a store ahead of the harness from making a late job look on time.
+- `Harness/NotificationlessStore.cs`: a reflection proxy over every IJobStore member.
+- `eng/benchmark.sh`: Git Bash path conversion (`MSYS_NO_PATHCONV`, `cygpath`) and the cleanup trap.
+
+### Verified
+
+To be completed after the gate and the full run.
