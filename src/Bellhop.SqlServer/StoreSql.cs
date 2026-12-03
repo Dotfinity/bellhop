@@ -442,7 +442,8 @@ internal sealed class StoreSql
         // made. A start at or after a window's start counts, with no upper bound.
         //
         // The queues are tried in the claim's order, each by one ordered seek of its waiting jobs, so a queue's backlog
-        // is never sorted; the first job found is the one PostgreSQL's single ORDER BY picks.
+        // is never sorted; the first job found is the first by queue order, priority and enqueue order, as on the other
+        // SQL stores.
         ClaimJob = $"""
             {LockVariables}
             DECLARE @throttled bit = 0, @limits_locked bit = 0, @now datetime2(7), @now_ticks bigint, @fits bit;

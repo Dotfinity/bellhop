@@ -371,6 +371,11 @@ internal sealed class StoreSql
         // the lock, so the claims it serializes record their starts in the order they were made. A start at or after
         // a window's start counts, with no upper bound. The microseconds since the epoch are rounded from extract's
         // value, which is a double before PostgreSQL 14, close enough to round to the exact count.
+        //
+        // The queues are tried in the claim's order, each by one ordered seek of its waiting jobs: no index gives an
+        // order led by the queue's position, so a single ORDER BY would read and sort the first queue's whole backlog.
+        // The queues come sorted into the lateral join, so the LIMIT stops at the first queue with a job to lock, and
+        // no job of a later queue is locked.
         var limitsLocked = $"coalesce(current_setting('{LimitsLockedSetting}', true), '') = 'on'";
 
         // A claimed job whose rate-limit key has a rate limit records a start, and the key keeps its latest rate_limit
@@ -411,14 +416,19 @@ internal sealed class StoreSql
                     AND (c.name IS NULL OR (NOT c.is_paused AND (c.concurrency_limit IS NULL
                         OR (SELECT count(*) FROM {s}.jobs AS p WHERE p.state = {processing} AND p.queue = q.name) < c.concurrency_limit)))
             ), candidate AS (
-                SELECT j.id
-                FROM {s}.jobs AS j
-                JOIN admitted AS a ON j.queue = a.name
-                WHERE j.state = {enqueued} AND j.namespace = @namespace AND j.name = ANY(@names)
-                    AND j.concurrency_key IS NULL AND j.rate_limit_key IS NULL
-                ORDER BY a.position, j.priority DESC, j.enqueue_order
+                SELECT pick.id
+                FROM (SELECT name, position FROM admitted ORDER BY position) AS a
+                CROSS JOIN LATERAL (
+                    SELECT j.id
+                    FROM {s}.jobs AS j
+                    WHERE j.queue = a.name AND j.state = {enqueued} AND j.namespace = @namespace AND j.name = ANY(@names)
+                        AND j.concurrency_key IS NULL AND j.rate_limit_key IS NULL
+                    ORDER BY j.priority DESC, j.enqueue_order
+                    LIMIT 1
+                    FOR UPDATE OF j SKIP LOCKED
+                ) AS pick
+                ORDER BY a.position
                 LIMIT 1
-                FOR UPDATE OF j SKIP LOCKED
             )
             """);
 
@@ -447,16 +457,21 @@ internal sealed class StoreSql
                 FROM {s}.jobs AS p
                 WHERE p.state = {processing} AND p.long_running AND p.lease_owner = @node
             ), candidate AS (
-                SELECT j.id
-                FROM {s}.jobs AS j
-                JOIN admitted AS a ON j.queue = a.name
-                WHERE j.state = {enqueued} AND j.namespace = @namespace AND j.name = ANY(@names)
-                    AND (j.concurrency_key IS NULL OR ({limitsLocked} AND j.concurrency_key NOT IN (SELECT key FROM full_keys)))
-                    AND (j.rate_limit_key IS NULL OR ({limitsLocked} AND j.rate_limit_key NOT IN (SELECT key FROM exhausted_keys)))
-                    AND (NOT j.long_running OR @long_running_limit IS NULL OR (SELECT held FROM long_running) < @long_running_limit)
-                ORDER BY a.position, j.priority DESC, j.enqueue_order
+                SELECT pick.id
+                FROM (SELECT name, position FROM admitted ORDER BY position) AS a
+                CROSS JOIN LATERAL (
+                    SELECT j.id
+                    FROM {s}.jobs AS j
+                    WHERE j.queue = a.name AND j.state = {enqueued} AND j.namespace = @namespace AND j.name = ANY(@names)
+                        AND (j.concurrency_key IS NULL OR ({limitsLocked} AND j.concurrency_key NOT IN (SELECT key FROM full_keys)))
+                        AND (j.rate_limit_key IS NULL OR ({limitsLocked} AND j.rate_limit_key NOT IN (SELECT key FROM exhausted_keys)))
+                        AND (NOT j.long_running OR @long_running_limit IS NULL OR (SELECT held FROM long_running) < @long_running_limit)
+                    ORDER BY j.priority DESC, j.enqueue_order
+                    LIMIT 1
+                    FOR UPDATE OF j SKIP LOCKED
+                ) AS pick
+                ORDER BY a.position
                 LIMIT 1
-                FOR UPDATE OF j SKIP LOCKED
             )
             """,
             afterClaim: recordStart);
