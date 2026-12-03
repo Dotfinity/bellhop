@@ -1,0 +1,99 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Bellhop.Benchmarks.Tests.Harness;
+
+/// <summary>Writes a result as JSON and as a Markdown fragment, and words the message of a run that did not pass.</summary>
+public static class ResultFormat
+{
+    private const double BytesPerGibibyte = 1024.0 * 1024 * 1024;
+
+    // Relaxed escaping keeps "≥" and "×" readable in the file; the JSON is never embedded in HTML.
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public static string ToJson(MeasureResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return JsonSerializer.Serialize(result, Json);
+    }
+
+    public static string ToMarkdown(MeasureResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        var machine = result.Machine;
+        var text = new StringBuilder();
+        text.Append(Invariant($"### {result.MeasureId}: {result.Title}\n\n"));
+        text.Append(Invariant(
+            $"**{result.Verdict}** on {(machine.ReferenceMachine ? "the reference machine" : "an indicative machine, not a result")}: ") +
+            Invariant($"{result.Statistic} {Number(result.Value)} {result.Unit}, bound {result.Bound.Text}.\n\n"));
+        text.Append("| | |\n|---|---|\n");
+        Row(text, "Requirement", result.Requirement);
+        Row(text, "Mode", result.Mode);
+        Row(text, "Run", Invariant($"{result.StartedAt:O} to {result.EndedAt:O}"));
+        Row(text, "Distribution", result.Distribution is { } d
+            ? Invariant($"{result.DistributionUnit}: n {d.Count}, p50 {Number(d.P50)}, p90 {Number(d.P90)}, p99 {Number(d.P99)}, max {Number(d.Max)}, mean {Number(d.Mean)}")
+            : "none");
+        Row(text, "Jobs", Invariant($"enqueued {result.Jobs.Enqueued}, executed {result.Jobs.Executed}, duplicates {result.Jobs.Duplicates}"));
+        Row(text, "Warm-up / samples", Invariant($"{result.WarmUp} / {result.Samples}"));
+        Row(text, "Options", Invariant(
+            $"PollInterval {result.Options.PollInterval.TotalMilliseconds:0.###} ms, worker concurrency {result.Options.WorkerConcurrency}") +
+            Invariant($"{(result.Options.DefaultConcurrency ? " (default, 2 × processors)" : string.Empty)}, store {result.Options.Store}"));
+        Row(text, "Server", Invariant(
+            $"{result.Server.Kind} {result.Server.Version}, image {result.Server.Image ?? "not given"}, location {result.Server.Location ?? "not given"}"));
+        Row(text, "Machine", Invariant(
+            $"{(machine.ReferenceMachine ? "reference" : "indicative")}: {machine.Os}, {machine.Architecture}, {machine.ProcessorCount} processors, ") +
+            Invariant($"{machine.CpuModel}, {machine.AvailableMemoryBytes / BytesPerGibibyte:0.0} GiB available, {machine.Runtime}, ") +
+            Invariant($"{(machine.InContainer ? "in a container" : "not in a container")}"));
+        Row(text, "Environment", machine.Environment.Count == 0
+            ? "none described"
+            : string.Join("; ", machine.Environment.Select(e => $"{e.Key}={e.Value}")));
+        foreach (var (name, value) in result.Details)
+        {
+            Row(text, name, Value(value));
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>Why a run that did not pass is no pass, with the value, the bound and the jobs executed of those enqueued.</summary>
+    public static string FailureMessage(MeasureResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        var jobs = result.Jobs;
+        var measured = Invariant(
+            $"{result.Statistic} {Number(result.Value)} {result.Unit}, bound {result.Bound.Text}; ") +
+            Invariant($"{jobs.Executed} of {jobs.Enqueued} enqueued jobs executed, {jobs.Duplicates} duplicates");
+        return result.Verdict switch
+        {
+            Verdict.Incomplete => Invariant($"{result.MeasureId} is incomplete, so it is no result: not every enqueued job ran ({measured})."),
+            Verdict.Fail => Invariant($"{result.MeasureId} failed: {measured}."),
+            _ => Invariant($"{result.MeasureId} passed: {measured}."),
+        };
+    }
+
+    private static void Row(StringBuilder text, string name, string value) =>
+        text.Append("| ").Append(Cell(name)).Append(" | ").Append(Cell(value)).Append(" |\n");
+
+    private static string Cell(string text) => text.Replace("|", "\\|", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);
+
+    private static string Number(double? value) => value is { } v ? v.ToString("0.###", CultureInfo.InvariantCulture) : "n/a";
+
+    private static string Value(object value) => value switch
+    {
+        double d => Number(d),
+        TimeSpan t => Invariant($"{t.TotalMilliseconds:0.###} ms"),
+        IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
+        _ => value.ToString() ?? string.Empty,
+    };
+
+    private static string Invariant(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
+}

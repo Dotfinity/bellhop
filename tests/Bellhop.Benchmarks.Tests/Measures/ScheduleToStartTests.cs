@@ -1,0 +1,197 @@
+using Bellhop.Benchmarks.Tests.Harness;
+using Bellhop.Jobs;
+using Bellhop.Storage;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Bellhop.Benchmarks.Tests.Measures;
+
+/// <summary>
+/// Schedule-to-start lag: jobs scheduled for known instants, each one's lag its handler's start minus its due instant,
+/// with PostgreSQL's LISTEN/NOTIFY, without notifications, and with Redis pub/sub.
+/// </summary>
+[Collection(Measurements.Name)]
+public sealed class ScheduleToStartTests
+{
+    // Each job is scheduled this long before it is due, from a loop that keeps pace with the due instants, so few jobs
+    // are stored at once and every one is stored as scheduled rather than enqueued.
+    private static readonly TimeSpan ScheduleAhead = TimeSpan.FromSeconds(1.5);
+    private static readonly TimeSpan FirstDueAfter = TimeSpan.FromSeconds(2);
+
+    [Fact]
+    [Trait("Req", "NFR-6")]
+    [Trait("Req", "TECH-123")]
+    public async Task DueJobOnPostgresWithNotifications_StartsWithin100MsAtTheMedian()
+    {
+        var run = BenchmarkRun.Begin();
+        var ct = BenchmarkRun.Ct;
+        await using var postgres = await PostgresScope.OpenAsync(run.Settings.RequirePostgres(), "lagnotify", ct);
+        var recorder = new ExecutionRecorder(BenchmarkRun.Time);
+        await using var node = await BenchNode.StartAsync(
+            b => b.UsePostgres(postgres.ConnectionString, o => o.Schema = postgres.Schema).AddWorker().AddJob<BenchJob, BenchJobHandler>(),
+            recorder,
+            cronRecorder: null,
+            ct);
+        await node.ProbeAsync(recorder, BenchNode.ProbeWait, ct);
+
+        await MeasureAsync(
+            run,
+            node,
+            recorder,
+            new Variant("NFR-6-postgres-notify", "Schedule-to-start lag, PostgreSQL with LISTEN/NOTIFY", "PostgreSQL, UsePostgres with LISTEN/NOTIFY", "LISTEN/NOTIFY"),
+            Bound.Below(100, "ms"),
+            postgres.Server(run.Settings),
+            ct);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-6")]
+    [Trait("Req", "TECH-123")]
+    public async Task DueJobOnPostgresWithoutNotifications_StartsWithinPollIntervalAtTheMedian()
+    {
+        var run = BenchmarkRun.Begin();
+        var ct = BenchmarkRun.Ct;
+        await using var postgres = await PostgresScope.OpenAsync(run.Settings.RequirePostgres(), "lagpoll", ct);
+
+        // The store comes from the public API on services of its own, which own and dispose it after the node stopped.
+        var storeServices = new ServiceCollection();
+        storeServices.AddLogging(BenchNode.ConfigureLogging);
+        storeServices.AddBellhop(b => b.UsePostgres(postgres.ConnectionString, o => o.Schema = postgres.Schema));
+        await using var storeProvider = storeServices.BuildServiceProvider();
+        var store = NotificationlessStore.Wrap(storeProvider.GetRequiredService<IJobStore>());
+
+        var recorder = new ExecutionRecorder(BenchmarkRun.Time);
+        await using var node = await BenchNode.StartAsync(
+            b => b.UseStore(store).AddWorker().AddJob<BenchJob, BenchJobHandler>(),
+            recorder,
+            cronRecorder: null,
+            ct);
+        await node.ProbeAsync(recorder, BenchNode.ProbeWait, ct);
+
+        await MeasureAsync(
+            run,
+            node,
+            recorder,
+            new Variant(
+                "NFR-6-postgres-poll",
+                "Schedule-to-start lag, PostgreSQL without notifications",
+                "PostgreSQL through UseStore, its wait for work never ending and PushNotifications not reported",
+                "none"),
+            Bound.Below(node.Options.PollInterval.TotalMilliseconds, "ms"),
+            postgres.Server(run.Settings),
+            ct);
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-6")]
+    [Trait("Req", "TECH-123")]
+    public async Task DueJobOnRedisWithPubSub_StartsWithin100MsAtTheMedian()
+    {
+        var run = BenchmarkRun.Begin();
+        var ct = BenchmarkRun.Ct;
+        await using var redis = await RedisScope.OpenAsync(run.Settings.RequireRedis(), ct);
+        var recorder = new ExecutionRecorder(BenchmarkRun.Time);
+        await using var node = await BenchNode.StartAsync(
+            b => b.UseRedis(redis.ConnectionString, o => o.KeyPrefix = redis.KeyPrefix).AddWorker().AddJob<BenchJob, BenchJobHandler>(),
+            recorder,
+            cronRecorder: null,
+            ct);
+
+        // The first worker on a new key prefix holds claims for one LeaseDuration while it seeds the store's generation
+        // marker, so the probe may wait that long before it can run.
+        await node.ProbeAsync(recorder, BenchNode.ProbeWait + node.Options.LeaseDuration, ct);
+
+        await MeasureAsync(
+            run,
+            node,
+            recorder,
+            new Variant("NFR-6-redis-pubsub", "Schedule-to-start lag, Redis with pub/sub wake-ups", "Redis, UseRedis with pub/sub wake-ups", "Redis pub/sub"),
+            Bound.Below(100, "ms"),
+            redis.Server(run.Settings),
+            ct);
+    }
+
+    private static async Task MeasureAsync(
+        BenchmarkRun run, BenchNode node, ExecutionRecorder recorder, Variant variant, Bound bound, ServerInfo server, CancellationToken ct)
+    {
+        var time = BenchmarkRun.Time;
+        var sizes = run.Sizes;
+        var count = sizes.ScheduleJobs;
+        var start = time.GetUtcNow();
+        var due = Enumerable.Range(0, count).Select(i => start + FirstDueAfter + (i * sizes.ScheduleSpacing)).ToArray();
+
+        var minimumLead = await ScheduleAllAsync(node.Client, due, ct);
+        await recorder.WaitForExecutedAsync(0, count, Until(due[^1]) + sizes.OutstandingWait, ct);
+        var options = node.OptionsInForce(variant.Store);
+        var storeClockOffset = await node.StoreClockOffsetAsync(ct);
+        await node.StopAsync(ct);
+
+        var executions = recorder.Executions(0, count);
+        var lags = Enumerable.Range(sizes.ScheduleWarmUp, count - sizes.ScheduleWarmUp)
+            .Where(i => executions.ContainsKey(i))
+            .Select(i => (executions[i].StartedAt - due[i]).TotalMilliseconds)
+            .ToList();
+        var distribution = lags.Count > 0 ? Distribution.Of(lags) : null;
+
+        await run.CompleteAsync(
+            new MeasureResult
+            {
+                MeasureId = variant.MeasureId,
+                Requirement = "NFR-6",
+                Title = variant.Title,
+                Mode = run.ModeName,
+                StartedAt = run.StartedAt,
+                EndedAt = time.GetUtcNow(),
+                Statistic = "p50 schedule-to-start lag",
+                Value = distribution?.P50,
+                Unit = "ms",
+                Bound = bound,
+                Distribution = distribution,
+                DistributionUnit = "ms",
+                Jobs = recorder.Tally(0, count),
+                WarmUp = sizes.ScheduleWarmUp,
+                Samples = lags.Count,
+                Options = options,
+                Details = new Dictionary<string, object>(StringComparer.Ordinal)
+                {
+                    ["notifications"] = variant.Notifications,
+                    ["dueSpacingMs"] = sizes.ScheduleSpacing.TotalMilliseconds,
+                    ["scheduledAheadMs"] = ScheduleAhead.TotalMilliseconds,
+                    ["minimumScheduleLeadMs"] = minimumLead.TotalMilliseconds,
+                    ["storeClockAheadMs"] = storeClockOffset.TotalMilliseconds,
+                },
+                Machine = run.Machine,
+                Server = server,
+            },
+            ct);
+    }
+
+    /// <summary>
+    /// Schedules job i for <paramref name="due"/>[i], each <see cref="ScheduleAhead"/> before it is due; returns the
+    /// smallest time left between a schedule call's return and its due instant.
+    /// </summary>
+    private static async Task<TimeSpan> ScheduleAllAsync(IJobClient client, DateTimeOffset[] due, CancellationToken ct)
+    {
+        var time = BenchmarkRun.Time;
+        var minimumLead = TimeSpan.MaxValue;
+        for (var i = 0; i < due.Length; i++)
+        {
+            await Task.Delay(Until(due[i] - ScheduleAhead), time, ct);
+            await client.ScheduleAsync(new BenchJob(i), due[i], ct: ct);
+            var lead = due[i] - time.GetUtcNow();
+            if (lead < minimumLead)
+            {
+                minimumLead = lead;
+            }
+        }
+
+        return minimumLead;
+    }
+
+    private static TimeSpan Until(DateTimeOffset instant)
+    {
+        var left = instant - BenchmarkRun.Time.GetUtcNow();
+        return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+    }
+
+    private sealed record Variant(string MeasureId, string Title, string Store, string Notifications);
+}

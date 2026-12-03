@@ -28,6 +28,7 @@
   <Folder Name="/tests/">
     <Project Path="tests/Bellhop.Acceptance.Tests/Bellhop.Acceptance.Tests.csproj" />
     <Project Path="tests/Bellhop.Analyzers.Tests/Bellhop.Analyzers.Tests.csproj" />
+    <Project Path="tests/Bellhop.Benchmarks.Tests/Bellhop.Benchmarks.Tests.csproj" />
     <Project Path="tests/Bellhop.BuildTooling.Sample/Bellhop.BuildTooling.Sample.csproj" />
     <Project Path="tests/Bellhop.BuildTooling.Tests/Bellhop.BuildTooling.Tests.csproj" />
     <Project Path="tests/Bellhop.Dashboard.Tests/Bellhop.Dashboard.Tests.csproj" />
