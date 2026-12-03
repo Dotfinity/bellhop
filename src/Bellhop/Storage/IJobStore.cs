@@ -2066,11 +2066,11 @@ public interface IJobStore : IJobIndex
     /// key hash, creator, dashboard, creation time and expiry exactly as given. The key itself never reaches the store.
     /// </summary>
     /// <remarks>
-    /// A name and a key hash are each held by one key of the namespace, whatever its state and whichever dashboard it was
-    /// created on: a revoked or expired key keeps both, so "apikey:" and a name always mean the one key. The dashboard is
-    /// kept, not checked against other keys; the dashboard decides from it where the key authenticates. The check and the write are one atomic step against every
-    /// other call, so of several calls with one name or one hash, from any nodes, exactly one stores its key. Keys are
-    /// never removed, also not by retention.
+    /// A name and a key hash are each held by one key of the namespace, whatever its state and whichever dashboard it
+    /// was created on: a revoked or expired key keeps both, so "apikey:" and a name always mean the one key. The
+    /// dashboard is kept, not checked against other keys; the dashboard decides from it where the key authenticates.
+    /// The check and the write are one atomic step against every other call, so of several calls with one name or one
+    /// hash, from any nodes, exactly one stores its key. Keys are never removed, also not by retention.
     /// </remarks>
     /// <param name="key">The key's record.</param>
     /// <param name="ct">Cancels the call.</param>

@@ -17,8 +17,8 @@ namespace Bellhop.PostgreSql;
 /// <para>
 /// The namespace is the parameter <c>@namespace</c>, which the store gives every command, so one text serves every
 /// namespace. Jobs, batches, index entries, recurring jobs with their occurrences, outcomes and misses, nodes and
-/// dashboard API keys are read and written within it; queues, the maintenance pause and throttles are the whole store's, so a queue's limit and
-/// a concurrency key's Max count the processing jobs of every namespace.
+/// dashboard API keys are read and written within it; queues, the maintenance pause and throttles are the whole
+/// store's, so a queue's limit and a concurrency key's Max count the processing jobs of every namespace.
 /// </para>
 /// </remarks>
 internal sealed class StoreSql
