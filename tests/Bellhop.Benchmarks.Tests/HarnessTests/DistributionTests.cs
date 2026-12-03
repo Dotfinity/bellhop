@@ -6,9 +6,6 @@ public sealed class DistributionTests
 {
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-5")]
-    [Trait("Req", "NFR-6")]
-    [Trait("Req", "NFR-9")]
     public void Of_OddCount_MedianIsTheMiddleValue()
     {
         var distribution = Distribution.Of([5.0, 1.0, 3.0]);
@@ -18,9 +15,6 @@ public sealed class DistributionTests
 
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-5")]
-    [Trait("Req", "NFR-6")]
-    [Trait("Req", "NFR-9")]
     public void Of_EvenCount_MedianIsTheMeanOfTheTwoMiddleValues()
     {
         var distribution = Distribution.Of([4.0, 1.0, 3.0, 2.0]);

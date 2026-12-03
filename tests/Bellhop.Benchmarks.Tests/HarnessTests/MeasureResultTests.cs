@@ -6,7 +6,6 @@ public sealed class MeasureResultTests
 {
     [Theory]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-5")]
     [InlineData(10, 1.999, Verdict.Pass)]
     [InlineData(10, 2.0, Verdict.Fail)]
     [InlineData(9, 1.0, Verdict.Incomplete)]

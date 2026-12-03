@@ -14,7 +14,6 @@ public sealed class CronAccountingTests
 
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-8")]
     public void Account_EveryInstantStartedWithinTheBound_IsAllOnTime()
     {
         for (var second = 0; second < 10; second++)
@@ -31,7 +30,6 @@ public sealed class CronAccountingTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-8")]
     [InlineData(-2_000_000L, true)]
     [InlineData(0L, true)]
     [InlineData(9_999_999L, true)]
@@ -51,7 +49,6 @@ public sealed class CronAccountingTests
 
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-8")]
     public void Account_InstantWithNoOccurrence_IsMissingAndStaysInTheCount()
     {
         for (var second = 0; second < 10; second++)
@@ -71,7 +68,6 @@ public sealed class CronAccountingTests
 
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-8")]
     public void Account_SkippedOccurrence_IsMissing()
     {
         Occur(0, startedAfter: TimeSpan.FromMilliseconds(50));
@@ -91,7 +87,6 @@ public sealed class CronAccountingTests
 
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-8")]
     public void Account_OccurrenceWhoseJobNeverRan_IsNotRunAndMakesTheRunIncomplete()
     {
         for (var second = 0; second < 10; second++)
@@ -109,7 +104,6 @@ public sealed class CronAccountingTests
 
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-8")]
     public void Account_WindowOnWholeSeconds_IncludesItsStartAndExcludesItsEnd()
     {
         for (var second = -1; second <= 5; second++)
@@ -124,7 +118,6 @@ public sealed class CronAccountingTests
 
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-8")]
     public void Account_WindowStartingWithinASecond_BeginsAtTheNextWholeSecond()
     {
         for (var second = 0; second <= 6; second++)
@@ -140,7 +133,6 @@ public sealed class CronAccountingTests
 
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-8")]
     public void Account_OneOccurrenceStandingForSeveralMissedInstants_CountsTheOlderInstantsMissing()
     {
         Occur(0, startedAfter: TimeSpan.FromMilliseconds(50));
@@ -157,7 +149,6 @@ public sealed class CronAccountingTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-8")]
     [InlineData(10, 0, 99.0, Verdict.Pass)]
     [InlineData(11, 0, 98.9, Verdict.Fail)]
     [InlineData(0, 10, 99.0, Verdict.Pass)]
@@ -187,7 +178,6 @@ public sealed class CronAccountingTests
 
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-8")]
     public void Account_EveryInstantMissing_IsZeroPercentAndFailsRatherThanIncomplete()
     {
         var accounting = AccountSeconds(0, 5);
@@ -234,7 +224,6 @@ public sealed class CronAccountingTests
 
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-8")]
     public void Account_TwoJobsForOneInstant_CountsBothAndTakesTheEarlierStart()
     {
         Occur(0, startedAfter: TimeSpan.FromMilliseconds(1_500));

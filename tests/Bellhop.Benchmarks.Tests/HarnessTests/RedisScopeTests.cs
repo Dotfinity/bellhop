@@ -6,7 +6,6 @@ public sealed class RedisScopeTests
 {
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-9")]
     public void ReadVersion_RedisServer_IsRedisWithItsVersion()
     {
         var info = Info(("redis_version", "7.4.1"), ("redis_mode", "standalone"), ("os", "Linux 6.8.0 x86_64"));
@@ -16,7 +15,6 @@ public sealed class RedisScopeTests
 
     [Fact]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-9")]
     public void ReadVersion_ValkeyServer_IsValkeyWithItsVersionAndTheRedisVersionItReports()
     {
         var info = Info(("redis_version", "7.2.4"), ("server_name", "valkey"), ("valkey_version", "8.0.1"));

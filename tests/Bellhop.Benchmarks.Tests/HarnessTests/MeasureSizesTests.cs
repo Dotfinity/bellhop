@@ -18,7 +18,6 @@ public sealed class MeasureSizesTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-6")]
     [MemberData(nameof(MeasuringModes))]
     public void For_MeasuringMode_SpacesDueInstantsByNoDivisorOfASecond(BenchmarkMode mode)
     {
@@ -29,7 +28,6 @@ public sealed class MeasureSizesTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-6")]
     [MemberData(nameof(MeasuringModes))]
     public void For_MeasuringMode_LeavesScheduledJobsAfterTheWarmUp(BenchmarkMode mode)
     {

@@ -8,7 +8,6 @@ public sealed class VerdictsTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-5")]
     [InlineData(1.999, Verdict.Pass)]
     [InlineData(2.0, Verdict.Fail)]
     [InlineData(2.001, Verdict.Fail)]
@@ -19,7 +18,6 @@ public sealed class VerdictsTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-6")]
     [InlineData(99.999, Verdict.Pass)]
     [InlineData(100.0, Verdict.Fail)]
     [InlineData(250.0, Verdict.Fail)]
@@ -30,7 +28,6 @@ public sealed class VerdictsTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-6")]
     [InlineData(null, 999.0, Verdict.Pass)]
     [InlineData(null, 1_000.0, Verdict.Fail)]
     [InlineData(250.0, 249.9, Verdict.Pass)]
@@ -51,7 +48,6 @@ public sealed class VerdictsTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-7")]
     [InlineData(999.999, Verdict.Fail)]
     [InlineData(1_000.0, Verdict.Pass)]
     [InlineData(4_200.0, Verdict.Pass)]
@@ -62,7 +58,6 @@ public sealed class VerdictsTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-8")]
     [InlineData(98.999, Verdict.Fail)]
     [InlineData(99.0, Verdict.Pass)]
     [InlineData(100.0, Verdict.Pass)]
@@ -73,7 +68,6 @@ public sealed class VerdictsTests
 
     [Theory]
     [Trait("Req", "TECH-123")]
-    [Trait("Req", "NFR-9")]
     [InlineData(19.999, Verdict.Pass)]
     [InlineData(20.0, Verdict.Fail)]
     public void Judge_RedisEnqueueToStartMedianAgainst20Ms_PassesOnlyStrictlyBelow(double medianMs, Verdict expected)
