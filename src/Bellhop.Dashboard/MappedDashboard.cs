@@ -301,13 +301,17 @@ internal sealed class MappedDashboard : IMappedDashboard
             return;
         }
 
-        if (needs == DashboardPermission.Operate && settings.ReadOnly)
+        var rules = DashboardAccessRules.For(protection, settings);
+
+        // With API keys accepted, the endpoints' marker keeps the host's authorization middleware from challenging or
+        // forbidding first, so where it would have, the requirement is judged before the read-only refusal.
+        var readOnlyAfterRequirement = settings.ApiKeys && rules.HasRequirement && !protection.AllowAnonymous;
+        if (needs == DashboardPermission.Operate && settings.ReadOnly && !readOnlyAfterRequirement)
         {
             await RefuseAsync(context, ReadOnlyRefusal).ConfigureAwait(false);
             return;
         }
 
-        var rules = DashboardAccessRules.For(protection, settings);
         var permission = rules.AnonymousGrant;
 
         // Another host name may be an attacker's, rebound in DNS to this host: the browser then counts the attacker's
@@ -348,6 +352,12 @@ internal sealed class MappedDashboard : IMappedDashboard
             {
                 failed = result;
             }
+        }
+
+        if (needs == DashboardPermission.Operate && settings.ReadOnly && failed is null)
+        {
+            await RefuseAsync(context, ReadOnlyRefusal).ConfigureAwait(false);
+            return;
         }
 
         if (permission < needs)
