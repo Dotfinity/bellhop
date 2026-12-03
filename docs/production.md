@@ -167,6 +167,75 @@ The nodes page lists every node of the application's namespace that sent a heart
 - **Live.** The page reads the nodes over a stream of its own, `GET {path}/api/nodes/events`, which the server reads from the store once per `NodeSampleInterval`; where streams do not work it reads `GET {path}/api/nodes` as often instead. Each update reads the whole day of samples, about 5,760 per node at the default interval, for each open page, so with many nodes keep the page closed when you are not using it, and do not lower `NodeSampleInterval` for the page alone.
 - **Retention.** Worker nodes remove samples taken more than `NodeSampleRetention` ago (7 days by default) with retention cleanup, about once a minute. While no worker node runs, no sample is removed. Sample times are each node's own clock. At the defaults the store keeps about 40,000 samples per node, a row each on the SQL stores and an entry in one hash and one sorted set per namespace on Redis; a 1-second interval keeps fifteen times as many. An application whose nodes all run without the worker, such as one on the in-memory store, never removes its samples.
 
+## Launching jobs
+
+The dashboard's **Launch** page creates a job of any type the node serving the dashboard registers with `AddBellhop` (`AddJob`, `AddJobsFromAssemblyContaining` or `AddHttpJobs`): every registered type is offered, with no attribute or switch to opt in. Launching is an operate action: a viewer sees the page but cannot launch, and a `.ReadOnly()` dashboard refuses every launch. A node that maps only the dashboard launches too, since the dashboard writes through the store and a worker on the same store runs the job; it must still register the job type, as the form is built from it.
+
+The form comes from the payload record and its DataAnnotations:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/SendReport.cs#launch-job -->
+```csharp
+public enum ReportFormat
+{
+    Pdf,
+    Csv,
+}
+
+[JobName("send-report")]
+public sealed record SendReport(
+    [Display(Name = "Report title")][Required][StringLength(80)] string Title,
+    [Display(Name = "Send to")][Required][EmailAddress] string Recipient,
+    [Range(1, 10)] int Copies,
+    ReportFormat Format,
+    DateTimeOffset? NotBefore,
+    [Sensitive] string? ShareToken) : IJob;
+```
+
+- **Labels and rules**: `[Display]` gives a field its label and description; `[Required]`, `[Range]`, `[StringLength]`, `[MinLength]`, `[MaxLength]` and `[Length]` its rules; `[DataType]`, `[EmailAddress]` and `[Url]` the kind of input (date, time, email, URL, password or multi-line text); `[Sensitive]` a password input. Attributes on a positional record's parameters count as on its properties.
+- **Shapes**: an enum is a choice of its values; a `DateTimeOffset` is a date, a time and a time zone, sent with that zone's offset; a `DateTime` is sent without an offset; a nullable field can be left empty; a nested record is a group of fields; a collection has items to add and remove. A dictionary, or a shape the form cannot show, is a JSON field.
+- **The schema** is the type's JSON schema (draft 2020-12), from the System.Text.Json metadata of the node's serializer, at `GET /jobs/api/launch`. With a `JsonSerializerContext`, include every job type in it: a type it leaves out is launched from JSON text (Debug event 3019).
+
+An operator chooses how to launch:
+
+- **Run now** enqueues the job.
+- **Schedule for** schedules it for a date and a time in an IANA time zone, such as `Europe/Berlin`, or `UTC`. A time the zone skips at a daylight-saving change runs at the end of the gap, and a time it repeats at its first instance, as recurring jobs read them. A time that is not later than now is refused: choose Run now instead.
+- **Make recurring** adds a runtime-defined recurring job with a name, a schedule (a cron expression, or `@every` and an interval), and UTC or local time in a zone. Every policy takes its default, and the next run is computed from now. A name already used in code, configuration or at runtime is refused, and nothing changes; edit, pause and trigger it from the recurring page.
+
+The server decides. It reads the payload with the node's serializer and checks every DataAnnotations rule, on each field, in nested records, in the items of collections and in the values of dictionaries, before anything is created, so a script that posts to `POST /jobs/api/launch` directly gets the same answer as the page: 400 with `errors`, each refused field's path with why, and nothing created. Rules on a type rather than a field, and `IValidatableObject`, are not run. No answer or log entry quotes a value of the payload: a `[Sensitive]` field's error is the rule's own text, and the audit log names the job type and what was created. An HTTP job that carries credentials, in an `Authorization`, `Proxy-Authorization` or `Cookie` header or in its URL, is refused like one created in code; put them on a named HttpClient registration. A payload larger than `PayloadHardLimit` is refused with 413.
+
+A script launches with an operate API key:
+
+```json
+{ "jobName": "send-report", "mode": "schedule", "date": "2026-12-24", "time": "09:00", "timeZone": "Europe/Berlin",
+  "payload": { "Title": "Year end", "Recipient": "finance@example.com", "Copies": 1, "Format": 0 } }
+```
+
+The payload's property names are the ones the node's serializer writes, as the schema gives them.
+
+**Who launched what.** A job launched from the dashboard carries the parameter `Bellhop.LaunchedBy` (`JobParameters.LaunchedByKey`), the launcher's principal name as a JSON string: the signed-in user's name, `apikey:` and the key's name, or `anonymous` on an open Development dashboard. Enqueue middleware sees it in `ctx.Parameters`, and the job's page shows it with the other parameters. A recurring job has no parameters, so its runs do not carry it; its launch record keeps the name. The page lists the newest 100 launches, with who launched which job or recurring job, and when, from every node and dashboard over the store; the store keeps the newest 1000 of each namespace. A launch stays listed after its job is deleted or removed by retention, and a refused launch is never listed. When the store cannot record a launch, the launch is made all the same, the answer says it was not recorded, and the node logs warning 3020.
+
+### Custom launch editors
+
+Where the generated form does not suit a type, `AddLaunchEditor<TJob>(modulePath)` replaces it with an editor of the application's own, a JavaScript module the application serves on the dashboard's origin:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/LaunchEditors.cs#launch-editor -->
+```csharp
+builder.Services.AddBellhop(bellhop => bellhop.AddJob<SendReport, SendReportHandler>());
+
+var app = builder.Build();
+app.UseStaticFiles();
+app.MapBellhopDashboard("/jobs")
+    .RequireAuthorization("Operators")
+    .AddLaunchEditor<SendReport>("/js/send-report-editor.js");
+```
+
+- **The module** default-exports `mount(element, context)`. The page calls it with the element to render into and a context of `jobName`, `schema` (the payload's JSON schema, or null), `value` (the payload so far), `setValue(value)`, which the editor calls with the payload whenever it changes, and `disabled`, true when the request may not launch. `mount` may return a function the page calls to clean up. Where the module fails to load, the page says so and shows the generated form.
+- **The path** is on the dashboard's origin: it starts with `/`, not `//`, and holds no white space. The dashboard's content security policy runs scripts from its own origin only, and the module runs with the operator's rights, so serve it from the application, never from a place users can upload to.
+- **The rules still hold**: the editor's payload goes through the same `POST /jobs/api/launch`, which the server checks as any other.
+- **Other types** keep the generated form. `AddLaunchEditor` throws for a type the node does not register, for a second editor of one type on one dashboard, and once the host has started.
+
+Proved by `DashboardLaunchTests.TheLaunchPage_OffersEveryRegisteredJobType_ByName_WithTheSchemaOfItsPayload`, `DashboardLaunchTests.RunNow_EnqueuesOneJobWithThePayloadEntered_AndTheOperatorsName_AndListsTheLaunch`, `DashboardLaunchTests.ScheduleFor_SchedulesTheJobForTheInstant_TheSameWallClockInTwoZonesGivingOneInstant`, `DashboardLaunchTests.ScheduleFor_ATimeTheZoneSkips_RunsAtTheGapsEnd_AndOneNotInTheFuture_Is400CreatingNothing`, `DashboardLaunchTests.MakeRecurring_AddsARuntimeRecurringJobWithThePayload_RunningFromNow_AndListsWhoLaunchedIt`, `DashboardLaunchTests.ValuesThatBreakThePayloadsRules_Are400WithTheErrorsAtTheirFields_AndNothingIsCreated`, `DashboardLaunchTests.AnHttpJobWithCredentials_IsRejectedPointingToNamedClients_AndNothingIsStored`, `DashboardLaunchTests.AViewer_AReadOnlyDashboard_AndAnAnonymousViewerOutsideDevelopment_CannotLaunch`, `DashboardLaunchTests.TheNameStored_IsTheUsersName_ApikeyAndTheKeysName_OrAnonymousOnAnOpenDevelopmentDashboard`, `DashboardLaunchTests.ALaunchTheStoreFailsToRecord_IsStillMade_Answers200NotRecorded_AndLogsAWarning`, `LaunchSchemaTests.EachField_CarriesTheLabelAndRulesOfItsAnnotations_OnAPositionalParameterOrAProperty`, `LaunchPayloadValidatorTests.ARuleThatQuotesTheValue_IsShownWithItsOwnText_ButNeverForASensitiveMember` and `DashboardLaunchEditorTests.ARegisteredEditor_IsNamedForItsJobTypeOnly_AndEveryOtherTypeKeepsTheGeneratedForm`.
+
 ## PostgreSQL
 
 - Bellhop keeps its tables in a schema of its own, `bellhop` by default (`UsePostgres(connectionString, options => options.Schema = "jobs")` changes it), and nothing outside it.
