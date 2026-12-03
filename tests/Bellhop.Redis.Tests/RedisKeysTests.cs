@@ -274,6 +274,39 @@ public sealed class RedisKeysTests
         return names;
     }
 
+    [Theory]
+    [Trait("Req", "TECH-56")]
+    [InlineData("billing")]
+    [InlineData("team:ops")]
+    [InlineData("odd:{tag}%")]
+    [InlineData("%3A")]
+    [InlineData("index:tag:x")]
+    [InlineData("tag")]
+    public void TagOfEntry_OfATagIndexEntry_IsTheTagItFilesTheJobUnder(string tag)
+    {
+        RedisKeys.TagOfEntry(RedisKeys.IndexEntry(Bellhop.Storage.IJobIndex.TagIndex, tag)).Should().Be(tag);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-56")]
+    public void TagOfEntry_OfAnEntryOfAnyOtherIndex_IsNull_HoweverItsNameOrValueLooksLikeATag()
+    {
+        string[] entries =
+        [
+            RedisKeys.IndexEntry(Bellhop.Storage.IJobIndex.CorrelationIdIndex, "tag"),
+            RedisKeys.IndexEntry("tags", "billing"),
+            RedisKeys.IndexEntry("Tag", "billing"),
+            RedisKeys.IndexEntry("tag:x", "billing"),
+            RedisKeys.IndexEntry("x", "index:tag:billing"),
+            RedisKeys.QueueJobsEntry("index:tag:billing"),
+            RedisKeys.NameJobsEntry("tag"),
+            "jobs",
+            "index:tag",
+        ];
+
+        entries.Select(RedisKeys.TagOfEntry).Should().AllSatisfy(tag => tag.Should().BeNull(), "only an entry of the index 'tag' names a tag");
+    }
+
     private static object Sample(Type type) =>
         type == typeof(string) ? "mail"
         : type == typeof(int) ? 3
