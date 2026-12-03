@@ -102,13 +102,13 @@ internal sealed class RedisKeys
     public RedisKey Throttles => Shared("throttles");
 
     /// <summary>The channel the store publishes on when the processing controls may admit claims they refused.</summary>
-    public RedisChannel ControlsChannel => RedisChannel.Literal(_sharedPrefix + "controls");
+    public RedisChannel ControlsChannel => Channel(_sharedPrefix + "controls");
 
     /// <summary>The channel a store that has claimed nothing yet waits on: every enqueue of the namespace publishes on it.</summary>
-    public RedisChannel NamespaceChannel => RedisChannel.Literal(_namespacePrefix + "wake");
+    public RedisChannel NamespaceChannel => Channel(_namespacePrefix + "wake");
 
     /// <summary>The channel a store that claims from the queue waits on: every enqueue into it publishes on it.</summary>
-    public RedisChannel QueueChannel(string queue) => RedisChannel.Literal(_namespacePrefix + QueueWakeRest(queue));
+    public RedisChannel QueueChannel(string queue) => Channel(_namespacePrefix + QueueWakeRest(queue));
 
     /// <summary>The channel name of <see cref="QueueChannel"/>, as a script gets it.</summary>
     public string QueueChannelName(string queue) => _namespacePrefix + QueueWakeRest(queue);
@@ -353,6 +353,10 @@ internal sealed class RedisKeys
 
     /// <summary>A store-wide key: the prefix, the shared hash tag, a colon, then <paramref name="rest"/>.</summary>
     public RedisKey Shared(string rest) => _sharedPrefix + rest;
+
+    // StackExchange.Redis sends a literal channel's SUBSCRIBE to any primary of a Cluster; key routing sends it, still
+    // as a classic SUBSCRIBE, to the primary that owns the shared hash tag's slot, which holds every key of the store.
+    private static RedisChannel Channel(string name) => RedisChannel.Literal(name).WithKeyRouting();
 
     /// <summary>
     /// The hash tag Redis Cluster hashes a key by: the text between the first <c>{</c> and the first <c>}</c> after it,

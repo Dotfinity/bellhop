@@ -47,7 +47,7 @@ public sealed class RedisTargetTests(RedisServer server)
         var options = ConfigurationOptions.Parse(server.ConnectionString);
         options.ClientName = $"bellhop-tests-target-{Guid.NewGuid():N}";
         await using var store = await ConnectionMultiplexer.ConnectAsync(options);
-        var channel = RedisChannel.Literal($"bt-{Guid.NewGuid():N}:{{_shared}}{{default}}:wake");
+        var channel = new RedisKeys($"bt-{Guid.NewGuid():N}:", "default").NamespaceChannel;
 
         await store.GetSubscriber().SubscribeAsync(channel, (_, _) => { });
 

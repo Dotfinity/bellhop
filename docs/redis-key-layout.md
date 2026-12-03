@@ -217,6 +217,8 @@ The store publishes on these channels and its nodes subscribe to them, with SUBS
 
 A node subscribes to the wake channels of the queues it has claimed from, or, until its first claim, to its namespace's, and to the controls channel.
 
+Every channel carries the `{_shared}` hash tag, so on a Redis Cluster a node sends its SUBSCRIBE and PUBLISH to the primary that holds the store's keys, as it does its scripts, rather than to whichever primary the client picks.
+
 ## Notifications for SQL stores
 
 `UseRedisNotifications` adds Redis wake-ups to a store that keeps its jobs elsewhere, such as the PostgreSQL, SQL Server or SQLite store. It uses two of the channels above, under its own `KeyPrefix` (`bellhop:` by default) and the node's namespace, and every node subscribes to both:
