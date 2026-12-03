@@ -15,8 +15,10 @@ namespace Bellhop.Nodes;
 /// <para>
 /// Every worker node runs it at once, with no leader: the store moves each due job, and starts each waiting
 /// occurrence, in one atomic step against its own clock, so each is promoted or started exactly once. It runs right
-/// away and then every PollInterval, and again at once after a full batch. The node's clock only paces it; whether a
-/// job is due is the store's decision.
+/// away, and again at once after a full batch. Otherwise it runs again at the next due time the store reported within a
+/// PollInterval of the pass, no sooner than <see cref="MinimumWait"/> after it and at most a PollInterval after it. A
+/// job scheduled after a pass, for a time before that wait ends, is found by the next pass, up to a PollInterval late.
+/// The node's clock only paces it; whether a job is due is the store's decision.
 /// </para>
 /// <para>
 /// The two steps fail apart: a failing promotion does not hold back waiting occurrences, nor the other way round, and
@@ -35,6 +37,11 @@ internal sealed class PromotionDuty(
     public const int BatchSize = 1000;
 
     public static readonly TimeSpan RepeatedWarningInterval = FailureStreak.RepeatedWarningInterval;
+
+    // Due times are per job and unbounded, so without a floor dense ones would make a node pass far more often than once
+    // per PollInterval. This bounds it to 20 passes a second per node, well inside a 100 ms median lag; a shorter
+    // PollInterval is the floor instead.
+    public static readonly TimeSpan MinimumWait = TimeSpan.FromMilliseconds(50);
 
     private StopSignal? _stopping;
     private Task? _loop;
@@ -86,14 +93,18 @@ internal sealed class PromotionDuty(
     private async Task RunAsync(IJobStore store, CancellationToken stopping)
     {
         var interval = options.Value.PollInterval;
+        var floor = interval < MinimumWait ? interval : MinimumWait;
         var failures = new FailureStreak(time);
         var occurrenceFailures = new FailureStreak(time);
         while (!stopping.IsCancellationRequested)
         {
             var fullBatch = false;
+            TimeSpan? nextDueIn = null;
             try
             {
-                fullBatch = await PromoteAsync(store, interval, stopping).ConfigureAwait(false);
+                var promotion = await PromoteAsync(store, interval, stopping).ConfigureAwait(false);
+                fullBatch = promotion.Promoted.Count >= BatchSize;
+                nextDueIn = promotion.NextDueIn;
                 health.Promotion.PassSucceeded();
                 if (failures.Succeeded() is > 0 and var failedPasses)
                 {
@@ -148,7 +159,8 @@ internal sealed class PromotionDuty(
 
             try
             {
-                await Task.Delay(interval, time, stopping).ConfigureAwait(false);
+                var wait = DueWait.For(nextDueIn, interval);
+                await Task.Delay(wait < floor ? floor : wait, time, stopping).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
@@ -157,18 +169,17 @@ internal sealed class PromotionDuty(
         }
     }
 
-    /// <returns>Whether a full batch moved, so more jobs may be due now.</returns>
-    private async Task<bool> PromoteAsync(IJobStore store, TimeSpan interval, CancellationToken stopping)
+    /// <summary>Promotes one batch, looking a PollInterval ahead for the next due job.</summary>
+    private async Task<JobPromotion> PromoteAsync(IJobStore store, TimeSpan interval, CancellationToken stopping)
     {
         var promotion = await store.PromoteDueJobsAsync(BatchSize, interval, node.Id, stopping).ConfigureAwait(false)
             ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no result from PromoteDueJobsAsync; it must return the jobs it moved.");
-        var promoted = promotion.Promoted;
-        if (promoted.Count > 0)
+        if (promotion.Promoted.Count > 0)
         {
-            BellhopLog.JobsPromoted(logger, promoted.Count);
+            BellhopLog.JobsPromoted(logger, promotion.Promoted.Count);
         }
 
-        return promoted.Count >= BatchSize;
+        return promotion;
     }
 }
