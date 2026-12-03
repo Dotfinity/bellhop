@@ -3,6 +3,7 @@ import { ActionButton } from "@/components/action-button";
 import { ActionMessageView } from "@/components/action-message";
 import { ConfirmPrompt } from "@/components/confirm-prompt";
 import { OperateNote } from "@/components/operate-note";
+import { TextLink } from "@/components/text-link";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,19 +13,21 @@ import { fieldBorder, selectClass } from "@/lib/field-styles";
 import { apiKeyScopeLabel, apiKeyStateLabel, formatUtc, fromUtcInput } from "@/lib/format";
 import { canManageApiKeys, canOperate, createApiKey, revokeApiKey, type CreatedApiKey } from "@/lib/operate";
 import { useRefreshed } from "@/lib/refreshed";
+import { apiKeysHash } from "@/lib/routes";
 import { useAccess } from "@/lib/use-access";
 import { useAction } from "@/lib/use-action";
 import { useReread } from "@/lib/use-reread";
 import { cn } from "@/lib/utils";
 
-// The dashboard's API keys, in the order the server lists them, with the create and revoke actions. A new key is
-// shown once, from this page's state only: nothing stores it, and leaving the page or dismissing it drops it.
-// The list is read on entry and after each action, not as the overview changes: reading it marks expired keys, a
-// write to the store.
-export function ApiKeysPage() {
+// The dashboard's API keys, a page at a time in the order the server lists them, with the create and revoke actions.
+// A new key is shown once, from this page's state only: nothing stores it, and leaving the page or dismissing it drops
+// it. The list is read on entry and after each action, not as the overview changes: reading it marks expired keys, a
+// write to the store. A page is the store's, of every dashboard's keys, so it can list fewer, none even, while more
+// follow.
+export function ApiKeysPage({ after }: { after: string | undefined }) {
   const [key, reread] = useReread("");
   const access = useAccess();
-  const { data, error, loading } = useRefreshed(apiKeysUrl, fetchApiKeys, key);
+  const { data, error, loading } = useRefreshed(apiKeysUrl(after), fetchApiKeys, key);
   const manage = canManageApiKeys(access);
   const accepted = data?.apiKeys ?? access?.apiKeys ?? true;
 
@@ -56,32 +59,56 @@ export function ApiKeysPage() {
             Loading…
           </p>
         )
-      ) : data.keys.length === 0 ? (
-        <p role="status" data-testid="api-keys-empty" className="text-sm text-muted-foreground">
-          No API key is stored.
-        </p>
       ) : (
-        <Table data-testid="api-keys-table">
-          <TableCaption className="sr-only">API keys, with their scope, state and expiry</TableCaption>
-          <TableHeader>
-            <TableRow>
-              <TableHead scope="col">Name</TableHead>
-              <TableHead scope="col">Scope</TableHead>
-              <TableHead scope="col">State</TableHead>
-              <TableHead scope="col">Created by</TableHead>
-              <TableHead scope="col">Created at</TableHead>
-              <TableHead scope="col">Expires at</TableHead>
-              {manage && <TableHead scope="col">Actions</TableHead>}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {data.keys.map((apiKey) => (
-              <KeyRow key={apiKey.name} apiKey={apiKey} manage={manage} onDone={reread} />
-            ))}
-          </TableBody>
-        </Table>
+        <>
+          {data.keys.length === 0 ? (
+            <p role="status" data-testid="api-keys-empty" className="text-sm text-muted-foreground">
+              {data.next !== null
+                ? "This page holds no key of this dashboard; the next may."
+                : after === undefined
+                  ? "No API key is stored."
+                  : "No more API keys follow."}
+            </p>
+          ) : (
+            <KeyTable keys={data.keys} manage={manage} onDone={reread} />
+          )}
+          {(after !== undefined || data.next !== null) && (
+            <div role="group" aria-label="Pages of API keys" className="flex flex-wrap gap-4 text-sm">
+              {after !== undefined && <TextLink href={apiKeysHash()}>First page</TextLink>}
+              {data.next !== null && (
+                <TextLink href={apiKeysHash(data.next)} data-testid="api-keys-next">
+                  Next page
+                </TextLink>
+              )}
+            </div>
+          )}
+        </>
       )}
     </>
+  );
+}
+
+function KeyTable({ keys, manage, onDone }: { keys: ApiKey[]; manage: boolean; onDone: () => void }) {
+  return (
+    <Table data-testid="api-keys-table">
+      <TableCaption className="sr-only">API keys, with their scope, state and expiry</TableCaption>
+      <TableHeader>
+        <TableRow>
+          <TableHead scope="col">Name</TableHead>
+          <TableHead scope="col">Scope</TableHead>
+          <TableHead scope="col">State</TableHead>
+          <TableHead scope="col">Created by</TableHead>
+          <TableHead scope="col">Created at</TableHead>
+          <TableHead scope="col">Expires at</TableHead>
+          {manage && <TableHead scope="col">Actions</TableHead>}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {keys.map((apiKey) => (
+          <KeyRow key={apiKey.name} apiKey={apiKey} manage={manage} onDone={onDone} />
+        ))}
+      </TableBody>
+    </Table>
   );
 }
 

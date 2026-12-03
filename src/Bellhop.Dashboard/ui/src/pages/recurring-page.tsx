@@ -28,15 +28,15 @@ import { type Action, type ActionMessage, useAction } from "@/lib/use-action";
 import { useLastAction } from "@/lib/use-last-action";
 import { useReread } from "@/lib/use-reread";
 import { useRefreshed } from "@/lib/refreshed";
-import { recurringJobHash } from "@/lib/routes";
+import { recurringHash, recurringJobHash } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
-// The recurring jobs in the store, with their next runs in each job's own time zone, the last outcome, and the
-// trigger, pause, resume and edit actions.
-export function RecurringPage({ refresh }: { refresh: string }) {
+// The recurring jobs in the store, a page at a time in name order, with their next runs in each job's own time zone,
+// the last outcome, and the trigger, pause, resume and edit actions.
+export function RecurringPage({ after, refresh }: { after: string | undefined; refresh: string }) {
   const [key, reread] = useReread(refresh);
   const access = useAccess();
-  const { data, error, loading } = useRefreshed(recurringUrl, fetchRecurring, key);
+  const { data, error, loading } = useRefreshed(recurringUrl(after), fetchRecurring, key);
   const operate = canOperate(access);
   const [last, done] = useLastAction(reread);
 
@@ -56,16 +56,30 @@ export function RecurringPage({ refresh }: { refresh: string }) {
             Loading…
           </p>
         )
-      ) : data.jobs.length === 0 ? (
-        <p role="status" data-testid="recurring-empty" className="text-sm text-muted-foreground">
-          No recurring job is stored.
-        </p>
       ) : (
-        <ul data-testid="recurring-list" className="flex flex-col gap-4">
-          {data.jobs.map((job) => (
-            <RecurringItem key={job.name} job={job} operate={operate} onDone={done(job.name)} />
-          ))}
-        </ul>
+        <>
+          {data.jobs.length === 0 ? (
+            <p role="status" data-testid="recurring-empty" className="text-sm text-muted-foreground">
+              {after === undefined ? "No recurring job is stored." : "No more recurring jobs follow."}
+            </p>
+          ) : (
+            <ul data-testid="recurring-list" className="flex flex-col gap-4">
+              {data.jobs.map((job) => (
+                <RecurringItem key={job.name} job={job} operate={operate} onDone={done(job.name)} />
+              ))}
+            </ul>
+          )}
+          {(after !== undefined || data.next !== null) && (
+            <div role="group" aria-label="Pages of recurring jobs" className="flex flex-wrap gap-4 text-sm">
+              {after !== undefined && <TextLink href={recurringHash()}>First page</TextLink>}
+              {data.next !== null && (
+                <TextLink href={recurringHash(data.next)} data-testid="recurring-next">
+                  Next page
+                </TextLink>
+              )}
+            </div>
+          )}
+        </>
       )}
     </>
   );

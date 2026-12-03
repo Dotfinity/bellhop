@@ -6,15 +6,15 @@ export type Route =
   | { page: "overview" }
   | { page: "jobs"; filters: JobFilters }
   | { page: "job"; id: string }
-  | { page: "recurring" }
+  | { page: "recurring"; after?: string }
   | { page: "recurringJob"; name: string }
   | { page: "deadLetters"; filters: DeadLetterFilters }
   | { page: "tags"; after?: string }
-  | { page: "queues" }
+  | { page: "queues"; after?: string }
   | { page: "throttles"; after?: string }
   | { page: "nodes" }
   | { page: "notifications" }
-  | { page: "apiKeys" }
+  | { page: "apiKeys"; after?: string }
   | { page: "launch" }
   | { page: "notFound" };
 
@@ -51,13 +51,13 @@ export function parseRoute(hash: string): Route {
   if (single) {
     switch (segments[0]) {
       case "recurring":
-        return { page: "recurring" };
+        return { page: "recurring", after: readAfter(query) };
       case "dead-letters":
         return { page: "deadLetters", filters: readFilters(query, deadLetterFilterKeys) };
       case "tags":
         return { page: "tags", after: readAfter(query) };
       case "queues":
-        return { page: "queues" };
+        return { page: "queues", after: readAfter(query) };
       case "throttles":
         return { page: "throttles", after: readAfter(query) };
       case "nodes":
@@ -65,7 +65,7 @@ export function parseRoute(hash: string): Route {
       case "notifications":
         return { page: "notifications" };
       case "api-keys":
-        return { page: "apiKeys" };
+        return { page: "apiKeys", after: readAfter(query) };
       case "launch":
         return { page: "launch" };
     }
@@ -116,6 +116,18 @@ export function tagsHash(after?: string): string {
 
 export function throttlesHash(after?: string): string {
   return after === undefined ? "#/throttles" : `#/throttles?${new URLSearchParams({ after }).toString()}`;
+}
+
+export function queuesHash(after?: string): string {
+  return after === undefined ? "#/queues" : `#/queues?${new URLSearchParams({ after }).toString()}`;
+}
+
+export function recurringHash(after?: string): string {
+  return after === undefined ? "#/recurring" : `#/recurring?${new URLSearchParams({ after }).toString()}`;
+}
+
+export function apiKeysHash(after?: string): string {
+  return after === undefined ? "#/api-keys" : `#/api-keys?${new URLSearchParams({ after }).toString()}`;
 }
 
 // Null for an id that is not one the store gives, so no link is ever built from other text.

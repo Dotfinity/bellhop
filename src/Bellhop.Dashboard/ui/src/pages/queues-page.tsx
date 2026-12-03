@@ -4,25 +4,28 @@ import { ActionMessageView } from "@/components/action-message";
 import { ConfirmPrompt } from "@/components/confirm-prompt";
 import { LeftNotice } from "@/components/left-notice";
 import { OperateNote } from "@/components/operate-note";
+import { TextLink } from "@/components/text-link";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { fetchQueues, queuesUrl, type QueueStatus } from "@/lib/api";
+import { fetchQueues, queuesUrl, type Overview, type QueueStatus } from "@/lib/api";
 import { formatCount, plural } from "@/lib/format";
 import { canOperate, pauseQueue, resumeQueue } from "@/lib/operate";
 import { useRefreshed } from "@/lib/refreshed";
+import { queuesHash } from "@/lib/routes";
 import { useAccess } from "@/lib/use-access";
 import { type ActionMessage, useAction } from "@/lib/use-action";
 import { useLastAction } from "@/lib/use-last-action";
 import { useReread } from "@/lib/use-reread";
 
-// Every queue that holds an enqueued job or has a setting (paused, or a concurrency limit), with its depth and the
-// pause and resume actions. A paused queue with no jobs is listed too, so it can be resumed.
-export function QueuesPage({ refresh }: { refresh: string }) {
+// The queues that hold an enqueued job or have a setting (paused, or a concurrency limit), a page at a time in name
+// order, with their depths and the pause and resume actions. A paused queue with no jobs is listed too, so it can be
+// resumed. The total is the overview's count of enqueued jobs, as a page sums only its own queues.
+export function QueuesPage({ after, overview, refresh }: { after: string | undefined; overview: Overview | null; refresh: string }) {
   const [key, reread] = useReread(refresh);
   const access = useAccess();
-  const { data, error, loading } = useRefreshed(queuesUrl, fetchQueues, key);
+  const { data, error, loading } = useRefreshed(queuesUrl(after), fetchQueues, key);
   const operate = canOperate(access);
-  const total = data === null ? 0 : data.queues.reduce((sum, queue) => sum + queue.depth, 0);
+  const total = overview?.counts.enqueued ?? null;
   const [last, done] = useLastAction(reread);
 
   return (
@@ -54,12 +57,14 @@ export function QueuesPage({ refresh }: { refresh: string }) {
               ? "The maintenance pause is on: no node claims a job from any queue until it is turned off. The dashboard does not turn it on or off."
               : "The maintenance pause is off."}
           </p>
-          <p data-state="enqueued" className="text-sm">
-            <span className="font-semibold tabular-nums" data-count={total}>
-              {formatCount(total)}
-            </span>{" "}
-            {plural(total, "enqueued job in all queues.", "enqueued jobs in all queues.")}
-          </p>
+          {total !== null && (
+            <p data-state="enqueued" className="text-sm">
+              <span className="font-semibold tabular-nums" data-count={total}>
+                {formatCount(total)}
+              </span>{" "}
+              {plural(total, "enqueued job in all queues.", "enqueued jobs in all queues.")}
+            </p>
+          )}
           <OperateNote access={access} />
           <LeftNotice
             last={last}
@@ -68,7 +73,7 @@ export function QueuesPage({ refresh }: { refresh: string }) {
           />
           {data.queues.length === 0 ? (
             <p role="status" data-testid="queues-empty" className="text-sm text-muted-foreground">
-              No queue holds an enqueued job or has a setting.
+              {after === undefined ? "No queue holds an enqueued job or has a setting." : "No more queues follow."}
             </p>
           ) : (
             <Table data-testid="queues-table">
@@ -88,6 +93,16 @@ export function QueuesPage({ refresh }: { refresh: string }) {
                 ))}
               </TableBody>
             </Table>
+          )}
+          {(after !== undefined || data.next !== null) && (
+            <div role="group" aria-label="Pages of queues" className="flex flex-wrap gap-4 text-sm">
+              {after !== undefined && <TextLink href={queuesHash()}>First page</TextLink>}
+              {data.next !== null && (
+                <TextLink href={queuesHash(data.next)} data-testid="queues-next">
+                  Next page
+                </TextLink>
+              )}
+            </div>
           )}
         </>
       )}

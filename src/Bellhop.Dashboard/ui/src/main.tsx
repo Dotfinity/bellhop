@@ -118,7 +118,7 @@ function App() {
       ) : route.page === "job" ? (
         <JobPage key={route.id} id={route.id} />
       ) : route.page === "recurring" ? (
-        <RecurringPage refresh={refresh} />
+        <RecurringPage after={route.after} refresh={refresh} />
       ) : route.page === "recurringJob" ? (
         <RecurringJobPage key={route.name} name={route.name} refresh={refresh} />
       ) : route.page === "deadLetters" ? (
@@ -126,7 +126,7 @@ function App() {
       ) : route.page === "tags" ? (
         <TagsPage after={route.after} />
       ) : route.page === "queues" ? (
-        <QueuesPage refresh={refresh} />
+        <QueuesPage after={route.after} overview={live.overview} refresh={refresh} />
       ) : route.page === "throttles" ? (
         <ThrottlesPage after={route.after} refresh={refresh} />
       ) : route.page === "nodes" ? (
@@ -134,7 +134,7 @@ function App() {
       ) : route.page === "notifications" ? (
         <NotificationsPage refresh={refresh} />
       ) : route.page === "apiKeys" ? (
-        <ApiKeysPage />
+        <ApiKeysPage after={route.after} />
       ) : route.page === "launch" ? (
         <LaunchPage />
       ) : (

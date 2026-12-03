@@ -308,12 +308,31 @@ export interface RecurringJob {
 
 export interface RecurringList {
   jobs: RecurringJob[];
+  // The page's last name, the next page's after; null when no more recurring jobs follow.
+  next: string | null;
 }
 
-export const recurringUrl = "api/recurring";
+export function recurringUrl(after: string | undefined): string {
+  return after === undefined ? "api/recurring" : `api/recurring?${new URLSearchParams({ after }).toString()}`;
+}
 
 export function fetchRecurring(url: string, signal: AbortSignal): Promise<RecurringList> {
   return fetchJson<RecurringList>(url, signal, false);
+}
+
+// One recurring job, found by reading the list's pages in order until one holds its name, as the JSON API has no read
+// of one job; null once every page is read without it. Each request reads one page.
+export async function findRecurringJob(name: string, signal: AbortSignal): Promise<{ job: RecurringJob | null }> {
+  let after: string | undefined;
+  for (;;) {
+    const page = await fetchRecurring(recurringUrl(after), signal);
+    const job = page.jobs.find((j) => j.name === name);
+    if (job !== undefined || page.next === null) {
+      return { job: job ?? null };
+    }
+
+    after = page.next;
+  }
 }
 
 export interface SchedulePreview {
@@ -385,9 +404,13 @@ export interface QueueStatus {
 export interface QueueList {
   maintenanceOn: boolean;
   queues: QueueStatus[];
+  // The page's last queue, the next page's after; null when no more queues follow.
+  next: string | null;
 }
 
-export const queuesUrl = "api/queues";
+export function queuesUrl(after: string | undefined): string {
+  return after === undefined ? "api/queues" : `api/queues?${new URLSearchParams({ after }).toString()}`;
+}
 
 export function fetchQueues(url: string, signal: AbortSignal): Promise<QueueList> {
   return fetchJson<QueueList>(url, signal, false);
@@ -571,9 +594,14 @@ export interface ApiKeyList {
   // Whether this dashboard accepts API keys; keys are listed either way, so old ones can be revoked.
   apiKeys: boolean;
   keys: ApiKey[];
+  // The last name of the store's page, which may be another dashboard's key: the next page's after; null when no more
+  // keys follow.
+  next: string | null;
 }
 
-export const apiKeysUrl = "api/keys";
+export function apiKeysUrl(after: string | undefined): string {
+  return after === undefined ? "api/keys" : `api/keys?${new URLSearchParams({ after }).toString()}`;
+}
 
 export function apiKeyRecord(key: ApiKey): ApiKey {
   return {
@@ -589,7 +617,7 @@ export function apiKeyRecord(key: ApiKey): ApiKey {
 // Only the fields the page shows are kept, so nothing else a server might send lingers in the page's state.
 export async function fetchApiKeys(url: string, signal: AbortSignal): Promise<ApiKeyList> {
   const list = await fetchJson<ApiKeyList>(url, signal, false);
-  return { apiKeys: list.apiKeys, keys: list.keys.map(apiKeyRecord) };
+  return { apiKeys: list.apiKeys, keys: list.keys.map(apiKeyRecord), next: list.next };
 }
 
 // A JSON schema (draft 2020-12) as the launch page reads it: only the keywords its form uses are named.

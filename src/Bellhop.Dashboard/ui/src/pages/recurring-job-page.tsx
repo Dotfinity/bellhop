@@ -1,9 +1,10 @@
+import { useCallback } from "react";
 import { Field } from "@/components/field";
 import { JobLink } from "@/components/job-link";
 import { RecurringStateBadge } from "@/components/recurring-state-badge";
 import { TextLink } from "@/components/text-link";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { fetchRecurring, fetchRecurringHistory, recurringHistoryUrl, recurringUrl, type RecurringJob } from "@/lib/api";
+import { fetchRecurringHistory, findRecurringJob, recurringHistoryUrl, recurringUrl, type RecurringJob } from "@/lib/api";
 import {
   activeWindowText,
   formatSeconds,
@@ -27,9 +28,10 @@ const none = (
 // One recurring job: its settings and its last 50 occurrences with what each came to. Both are read again as the
 // overview changes. The occurrences belong to the name, so a job that is no longer stored still shows them.
 export function RecurringJobPage({ name, refresh }: { name: string; refresh: string }) {
-  const jobs = useRefreshed(recurringUrl, fetchRecurring, refresh);
+  const find = useCallback((_: string, signal: AbortSignal) => findRecurringJob(name, signal), [name]);
+  const jobs = useRefreshed(recurringUrl(undefined), find, refresh);
   const history = useRefreshed(recurringHistoryUrl(name), fetchRecurringHistory, refresh);
-  const job = jobs.data?.jobs.find((j) => j.name === name) ?? null;
+  const job = jobs.data?.job ?? null;
   // A job that is gone has no zone left, so its occurrences are shown in UTC.
   const zone = job === null ? "UTC" : job.timeMode === "utc" ? "UTC" : job.timeZone;
 
