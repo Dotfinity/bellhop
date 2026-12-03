@@ -256,10 +256,12 @@ public sealed class RetentionCleanupTests
     [Fact]
     [Trait("Req", "REQ-40")]
     [Trait("Req", "REQ-145")]
+    [Trait("Req", "REQ-343")]
     public async Task NodeWithoutTheWorker_NeverCleansUp_HoweverFarTheClocksMove()
     {
         var (store, storeClock) = NewStore();
         var jobs = await FinishedOfEachStateAsync(store);
+        await NodeSampleRetentionTests.SeedAsync(store, T.AddDays(-30));
         await using var node = await JobNode.StartAsync(store, worker: false, clock: T);
 
         for (var i = 0; i < 50; i++)
@@ -271,6 +273,8 @@ public sealed class RetentionCleanupTests
 
         node.Store.CleanupCalls.Should().Be(0, "a node without the worker runs no background duty");
         jobs.Values.Should().OnlyContain(id => Stored(store, id));
+        node.Store.SampleRemovals.Should().Be(0, "nor does it prune node samples");
+        (await NodeSampleRetentionTests.SeededAsync(store)).Should().Equal([T.AddDays(-30)], "however old a sample is");
     }
 
     [Fact]
