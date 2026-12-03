@@ -55,7 +55,7 @@ public partial class RedisServer
 
         foreach (var port in data)
         {
-            await Polling.UntilAsync(async () => (await TryCliAsync(port, "PING")).Trim() == "PONG", $"the server on {Text(port)} answers", TimeSpan.FromSeconds(60));
+            await UntilCliAsync(port, ["PING"], o => o.Trim() == "PONG", $"the server on {Text(port)} answers");
         }
 
         var user = Target.Acl ? $",user={RedisAclGrants.User}" : "";
@@ -158,14 +158,11 @@ public partial class RedisServer
         await CliAsync(null, ["--cluster", "create", .. ports.Select(p => $"127.0.0.1:{Text(p)}"), "--cluster-replicas", "1", "--cluster-yes"], ct);
         foreach (var port in ports)
         {
-            await Polling.UntilAsync(
-                async () =>
-                {
-                    var info = await TryCliAsync(port, "CLUSTER", "INFO");
-                    return info.Contains("cluster_state:ok", StringComparison.Ordinal) && info.Contains("cluster_slots_ok:16384", StringComparison.Ordinal);
-                },
-                $"the Cluster server on {Text(port)} reports every slot served",
-                TimeSpan.FromSeconds(60));
+            await UntilCliAsync(
+                port,
+                ["CLUSTER", "INFO"],
+                o => o.Contains("cluster_state:ok", StringComparison.Ordinal) && o.Contains("cluster_slots_ok:16384", StringComparison.Ordinal),
+                $"the Cluster server on {Text(port)} reports every slot served");
         }
     }
 
@@ -195,14 +192,9 @@ public partial class RedisServer
         // The Sentinel rewrites its configuration file, so it is one of its own.
         await Docker.RunAsync(["exec", "-i", _container!, "sh", "-c", "cat > /data/sentinel.conf"], string.Join((char)10, configuration) + (char)10, ct);
         await Docker.RunAsync(["exec", _container!, server, "/data/sentinel.conf", "--sentinel"], null, ct);
-        await Polling.UntilAsync(
-            async () => (await TryCliAsync(replica, "INFO", "replication")).Contains("master_link_status:up", StringComparison.Ordinal),
-            "the replica replicates the primary",
-            TimeSpan.FromSeconds(60));
-        await Polling.UntilAsync(
-            async () => (await TryCliAsync(sentinel, "SENTINEL", "REPLICAS", ServiceName)).Contains(Text(replica), StringComparison.Ordinal),
-            "the Sentinel found the primary and its replica",
-            TimeSpan.FromSeconds(60));
+        await UntilCliAsync(replica, ["INFO", "replication"], o => o.Contains("master_link_status:up", StringComparison.Ordinal), "the replica replicates the primary");
+        await UntilCliAsync(
+            sentinel, ["SENTINEL", "REPLICAS", ServiceName], o => o.Contains(Text(replica), StringComparison.Ordinal), "the Sentinel found the primary and its replica");
         _sentinelOptions = new ConfigurationOptions
         {
             EndPoints = { { "127.0.0.1", sentinel } },
@@ -226,16 +218,37 @@ public partial class RedisServer
         null,
         ct);
 
-    /// <summary>The CLI's output, or nothing when it failed, as while a server is still starting.</summary>
-    private async Task<string> TryCliAsync(int port, params string[] arguments)
+    /// <summary>
+    /// Runs the CLI against the server on <paramref name="port"/> until its output satisfies <paramref name="answered"/>,
+    /// for up to a minute. A failure, as while a server is still starting, is tried again; a timeout names the last
+    /// failure after the CLI last answered, so a wrong TLS or CLI argument shows as itself rather than as the timeout alone.
+    /// </summary>
+    private async Task UntilCliAsync(int port, string[] arguments, Func<string, bool> answered, string what)
     {
+        string? failure = null;
         try
         {
-            return await CliAsync(port, arguments, TestContext.Current.CancellationToken);
+            await Polling.UntilAsync(
+                async () =>
+                {
+                    try
+                    {
+                        var output = await CliAsync(port, arguments, TestContext.Current.CancellationToken);
+                        failure = null;
+                        return answered(output);
+                    }
+                    catch (InvalidOperationException exception)
+                    {
+                        failure = exception.Message;
+                        return false;
+                    }
+                },
+                what,
+                TimeSpan.FromSeconds(60));
         }
-        catch (InvalidOperationException)
+        catch (TimeoutException timeout) when (failure is not null)
         {
-            return "";
+            throw new TimeoutException($"{timeout.Message} The CLI last failed: {failure}", timeout);
         }
     }
 
