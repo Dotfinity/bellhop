@@ -293,6 +293,45 @@ public sealed class DashboardTagsTests
         performed.Value("Result").Should().Be($"{Done(action)} 1, skipped 0 (0 whose unique key is held)");
     }
 
+    [Fact]
+    [Trait("Req", "REQ-326")]
+    [Trait("Req", "INV-301")]
+    public async Task ABulkActionTheStoreFailsWithAnArgumentExceptionPartWay_Is503_KeepsTheJobsChangedBefore_AndIsLoggedAsFailed()
+    {
+        await using var app = await StartAsync();
+        var jobs = new List<JobId>();
+        for (var i = 0; i < 5; i++)
+        {
+            jobs.Add(await TaggedJobs.InStateAsync(app.Memory, JobState.DeadLettered, ["t"]));
+        }
+
+        var requeues = 0;
+        app.Store.BeforeRequeue = _ =>
+        {
+            if (Interlocked.Increment(ref requeues) == 3)
+            {
+                throw new ArgumentException("The store refused this job's row.", "jobId");
+            }
+        };
+
+        var (status, problem) = await ActAsync(app, "requeue", "t");
+
+        status.Should().Be(HttpStatusCode.ServiceUnavailable, problem.ToString());
+        problem.GetProperty("detail").GetString().Should().Be(DashboardActions.Failed);
+        var states = new List<JobState>();
+        foreach (var id in jobs)
+        {
+            states.Add((await app.Memory.GetJobAsync(id, Ct))!.State);
+        }
+
+        states.Count(s => s == JobState.Enqueued).Should().Be(2, "the two jobs requeued before the failure stay requeued");
+        states.Count(s => s == JobState.DeadLettered).Should().Be(3, "the job the store failed on and those after it are untouched");
+        app.App.Logged("DashboardActionFailed").Should().ContainSingle()
+            .Which.Value("Target").Should().Be("the jobs tagged \"t\"");
+        app.App.Logged("DashboardActionRejected").Should().BeEmpty("jobs were changed, so it is not a refusal");
+        app.App.Logged("DashboardActionPerformed").Should().BeEmpty();
+    }
+
     public static TheoryData<string> BadBodies => new(
         """{}""",
         """{"tag":null}""",

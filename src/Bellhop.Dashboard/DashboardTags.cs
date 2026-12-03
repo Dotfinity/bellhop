@@ -22,9 +22,6 @@ internal sealed class DashboardTags(DashboardStoreReads reads, DashboardActions 
     /// <summary>The 400 detail of a cursor the store does not give.</summary>
     public const string UnknownCursor = "The query parameter after is not the next of an earlier page of the tags list.";
 
-    /// <summary>The 400 detail when the node refuses the action's tag.</summary>
-    public const string NotValid = "The node refused the tag, so nothing was changed.";
-
     private static readonly ImmutableArray<string> Properties = ["tag", "after"];
 
     /// <summary><c>GET {path}/api/tags</c>: a page of the tags in use, in the store's order.</summary>
@@ -105,17 +102,9 @@ internal sealed class DashboardTags(DashboardStoreReads reads, DashboardActions 
                 ? DashboardAction.Refused(problem)
                 : new DashboardAction(Target(tag, after), async (_, ct) =>
                 {
-                    TaggedJobsBatch batch;
-                    try
-                    {
-                        batch = await act(actions.BellhopClient, tag, after, ct).ConfigureAwait(false);
-                    }
-                    catch (ArgumentException)
-                    {
-                        // The core checks the tag before it reads or changes anything.
-                        throw new DashboardActionRefusedException(StatusCodes.Status400BadRequest, "NotValid", NotValid);
-                    }
-
+                    // The body's tag was checked by the core's own rule, so an exception here, an ArgumentException
+                    // included, comes after jobs may have changed: it is a failure, not a refusal.
+                    var batch = await act(actions.BellhopClient, tag, after, ct).ConfigureAwait(false);
                     var next = batch.Next;
                     var logged = string.Create(
                         CultureInfo.InvariantCulture,
