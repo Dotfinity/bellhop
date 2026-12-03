@@ -3,7 +3,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Storage;
-using Microsoft.AspNetCore.WebUtilities;
 
 namespace Bellhop.Dashboard;
 
@@ -35,35 +34,9 @@ internal sealed record JobListRequest(JobQuery Query, JobId? After, int Limit)
         [NotNullWhen(false)] out string? problem)
     {
         request = null;
-        problem = FindReadProblem(queryString, out var values) ?? FindBuildProblem(values, jobs, out request);
+        problem = DashboardQuery.FindProblem(queryString, Parameters, "the jobs list", out var values)
+            ?? FindBuildProblem(values, jobs, out request);
         return problem is null;
-    }
-
-    private static string? FindReadProblem(string? queryString, out Dictionary<string, string> values)
-    {
-        values = new Dictionary<string, string>(StringComparer.Ordinal);
-        var given = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var pair in new QueryStringEnumerable(queryString))
-        {
-            var name = pair.DecodeName().ToString();
-            if (!Parameters.Contains(name, StringComparer.Ordinal))
-            {
-                return $"The query has a parameter the jobs list does not take; it takes only {string.Join(", ", Parameters)}.";
-            }
-
-            if (!given.Add(name))
-            {
-                return $"The query parameter {name} is given more than once; give it at most once.";
-            }
-
-            var value = pair.DecodeValue().ToString();
-            if (value.Length > 0)
-            {
-                values[name] = value;
-            }
-        }
-
-        return null;
     }
 
     private static string? FindBuildProblem(Dictionary<string, string> values, JobRegistry jobs, out JobListRequest? request)

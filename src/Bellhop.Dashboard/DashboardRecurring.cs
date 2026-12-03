@@ -32,6 +32,12 @@ internal sealed class DashboardRecurring(
         "The registered IRecurringJobManager is not Bellhop's own, so the dashboard cannot edit a schedule through it; " +
         "nothing was changed.";
 
+    /// <summary>What a problem with an action's body says it is in.</summary>
+    internal const string Body = "The body";
+
+    /// <summary>What a problem with a read's query says it is in.</summary>
+    internal const string Query = "The query";
+
     private static readonly ImmutableArray<string> NameOnly = ["name"];
     private static readonly ImmutableArray<string> EditProperties = ["name", "schedule", "timeMode", "timeZone"];
 
@@ -112,17 +118,21 @@ internal sealed class DashboardRecurring(
     private static string Target(string name) => $"recurring job {DashboardActions.Quote(name)}";
 
     /// <summary>Why the body's <c>name</c> is not a recurring job's name; null when it is.</summary>
-    internal static string? FindNameProblem(IReadOnlyDictionary<string, string> values, out string name)
+    internal static string? FindNameProblem(IReadOnlyDictionary<string, string> values, out string name) =>
+        FindNameProblem(values, Body, out name);
+
+    /// <summary>Why the <c>name</c> of <paramref name="source"/> ("The body" or "The query") is not a recurring job's name; null when it is.</summary>
+    internal static string? FindNameProblem(IReadOnlyDictionary<string, string> values, string source, out string name)
     {
         if (!values.TryGetValue("name", out var given))
         {
             name = string.Empty;
-            return "The body has no name; give the recurring job's name.";
+            return $"{source} has no name; give the recurring job's name.";
         }
 
         name = given;
         return NewJob.FindIdentifierProblem(name, NewJob.MaxNameLength) is { } problem
-            ? $"The body's name is not a recurring job name a store keeps. {problem}"
+            ? $"{source}'s name is not a recurring job name a store keeps. {problem}"
             : null;
     }
 
@@ -134,23 +144,37 @@ internal sealed class DashboardRecurring(
     internal static string? FindScheduleProblem(
         IReadOnlyDictionary<string, string> values, out string name, out string schedule, out TimeMode timeMode, out string? timeZone)
     {
-        schedule = values.GetValueOrDefault("schedule") ?? string.Empty;
-        timeZone = values.GetValueOrDefault("timeZone");
-        timeMode = TimeMode.Utc;
         if (FindNameProblem(values, out name) is { } nameProblem)
         {
+            schedule = values.GetValueOrDefault("schedule") ?? string.Empty;
+            timeZone = values.GetValueOrDefault("timeZone");
+            timeMode = TimeMode.Utc;
             return nameProblem;
         }
 
+        return FindScheduleProblem(values, Body, out schedule, out timeMode, out timeZone);
+    }
+
+    /// <summary>
+    /// Why the <c>schedule</c>, <c>timeMode</c> and <c>timeZone</c> of <paramref name="source"/> ("The body" or "The
+    /// query") are not what a recurring job is stored with, as <see cref="FindScheduleProblem(IReadOnlyDictionary{string, string}, out string, out string, out TimeMode, out string?)"/>
+    /// checks them; null when they are. The schedule preview checks its query this way, so it refuses what saving would.
+    /// </summary>
+    internal static string? FindScheduleProblem(
+        IReadOnlyDictionary<string, string> values, string source, out string schedule, out TimeMode timeMode, out string? timeZone)
+    {
+        schedule = values.GetValueOrDefault("schedule") ?? string.Empty;
+        timeZone = values.GetValueOrDefault("timeZone");
+        timeMode = TimeMode.Utc;
         if (!values.ContainsKey("schedule"))
         {
-            return "The body has no schedule; give a cron expression, or @every and an interval such as @every 00:15:00.";
+            return $"{source} has no schedule; give a cron expression, or @every and an interval such as @every 00:15:00.";
         }
 
         // Checked before the core's explanation quotes them, so no control character reaches the page.
         if (NewJob.FindIdentifierProblem(schedule, MaxScheduleLength) is { } scheduleProblem)
         {
-            return $"The body's schedule is not text a schedule can be. {scheduleProblem}";
+            return $"{source}'s schedule is not text a schedule can be. {scheduleProblem}";
         }
 
         switch (values.GetValueOrDefault("timeMode"))
@@ -162,14 +186,14 @@ internal sealed class DashboardRecurring(
                 timeMode = TimeMode.Local;
                 break;
             case null:
-                return "The body has no timeMode; give utc or local.";
+                return $"{source} has no timeMode; give utc or local.";
             default:
-                return "The body's timeMode is not utc or local.";
+                return $"{source}'s timeMode is not utc or local.";
         }
 
         if (timeZone is not null && NewJob.FindIdentifierProblem(timeZone, MaxTimeZoneLength) is { } zoneProblem)
         {
-            return $"The body's timeZone is not an IANA time zone id. {zoneProblem}";
+            return $"{source}'s timeZone is not an IANA time zone id. {zoneProblem}";
         }
 
         return RecurringJobManager.FindScheduleProblem(schedule, timeMode, timeZone);
