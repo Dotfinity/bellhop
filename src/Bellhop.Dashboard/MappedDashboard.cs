@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Security.Claims;
 using Bellhop.Hosting;
+using Bellhop.Storage;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Http;
@@ -26,6 +27,20 @@ internal sealed class MappedDashboard : IMappedDashboard
         "(localhost, 127.0.0.1 or [::1]); at another name this request has view permission. Sign in through an " +
         "authorization requirement to act from it.";
 
+    public const string ReadOnlyRefusal = "The dashboard is read-only: every operate action is refused.";
+
+    public const string ApiKeysNotAccepted =
+        "This dashboard does not accept API keys, so the request's Bellhop-Api-Key header was refused; RequireApiKey() " +
+        "on the dashboard's mapping lets scripts authenticate with keys created on the dashboard.";
+
+    public const string ApiKeyNotInForm =
+        "The request's Bellhop-Api-Key header does not hold one API key in the form the dashboard creates: bellhop_ " +
+        "followed by 64 lowercase hexadecimal digits.";
+
+    // One text for every refused key, so an answer never tells which keys exist; the Debug log says why.
+    public const string ApiKeyNotValid = "The API key is not valid: it is unknown, revoked or expired.";
+
+    private const string ApiKeyPrincipalPrefix = "apikey:";
     private const string AnonymousName = "anonymous";
     private const string UnnamedName = "unnamed";
     private const string SecFetchSite = "Sec-Fetch-Site";
@@ -33,10 +48,12 @@ internal sealed class MappedDashboard : IMappedDashboard
 
     private readonly IServiceProvider _services;
     private readonly ILogger _logger;
+    private readonly TimeProvider _time;
     private readonly Lock _lock = new();
     private readonly List<DashboardGrant> _grants = [];
     private readonly Dictionary<Type, JobLinkRegistration> _jobLinks = [];
     private bool _readOnly;
+    private bool _apiKeys;
     private PermissionPolicies? _policies;
     private DashboardSettings? _settings;
     private List<DashboardAccessRules> _rules = [];
@@ -47,6 +64,13 @@ internal sealed class MappedDashboard : IMappedDashboard
         Path = path;
         _services = services;
         _logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(LogCategory);
+        _time = services.GetRequiredService<TimeProvider>();
+        Reads = new DashboardStoreReads(
+            path,
+            services.GetRequiredService<NodeStore>(),
+            _time,
+            _logger,
+            services.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None);
         Endpoints = new DashboardEndpointDataSource(path, Guard);
     }
 
@@ -55,10 +79,26 @@ internal sealed class MappedDashboard : IMappedDashboard
 
     public DashboardEndpointDataSource Endpoints { get; }
 
+    /// <summary>
+    /// How this dashboard reads the store, for its JSON API and for the API key lookups of its access check, which so
+    /// share one failure streak.
+    /// </summary>
+    public DashboardStoreReads Reads { get; }
+
     /// <summary>The application's services.</summary>
     public IServiceProvider Services => _services;
 
+    /// <summary>Whether RequireApiKey() was called; read once the dashboard is open.</summary>
+    public bool AcceptsApiKeys => _open?.ApiKeys == true;
+
     public void SetReadOnly() => Configure(() => _readOnly = true);
+
+    // Calling it again changes nothing.
+    public void AcceptApiKeys() => Configure(() =>
+    {
+        Endpoints.AcceptApiKeys();
+        _apiKeys = true;
+    });
 
     public void SetPolicies(PermissionPolicies policies) => Configure(() =>
     {
@@ -101,7 +141,7 @@ internal sealed class MappedDashboard : IMappedDashboard
         DashboardSettings settings;
         lock (_lock)
         {
-            settings = _settings = new DashboardSettings(isDevelopment, HasFallbackPolicy: false, _readOnly, _policies, [.. _grants]);
+            settings = _settings = new DashboardSettings(isDevelopment, HasFallbackPolicy: false, _readOnly, _policies, [.. _grants], _apiKeys);
         }
 
         var protections = Endpoints.Endpoints.Select(e => e.Metadata.GetRequiredMetadata<EndpointProtection>()).Distinct().ToList();
@@ -126,7 +166,10 @@ internal sealed class MappedDashboard : IMappedDashboard
                 $"{environment?.EnvironmentName ?? "unknown"}, not Development, so the host does not start with it open to " +
                 $"anyone. Protect it with an authorization requirement, such as app.MapBellhopDashboard(\"{display}\")" +
                 ".RequireAuthorization(\"YourPolicy\"), or call .AllowAnonymous() on it to let anonymous requests view it, " +
-                "read-only.");
+                "read-only." +
+                (settings.ApiKeys
+                    ? " API keys (RequireApiKey()) authenticate scripts but do not protect the pages, so the dashboard still needs one of these."
+                    : string.Empty));
         }
 
         if (rules.Any(r => r.HasRequirement) || _policies is not null)
@@ -250,9 +293,17 @@ internal sealed class MappedDashboard : IMappedDashboard
             return;
         }
 
+        // A request that means to use a key is judged by it alone, also where keys are not accepted, so a script
+        // with a key fails loudly rather than running as anonymous.
+        if (context.Request.Headers.ContainsKey(ApiKeyText.HeaderName))
+        {
+            await GuardByApiKeyAsync(context, settings, next, needs).ConfigureAwait(false);
+            return;
+        }
+
         if (needs == DashboardPermission.Operate && settings.ReadOnly)
         {
-            await RefuseAsync(context, "The dashboard is read-only: every operate action is refused.").ConfigureAwait(false);
+            await RefuseAsync(context, ReadOnlyRefusal).ConfigureAwait(false);
             return;
         }
 
@@ -323,10 +374,8 @@ internal sealed class MappedDashboard : IMappedDashboard
             return;
         }
 
-        if (needs == DashboardPermission.Operate && FindCrossSiteProblem(context.Request) is { } crossSite)
+        if (needs == DashboardPermission.Operate && await RefusedCrossSiteAsync(context).ConfigureAwait(false))
         {
-            LogRefused(context, crossSite.StatusCode, crossSite.Reason);
-            await DashboardResponses.ProblemAsync(context, crossSite.StatusCode, crossSite.Reason).ConfigureAwait(false);
             return;
         }
 
@@ -335,8 +384,131 @@ internal sealed class MappedDashboard : IMappedDashboard
             : rules.AnonymousGrant == DashboardPermission.Operate ? AnonymousName
             : null;
 
-        context.Features.Set(new DashboardAccess(permission, principal, identity is not null, settings.ReadOnly));
+        context.Features.Set(new DashboardAccess(permission, principal, identity is not null, settings.ReadOnly, ByApiKey: false));
         await next(context).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Judges a request that presents an API key by the key alone: its scope is the permission, whatever the endpoint's
+    /// requirement, the anonymous grant or the host name would give, since a key adds a way in and closes nothing.
+    /// Refused keys are not counted and never lock anything out: a key's 256 random bits are the defence.
+    /// </summary>
+    private async Task GuardByApiKeyAsync(HttpContext context, DashboardSettings settings, RequestDelegate next, DashboardPermission needs)
+    {
+        if (!settings.ApiKeys)
+        {
+            await RefuseUnauthenticatedAsync(context, ApiKeysNotAccepted, "the request presents an API key, and the dashboard does not accept API keys")
+                .ConfigureAwait(false);
+            return;
+        }
+
+        var presented = context.Request.Headers[ApiKeyText.HeaderName];
+        if (presented.Count != 1 || presented[0] is not { } key || !ApiKeyText.IsKeyForm(key))
+        {
+            await RefuseUnauthenticatedAsync(context, ApiKeyNotInForm, "the request's API key header does not hold one key in the dashboard's form")
+                .ConfigureAwait(false);
+            return;
+        }
+
+        var hash = ApiKeyText.Hash(key);
+        ApiKeyInfo? record = null;
+        var looked = false;
+
+        // Read for every request, never cached, so a revocation or an expiry holds for every request that starts after
+        // it, on every node.
+        await Reads.ServeAsync(context, async (store, ct) =>
+        {
+            record = await Reads.ReadAsync(c => store.FindApiKeyAsync(hash, c), ct).ConfigureAwait(false);
+            looked = true;
+        }).ConfigureAwait(false);
+        if (!looked)
+        {
+            // The store could not be read, so ServeAsync answered 503; or the client went.
+            return;
+        }
+
+        if (record is null)
+        {
+            await RefuseUnauthenticatedAsync(context, ApiKeyNotValid, "the API key is unknown").ConfigureAwait(false);
+            return;
+        }
+
+        if (FindKeyRefusal(record, hash, _time.GetUtcNow(), out var permission) is { } refusal)
+        {
+            await RefuseUnauthenticatedAsync(context, ApiKeyNotValid, refusal).ConfigureAwait(false);
+            return;
+        }
+
+        if (needs == DashboardPermission.Operate && settings.ReadOnly)
+        {
+            await RefuseAsync(context, ReadOnlyRefusal).ConfigureAwait(false);
+            return;
+        }
+
+        if (permission < needs)
+        {
+            await RefuseAsync(context, $"This API key has {permission.ToText()} scope; this needs {needs.ToText()}.").ConfigureAwait(false);
+            return;
+        }
+
+        if (needs == DashboardPermission.Operate && await RefusedCrossSiteAsync(context).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        context.Features.Set(new DashboardAccess(permission, ApiKeyPrincipalPrefix + record.Name, Authenticated: true, settings.ReadOnly, ByApiKey: true));
+        await next(context).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Why the key whose record the store returned does not authenticate, for the Debug log only; null when it does,
+    /// with its scope as <paramref name="permission"/>. A revoked or expired key is named: names are not secret.
+    /// </summary>
+    private static string? FindKeyRefusal(ApiKeyInfo record, string hash, DateTimeOffset now, out DashboardPermission permission)
+    {
+        permission = DashboardPermission.None;
+        var name = DashboardActions.Quote(record.Name);
+        if (!ApiKeyText.HashesMatch(record.KeyHash, hash))
+        {
+            return $"the store returned the API key {name}, whose hash is not the presented key's";
+        }
+
+        if (record.State != ApiKeyState.Active)
+        {
+            return $"the API key {name} is {(record.State == ApiKeyState.Revoked ? "revoked" : "expired")}";
+        }
+
+        // Decided here from the expiry, so a key stops at that instant whether or not it was marked expired yet.
+        if (record.ExpiresAt is { } expiresAt && now >= expiresAt)
+        {
+            return $"the API key {name} is past its expiry";
+        }
+
+        permission = record.Scope switch
+        {
+            ApiKeyScope.Operate => DashboardPermission.Operate,
+            ApiKeyScope.View => DashboardPermission.View,
+            _ => DashboardPermission.None,
+        };
+        return permission == DashboardPermission.None ? $"the API key {name} has a scope this dashboard does not know" : null;
+    }
+
+    private async Task<bool> RefusedCrossSiteAsync(HttpContext context)
+    {
+        if (FindCrossSiteProblem(context.Request) is not { } crossSite)
+        {
+            return false;
+        }
+
+        LogRefused(context, crossSite.StatusCode, crossSite.Reason);
+        await DashboardResponses.ProblemAsync(context, crossSite.StatusCode, crossSite.Reason).ConfigureAwait(false);
+        return true;
+    }
+
+    private Task RefuseUnauthenticatedAsync(HttpContext context, string detail, string reason)
+    {
+        LogRefused(context, StatusCodes.Status401Unauthorized, reason);
+        return DashboardResponses.ProblemAsync(context, StatusCodes.Status401Unauthorized, detail);
     }
 
     /// <summary>

@@ -57,6 +57,11 @@ internal sealed record DashboardAccessRules(bool HasRequirement, bool UsesFallba
             }
         }
 
+        if (settings.ApiKeys)
+        {
+            parts.Add("API keys accepted");
+        }
+
         if (settings.ReadOnly)
         {
             parts.Add("read-only");

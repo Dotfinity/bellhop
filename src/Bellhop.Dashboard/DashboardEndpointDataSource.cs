@@ -20,6 +20,7 @@ internal sealed class DashboardEndpointDataSource(string path, Func<EndpointProt
     private readonly List<Action<EndpointBuilder>> _finallyConventions = [];
     private readonly Lock _lock = new();
     private IReadOnlyList<Endpoint>? _endpoints;
+    private bool _acceptsApiKeys;
 
     public override IReadOnlyList<Endpoint> Endpoints
     {
@@ -54,6 +55,9 @@ internal sealed class DashboardEndpointDataSource(string path, Func<EndpointProt
     public void AddConvention(Action<EndpointBuilder> convention) => Change(() => _conventions.Add(convention));
 
     public void AddFinallyConvention(Action<EndpointBuilder> convention) => Change(() => _finallyConventions.Add(convention));
+
+    /// <summary>Lets requests with an API key reach the dashboard's own check past the host's authorization middleware.</summary>
+    public void AcceptApiKeys() => Change(() => _acceptsApiKeys = true);
 
     private void Change(Action change)
     {
@@ -92,6 +96,14 @@ internal sealed class DashboardEndpointDataSource(string path, Func<EndpointProt
         // Last, so the check sees the metadata every convention added and wraps whatever handler they left.
         var protection = EndpointProtection.From(builder.Metadata);
         builder.Metadata.Add(protection);
+
+        // A script sends no cookie, so the host's middleware would challenge it before its key is judged. The check
+        // evaluates the endpoint's requirement itself for every request without a key, so it stays the only check.
+        if (_acceptsApiKeys)
+        {
+            builder.Metadata.Add(new ApiKeyAllowAnonymous());
+        }
+
         var handler = builder.RequestDelegate ?? throw new InvalidOperationException(
             $"A convention removed the handler of {builder.DisplayName}.");
         builder.RequestDelegate = guard(protection, handler, route.Needs);

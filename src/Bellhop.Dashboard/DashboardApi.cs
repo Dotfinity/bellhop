@@ -27,7 +27,7 @@ internal static class DashboardApi
     public static void Map(MappedDashboard dashboard)
     {
         var endpoints = dashboard.Endpoints;
-        endpoints.Map(HttpMethods.Get, Prefix + "/access", DashboardPermission.View, WriteAccessAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/access", DashboardPermission.View, context => WriteAccessAsync(context, dashboard));
         endpoints.Map(HttpMethods.Get, DocumentRoute, DashboardPermission.View, context => WriteDocumentAsync(context, dashboard.Path));
 
         var services = dashboard.Services;
@@ -45,7 +45,7 @@ internal static class DashboardApi
         var node = services.GetRequiredService<NodeStore>();
         var registry = services.GetRequiredService<JobRegistry>();
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(MappedDashboard.LogCategory);
-        var reads = new DashboardStoreReads(dashboard.Path, node, time, logger, stopping);
+        var reads = dashboard.Reads;
         var actions = new DashboardActions(reads, node, services, logger);
         var links = new JobLinks(dashboard, registry, services.GetRequiredService<JobPayloads>(), services.GetRequiredService<PayloadMasks>(), time, logger);
         var jobs = new DashboardJobs(reads, registry, services.GetRequiredService<PayloadMasks>(), links);
@@ -56,6 +56,7 @@ internal static class DashboardApi
         var queues = new DashboardQueues(reads, actions);
         var notifications = new DashboardNotifications(reads, actions, services.GetRequiredService<NodeIdentity>().Id);
         var storeReset = new DashboardStoreReset(reads, actions);
+        var apiKeys = new DashboardApiKeys(dashboard, reads, actions, time);
         endpoints.Map(HttpMethods.Get, Prefix + "/overview", DashboardPermission.View, overview.WriteAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/events", DashboardPermission.View, events.StreamAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/jobs", DashboardPermission.View, jobs.WriteListAsync);
@@ -74,6 +75,9 @@ internal static class DashboardApi
         endpoints.Map(HttpMethods.Post, Prefix + "/notifications/test", DashboardPermission.Operate, notifications.TestAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/store/reset", DashboardPermission.View, storeReset.WriteAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/store/reset/acknowledge", DashboardPermission.Operate, storeReset.AcknowledgeAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/keys", DashboardPermission.View, apiKeys.WriteListAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/keys/create", DashboardPermission.Operate, apiKeys.CreateAsync);
+        endpoints.Map(HttpMethods.Post, Prefix + "/keys/revoke", DashboardPermission.Operate, apiKeys.RevokeAsync);
         DashboardAssets.Map(endpoints);
     }
 
@@ -85,10 +89,9 @@ internal static class DashboardApi
         return JsonNode.Parse(stream) ?? throw new InvalidOperationException($"{DocumentResource} is empty.");
     }
 
-    private static Task WriteAccessAsync(HttpContext context)
+    private static Task WriteAccessAsync(HttpContext context, MappedDashboard dashboard)
     {
-        var access = context.Features.Get<DashboardAccess>()
-            ?? throw new InvalidOperationException("The dashboard's access check did not run for this request.");
+        var access = DashboardActions.Access(context);
         return DashboardResponses.JsonAsync(context, writer =>
         {
             writer.WriteStartObject();
@@ -96,6 +99,7 @@ internal static class DashboardApi
             writer.WriteBoolean("authenticated", access.Authenticated);
             writer.WriteString("permission", access.Permission.ToText());
             writer.WriteBoolean("readOnly", access.ReadOnly);
+            writer.WriteBoolean("apiKeys", dashboard.AcceptsApiKeys);
             writer.WriteEndObject();
         });
     }

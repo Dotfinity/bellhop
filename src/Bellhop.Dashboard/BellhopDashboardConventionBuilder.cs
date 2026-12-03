@@ -74,6 +74,28 @@ public sealed class BellhopDashboardConventionBuilder : IEndpointConventionBuild
     }
 
     /// <summary>
+    /// Lets scripts and the CLI authenticate with API keys that an operator creates on the dashboard, sent in the
+    /// <c>Bellhop-Api-Key</c> request header. A request with an active key whose expiry has not passed has the key's
+    /// scope, view or operate, as the principal "apikey:" followed by the key's name; any other key is refused with 401,
+    /// and refused keys are never counted or locked out. A key never creates or revokes a key. Calling it again changes
+    /// nothing.
+    /// </summary>
+    /// <remarks>
+    /// It adds a way in and closes nothing: it is not an authorization requirement, so it does not protect the pages.
+    /// Requests without a key keep what the dashboard grants them, and outside Development the host still does not start
+    /// without an authorization requirement or AllowAnonymous(). Without this call, a request that presents a key is
+    /// refused with 401.
+    /// </remarks>
+    /// <example><c>app.MapBellhopDashboard("/jobs").RequireAuthorization("Operators").RequireApiKey()</c></example>
+    /// <returns>This builder.</returns>
+    /// <exception cref="InvalidOperationException">The host has started.</exception>
+    public BellhopDashboardConventionBuilder RequireApiKey()
+    {
+        Dashboard.AcceptApiKeys();
+        return this;
+    }
+
+    /// <summary>
     /// Grants <paramref name="permission"/> to signed-in principals in any of <paramref name="roles"/>, matched as
     /// ASP.NET Core's RequireRole matches them: each role whole and case-sensitive. Call it once per level, or more.
     /// Unlike the calls on an authorization policy, the calls add up: a principal needs any one of the roles and claims

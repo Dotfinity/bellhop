@@ -395,6 +395,12 @@ public sealed class DashboardAccessTests
                 path = path.Replace("{" + parameter.Name + "}", value, StringComparison.Ordinal);
             }
 
+            // Creating a key cannot be performed again and again, since a key's name is never reused; its own tests cover it.
+            if (path.EndsWith(KeyCreate, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             var method = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.Should().ContainSingle().Subject;
             string? body = null;
             var probe = path.EndsWith(Probes.OperateRoute, StringComparison.Ordinal);
@@ -438,10 +444,11 @@ public sealed class DashboardAccessTests
     }
 
     /// <summary>
-    /// Stores a recurring job, a dead letter, a job in a queue, a published notification rule and a store reset, and
-    /// gives each action of the recurring, dead letters, queues and notifications pages and the reset's acknowledgement,
-    /// by its path, a body it performs with for an operator, again and again. The app's node needs
-    /// <see cref="SampleRegistrations"/>, or at least <see cref="ResetRecordingStore.Decorate"/>.
+    /// Stores a recurring job, a dead letter, a job in a queue, a published notification rule, a store reset and an API
+    /// key, and gives each action of the recurring, dead letters, queues and notifications pages, the reset's
+    /// acknowledgement and the key's revocation, by its path, a body it performs with for an operator, again and again.
+    /// Creating a key is left out (<see cref="KeyCreate"/>). The app's node needs <see cref="SampleRegistrations"/>, or
+    /// at least <see cref="ResetRecordingStore.Decorate"/>.
     /// </summary>
     internal static async Task<IReadOnlyDictionary<string, string>> SampleBodiesAsync(TestApp app, string path = TestApp.Path)
     {
@@ -462,6 +469,16 @@ public sealed class DashboardAccessTests
                 OverridesConfiguration: false)],
             ct)).Should().BeTrue("the sample node holds the lease");
         (await store.ReleaseNotificationLeaseAsync(lease.Token, ct)).Should().BeTrue();
+        (await store.CreateApiKeyAsync(
+            new NewApiKey
+            {
+                Name = "sample-key",
+                Scope = ApiKeyScope.View,
+                KeyHash = ApiKeyText.Hash(ApiKeyText.Generate()),
+                CreatedBy = "sample-operator",
+                CreatedAt = now,
+            },
+            ct)).Should().BeTrue();
         var name = OperateApiChecks.Body(("name", "sample-recurring"));
         var queue = OperateApiChecks.Body(("queue", "sample-queue"));
         return new Dictionary<string, string>(StringComparer.Ordinal)
@@ -475,8 +492,15 @@ public sealed class DashboardAccessTests
             [path + "/api/queues/resume"] = queue,
             [path + NotificationTest] = OperateApiChecks.Body(("rule", "sample-rule")),
             [path + StoreResetAcknowledge] = OperateApiChecks.Body(("resetAt", SampleResetAtText)),
+            [path + KeyRevoke] = OperateApiChecks.Body(("name", "sample-key")),
         };
     }
+
+    /// <summary>Creating an API key, which no sample body performs twice: a key's name is never reused.</summary>
+    internal const string KeyCreate = "/api/keys/create";
+
+    /// <summary>Revoking an API key, which needs only the store, so neither client nor worker.</summary>
+    internal const string KeyRevoke = "/api/keys/revoke";
 
     /// <summary>The action that only asks the lease holder to send, so it answers 202 and needs neither client nor worker.</summary>
     internal const string NotificationTest = "/api/notifications/test";

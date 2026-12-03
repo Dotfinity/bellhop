@@ -53,8 +53,7 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
     public async Task RunAsync(
         HttpContext context, string action, ImmutableArray<string> properties, Func<IReadOnlyDictionary<string, string>, DashboardAction> prepare)
     {
-        var access = context.Features.Get<DashboardAccess>()
-            ?? throw new InvalidOperationException("The dashboard's access check did not run for this request.");
+        var access = Access(context);
         byte[]? body;
         try
         {
@@ -96,6 +95,23 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
         // Quoted like the target: an identity provider may let a user choose a name with line breaks in it.
         await PerformAsync(context, action, Quote(access.Principal ?? Unnamed), prepared).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// Refuses the action <paramref name="action"/> before its body is read, with the audit entry of a refusal.
+    /// </summary>
+    /// <param name="context">The request.</param>
+    /// <param name="action">The action's name in the audit log.</param>
+    /// <param name="target">What the audit log says the action acts on.</param>
+    /// <param name="kind">Why, for the audit log.</param>
+    /// <param name="statusCode">The answer's status code.</param>
+    /// <param name="detail">The answer's detail, which never quotes the request.</param>
+    public Task RefuseAsync(HttpContext context, string action, string target, string kind, int statusCode, string detail) =>
+        RejectAsync(context, Quote(Access(context).Principal ?? Unnamed), action, target, kind, statusCode, detail);
+
+    /// <summary>What the dashboard's access check granted the request.</summary>
+    public static DashboardAccess Access(HttpContext context) =>
+        context.Features.Get<DashboardAccess>()
+            ?? throw new InvalidOperationException("The dashboard's access check did not run for this request.");
 
     private async Task PerformAsync(HttpContext context, string action, string principal, DashboardAction prepared)
     {

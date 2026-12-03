@@ -525,10 +525,14 @@ public sealed class DashboardEndpointTests
     [Trait("Req", "REQ-312")]
     public async Task EveryDocumentedAction_TakesExactlyItsDocumentedBody_AndAnswersWithTheDocumentedProperties()
     {
+        // Accepting API keys, so a key can be created; each action is performed once here.
         await using var app = TestApp.Create(
-            "Development", a => a.MapBellhopDashboard(TestApp.Path), DashboardAccessTests.SampleRegistrations, recordingStore: false);
+            "Development", a => a.MapBellhopDashboard(TestApp.Path).RequireApiKey(), DashboardAccessTests.SampleRegistrations, recordingStore: false);
         await app.StartAsync();
-        var bodies = await DashboardAccessTests.SampleBodiesAsync(app);
+        var bodies = new Dictionary<string, string>(await DashboardAccessTests.SampleBodiesAsync(app), StringComparer.Ordinal)
+        {
+            [TestApp.Path + DashboardAccessTests.KeyCreate] = OperateApiChecks.Body(("name", "documented-key"), ("scope", "view")),
+        };
         var document = await Json.ReadAsync(await app.GetAsync("/jobs/api/openapi.json"));
         var schemas = document.GetProperty("components").GetProperty("schemas");
         var actions = document.GetProperty("paths").EnumerateObject().Where(p => p.Value.TryGetProperty("post", out _)).ToList();

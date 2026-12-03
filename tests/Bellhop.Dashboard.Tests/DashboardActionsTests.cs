@@ -267,11 +267,12 @@ public sealed class DashboardActionsTests
     {
         await using var app = await StartAsync(b => ResetRecordingStore.Decorate(b));
 
-        // A notification test and a store reset's acknowledgement need only the store, so they are served here.
+        // A notification test, a store reset's acknowledgement and a key's revocation need only the store, so they are served here.
         var all = await DashboardAccessTests.SampleBodiesAsync(app.App);
         var bodies = all
             .Where(b => !b.Key.EndsWith(DashboardAccessTests.NotificationTest, StringComparison.Ordinal)
-                && !b.Key.EndsWith(DashboardAccessTests.StoreResetAcknowledge, StringComparison.Ordinal))
+                && !b.Key.EndsWith(DashboardAccessTests.StoreResetAcknowledge, StringComparison.Ordinal)
+                && !b.Key.EndsWith(DashboardAccessTests.KeyRevoke, StringComparison.Ordinal))
             .ToList();
         var snapshot = await StoreSnapshot.TakeAsync(app.Memory);
 
@@ -535,8 +536,9 @@ public sealed class DashboardActionsTests
         app.Store.DeadLetterQueryFailure = new InvalidOperationException("The store is down.");
         app.Store.ControlFailure = new InvalidOperationException("The store is down.");
         ResetRecordingStore.Of(app.App).Failure = new InvalidOperationException("The store is down.");
-        // None of these failures reaches a notification test, which reads and writes nothing else.
-        foreach (var (path, body) in bodies.Where(b => !b.Key.EndsWith(DashboardAccessTests.NotificationTest, StringComparison.Ordinal)))
+        // None of these failures reaches a notification test or a key's revocation, which read and write nothing else.
+        foreach (var (path, body) in bodies.Where(b => !b.Key.EndsWith(DashboardAccessTests.NotificationTest, StringComparison.Ordinal)
+            && !b.Key.EndsWith(DashboardAccessTests.KeyRevoke, StringComparison.Ordinal)))
         {
             await ShouldBeDocumentedAsync(path, JsonBody(body), Operator, HttpStatusCode.ServiceUnavailable);
         }

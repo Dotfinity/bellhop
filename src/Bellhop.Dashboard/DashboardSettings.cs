@@ -9,12 +9,17 @@ namespace Bellhop.Dashboard;
 /// The levels RequireRole and RequireClaim give. With none of these and no <paramref name="Policies"/>, passing the
 /// requirement gives operate.
 /// </param>
+/// <param name="ApiKeys">
+/// RequireApiKey() was called: a request with an active API key is judged by the key alone. It is a way in, not an
+/// authorization requirement, so it changes nothing for requests without a key.
+/// </param>
 internal sealed record DashboardSettings(
     bool IsDevelopment,
     bool HasFallbackPolicy,
     bool ReadOnly,
     PermissionPolicies? Policies,
-    IReadOnlyList<DashboardGrant> Grants)
+    IReadOnlyList<DashboardGrant> Grants,
+    bool ApiKeys)
 {
     /// <summary>Some policy, role or claim decides the level, rather than the requirement alone.</summary>
     public bool DecidesLevels => Policies is not null || Grants.Count > 0;
