@@ -5,6 +5,7 @@ using Bellhop.Storage;
 using Bellhop.Tests.Scheduling;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using static Bellhop.Tests.Scheduling.ScheduleTesting;
 
 namespace Bellhop.Tests.Nodes;
@@ -34,13 +35,14 @@ public sealed class RecurringTriggerDutyTests
         await run.AddAsync(Job, EverySecond, Two, OverlapPolicy.Skip);
         run.Start();
 
-        await run.RunUntilAsync(Two.AddSeconds(20));
+        await run.RunUntilAsync(Two.AddSeconds(20.5));
 
         (await run.OccurrencesAsync(Job)).Select(o => (o.ScheduledFor, o.State)).Should().Equal(
             Seconds(0, 20).Select(at => (at, RecurringOccurrenceState.Started)),
             "a pass at each instant finds the earlier occurrence's job finished, so the overlap policy skips none");
         run.LandedWriteSizes(Job).Should().HaveCount(21).And.AllSatisfy(size => size.Should().Be(1, "each pass found one instant due"));
-        run.Waits.Should().AllSatisfy(wait => wait.Should().Be(TimeSpan.FromSeconds(1), "the duty waits for the next instant, not PollInterval"));
+        run.WaitEnds.Should().Equal(
+            Seconds(1, 21).Select(at => at.AddMilliseconds(1)), "the duty waits for the next instant and a millisecond's margin, not PollInterval");
     }
 
     [Fact]
@@ -55,13 +57,30 @@ public sealed class RecurringTriggerDutyTests
         await run.AddAsync(Job, EverySecond, Two, OverlapPolicy.Skip);
         run.Start();
 
-        await run.RunUntilAsync(Two.AddSeconds(60));
+        await run.RunUntilAsync(Two.AddSeconds(60.5));
 
         run.LandedWriteSizes(Job).Should().AllSatisfy(size => size.Should().Be(1, "no pass found two instants due"));
         var occurrences = await run.OccurrencesAsync(Job);
         occurrences.Should().AllSatisfy(o => o.State.Should().Be(RecurringOccurrenceState.Started, $"{o.ScheduledFor:O} had a pass of its own"));
         occurrences.Select(o => o.ScheduledFor).Should().Equal(Seconds(0, 60));
-        run.Waits.Should().AllSatisfy(wait => wait.Should().Be(TimeSpan.FromMilliseconds(960), "the wait ends at the next instant"));
+        run.WaitEnds.Should().Equal(
+            Seconds(1, 61).Select(at => at.AddMilliseconds(1)), "each wait ends a millisecond after the next instant, however long the pass took");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-216")]
+    [Trait("Req", "INV-207")]
+    public async Task WithTimersThatFireAMillisecondEarly_EveryPassThatWaitedForAnInstantFindsItDue()
+    {
+        await using var run = new PacedRun(TimeSpan.FromSeconds(5)) { TimersEarly = TimeSpan.FromMilliseconds(1) };
+        await run.AddAsync(Job, EverySecond, Two, OverlapPolicy.Skip);
+        run.Start();
+
+        await run.RunUntilAsync(Two.AddSeconds(10.5));
+
+        run.Store.DueReads.Should().Be(run.LandedWriteSizes(Job).Count, "no pass woke before its instant and found nothing due");
+        (await run.OccurrencesAsync(Job)).Select(o => (o.ScheduledFor, o.State)).Should().Equal(
+            Seconds(0, 10).Select(at => (at, RecurringOccurrenceState.Started)));
     }
 
     [Fact]
@@ -78,6 +97,78 @@ public sealed class RecurringTriggerDutyTests
             Enumerable.Range(0, 7).Select(i => (Two.AddSeconds(5 * i), TimeSpan.FromSeconds(5))),
             "the first pass knows the next run is an hour off, and the later ones find nothing due; another job can be added meanwhile");
         (await run.OccurrencesAsync(Job)).Should().ContainSingle().Which.ScheduledFor.Should().Be(Two);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-216")]
+    [Trait("Req", "NFR-51")]
+    public async Task AFailedPass_WaitsPollInterval_NotForTheInstantThePassBeforeItNamed()
+    {
+        await using var run = new PacedRun(TimeSpan.FromSeconds(5));
+        await run.AddAsync(Job, EverySecond, Two, OverlapPolicy.Skip);
+        run.Store.BeforeRecurringWrite = _ =>
+        {
+            run.Store.DueReadFailure ??= new TimeoutException("the store did not answer");
+            return Task.CompletedTask;
+        };
+        run.Start();
+
+        await run.RunUntilAsync(Two.AddSeconds(2));
+
+        run.Started.Should().Equal(
+            [(Two, TimeSpan.FromMilliseconds(1001)), (Two.AddMilliseconds(1001), TimeSpan.FromSeconds(5))],
+            "the pass at 02:00:01 failed reading the due jobs, so the duty retries at the next poll");
+        run.Store.DueReads.Should().Be(2);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-216")]
+    [Trait("Req", "INV-207")]
+    public async Task APassLongerThanTheGapToTheNextInstant_RunsTheNextPassAtOnce_AndEachInstantStillGetsOneOccurrence()
+    {
+        // The first pass takes 1.5 s after its write landed, so 02:00:01 has come when it ends.
+        await using var run = new PacedRun(TimeSpan.FromSeconds(5));
+        await run.AddAsync(Job, EverySecond, Two, OverlapPolicy.Allow);
+        var slow = true;
+        run.Store.CorruptRecurringWrite = result =>
+        {
+            if (slow)
+            {
+                slow = false;
+                run.Clock.Advance(TimeSpan.FromSeconds(1.5));
+            }
+
+            return result;
+        };
+        run.Start();
+
+        await run.RunUntilAsync(Two.AddSeconds(4.5));
+
+        run.Started[0].Should().Be((Two.AddSeconds(1.5), TimeSpan.FromMilliseconds(501)), "the second pass ran with no wait, wrote 02:00:01, and waits for 02:00:02");
+        run.Store.DueReads.Should().Be(run.Started.Count + 1, "one pass ran without a wait before it");
+        run.LandedWriteSizes(Job).Should().AllSatisfy(size => size.Should().Be(1));
+        (await run.OccurrencesAsync(Job)).Select(o => (o.ScheduledFor, o.State)).Should().Equal(
+            Seconds(0, 4).Select(at => (at, RecurringOccurrenceState.Started)));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-216")]
+    [Trait("Req", "INV-207")]
+    [Trait("Req", "REQ-222")]
+    public async Task WithTheStoresClockTwoHoursBehindTheNodes_EachPassStillFindsOneInstant()
+    {
+        var behind = TimeSpan.FromHours(-2);
+        await using var run = new PacedRun(TimeSpan.FromSeconds(5), storeOffset: behind);
+        await run.AddAsync(Job, EverySecond, Two + behind, OverlapPolicy.Skip);
+        run.Start();
+
+        await run.RunUntilAsync(Two.AddSeconds(5.5));
+
+        (await run.OccurrencesAsync(Job)).Select(o => (o.ScheduledFor, o.State)).Should().Equal(
+            Seconds(0, 5).Select(at => (at + behind, RecurringOccurrenceState.Started)));
+        run.LandedWriteSizes(Job).Should().AllSatisfy(size => size.Should().Be(1));
+        run.WaitEnds.Should().Equal(
+            Seconds(1, 6).Select(at => at.AddMilliseconds(1)), "the store's instants are mapped to the node's clock, two hours on");
     }
 
     [Fact]
@@ -107,6 +198,27 @@ public sealed class RecurringTriggerDutyTests
         (await run.OccurrencesAsync("losing")).Should().BeEmpty();
     }
 
+    [Fact]
+    [Trait("Req", "REQ-216")]
+    [Trait("Req", "INV-207")]
+    [Trait("Req", "REQ-222")]
+    public async Task AFastJob_KeepsAPassPerInstant_WhenAPassWritesOnlyASlowerJob()
+    {
+        // At 02:00:01 only "slow" is due, and its next run is a minute off; "fast" falls due at 02:00:02 all the same.
+        await using var run = new PacedRun(TimeSpan.FromSeconds(5));
+        await run.AddAsync("fast", "*/2 * * * * *", Two, OverlapPolicy.Skip);
+        await run.AddAsync("slow", "0,1 * * * * *", Two, OverlapPolicy.Skip);
+        run.Start();
+
+        await run.RunUntilAsync(Two.AddSeconds(10.5));
+
+        (await run.OccurrencesAsync("fast")).Select(o => (o.ScheduledFor, o.State)).Should().Equal(
+            Enumerable.Range(0, 6).Select(i => (Two.AddSeconds(2 * i), RecurringOccurrenceState.Started)),
+            "the duty woke for 02:00:02 though the pass at 02:00:01 wrote only the slow job");
+        run.LandedWriteSizes("fast").Should().AllSatisfy(size => size.Should().Be(1, "no pass found two of its instants due"));
+        (await run.OccurrencesAsync("slow")).Select(o => o.ScheduledFor).Should().Equal(Two, Two.AddSeconds(1));
+    }
+
     /// <summary>The instants from 02:00 plus <paramref name="first"/> seconds to plus <paramref name="last"/>, one a second.</summary>
     private static DateTimeOffset[] Seconds(int first, int last) => [.. Enumerable.Range(first, last - first + 1).Select(s => Two.AddSeconds(s))];
 
@@ -128,10 +240,11 @@ public sealed class RecurringTriggerDutyTests
 
         /// <param name="pollInterval">The duty's PollInterval.</param>
         /// <param name="passTime">How long each trigger write takes: the clock moves on by it while the write is held.</param>
-        public PacedRun(TimeSpan pollInterval, TimeSpan? passTime = null)
+        /// <param name="storeOffset">How far the store's clock is from the node's.</param>
+        public PacedRun(TimeSpan pollInterval, TimeSpan? passTime = null, TimeSpan storeOffset = default)
         {
             Clock = new WaitRecordingClock(Two);
-            Memory = new InMemoryJobStore(Clock);
+            Memory = new InMemoryJobStore(new FollowingClock { Source = Clock, Offset = storeOffset });
             Store = new ObservedStore(Memory);
             _passTime = passTime;
             _options = new BellhopOptions { PollInterval = pollInterval };
@@ -147,7 +260,11 @@ public sealed class RecurringTriggerDutyTests
         /// <summary>Every wait the duty started, with the time it started, oldest first.</summary>
         public IReadOnlyList<(DateTimeOffset StartedAt, TimeSpan DueTime)> Started => [.. Clock.Started];
 
-        public IReadOnlyList<TimeSpan> Waits => [.. Clock.Waits];
+        /// <summary>When each wait the duty started ends, oldest first.</summary>
+        public IReadOnlyList<DateTimeOffset> WaitEnds => [.. Clock.Started.Select(w => w.StartedAt + w.DueTime)];
+
+        /// <summary>How much earlier than asked the duty's timers fire, as real timers that count whole milliseconds can; none by default.</summary>
+        public TimeSpan TimersEarly { get; init; }
 
         public Task AddAsync(string name, string schedule, DateTimeOffset nextRunAt, OverlapPolicy overlap) =>
             Memory.AddDirectlyAsync(new RecurringJobRecord
@@ -174,7 +291,8 @@ public sealed class RecurringTriggerDutyTests
             }
 
             var trigger = new Release().Writers(Store, bellhop: _options, time: Clock).Trigger;
-            _duty = new RecurringTriggerDuty(Options.Create(_options), trigger, Clock, NullLogger<RecurringTriggerDuty>.Instance);
+            TimeProvider dutyClock = TimersEarly > TimeSpan.Zero ? new EarlyTimerClock(Clock, TimersEarly) : Clock;
+            _duty = new RecurringTriggerDuty(Options.Create(_options), trigger, dutyClock, NullLogger<RecurringTriggerDuty>.Instance);
             _duty.Start(present?.Invoke(Store) ?? Store);
         }
 
@@ -249,5 +367,23 @@ public sealed class RecurringTriggerDutyTests
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// The duty's view of the run's clock, whose one-shot timers fire <paramref name="early"/> before the time asked, as
+    /// a timer that truncates to whole milliseconds can; one asked for no longer than that fires on time.
+    /// </summary>
+    private sealed class EarlyTimerClock(FakeTimeProvider inner, TimeSpan early) : TimeProvider
+    {
+        public override TimeZoneInfo LocalTimeZone => inner.LocalTimeZone;
+
+        public override long TimestampFrequency => inner.TimestampFrequency;
+
+        public override DateTimeOffset GetUtcNow() => inner.GetUtcNow();
+
+        public override long GetTimestamp() => inner.GetTimestamp();
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            inner.CreateTimer(callback, state, period == Timeout.InfiniteTimeSpan && dueTime > early ? dueTime - early : dueTime, period);
     }
 }

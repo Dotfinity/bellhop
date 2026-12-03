@@ -14,10 +14,15 @@ namespace Bellhop.Nodes;
 /// <para>
 /// Every worker node runs it at once, with no leader and no lock: each trigger is one compare-and-set write against the
 /// store's clock, so each due instant gets at most one occurrence however many nodes poll. It runs right away, and then
-/// at the next due instant it knows of from its last pass, waiting at most PollInterval: so a schedule faster than
-/// PollInterval gets a pass for each instant, and passes do not drift past their instants by their own time. It runs
-/// again at once after a full batch or a write that lost, up to <see cref="MaxPassesAtOnce"/> passes in a row, and then
-/// waits PollInterval. The node's clock only paces it; whether a job is due is the store's decision.
+/// at the next due instant its passes know of, waiting at most PollInterval: so a schedule faster than PollInterval
+/// gets a pass for each instant once this node has triggered it, and passes do not drift past their instants by their
+/// own time. It runs again at once after a full batch or a write that lost, up to <see cref="MaxPassesAtOnce"/> passes
+/// in a row, and then waits PollInterval. The node's clock only paces it; whether a job is due is the store's decision.
+/// </para>
+/// <para>
+/// A node that has not triggered a job, because another node won its writes or it was added or resumed between passes,
+/// does not know its next run, and finds it at its next poll, up to PollInterval late. Nor does a node that wakes for an
+/// instant and finds it not due yet, because the store's clock runs behind the node's, until the next poll.
 /// </para>
 /// <para>
 /// A pass that fails is retried at the next poll; a trigger whose write failed changed nothing. While the store keeps
@@ -32,7 +37,8 @@ internal sealed class RecurringTriggerDuty(
 {
     /// <summary>
     /// How many passes in a row run at once, without waiting PollInterval, so a store whose writes keep losing cannot
-    /// keep the node busy.
+    /// keep the node busy. A pass that waits for an instant that has already come also runs at once, but it is not
+    /// counted: each such pass moves a job past an instant, so passes back to back mean the node is behind its schedules.
     /// </summary>
     public const int MaxPassesAtOnce = 10;
 
@@ -138,6 +144,22 @@ internal sealed class RecurringTriggerDuty(
     /// How long to wait for the next due instant, at most PollInterval. One already past runs the next pass at once,
     /// which cannot spin: that pass moves the job past it.
     /// </summary>
-    private TimeSpan WaitFor(DateTimeOffset? nextDueAt, TimeSpan interval) =>
-        nextDueAt is { } at ? TimeSpan.FromTicks(Math.Clamp((at - time.GetUtcNow()).Ticks, 0, interval.Ticks)) : interval;
+    private TimeSpan WaitFor(DateTimeOffset? nextDueAt, TimeSpan interval)
+    {
+        if (nextDueAt is not { } at)
+        {
+            return interval;
+        }
+
+        var until = (at - time.GetUtcNow()).Ticks;
+        if (until <= 0)
+        {
+            return TimeSpan.Zero;
+        }
+
+        // Timers count whole milliseconds, truncated, so one can fire up to a millisecond early: the wait is rounded up
+        // and one more added, as a pass that woke before the instant would find nothing due.
+        const long Millisecond = TimeSpan.TicksPerMillisecond;
+        return TimeSpan.FromTicks(Math.Min((((until + Millisecond - 1) / Millisecond) + 1) * Millisecond, interval.Ticks));
+    }
 }

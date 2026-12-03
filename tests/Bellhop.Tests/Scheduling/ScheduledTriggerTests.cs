@@ -292,6 +292,48 @@ public sealed class ScheduledTriggerTests
         (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Three.AddDays(2).AddHours(1));
     }
 
+    [Fact]
+    [Trait("Req", "INV-212")]
+    [Trait("Req", "INV-207")]
+    [Trait("Req", "REQ-234")]
+    public async Task AWriteThatLandsAfterTheOldestOnTimeInstantTurnedLate_IsRefused_AndTheRetryCountsThatInstantAsMissed()
+    {
+        // MisfireThreshold 40 s; at 03:00:35 the instants 03:00:00 to 03:00:30 are all on time, and the next is a minute
+        // off, so the judgement holds until 03:00:00 turns late, a tick after 03:00:40.
+        var storeClock = new ManualClock(Three.AddSeconds(35));
+        var memory = new InMemoryJobStore(storeClock);
+        await memory.AddDirectlyAsync(Runtime(Job, "0-30 * * * * *", Three));
+        var store = new ObservedStore(memory);
+        var slow = true;
+        store.BeforeRecurringWrite = _ =>
+        {
+            if (slow)
+            {
+                slow = false;
+                storeClock.Now = Three.AddSeconds(41);
+            }
+
+            return Task.CompletedTask;
+        };
+        var trigger = new Release().Writers(
+            store, bellhop: new BellhopOptions { MisfireThreshold = TimeSpan.FromSeconds(40) }, time: new FakeTimeProvider(Three.AddSeconds(35))).Trigger;
+
+        (await trigger.TriggerDueAsync(store, Ct)).RunAgain.Should().BeTrue("the write lost, so the job is read again");
+        var refused = store.RecurringWrites.Should().ContainSingle().Subject;
+        (refused.Landed, refused.Write.LandsBefore).Should().Be((false, (DateTimeOffset?)Three.AddSeconds(40).AddTicks(1)));
+        (await store.GetOccurrencesAsync(Job, Ct)).Should().BeEmpty();
+
+        await trigger.TriggerDueAsync(store, Ct);
+
+        var occurrences = await store.GetOccurrencesAsync(Job, Ct);
+        occurrences.Select(o => o.ScheduledFor).Should().Equal(
+            Enumerable.Range(1, 30).Select(s => Three.AddSeconds(s)), "03:00:00 is 41 s late at the retry, and 03:00:01 still on time");
+        var miss = (await store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle().Subject;
+        (miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount).Should().Be((Three, Three, 1L, 0L));
+        miss.Occurrences.Should().Equal(occurrences[0]);
+        (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(Three.AddMinutes(1));
+    }
+
     [Theory]
     [Trait("Req", "REQ-216")]
     [Trait("Req", "INV-207")]
@@ -384,6 +426,102 @@ public sealed class ScheduledTriggerTests
         var trigger = new Release().Writers(store, bellhop: new BellhopOptions { MisfireThreshold = TimeSpan.FromMinutes(30) }, time: new FakeTimeProvider(storeNow)).Trigger;
 
         (await trigger.TriggerDueAsync(store, Ct)).Should().Be(new TriggerPass(runAgain, NextDueAt: null));
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-216")]
+    [Trait("Req", "INV-207")]
+    [Trait("Req", "INV-210")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APassThatWritesNoJob_StillNamesTheNextRunOfAFastJobAnEarlierPassWrote(bool maintenance)
+    {
+        var (storeClock, node, store, trigger) = await FastJobAsync("*/2 * * * * *");
+        (await trigger.TriggerDueAsync(store, Ct)).Should().Be(new TriggerPass(RunAgain: false, NextDueAt: Three.AddSeconds(2)));
+        if (maintenance)
+        {
+            await store.AddDirectlyAsync(Runtime("hourly", "0 * * * *", Three.AddSeconds(1)));
+            await store.SetMaintenanceAsync(true, Ct);
+        }
+
+        storeClock.Now = Three.AddSeconds(1);
+        node.Advance(TimeSpan.FromSeconds(1));
+
+        (await trigger.TriggerDueAsync(store, Ct)).Should().Be(
+            new TriggerPass(RunAgain: false, NextDueAt: Three.AddSeconds(2)),
+            maintenance ? "maintenance holds back every write, not the next instant" : "no job is due at 03:00:01, but the fast one is at 03:00:02");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-216")]
+    public async Task ARememberedNextRun_IsForgottenOnceTheNodesClockReachesIt()
+    {
+        var (storeClock, node, store, trigger) = await FastJobAsync("*/2 * * * * *");
+        await trigger.TriggerDueAsync(store, Ct);
+
+        // The store's clock lags the node's, so at 03:00:02 by the node the job is not due yet.
+        storeClock.Now = Three.AddSeconds(1);
+        node.Advance(TimeSpan.FromSeconds(2));
+
+        (await trigger.TriggerDueAsync(store, Ct)).Should().Be(
+            new TriggerPass(RunAgain: false, NextDueAt: null), "a pass at or after the remembered time either wrote the job or found it not due");
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-216")]
+    [InlineData("*/5 * * * * *", true)]
+    [InlineData("*/6 * * * * *", false)]
+    public async Task OnlyAJobWhoseNextRunIsWithinPollInterval_IsRemembered(string schedule, bool remembered)
+    {
+        var (storeClock, node, store, trigger) = await FastJobAsync(schedule);
+        var next = (await trigger.TriggerDueAsync(store, Ct)).NextDueAt;
+        storeClock.Now = Three.AddSeconds(1);
+        node.Advance(TimeSpan.FromSeconds(1));
+
+        var later = await trigger.TriggerDueAsync(store, Ct);
+
+        next.Should().Be(Three.AddSeconds(remembered ? 5 : 6));
+        later.NextDueAt.Should().Be(
+            remembered ? next : null, "PollInterval is 5 s: a pass at most that late finds one instant of a slower job anyway");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-216")]
+    [Trait("Req", "INV-203")]
+    public async Task ALostWrite_ForgetsTheJobsRememberedNextRun()
+    {
+        var (storeClock, node, store, trigger) = await FastJobAsync("*/2 * * * * *");
+        await trigger.TriggerDueAsync(store, Ct);
+        storeClock.Now = Three.AddSeconds(2);
+        node.Advance(TimeSpan.FromSeconds(1));
+        var edited = false;
+        store.BeforeRecurringWrite = async name =>
+        {
+            if (!edited)
+            {
+                edited = true;
+                await store.EditDirectlyAsync(name, j => j with { MaxQueuedOccurrences = 2 });
+            }
+        };
+
+        (await trigger.TriggerDueAsync(store, Ct)).Should().Be(
+            new TriggerPass(RunAgain: true, NextDueAt: null), "the job is read again, and the next run this node wrote for it no longer holds");
+        (await store.GetOccurrencesAsync(Job, Ct)).Select(o => o.ScheduledFor).Should().Equal(Three);
+    }
+
+    /// <summary>
+    /// A trigger with PollInterval 5 s over a store that holds one job of <paramref name="schedule"/>, due at 03:00, with
+    /// the store's and the node's clock both at 03:00.
+    /// </summary>
+    private static async Task<(ManualClock StoreClock, FakeTimeProvider Node, ObservedStore Store, RecurringTrigger Trigger)> FastJobAsync(string schedule)
+    {
+        var storeClock = new ManualClock(Three);
+        var memory = new InMemoryJobStore(storeClock);
+        await memory.AddDirectlyAsync(Runtime(Job, schedule, Three));
+        var store = new ObservedStore(memory);
+        var node = new FakeTimeProvider(Three);
+        var trigger = new Release().Writers(store, bellhop: new BellhopOptions { PollInterval = TimeSpan.FromSeconds(5) }, time: node).Trigger;
+        return (storeClock, node, store, trigger);
     }
 
     private static RecurringJobRecord Runtime(string name, string schedule, DateTimeOffset nextRunAt) => new()

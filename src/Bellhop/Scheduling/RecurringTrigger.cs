@@ -46,11 +46,17 @@ internal sealed class RecurringTrigger(
     // The last warning for each job this node cannot trigger, so a job due on every poll warns once a minute.
     private readonly Dictionary<string, DateTimeOffset> _skipWarnedAt = new(StringComparer.Ordinal);
 
+    // By this node's clock, the next run of each job this node wrote whose next instant was no more than PollInterval
+    // away: a later pass that writes only other jobs, or none, still names it, so a schedule faster than PollInterval
+    // keeps a pass per instant. A slower job needs no memory: a pass at most PollInterval late finds one instant of it.
+    private readonly Dictionary<string, DateTimeOffset> _dueSoon = new(StringComparer.Ordinal);
+
     /// <summary>Triggers every due job once, unless the maintenance pause is on.</summary>
     /// <returns>
     /// Whether to run again at once, and the earliest time, by this node's clock, at which a job falls due again: the next
-    /// run of each job whose write landed and covered all its due instants, and of each job read as due whose next run
-    /// the store's clock had gone back to before. None when no such job was handled.
+    /// run of each job whose write landed and covered all its due instants, of each job read as due whose next run the
+    /// store's clock had gone back to before, and of each job an earlier pass wrote that falls due within PollInterval
+    /// of that pass and has not yet come. None when there is no such job.
     /// </returns>
     public async Task<TriggerPass> TriggerDueAsync(IJobStore store, CancellationToken ct)
     {
@@ -59,7 +65,7 @@ internal sealed class RecurringTrigger(
                 $"The store {store.GetType().FullName} returned no list from GetDueRecurringJobsAsync; it must return the due recurring jobs.");
         if (due.Count == 0)
         {
-            return new TriggerPass(RunAgain: false, NextDueAt: null);
+            return new TriggerPass(RunAgain: false, NextDueAt: Earliest(null));
         }
 
         // Every write would lose while maintenance is on, so none is tried.
@@ -68,7 +74,7 @@ internal sealed class RecurringTrigger(
                 $"The store {store.GetType().FullName} returned nothing from GetProcessingControlsAsync; it must return the controls.");
         if (controls.MaintenanceOn)
         {
-            return new TriggerPass(RunAgain: false, NextDueAt: null);
+            return new TriggerPass(RunAgain: false, NextDueAt: Earliest(null));
         }
 
         var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
@@ -82,25 +88,71 @@ internal sealed class RecurringTrigger(
             {
                 var (jobAgain, jobNextDue) = await TriggerAsync(store, job, now, ct).ConfigureAwait(false);
                 again |= jobAgain;
-                if (jobNextDue < nextDue || nextDue is null)
+                var at = jobNextDue is { } instant ? OnNodeClock(instant, now, nodeAfterRead) : null;
+                Remember(job.Name, at, nodeAfterRead);
+                if (at is { } next && (nextDue is null || next < nextDue))
                 {
-                    nextDue = jobNextDue;
+                    nextDue = next;
                 }
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
             {
+                _dueSoon.Remove(job.Name);
                 failures.Add(exception);
             }
         }
 
-        // The store read its clock before the call returned, so by nodeAfterRead its clock was at least now: waking at
-        // the same distance past nodeAfterRead finds the instant due by the store's clock.
         return failures.Count switch
         {
-            0 => new TriggerPass(again || due.Count >= BatchSize, nodeAfterRead + (nextDue - now)),
+            0 => new TriggerPass(again || due.Count >= BatchSize, Earliest(nextDue)),
             1 => throw failures[0],
             _ => throw new AggregateException($"Bellhop could not trigger {failures.Count} of the recurring jobs that are due.", failures),
         };
+    }
+
+    /// <summary>
+    /// A store time as this node's clock will show it. The store read its clock before the call returned, so by
+    /// <paramref name="nodeAfterRead"/> its clock was at least <paramref name="storeNow"/>: waking at the same distance
+    /// past it finds the instant come by the store's clock. Null for one beyond this node's calendar.
+    /// </summary>
+    private static DateTimeOffset? OnNodeClock(DateTimeOffset instant, DateTimeOffset storeNow, DateTimeOffset nodeAfterRead)
+    {
+        var distance = instant - storeNow;
+        return distance <= DateTimeOffset.MaxValue - nodeAfterRead ? nodeAfterRead + distance : null;
+    }
+
+    private void Remember(string name, DateTimeOffset? nextDueAt, DateTimeOffset nodeAfterRead)
+    {
+        if (nextDueAt is { } at && at - nodeAfterRead <= options.Value.PollInterval)
+        {
+            _dueSoon[name] = at;
+        }
+        else
+        {
+            _dueSoon.Remove(name);
+        }
+    }
+
+    /// <summary>
+    /// The earlier of <paramref name="nextDue"/> and the next runs remembered from earlier passes, once those that have
+    /// come are forgotten: a pass that ran at or after one either wrote its job or found another node had.
+    /// </summary>
+    private DateTimeOffset? Earliest(DateTimeOffset? nextDue)
+    {
+        var nodeNow = time.GetUtcNow();
+        foreach (var (name, at) in _dueSoon)
+        {
+            if (at <= nodeNow)
+            {
+                _dueSoon.Remove(name);
+            }
+            else if (nextDue is null || at < nextDue)
+            {
+                nextDue = at;
+            }
+        }
+
+        return nextDue;
     }
 
     /// <returns>
@@ -193,7 +245,7 @@ internal sealed class RecurringTrigger(
                 : Scheduling.Schedule.NextOccurrence(schedule, nextRunAt.AddTicks(-1), zone);
             if (firstInWindow is not { } start || start > now)
             {
-                return new TriggerPlan(RecurringJobWrite.Trigger(stored, firstInWindow, landsBefore: null, [], missed: null), [], now, threshold, null, false);
+                return new TriggerPlan(RecurringJobWrite.Trigger(stored, firstInWindow, landsBefore: null, [], missed: null), [], now, threshold, LastDropped: null, MoreDue: false);
             }
 
             var due = DueInstants.Scan(schedule, zone, start, now, threshold, maxRunAll);
