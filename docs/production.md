@@ -75,6 +75,35 @@ View shows every job's arguments, parameters and failure stack traces. Allow ano
 
 Every page holds a Server-Sent Events stream open for live updates, and a job's page holds a second one for the job, so an open tab holds one connection, or two on a job's page. Browsers allow only six connections to one origin over HTTP/1.1, so serve the dashboard over HTTP/2 (Kestrel and most proxies do over HTTPS) if operators keep many tabs open.
 
+### API keys for scripts
+
+Scripts, CI jobs and the CLI call the dashboard's JSON API with an API key, created on the dashboard by an operator. Add `.RequireApiKey()` to the dashboard:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/DashboardAccess.cs#dashboard-api-keys -->
+```csharp
+app.MapBellhopDashboard("/jobs")
+    .RequireRole(DashboardPermission.Operate, "Admins")
+    .RequireApiKey();
+```
+
+An Admin then opens **API keys**, gives the key a name (lowercase letters, digits, `.`, `_` and `-`, up to 64 characters), a scope, view or operate, and an expiry: 90 days unless another date, or never, is chosen. The dashboard shows the key once, `bellhop_` and 64 hexadecimal digits; store it in the script's secret store at once, as the dashboard keeps only its SHA-256 hash and cannot show it again. The JSON API does the same with `POST /jobs/api/keys/create`, and `POST /jobs/api/keys/revoke` revokes one. A script sends its key in the `Bellhop-Api-Key` header:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/DashboardAccess.cs#dashboard-api-key-script -->
+```csharp
+using var request = new HttpRequestMessage(HttpMethod.Get, "queues");
+request.Headers.Add("Bellhop-Api-Key", apiKey);
+using var response = await http.SendAsync(request, ct);
+response.EnsureSuccessStatusCode();
+var queues = await response.Content.ReadAsStringAsync(ct);
+```
+
+- **A key authenticates with its scope** and the principal `apikey:` followed by its name, which the audit log records for every action it performs. It never creates or revokes a key, whatever its scope: only an operator does that, on the dashboard, so a leaked key cannot make more.
+- **A revoked or expired key, or one never issued, is answered 401** from the moment it is revoked or its expiry passes, on every node: each request with a key reads it from the store, with nothing cached. Failed keys are never counted and a key is never locked out; a key's 256 random bits are what makes guessing one infeasible.
+- **A key works only on the dashboard it was created on.** Another dashboard of the application, or one mapped at another path, refuses it with 401, does not list it and cannot revoke it. Map the dashboard at the same path on every node.
+- **Names are never reused.** To rotate a key, create one with a new name, move the script to it, then revoke the old one; several keys can be active at once.
+- **`.RequireApiKey()` protects nothing.** It adds a way in for scripts; requests without a key are judged exactly as before, so outside Development the dashboard still needs an authorization requirement or `.AllowAnonymous()`. A `.ReadOnly()` dashboard refuses every operate action to keys too. Without `.RequireApiKey()`, a request that sends the header is answered 401.
+- **Restoring the store from a backup** brings back the keys as they were then: a key revoked after the backup was taken authenticates again. Revoke such keys again after a restore. A Redis flush removes every key.
+
 ## The job page
 
 A job's page stays live while it is open. It reads the job over a Server-Sent Events stream of its own, `GET {path}/api/jobs/{id}/events`, which the server reads from the store once per `PollInterval` (1 second by default), so a captured line or a progress report shows within one interval of being stored, also when the job runs on another node. Where the browser has no EventSource, a proxy refuses or buffers the stream, or nothing arrives within 10 seconds, the page reads `GET {path}/api/jobs/{id}` every 2 seconds instead. When the job is deleted or removed by retention, the page says the job is not found.
@@ -159,6 +188,7 @@ The SQLite store (`dotnet add package Bellhop.Sqlite --prerelease`, then `bellho
 - Bellhop keeps its tables in the file under a prefix, `bellhop_` by default (`UseSqlite(connectionString, options => options.TablePrefix = "jobs")` gives `jobs_` tables), and touches nothing else in it.
 - The connection string names a database file, such as `Data Source=jobs.db`. An in-memory database and a read-only connection string are refused when the store is created, since each connection would see a database of its own, or none it can write. Bellhop never logs the connection string.
 - While `Bellhop:AutoMigrate` is on, its default, the node creates or upgrades the tables when it starts, inside a SQLite write transaction. It turns on write-ahead logging (WAL) for the file, so reads run beside the one writer; a file whose file system cannot keep WAL, such as some network shares, fails the migration. To apply the tables by hand instead, turn it off and run the script from `BellhopSchema.GetScript(BellhopSchema.Sqlite, fromVersion)` with `sqlite3 -bail <file> < script.sql`.
+- With `Bellhop:AutoMigrate` off, apply the tables up to version 2, which adds the dashboard's API keys, before you start a node of this release: it refuses to start on version 1. A node of the release before keeps working on version 2, as it never reads or writes a key.
 - The store's clock is the host's `TimeProvider`, since there is no database server to ask. A `FakeTimeProvider` registered in tests therefore drives every due time, lease and retention judgement.
 - SQLite has one writer at a time, so the node's writes take turns. An idle node finds a new job at its next poll, within `PollInterval`: the store does not wake workers when work arrives.
 - **Creating a job in your own transaction** works with a `SqliteTransaction` on the same file (`connection.BeginTransaction()`, which takes the write lock at once). While that transaction is open the node's own writes wait for it, up to the connection string's `Default Timeout` (30 seconds by default), then fail and are retried at the next poll, so keep such transactions short. A job id returned inside a transaction that rolls back names no job, and SQLite may give it to the next job created.
@@ -169,6 +199,7 @@ The SQL Server store (`dotnet add package Bellhop.SqlServer --prerelease`, then 
 
 - Bellhop keeps its tables in a schema of its own, `bellhop` by default (`UseSqlServer(connectionString, options => options.Schema = "jobs")` changes it), and nothing outside it. The name is 1 to 128 lowercase letters, digits or underscores and is not one of SQL Server's own schemas.
 - While `Bellhop:AutoMigrate` is on, its default, the first node to start creates or upgrades the schema, under an application lock (`sp_getapplock`) so that nodes starting together migrate it once. To have a DBA apply changes instead, turn it off and give them the script from `Bellhop.SqlServer.BellhopSchema.GetScript(BellhopSchema.SqlServer, fromVersion)`; apply it with `sqlcmd -b -i <file>`, which stops at the first error. Each migration in it runs in its own transaction under the same lock.
+- With `Bellhop:AutoMigrate` off, apply the schema up to version 2, which adds the dashboard's API keys, before you start a node of this release: it refuses to start on version 1. A node of the release before keeps working on version 2, as it never reads or writes a key.
 - The database needs compatibility level 130 (SQL Server 2016) or later: the store reads JSON with `OPENJSON`.
 - The store is correct with `READ_COMMITTED_SNAPSHOT` on, Azure SQL Database's default, or off, SQL Server's.
 - A claim picks its job with the `UPDLOCK` and `READPAST` hints, so workers on many nodes skip a job another claim has locked instead of queueing behind it.

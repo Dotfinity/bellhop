@@ -54,4 +54,46 @@ public static class DashboardAccess
 
         return app;
     }
+
+    /// <summary>
+    /// Maps the dashboard for Admins, and lets scripts call its JSON API with the keys Admins create on it; the caller
+    /// registers Bellhop and authentication.
+    /// </summary>
+    /// <param name="builder">The application's builder.</param>
+    /// <returns>The built application.</returns>
+    public static WebApplication BuildWithApiKeys(WebApplicationBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+
+        builder.Services.AddAuthorization();
+        var app = builder.Build();
+
+        #region dashboard-api-keys
+        app.MapBellhopDashboard("/jobs")
+            .RequireRole(DashboardPermission.Operate, "Admins")
+            .RequireApiKey();
+        #endregion
+
+        return app;
+    }
+
+    /// <summary>A script's call to the dashboard's JSON API with its key: the queues, as JSON.</summary>
+    /// <param name="http">A client whose base address is the dashboard's JSON API, such as https://app.example/jobs/api/.</param>
+    /// <param name="apiKey">The key, read from the script's secret store.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The queues' JSON.</returns>
+    public static async Task<string> ReadQueuesAsync(HttpClient http, string apiKey, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+
+        #region dashboard-api-key-script
+        using var request = new HttpRequestMessage(HttpMethod.Get, "queues");
+        request.Headers.Add("Bellhop-Api-Key", apiKey);
+        using var response = await http.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
+        var queues = await response.Content.ReadAsStringAsync(ct);
+        #endregion
+
+        return queues;
+    }
 }
