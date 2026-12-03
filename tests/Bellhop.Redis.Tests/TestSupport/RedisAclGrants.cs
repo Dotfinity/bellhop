@@ -27,8 +27,11 @@ internal static class RedisAclGrants
         "+echo", "+ping", "+client|setname",
     ];
 
-    /// <summary>The commands every server of a Cluster grants as well.</summary>
-    public static IReadOnlyList<string> Cluster { get; } = ["+cluster|nodes"];
+    /// <summary>
+    /// The commands every server of a Cluster grants as well: the slot map, and ASKING, which the client sends before a
+    /// command it sends again to the server an ASK redirect names while a slot moves.
+    /// </summary>
+    public static IReadOnlyList<string> Cluster { get; } = ["+cluster|nodes", "+asking"];
 
     /// <summary>The commands the primary and replicas of a Sentinel set grant as well.</summary>
     public static IReadOnlyList<string> SentinelSet { get; } = ["+role"];

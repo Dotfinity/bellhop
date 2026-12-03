@@ -57,7 +57,7 @@ internal static class RecordingChecks
     /// <summary>What the client library sends of its own to connect, keep the connection alive and find the topology.</summary>
     public static IReadOnlySet<string> ConnectionCommands { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
-        "AUTH", "HELLO", "PING", "ECHO", "INFO", "QUIT", "ROLE", "SENTINEL", "UNSUBSCRIBE",
+        "AUTH", "HELLO", "PING", "ECHO", "INFO", "QUIT", "ROLE", "SENTINEL", "UNSUBSCRIBE", "ASKING", "READONLY",
     };
 
     /// <summary>The commands of the features never used, never sent, directly or in a script.</summary>
