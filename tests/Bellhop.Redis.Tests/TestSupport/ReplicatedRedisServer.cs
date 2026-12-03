@@ -221,9 +221,12 @@ public sealed class ReplicatedRedisServer : IAsyncLifetime
         return RecordingChecks.Attribute(recorder.Range(0, end), known);
     }
 
-    /// <summary>The INFO fields of the server on <paramref name="port"/>.</summary>
+    /// <summary>The INFO fields of the server on <paramref name="port"/>; of a field listed more than once, the first.</summary>
+    /// <remarks>Redis 8 lists a <c>module</c> line for each module it loads.</remarks>
     public async Task<IReadOnlyDictionary<string, string>> InfoAsync(int port) =>
-        (await Admin(port).InfoAsync()).SelectMany(g => g).ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase);
+        (await Admin(port).InfoAsync()).SelectMany(g => g)
+            .DistinctBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase);
 
     public async ValueTask DisposeAsync()
     {
