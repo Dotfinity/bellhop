@@ -8,8 +8,10 @@ namespace Bellhop.Storage.Conformance;
 /// promote again then rather than a whole poll later.
 /// </summary>
 /// <remarks>
-/// A check that compares the times the store took from its clock in separate calls freezes the store's time first, so a
-/// clock that steps back between two calls cannot fail it.
+/// A check that compares the times the store took from its clock in separate calls asks the store to freeze its time
+/// first (<see cref="ConformanceStore.FreezeTimeAsync"/>), so a clock that steps back between two calls cannot fail it.
+/// A store that keeps the default, which freezes nothing, runs on its own clock: there the checks bound each reported
+/// time by readings of the store's clock taken just before and just after the call.
 /// </remarks>
 public abstract class PromotionConformance : StoreConformance
 {
