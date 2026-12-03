@@ -117,6 +117,16 @@ public abstract class NamespaceConformance : StoreConformance
     public Task PromotionRecoveryAndTheSchedulingLag_OfA_NeitherSeeNorMoveBsJobs(string a, string b) =>
         NamespacesCheckAsync(a, b, PromotionRecoveryAndTheSchedulingLag_OfA_NeitherSeeNorMoveBsJobsAsync);
 
+    /// <summary>The next due time a promotion in A reports is A's own, never that of B's jobs and retries due sooner.</summary>
+    [Theory]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "INV-125")]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "TECH-31")]
+    [MemberData(nameof(Pairs), MemberType = typeof(NamespaceConformance))]
+    public Task TheNextDueTime_OfA_NeverReportsBsJobs_ThoughTheyFallDueSooner(string a, string b) =>
+        NamespacesCheckAsync(a, b, TheNextDueTime_OfA_NeverReportsBsJobs_ThoughTheyFallDueSoonerAsync);
+
     /// <summary>Nodes and unroutable jobs are judged by the namespace's own nodes, and neither the sweep nor the return touches the other namespace.</summary>
     [Theory]
     [Trait("Req", "TECH-105")]

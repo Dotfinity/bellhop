@@ -321,6 +321,24 @@ internal static class NamespaceStoreChecks
         (await a.QueryJobsAsync(new JobQuery(), new JobIndexPage(JobIndexPage.MaxSize), ct)).Should().BeEmpty();
     }
 
+    public static async Task TheNextDueTime_OfA_NeverReportsBsJobs_ThoughTheyFallDueSoonerAsync(IJobStore a, IJobStore b, CancellationToken ct)
+    {
+        var lookAhead = TimeSpan.FromMinutes(1);
+        await CreateAsync(b, "b", 1, ct, delay: TimeSpan.FromSeconds(10));
+        await FailedAsync(b, "b", 2, TimeSpan.FromSeconds(10), ct);
+        await CreateAsync(b, "b", 3, ct, delay: TimeSpan.FromSeconds(30));
+
+        (await a.PromoteDueJobsAsync(100, lookAhead, "sweeper-a", ct)).NextDueIn.Should().BeNull("every job ahead is b's");
+
+        await CreateAsync(a, "a", 1, ct, delay: TimeSpan.FromSeconds(50));
+        var aNext = (await a.PromoteDueJobsAsync(100, lookAhead, "sweeper-a", ct)).NextDueIn;
+        var bNext = (await b.PromoteDueJobsAsync(100, lookAhead, "sweeper-b", ct)).NextDueIn;
+
+        aNext.Should().BeGreaterThan(TimeSpan.FromSeconds(40), "a's own job is 50 s ahead, and b's sooner ones are b's")
+            .And.BeLessThanOrEqualTo(TimeSpan.FromSeconds(50));
+        bNext.Should().BeGreaterThan(TimeSpan.Zero).And.BeLessThanOrEqualTo(TimeSpan.FromSeconds(10), "b's own job and retry are 10 s ahead");
+    }
+
     public static async Task NodesAndUnroutable_AreJudgedByTheNamespacesOwnNodes_AndNeitherSweepNorReturnTouchesTheOtherAsync(
         IJobStore a, IJobStore b, Func<TimeSpan, Task> letPass, CancellationToken ct)
     {
