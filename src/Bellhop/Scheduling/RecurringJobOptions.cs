@@ -92,7 +92,7 @@ public sealed record RecurringJobOptions
         {
             throw new ArgumentException(
                 $"The {nameof(MaxRunAllOccurrences)} is {MaxRunAllOccurrences}, but the {nameof(MisfirePolicy)} is {MisfirePolicy}, " +
-                $"which creates at most one occurrence per trigger. Set the {nameof(MisfirePolicy)} to {nameof(MisfirePolicy.RunAll)}, or " +
+                $"which runs at most one missed instant per trigger. Set the {nameof(MisfirePolicy)} to {nameof(MisfirePolicy.RunAll)}, or " +
                 $"leave {nameof(MaxRunAllOccurrences)} at 1.",
                 nameof(MaxRunAllOccurrences));
         }

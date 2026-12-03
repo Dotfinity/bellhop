@@ -31,7 +31,7 @@ public sealed class RecurringAttribute(string name, string schedule) : Attribute
 
     /// <summary>
     /// Gets or sets the most occurrences one trigger creates under <see cref="MisfirePolicy.RunAll"/>, from 1 to 1000; 1
-    /// by default. With any other policy it must stay 1.
+    /// by default. Every on-time instant gets its occurrence, beyond it if need be. With any other policy it must stay 1.
     /// </summary>
     public int MaxRunAllOccurrences { get; set; } = 1;
 
