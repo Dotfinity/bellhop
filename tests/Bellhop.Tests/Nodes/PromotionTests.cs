@@ -732,24 +732,52 @@ public sealed class PromotionTests
         return (store, nodeClock, passes);
     }
 
-    /// <summary>Answers the claim loop's waits for work as a pushing store does: each one ends when a promotion moves jobs.</summary>
+    /// <summary>
+    /// Answers the claim loop's waits for work as a pushing store does: each one ends when a promotion moves jobs, and
+    /// news that finds no wait is kept for the next, which ends at once.
+    /// </summary>
+    /// <remarks>
+    /// The claim loop claims first and only then waits again, so a promotion can land between the two; without the kept
+    /// news it would wait for a poll the fake clock never reaches.
+    /// </remarks>
     private static void PushNewsOfPromotions(ObservedStore store)
     {
-        var waits = new ConcurrentQueue<TaskCompletionSource>();
+        var gate = new Lock();
+        var waits = new List<(TaskCompletionSource News, CancellationToken Ct)>();
+        var kept = false;
         store.WaitForWork = ct =>
         {
-            var news = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            waits.Enqueue(news);
-            return news.Task.WaitAsync(ct);
+            lock (gate)
+            {
+                if (kept)
+                {
+                    kept = false;
+                    return Task.CompletedTask;
+                }
+
+                var news = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                waits.Add((news, ct));
+                return news.Task.WaitAsync(ct);
+            }
         };
         store.OnPromoted = promotion =>
         {
-            if (promotion.Promoted.Count > 0)
+            if (promotion.Promoted.Count == 0)
             {
-                while (waits.TryDequeue(out var news))
+                return;
+            }
+
+            lock (gate)
+            {
+                // A wait the loop already gave up on, when its poll won, is no one listening.
+                var heard = false;
+                foreach (var (news, ct) in waits)
                 {
-                    news.TrySetResult();
+                    heard |= !ct.IsCancellationRequested && news.TrySetResult();
                 }
+
+                waits.Clear();
+                kept |= !heard;
             }
         };
     }
