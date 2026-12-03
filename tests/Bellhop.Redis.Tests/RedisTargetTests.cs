@@ -5,7 +5,8 @@ namespace Bellhop.Redis.Tests;
 /// <summary>
 /// The run records what it targets, the server, its topology, TLS and the stores' user, and the suite's server is the
 /// target the environment chose: a run on a Sentinel set or a Cluster, with TLS or an ACL user, proves the store there
-/// only if its stores connected that way.
+/// only if its stores connected that way. A store on it names the server's family and own version, and checks the
+/// primary that holds its keys.
 /// </summary>
 public sealed class RedisTargetTests(RedisServer server)
 {
@@ -64,4 +65,73 @@ public sealed class RedisTargetTests(RedisServer server)
             [$"{server.AdminServer.EndPoint} (holds the keys)"],
             "the client routes a channel by the slot of its hash tag, so the store's wake channels are on the server of its keys, where MONITOR records them");
     }
+
+    [Fact]
+    [Trait("Req", "TECH-71")]
+    [Trait("Req", "REQ-500")]
+    [Trait("Req", "TECH-64")]
+    public async Task OnValkey_TheStoreNamesValkeyAndItsOwnVersion_NotTheRedisVersionItsInfoReports_FromTheServerThatHoldsItsKeys()
+    {
+        if (!server.Software.StartsWith("valkey ", StringComparison.Ordinal))
+        {
+            Assert.Skip($"The run's server is {server.Software}, not Valkey; {RedisServer.ImageVariable}=valkey/valkey:<version> runs the suite on Valkey.");
+        }
+
+        var info = (await server.AdminServer.InfoAsync("server")).SelectMany(g => g).ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase);
+
+        var described = await TheStoreDescribesTheRunsServerAsync("Valkey");
+
+        info["redis_version"].Should().Be("7.2.4", "Valkey reports the Redis version it is compatible with in redis_version");
+        described.Should().NotContain(info["redis_version"]);
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-73")]
+    [Trait("Req", "REQ-500")]
+    [Trait("Req", "TECH-64")]
+    public async Task OnRedis_TheStoreNamesRedisAndItsVersion_FromTheServerThatHoldsItsKeys()
+    {
+        if (!server.Software.StartsWith("redis ", StringComparison.Ordinal))
+        {
+            Assert.Skip($"The run's server is {server.Software}, not Redis; {RedisServer.ImageVariable}=redis:<version> runs the suite on Redis.");
+        }
+
+        await TheStoreDescribesTheRunsServerAsync("Redis");
+    }
+
+    /// <summary>
+    /// Starts a host on the run's server and checks that its store describes the server as <paramref name="family"/> and
+    /// the version INFO gives for it, and that its check ran on the server that holds the store's keys; returns the
+    /// startup summary.
+    /// </summary>
+    private async Task<string> TheStoreDescribesTheRunsServerAsync(string family)
+    {
+        await using var scope = await RedisTestScope.CreateAsync(server);
+        var version = server.Software[(server.Software.IndexOf(' ', StringComparison.Ordinal) + 1)..];
+        await using var host = RedisHost.Create(b => b.UseRedis(scope.ConnectionString(), o => o.KeyPrefix = scope.Prefix).AddClient());
+
+        await host.StartAsync();
+
+        var store = (RedisJobStore)host.Store;
+        var detected = store.Readiness.Server!;
+        (detected.Family?.Name, detected.Version).Should().Be(((string?)family, version));
+        host.Logged("ServerDetected").Should().ContainSingle().Which.Value("Server").Should().Be($"{family} {version}");
+        var summary = host.Logged("NodeRunning").Should().ContainSingle().Subject.Message;
+        summary.Should().Contain($"  Store: RedisJobStore on {family} {version}, namespace default,");
+        host.Logged("ServerFamilyNotRecognised").Should().BeEmpty();
+        Address((await store.Readiness.GetServerAsync(TestContext.Current.CancellationToken)).EndPoint).Should().Be(
+            Address(server.AdminServer.EndPoint),
+            "the store checks the primary that holds its keys: on a Cluster the owner of its hash tag's slot, behind a Sentinel the primary it names");
+        await host.DisposeAsync();
+        (await scope.ViolationsAsync()).Should().BeEmpty();
+        return summary;
+    }
+
+    // Two multiplexers may give one server's address as different EndPoint types.
+    private static string Address(System.Net.EndPoint endPoint) => endPoint switch
+    {
+        System.Net.IPEndPoint ip => $"{ip.Address}:{ip.Port}",
+        System.Net.DnsEndPoint dns => $"{dns.Host}:{dns.Port}",
+        var other => other.ToString()!,
+    };
 }
