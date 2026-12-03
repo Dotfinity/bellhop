@@ -30,8 +30,11 @@ public sealed class WaitForCompletionTests
     private sealed class Waiter : IAsyncDisposable
     {
         // The node's metrics samples come a day apart, the longest NodeSampleInterval, so none is taken in a test, and
-        // the waits for them are left out of the timers counted here, which are then the wait's own.
+        // the waits for them are left out of the timers counted here, which are then the wait's own. The sampler's wait
+        // is a day less the moments since its reading, which the clock may have moved by when the wait starts, so it is
+        // told apart by its length: no wait of a test here comes near a day.
         private static readonly TimeSpan SampleInterval = TimeSpan.FromDays(1);
+        private static readonly TimeSpan ShortestSampleWait = SampleInterval - TimeSpan.FromHours(1);
 
         private int _timersSeen;
 
@@ -56,7 +59,7 @@ public sealed class WaitForCompletionTests
         public IReadOnlyList<TimeSpan> Waits => [.. WaitTimers.Select(t => t.DueTime)];
 
         private List<(DateTimeOffset StartedAt, TimeSpan DueTime, bool LimitsACall)> WaitTimers =>
-            [.. Node.Timers!.Timers.Where(t => t.DueTime != SampleInterval)];
+            [.. Node.Timers!.Timers.Where(t => t.DueTime < ShortestSampleWait)];
 
         public static async Task<Waiter> StartAsync(Action<BellhopBuilder>? configure = null)
         {
