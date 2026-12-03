@@ -18,6 +18,9 @@ builder.Services.AddBellhop(bellhop =>
     bellhop.AddJobsFromAssemblyContaining<SendOrderConfirmation>();
     bellhop.AddClient();                    // enqueue only; Bellhop.Samples.Worker runs the jobs
 });
+// AddJobsFromAssemblyContaining registers the handlers too, and in Development the container checks that each can be
+// built when the app starts, so their services are registered here even though this process never runs a job.
+builder.Services.AddSingleton<IOrderNotifier, LoggingOrderNotifier>();
 builder.Services.AddHealthChecks().AddBellhopHealthCheck(tags: ["ready"]);
 
 // Authentication is the application's own: put your scheme and sign-in page here. This cookie has no sign-in page, so it

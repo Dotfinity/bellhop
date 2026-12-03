@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <PackageReference Include="AwesomeAssertions" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="xunit.v3" />
   </ItemGroup>
@@ -20,7 +21,8 @@
     <ProjectReference Include="..\..\src\Bellhop.Testing\Bellhop.Testing.csproj" />
     <ProjectReference Include="..\Bellhop.Samples.Jobs\Bellhop.Samples.Jobs.csproj" />
     <ProjectReference Include="..\Bellhop.Samples.MultiTenancy\Bellhop.Samples.MultiTenancy.csproj" />
-    <ProjectReference Include="..\Bellhop.Samples.WebApp\Bellhop.Samples.WebApp.csproj" />
+    <!-- Aliased too, as WebApp::Program, since every web sample has a Program in the global namespace. -->
+    <ProjectReference Include="..\Bellhop.Samples.WebApp\Bellhop.Samples.WebApp.csproj" Aliases="global,WebApp" />
   </ItemGroup>
 
   <ItemGroup>
