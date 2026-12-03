@@ -15,6 +15,9 @@ internal sealed class BasicAuthLockout(int maxFailures, TimeSpan window, int cap
     /// <summary>The most keys one table tracks, so that a stream of new names or addresses cannot exhaust memory.</summary>
     public const int DefaultCapacity = 100_000;
 
+    /// <summary>The soonest a full table is walked again while a key it holds has a check in flight.</summary>
+    public static readonly TimeSpan PendingPruneDelay = TimeSpan.FromSeconds(1);
+
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private DateTimeOffset _nextPrune = DateTimeOffset.MinValue;
@@ -174,8 +177,13 @@ internal sealed class BasicAuthLockout(int maxFailures, TimeSpan window, int cap
             var expires = lastCounts > entry.LockedUntil ? lastCounts : entry.LockedUntil;
             if (entry.Pending > 0)
             {
-                // Settled soon; looked at again at the next prune.
-                next = now;
+                // Settled soon, but not looked at again sooner than PendingPruneDelay: checks an attacker keeps in flight
+                // must not turn every new key into a walk of the whole table.
+                var settles = expires > now + PendingPruneDelay ? expires : now + PendingPruneDelay;
+                if (settles < next)
+                {
+                    next = settles;
+                }
             }
             else if (expires <= now)
             {

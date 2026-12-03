@@ -256,6 +256,28 @@ public sealed class BasicAuthLockoutTests
         lockout.End("busy", T0 + Window + Window, tracked, failed: true, out _).Should().Be(T0 + Window * 3);
     }
 
+    [Fact]
+    [Trait("Req", "REQ-304")]
+    public void AFullTableWithChecksInFlight_IsNotWalkedAgainForEveryNewKey_ButOnlyAfterTheDelay()
+    {
+        var lockout = new BasicAuthLockout(Max, Window, capacity: 2);
+        lockout.TryBegin("settles", T0, out var settlesTracked, out _).Should().BeTrue();
+        lockout.TryBegin("busy", T0, out _, out _).Should().BeTrue();
+
+        // Full of keys in flight: this walk drops none of them.
+        lockout.TryBegin("first", T0, out var firstTracked, out _).Should().BeTrue();
+        firstTracked.Should().BeFalse("both keys have a check in flight");
+
+        // Its check over, "settles" could now be dropped, but the table is not walked again so soon.
+        lockout.End("settles", T0, settlesTracked, failed: false, out _).Should().BeNull();
+        lockout.TryBegin("second", T0 + BasicAuthLockout.PendingPruneDelay - TimeSpan.FromTicks(1), out var secondTracked, out _)
+            .Should().BeTrue();
+        secondTracked.Should().BeFalse("a table holding checks in flight is walked at most once per delay, not on every new key");
+
+        lockout.TryBegin("third", T0 + BasicAuthLockout.PendingPruneDelay, out var thirdTracked, out _).Should().BeTrue();
+        thirdTracked.Should().BeTrue("after the delay the table is walked again, and the settled key makes room");
+    }
+
     private DateTimeOffset? Fail(DateTimeOffset at) => _lockout.RecordFailure(Key, at, out _);
 
     private DateTimeOffset LockAt(DateTimeOffset at)
