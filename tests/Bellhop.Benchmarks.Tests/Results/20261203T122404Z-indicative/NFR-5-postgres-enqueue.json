@@ -1,0 +1,67 @@
+{
+  "measureId": "NFR-5-postgres-enqueue",
+  "requirement": "NFR-5",
+  "title": "Enqueue latency, PostgreSQL",
+  "mode": "full",
+  "startedAt": "2026-12-03T12:46:51.0471457+00:00",
+  "endedAt": "2026-12-03T12:48:05.4869867+00:00",
+  "statistic": "p50 enqueue latency",
+  "value": 4.90815,
+  "noValueReason": null,
+  "unit": "ms",
+  "bound": {
+    "limit": 2,
+    "unit": "ms",
+    "atLeast": false,
+    "text": "< 2 ms"
+  },
+  "distribution": {
+    "count": 10000,
+    "p50": 4.90815,
+    "p90": 7.2724,
+    "p99": 10.1846,
+    "max": 37.5752,
+    "mean": 5.060596479999991
+  },
+  "distributionUnit": "ms",
+  "jobs": {
+    "enqueued": 10500,
+    "executed": 10500,
+    "duplicates": 0,
+    "allExecuted": true
+  },
+  "warmUp": 500,
+  "samples": 10000,
+  "options": {
+    "pollInterval": "00:00:01",
+    "workerConcurrency": null,
+    "store": "PostgreSQL, UsePostgres with LISTEN/NOTIFY"
+  },
+  "details": {},
+  "machine": {
+    "os": "Ubuntu 24.04.5 LTS",
+    "architecture": "X64",
+    "processorCount": 2,
+    "cpuModel": "AMD Ryzen 9 9900X 12-Core Processor",
+    "memoryLimitBytes": 8589934592,
+    "memoryLimitSource": "cgroup v2 memory.max",
+    "availableMemoryBytes": 6442450944,
+    "runtime": ".NET 10.0.15",
+    "inContainer": true,
+    "environment": {
+      "BELLHOP_BENCH_COMMIT": "9fa7f0c33cd38a41c6f80c82b8e1b614d68af58e",
+      "BELLHOP_BENCH_HOST": "host: MINGW64_NT-10.0-26300 3.6.9-b4195d69.x86_64 x86_64, 24 CPUs; Docker: Docker Desktop, 24 CPUs, 63301402624 bytes; harness and servers share cpuset 0,1; harness memory limit 8g, servers unlimited",
+      "BELLHOP_BENCH_POSTGRES_IMAGE": "postgres:18-alpine",
+      "BELLHOP_BENCH_REDIS_IMAGE": "redis:7.2.17-alpine",
+      "BELLHOP_BENCH_SERVER_LOCATION": "Docker container on the same machine and network as the harness, cpuset 0,1"
+    },
+    "referenceMachine": false
+  },
+  "server": {
+    "kind": "PostgreSQL",
+    "version": "18.7",
+    "image": "postgres:18-alpine",
+    "location": "Docker container on the same machine and network as the harness, cpuset 0,1"
+  },
+  "verdict": "Fail"
+}

@@ -74,6 +74,20 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
   - An empty first read suggests the deliveries' due time was after the store's clock at the read, under the whole project's load.
 - **If it comes back:** compare the due time the create wrote with the TIME the read used; check whether the conformance store's time offset is applied to both.
 
+### Redis: `ReconcilingHostTests.AfterAFlush_AWorkerReseedsItsRecurringJobsAndRegistration_ClearsTheFlag_AndClaimsAgain`
+
+- **Seen:** once, in ST-074's gate on 2026-12-03 (`story/st-074`, tip 9fa7f0c3 on main c92e0220). The log is `.claude/worktrees/st-074/artifacts/gate-final.log`.
+- **Failure:** "Expected (store.GetNodesAsync(Ct)) to contain a single item, but the collection is empty" (`ReconcilingHostTests.cs:105`). After the flush, the worker's registration was not back yet when the test read the nodes.
+- **Known:** ST-074 changes no product code and no existing test project. Not investigated.
+- **If it comes back:** check whether the test waits for the re-registration itself, or only for the flag to clear, which may come first.
+
+### Redis: `ReconcilingHostTests.AWorkerWithEverySlotBusy_WritesAMissingMarker_AtItsNextLeaseRenewal`, end-runs before renew-lease
+
+- **Seen:** once, in ST-074's gate on 2026-12-03 (`story/st-074`, tip 9fa7f0c3 on main c92e0220). The log is `.claude/worktrees/st-074/artifacts/gate-final.log`.
+- **Failure:** "Expected Writer(lines)[0] to be the same string because with no slot free the lease renewal is the read that finds the marker missing, but they differ at index 0": the first write of the marker was by `end-runs`, not `renew-lease` (`ReconcilingHostTests.cs:69`).
+- **Known:** an earlier cause of this test's failure was fixed in ST-060 (62c0bc02: the marker is removed inside the recording; see ST-060's notes). This is a different ordering: a run ended, and its `end-runs` call found the marker missing, before the next lease renewal did. ST-074 changes no product code and no existing test project. Not investigated.
+- **If it comes back:** check whether a held run can end (its handler's hold released, or a timeout) before the renewal the test waits for, under a loaded machine.
+
 ### PostgreSQL: `DashboardJobsTests.AShutdownRelease_IsReleasedAtShutdown_AndTheNextAttemptReusesItsNumber_AndARequeueStartsAgain`
 
 - **Seen:** ST-060's gate 1, on 2026-12-02. The log is `.claude/worktrees/st-060/artifacts/gate-final.log`.
@@ -103,6 +117,13 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Failure:** "Expected (delivery.State, delivery.Attempts) to be (Sent, 1), but found (Pending, 1)" (`ChannelHttpClientTests.cs:39`).
 - **Known:** seen once, and not investigated. The pattern (the attempt counted, the state not yet Sent) suggests the test reads the delivery between the attempt's write and the state's write. That is the "write after the asserted event" shape ST-094 fixed elsewhere.
 - **If it comes back:** prove the cause with a delay injected between the two writes, then make the test wait on the state it asserts.
+
+### Core: `Notifications.ChannelOutboundRulesTests.WithTheDefaultEmptyAllowlist_NothingIsSent_AndTheDeliveryIsFailedAtOnce_CountedLoggedAndMeasured(type: Webhook)`, a sibling of the entry above
+
+- **Seen:** once, in ST-074's gate on 2026-12-03 (`story/st-074`, tip 9fa7f0c3 on main c92e0220). The log is `.claude/worktrees/st-074/artifacts/gate-final.log`.
+- **Failure:** "System.TimeoutException : Timed out waiting until the sender claimed an attempt at delivery 1" (`ChannelHarness.cs:152`, from `ChannelOutboundRulesTests.cs:43`), after 30 s.
+- **Known:** the same channel test support as `ChannelHttpClientTests` above, and another delivery whose attempt was not where the test looked in time. ST-074 changes no product code and no existing test project. Not investigated.
+- **If it comes back:** check whether the sender ran at all in the 30 s (its loop, its clock) before treating it as the read-between-writes shape above.
 
 ### SQL Server: `LoneStatementDeadlockTests`, one unexplained failure
 

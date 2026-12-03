@@ -105,7 +105,7 @@ Every story honours these. Each is owned by the story that puts its check in pla
 | 71 | [ST-071 Sample node metrics and show the nodes page](m2-1-0/071-dashboard-nodes.md) | m2-1-0 | M2 | ST-034, ST-055, ST-056, ST-062 | 37 | not started |
 | 72 | [ST-072 Build and review recurring schedules in the dashboard](m2-1-0/072-dashboard-recurring-builder.md) | m2-1-0 | M2 | ST-047, ST-034, ST-068, ST-055, ST-056, ST-062 | 39 | not started |
 | 73 | [ST-073 Publish the 1.0 option reference, guides and samples](completed/m2-1-0/073-docs-1-0.md) | m2-1-0 | M2 | ST-035, ST-041, ST-044, ST-055, ST-061, ST-062 | 37 | done (2026-12-03) |
-| 74 | [ST-074 Benchmark enqueue, scheduling, throughput and cron punctuality](m2-1-0/074-benchmarks.md) | m2-1-0 | M2 | ST-055, ST-062 | 37 | not started |
+| 74 | [ST-074 Benchmark enqueue, scheduling, throughput and cron punctuality](completed/m2-1-0/074-benchmarks.md) | m2-1-0 | M2 | ST-055, ST-062 | 37 | done (2026-12-03) |
 | 75 | [ST-075 Prove every cleanup and dashboard query is indexed and paged](m2-1-0/075-query-plans.md) | m2-1-0 | M2 | ST-055, ST-056, ST-062, ST-068, ST-069, ST-070, ST-071, ST-072 | 40 | not started |
 | 76 | [ST-076 Prepare the 1.0 release: API compatibility, upgrades, changelog and package audit](m2-1-0/076-release-1-0.md) | m2-1-0 | M2 | ST-052, ST-053, ST-064, ST-063, ST-065, ST-067, ST-073, ST-074, ST-075 | 41 | not started |
 | 77 | [ST-077 Accept M2: run 1.0 end to end on every store](m2-1-0/077-m2-acceptance.md) | m2-1-0 | M2 | ST-076 | 42 | not started |

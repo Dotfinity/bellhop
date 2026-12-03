@@ -1,0 +1,74 @@
+{
+  "measureId": "NFR-6-postgres-poll",
+  "requirement": "NFR-6",
+  "title": "Schedule-to-start lag, PostgreSQL without notifications",
+  "mode": "full",
+  "startedAt": "2026-12-03T12:50:05.7856685+00:00",
+  "endedAt": "2026-12-03T12:51:07.9928919+00:00",
+  "statistic": "p50 schedule-to-start lag",
+  "value": 1023.4707000000001,
+  "noValueReason": null,
+  "unit": "ms",
+  "bound": {
+    "limit": 1000,
+    "unit": "ms",
+    "atLeast": false,
+    "text": "< 1000 ms"
+  },
+  "distribution": {
+    "count": 400,
+    "p50": 1023.4707000000001,
+    "p90": 1536.8742,
+    "p99": 1852.699,
+    "max": 1945.0784,
+    "mean": 1020.421116
+  },
+  "distributionUnit": "ms",
+  "jobs": {
+    "enqueued": 420,
+    "executed": 420,
+    "duplicates": 0,
+    "allExecuted": true
+  },
+  "warmUp": 20,
+  "samples": 400,
+  "options": {
+    "pollInterval": "00:00:01",
+    "workerConcurrency": null,
+    "store": "PostgreSQL through UseStore, its wait for work never ending and PushNotifications not reported"
+  },
+  "details": {
+    "notifications": "none",
+    "dueSpacingMs": 137,
+    "scheduledAheadMs": 1500,
+    "minimumScheduleLeadMs": 1488.4336,
+    "storeClockAheadMs": -0.0174,
+    "storeClockRoundTripMs": 0.1487
+  },
+  "machine": {
+    "os": "Ubuntu 24.04.5 LTS",
+    "architecture": "X64",
+    "processorCount": 2,
+    "cpuModel": "AMD Ryzen 9 9900X 12-Core Processor",
+    "memoryLimitBytes": 8589934592,
+    "memoryLimitSource": "cgroup v2 memory.max",
+    "availableMemoryBytes": 6442450944,
+    "runtime": ".NET 10.0.15",
+    "inContainer": true,
+    "environment": {
+      "BELLHOP_BENCH_COMMIT": "9fa7f0c33cd38a41c6f80c82b8e1b614d68af58e",
+      "BELLHOP_BENCH_HOST": "host: MINGW64_NT-10.0-26300 3.6.9-b4195d69.x86_64 x86_64, 24 CPUs; Docker: Docker Desktop, 24 CPUs, 63301402624 bytes; harness and servers share cpuset 0,1; harness memory limit 8g, servers unlimited",
+      "BELLHOP_BENCH_POSTGRES_IMAGE": "postgres:18-alpine",
+      "BELLHOP_BENCH_REDIS_IMAGE": "redis:7.2.17-alpine",
+      "BELLHOP_BENCH_SERVER_LOCATION": "Docker container on the same machine and network as the harness, cpuset 0,1"
+    },
+    "referenceMachine": false
+  },
+  "server": {
+    "kind": "PostgreSQL",
+    "version": "18.7",
+    "image": "postgres:18-alpine",
+    "location": "Docker container on the same machine and network as the harness, cpuset 0,1"
+  },
+  "verdict": "Fail"
+}

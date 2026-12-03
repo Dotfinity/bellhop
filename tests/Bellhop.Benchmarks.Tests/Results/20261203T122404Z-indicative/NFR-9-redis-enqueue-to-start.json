@@ -1,0 +1,71 @@
+{
+  "measureId": "NFR-9-redis-enqueue-to-start",
+  "requirement": "NFR-9",
+  "title": "Enqueue-to-start latency, Redis with pub/sub wake-ups",
+  "mode": "full",
+  "startedAt": "2026-12-03T12:45:26.4103152+00:00",
+  "endedAt": "2026-12-03T12:46:51.0141879+00:00",
+  "statistic": "p50 enqueue-to-start latency",
+  "value": 0.9941,
+  "noValueReason": null,
+  "unit": "ms",
+  "bound": {
+    "limit": 20,
+    "unit": "ms",
+    "atLeast": false,
+    "text": "< 20 ms"
+  },
+  "distribution": {
+    "count": 2000,
+    "p50": 0.9941,
+    "p90": 1.3622,
+    "p99": 1.774,
+    "max": 3.8318,
+    "mean": 1.0458216999999999
+  },
+  "distributionUnit": "ms",
+  "jobs": {
+    "enqueued": 2100,
+    "executed": 2100,
+    "duplicates": 0,
+    "allExecuted": true
+  },
+  "warmUp": 100,
+  "samples": 2000,
+  "options": {
+    "pollInterval": "00:00:01",
+    "workerConcurrency": null,
+    "store": "Redis, UseRedis with pub/sub wake-ups"
+  },
+  "details": {
+    "pauseBetweenJobsMs": "0 to 20, random",
+    "startWaitMs": 5000,
+    "startWaitsExceeded": 0
+  },
+  "machine": {
+    "os": "Ubuntu 24.04.5 LTS",
+    "architecture": "X64",
+    "processorCount": 2,
+    "cpuModel": "AMD Ryzen 9 9900X 12-Core Processor",
+    "memoryLimitBytes": 8589934592,
+    "memoryLimitSource": "cgroup v2 memory.max",
+    "availableMemoryBytes": 6442450944,
+    "runtime": ".NET 10.0.15",
+    "inContainer": true,
+    "environment": {
+      "BELLHOP_BENCH_COMMIT": "9fa7f0c33cd38a41c6f80c82b8e1b614d68af58e",
+      "BELLHOP_BENCH_HOST": "host: MINGW64_NT-10.0-26300 3.6.9-b4195d69.x86_64 x86_64, 24 CPUs; Docker: Docker Desktop, 24 CPUs, 63301402624 bytes; harness and servers share cpuset 0,1; harness memory limit 8g, servers unlimited",
+      "BELLHOP_BENCH_POSTGRES_IMAGE": "postgres:18-alpine",
+      "BELLHOP_BENCH_REDIS_IMAGE": "redis:7.2.17-alpine",
+      "BELLHOP_BENCH_SERVER_LOCATION": "Docker container on the same machine and network as the harness, cpuset 0,1"
+    },
+    "referenceMachine": false
+  },
+  "server": {
+    "kind": "Redis",
+    "version": "7.2.17",
+    "image": "redis:7.2.17-alpine",
+    "location": "Docker container on the same machine and network as the harness, cpuset 0,1"
+  },
+  "verdict": "Pass"
+}

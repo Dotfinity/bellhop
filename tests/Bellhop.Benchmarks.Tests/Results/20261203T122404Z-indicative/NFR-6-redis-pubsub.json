@@ -1,0 +1,74 @@
+{
+  "measureId": "NFR-6-redis-pubsub",
+  "requirement": "NFR-6",
+  "title": "Schedule-to-start lag, Redis with pub/sub wake-ups",
+  "mode": "full",
+  "startedAt": "2026-12-03T12:48:05.58361+00:00",
+  "endedAt": "2026-12-03T12:50:05.7728147+00:00",
+  "statistic": "p50 schedule-to-start lag",
+  "value": 505.5997,
+  "noValueReason": null,
+  "unit": "ms",
+  "bound": {
+    "limit": 100,
+    "unit": "ms",
+    "atLeast": false,
+    "text": "< 100 ms"
+  },
+  "distribution": {
+    "count": 400,
+    "p50": 505.5997,
+    "p90": 900.014,
+    "p99": 987.4242,
+    "max": 1000.913,
+    "mean": 504.06927675
+  },
+  "distributionUnit": "ms",
+  "jobs": {
+    "enqueued": 420,
+    "executed": 420,
+    "duplicates": 0,
+    "allExecuted": true
+  },
+  "warmUp": 20,
+  "samples": 400,
+  "options": {
+    "pollInterval": "00:00:01",
+    "workerConcurrency": null,
+    "store": "Redis, UseRedis with pub/sub wake-ups"
+  },
+  "details": {
+    "notifications": "Redis pub/sub",
+    "dueSpacingMs": 137,
+    "scheduledAheadMs": 1500,
+    "minimumScheduleLeadMs": 1493.3699,
+    "storeClockAheadMs": 0.0066,
+    "storeClockRoundTripMs": 0.0496
+  },
+  "machine": {
+    "os": "Ubuntu 24.04.5 LTS",
+    "architecture": "X64",
+    "processorCount": 2,
+    "cpuModel": "AMD Ryzen 9 9900X 12-Core Processor",
+    "memoryLimitBytes": 8589934592,
+    "memoryLimitSource": "cgroup v2 memory.max",
+    "availableMemoryBytes": 6442450944,
+    "runtime": ".NET 10.0.15",
+    "inContainer": true,
+    "environment": {
+      "BELLHOP_BENCH_COMMIT": "9fa7f0c33cd38a41c6f80c82b8e1b614d68af58e",
+      "BELLHOP_BENCH_HOST": "host: MINGW64_NT-10.0-26300 3.6.9-b4195d69.x86_64 x86_64, 24 CPUs; Docker: Docker Desktop, 24 CPUs, 63301402624 bytes; harness and servers share cpuset 0,1; harness memory limit 8g, servers unlimited",
+      "BELLHOP_BENCH_POSTGRES_IMAGE": "postgres:18-alpine",
+      "BELLHOP_BENCH_REDIS_IMAGE": "redis:7.2.17-alpine",
+      "BELLHOP_BENCH_SERVER_LOCATION": "Docker container on the same machine and network as the harness, cpuset 0,1"
+    },
+    "referenceMachine": false
+  },
+  "server": {
+    "kind": "Redis",
+    "version": "7.2.17",
+    "image": "redis:7.2.17-alpine",
+    "location": "Docker container on the same machine and network as the harness, cpuset 0,1"
+  },
+  "verdict": "Fail"
+}

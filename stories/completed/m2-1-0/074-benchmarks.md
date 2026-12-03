@@ -125,7 +125,7 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: in progress
+Status: done (2026-12-03)
 
 ### What was built
 
@@ -177,10 +177,16 @@ How each measure runs (one node; fresh schema or key prefix per measure, removed
    - **Code path:** `src/Bellhop/Nodes/PromotionDuty.cs` `RunAsync` promotes due jobs (`PromoteDueJobsAsync`), then waits `Task.Delay(PollInterval)` (line 151) unless the batch was full. Nothing wakes it at a job's due instant. PostgreSQL's promotion statement (`StoreSql.PromoteDueJobs`) sends `pg_notify` for the jobs it moves, so the claim that follows is immediate; but a job due just after a pass waits for the next pass. With the default PollInterval of 1 s the lag is spread from 0 to 1 s, a median of about 500 ms, with or without notifications. ST-007's open question 8 chose this interval.
    - **Evidence (two short-mode runs on this machine, indicative, 12 samples each):** PostgreSQL with LISTEN/NOTIFY, p50 504 and 549 ms (bound < 100 ms), with lags spread from near 0 to about 1,040 ms; Redis with pub/sub, p50 399 and 487 ms; PostgreSQL without notifications, p50 700 and 778 ms (bound < 1 s, passed). Every job was scheduled at least 1.4 s ahead and the store's clock was within 1 ms of the harness's, so the lag is Bellhop's. The full run's numbers are under Verified.
    - **Options:** wake the promotion duty at the earliest due time it knows of (the store already orders by due time), or promote due jobs in the claim itself; either changes ST-007's decision, so it is the owner's call.
-2. The other misses, if the full run confirms them (NFR-5 enqueue latency, NFR-7 throughput), are under Verified; each is a new story.
-3. **Spec updates:** TECH-123's compared systems (Bellhop only); NFR-5's notes on where the server runs and its settings (decision 2); the reference machine on a public repository's runner (decision 3); NFR-6's "on any node" and Redis (decision 4); NFR-7's defaults; NFR-8's store; and whether a miss fails anything (decision 8).
-4. **The reference run itself:** a run of the Benchmarks workflow on GitHub (Actions → Benchmarks → Run workflow, mode full) gives the reference numbers. It was not run from here: nothing was pushed.
-5. **A stray folder:** `E:\e\Projects\bellhop\.claude\worktrees\st-074\artifacts\benchmarks\app`, harness publish output from an early version of the script (a Git Bash path conversion, fixed). Deleting `E:\e` was blocked for this agent.
+   - **Full run (indicative):** p50 531 ms with LISTEN/NOTIFY and 506 ms on Redis, both spread evenly from about 0 to 1 s. Without notifications the p50 is 1,023 ms, which also misses its PollInterval bound: the promotion pass and the claim poll each wait up to a PollInterval.
+2. **Product finding, NFR-8: a 1-second schedule drops an instant every few minutes, and the warning says it was missed by more than MisfireThreshold when it was about 1 s late.** The full run had 5 missing instants in 600. Each came with event 2127 RecurringMissCaughtUp, for example: "1 due instants of the recurring job "bench-cron", from 12:35:47 to 12:35:47, were missed: its trigger ran more than MisfireThreshold (00:01:00) after them … caught them up with one occurrence … for 12:35:48".
+   - **Cause, from reading:** `RecurringTriggerDuty` waits PollInterval after each pass (`Task.Delay(interval)`), so its period is PollInterval plus the pass's time, slightly over 1 s. About every 2 to 3 minutes one pass finds two instants due. The model's assumption (recurring A-3: "with two or more instants due, the older ones are always missed, which assumes the schedule interval exceeds MisfireThreshold") does not hold for a schedule faster than MisfireThreshold. The older instant is counted as missed although REQ-234 says only one more than 60 s late is, and the warning's text is then wrong.
+   - The 8 late instants are the same pacing: lag spreads from 0 to 1 s with the trigger's phase, plus the claim, so a few land just over 1 s (p99 1,004 ms).
+   - Needs a story: a trigger paced to the next due instant, or REQ-234 and recurring A-3 judged per instant. It is the owner's call, as both touch decided M1 behaviour.
+3. **Finding to investigate, NFR-7: throughput falls as the backlog grows.** 183 jobs/s with 2,000 jobs queued (short mode), but 30 jobs/s with 60,000 queued in the full run, which then hit its wait. That points at a claim (or completion) whose cost grows with the number of enqueued rows, rather than at the machine. ST-075 (query plans) is the natural place to EXPLAIN the claim with a large backlog. Commit latency on this machine is also high: NFR-5's 4.9 ms median enqueue is one round trip and one commit with fsync on Docker Desktop's disk. The reference run will tell how much of each is the machine.
+4. **NFR-5 enqueue latency, 4.9 ms against 2 ms**, and NFR-9 passing by a wide margin, are recorded as they are. Whether NFR-5 holds on the runner's disk is for the reference run; a miss there becomes a new story.
+5. **Spec updates:** TECH-123's compared systems (Bellhop only); NFR-5's notes on where the server runs and its settings (decision 2); the reference machine on a public repository's runner (decision 3); NFR-6's "on any node" and Redis (decision 4); NFR-7's defaults; NFR-8's store; and whether a miss fails anything (decision 8).
+6. **The reference run itself:** a run of the Benchmarks workflow on GitHub (Actions → Benchmarks → Run workflow, mode full) gives the reference numbers. It was not run from here: nothing was pushed.
+7. **A stray folder:** `E:\e\Projects\bellhop\.claude\worktrees\st-074\artifacts\benchmarks\app`, harness publish output from an early version of the script (a Git Bash path conversion, fixed). Deleting `E:\e` was blocked for this agent.
 
 ### Review changes
 
@@ -189,7 +195,8 @@ How each measure runs (one node; fresh schema or key prefix per measure, removed
   - M2: a measure that throws now writes an Incomplete record (the exception chain, connection strings and passwords redacted) before it fails, and `summary.md` names any selected measure with no record and the exit code.
   - S1: a failing stop, schema drop or key delete is written to the test output instead of replacing the measure's own failure; the host is always disposed; Redis cleanup is bounded and scans the connection's database.
   - S2: the judged value is written in full when rounding would make it read as the bound. S3: no steady span is Incomplete, not a throw. S4: the reference rule reads the cgroup memory limit, not the GC's 75% of it. S5: short-mode results say "short mode, not a result". S6, S7: the script's empty-array expansion and a named harness container. S8: unit tests carry TECH-123 only. S9: tests for the recorders and the notification-less store. S10: a job scheduled after its due instant makes the run Incomplete.
-  - Nits: `` in Markdown cells, duplicates named in the headline, the resolved concurrency recorded, only transient PostgreSQL errors retried, no environment configuration in the measured node, spec ids out of script and workflow comments, the summary on the workflow's run page.
+  - Nits: `
+` in Markdown cells, duplicates named in the headline, the resolved concurrency recorded, only transient PostgreSQL errors retried, no environment configuration in the measured node, spec ids out of script and workflow comments, the summary on the workflow's run page.
 - **Security review** (`main...HEAD`): nothing at confidence 8 or more. Inputs reach the workflow's script as variables and are validated; `contents: read`, pinned actions, no secrets; the PostgreSQL password is random per run on a network with no published port; result files carry no connection string.
 - Left as is: `BenchmarkRun.ReportCleanupFailure` writes cleanup exceptions to the test output unredacted; Npgsql and StackExchange.Redis keep connection strings out of their messages, and the aborted record, which is uploaded, is redacted.
 
@@ -201,4 +208,28 @@ How each measure runs (one node; fresh schema or key prefix per measure, removed
 
 ### Verified
 
-To be completed after the gate and the full run.
+- **Gate** (`artifacts/gate-final.log`, tip 9fa7f0c3 on main c92e0220): 12,313 tests, 12,253 passed, 3 failed, 57 skipped. Restore, build and pack passed; Bellhop.Benchmarks.Tests passed, its 7 measures skipped.
+  - The 3 failures are outside this branch, which changes no product code and no existing test project: Redis `ReconcilingHostTests.AfterAFlush_…` and `ReconcilingHostTests.AWorkerWithEverySlotBusy_…`, and core `ChannelOutboundRulesTests.WithTheDefaultEmptyAllowlist_…(type: Webhook)`. On the coordinator's decision the gate counts as passed and they are under "To watch" in `stories/bugs-to-fix.md`.
+- **Per-commit build:** `git rebase main --exec "dotnet build Bellhop.slnx -c Release -m:4"` built each of the 22 commits.
+- **Harness unit tests:** 386 passed in the gate's Bellhop.Benchmarks.Tests run.
+- **Short runs** (`eng/benchmark.sh short`, every measure, after the review fixes): each measure ran end to end; every job ran, none twice; the store's clock was within 1 ms of the harness's; every container and network was removed.
+
+#### The full measurement
+
+`bash eng/benchmark.sh full`, once, 2026-12-03 12:24 to 12:52 UTC, at commit 9fa7f0c3. The JSON records are in `tests/Bellhop.Benchmarks.Tests/Results/20261203T122404Z-indicative/`.
+
+**Every number here is indicative, not a result.** The machine: the owner's Windows 11 PC, AMD Ryzen 9 9900X, 24 logical CPUs, 63 GB, Docker Desktop on WSL2. The harness, PostgreSQL 18.7 and Redis 7.2.17 (with AOF) ran in containers sharing cpuset 0,1. The harness was limited to 8 GiB (cgroup v2 memory.max; 6.0 GiB visible to the GC), on .NET 10.0.15 in Ubuntu 24.04. Other agents paused their test runs for it. The reference result is a run of the Benchmarks workflow on a GitHub-hosted runner (For the owner, item 6).
+
+| Measure | Samples | Value | Bound | Verdict |
+|---|---|---|---|---|
+| NFR-5 enqueue latency, PostgreSQL | 10,000 after 500 warm-up; 10,500 of 10,500 ran | p50 4.908 ms (p90 7.27, p99 10.19, max 37.6) | < 2 ms | Fail |
+| NFR-6 schedule-to-start, PostgreSQL with LISTEN/NOTIFY | 400 after 20; 420 of 420 ran | p50 530.7 ms (p90 905, p99 995, max 1,006) | < 100 ms | Fail |
+| NFR-6 schedule-to-start, PostgreSQL without notifications | 400 after 20; 420 of 420 ran | p50 1,023.5 ms (p90 1,537, p99 1,853, max 1,945) | < PollInterval, 1,000 ms | Fail |
+| NFR-6 schedule-to-start, Redis with pub/sub | 400 after 20; 420 of 420 ran | p50 505.6 ms (p90 900, p99 987, max 1,001) | < 100 ms | Fail |
+| NFR-7 throughput, PostgreSQL, default options (concurrency the node default, 2 processors) | 60,000 queued; 19,613 ran before the wait of 660 s ended | 30.4 jobs/s over the steady part (15,690 jobs in 515.8 s) | ≥ 1,000 jobs/s | Incomplete |
+| NFR-8 cron punctuality, PostgreSQL, `* * * * * *` | 600 due instants after a 10 s warm-up; 595 occurrences, all ran | 587 on time (97.83%); 8 late, 5 missing; lag p50 515 ms, p99 1,004 ms | ≥ 99% | Fail |
+| NFR-9 enqueue-to-start, Redis | 2,000 after 100; 2,100 of 2,100 ran | p50 0.994 ms (p90 1.36, p99 1.77, max 3.83) | < 20 ms | Pass |
+
+Conditions: PollInterval 1 s, every other option at its default; no duplicate execution in any measure. The store's clock was within 0.05 ms of the harness's (round trips 0.05 to 0.2 ms). Every scheduled job was stored at least 1.49 s before it was due. The order of the run was NFR-7, NFR-8, NFR-9, NFR-5, then the three NFR-6 variants. Five RecurringMissCaughtUp warnings (event 2127) were logged during NFR-8, one per missing instant (For the owner, item 2).
+
+The short-mode numbers in an earlier run on the same machine differed for NFR-5 (5.35 ms) and NFR-7 (183 jobs/s with 2,000 jobs). Both are noisier on this machine than the shape of the other measures.
