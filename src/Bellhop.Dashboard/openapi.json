@@ -470,7 +470,7 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "description": "name is given and no recurring job with this name is stored. The detail never quotes the name.",
+            "description": "name is given and no recurring job with this name is stored, so its validity window cannot be applied to the preview; no run is previewed. The detail never quotes the name.",
             "content": {
               "application/problem+json": {
                 "schema": {

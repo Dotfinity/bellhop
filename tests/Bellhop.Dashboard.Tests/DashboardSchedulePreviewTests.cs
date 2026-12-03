@@ -18,6 +18,9 @@ public sealed class DashboardSchedulePreviewTests
 {
     private const string Payload = """{"Email":"preview@example.com"}""";
 
+    private const string UnknownPreviewJob =
+        "No recurring job with this name is stored, so its validity window cannot be applied to the preview.";
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
@@ -224,7 +227,7 @@ public sealed class DashboardSchedulePreviewTests
         var (status, mediaType, refused) = await GetAsync(api, "recurring/preview" + Query("0 9 * * *", "utc", null, "never-stored-job"));
 
         (status, mediaType).Should().Be((HttpStatusCode.NotFound, "application/problem+json"), refused.ToString());
-        refused.GetProperty("detail").GetString().Should().Be(OperateApiChecks.UnknownRecurringJob).And.NotContain("never-stored-job");
+        refused.GetProperty("detail").GetString().Should().Be(UnknownPreviewJob).And.NotContain("never-stored-job");
         refused.TryGetProperty("occurrences", out _).Should().BeFalse();
     }
 

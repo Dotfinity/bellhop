@@ -41,6 +41,10 @@ internal sealed class DashboardRecurring(
     /// <summary>How many of a recurring job's latest occurrences its history shows.</summary>
     public const int HistoryCount = 50;
 
+    /// <summary>The <c>detail</c> of a preview whose <c>name</c> no stored recurring job has.</summary>
+    public const string UnknownPreviewJob =
+        "No recurring job with this name is stored, so its validity window cannot be applied to the preview.";
+
     /// <summary>The <c>problem</c> of a preview whose schedule this node cannot evaluate.</summary>
     public const string PreviewUnavailable =
         "This node cannot evaluate the schedule in this time zone, so it shows no run. See the server's log at Debug.";
@@ -97,8 +101,7 @@ internal sealed class DashboardRecurring(
                     .FirstOrDefault(j => string.Equals(j.Name, name, StringComparison.Ordinal));
                 if (stored is null)
                 {
-                    await DashboardResponses.ProblemAsync(context, StatusCodes.Status404NotFound, DashboardActions.UnknownRecurringJob)
-                        .ConfigureAwait(false);
+                    await DashboardResponses.ProblemAsync(context, StatusCodes.Status404NotFound, UnknownPreviewJob).ConfigureAwait(false);
                     return;
                 }
             }
