@@ -8,6 +8,7 @@ using Bellhop.Queues;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
+using Bellhop.Throttling;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Bellhop.Dashboard.Tests;
@@ -229,6 +230,62 @@ public sealed class DashboardNodeRegistrationTests
             using var response = await app.App.Client.SendAsync(access, Ct);
             (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("\"principal\":\"apikey:ops-bot\"", "the key created authenticates at once");
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Registrations))]
+    [Trait("Req", "INV-309")]
+    [Trait("Req", "REQ-326")]
+    [Trait("Req", "REQ-327")]
+    [Trait("Req", "INV-301")]
+    [Trait("Req", "INV-302")]
+    public async Task OnEachRegistrationOfTheDashboardNode_TheBulkActionsByTag_AndTheLimitChanges_AreOfferedAndPerformed_OnlyWithOperateOnADashboardThatIsNotReadOnly(
+        string registration)
+    {
+        await using var app = await StartAsync(registration);
+        await using var readOnly = await StartAsync(registration, shared: app, readOnly: true);
+        ShouldBeRegistered(app, registration);
+        var letter = await TaggedJobs.InStateAsync(app.Memory, JobState.DeadLettered, ["requeue-me"]);
+        var waiting = await TaggedJobs.InStateAsync(app.Memory, JobState.Enqueued, ["cancel-me"]);
+        var done = await TaggedJobs.InStateAsync(app.Memory, JobState.Succeeded, ["delete-me"]);
+        var running = await TaggedJobs.InStateAsync(app.Memory, JobState.Processing, ["requeue-me", "cancel-me", "delete-me"]);
+        var actions = new (string Path, string Body, string Answer)[]
+        {
+            ("/api/tags/requeue", """{"tag":"requeue-me"}""", """{"changed":1,"skipped":1,"skippedKeyHeld":0,"more":false,"next":null}"""),
+            ("/api/tags/cancel", """{"tag":"cancel-me"}""", """{"changed":2,"skipped":0,"skippedKeyHeld":0,"more":false,"next":null}"""),
+            ("/api/tags/delete", """{"tag":"delete-me"}""", """{"changed":1,"skipped":1,"skippedKeyHeld":0,"more":false,"next":null}"""),
+            ("/api/throttles/max", """{"key":"tenant:7","max":3}""", """{"changed":true}"""),
+            ("/api/throttles/rate", """{"key":"mail","limit":100,"window":"00:01:00","kind":"sliding"}""", """{"changed":true}"""),
+        };
+        var tagged = new[] { ("tag", "requeue-me"), ("tag", "cancel-me"), ("tag", "delete-me") };
+        var before = await StoreSnapshot.TakeAsync(app.Memory, tagged);
+        (await ReadAsync(app, "/api/tags")).GetProperty("tags").GetArrayLength().Should().Be(3, "the tags page is offered");
+        (await ReadAsync(app, "/api/throttles")).GetProperty("keys").GetArrayLength().Should().Be(0, "the throttles page is offered");
+
+        foreach (var (path, body, _) in actions)
+        {
+            (await PostAsync(app, TestApp.Path + path, body, OperateApi.Viewer)).Status.Should().Be(HttpStatusCode.Forbidden, "a viewer may not {0}", path);
+            (await PostAsync(readOnly, TestApp.Path + path, body, Operator)).Status.Should().Be(HttpStatusCode.Forbidden, "a read-only dashboard refuses {0}", path);
+        }
+
+        await before.ShouldBeUnchangedAsync(app.Memory, "a refused action changes nothing", tagged);
+
+        foreach (var (path, body, expected) in actions)
+        {
+            var (status, answer) = await PostAsync(app, TestApp.Path + path, body, Operator);
+
+            (status, answer).Should().Be((HttpStatusCode.OK, expected), path);
+        }
+
+        (await app.Memory.GetJobAsync(letter, Ct))!.State.Should().Be(JobState.Enqueued, "the dead letter was requeued");
+        (await app.Memory.GetJobAsync(waiting, Ct))!.State.Should().Be(JobState.Cancelled);
+        (await app.Memory.GetJobAsync(done, Ct)).Should().BeNull("the succeeded job was deleted");
+        var held = (await app.Memory.GetJobAsync(running, Ct))!;
+        (held.State, held.CancellationRequested).Should().Be((JobState.Processing, true), "the running job had its cancellation recorded, and was neither requeued nor deleted");
+        (await app.Memory.GetThrottlesAsync(Ct)).OrderBy(t => t.Key, StringComparer.Ordinal).Select(t => (t.Key, t.ConcurrencyKeyMax, t.RateLimit)).Should().Equal(
+            ("mail", null, new RateLimit(100, TimeSpan.FromMinutes(1), RateLimitWindow.Sliding)),
+            ("tenant:7", 3, null));
+        app.App.Logged("DashboardActionPerformed").Should().HaveCount(actions.Length);
     }
 
     // ---- Helpers ----
