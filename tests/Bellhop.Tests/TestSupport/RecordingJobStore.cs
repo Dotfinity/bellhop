@@ -341,6 +341,10 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<LaunchInfo>>([]);
 
+    public Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct) => Task.FromResult(new TagSummaryList { Tags = [] });
+
+    public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) => Task.FromResult<IReadOnlyList<ThrottleKeyState>>([]);
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => Task.FromResult(false);
 
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => Task.FromResult(false);

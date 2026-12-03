@@ -2250,4 +2250,65 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct);
+
+    /// <summary>
+    /// Reads one page of the tags in use in the store's namespace, each with how many jobs carry it and how many of those
+    /// succeeded and how many were dead-lettered. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A tag is in use while it has at least one entry in the secondary index under <see cref="IJobIndex.TagIndex"/>, and
+    /// its <see cref="TagSummary.Jobs"/> is that number of entries, the number <see cref="IJobIndex.CountAsync"/> gives.
+    /// The counts are read when the call is made, over the jobs still stored, so deletion and retention lower them; a
+    /// "key:value" tag is listed as the one tag it is.
+    /// </para>
+    /// <para>
+    /// The page holds the tags after <see cref="TagSummaryPage.After"/>, at most <see cref="TagSummaryPage.Size"/> of them,
+    /// in the store's own order, the same for every page and strict, so no two tags compare equal in it; stores need not
+    /// agree with each other, as for <see cref="IJobIndex.QueryAsync"/>. Each tag's counts are read from one consistent
+    /// state. While a caller pages through, a tag in use the whole time is returned exactly once; one that comes into or
+    /// goes out of use meanwhile may or may not be.
+    /// </para>
+    /// </remarks>
+    /// <param name="page">Which page to read: the first, or the one after the <see cref="TagSummaryList.Next"/> of the page before.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The page's tags, and the cursor of the next page, null when no tag follows; no tags when none follows the cursor.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="page"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The page's <see cref="TagSummaryPage.After"/> is not a cursor the store gives. The message never quotes it.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the throttle keys after <paramref name="after"/>, ascending by key (ordinal), each with its settings, the
+    /// jobs holding it and the jobs waiting for it. Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The keys listed are every key with a concurrency Max or a rate limit, as <see cref="GetThrottlesAsync"/> reads
+    /// them, and every concurrency key that a <see cref="JobState.Processing"/> job of any namespace holds. Settings and
+    /// <see cref="ThrottleKeyState.Running"/> are shared by every namespace, as throttles are;
+    /// <see cref="ThrottleKeyState.Holders"/>, <see cref="ThrottleKeyState.Waiting"/> and
+    /// <see cref="ThrottleKeyState.WaitingSince"/> are the store namespace's. A concurrency key with neither a setting nor
+    /// a holder is not listed, however many jobs wait for it.
+    /// </para>
+    /// <para>
+    /// Each key is read from one consistent state. While a caller pages through, passing the last key of each page as
+    /// <paramref name="after"/>, a key listed the whole time is returned exactly once; one that comes or goes meanwhile
+    /// may or may not be. A store may count <see cref="ThrottleKeyState.Waiting"/> and find
+    /// <see cref="ThrottleKeyState.WaitingSince"/> among only the namespace's 10,000 longest-waiting enqueued jobs; one
+    /// that does says so in its documentation.
+    /// </para>
+    /// </remarks>
+    /// <param name="after">The key the page starts after, or null for the first page. It need not be listed.</param>
+    /// <param name="maxCount">The most keys to read, 1 to 1000.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The keys; fewer than <paramref name="maxCount"/>, possibly none, when no more follow.</returns>
+    /// <exception cref="ArgumentException"><paramref name="after"/> is not a key every store can keep (see <see cref="NewJob"/>).</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1 or more than 1000.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct);
 }

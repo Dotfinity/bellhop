@@ -1985,6 +1985,14 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
+    public Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct) =>
+        throw new NotSupportedException("The SQLite store does not read tag summaries yet.");
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) =>
+        throw new NotSupportedException("The SQLite store does not read throttle keys yet.");
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One write transaction: the parent's state is read, the continuation's state decided from it, and its unique key
     /// by the unique index, as <see cref="CreateJobAsync"/> decides it; no finish of the parent can come between.

@@ -250,6 +250,10 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
 
     public Task<IReadOnlyList<LaunchInfo>> GetLaunchesAsync(int maxCount, CancellationToken ct) => inner.GetLaunchesAsync(maxCount, ct);
 
+    public Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct) => inner.GetTagSummariesAsync(page, ct);
+
+    public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) => inner.GetThrottleKeysAsync(after, maxCount, ct);
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => inner.SetConcurrencyKeyMaxAsync(key, max, ct);
 
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => inner.SetRateLimitAsync(key, limit, ct);

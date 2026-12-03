@@ -2088,6 +2088,114 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    /// <remarks>Tags are in ordinal order, and a page's cursor is its last tag.</remarks>
+    public Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            // One more than the page holds, to tell whether another page follows.
+            var tags = _index
+                .Where(entry => string.Equals(entry.Key.Index, IJobIndex.TagIndex, StringComparison.Ordinal)
+                    && (page.After is null || string.CompareOrdinal(entry.Key.Value, page.After) > 0))
+                .OrderBy(entry => entry.Key.Value, StringComparer.Ordinal)
+                .Take(page.Size + 1)
+                .ToList();
+            var summaries = tags.Take(page.Size).Select(entry => new TagSummary
+            {
+                Tag = entry.Key.Value,
+                Jobs = entry.Value.Count,
+                Succeeded = entry.Value.Count(id => _jobs.GetValueOrDefault(id) is { State: JobState.Succeeded }),
+                DeadLettered = entry.Value.Count(id => _jobs.GetValueOrDefault(id) is { State: JobState.DeadLettered }),
+            }).ToArray();
+            return Task.FromResult(new TagSummaryList
+            {
+                Tags = summaries,
+                Next = tags.Count > page.Size ? summaries[^1].Tag : null,
+            });
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>Waiting jobs are counted among every enqueued job of the namespace.</remarks>
+    public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        ThrottleKeyState.ValidateRead(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            // Every namespace's holders: a key's Max holds across the store, as throttles are shared by name.
+            var running = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (var job in _shared.Stores.Values.SelectMany(view => view._jobs.Values))
+            {
+                if (job is { State: JobState.Processing, ConcurrencyKey: { } held })
+                {
+                    running[held] = running.GetValueOrDefault(held) + 1;
+                }
+            }
+
+            var keys = _shared.ConcurrencyKeyMax.Keys
+                .Union(_shared.RateLimits.Keys, StringComparer.Ordinal)
+                .Union(running.Keys, StringComparer.Ordinal)
+                .Where(key => after is null || string.CompareOrdinal(key, after) > 0)
+                .Order(StringComparer.Ordinal)
+                .Take(maxCount)
+                .ToList();
+            if (keys.Count == 0)
+            {
+                return Task.FromResult<IReadOnlyList<ThrottleKeyState>>([]);
+            }
+
+            var listed = keys.ToHashSet(StringComparer.Ordinal);
+            var holders = new Dictionary<string, SortedSet<JobId>>(StringComparer.Ordinal);
+            foreach (var job in _jobs.Values)
+            {
+                if (job is { State: JobState.Processing, ConcurrencyKey: { } held } && listed.Contains(held))
+                {
+                    if (!holders.TryGetValue(held, out var ids))
+                    {
+                        ids = new SortedSet<JobId>(ByValue);
+                        holders.Add(held, ids);
+                    }
+
+                    ids.Add(job.Id);
+                }
+            }
+
+            var waiting = new Dictionary<string, (long Count, DateTimeOffset Since)>(StringComparer.Ordinal);
+            foreach (var entry in _enqueued.Values.SelectMany(queue => queue))
+            {
+                var job = _jobs[entry.Id];
+                if (job.ConcurrencyKey is { } key && listed.Contains(key))
+                {
+                    waiting[key] = waiting.TryGetValue(key, out var seen)
+                        ? (seen.Count + 1, job.EnqueuedAt < seen.Since ? job.EnqueuedAt : seen.Since)
+                        : (1, job.EnqueuedAt);
+                }
+            }
+
+            var states = keys.Select(key =>
+            {
+                var hasWaiting = waiting.TryGetValue(key, out var waits);
+                return new ThrottleKeyState
+                {
+                    Key = key,
+                    ConcurrencyKeyMax = _shared.ConcurrencyKeyMax.TryGetValue(key, out var max) ? max : null,
+                    RateLimit = _shared.RateLimits.GetValueOrDefault(key),
+                    Running = running.GetValueOrDefault(key),
+                    Holders = holders.TryGetValue(key, out var ids) ? [.. ids.Take(ThrottleKeyState.MaxListedHolders)] : [],
+                    Waiting = hasWaiting ? waits.Count : 0,
+                    WaitingSince = hasWaiting ? waits.Since : null,
+                };
+            }).ToArray();
+            return Task.FromResult<IReadOnlyList<ThrottleKeyState>>(states);
+        }
+    }
+
+    /// <inheritdoc/>
     public Task<JobCreation?> CreateContinuationAsync(NewJob job, ContinuationCondition condition, string node, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);

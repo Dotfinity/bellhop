@@ -2035,6 +2035,14 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    public Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct) =>
+        throw new NotSupportedException("The PostgreSQL store does not read tag summaries yet.");
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) =>
+        throw new NotSupportedException("The PostgreSQL store does not read throttle keys yet.");
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One transaction. It first locks the parent FOR SHARE, with its ancestors while they are awaiting continuations,
     /// root first: a finish, cancel, delete or removal of any of them waits for the add to commit, and the parent's state

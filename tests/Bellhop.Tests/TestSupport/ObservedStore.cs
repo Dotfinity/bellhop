@@ -1621,6 +1621,12 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return ChangeLaunches is { } change ? change(launches) : launches;
     }
 
+    public Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct) =>
+        CallAsync(() => inner.GetTagSummariesAsync(page, ct), null);
+
+    public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) =>
+        CallAsync(() => inner.GetThrottleKeysAsync(after, maxCount, ct), null);
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         AfterControlAsync(CallAsync(() => inner.SetConcurrencyKeyMaxAsync(key, max, ct), null));
 

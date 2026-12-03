@@ -646,4 +646,16 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         Called(nameof(GetLaunchesAsync));
         return Inner.GetLaunchesAsync(maxCount, ct);
     }
+
+    public virtual Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct)
+    {
+        Called(nameof(GetTagSummariesAsync));
+        return Inner.GetTagSummariesAsync(page, ct);
+    }
+
+    public virtual Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        Called(nameof(GetThrottleKeysAsync));
+        return Inner.GetThrottleKeysAsync(after, maxCount, ct);
+    }
 }
