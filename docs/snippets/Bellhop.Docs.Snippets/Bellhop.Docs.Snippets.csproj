@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The concept, recipe, operations, option reference and store conformance pages' snippets: each page's code block is a
-       region of a file here. -->
+  <!-- The concept, recipe, operations, option reference, Redis store and store conformance pages' snippets: each page's
+       code block is a region of a file here. -->
   <PropertyGroup>
     <RootNamespace>Bellhop.Docs.Snippets</RootNamespace>
     <!-- Each page shows its handler; no page shows one application that registers them all, so none is registered here. -->
@@ -16,6 +16,7 @@
     <ProjectReference Include="..\..\..\src\Bellhop\Bellhop.csproj" />
     <ProjectReference Include="..\..\..\src\Bellhop.Dashboard\Bellhop.Dashboard.csproj" />
     <ProjectReference Include="..\..\..\src\Bellhop.PostgreSql\Bellhop.PostgreSql.csproj" />
+    <ProjectReference Include="..\..\..\src\Bellhop.Redis\Bellhop.Redis.csproj" />
     <ProjectReference Include="..\..\..\src\Bellhop.Storage.Conformance\Bellhop.Storage.Conformance.csproj" />
   </ItemGroup>
 
