@@ -53,7 +53,7 @@ public sealed class LaunchPropertyTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    // ---- REQ-319: random forms ----
+    // ---- Random forms ----
 
     [Fact]
     [Trait("Req", "REQ-319")]
@@ -177,7 +177,7 @@ public sealed class LaunchPropertyTests
         }
     }
 
-    // ---- INV-304: random registrations ----
+    // ---- Random registrations ----
 
     [Fact]
     [Trait("Req", "INV-304")]

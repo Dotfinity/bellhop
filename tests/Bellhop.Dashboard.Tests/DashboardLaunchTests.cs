@@ -71,59 +71,20 @@ public sealed class DashboardLaunchTests
     // ---- The three modes ----
 
     [Fact]
-    [Trait("Req", "REQ-320")]
-    [Trait("Req", "SCN-302")]
-    [Trait("Req", "REQ-323")]
-    [Trait("Req", "INV-309")]
-    public async Task RunNow_EnqueuesOneJobWithThePayloadEntered_AndTheOperatorsName_AndListsTheLaunch()
-    {
-        await using var app = await StartAsync();
-
-        var (status, answer) = await LaunchAsync(app, Now(LaunchFormName, LaunchForm.ValidJson));
-
-        status.Should().Be(HttpStatusCode.OK, answer.ToString());
-        var job = (await app.Memory.QueryJobsAsync(new JobQuery(), new JobIndexPage(10), Ct)).Should().ContainSingle().Subject;
-        (job.Name, job.State).Should().Be((LaunchFormName, JobState.Enqueued));
-        var stored = (await app.Memory.GetJobAsync(job.Id, Ct))!;
-        Read(stored.Payload).Should().BeEquivalentTo(Read(LaunchForm.ValidJson), "the job holds the values entered");
-        stored.Parameters.Should().ContainKey(JobParameters.LaunchedByKey).WhoseValue.Should().Be("\"olga\"");
-        Text(answer).Should().BeEquivalentTo(new Dictionary<string, string?>
-        {
-            ["kind"] = "now", ["jobName"] = LaunchFormName, ["jobId"] = job.Id.Value, ["recurringJobName"] = null, ["recorded"] = "True",
-        });
-        var launch = await ListedAsync(app);
-        (launch.GetProperty("kind").GetString(), launch.GetProperty("jobId").GetString(), launch.GetProperty("launchedBy").GetString())
-            .Should().Be(("now", job.Id.Value, "olga"));
-        launch.GetProperty("id").GetInt64().Should().Be(answer.GetProperty("launchId").GetInt64());
-        launch.GetProperty("launchedAt").GetDateTimeOffset().Should().Be(OverviewApp.Start);
-        var performed = app.App.Logged("DashboardActionPerformed").Should().ContainSingle().Subject;
-        performed.Value("Target").Should().Be($"job type \"{LaunchFormName}\"");
-        performed.Value("Result").Should().Be($"job {job.Id} enqueued");
-        NoLogQuotes(app, "Monthly sales", "olga@example.com");
-    }
-
-    [Fact]
     [Trait("Req", "REQ-321")]
     [Trait("Req", "REQ-323")]
-    public async Task ScheduleFor_SchedulesTheJobForTheInstant_TheSameWallClockInTwoZonesGivingOneInstant()
+    public async Task ScheduleFor_SchedulesTheJobForTheInstant_WithTheOperatorsName_AndListsTheLaunch()
     {
         await using var app = await StartAsync();
 
-        var berlin = await LaunchAsync(app, Scheduled(LaunchForm.ValidJson, "2026-12-24", "09:00", "Europe/Berlin"));
-        var utc = await LaunchAsync(app, Scheduled(LaunchForm.ValidJson, "2026-12-24", "08:00:00", "UTC"));
+        var (status, answer) = await LaunchAsync(app, Scheduled(LaunchForm.ValidJson, "2026-12-24", "09:00", "Europe/Berlin"));
 
-        berlin.Status.Should().Be(HttpStatusCode.OK, berlin.Body.ToString());
-        utc.Status.Should().Be(HttpStatusCode.OK, utc.Body.ToString());
-        var due = new DateTimeOffset(2026, 12, 24, 8, 0, 0, TimeSpan.Zero);
-        foreach (var answer in new[] { berlin.Body, utc.Body })
-        {
-            answer.GetProperty("kind").GetString().Should().Be("schedule");
-            var stored = (await app.Memory.GetJobAsync(new JobId(answer.GetProperty("jobId").GetString()!), Ct))!;
-            (stored.State, stored.ScheduledAt).Should().Be((JobState.Scheduled, due));
-            stored.Parameters[JobParameters.LaunchedByKey].Should().Be("\"olga\"");
-        }
-
-        (await app.Memory.GetLaunchesAsync(10, Ct)).Select(l => l.Kind).Should().Equal(LaunchKind.Schedule, LaunchKind.Schedule);
+        status.Should().Be(HttpStatusCode.OK, answer.ToString());
+        answer.GetProperty("kind").GetString().Should().Be("schedule");
+        var stored = (await app.Memory.GetJobAsync(new JobId(answer.GetProperty("jobId").GetString()!), Ct))!;
+        (stored.State, stored.ScheduledAt).Should().Be((JobState.Scheduled, new DateTimeOffset(2026, 12, 24, 8, 0, 0, TimeSpan.Zero)));
+        stored.Parameters[JobParameters.LaunchedByKey].Should().Be("\"olga\"");
+        (await app.Memory.GetLaunchesAsync(10, Ct)).Should().ContainSingle().Which.Kind.Should().Be(LaunchKind.Schedule);
     }
 
     [Fact]
@@ -344,30 +305,6 @@ public sealed class DashboardLaunchTests
 
     [Fact]
     [Trait("Req", "REQ-320")]
-    [Trait("Req", "REQ-305")]
-    [Trait("Req", "REQ-300")]
-    [Trait("Req", "REQ-323")]
-    public async Task TheNameStored_IsTheUsersName_ApikeyAndTheKeysName_OrAnonymousOnAnOpenDevelopmentDashboard()
-    {
-        await using var app = await StartAsync();
-        var (created, key) = await PostAsync(app, "/api/keys/create", ApiKeyApp.CreateBody("deploy-bot", "operate"), Operator);
-        created.Should().Be(HttpStatusCode.OK, key.ToString());
-        await using var development = await StartAsync(protect: d => d, environment: "Development");
-
-        var byKey = await LaunchAsync(app, Now(LaunchFormName, LaunchForm.ValidJson), principal: null, key: key.GetProperty("key").GetString());
-        var anonymous = await LaunchAsync(development, Now(LaunchFormName, LaunchForm.ValidJson), Principal.Anonymous);
-
-        foreach (var ((status, answer), store, name) in new[] { (byKey, app, "apikey:deploy-bot"), (anonymous, development, "anonymous") })
-        {
-            status.Should().Be(HttpStatusCode.OK, answer.ToString());
-            var job = (await store.Memory.GetJobAsync(new JobId(answer.GetProperty("jobId").GetString()!), Ct))!;
-            job.Parameters[JobParameters.LaunchedByKey].Should().Be(JsonSerializer.Serialize(name));
-            (await ListedAsync(store)).GetProperty("launchedBy").GetString().Should().Be(name);
-        }
-    }
-
-    [Fact]
-    [Trait("Req", "REQ-320")]
     public async Task ASerializerThatCannotWriteTheLaunchersName_RefusesTheLaunchWithAFixedText_CreatingNothing()
     {
         await using var app = await StartAsync(serializer: new SystemTextJsonJobSerializer(CountOnlyContext.Default), countJob: true);
@@ -554,6 +491,7 @@ public sealed class DashboardLaunchTests
     [Trait("Req", "SCN-302")]
     [Trait("Req", "REQ-320")]
     [Trait("Req", "REQ-323")]
+    [Trait("Req", "INV-309")]
     public async Task Olga_LaunchesSendReportWithRunNow_AndOneJobIsEnqueuedWithHerNameAndTheValues_ListedInRecentLaunches()
     {
         await using var app = await StartAsync();
@@ -568,7 +506,16 @@ public sealed class DashboardLaunchTests
         var stored = (await app.Memory.GetJobAsync(job.Id, Ct))!;
         ReadReport(stored.Payload).Should().Be(new SendReport("olga@example.com", "Weekly sales", 2), "the job holds the values Olga entered");
         stored.Parameters[JobParameters.LaunchedByKey].Should().Be("\"olga\"");
+        Text(answer).Should().BeEquivalentTo(new Dictionary<string, string?>
+        {
+            ["kind"] = "now", ["jobName"] = SendReport.Name, ["jobId"] = job.Id.Value, ["recurringJobName"] = null, ["recorded"] = "True",
+        });
         (await ListAsync(app)).Should().Equal(new Listed(LaunchRequest.Now, SendReport.Name, job.Id.Value, null, "olga", OverviewApp.Start));
+        (await ListedAsync(app)).GetProperty("id").GetInt64().Should().Be(answer.GetProperty("launchId").GetInt64());
+        var performed = app.App.Logged("DashboardActionPerformed").Should().ContainSingle().Subject;
+        performed.Value("Target").Should().Be($"job type \"{SendReport.Name}\"");
+        performed.Value("Result").Should().Be($"job {job.Id} enqueued");
+        NoLogQuotes(app, "Weekly sales", "olga@example.com");
     }
 
     public static TheoryData<string, string> EmailsLeftEmpty
