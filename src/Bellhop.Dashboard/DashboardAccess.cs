@@ -13,4 +13,9 @@ namespace Bellhop.Dashboard;
 /// Whether an API key authenticated the request, whose scope is then its permission. Such a request never creates or
 /// revokes a key, so a leaked key cannot mint more.
 /// </param>
-internal sealed record DashboardAccess(DashboardPermission Permission, string? Principal, bool Authenticated, bool ReadOnly, bool ByApiKey);
+/// <param name="ExpiresAt">
+/// When the API key that authenticated the request expires, so an event stream opened with it ends then; null for a key
+/// that never expires and for a request without a key.
+/// </param>
+internal sealed record DashboardAccess(
+    DashboardPermission Permission, string? Principal, bool Authenticated, bool ReadOnly, bool ByApiKey, DateTimeOffset? ExpiresAt);

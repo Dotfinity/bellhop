@@ -404,7 +404,7 @@ internal sealed class MappedDashboard : IMappedDashboard
             : rules.AnonymousGrant == DashboardPermission.Operate ? AnonymousName
             : null;
 
-        context.Features.Set(new DashboardAccess(permission, principal, identity is not null, settings.ReadOnly, ByApiKey: false));
+        context.Features.Set(new DashboardAccess(permission, principal, identity is not null, settings.ReadOnly, ByApiKey: false, ExpiresAt: null));
         await next(context).ConfigureAwait(false);
     }
 
@@ -476,7 +476,8 @@ internal sealed class MappedDashboard : IMappedDashboard
             return;
         }
 
-        context.Features.Set(new DashboardAccess(permission, ApiKeyPrincipalPrefix + record.Name, Authenticated: true, settings.ReadOnly, ByApiKey: true));
+        context.Features.Set(new DashboardAccess(
+            permission, ApiKeyPrincipalPrefix + record.Name, Authenticated: true, settings.ReadOnly, ByApiKey: true, record.ExpiresAt));
         await next(context).ConfigureAwait(false);
     }
 

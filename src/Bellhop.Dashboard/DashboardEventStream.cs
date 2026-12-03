@@ -19,8 +19,9 @@ namespace Bellhop.Dashboard;
 /// <para>
 /// The access check runs once, when the stream opens, so a stream must not outlive the grant it was opened with: a
 /// viewer who signs out, whose sign-in expires or whose role is removed would otherwise keep receiving events. It ends
-/// after <see cref="MaxLifetime"/>, or when the request's authentication ticket expires if that is sooner, and the
-/// browser's EventSource reconnects through the check again.
+/// after <see cref="MaxLifetime"/>, or when the request's authentication ticket or API key expires if that is sooner,
+/// and the browser's EventSource reconnects through the check again. A sign-out or a key's revocation is therefore
+/// seen at the next reconnect, within <see cref="MaxLifetime"/>.
 /// </para>
 /// </remarks>
 internal sealed class DashboardEventStream(TimeProvider time, CancellationToken stopping)
@@ -136,7 +137,9 @@ internal sealed class DashboardEventStream(TimeProvider time, CancellationToken 
 
     private TimeSpan Lifetime(HttpContext context)
     {
-        var expires = context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties?.ExpiresUtc;
+        var ticketExpires = context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties?.ExpiresUtc;
+        var keyExpires = context.Features.Get<DashboardAccess>()?.ExpiresAt;
+        var expires = keyExpires is null || (ticketExpires is not null && ticketExpires < keyExpires) ? ticketExpires : keyExpires;
         if (expires is null)
         {
             return MaxLifetime;

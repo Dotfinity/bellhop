@@ -58,6 +58,33 @@ public sealed class StreamLifetimeTests
         await EndsExactlyAfterAsync(app, clock, requests, MaxLifetime, Staff(clock.GetUtcNow() + TimeSpan.FromHours(8)));
     }
 
+    [Fact]
+    [Trait("Req", "INV-301")]
+    [Trait("Req", "INV-308")]
+    [Trait("Req", "TECH-89")]
+    public async Task AStreamOpenedWithAnApiKeyThatExpiresSooner_EndsWhenTheKeyExpires()
+    {
+        var clock = new WaitRecordingClock(OverviewApp.Start);
+        var requests = new InFlightRequests();
+        await using var app = await OverviewApp.StartAsync(
+            b => b.AddClient(),
+            options: o => o.PollInterval = TimeSpan.FromMinutes(1),
+            protect: ApiKeyApp.Protected,
+            environment: "Production",
+            pipeline: a => a.Use(requests.CountAsync),
+            clock: clock);
+        var lifetime = TimeSpan.FromMinutes(1);
+        using var created = await app.App.SendAsync(
+            HttpMethod.Post, TestApp.Path + "/api/keys/create", ApiKeyApp.Operator,
+            body: ApiKeyApp.CreateBody("script", "view", ApiKeyApp.Text(clock.GetUtcNow() + lifetime)));
+        var body = await created.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        created.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        using var document = System.Text.Json.JsonDocument.Parse(body);
+        var key = document.RootElement.GetProperty("key").GetString()!;
+
+        await EndsExactlyAfterAsync(app, clock, requests, lifetime, principal: null, key);
+    }
+
     public static TheoryData<string, HttpStatusCode> Reconnects => new()
     {
         { "the permission removed", HttpStatusCode.Forbidden },
@@ -105,15 +132,17 @@ public sealed class StreamLifetimeTests
     }
 
     /// <summary>
-    /// Opens a stream and drives it through its lifetime in exact steps: a keep-alive at every 15 s, still open a tick
-    /// before the lifetime, ended at it, and the server's request finished. The overview is read once first, so the
-    /// stream's first read is answered from the cache and its only 15 s waits are those before its keep-alives.
+    /// Opens a stream, as <paramref name="principal"/> and with <paramref name="key"/> when given, and drives it through
+    /// its lifetime in exact steps: a keep-alive at every 15 s, still open a tick before the lifetime, ended at it, and
+    /// the server's request finished. The overview is read once first, so the stream's first read is answered from the
+    /// cache and its only 15 s waits are those before its keep-alives.
     /// </summary>
-    private static async Task EndsExactlyAfterAsync(OverviewApp app, WaitRecordingClock clock, InFlightRequests requests, TimeSpan lifetime, Principal? principal)
+    private static async Task EndsExactlyAfterAsync(
+        OverviewApp app, WaitRecordingClock clock, InFlightRequests requests, TimeSpan lifetime, Principal? principal, string? key = null)
     {
-        (await app.App.GetAsync(TestApp.Path + "/api/overview", principal)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await SendAsync(app, "/api/overview", principal, key)).StatusCode.Should().Be(HttpStatusCode.OK);
         var opened = clock.GetUtcNow();
-        await using var stream = await app.App.OpenStreamAsync(principal: principal);
+        await using var stream = await EventStream.FromAsync(await SendAsync(app, "/api/events", principal, key), "/api/events");
         clock.Started.Should().Contain((opened, lifetime), "the stream's limit is a timer of exactly its lifetime, started as it opened");
         (await stream.ReadAsync()).Comment.Should().Be("open");
         await stream.NextOverviewAsync();
@@ -150,6 +179,18 @@ public sealed class StreamLifetimeTests
             environment: "Production",
             pipeline: a => a.Use(requests.CountAsync),
             clock: clock);
+
+    private static Task<HttpResponseMessage> SendAsync(OverviewApp app, string relative, Principal? principal, string? key)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, TestApp.Path + relative);
+        principal?.Apply(request);
+        if (key is not null)
+        {
+            request.Headers.TryAddWithoutValidation(ApiKeyText.HeaderName, key);
+        }
+
+        return app.App.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
+    }
 
     private static Principal Staff(DateTimeOffset expires) => new("olga", TestAuth.Staff) { ExpiresUtc = expires };
 }
