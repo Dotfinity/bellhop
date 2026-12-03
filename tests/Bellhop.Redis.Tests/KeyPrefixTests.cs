@@ -60,7 +60,7 @@ public sealed class KeyPrefixTests(RedisServer server) : RedisTest(server)
 
         (orders.Keys.Namespace("job:1").ToString(), billing.Keys.Namespace("job:1").ToString())
             .Should().Be(($"{Scope.Prefix}{{_shared}}{{orders}}:job:1", $"{Scope.Prefix}{{_shared}}{{billing}}:job:1"));
-        HashSlots.Tag(orders.Keys.NamespaceRoute.ToString()).Should().Be("_shared").And.Be(HashSlots.Tag(billing.Keys.NamespaceRoute.ToString()));
+        HashSlots.Tag(orders.Keys.StoreRoute.ToString()).Should().Be("_shared").And.Be(HashSlots.Tag(billing.Keys.StoreRoute.ToString()));
         (await billing.GetSchemaAsync(Ct)).StoredVersion.Should().Be(1);
         (await Scope.KeysAsync()).Should().Equal(Scope.Prefix + "{_shared}:store");
     }

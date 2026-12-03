@@ -25,7 +25,7 @@ public sealed class RedisKeysTests
         ((string?)keys.Store).Should().Be("bellhop:{_shared}:store");
         ((string?)keys.MigrationLock).Should().Be("bellhop:{_shared}:migration-lock");
         ((string?)keys.Shared("concurrency:imports")).Should().Be("bellhop:{_shared}:concurrency:imports");
-        ((string?)keys.NamespaceRoute).Should().Be("bellhop:{_shared}{default}:");
+        ((string?)keys.StoreRoute).Should().Be("bellhop:{_shared}{default}:");
         new RedisStoreOptions().KeyPrefix.Should().Be("bellhop:");
     }
 
@@ -35,7 +35,7 @@ public sealed class RedisKeysTests
     {
         var keys = new RedisKeys("orders-app:", "billing");
 
-        string?[] names = [keys.Namespace("job:1"), keys.Namespace("nodes"), keys.Store, keys.MigrationLock, keys.Shared("concurrency:k"), keys.NamespaceRoute];
+        string?[] names = [keys.Namespace("job:1"), keys.Namespace("nodes"), keys.Store, keys.MigrationLock, keys.Shared("concurrency:k"), keys.StoreRoute];
 
         names.Should().OnlyContain(k => k!.StartsWith("orders-app:{", StringComparison.Ordinal) && !k.StartsWith("bellhop:", StringComparison.Ordinal));
         ((string?)keys.Namespace("job:1")).Should().Be("orders-app:{_shared}{billing}:job:1");
@@ -73,7 +73,7 @@ public sealed class RedisKeysTests
             var keys = new RedisKeys("bellhop:", name);
             rests
                 .Select(r => HashSlots.Slot(keys.Namespace(r).ToString()))
-                .Append(HashSlots.Slot(keys.NamespaceRoute.ToString()))
+                .Append(HashSlots.Slot(keys.StoreRoute.ToString()))
                 .Distinct()
                 .Should().Equal([slot], $"every key of {name} hashes by the shared tag alone");
         }

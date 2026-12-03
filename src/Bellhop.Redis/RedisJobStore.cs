@@ -178,7 +178,7 @@ internal sealed partial class RedisJobStore : IJobStore, IServerStore, IReseedin
         // Three heartbeat intervals: a node sends one every LeaseDuration / 3.
         _staleNodeAge = RedisText.Microseconds(options.StaleNodeAge ?? bellhop.LeaseDuration);
         _logger = loggerFactory.CreateLogger<RedisJobStore>();
-        _readiness = new RedisReadiness(connection, _keys.NamespaceRoute, _logger);
+        _readiness = new RedisReadiness(connection, _keys.StoreRoute, _logger);
         _wakeups = new RedisWakeups(connection, _keys, _logger);
         _generation = new RedisGeneration(_logger, namespaceName, bellhop.LeaseDuration, options.RecurringReconcileInterval, _readiness);
     }

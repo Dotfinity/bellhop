@@ -36,7 +36,7 @@ public sealed class ClusterSlotOwnerTests(RedisServer server) : RedisTest(server
 
             await Server.AdminServer.ExecuteAsync("ACL", "DELUSER", user);
             await Polling.UntilAsync(() => Task.FromResult(!owner.IsConnected), "the store's client reports the owner disconnected", TimeSpan.FromSeconds(60));
-            var routed = multiplexer.GetServer(store.Keys.NamespaceRoute, flags: CommandFlags.DemandMaster);
+            var routed = multiplexer.GetServer(store.Keys.StoreRoute, flags: CommandFlags.DemandMaster);
             var refusals = new List<RedisConnectionException>();
             for (var call = 0; call < 3; call++)
             {

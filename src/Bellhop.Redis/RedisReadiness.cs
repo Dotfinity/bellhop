@@ -98,7 +98,10 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
 
     /// <summary>Creates the gate of a store's connection.</summary>
     /// <param name="connection">The store's connection.</param>
-    /// <param name="route">A name in the store's hash slot: on a Cluster, the check runs on the primary that owns it.</param>
+    /// <param name="route">
+    /// The store's route, <see cref="RedisKeys.StoreRoute"/>, a name in its hash slot: on a Cluster, the check runs on the
+    /// primary that owns it.
+    /// </param>
     /// <param name="logger">Where what the check finds is logged.</param>
     public RedisReadiness(RedisConnection connection, RedisKey route, ILogger logger)
     {

@@ -30,14 +30,14 @@ internal sealed class RedisKeys
         _sharedPrefix = $"{prefix}{{{SharedTag}}}:";
         Store = Shared("store");
         MigrationLock = Shared("migration-lock");
-        NamespaceRoute = _namespacePrefix;
+        StoreRoute = _namespacePrefix;
     }
 
     /// <summary>
     /// A name in the store's hash slot that is never written: on a Cluster, the store checks the primary that owns it,
     /// the server that runs the store's scripts and answers its TIME.
     /// </summary>
-    public RedisKey NamespaceRoute { get; }
+    public RedisKey StoreRoute { get; }
     /// <summary>The store-wide hash whose <c>layout</c> field holds the key-layout version.</summary>
     public RedisKey Store { get; }
 
