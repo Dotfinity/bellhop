@@ -33,8 +33,11 @@ public sealed class NamespaceUpgradeTests(PostgresServer server)
 
         var columns = await NamespaceColumnsAsync(db);
         columns.Should().BeEquivalentTo(
-            TablesWithADefault.Select(t => (t, "text", false, (string?)"'default'::text", (string?)"C")).Append(("nodes", "text", true, null, "C")),
-            "every row of the release before is the default namespace's, and a node of it records none");
+            TablesWithADefault.Select(t => (t, "text", false, (string?)"'default'::text", (string?)"C"))
+                .Append(("nodes", "text", true, null, "C"))
+                .Append(("api_keys", "text", false, null, "C")),
+            "every row of the release before is the default namespace's, a node of it records none, and the API keys of " +
+            "migration 17 have no rows from before it, so every key names its namespace");
         var id = new JobId(before.ToString("D19", CultureInfo.InvariantCulture));
         (await root.GetJobAsync(id, Ct))!.UniqueKey.Should().Be("order-1", "the job of the release before is the default namespace's");
         (await root.ForNamespace("orders").GetJobAsync(id, Ct)).Should().BeNull();
