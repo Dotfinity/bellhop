@@ -460,6 +460,21 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
     public Task RecordNodeStoppedAsync(string node, CancellationToken ct) => _inner.RecordNodeStoppedAsync(node, ct);
 
     /// <inheritdoc/>
+    public Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct) => _inner.CreateApiKeyAsync(key, ct);
+
+    /// <inheritdoc/>
+    public Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct) => _inner.FindApiKeyAsync(keyHash, ct);
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct) => _inner.GetApiKeysAsync(ct);
+
+    /// <inheritdoc/>
+    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct) => _inner.RevokeApiKeyAsync(name, ct);
+
+    /// <inheritdoc/>
+    public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) => _inner.ExpireApiKeysAsync(now, ct);
+
+    /// <inheritdoc/>
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         ControlsAfterAsync(_inner.SetConcurrencyKeyMaxAsync(key, max, ct), mayAdmit: true);
 

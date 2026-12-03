@@ -14,6 +14,7 @@ internal static class EmbeddedMigrations
     public static IReadOnlyList<Migration> All { get; } =
     [
         new(1, "creates the tables for jobs, their transitions, logs and index entries, batches, queues, throttles, nodes, recurring jobs and notifications", Load("0001-create-schema.sql")),
+        new(2, "adds the table of dashboard API keys", Load("0002-api-keys.sql")),
     ];
 
     public static int ExpectedVersion => All[^1].Version;

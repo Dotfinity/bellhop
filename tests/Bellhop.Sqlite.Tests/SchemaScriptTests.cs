@@ -6,7 +6,7 @@ namespace Bellhop.Sqlite.Tests;
 /// </summary>
 public sealed class SchemaScriptTests
 {
-    private const int Expected = 1;
+    private const int Expected = 2;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -87,7 +87,7 @@ public sealed class SchemaScriptTests
     [Fact]
     [Trait("Req", "TECH-47")]
     [Trait("Req", "TECH-126")]
-    public void FromVersionZero_TheScriptTurnsOnWriteAheadLoggingFirst_ThenHoldsMigrationOneInItsOwnWriteTransaction()
+    public void FromVersionZero_TheScriptTurnsOnWriteAheadLoggingFirst_ThenHoldsEachMigrationInItsOwnWriteTransaction()
     {
         var script = BellhopSchema.GetScript("sqlite", 0, "orders_jobs");
 
@@ -96,10 +96,14 @@ public sealed class SchemaScriptTests
         statements[0].Should().Be("PRAGMA journal_mode = WAL;", "it cannot run inside a transaction");
         statements[1].Should().Be("BEGIN IMMEDIATE;");
         statements[^1].Should().Be("COMMIT;");
-        CountOf(script, "BEGIN IMMEDIATE;\n").Should().Be(1);
-        CountOf(script, "COMMIT;\n").Should().Be(1);
-        script.Should().Contain(EmbeddedMigrations.All[0].Render("orders_jobs"), "the script is the SQL the node runs")
-            .And.NotContain("{prefix}");
+        CountOf(script, "BEGIN IMMEDIATE;\n").Should().Be(Expected);
+        CountOf(script, "COMMIT;\n").Should().Be(Expected);
+        foreach (var migration in EmbeddedMigrations.All)
+        {
+            script.Should().Contain($"BEGIN IMMEDIATE;\n\n{migration.Render("orders_jobs")}\nCOMMIT;\n", "the script is the SQL the node runs");
+        }
+
+        script.Should().NotContain("{prefix}");
         statements.Should().NotContain(s => s.Contains("bellhop", StringComparison.Ordinal), "the script follows the prefix it is asked for");
     }
 

@@ -29,6 +29,7 @@ internal static class EmbeddedMigrations
         new(14, "adds notification deliveries' cooldowns, cap marks and digests, the rule cooldowns, and the indexes of subject cooldowns and capped deliveries", Load("0014-notification-cooldowns.sql")),
         new(15, "adds jobs' latest progress and captured log sizes and truncation marks, and the captured log lines", Load("0015-captured-logs-and-progress.sql")),
         new(16, "adds the transaction ids of transitions, jobs and missed-instant records, failed attempts' attempt numbers, nodes' clean stops, the rule versions, event marks and failure-rate counts, and the indexes of the events rules watch", Load("0016-alert-events.sql")),
+        new(17, "adds the dashboard API keys of each namespace", Load("0017-api-keys.sql")),
     ];
 
     public static int ExpectedVersion => All[^1].Version;

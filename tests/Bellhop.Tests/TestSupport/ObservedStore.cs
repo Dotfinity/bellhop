@@ -1490,6 +1490,16 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         await inner.RecordNodeStoppedAsync(node, ct);
     }
 
+    public Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct) => CallAsync(() => inner.CreateApiKeyAsync(key, ct), null);
+
+    public Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct) => CallAsync(() => inner.FindApiKeyAsync(keyHash, ct), null);
+
+    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct) => CallAsync(() => inner.GetApiKeysAsync(ct), null);
+
+    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct) => CallAsync(() => inner.RevokeApiKeyAsync(name, ct), null);
+
+    public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) => CallAsync(() => inner.ExpireApiKeysAsync(now, ct), null);
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         AfterControlAsync(CallAsync(() => inner.SetConcurrencyKeyMaxAsync(key, max, ct), null));
 

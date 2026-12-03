@@ -27,7 +27,7 @@ public sealed class NotificationMigrationTests(PostgresServer server)
 
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var columns = await db.ColumnTypesAsync();
@@ -47,9 +47,10 @@ public sealed class NotificationMigrationTests(PostgresServer server)
         (await store.CreateNotificationDeliveryAsync(lease.Token, new NewNotificationDelivery { Rule = "r", Subject = "s" }, Ct)).Should().NotBeNull();
     }
 
-    // Every alerts pass of this release evaluates its rules on the rule versions and marks of 16, and every heartbeat
-    // clears 16's stop mark, so with AutoMigrate off a node refuses the schema one version back, though it has
-    // the notification tables, and takes no lease there; a node started once the newest migration is applied runs and takes it.
+    // Every alerts pass of this release evaluates its rules on the rule versions and marks of 16, every heartbeat clears
+    // 16's stop mark, and a dashboard that requires API keys reads 17's keys, so with AutoMigrate off a node refuses the
+    // schema one version back, though it has the notification tables, and takes no lease there; a node started once the
+    // newest migration is applied runs and takes it.
     [Fact]
     [Trait("Req", "REQ-438")]
     [Trait("Req", "REQ-43")]
@@ -67,7 +68,7 @@ public sealed class NotificationMigrationTests(PostgresServer server)
         await using (var refused = AlertsNode(refusedStore))
         {
             var schema = await refusedStore.GetSchemaAsync(Ct);
-            (schema.StoredVersion, schema.MinimumVersion).Should().Be((EmbeddedMigrations.ExpectedVersion - 1, 16), "this release needs the rule versions of 16");
+            (schema.StoredVersion, schema.MinimumVersion).Should().Be((EmbeddedMigrations.ExpectedVersion - 1, 17), "this release needs the API keys of 17");
 
             await FluentActions.Awaiting(() => refused.Host.StartAsync(Ct)).Should().ThrowAsync<InvalidOperationException>()
                 .WithMessage($"The store's schema is version {EmbeddedMigrations.ExpectedVersion - 1}, but this version of Bellhop needs version {EmbeddedMigrations.ExpectedVersion}, and Bellhop:AutoMigrate is false.*");

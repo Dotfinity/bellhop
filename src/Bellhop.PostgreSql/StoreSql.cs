@@ -16,8 +16,8 @@ namespace Bellhop.PostgreSql;
 /// </para>
 /// <para>
 /// The namespace is the parameter <c>@namespace</c>, which the store gives every command, so one text serves every
-/// namespace. Jobs, batches, index entries, recurring jobs with their occurrences, outcomes and misses, and nodes are
-/// read and written within it; queues, the maintenance pause and throttles are the whole store's, so a queue's limit and
+/// namespace. Jobs, batches, index entries, recurring jobs with their occurrences, outcomes and misses, nodes and
+/// dashboard API keys are read and written within it; queues, the maintenance pause and throttles are the whole store's, so a queue's limit and
 /// a concurrency key's Max count the processing jobs of every namespace.
 /// </para>
 /// </remarks>
@@ -53,6 +53,9 @@ internal sealed class StoreSql
     private const string LimitsLockedSetting = "bellhop.limits_locked";
 
     private const string ThrottledSetting = "bellhop.throttled";
+
+    /// <summary>The API key columns in the order <see cref="PostgreSqlJobStore"/> reads them.</summary>
+    private const string ApiKeyColumns = "name, scope, key_hash, created_by, created_at, expires_at, state";
 
     /// <summary>
     /// The clock the throttle rules judge by, a CTE named clock: the statement's time, and the same in microseconds since
@@ -1690,6 +1693,49 @@ internal sealed class StoreSql
             LEFT JOIN removed ON removed.batch_id = r.id
             ORDER BY r.id, removed.id
             """;
+
+        var activeKey = Number(ApiKeyState.Active);
+
+        // With no conflict target, the insert gives way to a key of the namespace that holds either the name (the primary
+        // key) or the hash (the unique constraint), and waits for a concurrent insert of either to commit before it
+        // decides, so of several creates exactly one stores its key.
+        CreateApiKey = $"""
+            INSERT INTO {s}.api_keys (namespace, name, key_hash, scope, created_by, created_at, expires_at, state)
+            VALUES (@namespace, @name, @key_hash, @scope, @created_by, @created_at, @expires_at, {activeKey})
+            ON CONFLICT DO NOTHING
+            """;
+
+        FindApiKey = $"""
+            SELECT {ApiKeyColumns} FROM {s}.api_keys
+            WHERE namespace = @namespace AND key_hash = @key_hash
+            """;
+
+        GetApiKeys = $"""
+            SELECT {ApiKeyColumns} FROM {s}.api_keys
+            WHERE namespace = @namespace
+            ORDER BY name
+            """;
+
+        // One row: the outcome. The update waits for a concurrent revoke or expiry of the key and then judges its state
+        // again, so only one of them changes an active key. Both parts read one snapshot, so a key the update could not
+        // see is not found either.
+        RevokeApiKey = $"""
+            WITH revoked AS (
+                UPDATE {s}.api_keys SET state = {Number(ApiKeyState.Revoked)}
+                WHERE namespace = @namespace AND name = @name AND state = {activeKey}
+                RETURNING 1
+            )
+            SELECT CASE
+                WHEN EXISTS (SELECT 1 FROM revoked) THEN {Number(ApiKeyRevocationOutcome.Revoked)}
+                WHEN EXISTS (SELECT 1 FROM {s}.api_keys WHERE namespace = @namespace AND name = @name)
+                    THEN {Number(ApiKeyRevocationOutcome.NotActive)}
+                ELSE {Number(ApiKeyRevocationOutcome.NotFound)} END
+            """;
+
+        ExpireApiKeys = $"""
+            UPDATE {s}.api_keys SET state = {Number(ApiKeyState.Expired)}
+            WHERE namespace = @namespace AND state = {activeKey} AND expires_at <= @now
+            """;
     }
 
     /// <summary>The table that holds the schema version, for a check that it exists.</summary>
@@ -1918,6 +1964,21 @@ internal sealed class StoreSql
 
     /// <summary>Removes the locked batches that still qualify, with their stored members.</summary>
     public string RemoveBatches { get; }
+
+    /// <summary>Stores an active API key unless the namespace holds its name or its hash; one row affected when it did.</summary>
+    public string CreateApiKey { get; }
+
+    /// <summary>The namespace's API key with the hash <c>@key_hash</c>, in <see cref="ApiKeyColumns"/>; no row for none.</summary>
+    public string FindApiKey { get; }
+
+    /// <summary>The namespace's API keys in <see cref="ApiKeyColumns"/>, by name in byte order.</summary>
+    public string GetApiKeys { get; }
+
+    /// <summary>Revokes the API key <c>@name</c> when it is active; one row with the <see cref="ApiKeyRevocationOutcome"/> as a number.</summary>
+    public string RevokeApiKey { get; }
+
+    /// <summary>Marks the namespace's active API keys whose expiry is at or before <c>@now</c> expired; the rows affected count them.</summary>
+    public string ExpireApiKeys { get; }
 
     /// <summary>
     /// The job columns in the order <see cref="PostgreSqlJobStore"/> reads them, <see cref="JobColumnCount"/> of them;

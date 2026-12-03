@@ -26,16 +26,16 @@ namespace Bellhop.SqlServer;
 /// <remarks>
 /// <para>
 /// A store works in the namespace it was created for (<see cref="BellhopOptions.Namespace"/>), which every statement
-/// takes as a parameter: it sees, claims and changes only that namespace's jobs, batches, index entries and recurring
-/// jobs, and judges only its nodes. Another namespace's job id answers as an id never created. Queues, the maintenance
-/// pause, throttles, alerts and the notification channel are the whole schema's. Job ids are unique across the schema,
-/// and so are recurring job names. <see cref="ForNamespace"/> gives a store of another namespace over the same
-/// connections.
+/// takes as a parameter: it sees, claims and changes only that namespace's jobs, batches, index entries, recurring jobs
+/// and API keys, and judges only its nodes. Another namespace's job id answers as an id never created. Queues, the
+/// maintenance pause, throttles, alerts and the notification channel are the whole schema's. Job ids are unique across
+/// the schema, and so are recurring job names. <see cref="ForNamespace"/> gives a store of another namespace over the
+/// same connections.
 /// </para>
 /// <para>
 /// Every decision about time (due jobs, claims, leases, live nodes) uses the database's clock, <c>SYSUTCDATETIME()</c>,
-/// so nodes whose clocks drift still agree. Times are kept in UTC at datetime2(7)'s precision, 100 ns, which is one
-/// .NET tick, so a time is stored exactly.
+/// so nodes whose clocks drift still agree; API keys expire by the time the calling node passes. Times are kept in UTC
+/// at datetime2(7)'s precision, 100 ns, which is one .NET tick, so a time is stored exactly.
 /// </para>
 /// <para>
 /// Job ids are the database's identity values written as 19 digits, so their ordinal order is creation order; an id
@@ -222,8 +222,8 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         var script = string.Create(
             CultureInfo.InvariantCulture,
             $"BellhopSchema.GetScript(\"{BellhopSchema.SqlServer}\", fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.SqlServer package");
-        // The first migration creates the whole schema this release reads and writes, so it runs on no older one.
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 1);
+        // The API key statements need migration 2's table, so this release runs on no older schema.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 2);
     }
 
     /// <inheritdoc/>
@@ -2089,6 +2089,105 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     /// <inheritdoc/>
     /// <remarks>
+    /// One statement: its reads of the name and the hash hold key-range update locks until the insert, so of concurrent
+    /// creates on any connections one stores its key and the others find it; a create the primary key or the unique key
+    /// over the hash still turns away answers false too.
+    /// </remarks>
+    public async Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct)
+    {
+        NewApiKey.Validate(key, nameof(key));
+        ct.ThrowIfCancellationRequested();
+
+        return await OnConnectionAsync(
+            "API key create",
+            async connection =>
+            {
+                await using var command = Command(_sql.CreateApiKey, connection);
+                Add(command.Parameters, "name", SqlDbType.NVarChar, key.Name, NewApiKey.MaxNameLength);
+                Add(command.Parameters, "scope", SqlDbType.Int, (int)key.Scope);
+                Add(command.Parameters, "key_hash", SqlDbType.NVarChar, key.KeyHash, NewApiKey.KeyHashLength);
+                Add(command.Parameters, "created_by", SqlDbType.NVarChar, key.CreatedBy, NewApiKey.MaxCreatedByLength);
+                AddTime(command.Parameters, "created_at", key.CreatedAt);
+                AddTime(command.Parameters, "expires_at", key.ExpiresAt);
+                return await command.ExecuteScalarOrCancelAsync(ct).ConfigureAwait(false) is int stored ? stored == 1 : throw NoRow();
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct)
+    {
+        NewApiKey.RequireKeyHash(keyHash, nameof(keyHash));
+        ct.ThrowIfCancellationRequested();
+
+        return await OnConnectionAsync<ApiKeyInfo?>(
+            "API key read",
+            async connection =>
+            {
+                await using var command = Command(_sql.FindApiKey, connection);
+                Add(command.Parameters, "key_hash", SqlDbType.NVarChar, keyHash, NewApiKey.KeyHashLength);
+                await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                return await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) ? ReadApiKey(reader) : null;
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        return await OnConnectionAsync(
+            "API keys read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetApiKeys, connection);
+                return await ReadAllAsync(command, ReadApiKey, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One conditional update decides, so of concurrent revocations exactly one changes the key; when it changed nothing,
+    /// a read in the same round trip tells a key that is not active from one that is not there.
+    /// </remarks>
+    public async Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
+    {
+        NewApiKey.RequireName(name, nameof(name));
+        ct.ThrowIfCancellationRequested();
+
+        return await OnConnectionAsync(
+            "API key revoke",
+            async connection =>
+            {
+                await using var command = Command(_sql.RevokeApiKey, connection);
+                Add(command.Parameters, "name", SqlDbType.NVarChar, name, NewApiKey.MaxNameLength);
+                return await command.ExecuteScalarOrCancelAsync(ct).ConfigureAwait(false) is int outcome
+                    ? (ApiKeyRevocationOutcome)outcome
+                    : throw NoRow();
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        return await OnConnectionAsync(
+            "API key expiry",
+            async connection =>
+            {
+                await using var command = Command(_sql.ExpireApiKeys, connection);
+                AddTime(command.Parameters, "now", now);
+                return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
     /// One transaction. It first locks the parent with a shared lock held to its end, with its ancestors while they are
     /// awaiting continuations, root first: a finish, cancel, delete or removal of any of them waits for the add to
     /// commit, and the parent's state cannot change before it does. The continuation's state is then decided from the
@@ -3508,6 +3607,18 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
                 reader.GetInt32(first),
                 TimeSpan.FromTicks(reader.GetInt64(first + 1)),
                 reader.GetBoolean(first + 2) ? RateLimitWindow.Sliding : RateLimitWindow.Fixed);
+
+    /// <summary>An API key from the columns of <see cref="StoreSql.FindApiKey"/> and <see cref="StoreSql.GetApiKeys"/>.</summary>
+    private static ApiKeyInfo ReadApiKey(SqlDataReader reader) => new()
+    {
+        Name = reader.GetString(0),
+        Scope = (ApiKeyScope)reader.GetInt32(1),
+        KeyHash = reader.GetString(2),
+        CreatedBy = reader.GetString(3),
+        CreatedAt = ReadTime(reader, 4),
+        ExpiresAt = ReadOptionalTime(reader, 5),
+        State = (ApiKeyState)reader.GetInt32(6),
+    };
 
     /// <summary>A time as a datetime2(7) parameter in UTC, every tick kept; null for none.</summary>
     internal static void AddTime(SqlParameterCollection parameters, string name, DateTimeOffset? value) =>

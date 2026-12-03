@@ -81,6 +81,7 @@ internal sealed class SqliteStoreSql
         NotificationRateProgress = TablePrefix.Quote(prefix, "notification_rate_progress");
         NotificationRateTotals = TablePrefix.Quote(prefix, "notification_rate_totals");
         NotificationRateCounts = TablePrefix.Quote(prefix, "notification_rate_counts");
+        ApiKeys = TablePrefix.Quote(prefix, "api_keys");
 
         var jobs = Jobs;
         var scheduled = Number(JobState.Scheduled);
@@ -994,6 +995,35 @@ internal sealed class SqliteStoreSql
         RemoveMembers = $"""
             DELETE FROM {jobs} WHERE batch_id = @id AND continuation_condition IS NULL RETURNING {JobColumns(string.Empty)}
             """;
+
+        var keyActive = Number(ApiKeyState.Active);
+
+        // The primary key (namespace, name) and the unique (namespace, key_hash) decide together: a key whose name or
+        // hash is held is not inserted, and the statement changes no row. A NOT NULL failure still fails it.
+        InsertApiKey = $"""
+            INSERT INTO {ApiKeys} (namespace, name, scope, key_hash, created_by, created_at, expires_at, state)
+            VALUES (@namespace, @name, @scope, @key_hash, @created_by, @created_at, @expires_at, {keyActive})
+            ON CONFLICT DO NOTHING
+            """;
+
+        const string ApiKeyColumns = "name, scope, key_hash, created_by, created_at, expires_at, state";
+        FindApiKey = $"SELECT {ApiKeyColumns} FROM {ApiKeys} WHERE namespace = @namespace AND key_hash = @key_hash";
+
+        // BINARY order is byte order over UTF-8, which is ordinal order for the ASCII names keys have.
+        GetApiKeys = $"SELECT {ApiKeyColumns} FROM {ApiKeys} WHERE namespace = @namespace ORDER BY name";
+
+        RevokeApiKey = $"""
+            UPDATE {ApiKeys} SET state = {Number(ApiKeyState.Revoked)}
+            WHERE namespace = @namespace AND name = @name AND state = {keyActive}
+            """;
+
+        ApiKeyExists = $"SELECT EXISTS (SELECT 1 FROM {ApiKeys} WHERE namespace = @namespace AND name = @name)";
+
+        // A null expiry compares as unknown, so a key that never expires is never marked.
+        ExpireApiKeys = $"""
+            UPDATE {ApiKeys} SET state = {Number(ApiKeyState.Expired)}
+            WHERE namespace = @namespace AND state = {keyActive} AND expires_at <= @expire_until
+            """;
     }
 
     /// <summary>The version table's name as SQLite's catalog keeps it, for <see cref="TableExists"/>.</summary>
@@ -1052,6 +1082,8 @@ internal sealed class SqliteStoreSql
     public string NotificationRateTotals { get; }
 
     public string NotificationRateCounts { get; }
+
+    public string ApiKeys { get; }
 
     public string StoredVersion { get; }
 
@@ -1273,6 +1305,21 @@ internal sealed class SqliteStoreSql
     public string RemoveBatch { get; }
 
     public string RemoveMembers { get; }
+
+    public string InsertApiKey { get; }
+
+    /// <summary>The key of the namespace with the hash <c>@key_hash</c>, in the order <see cref="SqliteJobStore"/> reads it; no row when none.</summary>
+    public string FindApiKey { get; }
+
+    public string GetApiKeys { get; }
+
+    /// <summary>Marks the namespace's key <c>@name</c> revoked when it is active: one changed row, or none.</summary>
+    public string RevokeApiKey { get; }
+
+    public string ApiKeyExists { get; }
+
+    /// <summary>Marks every active key of the namespace whose expiry is at or before <c>@expire_until</c> expired.</summary>
+    public string ExpireApiKeys { get; }
 
     /// <summary>
     /// A rate-limit key's throttle row is exhausted while as many starts as its limit lie in its window at <c>@now</c>:

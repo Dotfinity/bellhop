@@ -131,10 +131,11 @@ public sealed class MyStoreBatchTests : BatchConformance
 }
 ```
 
-Derive one for each of the 22 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
+Derive one for each of the 23 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
 
 | Suite | What it proves |
 |---|---|
+| `ApiKeyConformance` | Dashboard API keys are stored with their hash only, each name and hash is held once per namespace in every state, revoked and expired are final, an expiry marks exactly the active keys past it, and racing creates and revokes each land once. |
 | `BatchConformance` | A batch is kept whole, moves in the same write as its last member's outcome or removal, releases its continuations once, and is removed with its members once each is past its retention. |
 | `BatchPropertyConformance` | Seeded random runs of batches mixed with every state change, checked after each step: each batch moves only by its members, each continuation is released once, and nothing awaits what is gone. |
 | `BulkCreateConformance` | `CreateJobsAsync` stores all its jobs or none, in the order of its list, each under its unique key policy. |

@@ -1,0 +1,123 @@
+using Bellhop.Storage;
+using StackExchange.Redis;
+
+namespace Bellhop.Redis;
+
+// The namespace's dashboard API keys: one hash of records by key hash, one of names, and the Active keys that expire.
+internal sealed partial class RedisJobStore
+{
+    // A record starts with its state, the decimal value of ApiKeyState, which the scripts read and replace there.
+    private const string ActiveRecordState = "0";
+
+    // State, scope, creation, expiry, name and creator: the creator comes last, as it may hold colons.
+    private const int ApiKeyRecordParts = 6;
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One script checks the namespace's names hash and records hash and writes both, and the key's place among the
+    /// expiring keys when it has an expiry, in one step. The times are the calling node's, kept as whole microseconds.
+    /// </remarks>
+    public async Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct)
+    {
+        NewApiKey.Validate(key, nameof(key));
+        ct.ThrowIfCancellationRequested();
+
+        var expires = key.ExpiresAt is { } expiresAt ? RedisText.Integer(RedisText.Microseconds(expiresAt)) : "";
+        var record = string.Join(
+            ':',
+            ActiveRecordState,
+            RedisText.Integer((long)key.Scope),
+            RedisText.Integer(RedisText.Microseconds(key.CreatedAt)),
+            expires,
+            key.Name,
+            key.CreatedBy);
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
+        var reply = await RedisScripts.CreateApiKey.EvaluateAsync(
+            database, [_keys.ApiKeys, _keys.ApiKeyNames, _keys.ExpiringApiKeys], now, key.KeyHash, key.Name, record, expires).ConfigureAwait(false);
+        return (long)reply == 1;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>One HGET of the records hash, whose fields are the key hashes, so the match is exact.</remarks>
+    public async Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct)
+    {
+        NewApiKey.RequireKeyHash(keyHash, nameof(keyHash));
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var record = await database.HashGetAsync(_keys.ApiKeys, keyHash).ConfigureAwait(false);
+        return record.IsNull ? null : ApiKeyOf(keyHash, (string)record!);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>One HGETALL of the records hash, which is one consistent state; the names are ordered here.</remarks>
+    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var records = await database.HashGetAllAsync(_keys.ApiKeys).ConfigureAwait(false);
+        return [.. records.Select(r => ApiKeyOf((string)r.Name!, (string)r.Value!)).OrderBy(k => k.Name, StringComparer.Ordinal)];
+    }
+
+    /// <inheritdoc/>
+    public async Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
+    {
+        NewApiKey.RequireName(name, nameof(name));
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
+        var reply = await RedisScripts.RevokeApiKey.EvaluateAsync(
+            database, [_keys.ApiKeys, _keys.ApiKeyNames, _keys.ExpiringApiKeys], now, name).ConfigureAwait(false);
+        return (string?)reply switch
+        {
+            "revoked" => ApiKeyRevocationOutcome.Revoked,
+            "not-active" => ApiKeyRevocationOutcome.NotActive,
+            "not-found" => ApiKeyRevocationOutcome.NotFound,
+            var other => throw new InvalidOperationException($"The revoke-api-key script answered \"{other}\", which is no revocation's outcome."),
+        };
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One script reads the expiring keys up to <paramref name="now"/>, kept as whole microseconds, from the sorted set
+    /// of Active keys that expire, so it never reads a key that never expires or was revoked.
+    /// </remarks>
+    public async Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var time = await ReadServerTimeAsync(ct).ConfigureAwait(false);
+        var reply = await RedisScripts.ExpireApiKeys.EvaluateAsync(
+            database, [_keys.ApiKeys, _keys.ExpiringApiKeys], time, RedisText.Integer(RedisText.Microseconds(now))).ConfigureAwait(false);
+        return (int)(long)reply;
+    }
+
+    /// <summary>A key's record as the records hash holds it, under its key hash.</summary>
+    /// <exception cref="FormatException">The record is not in the layout's form; the message quotes neither it nor the hash.</exception>
+    private ApiKeyInfo ApiKeyOf(string keyHash, string record)
+    {
+        var parts = record.Split(':', ApiKeyRecordParts);
+        var state = parts.Length == ApiKeyRecordParts ? (ApiKeyState)RedisText.ParseInteger(parts[0]) : (ApiKeyState)(-1);
+        var scope = parts.Length == ApiKeyRecordParts ? (ApiKeyScope)RedisText.ParseInteger(parts[1]) : (ApiKeyScope)(-1);
+        if (!Enum.IsDefined(state) || !Enum.IsDefined(scope))
+        {
+            throw new FormatException(
+                $"A record in the Redis hash {_keys.ApiKeys} is not a dashboard API key's record as docs/redis-key-layout.md lays it out.");
+        }
+
+        return new ApiKeyInfo
+        {
+            Name = parts[4],
+            Scope = scope,
+            KeyHash = keyHash,
+            CreatedBy = parts[5],
+            CreatedAt = RedisText.Time(RedisText.ParseInteger(parts[2])),
+            ExpiresAt = parts[3].Length == 0 ? null : RedisText.Time(RedisText.ParseInteger(parts[3])),
+            State = state,
+        };
+    }
+}

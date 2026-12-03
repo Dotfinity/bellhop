@@ -5,6 +5,7 @@ namespace AcceptanceConformance.InMemory;
 // A test class for each suite of the package, as a store's own test project has; the acceptance test checks that
 // none is missing. One file, as each class is one line.
 
+public sealed class ApiKeyTests : ApiKeyConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
 public sealed class BatchTests : BatchConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
 public sealed class BatchPropertyTests : BatchPropertyConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
 public sealed class BulkCreateTests : BulkCreateConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }

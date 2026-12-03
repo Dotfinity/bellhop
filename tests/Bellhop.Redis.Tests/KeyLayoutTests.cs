@@ -54,6 +54,9 @@ public sealed class KeyLayoutTests
     [InlineData("<prefix>{_shared}:store", "hash", "the layout version")]
     [InlineData("<prefix>{_shared}:migration-lock", "string", "SET NX PX 30000")]
     [InlineData("<prefix>{_shared}:concurrency:<key>", "string", "changed only inside scripts")]
+    [InlineData("<prefix>{_shared}{<namespace>}:api-keys", "hash", "field a key's hash")]
+    [InlineData("<prefix>{_shared}{<namespace>}:api-key-names", "hash", "value its key hash")]
+    [InlineData("<prefix>{_shared}{<namespace>}:api-keys:expiring", "sorted set", "score: the expiry")]
     public void Document_LaysOutEveryStructureOfTheDataModel_WithItsTypeAndScore(string pattern, string type, string holds)
     {
         var row = Layout.Patterns.Should().ContainSingle(p => p.Pattern == pattern).Subject;
@@ -88,6 +91,9 @@ public sealed class KeyLayoutTests
         Layout.Match(keys.Namespace("queue:emails:working:node-1").ToString(), "orders:").Select(p => p.Pattern)
             .Should().Equal("<prefix>{_shared}{<namespace>}:queue:<queue>:working:<node>");
         Layout.Match(keys.Shared("concurrency:imports").ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}:concurrency:<key>");
+        Layout.Match(keys.ApiKeys.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:api-keys");
+        Layout.Match(keys.ApiKeyNames.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:api-key-names");
+        Layout.Match(keys.ExpiringApiKeys.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:api-keys:expiring");
     }
 
     [Theory]

@@ -28,7 +28,7 @@ public sealed class JobLogMigrationTests(PostgresServer server)
         (await db.ScalarAsync<int>("SELECT schema_version FROM bellhop.store_state")).Should().Be(14);
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(15, 16);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(15, 16, 17);
 
         var job = (await store.GetJobAsync(old, Ct))!;
         (job.State, job.Progress).Should().Be((JobState.Enqueued, (JobProgress?)null), "the old job reads as it was, with no progress");

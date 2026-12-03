@@ -117,6 +117,10 @@ public sealed class InMemoryJobStore : IJobStore
     // Every recorded miss of every recurring job name, by id.
     private readonly SortedList<long, RecurringMiss> _misses = [];
 
+    // The namespace's dashboard API keys by name, and their names by key hash: each name and hash is held by one key.
+    private readonly Dictionary<string, ApiKeyInfo> _apiKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _apiKeyNames = new(StringComparer.Ordinal);
+
     /// <summary>Creates an empty store, bound to the default namespace.</summary>
     /// <param name="timeProvider">The store's clock.</param>
     /// <exception cref="ArgumentNullException"><paramref name="timeProvider"/> is null.</exception>
@@ -1824,6 +1828,97 @@ public sealed class InMemoryJobStore : IJobStore
             }
 
             return Task.CompletedTask;
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct)
+    {
+        NewApiKey.Validate(key, nameof(key));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            if (_apiKeys.ContainsKey(key.Name) || _apiKeyNames.ContainsKey(key.KeyHash))
+            {
+                return Task.FromResult(false);
+            }
+
+            _apiKeys.Add(key.Name, new ApiKeyInfo
+            {
+                Name = key.Name,
+                Scope = key.Scope,
+                KeyHash = key.KeyHash,
+                CreatedBy = key.CreatedBy,
+                CreatedAt = key.CreatedAt.ToUniversalTime(),
+                ExpiresAt = key.ExpiresAt?.ToUniversalTime(),
+                State = ApiKeyState.Active,
+            });
+            _apiKeyNames.Add(key.KeyHash, key.Name);
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct)
+    {
+        NewApiKey.RequireKeyHash(keyHash, nameof(keyHash));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            return Task.FromResult(_apiKeyNames.TryGetValue(keyHash, out var name) ? _apiKeys[name] : null);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            return Task.FromResult<IReadOnlyList<ApiKeyInfo>>([.. _apiKeys.Values.OrderBy(k => k.Name, StringComparer.Ordinal)]);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
+    {
+        NewApiKey.RequireName(name, nameof(name));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            if (!_apiKeys.TryGetValue(name, out var key))
+            {
+                return Task.FromResult(ApiKeyRevocationOutcome.NotFound);
+            }
+
+            if (key.State != ApiKeyState.Active)
+            {
+                return Task.FromResult(ApiKeyRevocationOutcome.NotActive);
+            }
+
+            _apiKeys[name] = WithState(key, ApiKeyState.Revoked);
+            return Task.FromResult(ApiKeyRevocationOutcome.Revoked);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            var expired = _apiKeys.Values.Where(k => k.State == ApiKeyState.Active && k.ExpiresAt <= now).ToList();
+            foreach (var key in expired)
+            {
+                _apiKeys[key.Name] = WithState(key, ApiKeyState.Expired);
+            }
+
+            return Task.FromResult(expired.Count);
         }
     }
 
@@ -4174,6 +4269,17 @@ public sealed class InMemoryJobStore : IJobStore
             }
         }
     }
+
+    private static ApiKeyInfo WithState(ApiKeyInfo key, ApiKeyState state) => new()
+    {
+        Name = key.Name,
+        Scope = key.Scope,
+        KeyHash = key.KeyHash,
+        CreatedBy = key.CreatedBy,
+        CreatedAt = key.CreatedAt,
+        ExpiresAt = key.ExpiresAt,
+        State = state,
+    };
 
     /// <summary>
     /// What every namespace of one store shares: the lock, the clock, the counters, and the state kept by name across

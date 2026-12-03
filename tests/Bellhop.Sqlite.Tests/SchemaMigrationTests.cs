@@ -3,8 +3,8 @@ using Bellhop.Storage;
 namespace Bellhop.Sqlite.Tests;
 
 /// <summary>
-/// The store creating its tables in a SQLite file with the embedded migrations. Migration 1 is the first, so a file with
-/// no Bellhop tables (version 0) is the only earlier schema there is.
+/// The store creating its tables in a SQLite file with the embedded migrations, from a file with no Bellhop tables
+/// (version 0). <see cref="ApiKeyMigrationTests"/> covers migration 2 from version 1.
 /// </summary>
 public sealed class SchemaMigrationTests
 {
@@ -21,28 +21,28 @@ public sealed class SchemaMigrationTests
 
         schema.Should().Be(new StoreSchema(
             0,
-            1,
+            2,
             "BellhopSchema.GetScript(\"sqlite\", fromVersion: 0, tablePrefix: \"orders_jobs\") in the Bellhop.Sqlite package",
-            minimumVersion: 1));
+            minimumVersion: 2));
         (await db.SnapshotAsync()).Should().BeEmpty("reading the version creates nothing");
     }
 
     [Fact]
     [Trait("Req", "TECH-46")]
     [Trait("Req", "TECH-127")]
-    public async Task FromVersionZero_NewFile_AppliesMigrationOne_AndTheSchemaReadsVersionOne()
+    public async Task FromVersionZero_NewFile_AppliesEveryMigrationInOrder_AndTheSchemaReadsTheLatestVersion()
     {
         await using var db = SqliteTestDatabase.Create();
         var store = db.CreateStore();
 
         var applied = await store.MigrateAsync(Ct);
 
-        applied.Should().ContainSingle().Which.Version.Should().Be(1);
-        applied[0].Description.Should().NotBeNullOrWhiteSpace();
+        applied.Select(m => m.Version).Should().Equal(1, 2);
+        applied.Should().OnlyContain(m => !string.IsNullOrWhiteSpace(m.Description));
         var schema = await store.GetSchemaAsync(Ct);
-        (schema.StoredVersion, schema.ExpectedVersion, schema.MinimumVersion).Should().Be((1, 1, 1));
-        schema.MigrationScript.Should().Contain("fromVersion: 1, tablePrefix: \"bellhop\"");
-        (await db.SnapshotAsync()).Should().Contain("state version=1 maintenance=0");
+        (schema.StoredVersion, schema.ExpectedVersion, schema.MinimumVersion).Should().Be((2, 2, 2));
+        schema.MigrationScript.Should().Contain("fromVersion: 2, tablePrefix: \"bellhop\"");
+        (await db.SnapshotAsync()).Should().Contain("state version=2 maintenance=0");
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public sealed class SchemaMigrationTests
                 "bellhop_store_state", "bellhop_counters", "bellhop_jobs", "bellhop_job_transitions", "bellhop_job_index",
                 "bellhop_job_log_lines", "bellhop_batches", "bellhop_queues", "bellhop_throttles", "bellhop_nodes",
                 "bellhop_recurring_jobs", "bellhop_recurring_occurrences", "bellhop_notification_lease",
-                "bellhop_notification_deliveries", "bellhop_jobs_unique_key",
+                "bellhop_notification_deliveries", "bellhop_jobs_unique_key", "bellhop_api_keys",
             ]);
     }
 
@@ -91,10 +91,10 @@ public sealed class SchemaMigrationTests
 
         var applied = await db.CreateStore(o => o.TablePrefix = "orders").MigrateAsync(Ct);
 
-        applied.Select(m => m.Version).Should().Equal([1], "the version is read from the prefix's own tables");
+        applied.Select(m => m.Version).Should().Equal([1, 2], "the version is read from the prefix's own tables");
         (await db.SnapshotAsync()).Where(l => !l.Contains(" orders_", StringComparison.Ordinal))
             .Should().Equal(before, "the bellhop tables are untouched");
-        (await first.GetSchemaAsync(Ct)).StoredVersion.Should().Be(1);
+        (await first.GetSchemaAsync(Ct)).StoredVersion.Should().Be(2);
     }
 
     [Fact]

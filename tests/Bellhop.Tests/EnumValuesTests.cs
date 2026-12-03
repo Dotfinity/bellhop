@@ -18,6 +18,9 @@ public sealed class EnumValuesTests
 {
     private static readonly Dictionary<Type, string> Pinned = new()
     {
+        [typeof(ApiKeyRevocationOutcome)] = "Revoked=0 NotActive=1 NotFound=2",
+        [typeof(ApiKeyScope)] = "View=0 Operate=1",
+        [typeof(ApiKeyState)] = "Active=0 Revoked=1 Expired=2",
         [typeof(AttemptDetachment)] = "Abandoned=0 LeaseLost=1",
         [typeof(BatchState)] = "Open=0 Succeeded=1 Completed=2",
         [typeof(ContinuationCondition)] = "OnSuccess=0 OnFailure=1 OnCompletion=2 OnBatchSucceeded=3 OnBatchCompleted=4",

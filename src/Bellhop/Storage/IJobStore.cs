@@ -83,15 +83,16 @@ namespace Bellhop.Storage;
 /// A store is bound to one namespace when it is created, the node's (<see cref="BellhopOptions.Namespace"/>), and every
 /// member works within that namespace. The jobs it creates are the namespace's, and its claims, reads, writes, lists,
 /// counts and sweeps reach only the namespace's jobs, batches, continuations, secondary index entries, recurring jobs
-/// with their occurrences, outcomes and misses, and node records (with those that record none,
-/// <see cref="GetNodesAsync"/>). Unique keys are held per namespace. Another namespace's job or batch id is answered
-/// exactly as an id that was never created, and a continuation of another namespace's job has an unknown parent; job
-/// and batch ids are unique across the whole store, so one never names jobs of two namespaces. Every namespace shares,
-/// by name: the queue pauses and concurrency limits, the maintenance pause, the throttles with their recorded starts (a
-/// limit or a Max counts the jobs of every namespace), the notification lease, rules and deliveries, and the news that
-/// ends <see cref="WaitForWorkAsync"/>, which may then be another namespace's. Recurring job names are unique across the
-/// whole store: a name one namespace holds is not another's to add (<see cref="AddRecurringJobAsync"/>). A store that
-/// keeps namespaces reports <see cref="StoreCapabilities.Namespaces"/>; any other keeps only the default one,
+/// with their occurrences, outcomes and misses, node records (with those that record none,
+/// <see cref="GetNodesAsync"/>), and dashboard API keys (<see cref="CreateApiKeyAsync"/>). Unique keys are held per
+/// namespace. Another namespace's job or batch id is answered exactly as an id that was never created, and a
+/// continuation of another namespace's job has an unknown parent; job and batch ids are unique across the whole store,
+/// so one never names jobs of two namespaces. Every namespace shares, by name: the queue pauses and concurrency limits,
+/// the maintenance pause, the throttles with their recorded starts (a limit or a Max counts the jobs of every
+/// namespace), the notification lease, rules and deliveries, and the news that ends <see cref="WaitForWorkAsync"/>,
+/// which may then be another namespace's. Recurring job names are unique across the whole store: a name one namespace
+/// holds is not another's to add (<see cref="AddRecurringJobAsync"/>). A store that keeps namespaces reports
+/// <see cref="StoreCapabilities.Namespaces"/>; any other keeps only the default one,
 /// <see cref="StoreNamespace.Default"/>.
 /// </para>
 /// </remarks>
@@ -2059,4 +2060,74 @@ public interface IJobStore : IJobIndex
     /// <exception cref="ArgumentException"><paramref name="node"/> is not a node id every store can keep.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task RecordNodeStoppedAsync(string node, CancellationToken ct);
+
+    /// <summary>
+    /// Stores a dashboard API key's record, <see cref="ApiKeyState.Active"/>, in the store's namespace: its name, scope,
+    /// key hash, creator, creation time and expiry exactly as given. The key itself never reaches the store.
+    /// </summary>
+    /// <remarks>
+    /// A name and a key hash are each held by one key of the namespace, whatever its state: a revoked or expired key keeps
+    /// both, so "apikey:" and a name always mean the one key. The check and the write are one atomic step against every
+    /// other call, so of several calls with one name or one hash, from any nodes, exactly one stores its key. Keys are
+    /// never removed, also not by retention.
+    /// </remarks>
+    /// <param name="key">The key's record.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>True when the key was stored; false when the namespace holds a key with its name or its hash, and nothing changed.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="key"/> or one of its texts is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The scope is not view or operate.</exception>
+    /// <exception cref="ArgumentException">
+    /// The name, the key hash or the creator is not valid (<see cref="NewApiKey"/>), or the expiry is not later than the
+    /// creation time. The message never quotes them.
+    /// </exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the dashboard API key of the store's namespace whose key hash is <paramref name="keyHash"/>, compared
+    /// ordinally, in any state. Changes nothing, so a call made after a revocation or a mark returned reads it.
+    /// </summary>
+    /// <param name="keyHash">The SHA-256 hash of the key's text, as <see cref="NewApiKey.KeyHash"/> describes it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The key's record; null when the namespace holds no key with that hash.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="keyHash"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="keyHash"/> is not <see cref="NewApiKey.KeyHashLength"/> lowercase hexadecimal digits.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct);
+
+    /// <summary>
+    /// Reads every dashboard API key of the store's namespace, in every state, ordered by name, compared ordinally, from
+    /// one consistent state. Changes nothing.
+    /// </summary>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The keys' records; empty when there are none.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct);
+
+    /// <summary>
+    /// Marks the dashboard API key named <paramref name="name"/> in the store's namespace <see cref="ApiKeyState.Revoked"/>
+    /// when it is <see cref="ApiKeyState.Active"/>, whatever its expiry, and changes nothing else. A revoked or expired key
+    /// stays as it was. The read and the write are one atomic step, so of several revocations of one key exactly one
+    /// answers <see cref="ApiKeyRevocationOutcome.Revoked"/>, and a key marked expired at once is either revoked or expired,
+    /// never both.
+    /// </summary>
+    /// <param name="name">The key's name.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>What the call did.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is not a key name (<see cref="NewApiKey.Name"/>); the message never quotes it.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct);
+
+    /// <summary>
+    /// Marks every <see cref="ApiKeyState.Active"/> dashboard API key of the store's namespace whose expiry is at or
+    /// before <paramref name="now"/> <see cref="ApiKeyState.Expired"/>, in one atomic step, and changes nothing else. A
+    /// key that never expires is never marked, and neither is a revoked one. Running it again, from any node, marks only
+    /// keys that expired since.
+    /// </summary>
+    /// <param name="now">The time to judge the expiries by: the calling node's clock, which also decides whether a key authenticates.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>How many keys the call marked.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct);
 }

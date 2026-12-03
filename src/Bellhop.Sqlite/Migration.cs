@@ -17,9 +17,9 @@ internal sealed record Migration(int Version, string Description, string Templat
     /// migration and the stamp of its version. Every statement is idempotent, so running it again changes nothing.
     /// </summary>
     /// <remarks>
-    /// The first migration needs no check of the version before it, as it creates the table such a check reads. SQLite
-    /// has no procedural block to raise an error from, so the second migration must bring its own check, for example a
-    /// statement that fails on a constraint while the stored version is older than the first.
+    /// From the second migration on, the SQL first fails when the stored version is older than the version before this
+    /// one, so a script started from the wrong version stops instead of stamping tables whose earlier migrations never
+    /// ran. The first migration needs no such check: it creates the table the check reads.
     /// </remarks>
     public string Render(string prefix)
     {
@@ -27,6 +27,28 @@ internal sealed record Migration(int Version, string Description, string Templat
         var stamp = string.Create(
             CultureInfo.InvariantCulture,
             $"UPDATE {TablePrefix.Quote(prefix, "store_state")} SET schema_version = {Version} WHERE schema_version < {Version};");
-        return $"{migration}\n\n{stamp}\n";
+        return Version == 1
+            ? $"{migration}\n\n{stamp}\n"
+            : $"{RequirePreviousVersion(prefix)}\n\n{migration}\n\n{stamp}\n";
+    }
+
+    // SQLite raises errors only from triggers, so the check is a CHECK constraint named after its message, on a temporary
+    // table of the migration's connection that takes the stored version: the error reads "CHECK constraint failed: <name>".
+    private string RequirePreviousVersion(string prefix)
+    {
+        var previous = Version - 1;
+        var guard = $"temp.{TablePrefix.Quote(prefix, "migration_guard")}";
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"""
+            DROP TABLE IF EXISTS {guard};
+            CREATE TEMP TABLE {TablePrefix.Quote(prefix, "migration_guard")} (
+                stored_version INTEGER NOT NULL
+                    CONSTRAINT "The Bellhop tables {prefix}_* are older than version {previous}, but migration {Version} applies only to version {previous} or later: apply the migrations before it first"
+                    CHECK (stored_version >= {previous})
+            );
+            INSERT INTO {guard} (stored_version) SELECT schema_version FROM {TablePrefix.Quote(prefix, "store_state")};
+            DROP TABLE {guard};
+            """);
     }
 }

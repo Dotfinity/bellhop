@@ -48,6 +48,13 @@ public sealed class ConformanceMutationTests
     public Task ParametersThatAreNotPersisted_FailTheParameterSuite() =>
         BrokenStoreFailsAsync(inner => new ParameterDroppingStore(inner), typeof(ParameterConformance));
 
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-338")]
+    [Trait("Req", "INV-308")]
+    public Task ARevokeThatIgnoresTheState_FailsTheApiKeySuite() =>
+        BrokenStoreFailsAsync(inner => new StatelessRevokeStore(inner), typeof(ApiKeyConformance));
+
     private static async Task BrokenStoreFailsAsync(Func<IJobStore, IJobStore> broken, params Type[] suites)
     {
         var sound = await ConformanceRun.RunAsync(suites, inner => new ForwardingJobStore(inner));

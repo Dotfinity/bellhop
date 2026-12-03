@@ -73,7 +73,7 @@ public sealed class ConnectionStringTests
         await db.ExecuteAsync("PRAGMA user_version = 0");
         var store = db.CreateStore(connectionString: string.Format(CultureInfo.InvariantCulture, format, db.FilePath.Replace('\\', '/')));
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(1);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(1, 2);
     }
 
     [Theory]

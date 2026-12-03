@@ -182,6 +182,15 @@ internal sealed class RedisKeys
     /// <summary>The namespace's miss records' texts, by id.</summary>
     public RedisKey MissRecords => Namespace("misses:records");
 
+    /// <summary>The namespace's dashboard API keys: each key's record, by its key hash, in every state.</summary>
+    public RedisKey ApiKeys => Namespace("api-keys");
+
+    /// <summary>The names of the namespace's dashboard API keys, each with its key hash, so a name is held once.</summary>
+    public RedisKey ApiKeyNames => Namespace("api-key-names");
+
+    /// <summary>The namespace's Active dashboard API keys that expire, by key hash, scored by their expiry.</summary>
+    public RedisKey ExpiringApiKeys => Namespace("api-keys:expiring");
+
     /// <summary>The store-wide register of recurring job names: the namespace that holds each.</summary>
     public RedisKey RecurringNames => Shared("recurring-names");
 

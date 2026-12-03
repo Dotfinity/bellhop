@@ -919,6 +919,16 @@ public sealed class EnqueueTests
 
         public Task RecordNodeStoppedAsync(string node, CancellationToken ct) => _inner.RecordNodeStoppedAsync(node, ct);
 
+        public Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct) => _inner.CreateApiKeyAsync(key, ct);
+
+        public Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct) => _inner.FindApiKeyAsync(keyHash, ct);
+
+        public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct) => _inner.GetApiKeysAsync(ct);
+
+        public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct) => _inner.RevokeApiKeyAsync(name, ct);
+
+        public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) => _inner.ExpireApiKeysAsync(now, ct);
+
         public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => _inner.SetConcurrencyKeyMaxAsync(key, max, ct);
 
         public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => _inner.SetRateLimitAsync(key, limit, ct);

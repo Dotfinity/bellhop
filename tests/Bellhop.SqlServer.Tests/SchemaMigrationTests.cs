@@ -4,8 +4,8 @@ using Bellhop.Storage;
 namespace Bellhop.SqlServer.Tests;
 
 /// <summary>
-/// Nodes creating the store's schema on a real SQL Server, with the embedded migrations. SQL Server's migration history
-/// starts at version 1, which creates the whole schema, so there is no earlier version to migrate from yet.
+/// Nodes creating the store's schema on a real SQL Server, with the embedded migrations, from a database with no Bellhop
+/// schema (version 0). <see cref="ApiKeyMigrationTests"/> covers migration 2 from version 1.
 /// </summary>
 public sealed class SchemaMigrationTests(SqlServerServer server)
 {
@@ -82,7 +82,7 @@ public sealed class SchemaMigrationTests(SqlServerServer server)
 
         var schema = await store.GetSchemaAsync(Ct);
 
-        schema.Should().Be(new StoreSchema(0, Expected, schema.MigrationScript, minimumVersion: 1));
+        schema.Should().Be(new StoreSchema(0, Expected, schema.MigrationScript, minimumVersion: 2));
         schema.MigrationScript.Should().Be("BellhopSchema.GetScript(\"sqlserver\", fromVersion: 0, schema: \"bellhop\") in the Bellhop.SqlServer package");
         (await db.ObjectsOutsideAsync("bellhop")).Should().BeEmpty();
         (await db.SnapshotAsync()).Should().BeEmpty("reading the version creates nothing");

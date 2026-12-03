@@ -16,7 +16,7 @@ public sealed class MigrationLockTests
     [Fact]
     [Trait("Req", "TECH-126")]
     [Trait("Req", "REQ-42")]
-    public async Task TwoStoresMigratingOneFileAtOnce_BothWaitForTheWriteLock_ThenOneAppliesMigrationOne_AndTheOtherNothing()
+    public async Task TwoStoresMigratingOneFileAtOnce_BothWaitForTheWriteLock_ThenEachMigrationIsAppliedByOneOfThem()
     {
         await using var db = SqliteTestDatabase.Create();
         var firstLogs = new CapturingLoggerProvider();
@@ -35,11 +35,12 @@ public sealed class MigrationLockTests
         await holder.ReleaseAsync();
         var results = await Task.WhenAll(migrations);
 
-        results.SelectMany(r => r).Select(m => m.Version).Should().Equal([1], "migration 1 is applied once");
-        results.Should().ContainSingle(r => r.Count == 0, "the other read the version again inside its write transaction");
+        // Both read version 0 first; which one takes each migration's lock first is a race.
+        results.SelectMany(r => r).Select(m => m.Version).Order().Should().Equal(
+            [1, 2], "each migration is applied once, as the other reads the version again inside its write transaction");
         Waits(firstLogs).Should().ContainSingle();
         Waits(secondLogs).Should().ContainSingle();
-        (await stores[0].GetSchemaAsync(Ct)).StoredVersion.Should().Be(1);
+        (await stores[0].GetSchemaAsync(Ct)).StoredVersion.Should().Be(2);
     }
 
     [Fact]
@@ -62,11 +63,11 @@ public sealed class MigrationLockTests
         await holder.ReleaseAsync();
         var applied = await migration;
 
-        applied.Select(m => m.Version).Should().Equal(1);
+        applied.Select(m => m.Version).Should().Equal(1, 2);
         var waiting = Waits(logs).Should().ContainSingle("the wait is logged once per migration, however many attempts it takes").Subject;
         (waiting.EventId.Name, waiting.Level, waiting.Value("TablePrefix")).Should().Be(("SqliteMigrationLockWaiting", LogLevel.Information, "orders_jobs"));
         waiting.Message.Should().Contain("\"orders_jobs\"");
-        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(1);
+        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(2);
     }
 
     [Fact]
@@ -79,14 +80,14 @@ public sealed class MigrationLockTests
         using var factory = LoggerFactory.Create(b => b.AddProvider(logs));
         var store = db.CreateStore(loggerFactory: factory);
         await using var holder = await SqliteWriteLock.TakeAsync(db);
-        await holder.ExecuteAsync(EmbeddedMigrations.All[0].Render("bellhop"));
+        await holder.ExecuteAsync(string.Concat(EmbeddedMigrations.All.Select(m => m.Render("bellhop"))));
 
         var migration = Task.Run(() => store.MigrateAsync(Ct), Ct);
         await Eventually.Async(() => Waits(logs).Count > 0, "the migration waits for the write lock", timeout: TimeSpan.FromSeconds(30));
         await holder.CommitAsync();
 
-        (await migration).Should().BeEmpty("the version it read before the lock was 0, and 1 once it held the lock");
-        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(1);
+        (await migration).Should().BeEmpty("the version it read before the lock was 0, and 2 once it held the lock");
+        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(2);
     }
 
     [Fact]
@@ -111,7 +112,7 @@ public sealed class MigrationLockTests
         }
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(0, "the cancelled migration applied nothing");
-        (await db.CreateStore().MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(1);
+        (await db.CreateStore().MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(1, 2);
     }
 
     private static List<LogEntry> Waits(CapturingLoggerProvider logs) =>

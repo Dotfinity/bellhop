@@ -26,8 +26,8 @@ namespace Bellhop.PostgreSql;
 /// <remarks>
 /// <para>
 /// A store works in the namespace it was created for (<see cref="BellhopOptions.Namespace"/>), which every statement
-/// takes as a parameter: it sees, claims and changes only that namespace's jobs, batches, index entries and recurring
-/// jobs, and judges only its nodes. Another namespace's job id answers as an id never created. Queues, the maintenance
+/// takes as a parameter: it sees, claims and changes only that namespace's jobs, batches, index entries, recurring
+/// jobs and dashboard API keys, and judges only its nodes. Another namespace's job id answers as an id never created. Queues, the maintenance
 /// pause, throttles, alerts and the notification channel are the whole schema's. Job ids are unique across the schema,
 /// and so are recurring job names. An index entry is for one of the namespace's own jobs: entries are keyed by index,
 /// value and job id across the schema, so one added for another namespace's job id is not supported.
@@ -214,8 +214,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         // of migration 0013, every one on notification deliveries reads the columns of 0014, and every read of a job the
         // progress columns of 0015. Every alerts pass evaluates its rules on 0016's tables, every heartbeat clears 0016's
         // stop mark and every failed attempt writes 0016's attempt number, so on 15 a node would fail its heartbeats,
-        // failures and checks.
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 16);
+        // failures and checks. A dashboard that requires API keys reads 0017's table on every request with a key, so on
+        // 16 it would fail each one.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 17);
     }
 
     /// <inheritdoc/>
@@ -1805,6 +1806,75 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>
+    /// One insert decides and writes: the table's primary key holds a name and its unique constraint a hash, each per
+    /// namespace, and the insert does nothing when either is taken. Times are kept at microseconds, truncated.
+    /// </remarks>
+    public async Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct)
+    {
+        NewApiKey.Validate(key, nameof(key));
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = Command(_sql.CreateApiKey);
+        var p = command.Parameters;
+        Add(p, "name", NpgsqlDbType.Text, key.Name);
+        Add(p, "key_hash", NpgsqlDbType.Text, key.KeyHash);
+        Add(p, "scope", NpgsqlDbType.Integer, (int)key.Scope);
+        Add(p, "created_by", NpgsqlDbType.Text, key.CreatedBy);
+        Add(p, "created_at", NpgsqlDbType.TimestampTz, key.CreatedAt.ToUniversalTime());
+        Add(p, "expires_at", NpgsqlDbType.TimestampTz, key.ExpiresAt?.ToUniversalTime());
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+    }
+
+    /// <inheritdoc/>
+    public async Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct)
+    {
+        NewApiKey.RequireKeyHash(keyHash, nameof(keyHash));
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = Command(_sql.FindApiKey);
+        Add(command.Parameters, "key_hash", NpgsqlDbType.Text, keyHash);
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        return await reader.ReadAsync(ct).ConfigureAwait(false) ? ReadApiKey(reader) : null;
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var command = Command(_sql.GetApiKeys);
+        return await ReadAllAsync(command, ReadApiKey, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One statement changes the key only while it is active and answers the outcome; a concurrent revocation or expiry
+    /// of the key is waited for and then judged on the state it left.
+    /// </remarks>
+    public async Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
+    {
+        NewApiKey.RequireName(name, nameof(name));
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = Command(_sql.RevokeApiKey);
+        Add(command.Parameters, "name", NpgsqlDbType.Text, name);
+        return await ReadSingleAsync(command, static reader => (ApiKeyRevocationOutcome)reader.GetInt32(0), ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One update marks the keys, each only while it is active, so concurrent calls and revocations change each key once.
+    /// <paramref name="now"/> is compared at microseconds, truncated, as the expiries are kept.
+    /// </remarks>
+    public async Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var command = Command(_sql.ExpireApiKeys);
+        Add(command.Parameters, "now", NpgsqlDbType.TimestampTz, now.ToUniversalTime());
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
     /// One transaction. It first locks the parent FOR SHARE, with its ancestors while they are awaiting continuations,
     /// root first: a finish, cancel, delete or removal of any of them waits for the add to commit, and the parent's state
     /// cannot change before it does. The continuation's state is then decided from the parent's locked state, and its
@@ -2977,6 +3047,18 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     private static DateTimeOffset? ReadTime(NpgsqlDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null : reader.GetFieldValue<DateTimeOffset>(ordinal);
+
+    /// <summary>Reads an API key from the columns <see cref="StoreSql"/> lists for one.</summary>
+    private static ApiKeyInfo ReadApiKey(NpgsqlDataReader reader) => new()
+    {
+        Name = reader.GetString(0),
+        Scope = (ApiKeyScope)reader.GetInt32(1),
+        KeyHash = reader.GetString(2),
+        CreatedBy = reader.GetString(3),
+        CreatedAt = reader.GetFieldValue<DateTimeOffset>(4),
+        ExpiresAt = ReadTime(reader, 5),
+        State = (ApiKeyState)reader.GetInt32(6),
+    };
 
     private static IReadOnlyDictionary<string, string> ReadParameters(string json)
     {

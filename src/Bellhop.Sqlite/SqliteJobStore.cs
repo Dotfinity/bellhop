@@ -230,7 +230,8 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         var script = string.Create(
             CultureInfo.InvariantCulture,
             $"BellhopSchema.GetScript(\"{BellhopSchema.Sqlite}\", fromVersion: {stored}, tablePrefix: \"{_tablePrefix}\") in the Bellhop.Sqlite package");
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 1);
+        // The API key statements need version 2's table, so a node never runs on version 1.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 2);
     }
 
     /// <inheritdoc/>
@@ -1751,6 +1752,94 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
     /// <inheritdoc/>
     /// <remarks>
+    /// One insert in a write transaction: the table's primary key over the name and its unique constraint over the hash
+    /// turn a held name or hash away with no row inserted.
+    /// </remarks>
+    public Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct)
+    {
+        NewApiKey.Validate(key, nameof(key));
+        ct.ThrowIfCancellationRequested();
+        return WriteAsync(async scope =>
+        {
+            await using var command = scope.Command(_sql.InsertApiKey);
+            Add(command.Parameters, "name", SqliteType.Text, key.Name);
+            Add(command.Parameters, "scope", SqliteType.Integer, (int)key.Scope);
+            Add(command.Parameters, "key_hash", SqliteType.Text, key.KeyHash);
+            Add(command.Parameters, "created_by", SqliteType.Text, key.CreatedBy);
+            AddTime(command.Parameters, "created_at", key.CreatedAt);
+            AddTime(command.Parameters, "expires_at", key.ExpiresAt);
+            return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1;
+        }, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct)
+    {
+        NewApiKey.RequireKeyHash(keyHash, nameof(keyHash));
+        ct.ThrowIfCancellationRequested();
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.FindApiKey, connection);
+            Add(command.Parameters, "key_hash", SqliteType.Text, keyHash);
+            return await ReadFirstAsync(command, ReadApiKey, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetApiKeys, connection);
+            return await ReadAllAsync(command, ReadApiKey, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One write transaction: an update of the key only while it is active, then, when it changed no row, a read of
+    /// whether the key exists, which no other write can change in between.
+    /// </remarks>
+    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct)
+    {
+        NewApiKey.RequireName(name, nameof(name));
+        ct.ThrowIfCancellationRequested();
+        return WriteAsync(async scope =>
+        {
+            await using (var revoke = scope.Command(_sql.RevokeApiKey))
+            {
+                Add(revoke.Parameters, "name", SqliteType.Text, name);
+                if (await revoke.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 1)
+                {
+                    return ApiKeyRevocationOutcome.Revoked;
+                }
+            }
+
+            await using var exists = scope.Command(_sql.ApiKeyExists);
+            Add(exists.Parameters, "name", SqliteType.Text, name);
+            return await ReadSingleAsync(exists, static r => r.GetBoolean(0), ct).ConfigureAwait(false)
+                ? ApiKeyRevocationOutcome.NotActive
+                : ApiKeyRevocationOutcome.NotFound;
+        }, ct);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>One update in a write transaction.</remarks>
+    public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return WriteAsync(async scope =>
+        {
+            // The statement's own @now is the store's clock; the expiries are judged by the caller's.
+            await using var command = scope.Command(_sql.ExpireApiKeys);
+            AddTime(command.Parameters, "expire_until", now);
+            return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }, ct);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
     /// One write transaction: the parent's state is read, the continuation's state decided from it, and its unique key
     /// by the unique index, as <see cref="CreateJobAsync"/> decides it; no finish of the parent can come between.
     /// </remarks>
@@ -2634,6 +2723,18 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
 
     /// <summary>Reads a duration column: ticks.</summary>
     private static TimeSpan ReadDuration(SqliteDataReader reader, int ordinal) => TimeSpan.FromTicks(reader.GetInt64(ordinal));
+
+    /// <summary>Reads a key in the column order of <see cref="SqliteStoreSql.FindApiKey"/>.</summary>
+    private static ApiKeyInfo ReadApiKey(SqliteDataReader reader) => new()
+    {
+        Name = reader.GetString(0),
+        Scope = (ApiKeyScope)reader.GetInt32(1),
+        KeyHash = reader.GetString(2),
+        CreatedBy = reader.GetString(3),
+        CreatedAt = ReadTime(reader, 4),
+        ExpiresAt = ReadOptionalTime(reader, 5),
+        State = (ApiKeyState)reader.GetInt32(6),
+    };
 
     /// <summary>
     /// The connection of the application's transaction, once the store can write through it: a

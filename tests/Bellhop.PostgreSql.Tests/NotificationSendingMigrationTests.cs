@@ -28,7 +28,7 @@ public sealed class NotificationSendingMigrationTests(PostgresServer server)
         var oldSent = await InsertInTheOldShapeAsync(db, Sent, "job-2");
         await using var store = db.CreateStore();
 
-        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(11, 12, 13, 14, 15, 16);
+        (await store.MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(11, 12, 13, 14, 15, 16, 17);
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         var columns = await db.ColumnTypesAsync();

@@ -16,9 +16,9 @@ namespace Bellhop.SqlServer;
 /// </para>
 /// <para>
 /// The namespace is the parameter <c>@namespace</c>, which the store gives every command, so one text serves every
-/// namespace. Jobs, batches, index entries, recurring jobs with their occurrences, outcomes and misses, and nodes are
-/// read and written within it; queues, the maintenance pause and throttles are the whole store's, so a queue's limit and
-/// a concurrency key's Max count the processing jobs of every namespace.
+/// namespace. Jobs, batches, index entries, recurring jobs with their occurrences, outcomes and misses, nodes and API
+/// keys are read and written within it; queues, the maintenance pause and throttles are the whole store's, so a queue's
+/// limit and a concurrency key's Max count the processing jobs of every namespace.
 /// </para>
 /// <para>
 /// The columns <c>key</c>, <c>rule</c> and <c>trigger</c> are reserved words in T-SQL, so every statement quotes them
@@ -1876,6 +1876,55 @@ internal sealed class StoreSql
 
         RecordNodeStopped = $"UPDATE {s}.nodes SET stopped_at = SYSUTCDATETIME() WHERE node = @node";
 
+        var activeKey = Number(ApiKeyState.Active);
+        var apiKeyColumns = "name, scope, key_hash, created_by, created_at, expires_at, state";
+
+        // The two reads hold key-range update locks to the statement's end, so of creates racing for one name or one hash
+        // the first stores its key and the others then find it. The unique constraints turn away anything still getting
+        // past them with a duplicate-key error, which only a name or hash already held can raise here.
+        CreateApiKey = $"""
+            DECLARE @stored int = 0;
+            BEGIN TRY
+                INSERT INTO {s}.api_keys (namespace, name, scope, key_hash, created_by, created_at, expires_at, state)
+                SELECT @namespace, @name, @scope, @key_hash, @created_by, @created_at, @expires_at, {activeKey}
+                WHERE NOT EXISTS (SELECT 1 FROM {s}.api_keys WITH (UPDLOCK, HOLDLOCK) WHERE namespace = @namespace AND name = @name)
+                    AND NOT EXISTS (SELECT 1 FROM {s}.api_keys WITH (UPDLOCK, HOLDLOCK) WHERE namespace = @namespace AND key_hash = @key_hash);
+                SET @stored = @@ROWCOUNT;
+            END TRY
+            BEGIN CATCH
+                IF ERROR_NUMBER() NOT IN (2601, 2627)
+                    THROW;
+            END CATCH;
+            SELECT @stored;
+            """;
+
+        FindApiKey = $"SELECT {apiKeyColumns} FROM {s}.api_keys WHERE namespace = @namespace AND key_hash = @key_hash";
+
+        // HOLDLOCK keeps every row read, and the range they are in, locked to the end, so the list is one state of the
+        // keys even with READ_COMMITTED_SNAPSHOT off, when a plain read lets go of each row once past it.
+        GetApiKeys = $"SELECT {apiKeyColumns} FROM {s}.api_keys WITH (HOLDLOCK) WHERE namespace = @namespace ORDER BY name";
+
+        // Only the update decides: when it changed nothing, the key was not active or not there. No key becomes active
+        // again and none is removed, so a key the read finds not active answers NotActive, and an active one can only
+        // have been created after the update, when it was not there yet.
+        RevokeApiKey = $"""
+            UPDATE {s}.api_keys SET state = {Number(ApiKeyState.Revoked)}
+            WHERE namespace = @namespace AND name = @name AND state = {activeKey};
+            IF @@ROWCOUNT = 1
+                SELECT {Number(ApiKeyRevocationOutcome.Revoked)};
+            ELSE
+                SELECT CASE
+                    WHEN EXISTS (SELECT 1 FROM {s}.api_keys WHERE namespace = @namespace AND name = @name AND state <> {activeKey})
+                        THEN {Number(ApiKeyRevocationOutcome.NotActive)}
+                    ELSE {Number(ApiKeyRevocationOutcome.NotFound)}
+                END;
+            """;
+
+        ExpireApiKeys = $"""
+            UPDATE {s}.api_keys SET state = {Number(ApiKeyState.Expired)}
+            WHERE namespace = @namespace AND state = {activeKey} AND expires_at <= @now
+            """;
+
         // The parked jobs are locked as they are read, skipping any another session holds, oldest first; their enqueue
         // orders are one range of the sequence, drawn in that order.
         ReturnUnroutableJobs = $"""
@@ -2474,6 +2523,20 @@ internal sealed class StoreSql
     public string RecordHeartbeat { get; }
 
     public string RecordNodeStopped { get; }
+
+    /// <summary>Stores a new active API key unless its namespace holds its name or its hash; one row, 1 when stored, else 0.</summary>
+    public string CreateApiKey { get; }
+
+    public string FindApiKey { get; }
+
+    /// <summary>The namespace's API keys by name, read under locks held to the end, so from one state.</summary>
+    public string GetApiKeys { get; }
+
+    /// <summary>Revokes an active API key; one row, the <see cref="ApiKeyRevocationOutcome"/>.</summary>
+    public string RevokeApiKey { get; }
+
+    /// <summary>Marks the namespace's active API keys whose expiry is at or before <c>@now</c> expired, in one statement.</summary>
+    public string ExpireApiKeys { get; }
 
     public string ReturnUnroutableJobs { get; }
 

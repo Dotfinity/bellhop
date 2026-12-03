@@ -318,6 +318,16 @@ public sealed class RecordingJobStore : IJobStore
     // Called by the heartbeat duty as it stops, in the background, so it is not recorded, as heartbeats are not.
     public Task RecordNodeStoppedAsync(string node, CancellationToken ct) => Task.CompletedTask;
 
+    public Task<bool> CreateApiKeyAsync(NewApiKey key, CancellationToken ct) => Task.FromResult(false);
+
+    public Task<ApiKeyInfo?> FindApiKeyAsync(string keyHash, CancellationToken ct) => Task.FromResult<ApiKeyInfo?>(null);
+
+    public Task<IReadOnlyList<ApiKeyInfo>> GetApiKeysAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ApiKeyInfo>>([]);
+
+    public Task<ApiKeyRevocationOutcome> RevokeApiKeyAsync(string name, CancellationToken ct) => Task.FromResult(ApiKeyRevocationOutcome.NotFound);
+
+    public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) => Task.FromResult(0);
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => Task.FromResult(false);
 
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => Task.FromResult(false);

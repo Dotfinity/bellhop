@@ -231,6 +231,14 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         ["record-node-stopped, a node with a record"] = (RedisScripts.RecordNodeStopped, (db, p) => db.HashSetAsync(p + "{_shared}{default}:node:node1", "heartbeat", "5"),
             ["{_shared}{default}:node:node1"], [], "1"),
         ["record-node-stopped, a node without one"] = (RedisScripts.RecordNodeStopped, (_, _) => Task.CompletedTask, ["{_shared}{default}:node:node1"], [], "0"),
+        ["create-api-key, a key that expires into an empty namespace"] = (RedisScripts.CreateApiKey, (_, _) => Task.CompletedTask,
+            ApiKeyKeys, [KeyHash1, "ci", ActiveRecord, Expiry], "1"),
+        ["create-api-key, a name another key holds"] = (RedisScripts.CreateApiKey, ActiveApiKey, ApiKeyKeys, [KeyHash2, "ci", ActiveRecord, ""], "0"),
+        ["revoke-api-key, an active key"] = (RedisScripts.RevokeApiKey, ActiveApiKey, ApiKeyKeys, ["ci"], "revoked"),
+        ["revoke-api-key, a key marked expired"] = (RedisScripts.RevokeApiKey,
+            (db, p) => ApiKeyAsync(db, p, "2" + ActiveRecord[1..], expiring: false), ApiKeyKeys, ["ci"], "not-active"),
+        ["expire-api-keys, an active key at its expiry"] = (RedisScripts.ExpireApiKeys, ActiveApiKey, [ApiKeyKeys[0], ApiKeyKeys[2]], [Expiry], "1"),
+        ["expire-api-keys, an active key before its expiry"] = (RedisScripts.ExpireApiKeys, ActiveApiKey, [ApiKeyKeys[0], ApiKeyKeys[2]], ["1796279455999999"], "0"),
         ["append-job-log, lines past the limit of a held job"] = (RedisScripts.AppendJobLog, ProcessingJob, [Job1, Job1 + ":log"],
             [Token1, "10", "", "2", "4", "4:line", "8", "8:too long"], "TRUNCATED"),
         ["append-job-log, a run that does not hold the job"] = (RedisScripts.AppendJobLog, ProcessingJob, [Job1, Job1 + ":log"],
@@ -331,6 +339,30 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             await db.HashSetAsync(p + Job1, "tags", "4:team");
         }, [Job1, "{_shared}{default}:index:tag:vip", Job1 + ":entries"], [Token1, "", "3:vip", Id1, "index:tag:vip"], "STALE"),
     };
+
+    private const string KeyHash1 = "1d1b6a7c6e0a4c0f9f2e5c3b8a7d6e5f4c3b2a1908f7e6d5c4b3a29180706050";
+
+    private const string KeyHash2 = "2d1b6a7c6e0a4c0f9f2e5c3b8a7d6e5f4c3b2a1908f7e6d5c4b3a29180706050";
+
+    private const string Expiry = "1796279456000000";
+
+    // An Active operate key named ci, created a day before its expiry by a creator whose name holds a colon.
+    private const string ActiveRecord = "0:1:1796193056000000:" + Expiry + ":ci:basic:operator";
+
+    private static string[] ApiKeyKeys => ["{_shared}{default}:api-keys", "{_shared}{default}:api-key-names", "{_shared}{default}:api-keys:expiring"];
+
+    private static Task ActiveApiKey(IDatabase db, string prefix) => ApiKeyAsync(db, prefix, ActiveRecord, expiring: true);
+
+    // The key ci under KeyHash1, as create-api-key writes it, with the record given.
+    private static async Task ApiKeyAsync(IDatabase db, string prefix, string record, bool expiring)
+    {
+        await db.HashSetAsync(prefix + ApiKeyKeys[0], KeyHash1, record);
+        await db.HashSetAsync(prefix + ApiKeyKeys[1], "ci", KeyHash1);
+        if (expiring)
+        {
+            await db.SortedSetAddAsync(prefix + ApiKeyKeys[2], KeyHash1, double.Parse(Expiry, CultureInfo.InvariantCulture));
+        }
+    }
 
     private const string LeaseToken = "0000000000000000001";
 

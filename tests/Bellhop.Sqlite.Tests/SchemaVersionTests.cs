@@ -7,9 +7,9 @@ using Microsoft.Extensions.Time.Testing;
 namespace Bellhop.Sqlite.Tests;
 
 /// <summary>
-/// The SQLite store on a file whose schema a later release has widened. Version 1 is the only schema there is, so a
+/// The SQLite store on a file whose schema a later release has widened. Version 2 is the latest schema there is, so a
 /// later release is stood in for by what its migration may do within the major version: add a column, a table and an
-/// index, and stamp version 2. This release keeps reading and writing that file, reports the stored version as it is,
+/// index, and stamp version 3. This release keeps reading and writing that file, reports the stored version as it is,
 /// never migrates it back, and a node of this release refuses to start on it as the store's version range says.
 /// </summary>
 public sealed class SchemaVersionTests
@@ -37,13 +37,13 @@ public sealed class SchemaVersionTests
         var first = (await store.ClaimJobAsync(Claim, Ct))!;
         await store.MarkJobSucceededAsync(first.Job.Id, first.LeaseToken, "worker", null, Ct);
 
-        (schema.StoredVersion, schema.ExpectedVersion, schema.MinimumVersion).Should().Be((2, 1, 1), "the stored version is reported as it is");
+        (schema.StoredVersion, schema.ExpectedVersion, schema.MinimumVersion).Should().Be((3, 2, 2), "the stored version is reported as it is");
         applied.Should().BeEmpty("a newer schema is never migrated back");
         first.Job.Id.Should().Be(before, "the job stored before the widening is claimed first");
         (await store.GetJobAsync(before, Ct))!.State.Should().Be(JobState.Succeeded);
         (await store.GetJobHistoryAsync(before, Ct))!.Select(t => t.To).Should().Equal(JobState.Enqueued, JobState.Processing, JobState.Succeeded);
         (await store.GetJobAsync(after, Ct))!.UniqueKey.Should().Be("k");
-        (await db.ReadAsync("SELECT schema_version FROM \"bellhop_store_state\"")).Should().Equal(["2"]);
+        (await db.ReadAsync("SELECT schema_version FROM \"bellhop_store_state\"")).Should().Equal(["3"]);
         (await db.ReadAsync("SELECT count(*) FROM \"bellhop_jobs\" WHERE added_later = 'kept'")).Should().Equal(["2"], "the added column keeps its default on every row the store wrote");
         (await db.ObjectNamesAsync()).Should().Contain(["bellhop_added_later", "bellhop_jobs_added_later"]);
     }
@@ -65,7 +65,7 @@ public sealed class SchemaVersionTests
         var failure = await FluentActions.Awaiting(() => host.StartAsync(Ct)).Should().ThrowAsync<Exception>();
 
         Chain(failure.Which).OfType<InvalidOperationException>().Should().Contain(
-            e => e.Message.StartsWith("The store's schema is version 2, newer than version 1", StringComparison.Ordinal));
+            e => e.Message.StartsWith("The store's schema is version 3, newer than version 2", StringComparison.Ordinal));
         (await db.SnapshotAsync()).Should().Equal(schemaBefore, "the node changed nothing in the newer schema");
     }
 
@@ -75,7 +75,7 @@ public sealed class SchemaVersionTests
         ALTER TABLE "bellhop_jobs" ADD COLUMN added_later TEXT NOT NULL DEFAULT 'kept';
         CREATE INDEX "bellhop_jobs_added_later" ON "bellhop_jobs" (added_later);
         CREATE TABLE "bellhop_added_later" (id INTEGER PRIMARY KEY);
-        UPDATE "bellhop_store_state" SET schema_version = 2;
+        UPDATE "bellhop_store_state" SET schema_version = 3;
         """);
 
     private static IEnumerable<Exception> Chain(Exception exception)

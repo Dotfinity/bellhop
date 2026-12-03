@@ -161,13 +161,22 @@ internal static class RedisScripts
     /// <summary>Starts an alert rule's version, or fires it for its events, lost nodes and condition, as the lease holder.</summary>
     public static RedisScript EvaluateNotificationRule { get; } = Load("evaluate-notification-rule", spansStoreWideKeys: false, Notify);
 
+    /// <summary>Stores a dashboard API key's record unless its name or its key hash is taken.</summary>
+    public static RedisScript CreateApiKey { get; } = Load("create-api-key");
+
+    /// <summary>Marks an Active dashboard API key Revoked.</summary>
+    public static RedisScript RevokeApiKey { get; } = Load("revoke-api-key");
+
+    /// <summary>Marks Expired every Active dashboard API key whose expiry has come.</summary>
+    public static RedisScript ExpireApiKeys { get; } = Load("expire-api-keys");
+
     /// <summary>Every script, for the checks that read them all.</summary>
     public static ImmutableArray<RedisScript> All { get; } =
     [
         MigrateLayout, ReleaseMigrationLock, RestoreLayout, CreateJobs, ClaimJob, EndRuns, RenewLease, RecordDetachment, CancelJob, RequeueJob, RemoveJobs,
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
         SetIndexEntry, AddJobTag, CountJobs, WriteRecurring, DecideOccurrences, RemoveMisses, NotificationLease, PublishNotificationRules,
-        WriteNotificationDelivery, EvaluateNotificationRule, Generation, ResetRecord, RecreateRun,
+        WriteNotificationDelivery, EvaluateNotificationRule, Generation, ResetRecord, RecreateRun, CreateApiKey, RevokeApiKey, ExpireApiKeys,
     ];
 
     private static RedisScript Load(string name, bool spansStoreWideKeys = false, params string[] parts)
