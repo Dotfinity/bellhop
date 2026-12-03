@@ -361,8 +361,21 @@
     "/recurring": {
       "get": {
         "operationId": "listRecurringJobs",
-        "summary": "Every recurring job, with its next runs in its own time zone and its last outcome",
-        "description": "Every recurring job of every origin and state, ordered by name, as the store has it now. Each job's next runs are computed on the dashboard's node from its stored schedule, as IRecurringJobManager.GetNextOccurrencesAsync computes them. The store is read for each request.",
+        "summary": "A page of the recurring jobs, each with its next runs in its own time zone and its last outcome",
+        "description": "The recurring jobs of every origin and state, ascending by name (ordinal), as the store has them now, at most 100 per page. Each job's next runs are computed on the dashboard's node from its stored schedule, as IRecurringJobManager.GetNextOccurrencesAsync computes them. To read the next page, pass the response's next as after. While a caller pages through, a recurring job stored the whole time is listed exactly once; one added or removed meanwhile may or may not be. The parameter may be given once; an empty value is taken as not given. The store is read for each request.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The recurring job name the page starts after: the next of the previous page. Leave it out for the first page. It need not be a stored job's.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The recurring jobs; empty when there are none.",
@@ -370,6 +383,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RecurringJobList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query has a parameter this operation does not take, a parameter more than once, or a value that is not valid; the detail names the parameter and why, without quoting the value.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -875,8 +898,21 @@
     "/queues": {
       "get": {
         "operationId": "listQueues",
-        "summary": "Every queue with an enqueued job or a setting, with its depth, and the maintenance pause",
-        "description": "Each queue that has an enqueued job, or that is paused or has a concurrency limit, ordered by name, so a paused queue with no jobs is listed. The store is read for each request.",
+        "summary": "A page of the queues with an enqueued job or a setting, each with its depth, and the maintenance pause",
+        "description": "Each queue that has an enqueued job of the dashboard's namespace, or that is paused or has a concurrency limit, ascending by name (ordinal), so a paused queue with no jobs is listed, at most 100 per page. To read the next page, pass the response's next as after. While a caller pages through, a queue listed the whole time is listed exactly once; one that comes or goes meanwhile may or may not be. The parameter may be given once; an empty value is taken as not given. The store is read for each request.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The queue name the page starts after: the next of the previous page. Leave it out for the first page. It need not be listed.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The queues; empty when no job is enqueued and no queue has a setting.",
@@ -884,6 +920,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/QueueList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query has a parameter this operation does not take, a parameter more than once, or a value that is not valid; the detail names the parameter and why, without quoting the value.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -1651,8 +1697,21 @@
     "/keys": {
       "get": {
         "operationId": "listApiKeys",
-        "summary": "Every API key, in every state, without its hash or its key",
-        "description": "Every API key created on this dashboard that the store keeps, active, revoked or expired, ordered by name; keys created on another dashboard of the store are not listed; keys are never removed, and neither the key nor its hash is ever listed. Before reading, it marks expired every active key whose expiry has passed, by the serving node's clock, so the list shows them expired; a key stops authenticating at its expiry whether or not it is marked yet. The keys are listed also where the dashboard does not accept API keys, so they can still be revoked. The store is read for each request.",
+        "summary": "A page of the API keys, in every state, without their hashes or keys",
+        "description": "The API keys created on this dashboard that the store keeps, active, revoked or expired, ascending by name (ordinal); keys created on another dashboard of the store are not listed; keys are never removed, and neither the key nor its hash is ever listed. A page is read as 100 of the store's keys, of every dashboard, and lists this dashboard's among them, so it can hold fewer, none even, while next is not null. To read the next page, pass the response's next as after. While a caller pages through, a key is listed exactly once; one created meanwhile may or may not be. The parameter may be given once; an empty value is taken as not given. Before reading, it marks expired every active key whose expiry has passed, by the serving node's clock, so the list shows them expired; a key stops authenticating at its expiry whether or not it is marked yet. The keys are listed also where the dashboard does not accept API keys, so they can still be revoked. The store is read for each request.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The key name the page starts after: the next of the previous page. Leave it out for the first page. It need not be a key's.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Whether the dashboard accepts API keys, and the keys; empty when there are none.",
@@ -1660,6 +1719,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiKeyList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query has a parameter this operation does not take, a parameter more than once, or a value that is not valid; the detail names the parameter and why, without quoting the value.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -3435,18 +3504,26 @@
       },
       "RecurringJobList": {
         "type": "object",
-        "description": "The recurring jobs.",
+        "description": "A page of the recurring jobs.",
         "additionalProperties": false,
         "required": [
-          "jobs"
+          "jobs",
+          "next"
         ],
         "properties": {
           "jobs": {
             "type": "array",
-            "description": "Every recurring job, ordered by name.",
+            "description": "The page's recurring jobs, ascending by name (ordinal).",
             "items": {
               "$ref": "#/components/schemas/RecurringJob"
             }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page's last recurring job name, to pass as after for the next page; null when no more recurring jobs follow."
           }
         }
       },
@@ -3940,11 +4017,12 @@
       },
       "QueueList": {
         "type": "object",
-        "description": "The queues and the maintenance pause.",
+        "description": "A page of the queues, and the maintenance pause.",
         "additionalProperties": false,
         "required": [
           "maintenanceOn",
-          "queues"
+          "queues",
+          "next"
         ],
         "properties": {
           "maintenanceOn": {
@@ -3953,10 +4031,17 @@
           },
           "queues": {
             "type": "array",
-            "description": "Each queue with an enqueued job or a setting, ordered by name.",
+            "description": "The page's queues, each with an enqueued job or a setting, ascending by name (ordinal).",
             "items": {
               "$ref": "#/components/schemas/Queue"
             }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The page's last queue name, to pass as after for the next page; null when no more queues follow."
           }
         }
       },
@@ -4496,11 +4581,12 @@
       },
       "ApiKeyList": {
         "type": "object",
-        "description": "The dashboard's API keys.",
+        "description": "A page of the dashboard's API keys.",
         "additionalProperties": false,
         "required": [
           "apiKeys",
-          "keys"
+          "keys",
+          "next"
         ],
         "properties": {
           "apiKeys": {
@@ -4509,10 +4595,17 @@
           },
           "keys": {
             "type": "array",
-            "description": "Every key created on this dashboard, in every state, ordered by name.",
+            "description": "The page's keys created on this dashboard, in every state, ascending by name (ordinal).",
             "items": {
               "$ref": "#/components/schemas/ApiKey"
             }
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The last key name of the store's page, to pass as after for the next page; null when no more keys follow. It may name another dashboard's key."
           }
         }
       },

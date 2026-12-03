@@ -11,47 +11,51 @@ namespace Bellhop.Dashboard;
 /// </summary>
 internal sealed class DashboardQueues(DashboardStoreReads reads, DashboardActions actions)
 {
+    /// <summary>The most queues one page of the list holds.</summary>
+    public const int PageSize = 100;
+
+    /// <summary>Every query parameter the list read takes, as the OpenAPI document names them.</summary>
+    public static readonly ImmutableArray<string> ListParameters = ["after"];
+
     private static readonly ImmutableArray<string> QueueOnly = ["queue"];
 
     /// <summary>
-    /// <c>GET {path}/api/queues</c>: every queue with an enqueued job or a stored setting, ordered by name, so a paused
-    /// queue with no jobs is listed and can be resumed.
+    /// <c>GET {path}/api/queues</c>: a page of the queues with an enqueued job or a stored setting, ascending by name, so
+    /// a paused queue with no jobs is listed and can be resumed, and the maintenance pause.
     /// </summary>
-    public Task WriteListAsync(HttpContext context) =>
-        reads.ServeAsync(context, async (store, ct) =>
+    public async Task WriteListAsync(HttpContext context)
+    {
+        if (FindPageProblem(context.Request.QueryString.Value, out var after) is { } problem)
         {
-            var depths = await reads.ReadAsync(
-                async ct => await store.GetQueueDepthsAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
-                    $"The store {store.GetType().FullName} returned no depths from GetQueueDepthsAsync."),
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status400BadRequest, problem).ConfigureAwait(false);
+            return;
+        }
+
+        await reads.ServeAsync(context, async (store, ct) =>
+        {
+            // One more than the page holds, which says whether another page follows.
+            var queues = await reads.ReadAsync(
+                async c => await store.GetQueuesAsync(after, PageSize + 1, c).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} returned nothing from GetQueuesAsync."),
                 ct).ConfigureAwait(false);
             var controls = await reads.ReadAsync(
-                async ct => await store.GetProcessingControlsAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                async c => await store.GetProcessingControlsAsync(c).ConfigureAwait(false) ?? throw new InvalidOperationException(
                     $"The store {store.GetType().FullName} returned nothing from GetProcessingControlsAsync."),
                 ct).ConfigureAwait(false);
 
-            var settings = new Dictionary<string, QueueSettings>(StringComparer.Ordinal);
-            foreach (var queue in controls.Queues ?? [])
-            {
-                if (queue?.Name is { } name)
-                {
-                    settings.TryAdd(name, queue);
-                }
-            }
-
-            var names = depths.Keys.Union(settings.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            var shown = queues.Take(PageSize).ToList();
             await reads.RespondAsync(context, writer =>
             {
                 writer.WriteStartObject();
                 writer.WriteBoolean("maintenanceOn", controls.MaintenanceOn);
                 writer.WriteStartArray("queues");
-                foreach (var name in names)
+                foreach (var queue in shown)
                 {
-                    var setting = settings.GetValueOrDefault(name);
                     writer.WriteStartObject();
-                    writer.WriteString("name", name);
-                    writer.WriteNumber("depth", depths.GetValueOrDefault(name));
-                    writer.WriteBoolean("paused", setting?.IsPaused ?? false);
-                    if (setting?.ConcurrencyLimit is { } limit)
+                    writer.WriteString("name", queue.Name);
+                    writer.WriteNumber("depth", queue.Depth);
+                    writer.WriteBoolean("paused", queue.IsPaused);
+                    if (queue.ConcurrencyLimit is { } limit)
                     {
                         writer.WriteNumber("concurrencyLimit", limit);
                     }
@@ -64,9 +68,19 @@ internal sealed class DashboardQueues(DashboardStoreReads reads, DashboardAction
                 }
 
                 writer.WriteEndArray();
+                if (queues.Count > PageSize)
+                {
+                    writer.WriteString("next", shown[^1].Name);
+                }
+                else
+                {
+                    writer.WriteNull("next");
+                }
+
                 writer.WriteEndObject();
             }).ConfigureAwait(false);
-        });
+        }).ConfigureAwait(false);
+    }
 
     /// <summary><c>POST {path}/api/queues/pause</c>.</summary>
     public Task PauseAsync(HttpContext context) =>
@@ -85,6 +99,20 @@ internal sealed class DashboardQueues(DashboardStoreReads reads, DashboardAction
                     await actions.Queues.ResumeAsync(queue, ct).ConfigureAwait(false), "resumed", "already active")));
 
     private static string Target(string queue) => $"queue {DashboardActions.Quote(queue)}";
+
+    private static string? FindPageProblem(string? queryString, out string? after)
+    {
+        after = null;
+        if (DashboardQuery.FindProblem(queryString, ListParameters, "the queues list", out var values) is { } problem)
+        {
+            return problem;
+        }
+
+        after = values.GetValueOrDefault("after");
+        return after is not null && NewJob.FindIdentifierProblem(after, NewJob.MaxQueueLength) is { } afterProblem
+            ? $"The query parameter after is not a queue name. {afterProblem}"
+            : null;
+    }
 
     private static string? FindQueueProblem(IReadOnlyDictionary<string, string> values, out string queue)
     {

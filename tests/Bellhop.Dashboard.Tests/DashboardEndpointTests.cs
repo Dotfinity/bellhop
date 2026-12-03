@@ -200,6 +200,9 @@ public sealed class DashboardEndpointTests
                         "/recurring/history" => DashboardRecurring.HistoryParameters,
                         "/tags" => DashboardTags.ListParameters,
                         "/throttles" => DashboardThrottles.ListParameters,
+                        "/queues" => DashboardQueues.ListParameters,
+                        "/recurring" => DashboardRecurring.ListParameters,
+                        "/keys" => DashboardApiKeys.ListParameters,
                         _ => [],
                     },
                     path);

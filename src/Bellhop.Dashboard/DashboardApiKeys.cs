@@ -14,6 +14,12 @@ namespace Bellhop.Dashboard;
 /// </summary>
 internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStoreReads reads, DashboardActions actions, TimeProvider time)
 {
+    /// <summary>The most keys one page of the list holds.</summary>
+    public const int PageSize = 100;
+
+    /// <summary>Every query parameter the list read takes, as the OpenAPI document names them.</summary>
+    public static readonly ImmutableArray<string> ListParameters = ["after"];
+
     /// <summary>The expiry value of a key that never expires.</summary>
     public const string NeverExpires = "never";
 
@@ -44,26 +50,37 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
     private static readonly ImmutableArray<string> NameOnly = ["name"];
 
     /// <summary>
-    /// <c>GET {path}/api/keys</c>: every key created on this dashboard, in every state, ordered by name, without its
-    /// hash. Listed also where the dashboard does not accept keys, so old ones can still be revoked.
+    /// <c>GET {path}/api/keys</c>: a page of the keys created on this dashboard, in every state, ascending by name,
+    /// without their hashes. Listed also where the dashboard does not accept keys, so old ones can still be revoked.
     /// </summary>
-    public Task WriteListAsync(HttpContext context) =>
-        reads.ServeAsync(context, async (store, ct) =>
+    public async Task WriteListAsync(HttpContext context)
+    {
+        if (FindPageProblem(context.Request.QueryString.Value, out var after) is { } problem)
+        {
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status400BadRequest, problem).ConfigureAwait(false);
+            return;
+        }
+
+        await reads.ServeAsync(context, async (store, ct) =>
         {
             // Marked by whichever node serves the list, so a deployment without a worker lists them too. Whether a key
             // authenticates is decided from its expiry on every request, never from this mark.
             var now = time.GetUtcNow();
             await reads.ReadAsync(c => store.ExpireApiKeysAsync(now, c), ct).ConfigureAwait(false);
+
+            // One more than the page holds, which says whether another page follows. The page is the store's, so keys of
+            // other dashboards on the store leave it short, possibly empty, while more follow.
             var keys = await reads.ReadAsync(
-                async c => await store.GetApiKeysAsync(c).ConfigureAwait(false) ?? throw new InvalidOperationException(
-                    $"The store {store.GetType().FullName} returned nothing from GetApiKeysAsync."),
+                async c => await store.GetApiKeyPageAsync(after, PageSize + 1, c).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} returned nothing from GetApiKeyPageAsync."),
                 ct).ConfigureAwait(false);
+            var page = keys.Take(PageSize).ToList();
             await reads.RespondAsync(context, writer =>
             {
                 writer.WriteStartObject();
                 writer.WriteBoolean("apiKeys", dashboard.AcceptsApiKeys);
                 writer.WriteStartArray("keys");
-                foreach (var key in keys.Where(IsThisDashboards))
+                foreach (var key in page.Where(IsThisDashboards))
                 {
                     writer.WriteStartObject();
                     WriteRecord(writer, key.Name, key.Scope, key.State, key.CreatedBy, key.CreatedAt, key.ExpiresAt);
@@ -71,9 +88,19 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
                 }
 
                 writer.WriteEndArray();
+                if (keys.Count > PageSize)
+                {
+                    writer.WriteString("next", page[^1].Name);
+                }
+                else
+                {
+                    writer.WriteNull("next");
+                }
+
                 writer.WriteEndObject();
             }).ConfigureAwait(false);
-        });
+        }).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// <c>POST {path}/api/keys/create</c>: generates a key, stores its hash with the name, scope, creator and expiry, and
@@ -214,6 +241,20 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
         string.Equals(key.Dashboard, DashboardPath.Display(dashboard.Path), StringComparison.Ordinal);
 
     private static string Target(string name) => $"API key {DashboardActions.Quote(name)}";
+
+    private static string? FindPageProblem(string? queryString, out string? after)
+    {
+        after = null;
+        if (DashboardQuery.FindProblem(queryString, ListParameters, "the API keys list", out var values) is { } problem)
+        {
+            return problem;
+        }
+
+        after = values.GetValueOrDefault("after");
+        return after is not null && NewApiKey.FindNameProblem(after) is { } afterProblem
+            ? $"The query parameter after is not a key name. {afterProblem}"
+            : null;
+    }
 
     private static string? FindNameProblem(IReadOnlyDictionary<string, string> values, out string name)
     {

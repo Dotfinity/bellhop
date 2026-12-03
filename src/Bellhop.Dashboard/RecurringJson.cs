@@ -17,9 +17,10 @@ internal static class RecurringJson
         "this host, or the application's schedule failed. See the server's log at Debug.";
 
     /// <summary>
-    /// The list: each job with its last outcome, and its next runs, each in its own zone's offset, or why there are none.
+    /// A page of the list: each job with its last outcome, and its next runs, each in its own zone's offset, or why there
+    /// are none; and the name the next page starts after, null on the last page.
     /// </summary>
-    public static void WriteList(Utf8JsonWriter writer, IReadOnlyList<RecurringJobView> jobs)
+    public static void WriteList(Utf8JsonWriter writer, IReadOnlyList<RecurringJobView> jobs, string? next)
     {
         writer.WriteStartObject();
         writer.WriteStartArray("jobs");
@@ -29,6 +30,15 @@ internal static class RecurringJson
         }
 
         writer.WriteEndArray();
+        if (next is null)
+        {
+            writer.WriteNull("next");
+        }
+        else
+        {
+            writer.WriteString("next", next);
+        }
+
         writer.WriteEndObject();
     }
 

@@ -258,7 +258,7 @@ public sealed class DashboardApiKeyCreateTests
         (await app.StoredAsync()).Should().BeEmpty();
         var (listed, list) = await app.GetAsync("/api/keys", ApiKeyApp.Viewer);
         listed.Should().Be(HttpStatusCode.OK);
-        list.Should().Be("{\"apiKeys\":false,\"keys\":[]}");
+        list.Should().Be("{\"apiKeys\":false,\"keys\":[],\"next\":null}");
         var (_, access) = await app.GetAsync("/api/access", ApiKeyApp.Operator);
         JsonDocument.Parse(access).RootElement.GetProperty("apiKeys").GetBoolean().Should().BeFalse();
         app.App.Logged("DashboardActionRejected").Should().ContainSingle().Which.Value("Rejection").Should().Be("NotEnabled");

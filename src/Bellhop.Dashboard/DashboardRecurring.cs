@@ -15,6 +15,9 @@ namespace Bellhop.Dashboard;
 internal sealed class DashboardRecurring(
     string path, DashboardStoreReads reads, DashboardActions actions, DeclaredRecurringJobs code, JobRegistry jobs, ILogger logger)
 {
+    /// <summary>The most recurring jobs one page of the list holds.</summary>
+    public const int PageSize = 100;
+
     /// <summary>How many next runs the list shows for each job.</summary>
     public const int NextRunCount = 5;
 
@@ -45,6 +48,9 @@ internal sealed class DashboardRecurring(
     public const string UnknownPreviewJob =
         "No recurring job with this name is stored, so its validity window cannot be applied to the preview.";
 
+    /// <summary>Every query parameter the list read takes, as the OpenAPI document names them.</summary>
+    public static readonly ImmutableArray<string> ListParameters = ["after"];
+
     /// <summary>Every query parameter the schedule preview takes, as the OpenAPI document names them.</summary>
     public static readonly ImmutableArray<string> PreviewParameters = ["schedule", "timeMode", "timeZone", "name"];
 
@@ -56,21 +62,38 @@ internal sealed class DashboardRecurring(
 
     private readonly string _display = DashboardPath.Display(path);
 
-    /// <summary><c>GET {path}/api/recurring</c>.</summary>
-    public Task WriteListAsync(HttpContext context) =>
-        reads.ServeAsync(context, async (store, ct) =>
+    /// <summary>
+    /// <c>GET {path}/api/recurring</c>: a page of the recurring jobs, ascending by name, each with its next runs and its
+    /// last outcome.
+    /// </summary>
+    public async Task WriteListAsync(HttpContext context)
+    {
+        if (FindPageProblem(context.Request.QueryString.Value, out var after) is { } problem)
         {
-            var stored = await ReadRecurringJobsAsync(store, ct).ConfigureAwait(false);
-            var now = await reads.ReadAsync(store.GetUtcNowAsync, ct).ConfigureAwait(false);
-            var views = new List<RecurringJobView>(stored.Count);
-            foreach (var job in stored)
-            {
-                var outcome = await reads.ReadAsync(ct => store.GetLastOutcomeAsync(job.Name, ct), ct).ConfigureAwait(false);
-                views.Add(View(job, now, outcome));
-            }
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status400BadRequest, problem).ConfigureAwait(false);
+            return;
+        }
 
-            await reads.RespondAsync(context, writer => RecurringJson.WriteList(writer, views)).ConfigureAwait(false);
-        });
+        await reads.ServeAsync(context, async (store, ct) =>
+        {
+            // One more than the page holds, which says whether another page follows.
+            var stored = await reads.ReadAsync(
+                async c => await store.GetRecurringJobPageAsync(after, PageSize + 1, c).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} returned no list from GetRecurringJobPageAsync."),
+                ct).ConfigureAwait(false);
+            var shown = stored.Take(PageSize).ToList();
+            IReadOnlyDictionary<string, RecurringJobOutcome> outcomes = shown.Count == 0
+                ? new Dictionary<string, RecurringJobOutcome>()
+                : await reads.ReadAsync(
+                    async c => await store.GetLastOutcomesAsync([.. shown.Select(job => job.Name)], c).ConfigureAwait(false)
+                        ?? throw new InvalidOperationException($"The store {store.GetType().FullName} returned nothing from GetLastOutcomesAsync."),
+                    ct).ConfigureAwait(false);
+            var now = await reads.ReadAsync(store.GetUtcNowAsync, ct).ConfigureAwait(false);
+            var views = shown.ConvertAll(job => View(job, now, outcomes.GetValueOrDefault(job.Name)));
+            var next = stored.Count > PageSize ? shown[^1].Name : null;
+            await reads.RespondAsync(context, writer => RecurringJson.WriteList(writer, views, next)).ConfigureAwait(false);
+        }).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// <c>GET {path}/api/recurring/preview</c>: the next runs of a schedule that is not saved yet, from the store's
@@ -193,6 +216,20 @@ internal sealed class DashboardRecurring(
             async ct => await store.GetRecurringJobsAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
                 $"The store {store.GetType().FullName} returned no list from GetRecurringJobsAsync."),
             ct);
+
+    private static string? FindPageProblem(string? queryString, out string? after)
+    {
+        after = null;
+        if (DashboardQuery.FindProblem(queryString, ListParameters, "the recurring jobs list", out var values) is { } problem)
+        {
+            return problem;
+        }
+
+        after = values.GetValueOrDefault("after");
+        return after is not null && NewJob.FindIdentifierProblem(after, NewJob.MaxNameLength) is { } afterProblem
+            ? $"The query parameter after is not a recurring job name. {afterProblem}"
+            : null;
+    }
 
     /// <summary>
     /// Why the preview's query is refused: it is checked as the jobs list checks its query, its schedule as the edit
