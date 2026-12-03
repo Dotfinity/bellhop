@@ -145,7 +145,7 @@ public sealed record ExportInvoices : IJob;
 
 Hangfire gives a job no timeout. Bellhop gives every attempt one: 5 minutes by default (`Bellhop:DefaultJobTimeout`), after which the handler's token is cancelled and the attempt fails with reason Timeout; a handler that ignores its token is abandoned 30 seconds later. **Give each job type that can run longer a `[Timeout]` of its own** before you move it, or its runs will start to fail at five minutes.
 
-The handler's `ct` is cancelled on timeout, when the host stops, and when an operator cancels the job. Pass it to every call the handler makes, where a Hangfire job takes a `CancellationToken` argument that Hangfire fills in itself.
+The handler's `ct` is cancelled on timeout, when an operator cancels the job, and when the host stops and `Bellhop:ShutdownTimeout` (30 seconds) has passed with the handler still running, whose job is then handed back to run again. Pass it to every call the handler makes, where a Hangfire job takes a `CancellationToken` argument that Hangfire fills in itself.
 
 ## Registration and the dashboard
 
