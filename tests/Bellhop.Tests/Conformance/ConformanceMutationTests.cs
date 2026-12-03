@@ -92,6 +92,18 @@ public sealed class ConformanceMutationTests
     public Task ALatestOccurrencesReadThatGivesTheOldestFirst_FailsTheRecurringHistorySuite() =>
         BrokenStoreFailsAsync(inner => new OldestFirstOccurrenceReadStore(inner), typeof(RecurringHistoryConformance));
 
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-329")]
+    public Task ALatestOccurrencesReadThatGivesTheFirstAttempt_FailsTheRecurringHistorySuite() =>
+        BrokenStoreFailsAsync(inner => new FirstAttemptOccurrenceReadStore(inner), typeof(RecurringHistoryConformance));
+
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-329")]
+    public Task ALatestOccurrencesReadThatGivesOtherNamespacesOccurrences_FailsTheRecurringHistorySuite() =>
+        BrokenStoreFailsAsync(inner => new OtherNamespacesOccurrenceReadStore(inner), typeof(RecurringHistoryConformance));
+
     private static async Task BrokenStoreFailsAsync(Func<IJobStore, IJobStore> broken, params Type[] suites)
     {
         var sound = await ConformanceRun.RunAsync(suites, inner => new ForwardingJobStore(inner));
