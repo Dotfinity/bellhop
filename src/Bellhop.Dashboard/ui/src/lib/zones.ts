@@ -157,6 +157,11 @@ export function zonedInstant(date: string, time: string, zone: string): string |
     return null;
   }
 
+  return isoIn(instant, zone);
+}
+
+// A whole-second instant as ISO 8601 in the zone's wall-clock time, with its offset at that instant.
+function isoIn(instant: number, zone: string): string {
   const shown = wallAt(instant, zone);
   const offset = offsetMinutes(instant, zone);
   const sign = offset < 0 ? "-" : "+";
@@ -165,4 +170,19 @@ export function zonedInstant(date: string, time: string, zone: string): string |
     `${year}-${pad(shown.month)}-${pad(shown.day)}T${pad(shown.hour)}:${pad(shown.minute)}:${pad(shown.second)}` +
     `${sign}${pad(Math.trunc(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`
   );
+}
+
+// An instant (ISO 8601 with an offset or Z) as ISO 8601 with the zone's offset at that instant, so it reads as the
+// zone's wall-clock time; the text as given when it is not an instant or the browser does not know the zone.
+export function zonedIso(iso: string, zone: string): string {
+  const ms = new Date(iso).getTime();
+  if (Number.isNaN(ms)) {
+    return iso;
+  }
+
+  try {
+    return isoIn(Math.floor(ms / 1000) * 1000, zone);
+  } catch {
+    return iso;
+  }
 }

@@ -278,6 +278,10 @@ export interface RecurringOutcome {
   at: string;
 }
 
+export type MisfirePolicyName = "runOnce" | "skip" | "runAll";
+
+export type OverlapPolicyName = "skip" | "queue" | "allow" | "cancelPrevious";
+
 export interface RecurringJob {
   name: string;
   origin: RecurringOrigin;
@@ -288,6 +292,13 @@ export interface RecurringJob {
   // "UTC" in UTC mode, else the IANA id.
   timeZone: string;
   editable: boolean;
+  misfirePolicy: MisfirePolicyName;
+  maxRunAllOccurrences: number;
+  overlapPolicy: OverlapPolicyName;
+  maxQueuedOccurrences: number;
+  // The validity window's bounds, in UTC; null for none.
+  activeFrom: string | null;
+  activeUntil: string | null;
   nextRunAt: string | null;
   // In the job's own zone's offset, so they read as the job's wall-clock times.
   nextRuns: string[];
@@ -303,6 +314,65 @@ export const recurringUrl = "api/recurring";
 
 export function fetchRecurring(url: string, signal: AbortSignal): Promise<RecurringList> {
   return fetchJson<RecurringList>(url, signal, false);
+}
+
+export interface SchedulePreview {
+  // "UTC" in UTC mode, else the IANA id given.
+  timeZone: string;
+  // In that zone's offset at each instant, so they read as wall-clock times there.
+  occurrences: string[];
+  problem: string | null;
+}
+
+// name: the stored job whose schedule is edited, so its validity window trims the preview; null for a new job.
+export function schedulePreviewUrl(schedule: string, timeMode: TimeMode, timeZone: string | null, name: string | null): string {
+  const query = new URLSearchParams({ schedule, timeMode });
+  if (timeZone !== null) {
+    query.set("timeZone", timeZone);
+  }
+
+  if (name !== null) {
+    query.set("name", name);
+  }
+
+  return `api/recurring/preview?${query.toString()}`;
+}
+
+// A refused schedule answers 400 with the server's explanation, which the preview shows.
+export function fetchSchedulePreview(url: string, signal: AbortSignal): Promise<SchedulePreview> {
+  return fetchJson<SchedulePreview>(url, signal, true);
+}
+
+export type OccurrenceStateName = "started" | "waiting" | "skipped";
+
+export type OccurrenceOutcome = "succeeded" | "deadLettered" | "cancelled" | "unfinished" | "jobRemoved" | "waiting" | "skipped";
+
+export interface RecurringHistoryOccurrence {
+  id: number;
+  state: OccurrenceStateName;
+  scheduledFor: string;
+  jobId: string | null;
+  skipReason: string | null;
+  jobState: JobStateName | null;
+  outcome: OccurrenceOutcome;
+  startedAt: string | null;
+  endedAt: string | null;
+  // The latest attempt's run time, once the job finished; null otherwise.
+  durationSeconds: number | null;
+}
+
+export interface RecurringHistory {
+  name: string;
+  // Newest first, at most 50.
+  occurrences: RecurringHistoryOccurrence[];
+}
+
+export function recurringHistoryUrl(name: string): string {
+  return `api/recurring/history?${new URLSearchParams({ name }).toString()}`;
+}
+
+export function fetchRecurringHistory(url: string, signal: AbortSignal): Promise<RecurringHistory> {
+  return fetchJson<RecurringHistory>(url, signal, true);
 }
 
 export interface QueueStatus {

@@ -4,6 +4,7 @@ import { ActionMessageView } from "@/components/action-message";
 import { JobLink } from "@/components/job-link";
 import { LaunchEditor } from "@/components/launch-editor";
 import { OperateNote } from "@/components/operate-note";
+import { SchedulePreview } from "@/components/schedule-preview";
 import { SchemaField, ZoneSelect } from "@/components/schema-field";
 import { TextLink } from "@/components/text-link";
 import { Input } from "@/components/ui/input";
@@ -401,6 +402,9 @@ function LaunchForm({ types, operate, known, onLaunched }: LaunchFormProps) {
                 {(props) => <ZoneSelect {...props} value={recurringZone} onChange={setRecurringZone} disabled={timeMode === "utc"} />}
               </ModeInput>
             </div>
+          )}
+          {mode === "recurring" && (
+            <SchedulePreview schedule={schedule} timeMode={timeMode} timeZone={timeMode === "local" ? recurringZone : null} name={null} />
           )}
         </fieldset>
         <div>

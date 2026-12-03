@@ -15,6 +15,7 @@ import { NodesPage } from "@/pages/nodes-page";
 import { NotificationsPage } from "@/pages/notifications-page";
 import { OverviewPage } from "@/pages/overview-page";
 import { QueuesPage } from "@/pages/queues-page";
+import { RecurringJobPage } from "@/pages/recurring-job-page";
 import { RecurringPage } from "@/pages/recurring-page";
 import "./index.css";
 
@@ -33,6 +34,8 @@ function title(route: Route): string {
       return `Job ${route.id} · Bellhop`;
     case "recurring":
       return "Recurring jobs · Bellhop";
+    case "recurringJob":
+      return `${route.name} · Recurring jobs · Bellhop`;
     case "deadLetters":
       return "Dead letters · Bellhop";
     case "queues":
@@ -50,9 +53,17 @@ function title(route: Route): string {
   }
 }
 
-// Another page, or another job, is a new place to read from the top; new filters on the same list are not.
+// Another page, or another job or recurring job, is a new place to read from the top; new filters on the same list
+// are not.
 function place(route: Route): string {
-  return route.page === "job" ? `job:${route.id}` : route.page;
+  switch (route.page) {
+    case "job":
+      return `job:${route.id}`;
+    case "recurringJob":
+      return `recurringJob:${route.name}`;
+    default:
+      return route.page;
+  }
 }
 
 function App() {
@@ -102,6 +113,8 @@ function App() {
         <JobPage key={route.id} id={route.id} />
       ) : route.page === "recurring" ? (
         <RecurringPage refresh={refresh} />
+      ) : route.page === "recurringJob" ? (
+        <RecurringJobPage key={route.name} name={route.name} refresh={refresh} />
       ) : route.page === "deadLetters" ? (
         <DeadLettersPage overview={live.overview} filters={route.filters} refresh={refresh} />
       ) : route.page === "queues" ? (

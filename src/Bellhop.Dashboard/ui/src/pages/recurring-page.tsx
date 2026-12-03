@@ -5,17 +5,30 @@ import { ConfirmPrompt } from "@/components/confirm-prompt";
 import { JobLink } from "@/components/job-link";
 import { LeftNotice } from "@/components/left-notice";
 import { OperateNote } from "@/components/operate-note";
+import { SchedulePreview } from "@/components/schedule-preview";
+import { TextLink } from "@/components/text-link";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { fetchRecurring, recurringUrl, type RecurringJob, type RecurringOutcome, type TimeMode } from "@/lib/api";
 import { fieldBorder, selectClass } from "@/lib/field-styles";
-import { formatUtc, formatZoned, originLabel, outcomeKindLabel, recurringStateLabel, skipReasonText } from "@/lib/format";
+import {
+  activeWindowText,
+  formatUtc,
+  formatZoned,
+  misfireText,
+  originLabel,
+  outcomeKindLabel,
+  overlapText,
+  recurringStateLabel,
+  skipReasonText,
+} from "@/lib/format";
 import { canOperate, editRecurring, pauseRecurring, resumeRecurring, triggerRecurring, type Triggered } from "@/lib/operate";
 import { useAccess } from "@/lib/use-access";
 import { type Action, type ActionMessage, useAction } from "@/lib/use-action";
 import { useLastAction } from "@/lib/use-last-action";
 import { useReread } from "@/lib/use-reread";
 import { useRefreshed } from "@/lib/refreshed";
+import { recurringJobHash } from "@/lib/routes";
 import { cn } from "@/lib/utils";
 
 // The recurring jobs in the store, with their next runs in each job's own time zone, the last outcome, and the
@@ -58,13 +71,13 @@ export function RecurringPage({ refresh }: { refresh: string }) {
   );
 }
 
-const stateTones: Record<string, string> = {
+export const stateTones: Record<string, string> = {
   active: "border-success/50 text-success",
   paused: "border-warning/50 text-warning",
   orphaned: "border-destructive/50 text-destructive",
 };
 
-function Field({ term, children, wide }: { term: string; children: ReactNode; wide?: boolean }) {
+export function Field({ term, children, wide }: { term: string; children: ReactNode; wide?: boolean }) {
   return (
     <div className={cn("flex min-w-0 flex-col gap-1", wide && "sm:col-span-2")}>
       <dt className="text-sm text-muted-foreground">{term}</dt>
@@ -97,7 +110,9 @@ function RecurringItem({ job, operate, onDone }: { job: RecurringJob; operate: b
       <article aria-labelledby={`${id}-name`} className="flex flex-col gap-4 rounded-xl border p-4">
         <div className="flex flex-wrap items-center gap-2">
           <h2 id={`${id}-name`} className="text-lg font-medium break-all">
-            {job.name}
+            <TextLink href={recurringJobHash(job.name)} data-testid="recurring-job-link">
+              {job.name}
+            </TextLink>
           </h2>
           <Badge variant="outline" className={stateTones[job.state]} data-testid="recurring-state">
             {recurringStateLabel(job.state)}
@@ -119,6 +134,15 @@ function RecurringItem({ job, operate, onDone }: { job: RecurringJob; operate: b
           </Field>
           <Field term="Last outcome">
             <LastOutcome outcome={job.lastOutcome} />
+          </Field>
+          <Field term="Misfire policy">
+            <span data-testid="setting-misfire">{misfireText(job.misfirePolicy, job.maxRunAllOccurrences)}</span>
+          </Field>
+          <Field term="Overlap policy">
+            <span data-testid="setting-overlap">{overlapText(job.overlapPolicy, job.maxQueuedOccurrences)}</span>
+          </Field>
+          <Field term="Active window">
+            <span data-testid="setting-window">{activeWindowText(job.activeFrom, job.activeUntil, zone)}</span>
           </Field>
         </dl>
         {job.state === "paused" && (
@@ -296,12 +320,12 @@ function EditForm({ id, job, action, onClose, onSaved }: EditFormProps) {
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
   const note = notEditableText(job);
+  const chosenZone = timeMode === "local" && timeZone.trim() !== "" ? timeZone.trim() : null;
 
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const zone = timeZone.trim();
     void action.run(
-      () => editRecurring(job.name, schedule.trim(), timeMode, timeMode === "local" && zone !== "" ? zone : null),
+      () => editRecurring(job.name, schedule.trim(), timeMode, chosenZone),
       (r) => (r.changed ? "Saved." : "Unchanged: the job already has this schedule and time zone."),
       (saved) => saved && onSaved(),
     );
@@ -359,6 +383,7 @@ function EditForm({ id, job, action, onClose, onSaved }: EditFormProps) {
           </p>
         </div>
       </div>
+      <SchedulePreview schedule={schedule} timeMode={timeMode} timeZone={chosenZone} name={job.name} />
       <div className="flex flex-wrap gap-2">
         <ActionButton type="submit" size="sm" busy={action.busy} target={`the schedule of ${job.name}`}>
           Save

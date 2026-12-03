@@ -7,6 +7,7 @@ export type Route =
   | { page: "jobs"; filters: JobFilters }
   | { page: "job"; id: string }
   | { page: "recurring" }
+  | { page: "recurringJob"; name: string }
   | { page: "deadLetters"; filters: DeadLetterFilters }
   | { page: "queues" }
   | { page: "nodes" }
@@ -39,6 +40,10 @@ export function parseRoute(hash: string): Route {
 
   if (segments[0] === "jobs" && segments.length === 2) {
     return { page: "job", id: decode(segments[1]) };
+  }
+
+  if (segments[0] === "recurring" && segments.length === 2 && segments[1] !== "") {
+    return { page: "recurringJob", name: decode(segments[1]) };
   }
 
   if (single) {
@@ -99,7 +104,13 @@ export function jobHash(id: string): string | null {
   return isJobId(id) ? `#/jobs/${encodeURIComponent(id)}` : null;
 }
 
-// The shell's nav link that stands for a route: a job's page belongs to the jobs list.
+// A recurring job's page. Its name is any text a store keeps, so it is encoded whole, a "/" included.
+export function recurringJobHash(name: string): string {
+  return `#/recurring/${encodeURIComponent(name)}`;
+}
+
+// The shell's nav link that stands for a route: a job's page belongs to the jobs list, a recurring job's to the
+// recurring jobs.
 export function navHref(route: Route): string | null {
   switch (route.page) {
     case "overview":
@@ -108,6 +119,7 @@ export function navHref(route: Route): string | null {
     case "job":
       return "#/jobs";
     case "recurring":
+    case "recurringJob":
       return "#/recurring";
     case "deadLetters":
       return "#/dead-letters";

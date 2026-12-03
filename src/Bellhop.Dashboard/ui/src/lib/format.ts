@@ -1,3 +1,6 @@
+import type { RecurringHistoryOccurrence } from "@/lib/api";
+import { zonedIso } from "@/lib/zones";
+
 const stateLabels: Record<string, string> = {
   scheduled: "Scheduled",
   enqueued: "Enqueued",
@@ -349,4 +352,104 @@ const apiKeyStateLabels: Record<string, string> = {
 
 export function apiKeyStateLabel(state: string): string {
   return apiKeyStateLabels[state] ?? state;
+}
+
+// A recurring job's settings, named as the core names them, so they read as in the application's code.
+export function misfireText(policy: string, maxRunAll: number): string {
+  switch (policy) {
+    case "runOnce":
+      return "RunOnce";
+    case "skip":
+      return "Skip";
+    case "runAll":
+      return `RunAll, at most ${maxRunAll}`;
+    default:
+      return policy;
+  }
+}
+
+export function overlapText(policy: string, maxQueued: number): string {
+  switch (policy) {
+    case "skip":
+      return "Skip";
+    case "queue":
+      return `Queue, at most ${maxQueued} waiting`;
+    case "allow":
+      return "Allow";
+    case "cancelPrevious":
+      return "CancelPrevious";
+    default:
+      return policy;
+  }
+}
+
+// The validity window's bounds, given in UTC, as wall-clock times in the job's own zone, as its next runs are shown.
+export function activeWindowText(activeFrom: string | null, activeUntil: string | null, zone: string): string {
+  const at = (iso: string) => formatZoned(zonedIso(iso, zone), zone);
+  if (activeFrom !== null && activeUntil !== null) {
+    return `From ${at(activeFrom)} until ${at(activeUntil)}`;
+  }
+
+  if (activeFrom !== null) {
+    return `From ${at(activeFrom)}`;
+  }
+
+  return activeUntil !== null ? `Until ${at(activeUntil)}` : "None";
+}
+
+// A run time in seconds, as "350 ms", "1.2 s" or "3 min 4 s".
+export function formatSeconds(seconds: number): string {
+  if (seconds < 1) {
+    return `${Math.round(seconds * 1000)} ms`;
+  }
+
+  if (seconds < 60) {
+    return `${Number(seconds.toFixed(1))} s`;
+  }
+
+  const total = Math.round(seconds);
+  const words: string[] = [];
+  const days = Math.floor(total / 86_400);
+  const hours = Math.floor((total % 86_400) / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const rest = total % 60;
+  if (days > 0) {
+    words.push(`${days} d`);
+  }
+
+  if (hours > 0) {
+    words.push(`${hours} h`);
+  }
+
+  if (minutes > 0) {
+    words.push(`${minutes} min`);
+  }
+
+  if (rest > 0) {
+    words.push(`${rest} s`);
+  }
+
+  return words.join(" ");
+}
+
+// What an occurrence of a recurring job came to, as its history lists it.
+export function occurrenceOutcomeText(occurrence: RecurringHistoryOccurrence): string {
+  switch (occurrence.outcome) {
+    case "succeeded":
+      return "Succeeded";
+    case "deadLettered":
+      return "Dead-lettered";
+    case "cancelled":
+      return "Cancelled";
+    case "skipped":
+      return `Skipped because ${skipReasonText(occurrence.skipReason ?? "")}`;
+    case "waiting":
+      return "Waiting for the earlier occurrences to finish";
+    case "unfinished":
+      return occurrence.jobState === null ? "Not finished" : stateLabel(occurrence.jobState);
+    case "jobRemoved":
+      return "Job no longer stored";
+    default:
+      return occurrence.outcome;
+  }
 }

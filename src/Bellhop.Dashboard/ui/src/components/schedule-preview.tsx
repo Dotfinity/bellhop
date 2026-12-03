@@ -1,0 +1,67 @@
+import { useId } from "react";
+import type { TimeMode } from "@/lib/api";
+import { formatZoned } from "@/lib/format";
+import { useSchedulePreview } from "@/lib/use-schedule-preview";
+import { cn } from "@/lib/utils";
+
+interface SchedulePreviewProps {
+  schedule: string;
+  timeMode: TimeMode;
+  // The IANA id in local mode; null in UTC mode, or while none is chosen.
+  timeZone: string | null;
+  // The stored job whose schedule is edited, so its validity window trims the runs; null for a job not stored yet.
+  name: string | null;
+}
+
+// The next five runs of the schedule in a form, as the server computes them from the store's clock: what saving it
+// would store. A schedule the server refuses shows its explanation instead. It only informs: saving is never held
+// back by it, and the server checks what is saved again.
+export function SchedulePreview({ schedule, timeMode, timeZone, name }: SchedulePreviewProps) {
+  const id = useId();
+  const { preview, problem, refused, pending } = useSchedulePreview(schedule, timeMode, timeZone, name);
+  if (schedule.trim() === "") {
+    return null;
+  }
+
+  // The server's refusal, or why it cannot compute the runs of a schedule it reads; an unanswered read is not the
+  // schedule's fault, so it is told apart.
+  const shownProblem = problem ?? preview?.problem ?? null;
+  const failed = problem !== null && !refused;
+  const runs = shownProblem === null ? preview : null;
+  return (
+    <div
+      data-testid="schedule-preview-panel"
+      data-pending={pending}
+      aria-busy={pending}
+      className="flex flex-col gap-1.5 rounded-md border border-dashed border-muted-foreground/70 px-3 py-2 text-sm"
+    >
+      {/* Polite, so a refused schedule is announced once typing pauses, not on every key. */}
+      <div role="status" aria-live="polite">
+        {shownProblem !== null && (
+          <p data-testid={failed ? "schedule-preview-error" : "schedule-preview-problem"} className={cn(!failed && "text-destructive")}>
+            {shownProblem}
+          </p>
+        )}
+      </div>
+      {shownProblem === null && preview === null && <p className="text-muted-foreground">Previewing the next runs…</p>}
+      {runs !== null && (
+        <>
+          <p id={`${id}-heading`} className="font-medium">
+            Next 5 runs, in <span data-testid="schedule-preview-zone">{runs.timeZone}</span>:
+          </p>
+          {runs.occurrences.length === 0 ? (
+            <p data-testid="schedule-preview-none">The schedule has no further run.</p>
+          ) : (
+            <ol data-testid="schedule-preview" aria-labelledby={`${id}-heading`} className="flex flex-col gap-0.5 tabular-nums">
+              {runs.occurrences.map((run) => (
+                <li key={run}>
+                  <time dateTime={run}>{formatZoned(run, runs.timeZone)}</time>
+                </li>
+              ))}
+            </ol>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
