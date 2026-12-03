@@ -7,8 +7,9 @@ namespace Bellhop.Dashboard.Tests;
 
 /// <summary>
 /// The store load the dashboard adds while nobody views it, counted at the in-memory store over a window of many
-/// PollIntervals on the fake clock. Only the dashboard reads job counts; node records it shares with the core, so
-/// those are compared with the same host without the dashboard mapped.
+/// PollIntervals on the fake clock. Only the dashboard reads job counts and node samples; node records it shares with
+/// the core, so those are compared with the same host without the dashboard mapped, as are the samples every running
+/// node writes, which are the node's load rather than the dashboard's.
 /// </summary>
 public sealed class IdleLoadTests
 {
@@ -37,6 +38,9 @@ public sealed class IdleLoadTests
         unmapped.Store.NodeReads.Should().Be(0);
         mapped.Store.JobReads.Should().Be(0, "no jobs list or job detail is requested");
         unmapped.Store.JobReads.Should().Be(0);
+        (mapped.Store.SampleReads, unmapped.Store.SampleReads).Should().Be((0, 0), "no nodes page or stream is open");
+        unmapped.Store.SampleWrites.Should().BePositive("every running node samples itself, so the window covers its writes");
+        mapped.Store.SampleWrites.Should().Be(unmapped.Store.SampleWrites, "mapping the dashboard adds no sample write");
     }
 
     [Fact]
@@ -53,8 +57,8 @@ public sealed class IdleLoadTests
 
         await RunWindowAsync(app);
 
-        (app.Store.JobCountReads, app.Store.NodeReads, app.Store.JobReads).Should().Be(
-            (0, 0, 0), "a page reads the store only through the JSON API's reads and the stream");
+        (app.Store.JobCountReads, app.Store.NodeReads, app.Store.JobReads, app.Store.SampleReads).Should().Be(
+            (0, 0, 0, 0), "a page reads the store only through the JSON API's reads and the stream");
     }
 
     [Fact]
@@ -140,6 +144,41 @@ public sealed class IdleLoadTests
 
         app.Store.JobReads.Should().Be(reads, "nothing is open any more");
         app.Store.JobCountReads.Should().Be(0, "a job's page reads no overview of its own");
+        await stream.DisposeAsync();
+    }
+
+    [Theory]
+    [MemberData(nameof(Closes))]
+    [Trait("Req", "NFR-11")]
+    [Trait("Req", "REQ-313")]
+    [Trait("Req", "REQ-315")]
+    public async Task AnOpenNodesStream_ReadsTheNodesEachNodeSampleInterval_AndOnceTheServerSeesItClosed_NothingDoes(string close)
+    {
+        var requests = new InFlightRequests();
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient(), pipeline: a => a.Use(requests.CountAsync));
+        var stream = await app.App.OpenStreamAsync(TestApp.Path + "/api/nodes/events");
+        await stream.NextEventAsync("nodes");
+        (app.Store.SampleReads, app.Store.NodeReads).Should().Be((1, 1), "the stream reads the nodes and their samples before it opens");
+        await Eventually.Async(
+            () => app.Store.SampleReads >= 3, "the stream reads the nodes again each NodeSampleInterval", meanwhile: () => app.Clock.Advance(app.PollInterval));
+        app.Store.NodeReads.Should().Be(app.Store.SampleReads, "each tick reads the node records and the samples once each");
+        requests.Stream!.Request.Path.Value.Should().EndWith("/nodes/events");
+
+        if (close == "connection lost")
+        {
+            requests.Stream!.Abort();
+        }
+        else
+        {
+            await stream.DisposeAsync();
+        }
+
+        await Eventually.Async(() => requests.Count == 0, "the server sees the stream closed");
+        var (samples, nodes) = (app.Store.SampleReads, app.Store.NodeReads);
+        await RunWindowAsync(app);
+
+        (app.Store.SampleReads, app.Store.NodeReads).Should().Be((samples, nodes), "nothing is open any more");
+        (app.Store.JobCountReads, app.Store.JobReads).Should().Be((0, 0), "the nodes page reads no overview or job of its own");
         await stream.DisposeAsync();
     }
 
