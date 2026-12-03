@@ -90,8 +90,19 @@ public partial class RedisServer
         const int Attempts = 3;
         for (var attempt = 1; ; attempt++)
         {
-            var ports = FreePorts(Target.Topology switch { RedisTopology.Cluster => ClusterServers, RedisTopology.Sentinel => 3, _ => 1 });
-            var data = Target.Topology == RedisTopology.Sentinel ? ports[..2] : ports;
+            var servers = Target.Topology switch { RedisTopology.Cluster => ClusterServers, RedisTopology.Sentinel => 3, _ => 1 };
+            var dataServers = Target.Topology == RedisTopology.Sentinel ? 2 : servers;
+            var ports = FreePorts(servers + (Target.Tls ? dataServers : 0));
+            var data = ports[..dataServers];
+            _recorderPorts.Clear();
+            if (Target.Tls)
+            {
+                for (var i = 0; i < dataServers; i++)
+                {
+                    _recorderPorts[data[i]] = ports[servers + i];
+                }
+            }
+
             var starting = false;
             try
             {
@@ -138,7 +149,7 @@ public partial class RedisServer
         .. Target.Tls
             ?
             [
-                "--port", "0", "--tls-port", Text(port), "--tls-cert-file", $"{TlsDirectory}/{TestCertificates.CertificateFile}",
+                "--port", Text(_recorderPorts[port]), "--tls-port", Text(port), "--tls-cert-file", $"{TlsDirectory}/{TestCertificates.CertificateFile}",
                 "--tls-key-file", $"{TlsDirectory}/{TestCertificates.KeyFile}", "--tls-ca-cert-file", $"{TlsDirectory}/{TestCertificates.AuthorityFile}",
                 "--tls-auth-clients", "no", "--tls-replication", "yes",
             ]

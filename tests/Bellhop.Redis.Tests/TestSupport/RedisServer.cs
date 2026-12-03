@@ -55,6 +55,15 @@ public partial class RedisServer : IAsyncLifetime
     private string _adminConnectionString = "";
     private ConfigurationOptions? _sentinelOptions;
     private int _port;
+
+    /// <summary>
+    /// The plain port each TLS server the suite starts also listens on, by its TLS port, for the MONITOR recorder alone.
+    /// Redis 7.2.17 fails its own retried TLS write to a client that reads slower than it writes ("SSL routines::bad
+    /// length": the retry is shorter than the write that would block) and drops the connection mid-record, which stops
+    /// the recording; the recorder, reading every command of a run through Docker's port proxy, is such a client.
+    /// The stores still connect over TLS.
+    /// </summary>
+    private readonly Dictionary<int, int> _recorderPorts = [];
     private bool _stopped;
     private readonly List<int> _openScopes = [];
     private readonly Lock _scopes = new();
@@ -439,8 +448,14 @@ public partial class RedisServer : IAsyncLifetime
             IPEndPoint ip => (ip.Address.ToString(), ip.Port),
             var other => throw new InvalidOperationException($"The recorder cannot reach {other}."),
         };
-        (string, System.Net.Security.RemoteCertificateValidationCallback?)? tls =
-            options.Ssl ? (options.SslHost ?? host, _certificates is { } certificates ? certificates.Validate : null) : null;
+        if (_recorderPorts.TryGetValue(port, out var plain))
+        {
+            port = plain;
+        }
+
+        (string, System.Net.Security.RemoteCertificateValidationCallback?)? tls = options.Ssl && plain == 0
+            ? (options.SslHost ?? host, _certificates is { } certificates ? certificates.Validate : null)
+            : null;
         var recorder = await MonitorRecorder.StartAsync(host, port == 0 ? 6379 : port, options.User, options.Password, tls, ct);
         await SyncAsync(recorder);
         return recorder;

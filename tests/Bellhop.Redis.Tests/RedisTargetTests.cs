@@ -43,6 +43,39 @@ public sealed class RedisTargetTests(RedisServer server)
 
     [Fact]
     [Trait("Req", "TECH-64")]
+    public async Task OnTls_TheStoresConnectToTheTlsPort_AndTheRecorderToAPortOfItsOwn()
+    {
+        if (!server.IsContainer || !server.Target.Tls || !server.Target.Monitor)
+        {
+            Assert.Skip("The run's server is not a TLS server the suite started and records.");
+        }
+
+        var options = ConfigurationOptions.Parse(server.ConnectionString);
+        options.ClientName = $"bellhop-tests-target-{Guid.NewGuid():N}";
+        await using var store = await ConnectionMultiplexer.ConnectAsync(options);
+        await store.GetDatabase().PingAsync();
+
+        var clients = ((string)(await server.AdminServer.ExecuteAsync("CLIENT", "LIST"))!).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var storePorts = clients.Where(l => l.Contains($" name={options.ClientName} ", StringComparison.Ordinal)).Select(LocalPort).Distinct();
+        var recorderPorts = clients.Where(l => Field(l, "flags").Contains('O', StringComparison.Ordinal)).Select(LocalPort).Distinct();
+
+        storePorts.Should().Equal([((System.Net.IPEndPoint)server.AdminServer.EndPoint).Port], "the stores connect over TLS");
+        recorderPorts.Should().ContainSingle().Which.Should().NotBe(
+            ((System.Net.IPEndPoint)server.AdminServer.EndPoint).Port,
+            "Redis 7.2 drops a TLS client that reads slower than it writes, which a run's MONITOR recording is, so it reads a plain port");
+
+        static string Field(string line, string name) =>
+            line.Split(' ').Single(f => f.StartsWith(name + "=", StringComparison.Ordinal))[(name.Length + 1)..];
+
+        static int LocalPort(string line)
+        {
+            var address = Field(line.Trim(), "laddr");
+            return int.Parse(address[(address.LastIndexOf(':') + 1)..], System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "TECH-64")]
     [Trait("Req", "TECH-58")]
     public async Task AStoresSubscription_GoesToTheServerThatHoldsItsKeys()
     {
