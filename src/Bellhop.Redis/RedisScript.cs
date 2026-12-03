@@ -14,7 +14,7 @@ namespace Bellhop.Redis;
 /// </summary>
 /// <remarks>
 /// docs/redis-key-layout.md holds the rules every script follows: ARGV[1] is the time of the store call, read once
-/// from the server with TIME; every key the script touches is in KEYS, and all of them share one hash tag; they are one
+/// from the server with TIME; every key the script touches is in KEYS, and all of them have the store's hash tag; they are one
 /// namespace's keys or store-wide keys, and both only for a script declared to span store-wide keys; numbers are decimal
 /// strings.
 /// </remarks>
@@ -70,17 +70,17 @@ internal sealed class RedisScript
     /// Runs the script on the server that owns its keys, in database 0 of <paramref name="database"/>'s multiplexer.
     /// </summary>
     /// <param name="database">Database 0.</param>
-    /// <param name="keys">Every key the script touches, all with one hash tag.</param>
+    /// <param name="keys">Every key the script touches, all with the store's hash tag, <see cref="RedisKeys.SharedTag"/>.</param>
     /// <param name="now">The store call's time, in microseconds since the Unix epoch, which the script gets as ARGV[1].</param>
     /// <param name="arguments">The script's other arguments, ARGV[2] on.</param>
     /// <returns>The script's reply.</returns>
     /// <exception cref="ArgumentException">
-    /// No key is given, the keys do not share one hash tag, they are keys of two namespaces, or they mix a namespace's
+    /// No key is given, a key's hash tag is not <see cref="RedisKeys.SharedTag"/>, they are keys of two namespaces, or they mix a namespace's
     /// keys with store-wide keys for a script not declared to span store-wide keys.
     /// </exception>
     public async Task<RedisResult> EvaluateAsync(IDatabaseAsync database, RedisKey[] keys, long now, params RedisValue[] arguments)
     {
-        RequireOneTagAndScope(keys);
+        RequireSharedTagAndScope(keys);
         var values = new RedisValue[arguments.Length + 1];
         values[0] = now.ToString(CultureInfo.InvariantCulture);
         arguments.CopyTo(values, 1);
@@ -99,25 +99,25 @@ internal sealed class RedisScript
         }
     }
 
-    // A script's keys must be in one Cluster slot; one hash tag guarantees it on every topology. Within it, a call keeps
-    // to one namespace, and mixes it with store-wide keys only for a script declared to.
-    private void RequireOneTagAndScope(RedisKey[] keys)
+    // A script's keys must be in one Cluster slot, the one the store checked the owner of: the store's one hash tag
+    // guarantees it on every topology. Within it, a call keeps to one namespace, and mixes it with store-wide keys only
+    // for a script declared to.
+    private void RequireSharedTagAndScope(RedisKey[] keys)
     {
         if (keys.Length == 0)
         {
             throw new ArgumentException($"The script {Name} is called with no key; every key a script touches is in its KEYS.", nameof(keys));
         }
 
-        var tag = RedisKeys.HashTag(((string?)keys[0]).AsSpan());
         string? namespaceKey = null;
         string? storeWideKey = null;
         foreach (var key in keys)
         {
             var text = ((string?)key).AsSpan();
-            if (!RedisKeys.HashTag(text).SequenceEqual(tag))
+            if (!RedisKeys.HashTag(text).SequenceEqual(RedisKeys.SharedTag))
             {
                 throw new ArgumentException(
-                    $"The script {Name} is called with keys of different hash tags ({keys[0]} and {key}); all keys of one call share one.",
+                    $"The script {Name} is called with a key whose hash tag is not the store's {{{RedisKeys.SharedTag}}} ({key}); every key of a call has it.",
                     nameof(keys));
             }
 

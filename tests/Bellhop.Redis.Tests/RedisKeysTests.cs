@@ -179,21 +179,23 @@ public sealed class RedisKeysTests
 
     [Fact]
     [Trait("Req", "TECH-58")]
-    public async Task ScriptCall_WithKeysOfTwoHashTagsOrNoKey_IsRefusedBeforeAnythingIsSent()
+    public async Task ScriptCall_WithAKeyOutsideTheSharedHashTagOrNoKey_IsRefusedBeforeAnythingIsSent()
     {
         // No database: a call that got past the check would fail on it, not with the check's message.
         IDatabaseAsync database = null!;
 
         await FluentActions.Awaiting(() => RedisScripts.MigrateLayout.EvaluateAsync(database, ["p:{_shared}:store", "p:{default}:x"], 1))
             .Should().ThrowAsync<ArgumentException>()
-            .WithMessage("The script migrate-layout is called with keys of different hash tags (p:{_shared}:store and p:{default}:x)*");
+            .WithMessage("The script migrate-layout is called with a key whose hash tag is not the store's {_shared} (p:{default}:x)*");
         await FluentActions.Awaiting(() => RedisScripts.ClaimJob.EvaluateAsync(database, ["p:{_shared}{default}:leases", "p:{_shared}:running", "q:{other}:x"], 1))
             .Should().ThrowAsync<ArgumentException>()
-            .WithMessage("The script claim-job is called with keys of different hash tags*", "a spanning script takes no foreign key either");
+            .WithMessage("The script claim-job is called with a key whose hash tag is not the store's {_shared} (q:{other}:x)*", "a spanning script takes no foreign key either");
         await FluentActions.Awaiting(() => RedisScripts.ReleaseMigrationLock.EvaluateAsync(database, [], 1))
             .Should().ThrowAsync<ArgumentException>().WithMessage("The script release-migration-lock is called with no key*");
         await FluentActions.Awaiting(() => RedisScripts.MigrateLayout.EvaluateAsync(database, ["a{x}:1", "b{y}:2", "a{x}:3"], 1))
             .Should().ThrowAsync<ArgumentException>();
+        await FluentActions.Awaiting(() => RedisScripts.MigrateLayout.EvaluateAsync(database, ["a{x}:1", "a{x}:2"], 1))
+            .Should().ThrowAsync<ArgumentException>().WithMessage("*(a{x}:1)*", "keys that share a tag other than the store's are in a slot the store did not check");
     }
 
     [Fact]
