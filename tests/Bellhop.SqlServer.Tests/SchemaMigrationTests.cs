@@ -82,7 +82,7 @@ public sealed class SchemaMigrationTests(SqlServerServer server)
 
         var schema = await store.GetSchemaAsync(Ct);
 
-        schema.Should().Be(new StoreSchema(0, Expected, schema.MigrationScript, minimumVersion: 2));
+        schema.Should().Be(new StoreSchema(0, Expected, schema.MigrationScript, minimumVersion: 3));
         schema.MigrationScript.Should().Be("BellhopSchema.GetScript(\"sqlserver\", fromVersion: 0, schema: \"bellhop\") in the Bellhop.SqlServer package");
         (await db.ObjectsOutsideAsync("bellhop")).Should().BeEmpty();
         (await db.SnapshotAsync()).Should().BeEmpty("reading the version creates nothing");

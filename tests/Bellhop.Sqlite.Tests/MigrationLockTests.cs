@@ -37,10 +37,10 @@ public sealed class MigrationLockTests
 
         // Both read version 0 first; which one takes each migration's lock first is a race.
         results.SelectMany(r => r).Select(m => m.Version).Order().Should().Equal(
-            [1, 2], "each migration is applied once, as the other reads the version again inside its write transaction");
+            [1, 2, 3], "each migration is applied once, as the other reads the version again inside its write transaction");
         Waits(firstLogs).Should().ContainSingle();
         Waits(secondLogs).Should().ContainSingle();
-        (await stores[0].GetSchemaAsync(Ct)).StoredVersion.Should().Be(2);
+        (await stores[0].GetSchemaAsync(Ct)).StoredVersion.Should().Be(3);
     }
 
     [Fact]
@@ -63,11 +63,11 @@ public sealed class MigrationLockTests
         await holder.ReleaseAsync();
         var applied = await migration;
 
-        applied.Select(m => m.Version).Should().Equal(1, 2);
+        applied.Select(m => m.Version).Should().Equal(1, 2, 3);
         var waiting = Waits(logs).Should().ContainSingle("the wait is logged once per migration, however many attempts it takes").Subject;
         (waiting.EventId.Name, waiting.Level, waiting.Value("TablePrefix")).Should().Be(("SqliteMigrationLockWaiting", LogLevel.Information, "orders_jobs"));
         waiting.Message.Should().Contain("\"orders_jobs\"");
-        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(2);
+        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(3);
     }
 
     [Fact]
@@ -86,8 +86,8 @@ public sealed class MigrationLockTests
         await Eventually.Async(() => Waits(logs).Count > 0, "the migration waits for the write lock", timeout: TimeSpan.FromSeconds(30));
         await holder.CommitAsync();
 
-        (await migration).Should().BeEmpty("the version it read before the lock was 0, and 2 once it held the lock");
-        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(2);
+        (await migration).Should().BeEmpty("the version it read before the lock was 0, and 3 once it held the lock");
+        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(3);
     }
 
     [Fact]
@@ -112,7 +112,7 @@ public sealed class MigrationLockTests
         }
 
         (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(0, "the cancelled migration applied nothing");
-        (await db.CreateStore().MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(1, 2);
+        (await db.CreateStore().MigrateAsync(Ct)).Select(m => m.Version).Should().Equal(1, 2, 3);
     }
 
     private static List<LogEntry> Waits(CapturingLoggerProvider logs) =>

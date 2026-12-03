@@ -72,7 +72,7 @@ public sealed class SchemaMigrationTests(PostgresServer server)
 
         var schema = await store.GetSchemaAsync(Ct);
 
-        schema.Should().Be(new StoreSchema(0, EmbeddedMigrations.ExpectedVersion, schema.MigrationScript, minimumVersion: 17));
+        schema.Should().Be(new StoreSchema(0, EmbeddedMigrations.ExpectedVersion, schema.MigrationScript, minimumVersion: 18));
         (await db.ObjectsOutsideAsync("bellhop")).Should().BeEmpty();
         (await db.SnapshotAsync()).Should().BeEmpty("reading the version creates nothing");
     }

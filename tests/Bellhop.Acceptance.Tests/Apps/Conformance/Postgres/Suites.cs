@@ -16,6 +16,7 @@ public sealed class ContinuationTests : ContinuationConformance { protected over
 public sealed class JobIndexTests : JobIndexConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class JobLogTests : JobLogConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class NamespaceTests : NamespaceConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
+public sealed class NodeSampleTests : NodeSampleConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class NotificationTests : NotificationConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class NotificationCooldownTests : NotificationCooldownConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }
 public sealed class NotificationEvaluationTests : NotificationEvaluationConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => ConformanceDatabase.CreateStoreAsync(ct); }

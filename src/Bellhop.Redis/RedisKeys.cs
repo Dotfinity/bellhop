@@ -191,6 +191,12 @@ internal sealed class RedisKeys
     /// <summary>The namespace's Active dashboard API keys that expire, by key hash, scored by their expiry.</summary>
     public RedisKey ExpiringApiKeys => Namespace("api-keys:expiring");
 
+    /// <summary>The namespace's node samples: each sample's record, by its time and node.</summary>
+    public RedisKey NodeSamples => Namespace("node-samples");
+
+    /// <summary>The namespace's node samples, by their time and node, scored by when they were taken.</summary>
+    public RedisKey NodeSampleTimes => Namespace("node-samples:by-time");
+
     /// <summary>The store-wide register of recurring job names: the namespace that holds each.</summary>
     public RedisKey RecurringNames => Shared("recurring-names");
 

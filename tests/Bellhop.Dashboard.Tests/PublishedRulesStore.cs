@@ -237,6 +237,12 @@ internal sealed class PublishedRulesStore(IJobStore inner) : IJobStore
 
     public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) => inner.ExpireApiKeysAsync(now, ct);
 
+    public Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct) => inner.WriteNodeSampleAsync(sample, ct);
+
+    public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct) => inner.GetNodeSamplesAsync(since, ct);
+
+    public Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct) => inner.RemoveNodeSamplesAsync(before, maxCount, ct);
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => inner.SetConcurrencyKeyMaxAsync(key, max, ct);
 
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => inner.SetRateLimitAsync(key, limit, ct);

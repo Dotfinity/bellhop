@@ -69,6 +69,13 @@ public sealed class InMemoryJobStore : IJobStore
             return byTime != 0 ? byTime : string.CompareOrdinal(x.Name, y.Name);
         });
 
+    private static readonly Comparer<(string Node, DateTimeOffset TakenAt)> BySampleKey =
+        Comparer<(string Node, DateTimeOffset TakenAt)>.Create((x, y) =>
+        {
+            var byNode = string.CompareOrdinal(x.Node, y.Node);
+            return byNode != 0 ? byNode : x.TakenAt.CompareTo(y.TakenAt);
+        });
+
     private const int SchemaVersion = 1;
 
     /// <summary>Never completes: what a wait for work on this store waits for.</summary>
@@ -120,6 +127,9 @@ public sealed class InMemoryJobStore : IJobStore
     // The namespace's dashboard API keys by name, and their names by key hash: each name and hash is held by one key.
     private readonly Dictionary<string, ApiKeyInfo> _apiKeys = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _apiKeyNames = new(StringComparer.Ordinal);
+
+    // The namespace's node samples, by node ordinally and then by when each was taken: the order they are read in.
+    private readonly SortedDictionary<(string Node, DateTimeOffset TakenAt), NodeSample> _samples = new(BySampleKey);
 
     /// <summary>Creates an empty store, bound to the default namespace.</summary>
     /// <param name="timeProvider">The store's clock.</param>
@@ -1917,6 +1927,60 @@ public sealed class InMemoryJobStore : IJobStore
             foreach (var key in expired)
             {
                 _apiKeys[key.Name] = WithState(key, ApiKeyState.Expired);
+            }
+
+            return Task.FromResult(expired.Count);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct)
+    {
+        NodeSample.Validate(sample, nameof(sample));
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            var takenAt = sample.TakenAt.ToUniversalTime();
+            _samples.TryAdd((sample.Node, takenAt), new NodeSample
+            {
+                Node = sample.Node,
+                TakenAt = takenAt,
+                Cpu = sample.Cpu,
+                WorkingSet = sample.WorkingSet,
+                GcHeap = sample.GcHeap,
+                ThreadPoolQueue = sample.ThreadPoolQueue,
+                InFlight = sample.InFlight,
+                Concurrency = sample.Concurrency,
+                WorkerUtilisation = sample.WorkerUtilisation,
+            });
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            return Task.FromResult<IReadOnlyList<NodeSample>>([.. _samples.Values.Where(sample => sample.TakenAt >= since)]);
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            var expired = _samples.Where(entry => entry.Key.TakenAt < before).Take(maxCount).Select(entry => entry.Key).ToList();
+            foreach (var key in expired)
+            {
+                _samples.Remove(key);
             }
 
             return Task.FromResult(expired.Count);

@@ -82,6 +82,7 @@ internal sealed class SqliteStoreSql
         NotificationRateTotals = TablePrefix.Quote(prefix, "notification_rate_totals");
         NotificationRateCounts = TablePrefix.Quote(prefix, "notification_rate_counts");
         ApiKeys = TablePrefix.Quote(prefix, "api_keys");
+        NodeSamples = TablePrefix.Quote(prefix, "node_samples");
 
         var jobs = Jobs;
         var scheduled = Number(JobState.Scheduled);
@@ -1024,6 +1025,33 @@ internal sealed class SqliteStoreSql
             UPDATE {ApiKeys} SET state = {Number(ApiKeyState.Expired)}
             WHERE namespace = @namespace AND state = {keyActive} AND expires_at <= @expire_until
             """;
+
+        // The primary key (namespace, node, taken_at) is the table's only constraint, so a sample is not inserted only
+        // when its node and time are held. A NOT NULL failure still fails the statement.
+        InsertNodeSample = $"""
+            INSERT INTO {NodeSamples}
+                (namespace, node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation)
+            VALUES (@namespace, @node, @taken_at, @cpu, @working_set, @gc_heap, @thread_pool_queue, @in_flight, @concurrency, @worker_utilisation)
+            ON CONFLICT DO NOTHING
+            """;
+
+        // BINARY order is byte order over UTF-8, code point order, which is ordinal order but between a character from
+        // U+E000 to U+FFFF and one past U+FFFF.
+        GetNodeSamples = $"""
+            SELECT node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation
+            FROM {NodeSamples}
+            WHERE namespace = @namespace AND taken_at >= @since
+            ORDER BY node, taken_at
+            """;
+
+        RemoveNodeSamples = $"""
+            DELETE FROM {NodeSamples}
+            WHERE rowid IN (
+                SELECT rowid FROM {NodeSamples}
+                WHERE namespace = @namespace AND taken_at < @before
+                ORDER BY taken_at
+                LIMIT @max_count)
+            """;
     }
 
     /// <summary>The version table's name as SQLite's catalog keeps it, for <see cref="TableExists"/>.</summary>
@@ -1084,6 +1112,8 @@ internal sealed class SqliteStoreSql
     public string NotificationRateCounts { get; }
 
     public string ApiKeys { get; }
+
+    public string NodeSamples { get; }
 
     public string StoredVersion { get; }
 
@@ -1320,6 +1350,14 @@ internal sealed class SqliteStoreSql
 
     /// <summary>Marks every active key of the namespace whose expiry is at or before <c>@expire_until</c> expired.</summary>
     public string ExpireApiKeys { get; }
+
+    public string InsertNodeSample { get; }
+
+    /// <summary>The namespace's samples taken at or after <c>@since</c>, in the order <see cref="SqliteJobStore"/> reads them, by node and then time.</summary>
+    public string GetNodeSamples { get; }
+
+    /// <summary>Removes up to <c>@max_count</c> of the namespace's samples taken before <c>@before</c>, the oldest first.</summary>
+    public string RemoveNodeSamples { get; }
 
     /// <summary>
     /// A rate-limit key's throttle row is exhausted while as many starts as its limit lie in its window at <c>@now</c>:

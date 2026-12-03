@@ -6,7 +6,7 @@ namespace Bellhop.Sqlite.Tests;
 /// </summary>
 public sealed class SchemaScriptTests
 {
-    private const int Expected = 2;
+    private const int Expected = 3;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

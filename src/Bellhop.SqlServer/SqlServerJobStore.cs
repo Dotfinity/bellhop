@@ -26,15 +26,16 @@ namespace Bellhop.SqlServer;
 /// <remarks>
 /// <para>
 /// A store works in the namespace it was created for (<see cref="BellhopOptions.Namespace"/>), which every statement
-/// takes as a parameter: it sees, claims and changes only that namespace's jobs, batches, index entries, recurring jobs
-/// and API keys, and judges only its nodes. Another namespace's job id answers as an id never created. Queues, the
+/// takes as a parameter: it sees, claims and changes only that namespace's jobs, batches, index entries, recurring jobs,
+/// API keys and node samples, and judges only its nodes. Another namespace's job id answers as an id never created. Queues, the
 /// maintenance pause, throttles, alerts and the notification channel are the whole schema's. Job ids are unique across
 /// the schema, and so are recurring job names. <see cref="ForNamespace"/> gives a store of another namespace over the
 /// same connections.
 /// </para>
 /// <para>
 /// Every decision about time (due jobs, claims, leases, live nodes) uses the database's clock, <c>SYSUTCDATETIME()</c>,
-/// so nodes whose clocks drift still agree; API keys expire by the time the calling node passes. Times are kept in UTC
+/// so nodes whose clocks drift still agree; API keys expire by the time the calling node passes, and node samples carry
+/// the times their nodes took them. Times are kept in UTC
 /// at datetime2(7)'s precision, 100 ns, which is one .NET tick, so a time is stored exactly.
 /// </para>
 /// <para>
@@ -222,8 +223,9 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         var script = string.Create(
             CultureInfo.InvariantCulture,
             $"BellhopSchema.GetScript(\"{BellhopSchema.SqlServer}\", fromVersion: {stored}, schema: \"{_schema}\") in the Bellhop.SqlServer package");
-        // The API key statements need migration 2's table, so this release runs on no older schema.
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 2);
+        // The API key statements need migration 2's table, and every running node writes a sample to migration 3's every
+        // interval, so this release runs on no older schema.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 3);
     }
 
     /// <inheritdoc/>
@@ -2189,6 +2191,75 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
 
     /// <inheritdoc/>
     /// <remarks>
+    /// One statement: its read of the node and time holds a key-range update lock until the insert, so of writes of them
+    /// on any connections one stores the sample and the others find it; one the primary key still turns away changes
+    /// nothing too.
+    /// </remarks>
+    public async Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct)
+    {
+        NodeSample.Validate(sample, nameof(sample));
+        ct.ThrowIfCancellationRequested();
+
+        await OnConnectionAsync(
+            "node sample write",
+            async connection =>
+            {
+                await using var command = Command(_sql.WriteNodeSample, connection);
+                var p = command.Parameters;
+                Add(p, "node", SqlDbType.NVarChar, sample.Node, JobTransition.MaxNodeLength);
+                AddTime(p, "taken_at", sample.TakenAt);
+                Add(p, "cpu", SqlDbType.Float, sample.Cpu);
+                Add(p, "working_set", SqlDbType.BigInt, sample.WorkingSet);
+                Add(p, "gc_heap", SqlDbType.BigInt, sample.GcHeap);
+                Add(p, "thread_pool_queue", SqlDbType.BigInt, sample.ThreadPoolQueue);
+                Add(p, "in_flight", SqlDbType.Int, sample.InFlight);
+                Add(p, "concurrency", SqlDbType.Int, sample.Concurrency);
+                Add(p, "worker_utilisation", SqlDbType.Float, sample.WorkerUtilisation);
+                return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        return await OnConnectionAsync(
+            "node samples read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetNodeSamples, connection);
+                AddTime(command.Parameters, "since", since);
+                return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One delete of the oldest samples it locks, passing over those a concurrent removal holds, so callers on any
+    /// connections remove disjoint samples.
+    /// </remarks>
+    public async Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        return await OnConnectionAsync(
+            "node sample removal",
+            async connection =>
+            {
+                await using var command = Command(_sql.RemoveNodeSamples, connection);
+                AddTime(command.Parameters, "before", before);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                return await command.ExecuteNonQueryOrCancelAsync(ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
     /// One transaction. It first locks the parent with a shared lock held to its end, with its ancestors while they are
     /// awaiting continuations, root first: a finish, cancel, delete or removal of any of them waits for the add to
     /// commit, and the parent's state cannot change before it does. The continuation's state is then decided from the
@@ -3620,6 +3691,20 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
         ExpiresAt = ReadOptionalTime(reader, 5),
         State = (ApiKeyState)reader.GetInt32(6),
         Dashboard = reader.GetString(7),
+    };
+
+    /// <summary>A node sample from the columns of <see cref="StoreSql.GetNodeSamples"/>.</summary>
+    private static NodeSample ReadNodeSample(SqlDataReader reader) => new()
+    {
+        Node = reader.GetString(0),
+        TakenAt = ReadTime(reader, 1),
+        Cpu = reader.GetDouble(2),
+        WorkingSet = reader.GetInt64(3),
+        GcHeap = reader.GetInt64(4),
+        ThreadPoolQueue = reader.GetInt64(5),
+        InFlight = reader.GetInt32(6),
+        Concurrency = reader.IsDBNull(7) ? null : reader.GetInt32(7),
+        WorkerUtilisation = reader.IsDBNull(8) ? null : reader.GetDouble(8),
     };
 
     /// <summary>A time as a datetime2(7) parameter in UTC, every tick kept; null for none.</summary>

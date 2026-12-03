@@ -131,7 +131,7 @@ public sealed class MyStoreBatchTests : BatchConformance
 }
 ```
 
-Derive one for each of the 23 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
+Derive one for each of the 24 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
 
 | Suite | What it proves |
 |---|---|
@@ -146,6 +146,7 @@ Derive one for each of the 23 suites, also those whose capability the store leav
 | `JobIndexConformance` | `IJobIndex` entries are added and removed once, also from several nodes at once, paged in one strict order and counted as paged. |
 | `JobLogConformance` | A job's captured log and progress: lines kept in order up to the limit, written only by the run that holds the job, and removed with it. |
 | `NamespaceConformance` | Jobs and what belongs to them are kept per namespace, and the rest is shared by name. |
+| `NodeSampleConformance` | Node metrics samples read back exactly, ordered by node and time, one per node and time however often written, and a removal takes only samples older than its time, each once when removals race. |
 | `NotificationConformance` | The notification lease has one holder at a time, only the holder renews or releases it, deliveries are written and read as the contract says, and a race for it is won once. |
 | `NotificationCooldownConformance` | A rule's firing is pending, duplicate, capped or suppressed as its open cooldowns decide, by the store's time, and decided once when firings race. |
 | `NotificationEvaluationConformance` | Alert rules evaluated by the store alert each event once per rule version, and judge failure rate, queue depth and throttle starvation by the store's time. |

@@ -17,7 +17,7 @@ public sealed class ApiKeyMigrationTests
     [Fact]
     [Trait("Req", "TECH-46")]
     [Trait("Req", "TECH-127")]
-    public async Task FromVersionOne_AppliesOnlyMigrationTwo_KeepsTheJobsStoredBefore_AndGivesTheSchemaOfANewFile()
+    public async Task FromVersionOne_AppliesMigrationTwoAndThoseAfter_KeepsTheJobsStoredBefore_AndGivesTheSchemaOfANewFile()
     {
         await using var reference = SqliteTestDatabase.Create();
         await reference.CreateStore().MigrateAsync(Ct);
@@ -29,8 +29,9 @@ public sealed class ApiKeyMigrationTests
 
         var applied = await store.MigrateAsync(Ct);
 
-        applied.Should().ContainSingle().Which.Should().Be(new SchemaMigration(2, "adds the table of dashboard API keys"));
-        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(2);
+        applied.Select(m => m.Version).Should().Equal(2, 3);
+        applied[0].Should().Be(new SchemaMigration(2, "adds the table of dashboard API keys"));
+        (await store.GetSchemaAsync(Ct)).StoredVersion.Should().Be(EmbeddedMigrations.ExpectedVersion);
         (await store.GetJobAsync(before, Ct))!.State.Should().Be(JobState.Enqueued, "the migration only adds a table");
         (await SchemaAsync(db)).Should().Equal(await SchemaAsync(reference), "a file migrated from version 1 has the schema of one migrated from 0");
         (await store.GetApiKeysAsync(Ct)).Should().BeEmpty();
@@ -49,7 +50,7 @@ public sealed class ApiKeyMigrationTests
         await db.ExecuteAsync(BellhopSchema.GetScript("sqlite", 1, "orders_jobs"));
 
         (await db.SnapshotAsync("orders_jobs")).Should().Equal(await reference.SnapshotAsync("orders_jobs"))
-            .And.Contain("state version=2 maintenance=0");
+            .And.Contain($"state version={EmbeddedMigrations.ExpectedVersion} maintenance=0");
     }
 
     [Fact]

@@ -31,7 +31,7 @@ public sealed class MigrationLockJournalModeTests
         migration.IsCompleted.Should().BeFalse("the migration waits as long as the lock is held");
         await holder.ReleaseAsync();
 
-        (await migration).Select(m => m.Version).Should().Equal(1, 2);
+        (await migration).Select(m => m.Version).Should().Equal(1, 2, 3);
         logs.Entries.Where(e => e.EventId.Id == MigrationLockWaiting).Should().ContainSingle();
         (await db.ReadAsync("PRAGMA journal_mode")).Should().Equal("wal");
     }

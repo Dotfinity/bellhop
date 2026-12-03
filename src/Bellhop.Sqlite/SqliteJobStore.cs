@@ -230,8 +230,9 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         var script = string.Create(
             CultureInfo.InvariantCulture,
             $"BellhopSchema.GetScript(\"{BellhopSchema.Sqlite}\", fromVersion: {stored}, tablePrefix: \"{_tablePrefix}\") in the Bellhop.Sqlite package");
-        // The API key statements need version 2's table, so a node never runs on version 1.
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 2);
+        // The API key statements need version 2's table, and every running node writes a sample to version 3's every
+        // interval, so a node never runs on an older version.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 3);
     }
 
     /// <inheritdoc/>
@@ -1840,6 +1841,56 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
+    /// <remarks>One insert in a write transaction, which the table's primary key over the node and time turns away.</remarks>
+    public Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct)
+    {
+        NodeSample.Validate(sample, nameof(sample));
+        ct.ThrowIfCancellationRequested();
+        return WriteAsync(async scope =>
+        {
+            await using var command = scope.Command(_sql.InsertNodeSample);
+            var p = command.Parameters;
+            Add(p, "node", SqliteType.Text, sample.Node);
+            AddTime(p, "taken_at", sample.TakenAt);
+            Add(p, "cpu", SqliteType.Real, sample.Cpu);
+            Add(p, "working_set", SqliteType.Integer, sample.WorkingSet);
+            Add(p, "gc_heap", SqliteType.Integer, sample.GcHeap);
+            Add(p, "thread_pool_queue", SqliteType.Integer, sample.ThreadPoolQueue);
+            Add(p, "in_flight", SqliteType.Integer, sample.InFlight);
+            Add(p, "concurrency", SqliteType.Integer, sample.Concurrency);
+            Add(p, "worker_utilisation", SqliteType.Real, sample.WorkerUtilisation);
+            return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetNodeSamples, connection);
+            AddTime(command.Parameters, "since", since);
+            return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>One delete in a write transaction, which no other write can interleave with.</remarks>
+    public Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+        return WriteAsync(async scope =>
+        {
+            await using var command = scope.Command(_sql.RemoveNodeSamples);
+            AddTime(command.Parameters, "before", before);
+            Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
+            return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        }, ct);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One write transaction: the parent's state is read, the continuation's state decided from it, and its unique key
     /// by the unique index, as <see cref="CreateJobAsync"/> decides it; no finish of the parent can come between.
@@ -2736,6 +2787,20 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
         ExpiresAt = ReadOptionalTime(reader, 5),
         State = (ApiKeyState)reader.GetInt32(6),
         Dashboard = reader.GetString(7),
+    };
+
+    /// <summary>Reads a node sample in the column order of <see cref="SqliteStoreSql.GetNodeSamples"/>.</summary>
+    private static NodeSample ReadNodeSample(SqliteDataReader reader) => new()
+    {
+        Node = reader.GetString(0),
+        TakenAt = ReadTime(reader, 1),
+        Cpu = reader.GetDouble(2),
+        WorkingSet = reader.GetInt64(3),
+        GcHeap = reader.GetInt64(4),
+        ThreadPoolQueue = reader.GetInt64(5),
+        InFlight = reader.GetInt32(6),
+        Concurrency = reader.IsDBNull(7) ? null : reader.GetInt32(7),
+        WorkerUtilisation = reader.IsDBNull(8) ? null : reader.GetDouble(8),
     };
 
     /// <summary>

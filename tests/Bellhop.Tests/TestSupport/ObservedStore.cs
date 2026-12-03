@@ -1524,6 +1524,14 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) =>
         ApiKeyFailure is { } failure ? Task.FromException<int>(failure) : CallAsync(() => inner.ExpireApiKeysAsync(now, ct), null);
 
+    public Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct) => inner.WriteNodeSampleAsync(sample, ct);
+
+    public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct) =>
+        CallAsync(() => inner.GetNodeSamplesAsync(since, ct), null);
+
+    public Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct) =>
+        CallAsync(() => inner.RemoveNodeSamplesAsync(before, maxCount, ct), null);
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         AfterControlAsync(CallAsync(() => inner.SetConcurrencyKeyMaxAsync(key, max, ct), null));
 

@@ -16,9 +16,9 @@ namespace Bellhop.PostgreSql;
 /// </para>
 /// <para>
 /// The namespace is the parameter <c>@namespace</c>, which the store gives every command, so one text serves every
-/// namespace. Jobs, batches, index entries, recurring jobs with their occurrences, outcomes and misses, nodes and
-/// dashboard API keys are read and written within it; queues, the maintenance pause and throttles are the whole
-/// store's, so a queue's limit and a concurrency key's Max count the processing jobs of every namespace.
+/// namespace. Jobs, batches, index entries, recurring jobs with their occurrences, outcomes and misses, nodes, their
+/// samples and dashboard API keys are read and written within it; queues, the maintenance pause and throttles are the
+/// whole store's, so a queue's limit and a concurrency key's Max count the processing jobs of every namespace.
 /// </para>
 /// </remarks>
 internal sealed class StoreSql
@@ -56,6 +56,10 @@ internal sealed class StoreSql
 
     /// <summary>The API key columns in the order <see cref="PostgreSqlJobStore"/> reads them.</summary>
     private const string ApiKeyColumns = "name, scope, key_hash, created_by, created_at, expires_at, state, dashboard";
+
+    /// <summary>The node sample columns in the order <see cref="PostgreSqlJobStore"/> reads them.</summary>
+    private const string NodeSampleColumns =
+        "node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation";
 
     /// <summary>
     /// The clock the throttle rules judge by, a CTE named clock: the statement's time, and the same in microseconds since
@@ -1736,6 +1740,32 @@ internal sealed class StoreSql
             UPDATE {s}.api_keys SET state = {Number(ApiKeyState.Expired)}
             WHERE namespace = @namespace AND state = {activeKey} AND expires_at <= @now
             """;
+
+        // The primary key is the only constraint, so the insert gives way to a stored sample of the node and time alone.
+        WriteNodeSample = $"""
+            INSERT INTO {s}.node_samples
+                (namespace, node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation)
+            VALUES (@namespace, @node, @taken_at, @cpu, @working_set, @gc_heap, @thread_pool_queue, @in_flight, @concurrency, @worker_utilisation)
+            ON CONFLICT DO NOTHING
+            """;
+
+        GetNodeSamples = $"""
+            SELECT {NodeSampleColumns} FROM {s}.node_samples
+            WHERE namespace = @namespace AND taken_at >= @since
+            ORDER BY node, taken_at
+            """;
+
+        // The samples are locked oldest first, passing over the ones a concurrent removal holds, so of removals at once
+        // each deletes its own and counts only those. A sample is never updated, so its ctid names it until it is deleted.
+        RemoveNodeSamples = $"""
+            DELETE FROM {s}.node_samples
+            WHERE ctid = ANY(ARRAY(
+                SELECT ctid FROM {s}.node_samples
+                WHERE namespace = @namespace AND taken_at < @before
+                ORDER BY taken_at
+                LIMIT @max_count
+                FOR UPDATE SKIP LOCKED))
+            """;
     }
 
     /// <summary>The table that holds the schema version, for a check that it exists.</summary>
@@ -1979,6 +2009,15 @@ internal sealed class StoreSql
 
     /// <summary>Marks the namespace's active API keys whose expiry is at or before <c>@now</c> expired; the rows affected count them.</summary>
     public string ExpireApiKeys { get; }
+
+    /// <summary>Stores a node sample unless the namespace holds one of its node and time; nothing else changes.</summary>
+    public string WriteNodeSample { get; }
+
+    /// <summary>The namespace's samples taken at or after <c>@since</c>, in <see cref="NodeSampleColumns"/>, by node in byte order and then time.</summary>
+    public string GetNodeSamples { get; }
+
+    /// <summary>Removes up to <c>@max_count</c> of the namespace's samples taken before <c>@before</c>; the rows affected count them.</summary>
+    public string RemoveNodeSamples { get; }
 
     /// <summary>
     /// The job columns in the order <see cref="PostgreSqlJobStore"/> reads them, <see cref="JobColumnCount"/> of them;

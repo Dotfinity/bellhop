@@ -55,6 +55,12 @@ public sealed class ConformanceMutationTests
     public Task ARevokeThatIgnoresTheState_FailsTheApiKeySuite() =>
         BrokenStoreFailsAsync(inner => new StatelessRevokeStore(inner), typeof(ApiKeyConformance));
 
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-343")]
+    public Task ASampleRemovalThatIgnoresItsTime_FailsTheNodeSampleSuite() =>
+        BrokenStoreFailsAsync(inner => new AgelessSampleRemovalStore(inner), typeof(NodeSampleConformance));
+
     private static async Task BrokenStoreFailsAsync(Func<IJobStore, IJobStore> broken, params Type[] suites)
     {
         var sound = await ConformanceRun.RunAsync(suites, inner => new ForwardingJobStore(inner));

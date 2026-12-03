@@ -57,6 +57,8 @@ public sealed class KeyLayoutTests
     [InlineData("<prefix>{_shared}{<namespace>}:api-keys", "hash", "field a key's hash")]
     [InlineData("<prefix>{_shared}{<namespace>}:api-key-names", "hash", "value its key hash")]
     [InlineData("<prefix>{_shared}{<namespace>}:api-keys:expiring", "sorted set", "score: the expiry")]
+    [InlineData("<prefix>{_shared}{<namespace>}:node-samples", "hash", "field a sample's name")]
+    [InlineData("<prefix>{_shared}{<namespace>}:node-samples:by-time", "sorted set", "score: when each was taken")]
     public void Document_LaysOutEveryStructureOfTheDataModel_WithItsTypeAndScore(string pattern, string type, string holds)
     {
         var row = Layout.Patterns.Should().ContainSingle(p => p.Pattern == pattern).Subject;
@@ -94,6 +96,8 @@ public sealed class KeyLayoutTests
         Layout.Match(keys.ApiKeys.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:api-keys");
         Layout.Match(keys.ApiKeyNames.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:api-key-names");
         Layout.Match(keys.ExpiringApiKeys.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:api-keys:expiring");
+        Layout.Match(keys.NodeSamples.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:node-samples");
+        Layout.Match(keys.NodeSampleTimes.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:node-samples:by-time");
     }
 
     [Theory]

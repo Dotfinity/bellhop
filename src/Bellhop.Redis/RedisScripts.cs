@@ -170,6 +170,12 @@ internal static class RedisScripts
     /// <summary>Marks Expired every Active dashboard API key whose expiry has come.</summary>
     public static RedisScript ExpireApiKeys { get; } = Load("expire-api-keys");
 
+    /// <summary>Stores a node sample's record unless the namespace holds one of its node and time.</summary>
+    public static RedisScript WriteNodeSample { get; } = Load("write-node-sample");
+
+    /// <summary>Removes the oldest node samples taken before a time, up to a count.</summary>
+    public static RedisScript RemoveNodeSamples { get; } = Load("remove-node-samples");
+
     /// <summary>Every script, for the checks that read them all.</summary>
     public static ImmutableArray<RedisScript> All { get; } =
     [
@@ -177,6 +183,7 @@ internal static class RedisScripts
         EnqueueJobs, MarkUnroutable, SetProcessingControl, SetThrottle, RecordHeartbeat, RecordNodeStopped, AppendJobLog, SetJobProgress,
         SetIndexEntry, AddJobTag, CountJobs, WriteRecurring, DecideOccurrences, RemoveMisses, NotificationLease, PublishNotificationRules,
         WriteNotificationDelivery, EvaluateNotificationRule, Generation, ResetRecord, RecreateRun, CreateApiKey, RevokeApiKey, ExpireApiKeys,
+        WriteNodeSample, RemoveNodeSamples,
     ];
 
     private static RedisScript Load(string name, bool spansStoreWideKeys = false, params string[] parts)

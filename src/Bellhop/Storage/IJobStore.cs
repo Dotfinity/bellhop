@@ -2131,4 +2131,47 @@ public interface IJobStore : IJobIndex
     /// <returns>How many keys the call marked.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
     Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct);
+
+    /// <summary>
+    /// Stores a node's metrics sample in the store's namespace, exactly as given, as one write. A sample with the node and
+    /// <see cref="NodeSample.TakenAt"/>, at the store's time resolution, of one already stored changes nothing, so a
+    /// write that is retried never stores a sample twice. Nothing else changes, so the call costs the same however many
+    /// jobs and samples the store holds.
+    /// </summary>
+    /// <param name="sample">The sample.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="sample"/> or its node is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// The node id is not one every store can keep, or only one of the worker's figures is given (<see cref="NodeSample"/>).
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">A figure is out of its range (<see cref="NodeSample"/>).</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct);
+
+    /// <summary>
+    /// Reads the metrics samples of the store's namespace taken at or after <paramref name="since"/>, of every node,
+    /// ordered by node id, compared ordinally, and then by <see cref="NodeSample.TakenAt"/>. Changes nothing.
+    /// </summary>
+    /// <param name="since">The earliest time a sample returned was taken, judged against the time each node gave it.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>The samples, each as written, its time at the store's resolution; empty when there are none.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct);
+
+    /// <summary>
+    /// Removes up to <paramref name="maxCount"/> metrics samples of the store's namespace taken before
+    /// <paramref name="before"/>, and changes nothing else.
+    /// </summary>
+    /// <remarks>
+    /// Callers on any number of nodes at once remove each such sample once, and never one taken at or after
+    /// <paramref name="before"/>. A call that fails or is cancelled after it started may have removed some samples;
+    /// calling again removes the rest. Which old samples a call removes first is the store's choice.
+    /// </remarks>
+    /// <param name="before">The time the samples removed were taken before, judged against the time each node gave it.</param>
+    /// <param name="maxCount">The most samples to remove, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>How many samples the call removed; fewer than <paramref name="maxCount"/>, possibly none, when no more were that old.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct);
 }

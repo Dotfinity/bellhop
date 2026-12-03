@@ -610,4 +610,22 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         Called(nameof(ExpireApiKeysAsync));
         return Inner.ExpireApiKeysAsync(now, ct);
     }
+
+    public virtual Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct)
+    {
+        Called(nameof(WriteNodeSampleAsync));
+        return Inner.WriteNodeSampleAsync(sample, ct);
+    }
+
+    public virtual Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
+    {
+        Called(nameof(GetNodeSamplesAsync));
+        return Inner.GetNodeSamplesAsync(since, ct);
+    }
+
+    public virtual Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct)
+    {
+        Called(nameof(RemoveNodeSamplesAsync));
+        return Inner.RemoveNodeSamplesAsync(before, maxCount, ct);
+    }
 }

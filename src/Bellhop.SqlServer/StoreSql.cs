@@ -16,9 +16,9 @@ namespace Bellhop.SqlServer;
 /// </para>
 /// <para>
 /// The namespace is the parameter <c>@namespace</c>, which the store gives every command, so one text serves every
-/// namespace. Jobs, batches, index entries, recurring jobs with their occurrences, outcomes and misses, nodes and API
-/// keys are read and written within it; queues, the maintenance pause and throttles are the whole store's, so a queue's
-/// limit and a concurrency key's Max count the processing jobs of every namespace.
+/// namespace. Jobs, batches, index entries, recurring jobs with their occurrences, outcomes and misses, nodes, their
+/// samples and API keys are read and written within it; queues, the maintenance pause and throttles are the whole
+/// store's, so a queue's limit and a concurrency key's Max count the processing jobs of every namespace.
 /// </para>
 /// <para>
 /// The columns <c>key</c>, <c>rule</c> and <c>trigger</c> are reserved words in T-SQL, so every statement quotes them
@@ -1925,6 +1925,42 @@ internal sealed class StoreSql
             WHERE namespace = @namespace AND state = {activeKey} AND expires_at <= @now
             """;
 
+        var nodeSampleColumns = "node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation";
+
+        // The read of the node and time holds a key-range update lock until the insert, so of writes racing with one node
+        // and time the first stores its sample and the others then find it. The primary key turns away anything still
+        // getting past it with a duplicate-key error, which only a sample already stored can raise here.
+        WriteNodeSample = $"""
+            BEGIN TRY
+                INSERT INTO {s}.node_samples
+                    (namespace, node, taken_at, cpu, working_set, gc_heap, thread_pool_queue, in_flight, concurrency, worker_utilisation)
+                SELECT @namespace, @node, @taken_at, @cpu, @working_set, @gc_heap, @thread_pool_queue, @in_flight, @concurrency, @worker_utilisation
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM {s}.node_samples WITH (UPDLOCK, HOLDLOCK)
+                    WHERE namespace = @namespace AND node = @node AND taken_at = @taken_at);
+            END TRY
+            BEGIN CATCH
+                IF ERROR_NUMBER() NOT IN (2601, 2627)
+                    THROW;
+            END CATCH;
+            """;
+
+        GetNodeSamples = $"""
+            SELECT {nodeSampleColumns} FROM {s}.node_samples
+            WHERE namespace = @namespace AND taken_at >= @since
+            ORDER BY node, taken_at
+            """;
+
+        // The oldest samples are locked as they are read, passing over the ones a concurrent removal holds, so of removals
+        // at once each deletes its own and counts only those.
+        RemoveNodeSamples = $"""
+            WITH oldest AS (
+                SELECT TOP (@max_count) taken_at FROM {s}.node_samples WITH (UPDLOCK, READPAST, ROWLOCK)
+                WHERE namespace = @namespace AND taken_at < @before
+                ORDER BY taken_at)
+            DELETE FROM oldest
+            """;
+
         // The parked jobs are locked as they are read, skipping any another session holds, oldest first; their enqueue
         // orders are one range of the sequence, drawn in that order.
         ReturnUnroutableJobs = $"""
@@ -2537,6 +2573,15 @@ internal sealed class StoreSql
 
     /// <summary>Marks the namespace's active API keys whose expiry is at or before <c>@now</c> expired, in one statement.</summary>
     public string ExpireApiKeys { get; }
+
+    /// <summary>Stores a node sample unless the namespace holds one of its node and time; nothing else changes.</summary>
+    public string WriteNodeSample { get; }
+
+    /// <summary>The namespace's samples taken at or after <c>@since</c>, by node in the binary collation and then time.</summary>
+    public string GetNodeSamples { get; }
+
+    /// <summary>Removes up to <c>@max_count</c> of the namespace's samples taken before <c>@before</c>; the rows affected count them.</summary>
+    public string RemoveNodeSamples { get; }
 
     public string ReturnUnroutableJobs { get; }
 

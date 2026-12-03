@@ -21,9 +21,9 @@ public sealed class SchemaMigrationTests
 
         schema.Should().Be(new StoreSchema(
             0,
-            2,
+            3,
             "BellhopSchema.GetScript(\"sqlite\", fromVersion: 0, tablePrefix: \"orders_jobs\") in the Bellhop.Sqlite package",
-            minimumVersion: 2));
+            minimumVersion: 3));
         (await db.SnapshotAsync()).Should().BeEmpty("reading the version creates nothing");
     }
 
@@ -37,12 +37,12 @@ public sealed class SchemaMigrationTests
 
         var applied = await store.MigrateAsync(Ct);
 
-        applied.Select(m => m.Version).Should().Equal(1, 2);
+        applied.Select(m => m.Version).Should().Equal(1, 2, 3);
         applied.Should().OnlyContain(m => !string.IsNullOrWhiteSpace(m.Description));
         var schema = await store.GetSchemaAsync(Ct);
-        (schema.StoredVersion, schema.ExpectedVersion, schema.MinimumVersion).Should().Be((2, 2, 2));
-        schema.MigrationScript.Should().Contain("fromVersion: 2, tablePrefix: \"bellhop\"");
-        (await db.SnapshotAsync()).Should().Contain("state version=2 maintenance=0");
+        (schema.StoredVersion, schema.ExpectedVersion, schema.MinimumVersion).Should().Be((3, 3, 3));
+        schema.MigrationScript.Should().Contain("fromVersion: 3, tablePrefix: \"bellhop\"");
+        (await db.SnapshotAsync()).Should().Contain("state version=3 maintenance=0");
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public sealed class SchemaMigrationTests
                 "bellhop_store_state", "bellhop_counters", "bellhop_jobs", "bellhop_job_transitions", "bellhop_job_index",
                 "bellhop_job_log_lines", "bellhop_batches", "bellhop_queues", "bellhop_throttles", "bellhop_nodes",
                 "bellhop_recurring_jobs", "bellhop_recurring_occurrences", "bellhop_notification_lease",
-                "bellhop_notification_deliveries", "bellhop_jobs_unique_key", "bellhop_api_keys",
+                "bellhop_notification_deliveries", "bellhop_jobs_unique_key", "bellhop_api_keys", "bellhop_node_samples",
             ]);
     }
 
@@ -91,10 +91,10 @@ public sealed class SchemaMigrationTests
 
         var applied = await db.CreateStore(o => o.TablePrefix = "orders").MigrateAsync(Ct);
 
-        applied.Select(m => m.Version).Should().Equal([1, 2], "the version is read from the prefix's own tables");
+        applied.Select(m => m.Version).Should().Equal([1, 2, 3], "the version is read from the prefix's own tables");
         (await db.SnapshotAsync()).Where(l => !l.Contains(" orders_", StringComparison.Ordinal))
             .Should().Equal(before, "the bellhop tables are untouched");
-        (await first.GetSchemaAsync(Ct)).StoredVersion.Should().Be(2);
+        (await first.GetSchemaAsync(Ct)).StoredVersion.Should().Be(3);
     }
 
     [Fact]

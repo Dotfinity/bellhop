@@ -281,6 +281,13 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) => Record<int>(nameof(ExpireApiKeysAsync));
 
+    public Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct) => Record<bool>(nameof(WriteNodeSampleAsync));
+
+    public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct) =>
+        Record<IReadOnlyList<NodeSample>>(nameof(GetNodeSamplesAsync));
+
+    public Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct) => Record<int>(nameof(RemoveNodeSamplesAsync));
+
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) => Record<bool>(nameof(SetConcurrencyKeyMaxAsync));
 
     public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct) => Record<bool>(nameof(SetRateLimitAsync));

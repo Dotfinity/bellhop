@@ -27,8 +27,8 @@ namespace Bellhop.PostgreSql;
 /// <para>
 /// A store works in the namespace it was created for (<see cref="BellhopOptions.Namespace"/>), which every statement
 /// takes as a parameter: it sees, claims and changes only that namespace's jobs, batches, index entries, recurring
-/// jobs and dashboard API keys, and judges only its nodes. Another namespace's job id answers as an id never created.
-/// Queues, the maintenance pause, throttles, alerts and the notification channel are the whole schema's. Job ids are
+/// jobs, dashboard API keys and node samples, and judges only its nodes. Another namespace's job id answers as an id
+/// never created. Queues, the maintenance pause, throttles, alerts and the notification channel are the whole schema's. Job ids are
 /// unique across the schema, and so are recurring job names. An index entry is for one of the namespace's own jobs:
 /// entries are keyed by index, value and job id across the schema, so one added for another namespace's job id is not
 /// supported.
@@ -216,8 +216,9 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         // progress columns of 0015. Every alerts pass evaluates its rules on 0016's tables, every heartbeat clears 0016's
         // stop mark and every failed attempt writes 0016's attempt number, so on 15 a node would fail its heartbeats,
         // failures and checks. A dashboard that requires API keys reads 0017's table on every request with a key, so on
-        // 16 it would fail each one.
-        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 17);
+        // 16 it would fail each one. Every running node writes a sample to 0018's table every interval, so on 17 each of
+        // its samples would fail.
+        return new StoreSchema(stored, EmbeddedMigrations.ExpectedVersion, script, minimumVersion: 18);
     }
 
     /// <inheritdoc/>
@@ -1877,6 +1878,56 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
 
     /// <inheritdoc/>
     /// <remarks>
+    /// One insert that does nothing when the namespace holds a sample of the node and time, the table's primary key: it
+    /// waits for a concurrent insert of them to commit and then gives way. The time is kept at microseconds, truncated.
+    /// </remarks>
+    public async Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct)
+    {
+        NodeSample.Validate(sample, nameof(sample));
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = Command(_sql.WriteNodeSample);
+        var p = command.Parameters;
+        Add(p, "node", NpgsqlDbType.Text, sample.Node);
+        Add(p, "taken_at", NpgsqlDbType.TimestampTz, sample.TakenAt.ToUniversalTime());
+        Add(p, "cpu", NpgsqlDbType.Double, sample.Cpu);
+        Add(p, "working_set", NpgsqlDbType.Bigint, sample.WorkingSet);
+        Add(p, "gc_heap", NpgsqlDbType.Bigint, sample.GcHeap);
+        Add(p, "thread_pool_queue", NpgsqlDbType.Bigint, sample.ThreadPoolQueue);
+        Add(p, "in_flight", NpgsqlDbType.Integer, sample.InFlight);
+        Add(p, "concurrency", NpgsqlDbType.Integer, sample.Concurrency);
+        Add(p, "worker_utilisation", NpgsqlDbType.Double, sample.WorkerUtilisation);
+        await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks><paramref name="since"/> is compared at microseconds, truncated, as the times are kept.</remarks>
+    public async Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        await using var command = Command(_sql.GetNodeSamples);
+        Add(command.Parameters, "since", NpgsqlDbType.TimestampTz, since.ToUniversalTime());
+        return await ReadAllAsync(command, ReadNodeSample, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One delete of the oldest samples it locks, passing over those a concurrent removal holds, so callers on any nodes
+    /// remove disjoint samples. <paramref name="before"/> is compared at microseconds, truncated, as the times are kept.
+    /// </remarks>
+    public async Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = Command(_sql.RemoveNodeSamples);
+        Add(command.Parameters, "before", NpgsqlDbType.TimestampTz, before.ToUniversalTime());
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
     /// One transaction. It first locks the parent FOR SHARE, with its ancestors while they are awaiting continuations,
     /// root first: a finish, cancel, delete or removal of any of them waits for the add to commit, and the parent's state
     /// cannot change before it does. The continuation's state is then decided from the parent's locked state, and its
@@ -3061,6 +3112,20 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
         ExpiresAt = ReadTime(reader, 5),
         State = (ApiKeyState)reader.GetInt32(6),
         Dashboard = reader.GetString(7),
+    };
+
+    /// <summary>Reads a node sample from the columns <see cref="StoreSql"/> lists for one.</summary>
+    private static NodeSample ReadNodeSample(NpgsqlDataReader reader) => new()
+    {
+        Node = reader.GetString(0),
+        TakenAt = reader.GetFieldValue<DateTimeOffset>(1),
+        Cpu = reader.GetDouble(2),
+        WorkingSet = reader.GetInt64(3),
+        GcHeap = reader.GetInt64(4),
+        ThreadPoolQueue = reader.GetInt64(5),
+        InFlight = reader.GetInt32(6),
+        Concurrency = reader.IsDBNull(7) ? null : reader.GetInt32(7),
+        WorkerUtilisation = reader.IsDBNull(8) ? null : reader.GetDouble(8),
     };
 
     private static IReadOnlyDictionary<string, string> ReadParameters(string json)

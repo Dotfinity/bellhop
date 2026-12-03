@@ -239,6 +239,12 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             (db, p) => ApiKeyAsync(db, p, "2" + ActiveRecord[1..], expiring: false), ApiKeyKeys, ["ci"], "not-active"),
         ["expire-api-keys, an active key at its expiry"] = (RedisScripts.ExpireApiKeys, ActiveApiKey, [ApiKeyKeys[0], ApiKeyKeys[2]], [Expiry], "1"),
         ["expire-api-keys, an active key before its expiry"] = (RedisScripts.ExpireApiKeys, ActiveApiKey, [ApiKeyKeys[0], ApiKeyKeys[2]], ["1796279455999999"], "0"),
+        ["write-node-sample, a new node and time"] = (RedisScripts.WriteNodeSample, (_, _) => Task.CompletedTask,
+            NodeSampleKeys, [SampleName, SampleTime, SampleRecord], "1"),
+        ["write-node-sample, a node and time held"] = (RedisScripts.WriteNodeSample, NodeSampleAsync,
+            NodeSampleKeys, [SampleName, SampleTime, "4598175219545276416:1:1:0:0::"], "0"),
+        ["remove-node-samples, a sample before the time"] = (RedisScripts.RemoveNodeSamples, NodeSampleAsync, NodeSampleKeys, ["1796279456000001", "500"], "1"),
+        ["remove-node-samples, a sample at the time"] = (RedisScripts.RemoveNodeSamples, NodeSampleAsync, NodeSampleKeys, [SampleTime, "500"], "0"),
         ["append-job-log, lines past the limit of a held job"] = (RedisScripts.AppendJobLog, ProcessingJob, [Job1, Job1 + ":log"],
             [Token1, "10", "", "2", "4", "4:line", "8", "8:too long"], "TRUNCATED"),
         ["append-job-log, a run that does not hold the job"] = (RedisScripts.AppendJobLog, ProcessingJob, [Job1, Job1 + ":log"],
@@ -348,6 +354,23 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
 
     // An Active operate key named ci, created a day before its expiry by a creator whose name holds a colon.
     private const string ActiveRecord = "0:1:1796193056000000:" + Expiry + ":ci:basic:operator";
+
+    private const string SampleTime = "1796279456000000";
+
+    // A sample of a node whose id holds a colon, as write-node-sample names it: its time, then its node.
+    private const string SampleName = SampleTime + ":node:1";
+
+    // A share of 0.5 as its double's bits, 4 jobs in flight of a concurrency of 8, and a utilisation of 0.5.
+    private const string SampleRecord = "4602678819172646912:210000000:64000000:2:4:8:4602678819172646912";
+
+    private static string[] NodeSampleKeys => ["{_shared}{default}:node-samples", "{_shared}{default}:node-samples:by-time"];
+
+    // The sample as write-node-sample writes it.
+    private static async Task NodeSampleAsync(IDatabase db, string prefix)
+    {
+        await db.HashSetAsync(prefix + NodeSampleKeys[0], SampleName, SampleRecord);
+        await db.SortedSetAddAsync(prefix + NodeSampleKeys[1], SampleName, double.Parse(SampleTime, CultureInfo.InvariantCulture));
+    }
 
     private static string[] ApiKeyKeys => ["{_shared}{default}:api-keys", "{_shared}{default}:api-key-names", "{_shared}{default}:api-keys:expiring"];
 
