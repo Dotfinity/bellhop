@@ -1,4 +1,6 @@
+using System.Collections;
 using System.ComponentModel.DataAnnotations;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Bellhop.Attributes;
@@ -121,6 +123,66 @@ public sealed record Faulty([Throwing] string Ruled) : IJob
     public string Broken => Ruled.Length >= 0 ? throw new InvalidOperationException("The getter of a payload member failed.") : Ruled;
 }
 
+/// <summary>A job whose rule cannot even be made: its attribute's constructor throws.</summary>
+[JobName(StoredName)]
+public sealed record ExplodingRule([Exploding] string Name) : IJob
+{
+    public const string StoredName = "reports.exploding-rule";
+}
+
+/// <summary>A link of a chain as long as a test makes it.</summary>
+public sealed class ChainLink
+{
+    public ChainLink? Next { get; set; }
+}
+
+/// <summary>A link whose next link is a new one on every read, so the chain never ends.</summary>
+public sealed class EndlessLink
+{
+    // Kept private, so the link has one member for the validator to walk.
+    private readonly int _depth;
+
+    public EndlessLink()
+    {
+    }
+
+    private EndlessLink(int depth) => _depth = depth;
+
+    public EndlessLink Next => new(_depth + 1);
+}
+
+/// <summary>An object that may refer to itself, with a rule of its own.</summary>
+public sealed class SelfLink
+{
+    public SelfLink? Self { get; set; }
+
+    [Range(1, 10)]
+    public int Count { get; set; }
+}
+
+/// <summary>A payload whose dictionary may be one that is not a non-generic IDictionary.</summary>
+public sealed record LineHolder(IReadOnlyDictionary<string, ReportLine> Lines);
+
+/// <summary>A read-only dictionary of lines that implements no non-generic IDictionary.</summary>
+public sealed class LineDictionary(Dictionary<string, ReportLine> lines) : IReadOnlyDictionary<string, ReportLine>
+{
+    public int Count => lines.Count;
+
+    public IEnumerable<string> Keys => lines.Keys;
+
+    public IEnumerable<ReportLine> Values => lines.Values;
+
+    public ReportLine this[string key] => lines[key];
+
+    public bool ContainsKey(string key) => lines.ContainsKey(key);
+
+    public bool TryGetValue(string key, [MaybeNullWhen(false)] out ReportLine value) => lines.TryGetValue(key, out value);
+
+    public IEnumerator<KeyValuePair<string, ReportLine>> GetEnumerator() => lines.GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
 /// <summary>Refuses a value that starts with "bad", quoting it in its own message.</summary>
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
 public sealed class QuotingAttribute : ValidationAttribute
@@ -136,6 +198,13 @@ public sealed class QuotingAttribute : ValidationAttribute
             : ValidationResult.Success;
 }
 
+/// <summary>A rule whose constructor throws, so reading the attributes of its member throws.</summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class ExplodingAttribute : ValidationAttribute
+{
+    public ExplodingAttribute() => throw new InvalidOperationException("The rule could not be made.");
+}
+
 /// <summary>A rule that fails to run.</summary>
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
 public sealed class ThrowingAttribute : ValidationAttribute
@@ -148,6 +217,10 @@ public sealed class ThrowingAttribute : ValidationAttribute
 [JsonSerializable(typeof(LaunchForm))]
 [JsonSerializable(typeof(QuotedSecret))]
 [JsonSerializable(typeof(DefaultedSecret))]
+[JsonSerializable(typeof(ChainLink))]
+[JsonSerializable(typeof(EndlessLink))]
+[JsonSerializable(typeof(SelfLink))]
+[JsonSerializable(typeof(LineHolder))]
 [JsonSerializable(typeof(Faulty))]
 [JsonSerializable(typeof(string))]
 internal sealed partial class LaunchPayloadContext : JsonSerializerContext;

@@ -112,6 +112,62 @@ public sealed class LaunchPayloadValidatorTests
     [Theory]
     [MemberData(nameof(Kinds))]
     [Trait("Req", "REQ-319")]
+    public void AValueNestedPastTheDepthLimit_IsRefusedAtItsPath_RatherThanAcceptedUnchecked(string kind)
+    {
+        var root = new ChainLink();
+        var last = root;
+        for (var i = 0; i < LaunchPayloadValidator.MaxDepth + 5; i++)
+        {
+            last.Next = new ChainLink();
+            last = last.Next;
+        }
+
+        var errors = Validator(kind).Validate(root, typeof(ChainLink));
+
+        var error = errors.Should().ContainSingle().Subject;
+        error.Key.Should().Be(string.Join(".", Enumerable.Repeat("next", LaunchPayloadValidator.MaxDepth + 1)));
+        error.Value.Should().Equal(LaunchPayloadValidator.TooDeep);
+    }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    [Trait("Req", "REQ-319")]
+    public void AGetterThatMakesANewObjectOnEveryRead_EndsAtTheDepthLimit_WithAnError(string kind)
+    {
+        var errors = Validator(kind).Validate(new EndlessLink(), typeof(EndlessLink));
+
+        errors.Should().ContainSingle().Which.Value.Should().Equal(LaunchPayloadValidator.TooDeep);
+    }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    [Trait("Req", "REQ-319")]
+    public void AnObjectThatRefersToItself_IsCheckedOnce(string kind)
+    {
+        var self = new SelfLink { Count = 0 };
+        self.Self = self;
+
+        var errors = Validator(kind).Validate(self, typeof(SelfLink));
+
+        errors.Keys.Should().Equal(["count"], "the object met again is the one being checked");
+    }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    [Trait("Req", "REQ-319")]
+    public void ADictionaryThatIsNotANonGenericIDictionary_IsRefusedAtItsPath_RatherThanSkipped(string kind)
+    {
+        var lines = new LineDictionary(new Dictionary<string, ReportLine> { ["east"] = new() { Label = "East", Quantity = 0 } });
+
+        var errors = Validator(kind).Validate(new LineHolder(lines), typeof(LineHolder));
+
+        var error = errors.Should().ContainSingle("a line breaks its rule, but no value of this dictionary can be read").Subject;
+        (error.Key, error.Value.Single()).Should().Be(("lines", LaunchPayloadValidator.Unreadable));
+    }
+
+    [Theory]
+    [MemberData(nameof(Kinds))]
+    [Trait("Req", "REQ-319")]
     public void AValueThatCannotBeRead_IsPlacedAtItsFieldsPath_StoppingBeforeADictionarysKey(string kind)
     {
         var validator = Validator(kind);

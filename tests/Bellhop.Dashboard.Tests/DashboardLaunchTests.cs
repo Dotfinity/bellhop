@@ -403,6 +403,22 @@ public sealed class DashboardLaunchTests
     }
 
     [Fact]
+    [Trait("Req", "REQ-319")]
+    public async Task ARuleThatCannotBeChecked_RefusesTheLaunchWithAFixedText_AndLogsTheExceptionsType()
+    {
+        await using var app = await StartAsync(configure: b => b.AddJob<ExplodingRule, NoopHandler<ExplodingRule>>());
+
+        var (status, problem) = await LaunchAsync(app, Now(ExplodingRule.StoredName, """{"name":"Quarterly"}"""));
+
+        (status, problem.GetProperty("detail").GetString()).Should().Be((HttpStatusCode.BadRequest, DashboardLaunches.PayloadUncheckable));
+        var warning = app.App.Logged("DashboardLaunchPayloadFailed").Should().ContainSingle().Subject;
+        warning.Value("JobName").Should().Be(ExplodingRule.StoredName);
+        warning.Exception.Should().BeNull();
+        app.App.Logged("DashboardLaunchPayloadFailedDetail").Should().ContainSingle().Which.Exception.Should().NotBeNull();
+        (await app.Memory.QueryJobsAsync(new JobQuery(), new JobIndexPage(10), Ct)).Should().BeEmpty();
+    }
+
+    [Fact]
     [Trait("Req", "REQ-320")]
     public async Task ALaunchTheCoreRefusesAsNotValid_Is400WithAFixedText_AndTheRefusalIsLoggedWithTheCoresException()
     {

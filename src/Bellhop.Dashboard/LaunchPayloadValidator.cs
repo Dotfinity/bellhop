@@ -20,7 +20,8 @@ namespace Bellhop.Dashboard;
 /// It walks the payload through the same System.Text.Json metadata the schema comes from, which needs no reflection of its
 /// own, and calls each attribute with a <see cref="ValidationContext"/> made without reflection. Without metadata nothing
 /// is checked beyond what reading the payload checks. Rules on a type rather than a member, and
-/// <see cref="IValidatableObject"/>, are not run.
+/// <see cref="IValidatableObject"/>, are not run. A value the walk cannot reach, deeper than <see cref="MaxDepth"/> or
+/// in a dictionary that is not an <see cref="IDictionary"/>, is an error at its path rather than skipped.
 /// </para>
 /// <para>
 /// An error never quotes a value, whether or not its member is [Sensitive]: its message is the attribute's template
@@ -30,12 +31,17 @@ namespace Bellhop.Dashboard;
 /// </remarks>
 internal sealed class LaunchPayloadValidator(JsonSerializerOptions? options)
 {
-    /// <summary>How deep the walk goes: as deep as System.Text.Json reads by default, so deeper values were not sent.</summary>
+    /// <summary>
+    /// How deep the walk goes: as deep as System.Text.Json reads by default, so only a getter makes deeper values, which
+    /// are refused.
+    /// </summary>
     public const int MaxDepth = 64;
 
     public const string AttributeFailed = "This field's validation rule failed to run, so the value was not accepted.";
 
     public const string Unreadable = "This field could not be read to check it, so the value was not accepted.";
+
+    public const string TooDeep = "This field is nested deeper than its validation rules are checked, so the value was not accepted.";
 
     /// <summary>The errors of <paramref name="payload"/>, a <paramref name="jobType"/>, by path; empty when it passes.</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>> Validate(object payload, Type jobType)
@@ -118,8 +124,15 @@ internal sealed class LaunchPayloadValidator(JsonSerializerOptions? options)
 
     private void Walk(object instance, JsonTypeInfo info, Place place, int depth, HashSet<object> visiting, Dictionary<string, List<string>> errors)
     {
-        // A getter may make a new object on every call; deserialized values end long before this.
-        if (depth > MaxDepth || (!instance.GetType().IsValueType && !visiting.Add(instance)))
+        // Deserialized values end long before this, but a getter may make a new object on every call.
+        if (depth > MaxDepth)
+        {
+            Add(errors, place.Path, TooDeep);
+            return;
+        }
+
+        // An object met again on the way down is being checked already.
+        if (!instance.GetType().IsValueType && !visiting.Add(instance))
         {
             return;
         }
@@ -159,6 +172,10 @@ internal sealed class LaunchPayloadValidator(JsonSerializerOptions? options)
                     }
                 }
 
+                break;
+            case JsonTypeInfoKind.Dictionary:
+                // Without reflection only a non-generic IDictionary gives its values, so another's cannot be checked.
+                Add(errors, place.Path, Unreadable);
                 break;
         }
 

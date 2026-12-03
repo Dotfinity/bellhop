@@ -68,6 +68,9 @@ internal sealed class DashboardLaunches(
 
     public const string PayloadInvalid = "The payload does not pass the job type's validation rules, so nothing was created; see errors.";
 
+    public const string PayloadUncheckable =
+        "The payload could not be checked against the job type's validation rules, so nothing was created.";
+
     public const string LauncherUnwritable =
         "The node's serializer cannot write the launcher's name as a JSON string, so nothing was created; a " +
         "JsonSerializerContext given to SystemTextJsonJobSerializer must include string.";
@@ -80,6 +83,8 @@ internal sealed class DashboardLaunches(
     private const string Action = "launch job";
 
     private const string ReadingStep = "reading the payload with the node's serializer";
+
+    private const string CheckingStep = "checking the payload against its validation rules";
 
     private readonly string _display = DashboardPath.Display(dashboard.Path);
 
@@ -242,7 +247,18 @@ internal sealed class DashboardLaunches(
             return DashboardAction.Refused(SerializerFailed);
         }
 
-        if (validator.Validate(job!, registration.JobType) is { Count: > 0 } errors)
+        IReadOnlyDictionary<string, IReadOnlyList<string>> errors;
+        try
+        {
+            errors = validator.Validate(job!, registration.JobType);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // An attribute's constructor, a [Display]'s resource or a collection's enumerator is the application's code.
+            return PayloadFailed(registration, CheckingStep, PayloadUncheckable, exception);
+        }
+
+        if (errors.Count > 0)
         {
             return DashboardAction.Refused(PayloadInvalid, errors);
         }
