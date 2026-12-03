@@ -9,7 +9,8 @@ namespace Bellhop.Benchmarks.Tests.Harness;
 
 /// <summary>
 /// One Bellhop node on a generic host, built as an application builds it: AddBellhop on the host's services, and jobs
-/// enqueued through IJobClient. Logs go to the console at Warning and above, so a failing run is diagnosable.
+/// enqueued through IJobClient, with no configuration from the environment, so only the measure sets options. Logs go
+/// to the console at Warning and above, so a failing run is diagnosable.
 /// </summary>
 public sealed class BenchNode : IAsyncDisposable
 {
@@ -36,7 +37,10 @@ public sealed class BenchNode : IAsyncDisposable
     public static async Task<BenchNode> StartAsync(
         Action<BellhopBuilder> configure, ExecutionRecorder recorder, CronTickRecorder? cronRecorder, CancellationToken ct)
     {
-        var builder = Host.CreateApplicationBuilder();
+        // Without the defaults, which read every environment variable as configuration: a Bellhop__ or Logging__
+        // variable on the machine would otherwise change the measured options or the console's cost unseen. The host,
+        // AddBellhop and IConfiguration are the same; Bellhop reads an empty configuration and keeps its defaults.
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         ConfigureLogging(builder.Logging);
         builder.Services.AddSingleton(recorder);
         if (cronRecorder is not null)
