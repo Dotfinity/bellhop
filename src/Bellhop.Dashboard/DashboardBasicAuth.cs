@@ -268,6 +268,9 @@ internal sealed class DashboardBasicAuth
         {
             Leave(key);
             mine.SetException(exception);
+
+            // Observed here, so a check with no request waiting on it raises no unobserved task exception.
+            _ = mine.Task.Exception;
             throw;
         }
 
