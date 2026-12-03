@@ -103,7 +103,7 @@ Package Bellhop, read from the `Bellhop` configuration section. Set the same val
 | `HealthyAfterPasses` | `3` | When health should return to Healthy after fewer or more passing runs. |
 | `DefaultJobTimeout` | `00:05:00` (5 minutes) | Give a long job type its own `[Timeout]` rather than raising this for every job. Raise it only when most of your jobs run longer than five minutes. |
 | `TimeoutGracePeriod` | `00:00:30` (30 seconds) | When handlers need longer to clean up after their token is cancelled. |
-| `ShutdownTimeout` | `00:00:30` (30 seconds) | When your jobs need longer to finish on a deploy, or your orchestrator gives the process less time. Keep the host's `HostOptions.ShutdownTimeout` a few seconds above it. |
+| `ShutdownTimeout` | `00:00:30` (30 seconds) | When your jobs need longer to finish on a deploy, or your orchestrator gives the process less time. When you raise it, raise the host's `HostOptions.ShutdownTimeout` (also 30 seconds) a few seconds above it; at the two defaults, a job still running at 30 seconds is handed back either way. |
 | `RetentionSucceeded` | `7.00:00:00` (7 days) | When succeeded jobs must be kept longer for audits, or shorter to keep the store small at high volume. |
 | `RetentionCancelled` | `7.00:00:00` (7 days) | As `RetentionSucceeded`, for cancelled jobs. |
 | `RetentionDeadLettered` | `30.00:00:00` (30 days) | When dead letters must stay requeueable for longer, or are reviewed sooner. |
