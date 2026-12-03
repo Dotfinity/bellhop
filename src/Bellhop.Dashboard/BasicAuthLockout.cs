@@ -15,8 +15,8 @@ internal sealed class BasicAuthLockout(int maxFailures, TimeSpan window, int cap
     /// <summary>The most keys one table tracks, so that a stream of new names or addresses cannot exhaust memory.</summary>
     public const int DefaultCapacity = 100_000;
 
-    /// <summary>The soonest a full table is walked again while a key it holds has a check in flight.</summary>
-    public static readonly TimeSpan PendingPruneDelay = TimeSpan.FromSeconds(1);
+    /// <summary>The soonest a full table is walked again, so that a stream of new keys does not walk it for each one.</summary>
+    public static readonly TimeSpan MinPruneInterval = TimeSpan.FromSeconds(1);
 
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
@@ -167,23 +167,19 @@ internal sealed class BasicAuthLockout(int maxFailures, TimeSpan window, int cap
     }
 
     // Drops the keys that are neither locked, nor checked right now, nor have a failure within the window, and notes when
-    // the next of the rest could go, so that a full table of live keys is not walked again for every new one.
+    // the next of the rest could go. The next walk is at least MinPruneInterval away, so a full table of live keys is not
+    // walked for every new one, and at most a window away, so keys added since, which no walk has seen, can go in time.
     private void Prune(DateTimeOffset now)
     {
-        var next = DateTimeOffset.MaxValue;
+        var next = now + window;
         foreach (var (key, entry) in _entries)
         {
             var lastCounts = entry.LastFailure + window;
             var expires = lastCounts > entry.LockedUntil ? lastCounts : entry.LockedUntil;
             if (entry.Pending > 0)
             {
-                // Settled soon, but not looked at again sooner than PendingPruneDelay: checks an attacker keeps in flight
-                // must not turn every new key into a walk of the whole table.
-                var settles = expires > now + PendingPruneDelay ? expires : now + PendingPruneDelay;
-                if (settles < next)
-                {
-                    next = settles;
-                }
+                // Settles soon: looked at again at the next walk.
+                next = now;
             }
             else if (expires <= now)
             {
@@ -195,7 +191,7 @@ internal sealed class BasicAuthLockout(int maxFailures, TimeSpan window, int cap
             }
         }
 
-        _nextPrune = next;
+        _nextPrune = next > now + MinPruneInterval ? next : now + MinPruneInterval;
     }
 
     private sealed class Entry

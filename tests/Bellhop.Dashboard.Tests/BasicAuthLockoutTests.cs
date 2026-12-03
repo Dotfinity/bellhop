@@ -270,12 +270,51 @@ public sealed class BasicAuthLockoutTests
 
         // Its check over, "settles" could now be dropped, but the table is not walked again so soon.
         lockout.End("settles", T0, settlesTracked, failed: false, out _).Should().BeNull();
-        lockout.TryBegin("second", T0 + BasicAuthLockout.PendingPruneDelay - TimeSpan.FromTicks(1), out var secondTracked, out _)
+        lockout.TryBegin("second", T0 + BasicAuthLockout.MinPruneInterval - TimeSpan.FromTicks(1), out var secondTracked, out _)
             .Should().BeTrue();
         secondTracked.Should().BeFalse("a table holding checks in flight is walked at most once per delay, not on every new key");
 
-        lockout.TryBegin("third", T0 + BasicAuthLockout.PendingPruneDelay, out var thirdTracked, out _).Should().BeTrue();
+        lockout.TryBegin("third", T0 + BasicAuthLockout.MinPruneInterval, out var thirdTracked, out _).Should().BeTrue();
         thirdTracked.Should().BeTrue("after the delay the table is walked again, and the settled key makes room");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-304")]
+    public void AFullTable_ThatAWalkEmptied_IsWalkedAgainOnceItFillsAndItsKeysExpire()
+    {
+        var lockout = new BasicAuthLockout(2, Window, capacity: 2);
+        lockout.RecordFailure("a", T0, out _);
+        lockout.RecordFailure("b", T0, out _);
+
+        // This walk drops both expired keys, leaving none to say when the next walk is due.
+        var refill = T0 + Window * 2;
+        lockout.RecordFailure("c", refill, out _);
+        lockout.RecordFailure("d", refill, out _);
+
+        var later = refill + TimeSpan.FromDays(1);
+        lockout.RecordFailure("e", later, out var report).Should().BeNull();
+        lockout.RecordFailure("e", later, out _).Should().Be(later + Window, "the keys added after the walk expired, so a new walk made room");
+        report.Should().BeFalse();
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-304")]
+    public void AFullTableOfLiveKeys_IsNotWalkedAgainBeforeTheInterval_EvenWhereAKeyExpiresSooner()
+    {
+        var lockout = new BasicAuthLockout(Max, Window, capacity: 2);
+        lockout.RecordFailure("soon", T0, out _);
+        lockout.RecordFailure("late", T0 + Window - TimeSpan.FromMilliseconds(500), out _);
+
+        // Full: this walk drops nothing, as "soon" expires at T0 + W.
+        var walked = T0 + Window - TimeSpan.FromMilliseconds(100);
+        lockout.TryBegin("first", walked, out var firstTracked, out _).Should().BeTrue();
+        firstTracked.Should().BeFalse();
+
+        lockout.TryBegin("second", T0 + Window, out var secondTracked, out _).Should().BeTrue();
+        secondTracked.Should().BeFalse("\"soon\" has expired, but the table was walked less than the interval ago");
+
+        lockout.TryBegin("third", walked + BasicAuthLockout.MinPruneInterval, out var thirdTracked, out _).Should().BeTrue();
+        thirdTracked.Should().BeTrue("a walk after the interval drops \"soon\"");
     }
 
     private DateTimeOffset? Fail(DateTimeOffset at) => _lockout.RecordFailure(Key, at, out _);
