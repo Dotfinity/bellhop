@@ -106,6 +106,73 @@ public sealed class DashboardNodeRegistrationTests
     [Theory]
     [MemberData(nameof(Registrations))]
     [Trait("Req", "INV-309")]
+    [Trait("Req", "REQ-328")]
+    [Trait("Req", "REQ-329")]
+    [Trait("Req", "REQ-230")]
+    public async Task OnEachRegistrationOfTheDashboardNode_ThePreviewMakeRecurringTheEditAndTheHistory_WorkThroughTheStore_AndShowWhatAWorkerHostRan(
+        string registration)
+    {
+        await using var app = await StartAsync(registration);
+        ShouldBeRegistered(app, registration);
+
+        var launchPreview = Runs(await ReadAsync(app, "/api/recurring/preview?schedule=0%2012%20*%20*%20*&timeMode=utc"));
+        await LaunchAsync(app, Body(LaunchRequest.Recurring, Report("daily@example.com", "Every day", 3)));
+        var launched = (await app.Memory.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Subject;
+        var editPreview = Runs(await ReadAsync(
+            app, $"/api/recurring/preview?schedule=30%2014%20*%20*%20*&timeMode=local&timeZone=Europe%2FBerlin&name={RecurringName}"));
+        var (edited, answer) = await PostAsync(
+            app, TestApp.Path + "/api/recurring/edit", $$"""{"name":"{{RecurringName}}","schedule":"30 14 * * *","timeMode":"local","timeZone":"Europe/Berlin"}""", Operator);
+
+        launchPreview.Should().Equal(Enumerable.Range(0, 5).Select(d => Noon.AddDays(d)), "Make recurring's schedule runs daily at noon UTC from today");
+        launched.NextRunAt.Should().Be(launchPreview[0], "Make recurring stored the first previewed run");
+        editPreview.Select(r => r.ToString("yyyy-MM-dd'T'HH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture)).Should().Equal(
+            "2026-11-10T14:30:00+01:00", "2026-11-11T14:30:00+01:00", "2026-11-12T14:30:00+01:00", "2026-11-13T14:30:00+01:00", "2026-11-14T14:30:00+01:00");
+        edited.Should().Be(HttpStatusCode.OK, answer);
+        JsonDocument.Parse(answer).RootElement.GetProperty("changed").GetBoolean().Should().BeTrue();
+        var stored = (await app.Memory.GetRecurringJobsAsync(Ct)).Should().ContainSingle().Subject;
+        (stored.Schedule, stored.TimeZone, stored.NextRunAt).Should().Be(("30 14 * * *", "Europe/Berlin", (DateTimeOffset?)editPreview[0]), "the edit stored the first previewed run");
+
+        var runs = new LaunchRuns();
+        await using var worker = await JobNode.StartAsync(
+            app.Memory,
+            worker: true,
+            configure: b =>
+            {
+                b.Services.AddSingleton(runs);
+                b.AddJob<SendReport, SendReportHandler>();
+            },
+            clock: OverviewApp.Start);
+        var ran = new List<JobId>();
+        foreach (var due in editPreview.Take(2))
+        {
+            app.Clock.Advance(due - app.Clock.GetUtcNow() + TimeSpan.FromSeconds(1));
+            await worker.RunTriggersAsync();
+            var occurrence = (await app.Memory.GetOccurrencesAsync(RecurringName, Ct)).Should().ContainSingle(o => o.ScheduledFor == due).Subject;
+            await SucceededAsync(app, worker, occurrence.JobId!);
+            ran.Add(occurrence.JobId!);
+        }
+
+        var history = (await ReadAsync(app, "/api/recurring/history?name=" + RecurringName)).GetProperty("occurrences").EnumerateArray().ToList();
+
+        runs.Runs.Select(r => r.Id).Should().Equal(ran, "the worker host ran each occurrence's job");
+        history.Select(o => o.GetProperty("jobId").GetString()).Should().Equal(ran.Select(j => j.Value).Reverse(), "the history lists them newest first");
+        history.Select(o => o.GetProperty("scheduledFor").GetDateTimeOffset()).Should().Equal(editPreview.Take(2).Reverse(), "they ran at the previewed instants");
+        foreach (var occurrence in history)
+        {
+            var id = new JobId(occurrence.GetProperty("jobId").GetString()!);
+            var transitions = (await app.Memory.GetJobHistoryAsync(id, Ct))!;
+            var started = transitions.Last(t => t.To == JobState.Processing).At;
+            var ended = transitions.Last(t => t.From == JobState.Processing).At;
+            (occurrence.GetProperty("outcome").GetString(), occurrence.GetProperty("jobState").GetString()).Should().Be(("succeeded", "succeeded"));
+            occurrence.GetProperty("durationSeconds").GetDouble().Should().Be((ended - started).TotalSeconds, "the run time the store recorded for {0}", id);
+        }
+
+        app.App.App.Services.GetRequiredService<LaunchRuns>().Runs.Should().BeEmpty("the dashboard node runs nothing itself");
+    }
+
+    [Theory]
+    [MemberData(nameof(Registrations))]
+    [Trait("Req", "INV-309")]
     [Trait("Req", "INV-301")]
     [Trait("Req", "INV-302")]
     public async Task OnEachRegistrationOfTheDashboardNode_EveryOtherOperateAction_IsPerformedThroughTheStore_AndOnlyWithOperateOnADashboardThatIsNotReadOnly(
@@ -249,6 +316,10 @@ public sealed class DashboardNodeRegistrationTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         return await Json.ReadAsync(response);
     }
+
+    /// <summary>A schedule preview's runs, each in the offset it was written in.</summary>
+    private static List<DateTimeOffset> Runs(JsonElement preview) =>
+        [.. preview.GetProperty("occurrences").EnumerateArray().Select(o => o.GetDateTimeOffset())];
 
     /// <summary>Runs the worker's clock on until the job has succeeded, in real time at most 30 s.</summary>
     private static async Task SucceededAsync(OverviewApp app, JobNode worker, JobId id)
