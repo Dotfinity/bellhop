@@ -17,30 +17,28 @@ public sealed class ScheduleToStartTests
     private static readonly TimeSpan ScheduleAhead = TimeSpan.FromSeconds(1.5);
     private static readonly TimeSpan FirstDueAfter = TimeSpan.FromSeconds(2);
 
+    private static readonly Variant WithNotify = new(
+        new MeasureName("NFR-6-postgres-notify", "NFR-6", "Schedule-to-start lag, PostgreSQL with LISTEN/NOTIFY"),
+        "PostgreSQL, UsePostgres with LISTEN/NOTIFY",
+        "LISTEN/NOTIFY");
+
+    private static readonly Variant WithPolling = new(
+        new MeasureName("NFR-6-postgres-poll", "NFR-6", "Schedule-to-start lag, PostgreSQL without notifications"),
+        "PostgreSQL through UseStore, its wait for work never ending and PushNotifications not reported",
+        "none");
+
+    private static readonly Variant WithPubSub = new(
+        new MeasureName("NFR-6-redis-pubsub", "NFR-6", "Schedule-to-start lag, Redis with pub/sub wake-ups"),
+        "Redis, UseRedis with pub/sub wake-ups",
+        "Redis pub/sub");
+
     [Fact]
     [Trait("Req", "NFR-6")]
     [Trait("Req", "TECH-123")]
     public async Task DueJobOnPostgresWithNotifications_StartsWithin100MsAtTheMedian()
     {
         var run = BenchmarkRun.Begin();
-        var ct = BenchmarkRun.Ct;
-        await using var postgres = await PostgresScope.OpenAsync(run.Settings.RequirePostgres(), "lagnotify", ct);
-        var recorder = new ExecutionRecorder(BenchmarkRun.Time);
-        await using var node = await BenchNode.StartAsync(
-            b => b.UsePostgres(postgres.ConnectionString, o => o.Schema = postgres.Schema).AddWorker().AddJob<BenchJob, BenchJobHandler>(),
-            recorder,
-            cronRecorder: null,
-            ct);
-        await node.ProbeAsync(recorder, BenchNode.ProbeWait, ct);
-
-        await MeasureAsync(
-            run,
-            node,
-            recorder,
-            new Variant("NFR-6-postgres-notify", "Schedule-to-start lag, PostgreSQL with LISTEN/NOTIFY", "PostgreSQL, UsePostgres with LISTEN/NOTIFY", "LISTEN/NOTIFY"),
-            Bound.Below(100, "ms"),
-            postgres.Server(run.Settings),
-            ct);
+        await run.RunAsync(WithNotify.Name, () => PostgresWithNotificationsAsync(run, BenchmarkRun.Ct));
     }
 
     [Fact]
@@ -49,8 +47,37 @@ public sealed class ScheduleToStartTests
     public async Task DueJobOnPostgresWithoutNotifications_StartsWithinPollIntervalAtTheMedian()
     {
         var run = BenchmarkRun.Begin();
-        var ct = BenchmarkRun.Ct;
+        await run.RunAsync(WithPolling.Name, () => PostgresWithoutNotificationsAsync(run, BenchmarkRun.Ct));
+    }
+
+    [Fact]
+    [Trait("Req", "NFR-6")]
+    [Trait("Req", "TECH-123")]
+    public async Task DueJobOnRedisWithPubSub_StartsWithin100MsAtTheMedian()
+    {
+        var run = BenchmarkRun.Begin();
+        await run.RunAsync(WithPubSub.Name, () => RedisWithPubSubAsync(run, BenchmarkRun.Ct));
+    }
+
+    private static async Task<MeasureResult> PostgresWithNotificationsAsync(BenchmarkRun run, CancellationToken ct)
+    {
+        await using var postgres = await PostgresScope.OpenAsync(run.Settings.RequirePostgres(), "lagnotify", ct);
+        var server = run.UsingServer(postgres.Server(run.Settings));
+        var recorder = new ExecutionRecorder(BenchmarkRun.Time);
+        await using var node = await BenchNode.StartAsync(
+            b => b.UsePostgres(postgres.ConnectionString, o => o.Schema = postgres.Schema).AddWorker().AddJob<BenchJob, BenchJobHandler>(),
+            recorder,
+            cronRecorder: null,
+            ct);
+        await node.ProbeAsync(recorder, BenchNode.ProbeWait, ct);
+
+        return await MeasureAsync(run, node, recorder, WithNotify, Bound.Below(100, "ms"), server, ct);
+    }
+
+    private static async Task<MeasureResult> PostgresWithoutNotificationsAsync(BenchmarkRun run, CancellationToken ct)
+    {
         await using var postgres = await PostgresScope.OpenAsync(run.Settings.RequirePostgres(), "lagpoll", ct);
+        var server = run.UsingServer(postgres.Server(run.Settings));
 
         // The store comes from the public API on services of its own, which own and dispose it after the node stopped.
         var storeServices = new ServiceCollection();
@@ -67,28 +94,13 @@ public sealed class ScheduleToStartTests
             ct);
         await node.ProbeAsync(recorder, BenchNode.ProbeWait, ct);
 
-        await MeasureAsync(
-            run,
-            node,
-            recorder,
-            new Variant(
-                "NFR-6-postgres-poll",
-                "Schedule-to-start lag, PostgreSQL without notifications",
-                "PostgreSQL through UseStore, its wait for work never ending and PushNotifications not reported",
-                "none"),
-            Bound.Below(node.Options.PollInterval.TotalMilliseconds, "ms"),
-            postgres.Server(run.Settings),
-            ct);
+        return await MeasureAsync(run, node, recorder, WithPolling, Bound.Below(node.Options.PollInterval.TotalMilliseconds, "ms"), server, ct);
     }
 
-    [Fact]
-    [Trait("Req", "NFR-6")]
-    [Trait("Req", "TECH-123")]
-    public async Task DueJobOnRedisWithPubSub_StartsWithin100MsAtTheMedian()
+    private static async Task<MeasureResult> RedisWithPubSubAsync(BenchmarkRun run, CancellationToken ct)
     {
-        var run = BenchmarkRun.Begin();
-        var ct = BenchmarkRun.Ct;
         await using var redis = await RedisScope.OpenAsync(run.Settings.RequireRedis(), ct);
+        var server = run.UsingServer(redis.Server(run.Settings));
         var recorder = new ExecutionRecorder(BenchmarkRun.Time);
         await using var node = await BenchNode.StartAsync(
             b => b.UseRedis(redis.ConnectionString, o => o.KeyPrefix = redis.KeyPrefix).AddWorker().AddJob<BenchJob, BenchJobHandler>(),
@@ -100,17 +112,10 @@ public sealed class ScheduleToStartTests
         // marker, so the probe may wait that long before it can run.
         await node.ProbeAsync(recorder, BenchNode.ProbeWait + node.Options.LeaseDuration, ct);
 
-        await MeasureAsync(
-            run,
-            node,
-            recorder,
-            new Variant("NFR-6-redis-pubsub", "Schedule-to-start lag, Redis with pub/sub wake-ups", "Redis, UseRedis with pub/sub wake-ups", "Redis pub/sub"),
-            Bound.Below(100, "ms"),
-            redis.Server(run.Settings),
-            ct);
+        return await MeasureAsync(run, node, recorder, WithPubSub, Bound.Below(100, "ms"), server, ct);
     }
 
-    private static async Task MeasureAsync(
+    private static async Task<MeasureResult> MeasureAsync(
         BenchmarkRun run, BenchNode node, ExecutionRecorder recorder, Variant variant, Bound bound, ServerInfo server, CancellationToken ct)
     {
         var time = BenchmarkRun.Time;
@@ -134,39 +139,37 @@ public sealed class ScheduleToStartTests
         var minimumLead = ScheduleLeads.MinimumMeasured(leads, sizes.ScheduleWarmUp);
         var noValueReason = Reasons(storeClock.Disagreement, ScheduleLeads.LateScheduling(leads, sizes.ScheduleWarmUp));
 
-        await run.CompleteAsync(
-            new MeasureResult
+        return new MeasureResult
+        {
+            MeasureId = variant.Name.MeasureId,
+            Requirement = variant.Name.Requirement,
+            Title = variant.Name.Title,
+            Mode = run.ModeName,
+            StartedAt = run.StartedAt,
+            EndedAt = time.GetUtcNow(),
+            Statistic = "p50 schedule-to-start lag",
+            Value = noValueReason is null ? distribution?.P50 : null,
+            NoValueReason = noValueReason,
+            Unit = "ms",
+            Bound = bound,
+            Distribution = distribution,
+            DistributionUnit = "ms",
+            Jobs = recorder.Tally(0, count),
+            WarmUp = sizes.ScheduleWarmUp,
+            Samples = lags.Count,
+            Options = options,
+            Details = new Dictionary<string, object>(StringComparer.Ordinal)
             {
-                MeasureId = variant.MeasureId,
-                Requirement = "NFR-6",
-                Title = variant.Title,
-                Mode = run.ModeName,
-                StartedAt = run.StartedAt,
-                EndedAt = time.GetUtcNow(),
-                Statistic = "p50 schedule-to-start lag",
-                Value = noValueReason is null ? distribution?.P50 : null,
-                NoValueReason = noValueReason,
-                Unit = "ms",
-                Bound = bound,
-                Distribution = distribution,
-                DistributionUnit = "ms",
-                Jobs = recorder.Tally(0, count),
-                WarmUp = sizes.ScheduleWarmUp,
-                Samples = lags.Count,
-                Options = options,
-                Details = new Dictionary<string, object>(StringComparer.Ordinal)
-                {
-                    ["notifications"] = variant.Notifications,
-                    ["dueSpacingMs"] = sizes.ScheduleSpacing.TotalMilliseconds,
-                    ["scheduledAheadMs"] = ScheduleAhead.TotalMilliseconds,
-                    ["minimumScheduleLeadMs"] = minimumLead is { } lead ? lead.TotalMilliseconds : "none",
-                    ["storeClockAheadMs"] = storeClock.Offset.TotalMilliseconds,
-                    ["storeClockRoundTripMs"] = storeClock.RoundTrip.TotalMilliseconds,
-                },
-                Machine = run.Machine,
-                Server = server,
+                ["notifications"] = variant.Notifications,
+                ["dueSpacingMs"] = sizes.ScheduleSpacing.TotalMilliseconds,
+                ["scheduledAheadMs"] = ScheduleAhead.TotalMilliseconds,
+                ["minimumScheduleLeadMs"] = minimumLead is { } lead ? lead.TotalMilliseconds : "none",
+                ["storeClockAheadMs"] = storeClock.Offset.TotalMilliseconds,
+                ["storeClockRoundTripMs"] = storeClock.RoundTrip.TotalMilliseconds,
             },
-            ct);
+            Machine = run.Machine,
+            Server = server,
+        };
     }
 
     /// <summary>
@@ -199,5 +202,5 @@ public sealed class ScheduleToStartTests
         return left > TimeSpan.Zero ? left : TimeSpan.Zero;
     }
 
-    private sealed record Variant(string MeasureId, string Title, string Store, string Notifications);
+    private sealed record Variant(MeasureName Name, string Store, string Notifications);
 }

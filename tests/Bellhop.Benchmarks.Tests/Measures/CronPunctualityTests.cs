@@ -14,6 +14,7 @@ public sealed class CronPunctualityTests
 {
     private const string Store = "PostgreSQL, UsePostgres with LISTEN/NOTIFY";
     private const string RecurringName = "bench-cron";
+    private static readonly MeasureName Name = new("NFR-8-postgres-cron", "NFR-8", "Punctuality of a 1-second cron schedule, PostgreSQL");
     private static readonly TimeSpan OnTimeBound = TimeSpan.FromSeconds(1);
 
     // The node keeps running this long past the window, so the window's last occurrences can start.
@@ -25,10 +26,15 @@ public sealed class CronPunctualityTests
     public async Task OneSecondCronOnPostgres_StartsAtLeast99PercentOfOccurrencesWithin1S()
     {
         var run = BenchmarkRun.Begin();
-        var ct = BenchmarkRun.Ct;
+        await run.RunAsync(Name, () => MeasureAsync(run, BenchmarkRun.Ct));
+    }
+
+    private static async Task<MeasureResult> MeasureAsync(BenchmarkRun run, CancellationToken ct)
+    {
         var time = BenchmarkRun.Time;
         var sizes = run.Sizes;
         await using var postgres = await PostgresScope.OpenAsync(run.Settings.RequirePostgres(), "cron", ct);
+        var server = run.UsingServer(postgres.Server(run.Settings));
         var recorder = new ExecutionRecorder(time);
         var ticks = new CronTickRecorder(time);
         await using var node = await BenchNode.StartAsync(
@@ -63,44 +69,42 @@ public sealed class CronPunctualityTests
         var distribution = accounting.LagsMilliseconds.Count > 0 ? Distribution.Of(accounting.LagsMilliseconds) : null;
         var noValueReason = storeClock.Disagreement;
 
-        await run.CompleteAsync(
-            new MeasureResult
+        return new MeasureResult
+        {
+            MeasureId = Name.MeasureId,
+            Requirement = Name.Requirement,
+            Title = Name.Title,
+            Mode = run.ModeName,
+            StartedAt = run.StartedAt,
+            EndedAt = time.GetUtcNow(),
+            Statistic = "occurrences started less than 1 s after their due instant",
+            Value = accounting.Due > 0 && noValueReason is null ? accounting.OnTimePercent : null,
+            NoValueReason = noValueReason,
+            Unit = "%",
+            Bound = Bound.NotBelow(99, "%"),
+            Distribution = distribution,
+            DistributionUnit = "ms after the due instant",
+            Jobs = new JobTally(accounting.Enqueued, accounting.Executed, ticks.DuplicatesAmong(windowJobs)),
+            WarmUp = 0,
+            Samples = accounting.Due,
+            Options = options,
+            Details = new Dictionary<string, object>(StringComparer.Ordinal)
             {
-                MeasureId = "NFR-8-postgres-cron",
-                Requirement = "NFR-8",
-                Title = "Punctuality of a 1-second cron schedule, PostgreSQL",
-                Mode = run.ModeName,
-                StartedAt = run.StartedAt,
-                EndedAt = time.GetUtcNow(),
-                Statistic = "occurrences started less than 1 s after their due instant",
-                Value = accounting.Due > 0 && noValueReason is null ? accounting.OnTimePercent : null,
-                NoValueReason = noValueReason,
-                Unit = "%",
-                Bound = Bound.NotBelow(99, "%"),
-                Distribution = distribution,
-                DistributionUnit = "ms after the due instant",
-                Jobs = new JobTally(accounting.Enqueued, accounting.Executed, ticks.DuplicatesAmong(windowJobs)),
-                WarmUp = 0,
-                Samples = accounting.Due,
-                Options = options,
-                Details = new Dictionary<string, object>(StringComparer.Ordinal)
-                {
-                    ["schedule"] = "* * * * * *",
-                    ["warmUpMs"] = sizes.CronWarmUp.TotalMilliseconds,
-                    ["windowMs"] = sizes.CronWindow.TotalMilliseconds,
-                    ["windowStart"] = windowStart,
-                    ["due"] = accounting.Due,
-                    ["onTime"] = accounting.OnTime,
-                    ["late"] = accounting.Late,
-                    ["missing"] = accounting.Missing,
-                    ["notRun"] = accounting.NotRun,
-                    ["storeClockAheadMs"] = storeClock.Offset.TotalMilliseconds,
-                    ["storeClockRoundTripMs"] = storeClock.RoundTrip.TotalMilliseconds,
-                },
-                Machine = run.Machine,
-                Server = postgres.Server(run.Settings),
+                ["schedule"] = "* * * * * *",
+                ["warmUpMs"] = sizes.CronWarmUp.TotalMilliseconds,
+                ["windowMs"] = sizes.CronWindow.TotalMilliseconds,
+                ["windowStart"] = windowStart,
+                ["due"] = accounting.Due,
+                ["onTime"] = accounting.OnTime,
+                ["late"] = accounting.Late,
+                ["missing"] = accounting.Missing,
+                ["notRun"] = accounting.NotRun,
+                ["storeClockAheadMs"] = storeClock.Offset.TotalMilliseconds,
+                ["storeClockRoundTripMs"] = storeClock.RoundTrip.TotalMilliseconds,
             },
-            ct);
+            Machine = run.Machine,
+            Server = server,
+        };
     }
 
     private static async Task WaitForStartsAsync(CronTickRecorder ticks, IReadOnlyList<JobId> jobs, TimeSpan timeout, CancellationToken ct)

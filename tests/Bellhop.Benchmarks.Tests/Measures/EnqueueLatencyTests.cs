@@ -7,6 +7,7 @@ namespace Bellhop.Benchmarks.Tests.Measures;
 public sealed class EnqueueLatencyTests
 {
     private const string Store = "PostgreSQL, UsePostgres with LISTEN/NOTIFY";
+    private static readonly MeasureName Name = new("NFR-5-postgres-enqueue", "NFR-5", "Enqueue latency, PostgreSQL");
 
     [Fact]
     [Trait("Req", "NFR-5")]
@@ -14,12 +15,17 @@ public sealed class EnqueueLatencyTests
     public async Task EnqueueOnPostgres_ReturnsWithin2MsAtTheMedian()
     {
         var run = BenchmarkRun.Begin();
-        var ct = BenchmarkRun.Ct;
+        await run.RunAsync(Name, () => MeasureAsync(run, BenchmarkRun.Ct));
+    }
+
+    private static async Task<MeasureResult> MeasureAsync(BenchmarkRun run, CancellationToken ct)
+    {
         var time = BenchmarkRun.Time;
         var sizes = run.Sizes;
         var total = sizes.EnqueueWarmUp + sizes.EnqueueSamples;
 
         await using var postgres = await PostgresScope.OpenAsync(run.Settings.RequirePostgres(), "enqueue", ct);
+        var server = run.UsingServer(postgres.Server(run.Settings));
         var recorder = new ExecutionRecorder(time);
         await using var node = await BenchNode.StartAsync(
             b => b.UsePostgres(postgres.ConnectionString, o => o.Schema = postgres.Schema).AddWorker().AddJob<BenchJob, BenchJobHandler>(),
@@ -45,29 +51,27 @@ public sealed class EnqueueLatencyTests
         await node.StopAsync(ct);
 
         var distribution = Distribution.Of(samples);
-        await run.CompleteAsync(
-            new MeasureResult
-            {
-                MeasureId = "NFR-5-postgres-enqueue",
-                Requirement = "NFR-5",
-                Title = "Enqueue latency, PostgreSQL",
-                Mode = run.ModeName,
-                StartedAt = run.StartedAt,
-                EndedAt = time.GetUtcNow(),
-                Statistic = "p50 enqueue latency",
-                Value = distribution.P50,
-                Unit = "ms",
-                Bound = Bound.Below(2, "ms"),
-                Distribution = distribution,
-                DistributionUnit = "ms",
-                Jobs = recorder.Tally(0, total),
-                WarmUp = sizes.EnqueueWarmUp,
-                Samples = samples.Count,
-                Options = options,
-                Details = new Dictionary<string, object>(StringComparer.Ordinal),
-                Machine = run.Machine,
-                Server = postgres.Server(run.Settings),
-            },
-            ct);
+        return new MeasureResult
+        {
+            MeasureId = Name.MeasureId,
+            Requirement = Name.Requirement,
+            Title = Name.Title,
+            Mode = run.ModeName,
+            StartedAt = run.StartedAt,
+            EndedAt = time.GetUtcNow(),
+            Statistic = "p50 enqueue latency",
+            Value = distribution.P50,
+            Unit = "ms",
+            Bound = Bound.Below(2, "ms"),
+            Distribution = distribution,
+            DistributionUnit = "ms",
+            Jobs = recorder.Tally(0, total),
+            WarmUp = sizes.EnqueueWarmUp,
+            Samples = samples.Count,
+            Options = options,
+            Details = new Dictionary<string, object>(StringComparer.Ordinal),
+            Machine = run.Machine,
+            Server = server,
+        };
     }
 }

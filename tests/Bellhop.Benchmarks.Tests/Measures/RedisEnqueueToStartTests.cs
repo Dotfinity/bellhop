@@ -11,6 +11,7 @@ public sealed class RedisEnqueueToStartTests
 {
     private const string Store = "Redis, UseRedis with pub/sub wake-ups";
     private static readonly TimeSpan StartWait = TimeSpan.FromSeconds(5);
+    private static readonly MeasureName Name = new("NFR-9-redis-enqueue-to-start", "NFR-9", "Enqueue-to-start latency, Redis with pub/sub wake-ups");
 
     // A random pause between jobs, so enqueues do not fall at one phase of anything periodic in the node.
     private const int MaxPauseMs = 20;
@@ -21,11 +22,16 @@ public sealed class RedisEnqueueToStartTests
     public async Task EnqueueOnRedis_StartsWithin20MsAtTheMedian()
     {
         var run = BenchmarkRun.Begin();
-        var ct = BenchmarkRun.Ct;
+        await run.RunAsync(Name, () => MeasureAsync(run, BenchmarkRun.Ct));
+    }
+
+    private static async Task<MeasureResult> MeasureAsync(BenchmarkRun run, CancellationToken ct)
+    {
         var time = BenchmarkRun.Time;
         var sizes = run.Sizes;
         var total = sizes.RedisWarmUp + sizes.RedisSamples;
         await using var redis = await RedisScope.OpenAsync(run.Settings.RequireRedis(), ct);
+        var server = run.UsingServer(redis.Server(run.Settings));
         var recorder = new ExecutionRecorder(time);
         await using var node = await BenchNode.StartAsync(
             b => b.UseRedis(redis.ConnectionString, o => o.KeyPrefix = redis.KeyPrefix).AddWorker().AddJob<BenchJob, BenchJobHandler>(),
@@ -62,34 +68,32 @@ public sealed class RedisEnqueueToStartTests
             .ToList();
         var distribution = lags.Count > 0 ? Distribution.Of(lags) : null;
 
-        await run.CompleteAsync(
-            new MeasureResult
+        return new MeasureResult
+        {
+            MeasureId = Name.MeasureId,
+            Requirement = Name.Requirement,
+            Title = Name.Title,
+            Mode = run.ModeName,
+            StartedAt = run.StartedAt,
+            EndedAt = time.GetUtcNow(),
+            Statistic = "p50 enqueue-to-start latency",
+            Value = distribution?.P50,
+            Unit = "ms",
+            Bound = Bound.Below(20, "ms"),
+            Distribution = distribution,
+            DistributionUnit = "ms",
+            Jobs = recorder.Tally(0, total),
+            WarmUp = sizes.RedisWarmUp,
+            Samples = lags.Count,
+            Options = options,
+            Details = new Dictionary<string, object>(StringComparer.Ordinal)
             {
-                MeasureId = "NFR-9-redis-enqueue-to-start",
-                Requirement = "NFR-9",
-                Title = "Enqueue-to-start latency, Redis with pub/sub wake-ups",
-                Mode = run.ModeName,
-                StartedAt = run.StartedAt,
-                EndedAt = time.GetUtcNow(),
-                Statistic = "p50 enqueue-to-start latency",
-                Value = distribution?.P50,
-                Unit = "ms",
-                Bound = Bound.Below(20, "ms"),
-                Distribution = distribution,
-                DistributionUnit = "ms",
-                Jobs = recorder.Tally(0, total),
-                WarmUp = sizes.RedisWarmUp,
-                Samples = lags.Count,
-                Options = options,
-                Details = new Dictionary<string, object>(StringComparer.Ordinal)
-                {
-                    ["pauseBetweenJobsMs"] = $"0 to {MaxPauseMs}, random",
-                    ["startWaitMs"] = StartWait.TotalMilliseconds,
-                    ["startWaitsExceeded"] = startWaitsExceeded,
-                },
-                Machine = run.Machine,
-                Server = redis.Server(run.Settings),
+                ["pauseBetweenJobsMs"] = $"0 to {MaxPauseMs}, random",
+                ["startWaitMs"] = StartWait.TotalMilliseconds,
+                ["startWaitsExceeded"] = startWaitsExceeded,
             },
-            ct);
+            Machine = run.Machine,
+            Server = server,
+        };
     }
 }

@@ -10,6 +10,7 @@ namespace Bellhop.Benchmarks.Tests.Measures;
 public sealed class ThroughputTests
 {
     private const string Store = "PostgreSQL, UsePostgres with LISTEN/NOTIFY";
+    private static readonly MeasureName Name = new("NFR-7-postgres-throughput", "NFR-7", "Throughput of no-op jobs, PostgreSQL");
     private const int FillChunk = 1_000;
 
     // How long the drain may take: a run slower than this ends incomplete rather than holding the machine for hours.
@@ -21,10 +22,15 @@ public sealed class ThroughputTests
     public async Task NoOpJobsOnPostgres_RunAtLeast1000PerSecond()
     {
         var run = BenchmarkRun.Begin();
-        var ct = BenchmarkRun.Ct;
+        await run.RunAsync(Name, () => MeasureAsync(run, BenchmarkRun.Ct));
+    }
+
+    private static async Task<MeasureResult> MeasureAsync(BenchmarkRun run, CancellationToken ct)
+    {
         var time = BenchmarkRun.Time;
         var count = run.Sizes.ThroughputJobs;
         await using var postgres = await PostgresScope.OpenAsync(run.Settings.RequirePostgres(), "throughput", ct);
+        var server = run.UsingServer(postgres.Server(run.Settings));
         var recorder = new ExecutionRecorder(time);
 
         // A node without the worker fills the queue, the probe first, so the measured node starts with all of it waiting
@@ -65,39 +71,37 @@ public sealed class ThroughputTests
             .ToList();
         var steady = SteadyRate.TryOf(ends, out var noRate);
 
-        await run.CompleteAsync(
-            new MeasureResult
+        return new MeasureResult
+        {
+            MeasureId = Name.MeasureId,
+            Requirement = Name.Requirement,
+            Title = Name.Title,
+            Mode = run.ModeName,
+            StartedAt = run.StartedAt,
+            EndedAt = time.GetUtcNow(),
+            Statistic = "steady completion rate",
+            Value = steady?.JobsPerSecond,
+            NoValueReason = noRate,
+            Unit = "jobs/s",
+            Bound = Bound.NotBelow(1_000, "jobs/s"),
+            Distribution = null,
+            DistributionUnit = null,
+            Jobs = recorder.Tally(0, count),
+            WarmUp = 0,
+            Samples = ends.Count,
+            Options = options,
+            Details = new Dictionary<string, object>(StringComparer.Ordinal)
             {
-                MeasureId = "NFR-7-postgres-throughput",
-                Requirement = "NFR-7",
-                Title = "Throughput of no-op jobs, PostgreSQL",
-                Mode = run.ModeName,
-                StartedAt = run.StartedAt,
-                EndedAt = time.GetUtcNow(),
-                Statistic = "steady completion rate",
-                Value = steady?.JobsPerSecond,
-                NoValueReason = noRate,
-                Unit = "jobs/s",
-                Bound = Bound.NotBelow(1_000, "jobs/s"),
-                Distribution = null,
-                DistributionUnit = null,
-                Jobs = recorder.Tally(0, count),
-                WarmUp = 0,
-                Samples = ends.Count,
-                Options = options,
-                Details = new Dictionary<string, object>(StringComparer.Ordinal)
-                {
-                    ["jobs"] = count,
-                    ["fillMs"] = fill.TotalMilliseconds,
-                    ["steadyWindowMs"] = steady?.Window.TotalMilliseconds ?? 0,
-                    ["steadyCount"] = steady?.Count ?? 0,
-                    ["nodeStartToFirstEndMs"] = ends.Count > 0 ? ends.Min().TotalMilliseconds : 0,
-                    ["nodeStartToLastEndMs"] = ends.Count > 0 ? ends.Max().TotalMilliseconds : 0,
-                    ["processorCount"] = Environment.ProcessorCount,
-                },
-                Machine = run.Machine,
-                Server = postgres.Server(run.Settings),
+                ["jobs"] = count,
+                ["fillMs"] = fill.TotalMilliseconds,
+                ["steadyWindowMs"] = steady?.Window.TotalMilliseconds ?? 0,
+                ["steadyCount"] = steady?.Count ?? 0,
+                ["nodeStartToFirstEndMs"] = ends.Count > 0 ? ends.Min().TotalMilliseconds : 0,
+                ["nodeStartToLastEndMs"] = ends.Count > 0 ? ends.Max().TotalMilliseconds : 0,
+                ["processorCount"] = Environment.ProcessorCount,
             },
-            ct);
+            Machine = run.Machine,
+            Server = server,
+        };
     }
 }

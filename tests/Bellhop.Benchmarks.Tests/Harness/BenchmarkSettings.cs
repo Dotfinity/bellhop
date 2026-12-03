@@ -1,3 +1,6 @@
+using Npgsql;
+using StackExchange.Redis;
+
 namespace Bellhop.Benchmarks.Tests.Harness;
 
 /// <summary>
@@ -11,6 +14,8 @@ public sealed class BenchmarkSettings
     public const string RedisVariable = "BELLHOP_BENCH_REDIS";
     public const string ResultsVariable = "BELLHOP_BENCH_RESULTS";
     public const string DefaultResultsDirectory = "benchmark-results";
+
+    private const string Redacted = "***";
 
     /// <summary>
     /// Variables that describe the run and are recorded verbatim when set: the host and its confinement, the server
@@ -97,8 +102,65 @@ public sealed class BenchmarkSettings
     /// <exception cref="InvalidOperationException"><see cref="RedisVariable"/> is not set.</exception>
     public string RequireRedis() => _redis ?? throw Missing(RedisVariable, "a StackExchange.Redis connection string");
 
+    /// <summary>
+    /// The text with the connection strings, and the passwords in them, replaced by "***". The store clients keep both
+    /// out of their messages; this guards a record the run publishes against one that does not.
+    /// </summary>
+    public string Redact(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        foreach (var secret in Secrets())
+        {
+            text = text.Replace(secret, Redacted, StringComparison.Ordinal);
+        }
+
+        return text;
+    }
+
     /// <summary>The descriptive variable's value, or null when it is not set.</summary>
     public string? Describe(string name) => Descriptive.TryGetValue(name, out var value) ? value : null;
+
+    // Whole strings first, so a password inside one does not leave the rest of it behind.
+    private IEnumerable<string> Secrets()
+    {
+        string?[] secrets = [_postgres, _redis, PostgresPassword(_postgres), RedisPassword(_redis)];
+        return secrets.OfType<string>().Where(s => s.Length > 0);
+    }
+
+    private static string? PostgresPassword(string? connectionString)
+    {
+        if (connectionString is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return new NpgsqlConnectionStringBuilder(connectionString).Password;
+        }
+        catch (ArgumentException)
+        {
+            // Unparseable, so no connection was made with it and no message can quote its password apart from it.
+            return null;
+        }
+    }
+
+    private static string? RedisPassword(string? connectionString)
+    {
+        if (connectionString is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return ConfigurationOptions.Parse(connectionString).Password;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
 
     private static InvalidOperationException Missing(string variable, string what) =>
         new($"This measure needs a server: set {variable} to {what}.");

@@ -2,7 +2,7 @@ namespace Bellhop.Benchmarks.Tests.Harness;
 
 /// <summary>
 /// One measure's run: its settings and sizes, the clock it reads, and the end that writes its result files before it
-/// asserts the verdict.
+/// asserts the verdict, or an incomplete record when the measure throws.
 /// </summary>
 public sealed class BenchmarkRun
 {
@@ -10,6 +10,8 @@ public sealed class BenchmarkRun
     public const string ShortModeName = "short";
 
     public const string FullModeName = "full";
+
+    private ServerInfo? _server;
 
     private BenchmarkRun(BenchmarkSettings settings, DateTimeOffset startedAt)
     {
@@ -53,13 +55,43 @@ public sealed class BenchmarkRun
         return new BenchmarkRun(settings, Time.GetUtcNow());
     }
 
+    /// <summary>Notes the server the measure runs against, for the record of a run that throws; returns it.</summary>
+    public ServerInfo UsingServer(ServerInfo server)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        _server = server;
+        return server;
+    }
+
+    /// <summary>
+    /// Runs the measure and completes the run with its result. When the measure throws, as a probe that times out or a
+    /// cancelled run does, it writes an incomplete record under <paramref name="name"/> first and then rethrows, so
+    /// every measure that ran leaves a record.
+    /// </summary>
+    public async Task RunAsync(MeasureName name, Func<Task<MeasureResult>> measure)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(measure);
+        MeasureResult result;
+        try
+        {
+            result = await measure();
+        }
+        catch (Exception exception)
+        {
+            await WriteAbortedAsync(name, exception);
+            throw;
+        }
+
+        await CompleteAsync(result, Ct);
+    }
+
     /// <summary>
     /// Writes the result's JSON and Markdown files and its summary to the test output, then fails the test unless the
     /// verdict is Pass.
     /// </summary>
-    public async Task CompleteAsync(MeasureResult result, CancellationToken ct)
+    private async Task CompleteAsync(MeasureResult result, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(result);
         var markdown = ResultFormat.ToMarkdown(result);
         Directory.CreateDirectory(Settings.ResultsDirectory);
         await File.WriteAllTextAsync(Path.Combine(Settings.ResultsDirectory, result.MeasureId + ".json"), ResultFormat.ToJson(result), ct);
@@ -69,6 +101,36 @@ public sealed class BenchmarkRun
         if (result.Verdict != Verdict.Pass)
         {
             Assert.Fail(ResultFormat.FailureMessage(result));
+        }
+    }
+
+    private async Task WriteAbortedAsync(MeasureName name, Exception exception)
+    {
+        var aborted = new AbortedMeasure
+        {
+            MeasureId = name.MeasureId,
+            Requirement = name.Requirement,
+            Title = name.Title,
+            Mode = ModeName,
+            StartedAt = StartedAt,
+            EndedAt = Time.GetUtcNow(),
+            Error = Settings.Redact(AbortedMeasure.Describe(exception)),
+            Machine = Machine,
+            Server = _server,
+        };
+        var markdown = ResultFormat.ToMarkdown(aborted);
+        TestContext.Current.TestOutputHelper?.WriteLine(markdown);
+        try
+        {
+            // Not on the test's token, which may be the cancellation this record reports.
+            Directory.CreateDirectory(Settings.ResultsDirectory);
+            await File.WriteAllTextAsync(Path.Combine(Settings.ResultsDirectory, name.MeasureId + ".json"), ResultFormat.ToJson(aborted), CancellationToken.None);
+            await File.WriteAllTextAsync(Path.Combine(Settings.ResultsDirectory, name.MeasureId + ".md"), markdown, CancellationToken.None);
+        }
+        catch (Exception writeFailure) when (writeFailure is IOException or UnauthorizedAccessException)
+        {
+            // The measure's own exception is the one to report; the summary lists the measure as having no result.
+            TestContext.Current.TestOutputHelper?.WriteLine($"The incomplete record of {name.MeasureId} could not be written: {writeFailure.Message}");
         }
     }
 }

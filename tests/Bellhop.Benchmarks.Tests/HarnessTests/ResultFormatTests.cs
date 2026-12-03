@@ -226,8 +226,8 @@ public sealed class ResultFormatTests
     [Trait("Req", "TECH-123")]
     public void EveryText_NoResult_IsRejected()
     {
-        var json = () => ResultFormat.ToJson(null!);
-        var markdown = () => ResultFormat.ToMarkdown(null!);
+        var json = () => ResultFormat.ToJson((MeasureResult)null!);
+        var markdown = () => ResultFormat.ToMarkdown((MeasureResult)null!);
         var message = () => ResultFormat.FailureMessage(null!);
 
         json.Should().ThrowExactly<ArgumentNullException>();

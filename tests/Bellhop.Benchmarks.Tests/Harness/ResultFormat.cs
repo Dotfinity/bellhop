@@ -49,21 +49,36 @@ public static class ResultFormat
         Row(text, "Options", Invariant(
             $"PollInterval {result.Options.PollInterval.TotalMilliseconds:0.###} ms, worker concurrency {result.Options.WorkerConcurrency}") +
             Invariant($"{(result.Options.DefaultConcurrency ? " (default, 2 × processors)" : string.Empty)}, store {result.Options.Store}"));
-        Row(text, "Server", Invariant(
-            $"{result.Server.Kind} {result.Server.Version}, image {result.Server.Image ?? "not given"}, location {result.Server.Location ?? "not given"}"));
-        Row(text, "Machine", Invariant(
-            $"{(machine.ReferenceMachine ? "reference" : "indicative")}: {machine.Os}, {machine.Architecture}, {machine.ProcessorCount} processors, ") +
-            Invariant($"{machine.CpuModel}, {machine.MemoryLimitBytes / BytesPerGibibyte:0.0} GiB memory limit ({machine.MemoryLimitSource}), ") +
-            Invariant($"{machine.AvailableMemoryBytes / BytesPerGibibyte:0.0} GiB available to the GC, {machine.Runtime}, ") +
-            Invariant($"{(machine.InContainer ? "in a container" : "not in a container")}"));
-        Row(text, "Environment", machine.Environment.Count == 0
-            ? "none described"
-            : string.Join("; ", machine.Environment.Select(e => $"{e.Key}={e.Value}")));
+        Row(text, "Server", Server(result.Server));
+        MachineRows(text, machine);
         foreach (var (name, value) in result.Details)
         {
             Row(text, name, Value(value));
         }
 
+        return text.ToString();
+    }
+
+    public static string ToJson(AbortedMeasure aborted)
+    {
+        ArgumentNullException.ThrowIfNull(aborted);
+        return JsonSerializer.Serialize(aborted, Json);
+    }
+
+    public static string ToMarkdown(AbortedMeasure aborted)
+    {
+        ArgumentNullException.ThrowIfNull(aborted);
+        var text = new StringBuilder();
+        text.Append(Invariant($"### {aborted.MeasureId}: {aborted.Title}\n\n"));
+        text.Append(Invariant($"**{aborted.Verdict}** on {Standing(aborted.Machine, aborted.Mode)}: the measure stopped before it had a value, so it is no result. "))
+            .Append(aborted.Error.ReplaceLineEndings(" "))
+            .Append("\n\n");
+        text.Append("| | |\n|---|---|\n");
+        Row(text, "Requirement", aborted.Requirement);
+        Row(text, "Mode", aborted.Mode);
+        Row(text, "Run", Invariant($"{aborted.StartedAt:O} to {aborted.EndedAt:O}"));
+        Row(text, "Server", aborted.Server is { } server ? Server(server) : "not reached");
+        MachineRows(text, aborted.Machine);
         return text.ToString();
     }
 
@@ -127,6 +142,21 @@ public static class ResultFormat
     }
 
     private static bool IsShortMode(string mode) => string.Equals(mode, BenchmarkRun.ShortModeName, StringComparison.Ordinal);
+
+    private static string Server(ServerInfo server) =>
+        Invariant($"{server.Kind} {server.Version}, image {server.Image ?? "not given"}, location {server.Location ?? "not given"}");
+
+    private static void MachineRows(StringBuilder text, MachineInfo machine)
+    {
+        Row(text, "Machine", Invariant(
+            $"{(machine.ReferenceMachine ? "reference" : "indicative")}: {machine.Os}, {machine.Architecture}, {machine.ProcessorCount} processors, ") +
+            Invariant($"{machine.CpuModel}, {machine.MemoryLimitBytes / BytesPerGibibyte:0.0} GiB memory limit ({machine.MemoryLimitSource}), ") +
+            Invariant($"{machine.AvailableMemoryBytes / BytesPerGibibyte:0.0} GiB available to the GC, {machine.Runtime}, ") +
+            Invariant($"{(machine.InContainer ? "in a container" : "not in a container")}"));
+        Row(text, "Environment", machine.Environment.Count == 0
+            ? "none described"
+            : string.Join("; ", machine.Environment.Select(e => $"{e.Key}={e.Value}")));
+    }
 
     private static void Row(StringBuilder text, string name, string value) =>
         text.Append("| ").Append(Cell(name)).Append(" | ").Append(Cell(value)).Append(" |\n");
