@@ -161,9 +161,10 @@ public sealed class BulkEnqueueTests(PostgresServer server)
         await using var clientStore = await db.CreateMigratedStoreAsync();
         await using var storeA = await db.CreateMigratedStoreAsync();
         await using var storeB = await db.CreateMigratedStoreAsync();
-        await using var client = await JobNode.StartAsync(clientStore, clock: now, configure: Register);
-        await using var workerA = await JobNode.StartAsync(storeA, worker: true, clock: now, configure: Register);
-        await using var workerB = await JobNode.StartAsync(storeB, worker: true, clock: now, configure: Register);
+        // No recurring job: the reader groups every row by its call, and an hourly occurrence would have none.
+        await using var client = await JobNode.StartAsync(clientStore, clock: now, configure: Register, attributedJob: false);
+        await using var workerA = await JobNode.StartAsync(storeA, worker: true, clock: now, configure: Register, attributedJob: false);
+        await using var workerB = await JobNode.StartAsync(storeB, worker: true, clock: now, configure: Register, attributedJob: false);
         JobNode[] workers = [workerA, workerB];
         var random = new Random(7);
         var sizes = Enumerable.Range(0, 40).Select(_ => random.Next(2, 41)).ToArray();
