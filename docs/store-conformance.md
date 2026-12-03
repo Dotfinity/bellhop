@@ -131,7 +131,7 @@ public sealed class MyStoreBatchTests : BatchConformance
 }
 ```
 
-Derive one for each of the 26 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
+Derive one for each of the 27 suites, also those whose capability the store leaves out. A class may add the store's own tests after the suite's.
 
 | Suite | What it proves |
 |---|---|
