@@ -156,3 +156,17 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 - **Failure:** "Expected requests to contain a single item, but the collection is empty." (`RequestRecordingTests.cs:36`).
 - **Known:** the test belongs to the ST-055 follow-up c75c0600 ("read the SQL Server request recording only once the recorded requests have ended"), and failed on its own subject: a request still running when the recording was read was not recorded. ST-071 does not touch the SQL Server test support. Not investigated.
 - **If it comes back:** check whether the request had reached the server, and the recording's session started, before the read; the recording may not yet see a request that is still being sent.
+
+### Core: `Jobs.BatchTests.ABatchCreatedByAHandler_HasTheRunningJobAsEachMembersParent_NoParentForItsContinuations_AndCarriesItsTraceContext`
+
+- **Seen:** once, in ST-072's gate on 2026-12-03 (`story/st-072`, tip 0aa28922 on main b2a543e1). The log is `.claude/worktrees/st-072/artifacts/gate-final.log`.
+- **Failure:** "System.ArgumentOutOfRangeException : Index was out of range. Must be non-negative and less than the size of the collection. (Parameter 'index')" (`BatchTests.cs:153`): the test's log of the jobs the handler created held fewer than the three it reads.
+- **Known:** ST-072 does not touch batches. The class passed 27/27 three times in a row right after. An unverified guess: `RunUntilAsync` returns once the members `r-1` and `r-2` have run, which can be before the handler's creations are all written to the test's `CreatedLog`, so the test reads that log too early.
+- **If it comes back:** check when `CreatedLog` records each creation against when the members run, and wait for the three creations before reading them.
+
+### Redis: `FlushallScenarioTests.Scn500_FlushallIsDetected_AndRecurringJobsComeBack`
+
+- **Seen:** once, in ST-072's gate on 2026-12-03 (`story/st-072`, tip 0aa28922 on main b2a543e1). The log is `.claude/worktrees/st-072/artifacts/gate-final.log`.
+- **Failure:** "Expected acknowledged.Select(r => r.Status) to be equal to {HealthStatus.Degraded, HealthStatus.Degraded, HealthStatus.Healthy} because the node recovers through HealthyAfterPasses passing runs, but {HealthStatus.Unhealthy, HealthStatus.Unhealthy, HealthStatus.Unhealthy} differs at index 0" (`FlushallScenarioTests.cs:100`). The health stayed Unhealthy after the reset was acknowledged.
+- **Known:** reset health belongs to ST-061. ST-072 changes no Redis health, reset or reconciliation code; its only Redis change is the read-only `GetLatestOccurrencesAsync`. Not re-run (it needs a container) and not investigated.
+- **If it comes back:** log each health check's result and its reason across the acknowledgement, and check what kept the node Unhealthy rather than Degraded: the store's state, a failed check, or the run order of the health passes.
