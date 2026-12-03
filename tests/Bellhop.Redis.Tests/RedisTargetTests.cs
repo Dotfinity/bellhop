@@ -21,7 +21,8 @@ public sealed class RedisTargetTests(RedisServer server)
         await store.GetDatabase().PingAsync();
         var target = server.Target;
 
-        var mode = (await server.AdminServer.InfoAsync("server")).SelectMany(g => g).Single(p => p.Key == "redis_mode").Value;
+        // Valkey names the field server_mode.
+        var mode = (await server.AdminServer.InfoAsync("server")).SelectMany(g => g).Single(p => p.Key is "redis_mode" or "server_mode").Value;
         var user = ((string)(await server.AdminServer.ExecuteAsync("CLIENT", "LIST"))!)
             .Split('\n')
             .Where(l => l.Contains($" name={options.ClientName} ", StringComparison.Ordinal))
