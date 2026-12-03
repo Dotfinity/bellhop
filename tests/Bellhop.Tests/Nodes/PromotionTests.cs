@@ -3,6 +3,7 @@ using Bellhop.Execution;
 using Bellhop.Hosting;
 using Bellhop.Jobs;
 using Bellhop.Nodes;
+using Bellhop.Scheduling;
 using Bellhop.Storage;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -721,6 +722,96 @@ public sealed class PromotionTests
         memory.Job(id).State.Should().Be(JobState.Enqueued, "the duty goes on once the store answers");
     }
 
+    [Theory]
+    [Trait("Req", "REQ-224")]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "NFR-10")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WhileDueTimesAreDense_WaitingOccurrencesAreStartedOncePerPollInterval_NotOnEveryPass(bool failing)
+    {
+        var storeClock = new ManualClock(T);
+        var memory = new InMemoryJobStore(storeClock);
+        for (var k = 0; k < 60; k++)
+        {
+            memory.InsertForTest(new NewJob("PlainJob", Payload, "default"), JobState.Scheduled, scheduledAt: T.AddMilliseconds(300 + (50 * k)));
+        }
+
+        var (store, nodeClock, passes) = Observed(memory, storeClock);
+        store.WaitingStartFailure = failing ? new IOException("connection reset") : null;
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, nameTimerStarters: true);
+        await PassesEndedAsync(node, 1);
+        List<DateTimeOffset> started = store.WaitingStartCalls == 1 ? [T] : [];
+
+        while (node.Clock.GetUtcNow() < T + (3 * Poll))
+        {
+            var before = store.WaitingStartCalls;
+            var woke = await WakeAsync(node, storeClock);
+            if (store.WaitingStartCalls > before)
+            {
+                started.Add(woke);
+            }
+        }
+
+        passes.Should().HaveCountGreaterThan(50, "a job falls due every 50 ms, so promotion passes at the floor");
+        started.Should().HaveCountGreaterThanOrEqualTo(3).And.StartWith(T, "the first pass starts them");
+        started.Zip(started.Skip(1), (earlier, later) => later - earlier).Should().AllSatisfy(gap => gap.Should()
+            .BeGreaterThanOrEqualTo(Poll, failing ? "a failed step counts as run, so it is not retried on the next pass" : "a pass that comes sooner leaves them")
+            .And.BeLessThan(Poll + PromotionDuty.MinimumWait, "the first pass once a PollInterval has passed starts them"));
+        store.WaitingStartCalls.Should().Be(started.Count);
+        if (failing)
+        {
+            node.Logged("WaitingOccurrencesStartFailed").Should().ContainSingle();
+            node.Logged("PromotionFailed").Should().BeEmpty("the two steps fail apart");
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-224")]
+    [Trait("Req", "REQ-122")]
+    [Trait("Req", "NFR-10")]
+    public async Task AnIdleNode_StartsWaitingOccurrencesOnEveryPass_ThoughItsTimerFiresJustBeforeAPollIntervalHasPassed()
+    {
+        var early = TimeSpan.FromMilliseconds(1);
+        var storeClock = new ManualClock(T);
+        var memory = new InMemoryJobStore(storeClock);
+        var store = new ObservedStore(memory);
+        var nodeClock = new EarlyTimerClock(T, early);
+        await using var node = await JobNode.StartAsync(store, worker: true, claims: false, nodeClock: nodeClock, nameTimerStarters: true);
+        await PassesEndedAsync(node, 1);
+
+        for (var pass = 2; pass <= 6; pass++)
+        {
+            var (startedAt, dueTime) = PromotionWaits(node)[^1];
+            dueTime.Should().Be(Poll, "an idle node waits a whole PollInterval");
+            var firesAt = startedAt + dueTime - early;
+            storeClock.Now = firesAt;
+            node.Clock.Advance(firesAt - node.Clock.GetUtcNow());
+            await PassesEndedAsync(node, pass);
+
+            store.WaitingStartCalls.Should().Be(pass, "a whole PollInterval's wait starts them, though the clock shows a millisecond less since they last started");
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-224")]
+    [Trait("Req", "REQ-122")]
+    public async Task AFullBatchOfWaitingOccurrences_IsFollowedByAnotherAtOnce_ThoughPromotionMovedNothing()
+    {
+        var storeClock = new ManualClock(T);
+        var store = new ObservedStore(new InMemoryJobStore(storeClock));
+        await using var node = await JobNode.StartAsync(
+            store, worker: true, claims: false, clock: T, present: observed => new FullOccurrenceBatchOnce(observed), nameTimerStarters: true);
+
+        await Eventually.Async(
+            () => store.PromoteCalls == 2 && PromotionWaits(node).Count == 1,
+            "the pass after the full batch ended and the duty waits for the next");
+
+        store.WaitingStartCalls.Should().Be(2, "the pass that came at once after a full batch of them started more");
+        PromotionWaits(node).Should().Equal([(T, Poll)], "neither pass waited, and nothing was left to start after the second");
+        node.Clock.GetUtcNow().Should().Be(T);
+    }
+
     /// <summary>
     /// The store a node sees, on a fake clock of its own at <see cref="T"/>, with the node's and the store's time of every
     /// promotion that reached it.
@@ -783,6 +874,41 @@ public sealed class PromotionTests
                 kept |= !heard;
             }
         };
+    }
+
+    /// <summary>A node's clock whose timers fire a little before they are due, as a coarse system timer's may.</summary>
+    private sealed class EarlyTimerClock(DateTimeOffset start, TimeSpan early) : FakeTimeProvider(start)
+    {
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            base.CreateTimer(callback, state, dueTime > early ? dueTime - early : dueTime, period);
+    }
+
+    /// <summary>A store that answers its first start of waiting occurrences with a full batch of them.</summary>
+    private sealed class FullOccurrenceBatchOnce(IJobStore inner) : ForwardingJobStore(inner)
+    {
+        private int _calls;
+
+        public override async Task<IReadOnlyList<OccurrenceDecision>> StartWaitingOccurrencesAsync(int maxCount, string node, CancellationToken ct)
+        {
+            var started = await base.StartWaitingOccurrencesAsync(maxCount, node, ct);
+            if (Interlocked.Increment(ref _calls) > 1)
+            {
+                return started;
+            }
+
+            // Skipped occurrences are only logged, so the duty sees a full batch without jobs to report.
+            return [.. Enumerable.Range(1, RecurringOccurrences.BatchSize).Select(id => new OccurrenceDecision(
+                new RecurringOccurrence
+                {
+                    Id = id,
+                    RecurringJobName = "nightly",
+                    State = RecurringOccurrenceState.Skipped,
+                    ScheduledFor = T,
+                    SkipReason = RecurringOccurrenceSkipReason.Overlap,
+                },
+                null,
+                []))];
+        }
     }
 
     /// <summary>The waits the node's promotion duty started, one after each pass, oldest first.</summary>
