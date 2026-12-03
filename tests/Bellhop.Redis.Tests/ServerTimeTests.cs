@@ -65,7 +65,7 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
             string reply;
             try
             {
-                reply = (await script.EvaluateAsync(database, declared, now, arguments)).ToString();
+                reply = (await script.EvaluateAsync(database, declared, now, Prefixed(arguments))).ToString();
             }
             catch (RedisServerException exception)
             {
@@ -94,7 +94,7 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
         await setUp(Server.AdminDatabase, Scope.Prefix);
         var before = await SnapshotAsync();
 
-        var reply = await script.EvaluateAsync(multiplexer.GetDatabase(0), [.. keys.Select(k => (RedisKey)(Scope.Prefix + k))], await TimeAsync(multiplexer), arguments);
+        var reply = await script.EvaluateAsync(multiplexer.GetDatabase(0), [.. keys.Select(k => (RedisKey)(Scope.Prefix + k))], await TimeAsync(multiplexer), Prefixed(arguments));
 
         reply.ToString().Should().Be("STALE");
         (await SnapshotAsync()).Should().Equal(before);
@@ -596,6 +596,13 @@ public sealed class ServerTimeTests(RedisServer server) : RedisTest(server)
 
     private static Task Lock(IDatabase admin, string prefix, string token) =>
         admin.ExecuteAsync("SET", prefix + "{_shared}:migration-lock", token, "PX", "30000");
+
+    /// <summary>
+    /// The arguments with the scope's prefix before each channel name, which a case writes after the prefix as it does
+    /// its keys: the store passes its scripts whole channel names, and an ACL user may publish only on its prefix's.
+    /// </summary>
+    private RedisValue[] Prefixed(RedisValue[] arguments) =>
+        [.. arguments.Select(a => a.ToString().StartsWith("{_shared}", StringComparison.Ordinal) ? (RedisValue)(Scope.Prefix + a) : a)];
 
     // On a Cluster the TIME goes to the owner of the store's slot, as the store's does, where the scripts run.
     private static async Task<long> TimeAsync(IConnectionMultiplexer multiplexer)
