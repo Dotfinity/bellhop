@@ -40,7 +40,7 @@ Generated from each story's `Status:` line; run `stories.py index` after changin
 | 64 | [ST-064 Shard the Redis store by queue on a Cluster](064-redis-shard-by-queue.md) | ST-061, ST-062 | 37 | deferred until after 1.0 (owner, 2026-12-04) |
 | 65 | [ST-065 Grant dashboard permissions by role or claim](../completed/m2-1-0/065-dashboard-roles.md) | ST-031, ST-037 | 25 | done (2026-11-21) |
 | 66 | [ST-066 Authenticate scripts with dashboard API keys](../completed/m2-1-0/066-dashboard-api-keys.md) | ST-034, ST-055, ST-056, ST-062 | 37 | done (2026-12-03) |
-| 67 | [ST-067 Sign in to the dashboard with basic authentication](067-dashboard-basic-auth.md) | ST-066 | 38 | blocked — open question 1 (REQ-303: which permission a basic-auth user gets) |
+| 67 | [ST-067 Sign in to the dashboard with basic authentication](067-dashboard-basic-auth.md) | ST-066 | 38 | not started |
 | 68 | [ST-068 Launch jobs from the dashboard](../completed/m2-1-0/068-dashboard-launch.md) | ST-048, ST-066, ST-055, ST-056, ST-062 | 38 | done (2026-12-03) |
 | 69 | [ST-069 Stream job logs and progress, and show job relationships](../completed/m2-1-0/069-dashboard-job-logs-and-graph.md) | ST-045, ST-039 | 30 | done (2026-12-02) |
 | 70 | [ST-070 Show the tags and throttles pages](../completed/m2-1-0/070-dashboard-tags-and-throttles.md) | ST-044, ST-042, ST-068, ST-055, ST-056, ST-062 | 39 | done (2026-12-04) |

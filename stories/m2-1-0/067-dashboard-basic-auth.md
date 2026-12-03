@@ -195,4 +195,6 @@ Answers go into the specs with refiner-requirements first. `stories.py scaffold 
 
 ## Notes
 
-Status: blocked — open question 1 (REQ-303: which permission a basic-auth user gets)
+Status: not started
+
+- **Open question 1, answered by the owner on 2026-12-04:** each configured basic-auth user has its own permission, View or Operate, and View is the default when a user names none, so a missing setting fails closed. The user's configured name is the principal name its actions carry. The spec text (REQ-303) is to be updated with refiner-requirements.
