@@ -36,7 +36,7 @@ The check's description names only exception types, but the result carries the e
 
 ## The dashboard's access rules
 
-The dashboard is protected by your application's ASP.NET Core authorization; there is no Bellhop authorization filter to write.
+The dashboard is protected by your application's ASP.NET Core authorization; there is no Bellhop authorization filter to write. A team without an identity provider can protect it with [basic authentication](#basic-authentication) against users kept in configuration instead.
 
 - **With an authorization requirement**, such as `.RequireAuthorization("Admins")`, the users it accepts can view every page and operate: trigger, pause and edit recurring jobs, requeue dead letters, and pause and resume queues. Once permission policies, roles or claims (below) decide the levels, the requirement still has to pass but grants no level of its own.
 - **With separate view and operate policies**, viewers see everything and only operators change anything:
@@ -68,12 +68,58 @@ app.MapBellhopDashboard("/jobs")
 - **A signed-in user with none of them** is refused with 403, or views where `.AllowAnonymous()` lets anonymous requests view; an anonymous request gets your scheme's challenge.
 - **Next to `.RequireAuthorization(...)`**, every request must still pass that policy. So `.RequireAuthorization("Admins").RequireRole(DashboardPermission.View, "Support")` lets only Admins who are also in Support view, and nobody operate; the node warns about it when it starts (event 3016) unless the dashboard is `.ReadOnly()`. Next to `.RequirePermissionPolicies(...)`, each policy, role and claim grants its own level.
 - **`.ReadOnly()`** refuses every operate action, whoever asks.
-- **Outside Development the application does not start** with a dashboard that has no authorization requirement, unless you call `.AllowAnonymous()`, which lets anonymous requests view it but never operate. A dashboard protected only by the host's fallback policy can be viewed, never operated.
+- **Outside Development the application does not start** with a dashboard that has no authorization requirement, such as `.RequireAuthorization(...)` or `.RequireBasicAuth()`, unless you call `.AllowAnonymous()`, which lets anonymous requests view it but never operate. A dashboard protected only by the host's fallback policy can be viewed, never operated.
 - **In Development**, a dashboard with no requirement is open: anonymous requests can operate when the request's host name is a loopback name (`localhost` or a name under it, or a loopback address such as `127.0.0.1` or `[::1]`), and only view otherwise; with a fallback policy it is view-only for requests that pass it. The host-name rule protects browsers against DNS rebinding; it does not stop another machine, which can send any host name. So keep a Development application bound to loopback, or give its dashboard a requirement, and never run a reachable deployment in the Development environment. The node logs which rules it applies when it starts.
 
 View shows every job's arguments, parameters and failure stack traces. Allow anonymous viewers only where everyone who can reach the dashboard may see that, and keep secrets and personal data out of job arguments: pass ids, as `SendWelcomeEmail(UserId)` does.
 
 Every page holds a Server-Sent Events stream open for live updates, and a job's page and the nodes page hold a second one, so an open tab holds one connection, or two on those pages. Browsers allow only six connections to one origin over HTTP/1.1, so serve the dashboard over HTTP/2 (Kestrel and most proxies do over HTTPS) if operators keep many tabs open.
+
+### Basic authentication
+
+For a team without an identity provider, `.RequireBasicAuth()` signs users in with a name and a password kept, as a hash, in configuration:
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/DashboardAccess.cs#dashboard-basic-auth -->
+```csharp
+app.MapBellhopDashboard("/jobs").RequireBasicAuth();
+```
+
+The node reads the users from the `Bellhop:Dashboard:BasicAuth` section when it starts. `MaxFailedLogins` and `LoginLockoutWindow` are shown with their defaults ([option reference](options.md)):
+
+```json
+{
+  "Bellhop": {
+    "Dashboard": {
+      "BasicAuth": {
+        "Users": [
+          { "Name": "alice", "PasswordHash": "$pbkdf2-sha256$i=600000$<salt>$<hash>", "Permission": "Operate" },
+          { "Name": "support", "PasswordHash": "$pbkdf2-sha256$i=600000$<salt>$<hash>" }
+        ],
+        "MaxFailedLogins": 5,
+        "LoginLockoutWindow": "00:15:00"
+      }
+    }
+  }
+}
+```
+
+Make each hash with `DashboardPasswordHash.Create` from the Bellhop.Dashboard package. A .NET 10 file-based program does it: save these lines as `hash-password.cs`, with `#:package Bellhop.Dashboard@*-*` as its first line, run `dotnet run hash-password.cs`, and type the password. The terminal shows it as you type, but it stays out of the shell's history.
+
+<!-- snippet: docs/snippets/Bellhop.Docs.Snippets/Operations/DashboardAccess.cs#dashboard-password-hash -->
+```csharp
+var password = Console.ReadLine() ?? throw new InvalidOperationException("Type the password, then press Enter.");
+Console.WriteLine(Bellhop.Dashboard.DashboardPasswordHash.Create(password));
+```
+
+- **A user has a name, a hash and a permission.** The name is what the user signs in with, matched exactly, and what the audit log records for the user's actions: 1 to 64 ASCII letters, digits, `.`, `_`, `-` and `@`, starting with a letter or digit, with no two names differing only in case, and neither `anonymous` nor `unnamed`. The permission is `View` or `Operate`; a user given none can only view, and where no user can operate the node warns when it starts (event 3025) unless the dashboard is `.ReadOnly()`. `.RequireBasicAuth(options => ...)` can change the options after they are read from configuration.
+- **The hash is salted PBKDF2-HMAC-SHA256 with at least 600,000 iterations**, in the form `$pbkdf2-sha256$i=<iterations>$<salt>$<hash>` that `DashboardPasswordHash.Create` writes. The application does not start with a plain-text password, an Argon2 or PBKDF2-HMAC-SHA1 hash, or fewer iterations: the message names the user and shows how to make the hash, and never shows what was configured. It does not start without users either, or with a user whose name or permission is not valid.
+- **Keep the hashes as secrets**, in user secrets while you develop and your host's secret store in production. A hash cannot be turned back into its password, but whoever holds it can guess passwords offline at their own pace, so choose long passwords.
+- **Failed sign-ins lock out a user name, or a client address.** After `MaxFailedLogins` failures within `LoginLockoutWindow`, 5 within 15 minutes by default, for one user name from any address, or from one address for any names, that name or address is refused for the next `LoginLockoutWindow`, even with the right password. A refused attempt is not counted and does not extend the lockout, and a successful sign-in does not clear earlier failures. A name that is no user's is counted like a user's. IPv6 addresses are counted by their /64 prefix, which one host usually holds whole. The node logs each lockout as event 3023, naming the user, or the address; never a name that is no user's, which may be a mistyped password. Anyone who knows a user's name can lock the user out this way for a while; API keys keep working.
+- **Every refused sign-in gets the same answer**: 401 with the challenge `WWW-Authenticate: Basic realm="Bellhop dashboard", charset="UTF-8"`, so a browser asks for the name and password again, whether the name is unknown, the password wrong or the user locked out. Event 3003, at Debug, says why. A user with view permission who tries to operate is answered 403.
+- **Each node counts on its own**, in memory, and forgets the failures when it restarts. Behind a load balancer that spreads requests over N nodes, a guesser gets up to N × `MaxFailedLogins` tries per window.
+- **Behind a reverse proxy**, configure ASP.NET Core's forwarded headers middleware with your proxies, so the dashboard sees each client's own address; otherwise every request comes from the proxy's address, and one guesser locks everybody out.
+- **Serve the dashboard over HTTPS only.** The browser sends the password, merely encoded, with every request. There is no sign-out: the browser keeps the name and password until it is closed. Checking a password costs a few hundred milliseconds of CPU, so the node remembers a password it verified for 5 minutes, as a keyed digest in memory, and a browser's further requests do not pay it again.
+- **It is the dashboard's only authorization requirement.** Outside Development the application starts with it, in Development it does not open the dashboard to anonymous requests, and it needs no `AddAuthorization()`; the host's fallback policy does not apply to the dashboard. Combined with `.RequireAuthorization(...)`, `.RequirePermissionPolicies(...)`, `.RequireRole(...)` or `.RequireClaim(...)`, the application does not start. `.AllowAnonymous()` still lets requests that send no name and password view, never operate, and `.ReadOnly()` refuses every operate action to users too. With `.RequireApiKey()`, a request with a key is judged by the key alone: keys never count towards a lockout and are never locked out.
 
 ### API keys for scripts
 
@@ -101,7 +147,7 @@ var queues = await response.Content.ReadAsStringAsync(ct);
 - **A revoked or expired key, or one never issued, is answered 401** from the moment it is revoked or its expiry passes, on every node: each request with a key reads it from the store, with nothing cached. A live-update stream (`GET /jobs/api/events`) opened with a key ends at the key's expiry; one open when the key is revoked ends at its next reconnect, within 5 minutes, as a stream does after a sign-out. Failed keys are never counted and a key is never locked out; a key's 256 random bits are what makes guessing one infeasible.
 - **A key works only on the dashboard it was created on.** Another dashboard of the application, or one mapped at another path, refuses it with 401, does not list it and cannot revoke it. Map the dashboard at the same path on every node. Moving a dashboard to another path leaves its keys behind: they stop authenticating, no dashboard lists or revokes them, and their names stay taken. Create new keys on the moved dashboard, or map it at the old path again to manage the old ones.
 - **Names are never reused.** To rotate a key, create one with a new name, move the script to it, then revoke the old one; several keys can be active at once.
-- **`.RequireApiKey()` protects nothing.** It adds a way in for scripts; requests without a key are judged exactly as before, so outside Development the dashboard still needs an authorization requirement or `.AllowAnonymous()`. A `.ReadOnly()` dashboard refuses every operate action to keys too. Without `.RequireApiKey()`, a request that sends the header is answered 401.
+- **`.RequireApiKey()` protects nothing.** It adds a way in for scripts; requests without a key are judged exactly as before, so outside Development the dashboard still needs an authorization requirement, such as `.RequireBasicAuth()`, or `.AllowAnonymous()`. A `.ReadOnly()` dashboard refuses every operate action to keys too. Without `.RequireApiKey()`, a request that sends the header is answered 401.
 - **Restoring the store from a backup** brings back the keys as they were then: a key revoked after the backup was taken authenticates again. Revoke such keys again after a restore. A Redis flush removes every key.
 
 ## The job page

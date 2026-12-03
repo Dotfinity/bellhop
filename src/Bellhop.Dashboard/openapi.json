@@ -3,7 +3,7 @@
   "info": {
     "title": "Bellhop dashboard API",
     "version": "set when served",
-    "description": "The JSON API the Bellhop dashboard's UI is built on, and the supported way to build a custom UI or script against the dashboard. It follows the package's semantic versioning: no breaking change in a minor or patch release. Every operation needs view permission, and operate actions need operate permission; a request without it is answered 403, or with the authentication scheme's challenge where signing in could grant it. Where the dashboard calls RequireApiKey(), a script authenticates with an API key that an operator created on the dashboard, sent in the Bellhop-Api-Key header: the request then has the key's scope, view or operate, as the principal \"apikey:\" followed by the key's name, whatever the dashboard grants requests without a key. A key authenticates only on the dashboard it was created on.",
+    "description": "The JSON API the Bellhop dashboard's UI is built on, and the supported way to build a custom UI or script against the dashboard. It follows the package's semantic versioning: no breaking change in a minor or patch release. Every operation needs view permission, and operate actions need operate permission; a request without it is answered 403, or with the authentication scheme's challenge where signing in could grant it. Where the dashboard calls RequireApiKey(), a script authenticates with an API key that an operator created on the dashboard, sent in the Bellhop-Api-Key header: the request then has the key's scope, view or operate, as the principal \"apikey:\" followed by the key's name, whatever the dashboard grants requests without a key. A key authenticates only on the dashboard it was created on. Where the dashboard calls RequireBasicAuth(), a request without a key signs in with the name and password of a user configured for it, sent with HTTP Basic authentication, and has that user's permission, view or operate, as the principal of the user's name.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -5316,7 +5316,7 @@
         }
       },
       "Unauthorized": {
-        "description": "The request is not authenticated. Either the dashboard has an authorization requirement and the request is not signed in: the response is then the authentication scheme's challenge. Or the request presents a Bellhop-Api-Key header that is refused, with a problem: the dashboard does not accept API keys (RequireApiKey()), the header does not hold one key in the form the dashboard creates, or the key is unknown, revoked, past its expiry or created on another dashboard. The detail never says which of the last four, and refused keys are never counted or locked out.",
+        "description": "The request is not authenticated. Either the dashboard has an authorization requirement and the request is not signed in: the response is then the authentication scheme's challenge. Or the dashboard calls RequireBasicAuth() and the request does not sign in with a configured user's name and password, or the user or the client address is locked out after too many failed sign-ins: the response is a problem with the challenge Basic realm=\"Bellhop dashboard\", charset=\"UTF-8\", the same whatever the cause. Or the request presents a Bellhop-Api-Key header that is refused, with a problem: the dashboard does not accept API keys (RequireApiKey()), the header does not hold one key in the form the dashboard creates, or the key is unknown, revoked, past its expiry or created on another dashboard. The detail never says which of the last four, and refused keys are never counted or locked out.",
         "content": {
           "application/problem+json": {
             "schema": {
@@ -5422,6 +5422,11 @@
         "in": "header",
         "name": "Bellhop-Api-Key",
         "description": "A dashboard API key, accepted where the dashboard calls RequireApiKey(). Requests without it are judged as the host authenticates them."
+      },
+      "basicAuth": {
+        "type": "http",
+        "scheme": "basic",
+        "description": "The name and password of a user configured under Bellhop:Dashboard:BasicAuth, accepted where the dashboard calls RequireBasicAuth(): the request then has the user's permission, view or operate, as the principal of the user's name. A refused sign-in, whether the name is unknown, the password wrong or the user or client address locked out after too many failures, is answered 401 with the challenge Basic realm=\"Bellhop dashboard\", charset=\"UTF-8\". A request with an API key is judged by the key alone."
       }
     }
   },
@@ -5429,6 +5434,9 @@
     {},
     {
       "apiKey": []
+    },
+    {
+      "basicAuth": []
     }
   ]
 }

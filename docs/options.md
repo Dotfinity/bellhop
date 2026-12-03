@@ -205,7 +205,7 @@ Package Bellhop.Redis, set in `UseRedisNotifications`, which wakes nodes through
 
 ## Dashboard basic authentication: `DashboardBasicAuthOptions`
 
-Package Bellhop.Dashboard, read from the `Bellhop:Dashboard:BasicAuth` configuration section and set in `RequireBasicAuth(configure)`. Every dashboard of the application that calls `RequireBasicAuth()` reads the same section. [Running in production](production.md) shows a configuration and how to make the password hashes.
+Package Bellhop.Dashboard, read from the `Bellhop:Dashboard:BasicAuth` configuration section and set in `RequireBasicAuth(configure)`. Every dashboard of the application that calls `RequireBasicAuth()` reads the same section. [Running in production](production.md#basic-authentication) shows a configuration and how to make the password hashes.
 
 | Option | Default | When to change it |
 |---|---|---|

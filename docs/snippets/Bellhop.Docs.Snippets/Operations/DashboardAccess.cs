@@ -56,6 +56,34 @@ public static class DashboardAccess
     }
 
     /// <summary>
+    /// Maps the dashboard behind basic authentication, with the users in the configuration's Bellhop:Dashboard:BasicAuth
+    /// section; the caller registers Bellhop.
+    /// </summary>
+    /// <param name="builder">The application's builder.</param>
+    /// <returns>The built application.</returns>
+    public static WebApplication BuildWithBasicAuth(WebApplicationBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+
+        var app = builder.Build();
+
+        #region dashboard-basic-auth
+        app.MapBellhopDashboard("/jobs").RequireBasicAuth();
+        #endregion
+
+        return app;
+    }
+
+    /// <summary>The lines of the program that makes a password hash: it reads the password from its input and writes the hash.</summary>
+    public static void WritePasswordHash()
+    {
+        #region dashboard-password-hash
+        var password = Console.ReadLine() ?? throw new InvalidOperationException("Type the password, then press Enter.");
+        Console.WriteLine(Bellhop.Dashboard.DashboardPasswordHash.Create(password));
+        #endregion
+    }
+
+    /// <summary>
     /// Maps the dashboard for Admins, and lets scripts call its JSON API with the keys Admins create on it; the caller
     /// registers Bellhop and authentication.
     /// </summary>
