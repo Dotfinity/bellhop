@@ -64,9 +64,10 @@ run_id="bellhop-bench-$stamp-$$"
 network="$run_id"
 postgres="$run_id-postgres"
 redis="$run_id-redis"
+harness="$run_id-harness"
 
 cleanup() {
-  docker rm --force --volumes "$postgres" "$redis" > /dev/null 2>&1 || true
+  docker rm --force --volumes "$harness" "$postgres" "$redis" > /dev/null 2>&1 || true
   docker network rm "$network" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -99,7 +100,9 @@ fi
 
 echo "== run the $mode measures"
 status=0
-docker run --rm --network "$network" --cpuset-cpus "$cpus" --memory "$memory" "${user_args[@]}" \
+# Expanded this way because bash before 4.4 treats an empty array as unset under set -u.
+docker run --rm --name "$harness" --network "$network" --cpuset-cpus "$cpus" --memory "$memory" \
+  ${user_args[@]+"${user_args[@]}"} \
   --volume "$(host_path "$app"):/app:ro" \
   --volume "$(host_path "$results"):/results" \
   --env HOME=/tmp \
