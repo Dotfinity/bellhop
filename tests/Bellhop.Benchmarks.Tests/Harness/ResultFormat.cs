@@ -51,7 +51,8 @@ public static class ResultFormat
             $"{result.Server.Kind} {result.Server.Version}, image {result.Server.Image ?? "not given"}, location {result.Server.Location ?? "not given"}"));
         Row(text, "Machine", Invariant(
             $"{(machine.ReferenceMachine ? "reference" : "indicative")}: {machine.Os}, {machine.Architecture}, {machine.ProcessorCount} processors, ") +
-            Invariant($"{machine.CpuModel}, {machine.AvailableMemoryBytes / BytesPerGibibyte:0.0} GiB available, {machine.Runtime}, ") +
+            Invariant($"{machine.CpuModel}, {machine.MemoryLimitBytes / BytesPerGibibyte:0.0} GiB memory limit ({machine.MemoryLimitSource}), ") +
+            Invariant($"{machine.AvailableMemoryBytes / BytesPerGibibyte:0.0} GiB available to the GC, {machine.Runtime}, ") +
             Invariant($"{(machine.InContainer ? "in a container" : "not in a container")}"));
         Row(text, "Environment", machine.Environment.Count == 0
             ? "none described"

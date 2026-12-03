@@ -9,13 +9,16 @@ internal static class SampleResults
 
     public static readonly DateTimeOffset StartedAt = new(2026, 12, 3, 10, 0, 0, TimeSpan.Zero);
 
-    public static MachineInfo Machine(IReadOnlyDictionary<string, string>? environment = null, int processorCount = 2, long availableMemoryBytes = 7 * GiB) =>
+    public static MachineInfo Machine(
+        IReadOnlyDictionary<string, string>? environment = null, int processorCount = 2, long availableMemoryBytes = 7 * GiB, long memoryLimitBytes = 7 * GiB) =>
         new()
         {
             Os = "Ubuntu 24.04.1 LTS",
             Architecture = "X64",
             ProcessorCount = processorCount,
             CpuModel = "AMD EPYC 7763 64-Core Processor",
+            MemoryLimitBytes = memoryLimitBytes,
+            MemoryLimitSource = "physical memory",
             AvailableMemoryBytes = availableMemoryBytes,
             Runtime = ".NET 10.0.0",
             InContainer = false,
