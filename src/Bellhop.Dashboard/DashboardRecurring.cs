@@ -74,8 +74,8 @@ internal sealed class DashboardRecurring(
 
     /// <summary>
     /// <c>GET {path}/api/recurring/preview</c>: the next runs of a schedule that is not saved yet, from the store's
-    /// time, as adding or editing the job would compute them, so the preview equals what saving stores. Given a stored
-    /// job's name, its validity window trims them, as the scheduler does.
+    /// time, as adding the job or changing its schedule would compute them, so the preview equals what saving a new or
+    /// changed schedule stores. Given a stored job's name, its validity window trims them, as the scheduler does.
     /// </summary>
     public async Task WritePreviewAsync(HttpContext context)
     {
