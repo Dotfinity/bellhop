@@ -119,9 +119,22 @@ docker run --rm --name "$harness" --network "$network" --cpuset-cpus "$cpus" --m
   --env GITHUB_SHA --env GITHUB_RUN_ID \
   "$runtime_image" dotnet /app/Bellhop.Benchmarks.Tests.dll -showLiveOutput "${filters[@]}" || status=$?
 
-if compgen -G "$results/*.md" > /dev/null; then
-  cat "$results"/*.md > "$results/summary.md"
-  echo "== results in artifacts/benchmarks/$stamp"
+# A measure that left no record must still show in the summary, so a missing one cannot pass for a result.
+selected=("$@")
+if [[ ${#selected[@]} -eq 0 ]]; then
+  selected=(NFR-5 NFR-6 NFR-7 NFR-8 NFR-9)
 fi
+{
+  if compgen -G "$results/NFR-*.md" > /dev/null; then
+    cat "$results"/NFR-*.md
+  fi
+  for measure in "${selected[@]}"; do
+    if ! compgen -G "$results/$measure-*.md" > /dev/null; then
+      printf '### %s\n\n**No result**: the run ended before this measure wrote one.\n\n' "$measure"
+    fi
+  done
+  printf 'Harness exit code: %s (%s mode).\n' "$status" "$mode"
+} > "$results/summary.md"
+echo "== results in artifacts/benchmarks/$stamp"
 
 exit "$status"
