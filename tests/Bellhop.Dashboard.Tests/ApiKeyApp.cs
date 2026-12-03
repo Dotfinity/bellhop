@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Bellhop.Dashboard.Tests;
@@ -46,14 +47,17 @@ internal sealed class ApiKeyApp : IAsyncDisposable
     /// <param name="protect">How the dashboard is mapped; <see cref="Protected"/> when null. The probe is added after it.</param>
     /// <param name="environment">The host's environment.</param>
     /// <param name="shared">Another app whose clock and store this one uses, as a second node of the deployment.</param>
+    /// <param name="pipeline">Middleware added before routing, such as one that sets the client's address.</param>
     public static async Task<ApiKeyApp> StartAsync(
         Func<BellhopDashboardConventionBuilder, BellhopDashboardConventionBuilder>? protect = null,
         string environment = "Production",
-        ApiKeyApp? shared = null) =>
+        ApiKeyApp? shared = null,
+        Action<WebApplication>? pipeline = null) =>
         new(await OverviewApp.StartAsync(
             b => b.AddClient(),
             protect: d => (protect ?? Protected)(d).WithOperateProbe(),
             environment: environment,
+            pipeline: pipeline,
             shared: shared?.Overview));
 
     /// <summary>The request, with the key in the key header when one is given, and any other headers.</summary>
