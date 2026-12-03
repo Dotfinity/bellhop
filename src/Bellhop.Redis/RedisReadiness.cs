@@ -20,10 +20,12 @@ namespace Bellhop.Redis;
 /// </para>
 /// <para>
 /// On a Cluster (a server the client reports as <see cref="ServerType.Cluster"/>), the first primary may be a shard that
-/// holds none of the store's keys, so the check runs on the primary that owns the store's hash slot, the one every
-/// script and TIME of the store go to, and finds a slot owner the client reports disconnected or as a replica an outage,
-/// as above. The store is ready on it while it stays a connected primary and the slot still routes to it: a slot that
-/// moved, after a resharding or a failover the client learned of with no event, is another connection, checked in full.
+/// holds none of the store's keys, so the check runs on the primary that owns the store's hash slot, where every script
+/// of the store goes: the server the client routes the slot to, once a CLUSTER NODES reply the client holds names it the
+/// slot's primary, as the client routes a slot whose owner it cannot reach to any other connected primary. An owner the
+/// client reports disconnected or as a replica, or a routed server no reply names, is an outage, as above. The store is
+/// ready on the owner while it stays a connected primary, named so, and the slot still routes to it: a slot that moved,
+/// after a resharding or a failover the client learned of with no event, is another connection, checked in full.
 /// </para>
 /// <para>
 /// Each connection is a generation: a lost or restored interactive connection, a change of the multiplexer's
@@ -59,7 +61,7 @@ namespace Bellhop.Redis;
 /// </para>
 /// <para>
 /// Once the store is Ready, a call costs one field read and two property reads of the server, and no round trip; on a
-/// Cluster also a lookup of the slot's owner in the client's slot map.
+/// Cluster also the client's route for the slot and a look for the slot's owner in the CLUSTER NODES replies it holds.
 /// Thread-safe; the event handlers never throw or block. The store's <see cref="RedisGeneration"/> switches Reconciling
 /// under its own lock, which is taken before this one: nothing here calls into it.
 /// </para>
@@ -477,13 +479,47 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
     }
 
     /// <summary>The primary that owns the store's hash slot on a Cluster, as the client's slot map gives it.</summary>
-    /// <exception cref="RedisConnectionException">The client knows no connected primary for the slot.</exception>
+    /// <exception cref="RedisConnectionException">The client knows no connected primary that owns the slot.</exception>
     private IServer SlotOwner(IConnectionMultiplexer multiplexer)
     {
-        var owner = multiplexer.GetServer(_route, flags: CommandFlags.DemandMaster);
-        return IsConnectedPrimary(owner)
-            ? owner
-            : throw NoPrimary($"found the owner of its hash slot on the Cluster, {owner.EndPoint}, disconnected or a replica");
+        var routed = multiplexer.GetServer(_route, flags: CommandFlags.DemandMaster);
+        return IsConnectedPrimary(routed) && IsNamedSlotOwner(multiplexer, routed)
+            ? routed
+            : throw NoPrimary(
+                $"found no connected primary that owns its hash slot on the Cluster (the client routes the slot to {routed.EndPoint}, " +
+                "which is disconnected, a replica or not the slot's owner in the Cluster's replies to CLUSTER NODES)");
+    }
+
+    /// <summary>
+    /// Whether a CLUSTER NODES reply the client holds, the ones its slot map is built from, names
+    /// <paramref name="server"/> as the primary of the store's slot.
+    /// </summary>
+    /// <remarks>
+    /// The client's routing alone does not tell the owner: for a slot whose owner it cannot select, it hands out any other
+    /// connected primary instead. A reply is a server's view as of the client's last read of it, so the server's own
+    /// reply is asked first and then any other's, as after a failover the promoted server's own may still be its view as a
+    /// replica; only a server that owned the slot before a resharding can be named by a stale reply.
+    /// </remarks>
+    private bool IsNamedSlotOwner(IConnectionMultiplexer multiplexer, IServer server)
+    {
+        var slot = multiplexer.HashSlot(_route);
+        var own = server.ClusterConfiguration;
+        if (own?.GetBySlot(slot) is { IsMyself: true })
+        {
+            return true;
+        }
+
+        var self = own?.Nodes.FirstOrDefault(static node => node.IsMyself)?.NodeId;
+        foreach (var known in multiplexer.GetServers())
+        {
+            if (known.ClusterConfiguration?.GetBySlot(slot) is { } owner
+                && (self is not null ? owner.NodeId == self : Equals(owner.EndPoint, server.EndPoint)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsCluster(IConnectionMultiplexer multiplexer) =>
@@ -491,12 +527,13 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
 
     /// <summary>
     /// Whether the store is still ready on the connection a check passed on: its server is a connected primary and, on a
-    /// Cluster, still the owner of the store's slot.
+    /// Cluster, still the owner of the store's slot, to which the client also still routes it.
     /// </summary>
     private bool StillServes(CheckedConnection ready) =>
         IsConnectedPrimary(ready.Server)
         && (!ready.Clustered
-            || Equals(ready.Multiplexer.GetServer(_route, flags: CommandFlags.DemandMaster).EndPoint, ready.Server.EndPoint));
+            || (Equals(ready.Multiplexer.GetServer(_route, flags: CommandFlags.DemandMaster).EndPoint, ready.Server.EndPoint)
+                && IsNamedSlotOwner(ready.Multiplexer, ready.Server)));
 
     /// <summary>Throws the outage of <see cref="NoPrimary"/> when the server answered with a role other than a primary's.</summary>
     private static void RequirePrimary(string? role)
