@@ -11,8 +11,8 @@ namespace Bellhop.Dashboard;
 /// AllowAnonymous, RequireHost and the other endpoint conventions work on it as on any endpoint.
 /// </summary>
 /// <remarks>
-/// Outside Development the host does not start unless the dashboard has an authorization requirement or
-/// AllowAnonymous() was called. A signed-in request that passes the requirement has operate permission, unless
+/// Outside Development the host does not start unless the dashboard has an authorization requirement, such as
+/// RequireAuthorization or <see cref="RequireBasicAuth()"/>, or AllowAnonymous() was called. A signed-in request that passes the requirement has operate permission, unless
 /// <see cref="RequirePermissionPolicies"/>, <see cref="RequireRole"/> or <see cref="RequireClaim(DashboardPermission, string, string[])"/> grant the levels:
 /// then the request has the highest level any of them gives it, and none (403) where none does. The requirement, with
 /// any RequireAuthorization policies, must still pass, as on any endpoint. A request that is not signed in gets no more
@@ -113,6 +113,64 @@ public sealed class BellhopDashboardConventionBuilder : IEndpointConventionBuild
     public BellhopDashboardConventionBuilder RequireApiKey()
     {
         Dashboard.AcceptApiKeys();
+        return this;
+    }
+
+    /// <summary>
+    /// Protects the dashboard with basic authentication against users kept in configuration, under
+    /// <see cref="DashboardBasicAuthOptions.SectionName"/>: a request that signs in with a configured user's name and
+    /// password has that user's permission, view unless the user is given operate, as the principal of the user's name.
+    /// It suits a team without an identity provider.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Each user's password is kept as a salted PBKDF2-HMAC-SHA256 hash with at least 600,000 iterations, made by
+    /// <see cref="DashboardPasswordHash.Create"/>; a plain-text password, or a hash of any other kind, fails the host's
+    /// start with a message that names the user and says how to make the hash. So do a missing user, a user without a
+    /// valid name or permission, and settings out of bounds.
+    /// </para>
+    /// <para>
+    /// After <see cref="DashboardBasicAuthOptions.MaxFailedLogins"/> failed sign-ins within
+    /// <see cref="DashboardBasicAuthOptions.LoginLockoutWindow"/> (5 within 15 minutes by default), for one user name or
+    /// from one client address, that name or address is locked out of basic authentication for the window, even with the
+    /// right password. Failures are counted in memory on each node. A request that does not sign in is refused with 401 and
+    /// a Basic challenge, the same for a missing, wrong or locked-out sign-in, so a browser asks for the name and password
+    /// again. Basic authentication sends the password with every request: serve the dashboard over HTTPS only.
+    /// </para>
+    /// <para>
+    /// It is the dashboard's authorization requirement: outside Development the host starts with it, and in Development it
+    /// does not open the dashboard to anonymous requests. It cannot be combined with RequireAuthorization,
+    /// <see cref="RequirePermissionPolicies"/>, <see cref="RequireRole"/> or RequireClaim, whose requirement the host would
+    /// judge instead: the host's start fails. AllowAnonymous() still lets requests without a sign-in view the dashboard,
+    /// never operate. With <see cref="RequireApiKey"/>, a request with an API key is judged by the key alone, and keys are
+    /// never locked out. Every dashboard endpoint then carries
+    /// <see cref="Microsoft.AspNetCore.Authorization.IAllowAnonymous"/>, so the host's authorization middleware and its
+    /// fallback policy leave every request to the dashboard's own check.
+    /// </para>
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// // appsettings.json: "Bellhop": { "Dashboard": { "BasicAuth": { "Users": [
+    /// //   { "Name": "alice", "PasswordHash": "$pbkdf2-sha256$i=600000$...", "Permission": "Operate" } ] } } }
+    /// app.MapBellhopDashboard("/jobs").RequireBasicAuth();
+    /// </code>
+    /// </example>
+    /// <returns>This builder.</returns>
+    /// <exception cref="InvalidOperationException">It was already called on this dashboard, or the host has started.</exception>
+    public BellhopDashboardConventionBuilder RequireBasicAuth() => RequireBasicAuth(static _ => { });
+
+    /// <summary>
+    /// Protects the dashboard with basic authentication, as <see cref="RequireBasicAuth()"/> does, with options that
+    /// <paramref name="configure"/> may change after they are read from configuration.
+    /// </summary>
+    /// <param name="configure">Changes the options read from configuration; it runs while the node starts.</param>
+    /// <returns>This builder.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">It was already called on this dashboard, or the host has started.</exception>
+    public BellhopDashboardConventionBuilder RequireBasicAuth(Action<DashboardBasicAuthOptions> configure)
+    {
+        ArgumentNullException.ThrowIfNull(configure);
+        Dashboard.RequireBasicAuth(configure);
         return this;
     }
 

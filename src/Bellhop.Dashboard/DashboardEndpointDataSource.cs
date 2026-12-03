@@ -97,8 +97,9 @@ internal sealed class DashboardEndpointDataSource(string path, Func<EndpointProt
         var protection = EndpointProtection.From(builder.Metadata);
         builder.Metadata.Add(protection);
 
-        // A script sends no cookie, so the host's middleware would challenge it before its key is judged. The check
-        // evaluates the endpoint's requirement itself for every request without a key, so it stays the only check.
+        // A script sends no cookie, so the host's middleware would challenge it before its key is judged, and basic
+        // authentication is no requirement the middleware knows. The check judges every request itself: by its key, its
+        // Basic credentials or the endpoint's requirement, so it stays the only check.
         if (_skipsHostAuthorization)
         {
             builder.Metadata.Add(new OwnCheckAllowAnonymous());

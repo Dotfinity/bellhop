@@ -6,6 +6,8 @@
     <Description>The Bellhop dashboard and its JSON API, mounted on ASP.NET Core endpoint routing with app.MapBellhopDashboard("/path") and protected by the host's authorization.</Description>
     <IsTrimmable>true</IsTrimmable>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <!-- Binds the basic-authentication options without reflection, so trimming keeps them. -->
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
     <!-- The front end's sources and npm packages are not part of the .NET build. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);ui/**</DefaultItemExcludes>
   </PropertyGroup>

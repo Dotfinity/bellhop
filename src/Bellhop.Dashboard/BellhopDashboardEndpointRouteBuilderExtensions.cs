@@ -17,7 +17,8 @@ public static class BellhopDashboardEndpointRouteBuilderExtensions
     /// <remarks>
     /// Map it on the application itself, before the host starts: the node checks who may use the dashboard while it
     /// starts. Outside Development the start fails unless the dashboard has an authorization requirement, such as
-    /// <c>.RequireAuthorization("Admins")</c>, or <c>.AllowAnonymous()</c> was called to let anonymous requests view it.
+    /// <c>.RequireAuthorization("Admins")</c> or <c>.RequireBasicAuth()</c>, or <c>.AllowAnonymous()</c> was called to let
+    /// anonymous requests view it.
     /// Its endpoints are left out of the host's API explorer and OpenAPI documents; the JSON API has its own, at
     /// <c>{pattern}/api/openapi.json</c>.
     /// </remarks>

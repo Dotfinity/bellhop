@@ -12,6 +12,13 @@ internal sealed record DashboardAccessRules(bool HasRequirement, bool UsesFallba
 {
     public static DashboardAccessRules For(EndpointProtection endpoint, DashboardSettings settings)
     {
+        // The dashboard's own sign-in is the requirement, so neither the host's fallback policy nor Development opens it.
+        if (settings.BasicAuth is not null)
+        {
+            var anonymous = endpoint.AllowAnonymous ? DashboardPermission.View : DashboardPermission.None;
+            return new DashboardAccessRules(HasRequirement: true, UsesFallbackPolicy: false, anonymous, Refused: false);
+        }
+
         // The fallback policy applies to an endpoint with no authorization metadata at all, which AllowAnonymous is.
         var usesFallback = !endpoint.HasRequirement && !endpoint.AllowAnonymous && settings.HasFallbackPolicy;
         var hasRequirement = endpoint.HasRequirement || usesFallback;
@@ -35,7 +42,15 @@ internal sealed record DashboardAccessRules(bool HasRequirement, bool UsesFallba
     public string Describe(DashboardSettings settings)
     {
         var parts = new List<string>();
-        if (!HasRequirement)
+        if (settings.BasicAuth is { } basicAuth)
+        {
+            parts.Add(basicAuth.Describe());
+            if (AnonymousGrant == DashboardPermission.View)
+            {
+                parts.Add("anonymous requests can view");
+            }
+        }
+        else if (!HasRequirement)
         {
             parts.Add(AnonymousGrant == DashboardPermission.Operate
                 ? "open in Development: anonymous requests have operate at a loopback host name"

@@ -9,7 +9,8 @@ internal static partial class DashboardLog
         Message = "The Bellhop dashboard at {Path} has no authorization requirement and the environment is Development, " +
             "so anonymous requests have operate permission, as the principal \"anonymous\", at a loopback host name and view " +
             "permission at any other. Outside Development the host " +
-            "does not start like this: add RequireAuthorization, or call AllowAnonymous() to let anonymous requests view it.")]
+            "does not start like this: add RequireAuthorization or RequireBasicAuth, or call AllowAnonymous() to let anonymous " +
+            "requests view it.")]
     public static partial void OpenInDevelopment(ILogger logger, string path);
 
     [LoggerMessage(EventId = 3001, EventName = "DashboardOpenToAnonymousViewers", Level = LogLevel.Warning,
@@ -29,8 +30,8 @@ internal static partial class DashboardLog
     [LoggerMessage(EventId = 3004, EventName = "DashboardProtectedOnlyByFallbackPolicy", Level = LogLevel.Warning,
         Message = "The Bellhop dashboard at {Path} has no authorization requirement of its own and is protected only by the " +
             "host's fallback authorization policy, so every request that passes that policy can view every page and JSON API " +
-            "read, though never operate. Add RequireAuthorization, RequirePermissionPolicies, RequireRole or RequireClaim to the " +
-            "dashboard to choose who can view and operate it.")]
+            "read, though never operate. Add RequireAuthorization, RequirePermissionPolicies, RequireRole, RequireClaim or " +
+            "RequireBasicAuth to the dashboard to choose who can view and operate it.")]
     public static partial void ProtectedOnlyByFallbackPolicy(ILogger logger, string path);
 
     [LoggerMessage(EventId = 3005, EventName = "DashboardOverviewReadFailed", Level = LogLevel.Warning,
@@ -127,4 +128,21 @@ internal static partial class DashboardLog
         Message = "The Bellhop dashboard at {Path} refused a launch of the job type {JobName}: {Step} failed. The exception's " +
             "message could quote the payload.")]
     public static partial void LaunchPayloadFailedDetail(ILogger logger, string path, string jobName, string step, Exception exception);
+
+    [LoggerMessage(EventId = 3023, EventName = "DashboardBasicAuthLockedOut", Level = LogLevel.Warning,
+        Message = "Basic authentication on the Bellhop dashboard at {Path} is locked for {Subject} until {LockedUntil}, after " +
+            "{Failures} failed sign-ins within {Window}; every sign-in it covers is refused with 401 until then, even with " +
+            "the right password. API keys are not affected.")]
+    public static partial void BasicAuthLockedOut(ILogger logger, string path, string subject, DateTimeOffset lockedUntil, int failures, TimeSpan window);
+
+    [LoggerMessage(EventId = 3024, EventName = "DashboardBasicAuthTrackingFull", Level = LogLevel.Warning,
+        Message = "Basic authentication on the Bellhop dashboard at {Path} tracks failed sign-ins of at most {Capacity} " +
+            "{Tracked}, and that many have failed within {Window}, so the failures of new ones are not counted until some " +
+            "expire; the {Other} they come from are still counted.")]
+    public static partial void BasicAuthTrackingFull(ILogger logger, string path, int capacity, string tracked, TimeSpan window, string other);
+
+    [LoggerMessage(EventId = 3025, EventName = "DashboardNoBasicAuthOperator", Level = LogLevel.Warning,
+        Message = "No user of the Bellhop dashboard at {Path} can operate it: every basic-authentication user has view " +
+            "permission, the default. Give a user \"Permission\": \"Operate\", or call ReadOnly() to say that nobody operates it.")]
+    public static partial void NoBasicAuthOperator(ILogger logger, string path);
 }

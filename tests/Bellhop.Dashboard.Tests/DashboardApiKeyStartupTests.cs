@@ -49,8 +49,8 @@ public sealed class DashboardApiKeyStartupTests
         failure.Message.Should().Be(
             "The Bellhop dashboard at /jobs has no authorization requirement, and the environment is Production, not " +
             "Development, so the host does not start with it open to anyone. Protect it with an authorization requirement, " +
-            "such as app.MapBellhopDashboard(\"/jobs\").RequireAuthorization(\"YourPolicy\"), or call .AllowAnonymous() on " +
-            "it to let anonymous requests view it, read-only." + KeysSentence);
+            "such as app.MapBellhopDashboard(\"/jobs\").RequireAuthorization(\"YourPolicy\") or .RequireBasicAuth(), or call " +
+            ".AllowAnonymous() on it to let anonymous requests view it, read-only." + KeysSentence);
     }
 
     [Theory]

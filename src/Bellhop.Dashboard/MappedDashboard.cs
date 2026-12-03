@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -57,6 +58,7 @@ internal sealed class MappedDashboard : IMappedDashboard
     private bool _readOnly;
     private bool _apiKeys;
     private PermissionPolicies? _policies;
+    private Action<DashboardBasicAuthOptions>? _basicAuth;
     private DashboardSettings? _settings;
     private List<DashboardAccessRules> _rules = [];
     private volatile DashboardSettings? _open;
@@ -124,6 +126,19 @@ internal sealed class MappedDashboard : IMappedDashboard
 
     public void AddGrant(DashboardGrant grant) => Configure(() => _grants.Add(grant));
 
+    // Every request then skips the host's authorization middleware, whose challenge would come before the dashboard's own.
+    public void RequireBasicAuth(Action<DashboardBasicAuthOptions> configure) => Configure(() =>
+    {
+        if (_basicAuth is not null)
+        {
+            throw new InvalidOperationException(
+                $"RequireBasicAuth was called twice on the Bellhop dashboard at {DashboardPath.Display(Path)}; call it once.");
+        }
+
+        Endpoints.SkipHostAuthorization();
+        _basicAuth = configure;
+    });
+
     public void AddJobLink(JobLinkRegistration link) => Configure(() =>
     {
         if (!_jobLinks.TryAdd(link.JobType, link))
@@ -169,13 +184,23 @@ internal sealed class MappedDashboard : IMappedDashboard
         var display = DashboardPath.Display(Path);
 
         DashboardSettings settings;
+        Action<DashboardBasicAuthOptions>? configureBasicAuth;
         lock (_lock)
         {
-            settings = _settings = new DashboardSettings(isDevelopment, HasFallbackPolicy: false, _readOnly, _policies, [.. _grants], _apiKeys);
+            settings = _settings = new DashboardSettings(
+                isDevelopment, HasFallbackPolicy: false, _readOnly, _policies, [.. _grants], _apiKeys, BasicAuth: null);
+            configureBasicAuth = _basicAuth;
         }
 
         var protections = Endpoints.Endpoints.Select(e => e.Metadata.GetRequiredMetadata<EndpointProtection>()).Distinct().ToList();
-        var mayUseFallback = protections.Any(p => !p.HasRequirement && !p.AllowAnonymous);
+
+        // Checked with the checks that need no store, so a plain-text password stops the start before the store is contacted.
+        if (configureBasicAuth is not null)
+        {
+            settings = settings with { BasicAuth = CreateBasicAuth(configureBasicAuth, protections, settings, display) };
+        }
+
+        var mayUseFallback = settings.BasicAuth is null && protections.Any(p => !p.HasRequirement && !p.AllowAnonymous);
         if ((mayUseFallback || _policies is not null) && IsRegistered<IAuthorizationPolicyProvider>())
         {
             await using var scope = _services.CreateAsyncScope();
@@ -195,14 +220,15 @@ internal sealed class MappedDashboard : IMappedDashboard
                 $"The Bellhop dashboard at {display} has no authorization requirement, and the environment is " +
                 $"{environment?.EnvironmentName ?? "unknown"}, not Development, so the host does not start with it open to " +
                 $"anyone. Protect it with an authorization requirement, such as app.MapBellhopDashboard(\"{display}\")" +
-                ".RequireAuthorization(\"YourPolicy\"), or call .AllowAnonymous() on it to let anonymous requests view it, " +
-                "read-only." +
+                ".RequireAuthorization(\"YourPolicy\") or .RequireBasicAuth(), or call .AllowAnonymous() on it to let " +
+                "anonymous requests view it, read-only." +
                 (settings.ApiKeys
                     ? " API keys (RequireApiKey()) authenticate scripts but do not protect the pages, so the dashboard still needs one of these."
                     : string.Empty));
         }
 
-        if (rules.Any(r => r.HasRequirement) || _policies is not null)
+        // Basic authentication is the dashboard's own check, which needs none of the host's authorization services.
+        if ((rules.Any(r => r.HasRequirement) && settings.BasicAuth is null) || settings.Policies is not null)
         {
             var missing = new[] { typeof(IAuthorizationService), typeof(IPolicyEvaluator), typeof(IAuthorizationMiddlewareResultHandler) }
                 .Where(t => !IsRegistered(t))
@@ -246,6 +272,11 @@ internal sealed class MappedDashboard : IMappedDashboard
             DashboardLog.NoOperateGrant(_logger, display);
         }
 
+        if (settings.BasicAuth is { OperatorCount: 0 } && !settings.ReadOnly)
+        {
+            DashboardLog.NoBasicAuthOperator(_logger, display);
+        }
+
         if (rules.Any(r => r.UsesFallbackPolicy))
         {
             DashboardLog.ProtectedOnlyByFallbackPolicy(_logger, display);
@@ -255,7 +286,9 @@ internal sealed class MappedDashboard : IMappedDashboard
         {
             var operators = !rules.Any(r => r.HasRequirement)
                 ? "No request can operate; add an authorization requirement to let signed-in users operate."
-                : Operators(settings) ?? "No request can operate: none of the roles or claims given to the dashboard grants operate.";
+                : Operators(settings) ?? (settings.BasicAuth is not null
+                    ? "No request can operate: no basic-authentication user has operate permission."
+                    : "No request can operate: none of the roles or claims given to the dashboard grants operate.");
             DashboardLog.OpenToAnonymousViewers(_logger, display, operators);
         }
 
@@ -265,6 +298,11 @@ internal sealed class MappedDashboard : IMappedDashboard
     /// <summary>Who can operate, for warning 3001; null where grants decide the levels and none gives operate.</summary>
     private static string? Operators(DashboardSettings settings)
     {
+        if (settings.BasicAuth is { } basicAuth)
+        {
+            return basicAuth.OperatorCount > 0 ? "Basic-authentication users with operate permission can operate." : null;
+        }
+
         if (!settings.DecidesLevels)
         {
             return "Signed-in requests that pass its authorization requirement can operate.";
@@ -278,6 +316,28 @@ internal sealed class MappedDashboard : IMappedDashboard
 
         clauses.AddRange(settings.Grants.Where(g => g.Level == DashboardPermission.Operate).Select(g => $"have the {g.Holder}"));
         return clauses.Count == 0 ? null : $"Signed-in requests that {string.Join(", or that ", clauses)} can operate.";
+    }
+
+    /// <summary>
+    /// Reads the basic-authentication options, from configuration then the code's action, and checks them with the
+    /// dashboard's protection.
+    /// </summary>
+    private DashboardBasicAuth CreateBasicAuth(
+        Action<DashboardBasicAuthOptions> configure, List<EndpointProtection> protections, DashboardSettings settings, string display)
+    {
+        if (protections.Any(p => p.HasRequirement) || settings.Policies is not null || settings.Grants.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"The Bellhop dashboard at {display} requires basic authentication (RequireBasicAuth()) and also has an " +
+                "authorization requirement of the host's (RequireAuthorization, RequirePermissionPolicies, RequireRole or " +
+                "RequireClaim). Basic authentication is the dashboard's only authorization requirement where it is used: " +
+                "remove one of them.");
+        }
+
+        var options = new DashboardBasicAuthOptions();
+        _services.GetService<IConfiguration>()?.GetSection(DashboardBasicAuthOptions.SectionName).Bind(options);
+        configure(options);
+        return DashboardBasicAuth.Create(options, display, _time, _logger);
     }
 
     private void Configure(Action change)
@@ -328,6 +388,12 @@ internal sealed class MappedDashboard : IMappedDashboard
         if (context.Request.Headers.ContainsKey(ApiKeyText.HeaderName))
         {
             await GuardByApiKeyAsync(context, settings, next, needs).ConfigureAwait(false);
+            return;
+        }
+
+        if (settings.BasicAuth is { } basicAuth)
+        {
+            await GuardByBasicAuthAsync(context, protection, settings, basicAuth, next, needs).ConfigureAwait(false);
             return;
         }
 
@@ -504,6 +570,59 @@ internal sealed class MappedDashboard : IMappedDashboard
 
         context.Features.Set(new DashboardAccess(
             permission, ApiKeyPrincipalPrefix + record.Name, Authenticated: true, settings.ReadOnly, ByApiKey: true, record.ExpiresAt));
+        await next(context).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Judges a request without an API key by its Basic credentials: a configured user has the permission configured for
+    /// it, as the principal of its name. A request that sends none has the anonymous grant, view where AllowAnonymous() was
+    /// called. Every sign-in that is refused, for whatever cause, gets the same 401 and challenge.
+    /// </summary>
+    private async Task GuardByBasicAuthAsync(
+        HttpContext context,
+        EndpointProtection protection,
+        DashboardSettings settings,
+        DashboardBasicAuth basicAuth,
+        RequestDelegate next,
+        DashboardPermission needs)
+    {
+        var user = basicAuth.SignIn(context, out var presented, out var refusal);
+        if (user is null)
+        {
+            var anonymous = DashboardAccessRules.For(protection, settings).AnonymousGrant;
+            if (!presented && anonymous >= needs)
+            {
+                context.Features.Set(new DashboardAccess(
+                    anonymous, Principal: null, Authenticated: false, settings.ReadOnly, ByApiKey: false, ExpiresAt: null));
+                await next(context).ConfigureAwait(false);
+                return;
+            }
+
+            context.Response.Headers.WWWAuthenticate = DashboardBasicAuth.Challenge;
+            await RefuseUnauthenticatedAsync(context, DashboardBasicAuth.SignInRefused, refusal).ConfigureAwait(false);
+            return;
+        }
+
+        if (needs == DashboardPermission.Operate && settings.ReadOnly)
+        {
+            await RefuseAsync(context, ReadOnlyRefusal).ConfigureAwait(false);
+            return;
+        }
+
+        if (user.Permission < needs)
+        {
+            await RefuseAsync(context, $"This user has {user.Permission.ToText()} permission; this needs {needs.ToText()}.").ConfigureAwait(false);
+            return;
+        }
+
+        // A browser sends Basic credentials with every request to the site, as it sends cookies.
+        if (needs == DashboardPermission.Operate && await RefusedCrossSiteAsync(context).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        context.Features.Set(new DashboardAccess(
+            user.Permission, user.Name, Authenticated: true, settings.ReadOnly, ByApiKey: false, ExpiresAt: null));
         await next(context).ConfigureAwait(false);
     }
 

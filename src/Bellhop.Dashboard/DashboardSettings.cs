@@ -13,13 +13,17 @@ namespace Bellhop.Dashboard;
 /// RequireApiKey() was called: a request with an active API key is judged by the key alone. It is a way in, not an
 /// authorization requirement, so it changes nothing for requests without a key.
 /// </param>
+/// <param name="BasicAuth">
+/// The users of RequireBasicAuth(), the dashboard's only authorization requirement where it is used; null where it is not.
+/// </param>
 internal sealed record DashboardSettings(
     bool IsDevelopment,
     bool HasFallbackPolicy,
     bool ReadOnly,
     PermissionPolicies? Policies,
     IReadOnlyList<DashboardGrant> Grants,
-    bool ApiKeys)
+    bool ApiKeys,
+    DashboardBasicAuth? BasicAuth)
 {
     /// <summary>Some policy, role or claim decides the level, rather than the requirement alone.</summary>
     public bool DecidesLevels => Policies is not null || Grants.Count > 0;
