@@ -5,6 +5,7 @@ using Bellhop.Jobs;
 using Bellhop.Storage;
 using Bellhop.Tests.TestSupport;
 using Bellhop.Throttling;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Bellhop.Dashboard.Tests;
 
@@ -357,6 +358,26 @@ public sealed class DashboardThrottlesTests
         app.App.Logged("DashboardActionPerformed").Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData("max", """{"key":"k","max":5}""")]
+    [InlineData("rate", """{"key":"r","limit":1,"window":"00:00:01","kind":"sliding"}""")]
+    [Trait("Req", "REQ-327")]
+    public async Task ALimitChangeAReplacedThrottleManagerRefusesWithAnArgumentException_Is400NotValid_AndAuditedAsRefused(string action, string body)
+    {
+        await using var app = await OverviewApp.StartAsync(
+            bellhop: b => b.Services.AddSingleton<IThrottleManager>(new RefusingThrottleManager()),
+            protect: d => d.RequirePermissionPolicies(TestAuth.ViewPolicy, TestAuth.OperatePolicy),
+            environment: "Production");
+        var before = await SeededAsync(app);
+
+        var (status, problem) = await PostAsync(app, $"/api/throttles/{action}", body, Operator);
+
+        (status, problem.GetProperty("detail").GetString()).Should().Be((HttpStatusCode.BadRequest, DashboardThrottles.NotValid), problem.ToString());
+        (await SettingsAsync(app)).Should().Be(before, "the manager refused the change");
+        app.App.Logged("DashboardActionRejected").Should().ContainSingle().Which.Value("Rejection").Should().Be("NotValid");
+        app.App.Logged("DashboardActionFailed").Should().BeEmpty("a manager's refusal of the value is not a failure");
+    }
+
     public static TheoryData<string, string> Changes => new()
     {
         { "max", """{"key":"k","max":5}""" },
@@ -488,5 +509,18 @@ public sealed class DashboardThrottlesTests
         // A challenge (401) has no body.
         using var document = JsonDocument.Parse(text.Length == 0 ? "{}" : text);
         return document.RootElement.Clone();
+    }
+
+    /// <summary>An application's manager with rules of its own, stricter than Bellhop's, refusing every change.</summary>
+    private sealed class RefusingThrottleManager : IThrottleManager
+    {
+        public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct = default) =>
+            throw new ArgumentException("This application allows no Max above 4.", nameof(max));
+
+        public Task<bool> SetRateLimitAsync(string key, RateLimit? limit, CancellationToken ct = default) =>
+            throw new ArgumentException("This application allows no window under a minute.", nameof(limit));
+
+        public Task<IReadOnlyList<ThrottleSettings>> GetThrottlesAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<ThrottleSettings>>([]);
     }
 }
