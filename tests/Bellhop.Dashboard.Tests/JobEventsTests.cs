@@ -134,7 +134,7 @@ public sealed partial class JobEventsTests
     public async Task AReadThatHangs_IsCancelledAtTheKeepAliveDeadline_AKeepAliveIsWritten_AndTheNextTickSendsTheUpdate()
     {
         var clock = new WaitRecordingClock(OverviewApp.Start);
-        await using var app = await OverviewApp.StartAsync(b => b.AddClient(), clock: clock);
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient(), options: OverviewApp.NoSamples, clock: clock);
         var (id, run) = await ProcessingAsync(app, "first");
         await using var stream = await app.App.OpenJobStreamAsync(id);
         await stream.NextEventAsync("job");
@@ -181,7 +181,7 @@ public sealed partial class JobEventsTests
     public async Task AReadThatFails_SendsNothing_IsLoggedAsAFailedRead_AndTheNextTickSendsTheUpdate()
     {
         var clock = new WaitRecordingClock(OverviewApp.Start);
-        await using var app = await OverviewApp.StartAsync(b => b.AddClient(), clock: clock);
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient(), options: OverviewApp.NoSamples, clock: clock);
         var (id, run) = await ProcessingAsync(app, "first");
         await using var stream = await app.App.OpenJobStreamAsync(id);
         await stream.NextEventAsync("job");

@@ -66,6 +66,7 @@ internal sealed class ClaimLoop(
     HealthSignals health,
     BellhopTracing tracing,
     BellhopMetrics metrics,
+    SlotUsage usage,
     NodeIdentity node,
     TimeProvider time,
     ILogger<ClaimLoop> logger) : IDisposable
@@ -90,6 +91,9 @@ internal sealed class ClaimLoop(
     /// run starts no loop, and is not stalled for lacking one.
     /// </summary>
     public bool IsAlive => Volatile.Read(ref _loop) is not { IsCompleted: true };
+
+    /// <summary>The runs under way and the slot time they have held, for the node's metrics samples.</summary>
+    public SlotUsage Usage => usage;
 
     /// <summary>
     /// Starts claiming from <paramref name="queues"/>, at most <paramref name="limit"/> jobs at once and at most
@@ -624,6 +628,7 @@ internal sealed class ClaimLoop(
                 return false;
             }
 
+            usage.Started();
             execution = Task.Run(execute, CancellationToken.None);
             _executions.Add(execution, run);
         }
@@ -636,6 +641,8 @@ internal sealed class ClaimLoop(
                 {
                     _executions.Remove(ended);
                 }
+
+                usage.Ended();
             },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,

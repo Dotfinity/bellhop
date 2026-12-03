@@ -10,7 +10,8 @@ namespace Bellhop.Dashboard.Tests;
 /// </summary>
 /// <remarks>
 /// The clock moves only once the stream's next wait exists, so each step is exact: with PollInterval above the
-/// keep-alive interval, the stream's only waits are 15 s ones, ended by a keep-alive each.
+/// keep-alive interval, the stream's only waits are 15 s ones, ended by a keep-alive each, and the node takes no
+/// metrics sample, whose waits would be 15 s ones too.
 /// </remarks>
 public sealed class StreamLifetimeTests
 {
@@ -26,7 +27,7 @@ public sealed class StreamLifetimeTests
         var clock = new WaitRecordingClock(OverviewApp.Start);
         var requests = new InFlightRequests();
         await using var app = await OverviewApp.StartAsync(
-            options: o => o.PollInterval = TimeSpan.FromMinutes(1),
+            options: SlowPollNoSamples,
             pipeline: a => a.Use(requests.CountAsync),
             clock: clock);
 
@@ -68,7 +69,7 @@ public sealed class StreamLifetimeTests
         var requests = new InFlightRequests();
         await using var app = await OverviewApp.StartAsync(
             b => b.AddClient(),
-            options: o => o.PollInterval = TimeSpan.FromMinutes(1),
+            options: SlowPollNoSamples,
             protect: ApiKeyApp.Protected,
             environment: "Production",
             pipeline: a => a.Use(requests.CountAsync),
@@ -174,7 +175,7 @@ public sealed class StreamLifetimeTests
 
     private static Task<OverviewApp> StartProtectedAsync(WaitRecordingClock clock, InFlightRequests requests) =>
         OverviewApp.StartAsync(
-            options: o => o.PollInterval = TimeSpan.FromMinutes(1),
+            options: SlowPollNoSamples,
             protect: d => d.RequireAuthorization(TestAuth.StaffPolicy),
             environment: "Production",
             pipeline: a => a.Use(requests.CountAsync),
@@ -190,6 +191,12 @@ public sealed class StreamLifetimeTests
         }
 
         return app.App.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
+    }
+
+    private static void SlowPollNoSamples(BellhopOptions options)
+    {
+        options.PollInterval = TimeSpan.FromMinutes(1);
+        OverviewApp.NoSamples(options);
     }
 
     private static Principal Staff(DateTimeOffset expires) => new("olga", TestAuth.Staff) { ExpiresUtc = expires };

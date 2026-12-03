@@ -188,6 +188,7 @@ public sealed class BellhopBuilder
             Services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringNameCheck>());
             Services.TryAddEnumerable(ServiceDescriptor.Singleton<INodeStartupStep, RecurringStartupReconciliation>());
             AddExecution();
+            Services.TryAddSingleton<SlotUsage>();
             Services.TryAddSingleton<ClaimLoop>();
             Services.TryAddSingleton<BellhopWorker>();
         }

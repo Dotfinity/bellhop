@@ -4,7 +4,7 @@ Bellhop logs every internal failure, and every event worth an alert, through `IL
 
 | Range | Package | Events |
 |---|---|---|
-| 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules, from 1065 the sending of notifications, from 1075 rules' deliveries, digests and evaluations, and the record of a node's clean stop |
+| 1000–1999 | Bellhop | the node: startup and shutdown, heartbeats, clock skew, health and queue-depth reads; from 1035 the alerts registration's notification lease and rules, from 1065 the sending of notifications, from 1075 rules' deliveries, digests and evaluations, and the record of a node's clean stop; from 1149 the node's metrics samples |
 | 2000–2299 | Bellhop | jobs: creating, claiming, running, retrying, recovering, events and queues; from 2100 recurring jobs, retention cleanup, inline execution, telemetry listeners and the worker's wait for work; from 2210 throttles, from 2220 transactional enqueue; from 2230 batches; from 2240 outbound HTTP calls; from 2250 inline continuations and keys; from 2280 tags and correlation ids; from 2290 captured logs and progress |
 | 3000–3999 | Bellhop.Dashboard | the dashboard's access, reads and operate actions |
 | 4000–4099 | Bellhop.PostgreSql | the PostgreSQL store's migrations and notifications |
@@ -84,6 +84,10 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 1080 | NodeStopNotRecorded | Warning | Bellhop could not record in the store that this node stopped cleanly, so a notification rule that watches nodes reports it lost once {NodeLostAfter} has passed since its last heartbeat. |
 | 1081 | NotificationRuleEvaluationStillFailing | Debug | Bellhop still could not evaluate notification rule {Rule} on this node (failed checks in a row: {FailedChecks}). |
 | 1082 | NotificationRuleEvaluationRecovered | Information | Bellhop evaluates notification rule {Rule} again on this node, after {FailedChecks} failed checks in a row. |
+| 1149 | NodeSampleWriteFailed | Warning | Bellhop could not write this node's metrics sample (failed in a row: {FailedSamples}); the sample is dropped, so the dashboard's nodes page shows a gap, and the next is taken in {Interval}. Jobs are not affected. While the failures last, they are logged at Debug as NodeSampleWriteStillFailing, and here again once a minute. |
+| 1150 | NodeSampleWriteStillFailing | Debug | Bellhop still could not write this node's metrics sample (failed in a row: {FailedSamples}); the next is taken in {Interval}. |
+| 1151 | NodeSampleWriteRecovered | Information | Bellhop writes this node's metrics samples again, after {FailedSamples} samples in a row could not be written. |
+| 1152 | NodeSamplesRemoved | Debug | Retention cleanup on this node removed {Removed} node metrics samples taken more than NodeSampleRetention ({Retention}) ago. |
 | 2000 | PayloadAboveSoftLimit | Warning | The payload of job {JobId} ("{JobName}") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job. |
 | 2001 | JobCreationFailed | Error | Bellhop could not create a job "{JobName}" in queue "{Queue}". The failure is thrown to the caller. When the store failed or did not answer, the job may still have been stored, and calling again can create a second one. |
 | 2002 | JobReadFailed | Error | Bellhop could not read job {JobId} from the store. The failure is thrown to the caller. |

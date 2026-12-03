@@ -29,6 +29,10 @@ public sealed class WaitForCompletionTests
     /// <summary>A client node that only waits, on an in-memory store that the test changes as other nodes would.</summary>
     private sealed class Waiter : IAsyncDisposable
     {
+        // The node's metrics samples come a day apart, the longest NodeSampleInterval, so none is taken in a test, and
+        // the waits for them are left out of the timers counted here, which are then the wait's own.
+        private static readonly TimeSpan SampleInterval = TimeSpan.FromDays(1);
+
         private int _timersSeen;
 
         private Waiter(JobNode node, InMemoryJobStore store, ManualClock storeClock)
@@ -49,13 +53,23 @@ public sealed class WaitForCompletionTests
 
         public TimeSpan Elapsed => Node.Clock.GetUtcNow() - Start;
 
-        public IReadOnlyList<TimeSpan> Waits => [.. Node.Timers!.Timers.Select(t => t.DueTime)];
+        public IReadOnlyList<TimeSpan> Waits => [.. WaitTimers.Select(t => t.DueTime)];
+
+        private List<(DateTimeOffset StartedAt, TimeSpan DueTime, bool LimitsACall)> WaitTimers =>
+            [.. Node.Timers!.Timers.Where(t => t.DueTime != SampleInterval)];
 
         public static async Task<Waiter> StartAsync(Action<BellhopBuilder>? configure = null)
         {
             var storeClock = new ManualClock(JobNode.Start);
             var store = new InMemoryJobStore(storeClock);
-            var node = await JobNode.StartAsync(store, configure: configure, recordTimers: true);
+            var node = await JobNode.StartAsync(
+                store,
+                configure: b =>
+                {
+                    b.Configure(o => o.NodeSampleInterval = SampleInterval);
+                    configure?.Invoke(b);
+                },
+                recordTimers: true);
             return new Waiter(node, store, storeClock);
         }
 
@@ -71,8 +85,8 @@ public sealed class WaitForCompletionTests
         /// <summary>Waits until the wait has started its next timer, or returned; that timer's wait, or null.</summary>
         public async Task<TimeSpan?> NextWaitAsync(Task wait)
         {
-            await Eventually.Async(() => wait.IsCompleted || Node.Timers!.Timers.Count > _timersSeen, "the wait started its next timer, or returned");
-            return Node.Timers!.Timers.Count > _timersSeen ? Node.Timers.Timers.ElementAt(_timersSeen++).DueTime : null;
+            await Eventually.Async(() => wait.IsCompleted || WaitTimers.Count > _timersSeen, "the wait started its next timer, or returned");
+            return WaitTimers is { } timers && timers.Count > _timersSeen ? timers[_timersSeen++].DueTime : null;
         }
 
         /// <summary>

@@ -67,6 +67,7 @@ internal sealed class BellhopHostedService(
     private Task? _stop;
     private BellhopWorker? _worker;
     private NotificationDuty? _alerts;
+    private NodeSampler? _sampler;
     private Task? _background;
 
     /// <summary>The store the node works against, once it has connected.</summary>
@@ -161,16 +162,23 @@ internal sealed class BellhopHostedService(
             // Also after a start that failed once the worker or the alerts had started; stopping a stopped one does nothing.
             try
             {
-                if (_alerts is not null)
-                {
-                    await _alerts.StopAsync(cancellationToken).ConfigureAwait(false);
-                }
+                await StopSamplingAsync(cancellationToken).ConfigureAwait(false);
             }
             finally
             {
-                if (_worker is not null)
+                try
                 {
-                    await _worker.StopAsync(cancellationToken).ConfigureAwait(false);
+                    if (_alerts is not null)
+                    {
+                        await _alerts.StopAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    if (_worker is not null)
+                    {
+                        await _worker.StopAsync(cancellationToken).ConfigureAwait(false);
+                    }
                 }
             }
 
@@ -178,6 +186,10 @@ internal sealed class BellhopHostedService(
         }
 
         BellhopLog.NodeStopping(logger);
+
+        // A node that is no longer running samples nothing, so sampling is told to stop first; the stop is waited for at
+        // the end, so a slow one cannot hold up the drain.
+        var sampling = StopSamplingAsync(cancellationToken);
         try
         {
             // Claiming stops before the node is Draining, so a draining node never claims, not even with a claim already sent.
@@ -207,8 +219,15 @@ internal sealed class BellhopHostedService(
         }
         finally
         {
-            Volatile.Write(ref _state, (int)NodeState.Stopped);
-            BellhopLog.NodeStopped(logger);
+            try
+            {
+                await sampling.ConfigureAwait(false);
+            }
+            finally
+            {
+                Volatile.Write(ref _state, (int)NodeState.Stopped);
+                BellhopLog.NodeStopped(logger);
+            }
         }
     }
 
@@ -536,6 +555,8 @@ internal sealed class BellhopHostedService(
         }
     }
 
+    private Task StopSamplingAsync(CancellationToken ct) => _sampler?.StopAsync(ct) ?? Task.CompletedTask;
+
     /// <summary>Marks the node running and starts the worker, once every step that uses the store has passed.</summary>
     private async Task RunAsync(Startup startup, StoreSchema schema, CancellationToken ct)
     {
@@ -566,6 +587,10 @@ internal sealed class BellhopHostedService(
             _alerts = alerts;
             alerts.Start(store);
         }
+
+        var sampler = services.GetRequiredService<NodeSampler>();
+        _sampler = sampler;
+        sampler.Start(store, _worker);
 
         var storeText = server?.DescribeServer() is { } described ? $"{store.GetType().Name} on {described}" : store.GetType().Name;
         BellhopLog.NodeRunning(

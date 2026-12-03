@@ -9,7 +9,7 @@ namespace Bellhop.Dashboard.Tests;
 /// A job's stream sends a change at the tick that reads it, also where that tick falls when a keep-alive is due: with a
 /// PollInterval of at least the 15 s keep-alive interval, every tick does, and with the default 1 s every fifteenth.
 /// Keep-alive comments still come no more than 15 s apart. In-memory store, the dashboard on a fake clock whose waits are
-/// recorded, so the clock is moved only once the stream waits.
+/// recorded, so the clock is moved only once the stream waits, and no metrics samples, whose waits are 15 s ones too.
 /// </summary>
 public sealed class JobStreamKeepAliveTests
 {
@@ -24,7 +24,14 @@ public sealed class JobStreamKeepAliveTests
     public async Task WithAPollIntervalLongerThanTheKeepAliveInterval_EachChange_IsSentRightAfterTheKeepAliveItsTickFallsOn()
     {
         var clock = new WaitRecordingClock(OverviewApp.Start);
-        await using var app = await OverviewApp.StartAsync(b => b.AddClient(), options: o => o.PollInterval = TimeSpan.FromSeconds(30), clock: clock);
+        await using var app = await OverviewApp.StartAsync(
+            b => b.AddClient(),
+            options: o =>
+            {
+                o.PollInterval = TimeSpan.FromSeconds(30);
+                OverviewApp.NoSamples(o);
+            },
+            clock: clock);
         var (id, run) = await ProcessingAsync(app);
         await using var stream = await app.App.OpenJobStreamAsync(id);
         await stream.NextEventAsync("job");
@@ -61,7 +68,7 @@ public sealed class JobStreamKeepAliveTests
     public async Task WithTheDefaultPollInterval_AChangeReadByTheTickAtTheKeepAlive_IsSentAtThatTick_RightAfterTheKeepAlive()
     {
         var clock = new WaitRecordingClock(OverviewApp.Start);
-        await using var app = await OverviewApp.StartAsync(b => b.AddClient(), clock: clock);
+        await using var app = await OverviewApp.StartAsync(b => b.AddClient(), options: OverviewApp.NoSamples, clock: clock);
         app.PollInterval.Should().Be(TimeSpan.FromSeconds(1), "the default");
         var (id, run) = await ProcessingAsync(app);
         await using var stream = await app.App.OpenJobStreamAsync(id);

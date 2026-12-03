@@ -16,7 +16,7 @@ public sealed class StreamKeepAliveTests
     public async Task WhileTheStoreReadHangs_AKeepAliveStillArrivesAfter15Seconds()
     {
         var clock = new WaitRecordingClock(OverviewApp.Start);
-        await using var app = await OverviewApp.StartAsync(clock: clock);
+        await using var app = await OverviewApp.StartAsync(options: OverviewApp.NoSamples, clock: clock);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         app.Store.HoldJobCounts = release.Task;
         try
@@ -46,7 +46,13 @@ public sealed class StreamKeepAliveTests
     public async Task WithAPollIntervalLongerThan15Seconds_KeepAlivesStillComeEvery15Seconds()
     {
         var clock = new WaitRecordingClock(OverviewApp.Start);
-        await using var app = await OverviewApp.StartAsync(options: o => o.PollInterval = TimeSpan.FromMinutes(1), clock: clock);
+        await using var app = await OverviewApp.StartAsync(
+            options: o =>
+            {
+                o.PollInterval = TimeSpan.FromMinutes(1);
+                OverviewApp.NoSamples(o);
+            },
+            clock: clock);
 
         // Read once first, so the stream's first read is cached and its only 15 s waits are those before its keep-alives.
         await app.OverviewAsync();

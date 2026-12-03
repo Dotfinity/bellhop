@@ -86,6 +86,12 @@ internal sealed class OverviewApp : IAsyncDisposable
         return new OverviewApp(app, clock, memory, store);
     }
 
+    /// <summary>
+    /// Leaves the node's own metrics samples out of a test: they come a day apart, the longest NodeSampleInterval, so none
+    /// of the node's waits is taken for a stream's 15 s one by a test that counts the waits its clock started.
+    /// </summary>
+    public static void NoSamples(BellhopOptions options) => options.NodeSampleInterval = TimeSpan.FromDays(1);
+
     public Task<HttpResponseMessage> GetOverviewAsync(Principal? principal = null) => App.GetAsync(TestApp.Path + "/api/overview", principal);
 
     /// <summary>A fresh overview: the clock moves on by PollInterval first, so the read is not the one cached.</summary>

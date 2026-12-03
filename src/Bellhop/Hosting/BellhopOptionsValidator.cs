@@ -199,6 +199,16 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
             return ValidateOptionsResult.Fail(deadLettered);
         }
 
+        if (FindWaitProblem(nameof(BellhopOptions.NodeSampleInterval), options.NodeSampleInterval, "00:00:15", "15 seconds", "15-second") is { } sampleInterval)
+        {
+            return ValidateOptionsResult.Fail(sampleInterval);
+        }
+
+        if (FindSampleRetentionProblem(options.NodeSampleRetention) is { } sampleRetention)
+        {
+            return ValidateOptionsResult.Fail(sampleRetention);
+        }
+
         if (OutboundAllowlist.FindProblem(options.DestinationAllowlist) is { } allowlist)
         {
             return ValidateOptionsResult.Fail(
@@ -273,6 +283,21 @@ internal sealed class BellhopOptionsValidator : IValidateOptions<BellhopOptions>
 
         return value > MaxRetention
             ? $"{name} is {text}; it must be at most 3650 days. Give a number of days such as {defaultDays}, or remove it for the {defaultDays}-day default."
+            : null;
+    }
+
+    /// <summary>Why a node sample retention of at least 1 minute and at most 3,650 days is not valid; null when it is.</summary>
+    private static string? FindSampleRetentionProblem(TimeSpan value)
+    {
+        var name = $"{BellhopOptions.SectionName}:{nameof(BellhopOptions.NodeSampleRetention)}";
+        var text = value.ToString("c", CultureInfo.InvariantCulture);
+        if (value < MinRetention)
+        {
+            return $"{name} is {text}; it must be at least 1 minute. Give a number of days such as 7, or remove it for the 7-day default.";
+        }
+
+        return value > MaxRetention
+            ? $"{name} is {text}; it must be at most 3650 days. Give a number of days such as 7, or remove it for the 7-day default."
             : null;
     }
 

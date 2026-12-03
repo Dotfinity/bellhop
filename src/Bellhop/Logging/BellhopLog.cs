@@ -322,6 +322,25 @@ internal static partial class BellhopLog
         Message = "Bellhop evaluates notification rule {Rule} again on this node, after {FailedChecks} failed checks in a row.")]
     public static partial void NotificationRuleEvaluationRecovered(ILogger logger, string rule, int failedChecks);
 
+    [LoggerMessage(EventId = 1149, EventName = "NodeSampleWriteFailed", Level = LogLevel.Warning,
+        Message = "Bellhop could not write this node's metrics sample (failed in a row: {FailedSamples}); the sample is dropped, " +
+            "so the dashboard's nodes page shows a gap, and the next is taken in {Interval}. Jobs are not affected. While the " +
+            "failures last, they are logged at Debug as NodeSampleWriteStillFailing, and here again once a minute.")]
+    public static partial void NodeSampleWriteFailed(ILogger logger, int failedSamples, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 1150, EventName = "NodeSampleWriteStillFailing", Level = LogLevel.Debug,
+        Message = "Bellhop still could not write this node's metrics sample (failed in a row: {FailedSamples}); the next is taken in {Interval}.")]
+    public static partial void NodeSampleWriteStillFailing(ILogger logger, int failedSamples, TimeSpan interval, Exception exception);
+
+    [LoggerMessage(EventId = 1151, EventName = "NodeSampleWriteRecovered", Level = LogLevel.Information,
+        Message = "Bellhop writes this node's metrics samples again, after {FailedSamples} samples in a row could not be written.")]
+    public static partial void NodeSampleWriteRecovered(ILogger logger, int failedSamples);
+
+    [LoggerMessage(EventId = 1152, EventName = "NodeSamplesRemoved", Level = LogLevel.Debug,
+        Message = "Retention cleanup on this node removed {Removed} node metrics samples taken more than NodeSampleRetention " +
+            "({Retention}) ago.")]
+    public static partial void NodeSamplesRemoved(ILogger logger, int removed, TimeSpan retention);
+
     [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
         Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +
             "The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job.")]

@@ -11,8 +11,9 @@ namespace Bellhop.Nodes;
 /// <summary>
 /// The background duty that removes succeeded, cancelled and dead-lettered jobs once their state's retention has
 /// passed, with their history, parameters, captured logs and tags; finished batches once every member still stored is
-/// past its retention, with those members; and the records of missed recurring instants once RetentionDeadLettered has
-/// passed since they were written, so the store stays bounded. Only the worker runs it, so a node without AddWorker
+/// past its retention, with those members; the records of missed recurring instants once RetentionDeadLettered has
+/// passed since they were written; and node metrics samples taken more than NodeSampleRetention ago, so the store stays
+/// bounded. Only the worker runs it, so a node without AddWorker
 /// removes nothing.
 /// </summary>
 /// <remarks>
@@ -161,6 +162,39 @@ internal sealed class RetentionCleanupDuty(
         }
 
         await RemoveMissesAsync(store, settings, stopping).ConfigureAwait(false);
+        await RemoveNodeSamplesAsync(store, settings, stopping).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Removes the node metrics samples taken more than NodeSampleRetention ago, in batches. A sample's time is its
+    /// node's clock, so the age is judged by this node's clock, not the store's.
+    /// </summary>
+    private async Task RemoveNodeSamplesAsync(IJobStore store, BellhopOptions settings, CancellationToken stopping)
+    {
+        var before = time.GetUtcNow() - settings.NodeSampleRetention;
+        var removed = 0;
+        try
+        {
+            while (true)
+            {
+                // Not cancelled by stopping, as for the misses, so a batch the store removed is always counted.
+                var batch = await store.RemoveNodeSamplesAsync(before, BatchSize, CancellationToken.None).ConfigureAwait(false);
+                removed += batch;
+                if (batch < BatchSize)
+                {
+                    break;
+                }
+
+                await Task.Delay(BatchPause, time, stopping).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            if (removed > 0)
+            {
+                BellhopLog.NodeSamplesRemoved(logger, removed, settings.NodeSampleRetention);
+            }
+        }
     }
 
     /// <summary>Removes the records of missed recurring instants kept as long as dead letters, in batches.</summary>

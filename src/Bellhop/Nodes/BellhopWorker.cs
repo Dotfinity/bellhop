@@ -46,6 +46,9 @@ internal sealed class BellhopWorker(
 
     public bool IsRunning => Volatile.Read(ref _running) == 1;
 
+    /// <summary>The jobs the claim loop runs and the slot time they have held, for the node's metrics samples.</summary>
+    public SlotUsage Usage => claims.Usage;
+
     /// <summary>Whether the worker has started and none of its loops has ended or faulted since.</summary>
     public bool IsAlive => IsRunning && claims.IsAlive && promotion.IsAlive && recovery.IsAlive && heartbeat.IsAlive && cleanup.IsAlive && triggers.IsAlive;
 

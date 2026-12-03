@@ -244,6 +244,21 @@ public sealed class BellhopOptions
     public TimeSpan RetentionDeadLettered { get; set; } = TimeSpan.FromDays(30);
 
     /// <summary>
+    /// How often every running node, with or without the worker, takes a metrics sample of itself (processor share,
+    /// working set, GC heap, thread-pool queue, and the worker's in-flight jobs and utilisation) and writes it to the
+    /// store for the dashboard's nodes page; 15 seconds by default, at least 1 second and at most 1 day. Each sample is
+    /// one store write, whether or not anyone views the dashboard.
+    /// </summary>
+    public TimeSpan NodeSampleInterval { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// How long node metrics samples are kept, counted from when each was taken by its node's clock, before retention
+    /// cleanup on a worker node removes them; 7 days by default, at least 1 minute and at most 3,650 days. The nodes page
+    /// charts the last 24 hours. While no worker node runs, no sample is removed.
+    /// </summary>
+    public TimeSpan NodeSampleRetention { get; set; } = TimeSpan.FromDays(7);
+
+    /// <summary>
     /// The hosts outbound calls may reach: HTTP jobs, and every other request Bellhop sends. Empty by default, so nothing
     /// is sent until hosts are added. An entry is a host name (<c>api.example.com</c>), an IP address (IPv6 with or
     /// without brackets), or a wildcard <c>*.example.com</c> that covers every subdomain at any depth but not
