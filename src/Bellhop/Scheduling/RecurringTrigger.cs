@@ -17,11 +17,13 @@ namespace Bellhop.Scheduling;
 /// the job again and decides anew. Only the node whose write landed logs the miss and raises its event.
 /// </para>
 /// <para>
-/// The most recent due instant is on time when the trigger reaches it no more than MisfireThreshold after it, by the
-/// store's clock, and then gets its occurrence whatever the misfire policy; every other due instant is missed
-/// (<see cref="DueInstants"/>). RunOnce creates one occurrence, for the most recent due instant, which covers every
-/// missed one; Skip creates one for the on-time instant only; RunAll creates one for each of the most recent instants,
-/// up to its maximum, and drops the older ones. Occurrences are created oldest first.
+/// Each due instant is on time when the trigger reaches it no more than MisfireThreshold after it, by the store's clock,
+/// and then gets its occurrence whatever the misfire policy; only the others are missed (<see cref="DueInstants"/>).
+/// RunOnce lets the oldest on-time occurrence cover the missed instants, or creates one for the most recent due instant
+/// when none is on time; Skip creates none for them; RunAll creates one for each of the most recent missed instants that
+/// fit in its maximum with the on-time ones, and drops the older ones. Occurrences are created oldest first. One write
+/// creates at most <see cref="RecurringJobRecord.MaxRunAllLimit"/> on-time occurrences; with more due it moves the next
+/// run only to the first it left, and the trigger runs again at once.
 /// </para>
 /// <para>
 /// One job's failure does not hold back the others in the batch: each is written and reported apart, and the pass
@@ -45,7 +47,10 @@ internal sealed class RecurringTrigger(
     private readonly Dictionary<string, DateTimeOffset> _skipWarnedAt = new(StringComparer.Ordinal);
 
     /// <summary>Triggers every due job once, unless the maintenance pause is on.</summary>
-    /// <returns>Whether to run again at once: a full batch was due, or a write lost and its job is to be read again.</returns>
+    /// <returns>
+    /// Whether to run again at once: a full batch was due, a write lost and its job is to be read again, or a write
+    /// covered only some of its job's due instants.
+    /// </returns>
     public async Task<bool> TriggerDueAsync(IJobStore store, CancellationToken ct)
     {
         var due = await store.GetDueRecurringJobsAsync(BatchSize, ct).ConfigureAwait(false)
@@ -66,13 +71,13 @@ internal sealed class RecurringTrigger(
         }
 
         var now = await store.GetUtcNowAsync(ct).ConfigureAwait(false);
-        var lost = false;
+        var again = false;
         var failures = new List<Exception>();
         foreach (var job in due)
         {
             try
             {
-                lost |= !await TriggerAsync(store, job, now, ct).ConfigureAwait(false);
+                again |= await TriggerAsync(store, job, now, ct).ConfigureAwait(false);
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
             {
@@ -82,19 +87,22 @@ internal sealed class RecurringTrigger(
 
         return failures.Count switch
         {
-            0 => lost || due.Count >= BatchSize,
+            0 => again || due.Count >= BatchSize,
             1 => throw failures[0],
             _ => throw new AggregateException($"Bellhop could not trigger {failures.Count} of the recurring jobs that are due.", failures),
         };
     }
 
-    /// <returns>False when the write lost; true when it landed or there was nothing this node could write.</returns>
+    /// <returns>
+    /// True when the job is to be triggered again at once: the write lost, or it landed and left due instants for the next
+    /// write; false when it landed with none left, or there was nothing this node could write.
+    /// </returns>
     private async Task<bool> TriggerAsync(IJobStore store, RecurringJobRecord stored, DateTimeOffset now, CancellationToken ct)
     {
         // The store's clock can have gone back since it found the job due; the job is then due again later.
         if (stored is not { State: RecurringJobState.Active, NextRunAt: { } nextRunAt } || nextRunAt > now || Plan(stored, nextRunAt, now) is not { } plan)
         {
-            return true;
+            return false;
         }
 
         try
@@ -103,12 +111,12 @@ internal sealed class RecurringTrigger(
             if (result is null)
             {
                 BellhopLog.RecurringWriteLost(logger, stored.Name, "trigger");
-                return false;
+                return true;
             }
 
             _skipWarnedAt.Remove(stored.Name);
             await ReportAsync(store, stored, plan, result, ct).ConfigureAwait(false);
-            return true;
+            return plan.MoreDue;
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -163,16 +171,16 @@ internal sealed class RecurringTrigger(
                 : Scheduling.Schedule.NextOccurrence(schedule, nextRunAt.AddTicks(-1), zone);
             if (firstInWindow is not { } start || start > now)
             {
-                return new TriggerPlan(RecurringJobWrite.Trigger(stored, firstInWindow, landsBefore: null, [], missed: null), null, [], threshold);
+                return new TriggerPlan(RecurringJobWrite.Trigger(stored, firstInWindow, landsBefore: null, [], missed: null), [], threshold, null, false);
             }
 
             var due = DueInstants.Scan(schedule, zone, start, now, threshold, maxRunAll);
 
-            IReadOnlyList<DateTimeOffset> instants = stored.MisfirePolicy switch
+            var (instants, lastDropped) = stored.MisfirePolicy switch
             {
-                MisfirePolicy.Skip => due.OnTime,
-                MisfirePolicy.RunAll => due.MostRecent,
-                _ => [due.Newest!.Value],
+                MisfirePolicy.Skip => (due.OnTime, null),
+                MisfirePolicy.RunAll => RunAll(due),
+                _ => (due.OnTime.Count > 0 ? due.OnTime : [due.Newest!.Value], (DateTimeOffset?)null),
             };
 
             var created = new List<NewOccurrence>(instants.Count);
@@ -185,7 +193,7 @@ internal sealed class RecurringTrigger(
             }
 
             var write = RecurringJobWrite.Trigger(stored, due.NextAfterNow, due.TriggerLandsBefore(threshold), created, Missed(stored, due, instants));
-            return new TriggerPlan(write, due, instants, threshold);
+            return new TriggerPlan(write, instants, threshold, lastDropped, due.Partial);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -198,6 +206,19 @@ internal sealed class RecurringTrigger(
 
             return null;
         }
+    }
+
+    /// <summary>
+    /// What RunAll creates, oldest first: every on-time instant, and before them as many of the most recent late ones as
+    /// fit in its maximum, which the scan kept as its most recent instants; and the last late instant it drops, if any.
+    /// </summary>
+    private static (IReadOnlyList<DateTimeOffset> Instants, DateTimeOffset? LastDropped) RunAll(DueInstants due)
+    {
+        // The on-time instants are the newest, so the late ones among the most recent come first.
+        var keptLate = Math.Max(0, due.MostRecent.Count - due.OnTime.Count);
+        IReadOnlyList<DateTimeOffset> instants = [.. due.MostRecent.Take(keptLate), .. due.OnTime];
+        var lastDropped = keptLate == due.Late ? null : keptLate > 0 ? due.BeforeMostRecent : due.NewestLate;
+        return (instants, lastDropped);
     }
 
     /// <summary>The late instants and how the policy handles them; null when every due instant is on time.</summary>
@@ -214,7 +235,7 @@ internal sealed class RecurringTrigger(
             case MisfirePolicy.Skip:
                 return new MissedInstants(first, last, due.Late, due.Late, RecurringMissDropReason.MisfirePolicy);
             case MisfirePolicy.RunAll:
-                // The instants kept are the most recent ones, so the late ones among them come first.
+                // The late instants kept come first, before the on-time ones.
                 var caughtUp = instants.Count(at => at <= last);
                 var dropped = due.Late - caughtUp;
                 return new MissedInstants(
@@ -226,14 +247,14 @@ internal sealed class RecurringTrigger(
 
     private void LogMiss(RecurringJobRecord stored, TriggerPlan plan, MissedInstants missed, RecurringJobWriteResult result)
     {
-        var (due, instants, threshold) = (plan.Due!, plan.Instants, plan.Threshold);
+        var (instants, threshold) = (plan.Instants, plan.Threshold);
         var next = plan.Write.Replacement?.NextRunAt;
         switch (stored.MisfirePolicy)
         {
             case MisfirePolicy.Skip:
                 BellhopLog.RecurringMissDropped(logger, missed.Count, stored.Name, missed.First, missed.Last, threshold, instants.Count, next);
                 break;
-            case MisfirePolicy.RunAll when instants.Count == due.Count:
+            case MisfirePolicy.RunAll when missed.Dropped == 0:
                 BellhopLog.RecurringMissRunAll(
                     logger, missed.Count, stored.Name, missed.First, missed.Last, threshold, instants.Count, instants[0], instants[^1], next);
                 break;
@@ -249,9 +270,9 @@ internal sealed class RecurringTrigger(
                     instants.Count,
                     instants[0],
                     instants[^1],
-                    due.Count - instants.Count,
-                    due.First!.Value,
-                    due.BeforeMostRecent!.Value,
+                    missed.Dropped,
+                    missed.First,
+                    plan.LastDropped!.Value,
                     next);
                 break;
             default:
@@ -263,6 +284,7 @@ internal sealed class RecurringTrigger(
         }
     }
 
-    // Due is null for a write that only moves the next run into the validity window.
-    private sealed record TriggerPlan(RecurringJobWrite Write, DueInstants? Due, IReadOnlyList<DateTimeOffset> Instants, TimeSpan Threshold);
+    // MoreDue: the write covers only some of the due instants, and leaves its next run on the first it did not.
+    private sealed record TriggerPlan(
+        RecurringJobWrite Write, IReadOnlyList<DateTimeOffset> Instants, TimeSpan Threshold, DateTimeOffset? LastDropped, bool MoreDue);
 }

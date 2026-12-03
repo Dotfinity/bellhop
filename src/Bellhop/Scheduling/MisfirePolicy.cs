@@ -9,6 +9,6 @@ public enum MisfirePolicy
     /// <summary>No catch-up: the missed instants are dropped and the job waits for its next future occurrence.</summary>
     Skip = 1,
 
-    /// <summary>One run per missed instant, keeping only the most recent of them up to a maximum.</summary>
+    /// <summary>One run per missed instant, keeping only the most recent of them, up to a maximum the on-time runs count toward.</summary>
     RunAll = 2,
 }

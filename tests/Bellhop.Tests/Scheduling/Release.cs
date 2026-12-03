@@ -52,14 +52,18 @@ internal sealed class Release(params (string Name, ISchedule Schedule, PlainJob?
     /// <param name="configuration">
     /// The node's configuration section Bellhop:RecurringJobs, whose jobs it declares besides the release's code; none when null.
     /// </param>
+    /// <param name="bellhop">The node's options, such as its MisfireThreshold; the defaults when null.</param>
     public RecurringWriters Writers(
-        IJobStore store, ILoggerFactory? logs = null, IOptionsMonitor<RecurringJobsConfiguration>? configuration = null)
+        IJobStore store,
+        ILoggerFactory? logs = null,
+        IOptionsMonitor<RecurringJobsConfiguration>? configuration = null,
+        BellhopOptions? bellhop = null)
     {
         var factory = logs ?? NullLoggerFactory.Instance;
         var registry = Registry();
         var payloads = Payloads();
         var code = new DeclaredRecurringJobs(registry, payloads, configuration);
-        var options = Options.Create(new BellhopOptions());
+        var options = Options.Create(bellhop ?? new BellhopOptions());
         var identity = new NodeIdentity();
         var misses = Misses(factory, identity);
         var node = new NodeStore();

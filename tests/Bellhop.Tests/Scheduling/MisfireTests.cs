@@ -19,6 +19,8 @@ public sealed class MisfireTests
 
     private const string Job = "hourly-sync";
 
+    private const string EverySecond = "* * * * * *";
+
     // The hourly job of SCN-206: every node down from 01:30 to 05:10.
     private static readonly DateTimeOffset Two = At(2026, 11, 10, 2);
 
@@ -330,26 +332,177 @@ public sealed class MisfireTests
     [Trait("Req", "REQ-219")]
     [Trait("Req", "REQ-242")]
     [MemberData(nameof(Policies))]
-    public async Task OnAScheduleMoreFrequentThanTheThreshold_OnlyTheNewestDueInstantIsOnTime_AndTheOlderOnesAreMissed(MisfirePolicy policy)
+    public async Task OnAScheduleMoreFrequentThanTheThreshold_EveryDueInstantWithinTheThresholdIsOnTime_AndNoneIsMissed(MisfirePolicy policy)
     {
-        // Every 10 s, reached 35 s after 02:00: 02:00:30 is 5 s late, and 02:00, 02:00:10 and 02:00:20, though under a
-        // minute late, each had a later instant fall due before any trigger ran it.
+        // Every 10 s, reached 35 s after 02:00: 02:00 to 02:00:30 are each under a minute late, so each is on time,
+        // though later instants fell due after it before any trigger ran.
         await using var scheduler = await Schedulers.StartAsync(Two.AddMinutes(-1));
         await scheduler.AddAsync(Job, "@every 00:00:10", Two, policy, OverlapPolicy.Allow, maxRunAll: policy == MisfirePolicy.RunAll ? 2 : 1);
 
         await scheduler.PollAtAsync(Two.AddSeconds(35));
 
         (await scheduler.OccurrencesAsync(Job)).Select(o => o.ScheduledFor).Should().Equal(
-            policy == MisfirePolicy.RunAll ? [Two.AddSeconds(20), Two.AddSeconds(30)] : [Two.AddSeconds(30)]);
-        var miss = (await scheduler.MissesAsync(Job)).Should().ContainSingle().Subject;
-        (miss.FirstMissed, miss.LastMissed, miss.MissedCount).Should().Be((Two, Two.AddSeconds(20), 3L));
-        (miss.DroppedCount, miss.Occurrences.Count).Should().Be(policy switch
-        {
-            MisfirePolicy.RunOnce => (0L, 1),
-            MisfirePolicy.Skip => (3L, 0),
-            _ => (2L, 1),
-        });
+            [Two, Two.AddSeconds(10), Two.AddSeconds(20), Two.AddSeconds(30)], "RunAll's maximum of 2 holds back no on-time instant");
+        (await scheduler.MissesAsync(Job)).Should().BeEmpty();
+        scheduler.MissedOf(Job).Should().BeEmpty();
+        MissLogs.Should().AllSatisfy(log => scheduler.Logged(log, Job).Should().BeEmpty());
         (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Two.AddSeconds(40));
+    }
+
+    public static TheoryData<MisfirePolicy, int, int> PoliciesAndDueCounts() => new()
+    {
+        { MisfirePolicy.RunOnce, 1, 2 },
+        { MisfirePolicy.RunOnce, 1, 3 },
+        { MisfirePolicy.Skip, 1, 2 },
+        { MisfirePolicy.Skip, 1, 3 },
+        { MisfirePolicy.RunAll, 1, 2 },
+        { MisfirePolicy.RunAll, 1, 3 },
+        { MisfirePolicy.RunAll, 5, 2 },
+        { MisfirePolicy.RunAll, 5, 3 },
+    };
+
+    [Theory]
+    [Trait("Req", "REQ-234")]
+    [Trait("Req", "INV-207")]
+    [Trait("Req", "REQ-217")]
+    [Trait("Req", "REQ-218")]
+    [Trait("Req", "REQ-219")]
+    [Trait("Req", "REQ-242")]
+    [MemberData(nameof(PoliciesAndDueCounts))]
+    public async Task OnAOneSecondSchedule_APassThatFindsSeveralInstantsDueWithinTheThreshold_CreatesOneOccurrenceForEach_AndMissesNone(
+        MisfirePolicy policy, int max, int dueCount)
+    {
+        // A pass that came a little over a second after the last, as a trigger paced by PollInterval sometimes does.
+        await using var scheduler = await Schedulers.StartAsync(Two.AddMinutes(-1));
+        await scheduler.AddAsync(Job, EverySecond, Two, policy, OverlapPolicy.Allow, maxRunAll: max);
+
+        await scheduler.PollAtAsync(Two.AddSeconds(dueCount - 0.5));
+
+        (await scheduler.OccurrencesAsync(Job)).Select(o => o.ScheduledFor).Should().Equal(Seconds(0, dueCount - 1), "each instant is under a second late");
+        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Two.AddSeconds(dueCount));
+        (await scheduler.MissesAsync(Job)).Should().BeEmpty();
+        scheduler.MissedOf(Job).Should().BeEmpty();
+        MissLogs.Should().AllSatisfy(log => scheduler.Logged(log, Job).Should().BeEmpty());
+    }
+
+    public static TheoryData<MisfirePolicy, int> PoliciesAndMaximums() => new()
+    {
+        { MisfirePolicy.RunOnce, 1 },
+        { MisfirePolicy.Skip, 1 },
+        { MisfirePolicy.RunAll, 1 },
+        { MisfirePolicy.RunAll, 5 },
+        { MisfirePolicy.RunAll, 6 },
+        { MisfirePolicy.RunAll, 8 },
+    };
+
+    [Theory]
+    [Trait("Req", "REQ-234")]
+    [Trait("Req", "INV-207")]
+    [Trait("Req", "REQ-217")]
+    [Trait("Req", "REQ-218")]
+    [Trait("Req", "REQ-219")]
+    [Trait("Req", "REQ-220")]
+    [Trait("Req", "REQ-242")]
+    [MemberData(nameof(PoliciesAndMaximums))]
+    public async Task OnAOneSecondSchedule_WithLateAndOnTimeInstantsDue_EachOnTimeOneGetsItsOccurrence_AndThePolicyHandlesOnlyTheLateOnes(
+        MisfirePolicy policy, int max)
+    {
+        // MisfireThreshold 5 s, reached at 02:00:07.5: 02:00:00 to 02:00:02 are late, 02:00:03 to 02:00:07 on time. RunAll
+        // keeps the most recent late instants that fit in its maximum with the five on-time ones.
+        await using var scheduler = await Schedulers.StartAsync(
+            Two.AddMinutes(-1), configuration: new Dictionary<string, string?> { ["Bellhop:MisfireThreshold"] = "00:00:05" });
+        await scheduler.AddAsync(Job, EverySecond, Two, policy, OverlapPolicy.Allow, maxRunAll: max);
+
+        await scheduler.PollAtAsync(Two.AddSeconds(7.5));
+
+        var (late, onTime) = (Seconds(0, 2), Seconds(3, 7));
+        DateTimeOffset[] keptLate = policy == MisfirePolicy.RunAll ? [.. late.TakeLast(Math.Max(0, max - onTime.Length))] : [];
+        var dropped = policy == MisfirePolicy.RunOnce ? 0 : late.Length - keptLate.Length;
+        var occurrences = await scheduler.OccurrencesAsync(Job);
+        occurrences.Select(o => o.ScheduledFor).Should().Equal([.. keptLate, .. onTime], "every on-time instant gets its occurrence");
+        (await scheduler.RecurringAsync(Job))!.NextRunAt.Should().Be(Two.AddSeconds(8));
+
+        var miss = (await scheduler.MissesAsync(Job)).Should().ContainSingle().Subject;
+        (miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount, miss.DroppedBy).Should().Be(
+            (Two, Two.AddSeconds(2), 3L, (long)dropped, dropped == 0 ? null : (RecurringMissDropReason?)RecurringMissDropReason.MisfirePolicy),
+            "only the three late instants are missed");
+        miss.Occurrences.Select(o => o.ScheduledFor).Should().Equal(
+            policy == MisfirePolicy.RunOnce ? [Two.AddSeconds(3)] : keptLate, "RunOnce's catch-up is the oldest on-time occurrence");
+        scheduler.MissedOf(Job).Should().ContainSingle().Which.Miss.Should().Be(miss);
+
+        var logged = policy switch
+        {
+            MisfirePolicy.RunOnce => "RecurringMissCaughtUp",
+            MisfirePolicy.Skip => "RecurringMissDropped",
+            _ when dropped == 0 => "RecurringMissRunAll",
+            _ => "RecurringMissRunAllDropped",
+        };
+        MissLogs.Should().AllSatisfy(name => scheduler.Logged(name, Job).Should().HaveCount(name == logged ? 1 : 0, $"{policy}({max}) logs {logged}"));
+        var log = scheduler.Logged(logged, Job)[0];
+        (log.Value("MissedCount"), log.Value("FirstMissed"), log.Value("LastMissed")).Should().Be((3L, Two, Two.AddSeconds(2)));
+        switch (logged)
+        {
+            case "RecurringMissCaughtUp":
+                (log.Value("OccurrenceId"), log.Value("ScheduledFor")).Should().Be((occurrences[0].Id, Two.AddSeconds(3)));
+                break;
+            case "RecurringMissDropped":
+                log.Value("OnTimeCount").Should().Be(5);
+                break;
+            case "RecurringMissRunAll":
+                (log.Value("CreatedCount"), log.Value("FirstCreated"), log.Value("LastCreated")).Should().Be((8, Two, Two.AddSeconds(7)));
+                break;
+            default:
+                (log.Value("CreatedCount"), log.Value("FirstCreated"), log.Value("LastCreated")).Should().Be(
+                    (keptLate.Length + 5, keptLate.Length > 0 ? keptLate[0] : Two.AddSeconds(3), Two.AddSeconds(7)));
+                (log.Value("DroppedCount"), log.Value("FirstDropped"), log.Value("LastDropped")).Should().Be(
+                    ((long)dropped, Two, late[dropped - 1]), "the dropped ones are the oldest late instants");
+                break;
+        }
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-234")]
+    [Trait("Req", "INV-207")]
+    [Trait("Req", "REQ-216")]
+    [Trait("Req", "REQ-217")]
+    [Trait("Req", "REQ-218")]
+    [Trait("Req", "REQ-219")]
+    [Trait("Req", "REQ-242")]
+    [InlineData(MisfirePolicy.RunOnce, 1)]
+    [InlineData(MisfirePolicy.Skip, 1)]
+    [InlineData(MisfirePolicy.RunAll, 1)]
+    [InlineData(MisfirePolicy.RunAll, 1000)]
+    public async Task WithMoreOnTimeInstantsDueThanOneWriteTakes_AWriteCreates1000_AndTheTriggerRunsAgainAtOnceForTheRest(MisfirePolicy policy, int max)
+    {
+        // MisfireThreshold 20 min, reached 1500 s after 02:00 on a 1-second schedule: the 300 instants before 02:05 are
+        // late, and the 1201 from 02:05 to 02:25 on time.
+        var store = new InMemoryJobStore(new ManualClock(Two.AddSeconds(1500)));
+        await store.AddDirectlyAsync(new RecurringJobRecord
+        {
+            Name = Job,
+            Origin = RecurringJobOrigin.Runtime,
+            State = RecurringJobState.Active,
+            JobName = "PlainJob",
+            Schedule = EverySecond,
+            MisfirePolicy = policy,
+            MaxRunAllOccurrences = max,
+            NextRunAt = Two,
+        });
+        var trigger = new Release().Writers(store, bellhop: new BellhopOptions { MisfireThreshold = TimeSpan.FromMinutes(20) }).Trigger;
+        var ct = TestContext.Current.CancellationToken;
+
+        (await trigger.TriggerDueAsync(store, ct)).Should().BeTrue("the write left on-time instants due");
+        (await store.GetOccurrencesAsync(Job, ct)).Select(o => o.ScheduledFor).Should().Equal(Seconds(300, 1299), "one write creates at most 1000");
+        (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(Two.AddSeconds(1300), "the next run is the first instant the write left");
+
+        (await trigger.TriggerDueAsync(store, ct)).Should().BeFalse("the second write left nothing due");
+        (await store.GetOccurrencesAsync(Job, ct)).Select(o => o.ScheduledFor).Should().Equal(Seconds(300, 1500), "each on-time instant has one occurrence");
+        (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(Two.AddSeconds(1501));
+
+        var miss = (await store.GetRecurringMissesAsync(0, 10, ct)).Should().ContainSingle("the first write recorded the late instants").Subject;
+        (miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount).Should().Be(
+            (Two, Two.AddSeconds(299), 300L, policy == MisfirePolicy.RunOnce ? 0L : 300L));
+        miss.Occurrences.Select(o => o.ScheduledFor).Should().Equal(policy == MisfirePolicy.RunOnce ? [Two.AddSeconds(300)] : []);
     }
 
     [Fact]
@@ -390,6 +543,9 @@ public sealed class MisfireTests
         (await scheduler.OccurrencesAsync("a-first")).Should().BeEmpty();
         scheduler.Node.Logged("RecurringTriggerFailed").Should().NotBeEmpty().And.AllSatisfy(e => e.Exception!.ToString().Should().Contain("\"a-first\""));
     }
+
+    /// <summary>The instants from 02:00 plus <paramref name="first"/> seconds to plus <paramref name="last"/>, one a second.</summary>
+    private static DateTimeOffset[] Seconds(int first, int last) => [.. Enumerable.Range(first, last - first + 1).Select(s => Two.AddSeconds(s))];
 
     private sealed class ThrowingMissObserver : IJobEvents
     {

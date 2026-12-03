@@ -19,9 +19,9 @@ public sealed record RecurringJobOptions
 
     /// <summary>
     /// The most occurrences one trigger creates under <see cref="MisfirePolicy.RunAll"/>, from 1 to
-    /// <see cref="RecurringJobRecord.MaxRunAllLimit"/>; 1 by default. The most recent due instants are kept, an on-time
-    /// one included, and the older ones are dropped. Only <see cref="MisfirePolicy.RunAll"/> creates more than one, so
-    /// with any other policy it must stay 1.
+    /// <see cref="RecurringJobRecord.MaxRunAllLimit"/>; 1 by default. Every on-time instant gets its occurrence, beyond
+    /// it if need be; the most recent missed instants fill what is left, and the older ones are dropped. Only
+    /// <see cref="MisfirePolicy.RunAll"/> runs more than one missed instant, so with any other policy it must stay 1.
     /// </summary>
     public int MaxRunAllOccurrences { get; init; } = 1;
 

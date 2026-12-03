@@ -12,6 +12,8 @@ public sealed class DueInstantsTests
     private static readonly ISchedule Hourly = Schedule.Parse("0 * * * *");
     private static readonly TimeSpan Minute = TimeSpan.FromMinutes(1);
     private static readonly DateTimeOffset Two = At(2026, 11, 10, 2);
+    private static readonly ISchedule EverySecond = Schedule.Parse("* * * * * *");
+    private static readonly TimeSpan FiveSeconds = TimeSpan.FromSeconds(5);
 
     [Theory]
     [Trait("Req", "REQ-234")]
@@ -47,13 +49,91 @@ public sealed class DueInstantsTests
     [Fact]
     [Trait("Req", "REQ-234")]
     [Trait("Req", "INV-207")]
-    public void OnAScheduleMoreFrequentThanTheThreshold_EveryDueInstantButTheNewestIsLate()
+    public void OnAScheduleMoreFrequentThanTheThreshold_EveryDueInstantWithinTheThresholdIsOnTime()
     {
         var due = DueInstants.Scan(Schedule.Parse("@every 00:00:10"), TimeZoneInfo.Utc, Two, Two.AddSeconds(35), Minute, mostRecent: 1);
 
-        (due.Count, due.Late, due.NewestLate).Should().Be((4L, 3L, (DateTimeOffset?)Two.AddSeconds(20)));
-        due.OnTime.Should().Equal(Two.AddSeconds(30));
-        due.TriggerLandsBefore(Minute).Should().Be(Two.AddSeconds(40), "the next instant falls due before 02:00:30 turns late");
+        (due.Count, due.Late, due.NewestLate, due.Partial).Should().Be((4L, 0L, (DateTimeOffset?)null, false));
+        due.OnTime.Should().Equal(Two, Two.AddSeconds(10), Two.AddSeconds(20), Two.AddSeconds(30));
+        due.NextAfterNow.Should().Be(Two.AddSeconds(40));
+        due.TriggerLandsBefore(Minute).Should().Be(Two.AddSeconds(40), "the next instant falls due before 02:00 turns late");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-234")]
+    [Trait("Req", "INV-207")]
+    public void OnAOneSecondSchedule_TheInstantsMoreThanTheThresholdLateComeFirst_AndEveryLaterOneIsOnTime()
+    {
+        var due = DueInstants.Scan(EverySecond, TimeZoneInfo.Utc, Two, Two.AddSeconds(7.5), FiveSeconds, mostRecent: 1);
+
+        (due.Count, due.Late, due.First, due.NewestLate, due.Newest).Should().Be(
+            (8L, 3L, (DateTimeOffset?)Two, (DateTimeOffset?)Two.AddSeconds(2), (DateTimeOffset?)Two.AddSeconds(7)), "02:00:02 is 5.5 s late, 02:00:03 4.5 s");
+        due.OnTime.Should().Equal(Seconds(3, 7));
+        (due.NextAfterNow, due.Partial).Should().Be((Two.AddSeconds(8), false));
+    }
+
+    [Fact]
+    [Trait("Req", "INV-212")]
+    [Trait("Req", "INV-207")]
+    public void ATriggersJudgement_OfSeveralOnTimeInstants_HoldsUntilTheOldestTurnsLate()
+    {
+        var due = DueInstants.Scan(Schedule.Parse("@every 00:00:40"), TimeZoneInfo.Utc, Two, Two.AddSeconds(50), Minute, mostRecent: 1);
+
+        due.OnTime.Should().Equal(Two, Two.AddSeconds(40));
+        due.TriggerLandsBefore(Minute).Should().Be(
+            Two.AddMinutes(1).AddTicks(1), "02:00 turns late a tick after 02:01, before the next instant falls due at 02:01:20");
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-234")]
+    [Trait("Req", "INV-207")]
+    [Trait("Req", "INV-212")]
+    [InlineData(3, true)]
+    [InlineData(4, true)]
+    [InlineData(5, false)]
+    [InlineData(6, false)]
+    public void AScan_StopsBeforeTheFirstOnTimeInstantBeyondItsLimit_AndLeavesItAsTheNextRun(int maxOnTime, bool partial)
+    {
+        // 02:00:00 to 02:00:05 are late and 02:00:06 to 02:00:10 on time at 02:00:10.5.
+        var now = Two.AddSeconds(10.5);
+
+        var due = DueInstants.Scan(EverySecond, TimeZoneInfo.Utc, Two, now, FiveSeconds, mostRecent: 2, maxOnTime);
+
+        var covered = Math.Min(maxOnTime, 5);
+        (due.Partial, due.Late, due.NewestLate).Should().Be((partial, 6L, (DateTimeOffset?)Two.AddSeconds(5)), "every late instant is covered");
+        due.OnTime.Should().Equal(Seconds(6, 5 + covered));
+        (due.Count, due.Newest).Should().Be((6L + covered, (DateTimeOffset?)Two.AddSeconds(5 + covered)));
+        due.MostRecent.Should().Equal(Seconds(4 + covered, 5 + covered));
+        due.NextAfterNow.Should().Be(Two.AddSeconds(6 + covered), partial ? "the first instant left is due already" : "the schedule's next instant");
+        due.TriggerLandsBefore(FiveSeconds).Should().Be(
+            partial ? Two.AddSeconds(11).AddTicks(1) : Two.AddSeconds(11),
+            partial
+                ? "a partial scan's judgement holds until 02:00:06 turns late, though the instant it left is due"
+                : "02:00:11 falls due a tick before 02:00:06 turns late");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-234")]
+    [Trait("Req", "INV-207")]
+    public void ScansFromWhereAPartialScanStopped_CoverEveryDueInstantOnce()
+    {
+        var now = Two.AddSeconds(10.5);
+        var covered = new List<DateTimeOffset>();
+        var late = 0L;
+
+        DueInstants due;
+        var start = Two;
+        do
+        {
+            due = DueInstants.Scan(EverySecond, TimeZoneInfo.Utc, start, now, FiveSeconds, mostRecent: 1, maxOnTime: 2);
+            covered.AddRange(due.OnTime);
+            late += due.Late;
+            start = due.NextAfterNow!.Value;
+        }
+        while (due.Partial);
+
+        (late, start).Should().Be((6L, Two.AddSeconds(11)), "the late instants are all in the first scan");
+        covered.Should().Equal(Seconds(6, 10), "each on-time instant is covered by exactly one scan");
     }
 
     [Fact]
@@ -89,6 +169,10 @@ public sealed class DueInstantsTests
         (due.Count, due.Late, due.NextAfterNow).Should().Be((1L, 1L, (DateTimeOffset?)null));
         due.TriggerLandsBefore(Minute).Should().BeNull();
     }
+
+    /// <summary>The instants from 02:00 plus <paramref name="first"/> seconds to plus <paramref name="last"/>, one a second.</summary>
+    private static DateTimeOffset[] Seconds(int first, int last) =>
+        [.. Enumerable.Range(first, Math.Max(0, last - first + 1)).Select(s => Two.AddSeconds(s))];
 
     private sealed class OnceSchedule(DateTimeOffset at) : ISchedule
     {

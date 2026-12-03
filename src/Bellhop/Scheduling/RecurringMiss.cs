@@ -38,8 +38,8 @@ public sealed record RecurringMiss
     /// <summary>
     /// Gets the occurrences the misfire policy created for the missed instants, oldest first, each as the write decided
     /// it: started, waiting or skipped by the overlap policy. A <see cref="MisfirePolicy.RunOnce"/> occurrence is for the
-    /// most recent due instant and covers every missed one; a <see cref="MisfirePolicy.RunAll"/> occurrence covers its
-    /// own instant. Empty when every missed instant was dropped.
+    /// oldest on-time instant, or the most recent due instant when none was on time, and covers every missed one; a
+    /// <see cref="MisfirePolicy.RunAll"/> occurrence covers its own instant. Empty when every missed instant was dropped.
     /// </summary>
     public required IReadOnlyList<RecurringOccurrence> Occurrences { get; init; }
 

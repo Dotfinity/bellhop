@@ -44,7 +44,8 @@ internal sealed class RecurringMissReports(JobEventDispatcher events, NodeIdenti
         try
         {
             var (schedule, zone) = scheduleOf();
-            due = DueInstants.Scan(schedule, zone, nextRunAt, now, TimeSpan.Zero, mostRecent: 1);
+            // Every overdue instant is missed and counted, so the scan has no limit on how many it covers.
+            due = DueInstants.Scan(schedule, zone, nextRunAt, now, TimeSpan.Zero, mostRecent: 1, maxOnTime: int.MaxValue);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

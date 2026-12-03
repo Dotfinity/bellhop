@@ -46,7 +46,7 @@ public sealed record RecurringJobRecord
 
     /// <summary>
     /// Gets the most occurrences one trigger creates under <see cref="MisfirePolicy.RunAll"/>, from 1 to
-    /// <see cref="MaxRunAllLimit"/>; 1 by default.
+    /// <see cref="MaxRunAllLimit"/>; 1 by default. Every on-time instant gets its occurrence, beyond it if need be.
     /// </summary>
     public int MaxRunAllOccurrences { get; init; } = 1;
 

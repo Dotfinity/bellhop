@@ -226,11 +226,11 @@ Proved by `TimeoutSettingsTests.NothingConfigured_StoresAFiveMinuteTimeoutWithTh
 
 ## Misfire
 
-A recurring job misfires when its due instants pass while no worker could trigger it: every node was down, or busy past the instant. Only the newest due instant can be on time, no more than `MisfireThreshold` (60 seconds) late; every older one is missed, however long ago. There is no limit on how far back the trigger looks: after downtime of any length, the first trigger catches up according to the job's `MisfirePolicy`:
+A recurring job misfires when its due instants pass while no worker could trigger it: every node was down, or busy past the instant. An instant the trigger reaches no more than `MisfireThreshold` (60 seconds) after it is on time and runs, whatever the policy and however many other instants are due with it; one reached later is missed. There is no limit on how far back the trigger looks: after downtime of any length, the first trigger catches up according to the job's `MisfirePolicy`:
 
-- `RunOnce`, the default: one run, for the newest due instant, stands in for all the missed ones.
-- `Skip`: missed instants are dropped; only an on-time instant runs.
-- `RunAll`: one run for each of the newest `MaxRunAllOccurrences` instants, 1 by default, up to 1000.
+- `RunOnce`, the default: one run stands in for all the missed ones, the first on-time run or, when none is on time, a run for the newest due instant.
+- `Skip`: missed instants are dropped; only on-time instants run.
+- `RunAll`: one run for each of the newest due instants, up to `MaxRunAllOccurrences`, 1 by default, up to 1000. On-time instants count toward it, and all run even beyond it.
 
 `RunAll` with the default maximum of 1 runs only once, and its catch-up runs overlap each other, so the default overlap policy (`Skip`, below) would skip all but the first. For one run per missed hour, raise both limits:
 

@@ -63,6 +63,32 @@ public sealed class MissRecordTests
         (await op.Store.GetOccurrencesAsync(Job, Ct)).Should().BeEmpty();
     }
 
+    [Theory]
+    [Trait("Req", "REQ-242")]
+    [Trait("Req", "REQ-234")]
+    [Trait("Req", "REQ-214")]
+    [Trait("Req", "REQ-213")]
+    [Trait("Req", "REQ-212")]
+    [MemberData(nameof(OperatorWrites))]
+    public async Task AnOperatorsWrite_PassingOverSeveralInstantsOfAOneSecondSchedule_RecordsEveryOne_ThoughEachIsWithinTheThreshold(string write)
+    {
+        // Only a trigger runs on-time instants; a write that passes over them runs none, so each is missed.
+        await using var op = await RecurringOperator.StartAsync(Two.AddSeconds(-0.5));
+        await op.Manager.AddAsync<PlainJob>(Job, "* * * * * *", ct: Ct);
+        op.StoreClock.Now = Two.AddSeconds(5.5);
+
+        await (write switch
+        {
+            "pause" => op.Manager.PauseAsync(Job, Ct),
+            "removal" => op.Manager.RemoveAsync(Job, Ct),
+            _ => (Task)op.Manager.AddOrUpdateAsync<PlainJob>(Job, "30 4 * * *", ct: Ct),
+        });
+
+        var miss = (await op.Store.GetRecurringMissesAsync(0, 10, Ct)).Should().ContainSingle(m => m.RecurringJobName == Job).Subject;
+        (miss.FirstMissed, miss.LastMissed, miss.MissedCount, miss.DroppedCount).Should().Be((Two, Two.AddSeconds(5), 6L, 6L));
+        op.Node.Logged("RecurringMissPassedOver").Should().ContainSingle().Which.Value("MissedCount").Should().Be(6L);
+    }
+
     [Fact]
     [Trait("Req", "REQ-242")]
     [Trait("Req", "REQ-214")]
