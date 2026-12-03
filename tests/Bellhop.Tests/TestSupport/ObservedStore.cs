@@ -57,6 +57,10 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     private int _stopRecords;
     private int _bulkCreateCalls;
     private int _resultReads;
+    private int _sampleWrites;
+    private int _sampleReads;
+    private int _sampleRemovals;
+    private Exception? _sampleWriteFailure;
     private Exception? _schemaFailure;
 
     public IJobStore Inner => inner;
@@ -1524,13 +1528,48 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<int> ExpireApiKeysAsync(DateTimeOffset now, CancellationToken ct) =>
         ApiKeyFailure is { } failure ? Task.FromException<int>(failure) : CallAsync(() => inner.ExpireApiKeysAsync(now, ct), null);
 
-    public Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct) => inner.WriteNodeSampleAsync(sample, ct);
+    /// <summary>The WriteNodeSampleAsync calls that reached this store, failed ones included.</summary>
+    public int SampleWrites => Volatile.Read(ref _sampleWrites);
 
-    public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct) =>
-        CallAsync(() => inner.GetNodeSamplesAsync(since, ct), null);
+    /// <summary>The sample of every WriteNodeSampleAsync call that reached this store, failed ones included, in order.</summary>
+    public ConcurrentQueue<NodeSample> SamplesSent { get; } = new();
 
-    public Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct) =>
-        CallAsync(() => inner.RemoveNodeSamplesAsync(before, maxCount, ct), null);
+    /// <summary>Thrown by WriteNodeSampleAsync instead of writing the sample; null lets the writes through again.</summary>
+    public Exception? SampleWriteFailure
+    {
+        get => Volatile.Read(ref _sampleWriteFailure);
+        set => Volatile.Write(ref _sampleWriteFailure, value);
+    }
+
+    /// <summary>The GetNodeSamplesAsync calls that reached this store.</summary>
+    public int SampleReads => Volatile.Read(ref _sampleReads);
+
+    /// <summary>The RemoveNodeSamplesAsync calls that reached this store.</summary>
+    public int SampleRemovals => Volatile.Read(ref _sampleRemovals);
+
+    public async Task WriteNodeSampleAsync(NodeSample sample, CancellationToken ct)
+    {
+        SamplesSent.Enqueue(sample);
+        Interlocked.Increment(ref _sampleWrites);
+        if (SampleWriteFailure is { } failure)
+        {
+            throw failure;
+        }
+
+        await inner.WriteNodeSampleAsync(sample, ct);
+    }
+
+    public Task<IReadOnlyList<NodeSample>> GetNodeSamplesAsync(DateTimeOffset since, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _sampleReads);
+        return CallAsync(() => inner.GetNodeSamplesAsync(since, ct), null);
+    }
+
+    public Task<int> RemoveNodeSamplesAsync(DateTimeOffset before, int maxCount, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _sampleRemovals);
+        return CallAsync(() => inner.RemoveNodeSamplesAsync(before, maxCount, ct), null);
+    }
 
     public Task<bool> SetConcurrencyKeyMaxAsync(string key, int? max, CancellationToken ct) =>
         AfterControlAsync(CallAsync(() => inner.SetConcurrencyKeyMaxAsync(key, max, ct), null));
