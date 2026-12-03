@@ -261,21 +261,18 @@ public sealed class BasicAuthLockoutTests
     public void AFullTableWithChecksInFlight_IsNotWalkedAgainForEveryNewKey_ButOnlyAfterTheDelay()
     {
         var lockout = new BasicAuthLockout(Max, Window, capacity: 2);
-        lockout.TryBegin("settles", T0, out var settlesTracked, out _).Should().BeTrue();
+        lockout.RecordFailure("expiring", T0 - Window + TimeSpan.FromMilliseconds(500), out _);
         lockout.TryBegin("busy", T0, out _, out _).Should().BeTrue();
 
-        // Full of keys in flight: this walk drops none of them.
+        // Full: this walk drops neither the key in flight nor "expiring", which counts until T0 + 500 ms.
         lockout.TryBegin("first", T0, out var firstTracked, out _).Should().BeTrue();
-        firstTracked.Should().BeFalse("both keys have a check in flight");
+        firstTracked.Should().BeFalse("neither key can go yet");
 
-        // Its check over, "settles" could now be dropped, but the table is not walked again so soon.
-        lockout.End("settles", T0, settlesTracked, failed: false, out _).Should().BeNull();
-        lockout.TryBegin("second", T0 + BasicAuthLockout.MinPruneInterval - TimeSpan.FromTicks(1), out var secondTracked, out _)
-            .Should().BeTrue();
-        secondTracked.Should().BeFalse("a table holding checks in flight is walked at most once per delay, not on every new key");
+        lockout.TryBegin("second", T0 + TimeSpan.FromMilliseconds(600), out var secondTracked, out _).Should().BeTrue();
+        secondTracked.Should().BeFalse("a table holding a check in flight is walked at most once per interval, not on every new key");
 
         lockout.TryBegin("third", T0 + BasicAuthLockout.MinPruneInterval, out var thirdTracked, out _).Should().BeTrue();
-        thirdTracked.Should().BeTrue("after the delay the table is walked again, and the settled key makes room");
+        thirdTracked.Should().BeTrue("after the interval the table is walked again, and the expired key makes room");
     }
 
     [Fact]
@@ -315,6 +312,31 @@ public sealed class BasicAuthLockoutTests
 
         lockout.TryBegin("third", walked + BasicAuthLockout.MinPruneInterval, out var thirdTracked, out _).Should().BeTrue();
         thirdTracked.Should().BeTrue("a walk after the interval drops \"soon\"");
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-304")]
+    public void AKeyWhoseCheckPassed_WithNothingToCount_LeavesTheTable()
+    {
+        var lockout = new BasicAuthLockout(2, Window, capacity: 1);
+        lockout.TryBegin("signed-in", T0, out var tracked, out _).Should().BeTrue();
+        lockout.End("signed-in", T0, tracked, failed: false, out _).Should().BeNull();
+
+        lockout.RecordFailure("other", T0, out var report).Should().BeNull();
+        report.Should().BeFalse("the passed check left the only place free");
+        lockout.RecordFailure("other", T0, out _).Should().Be(T0 + Window);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-304")]
+    public void AKeyWithFailures_KeepsItsPlace_WhenALaterCheckPasses()
+    {
+        var lockout = new BasicAuthLockout(2, Window, capacity: 2);
+        lockout.RecordFailure(Key, T0, out _);
+        lockout.TryBegin(Key, T0, out var tracked, out _).Should().BeTrue();
+        lockout.End(Key, T0, tracked, failed: false, out _).Should().BeNull();
+
+        lockout.RecordFailure(Key, T0, out _).Should().Be(T0 + Window, "a success does not reset the failures in the window");
     }
 
     private DateTimeOffset? Fail(DateTimeOffset at) => _lockout.RecordFailure(Key, at, out _);

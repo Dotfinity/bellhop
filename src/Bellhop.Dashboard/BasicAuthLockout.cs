@@ -87,7 +87,19 @@ internal sealed class BasicAuthLockout(int maxFailures, TimeSpan window, int cap
             if (tracked && _entries.TryGetValue(key, out var reserved))
             {
                 reserved.Pending--;
-                return failed ? Fail(reserved, now) : null;
+                if (failed)
+                {
+                    return Fail(reserved, now);
+                }
+
+                // A key whose checks all passed, with nothing to count or lock, takes no place in the table.
+                DropOld(reserved, now);
+                if (reserved.Pending == 0 && reserved.Failures.Count == 0 && now >= reserved.LockedUntil)
+                {
+                    _entries.Remove(key);
+                }
+
+                return null;
             }
 
             return failed && Find(key, now, out reportFull) is { } entry ? Fail(entry, now) : null;
