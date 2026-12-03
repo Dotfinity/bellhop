@@ -83,16 +83,19 @@ Known bugs and flaky tests that were seen and deliberately left for later. Each 
 
 ### SQL Server 2025 test container crashes while starting
 
-- **Seen:** three times on 2026-12-02.
-  - ST-055's gate 1: every SQL Server test failed.
-  - ST-063's gate 1: 830 tests of Bellhop.RedisNotifications.Tests failed. The log is `.claude/worktrees/st-063/artifacts/gate-final.log`.
-  - A targeted run of the ST-055 follow-up.
-- **Failure:** "The SQL Server container for the tests stopped while it was starting … exited 1 false", with sqlservr core-dumping ("Dump already generated: /var/opt/mssql/log/core.sqlservr…"). It is not killed for memory: the machine has 63 GB and 24 CPUs.
+- **Seen:** four times.
+  - ST-055's gate 1, on 2026-12-02: every SQL Server test failed.
+  - ST-063's gate 1, on 2026-12-02: 830 tests of Bellhop.RedisNotifications.Tests failed. The log is `.claude/worktrees/st-063/artifacts/gate-final.log`.
+  - A targeted run of the ST-055 follow-up, on 2026-12-02.
+  - ST-066's gate, on 2026-12-03: Bellhop.RedisNotifications.Tests again, while Bellhop.SqlServer.Tests started its own container. The log is `.claude/worktrees/st-066/artifacts/gate-final.log`.
+- **Failure:** "The SQL Server container for the tests stopped while it was starting … exited 1 false". The child sqlservr (process 11) core-dumps, and the image's crash handler runs. It is not killed for memory: OOMKilled is false, and Docker's VM has 24 CPUs and 63 GB.
 - **Known:**
-  - In the last two cases, other SQL Server containers were starting or running at the same time, so starts at once are the main suspect. That is not proven.
-  - A rerun passes.
-  - The fixture does not replace a crashed container, on purpose. Since ST-063 (636333bd), its message includes the last 60 lines of SQL Server's own errorlog.
-- **If it comes back:** read the errorlog lines in the failure message for the cause before deciding on a fix.
+  - Why sqlservr died was in none of the four messages. It writes its crash report (reason, signal, stack) to stderr, which the fixture did not read. On stdout, the crash handler's hundreds of lines filled the 30-line tail. The error log could not be read either ("Unable to read beyond the end of the stream").
+  - Since 314df301, the message has the server's last lines before the crash handler ran, sqlservr's crash report up to its timestamp, and the error log's last 60 lines, copied to a file. This was proved with an injected SIGSEGV and with a weak SA password. The handler's `paldumper-debug.log` says only how the dump was written, so it is not included.
+  - Two containers starting at once did not reproduce it on an idle machine: 10 rounds of two simultaneous starts, with the fixture's settings, all reached "SQL Server is now ready for client connections". The script stopped watching each container at that line, so a crash later in the server's setup (msdb's upgrade goes on after it) would not have been seen. Single starts were not run, as the pairs gave nothing to compare.
+  - A crash writes a dump of about 2.3 GB into the container before it exits.
+  - A rerun passes. The fixture does not replace a crashed container, on purpose.
+- **If it comes back:** read the crash report in the failure message (its Reason and Stack) before deciding on a fix. If the cause stays unknown, the cheapest guard against starts at once is a cross-process lock that serialises the suite's SQL Server starts until each accepts logins. It is not proven to help.
 
 ### Core: `Notifications.ChannelHttpClientTests.AWebhookChannel_SendsThroughTheRegistrationItNames_AndEveryHandlerOfIt_WhichAloneAddsCredentials(type: Teams)`
 
