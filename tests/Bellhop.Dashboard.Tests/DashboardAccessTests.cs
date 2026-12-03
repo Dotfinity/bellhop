@@ -427,7 +427,7 @@ public sealed class DashboardAccessTests
             }
 
             classified.Add(new ClassifiedEndpoint(
-                new HttpMethod(method), path, needs.Permission, body, probe ? StatusCodes.Status204NoContent : (int)Performed(path)));
+                new HttpMethod(method), path + SampleQuery(path), needs.Permission, body, probe ? StatusCodes.Status204NoContent : (int)Performed(path)));
         }
 
         return classified;
@@ -541,6 +541,15 @@ public sealed class DashboardAccessTests
     internal static readonly DateTimeOffset SampleResetAt = DateTimeOffset.Parse(SampleResetAtText, CultureInfo.InvariantCulture);
 
     /// <summary>What an action of the sample bodies answers when it is performed.</summary>
+    /// <summary>
+    /// The query string a read that needs one is served with, so it answers 200 on any node and store; empty for every
+    /// other path.
+    /// </summary>
+    internal static string SampleQuery(string path) =>
+        path.EndsWith("/recurring/preview", StringComparison.Ordinal) ? "?schedule=0%20*%20*%20*%20*&timeMode=utc"
+        : path.EndsWith("/recurring/history", StringComparison.Ordinal) ? "?name=sample-recurring"
+        : string.Empty;
+
     internal static HttpStatusCode Performed(string path) =>
         path.EndsWith(NotificationTest, StringComparison.Ordinal) ? HttpStatusCode.Accepted : HttpStatusCode.OK;
 

@@ -65,7 +65,10 @@ internal static class OperateApiChecks
         {
             var job = stored.Single(j => j.Name == name);
             json.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
-                ["name", "origin", "state", "jobName", "schedule", "timeMode", "timeZone", "editable", "nextRunAt", "nextRuns", "nextRunsProblem", "lastOutcome"]);
+                [
+                    "name", "origin", "state", "jobName", "schedule", "timeMode", "timeZone", "editable", "misfirePolicy", "maxRunAllOccurrences",
+                    "overlapPolicy", "maxQueuedOccurrences", "activeFrom", "activeUntil", "nextRunAt", "nextRuns", "nextRunsProblem", "lastOutcome",
+                ]);
             json.GetProperty("origin").GetString().Should().Be(Camel(job.Origin.ToString()), name);
             json.GetProperty("state").GetString().Should().Be(Camel(job.State.ToString()), name);
             json.GetProperty("jobName").GetString().Should().Be(job.JobName, name);

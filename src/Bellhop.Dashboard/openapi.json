@@ -389,6 +389,156 @@
         }
       }
     },
+    "/recurring/preview": {
+      "get": {
+        "operationId": "previewSchedule",
+        "summary": "The next runs of a schedule before it is saved",
+        "description": "The next 5 runs of a schedule, time mode and zone, computed on the dashboard's node from the store's time, exactly as adding a recurring job with them, or editing a job's schedule to them, computes its next run and as IRecurringJobManager.GetNextOccurrencesAsync continues: what saving would store. The browser's clock plays no part. Given name, the stored job's validity window (ActiveFrom and ActiveUntil) trims the runs, as the scheduler does; without it, no window applies, as for a job Make recurring adds. Fewer than 5 when the schedule or the window has no more. The schedule, time mode and zone are checked as the edit checks them, with the same explanations. Each parameter may be given once; an empty value is taken as not given. Nothing is changed. The store is read for each request.",
+        "parameters": [
+          {
+            "name": "schedule",
+            "in": "query",
+            "required": true,
+            "description": "A cron expression, or @every and an interval such as @every 00:15:00.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          {
+            "name": "timeMode",
+            "in": "query",
+            "required": true,
+            "description": "The clock the schedule is evaluated on.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "utc",
+                "local"
+              ]
+            }
+          },
+          {
+            "name": "timeZone",
+            "in": "query",
+            "required": false,
+            "description": "The IANA time zone id the schedule is evaluated in, in local mode; utc mode runs in UTC.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "description": "The name of the stored recurring job whose schedule is being edited, so its validity window trims the runs. Leave it out for a schedule that is not a stored job's.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The next runs, or why this node cannot compute them.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulePreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query has a parameter this operation does not take or a parameter more than once, lacks the schedule or time mode, or has a schedule, time mode, zone or name that is not valid; the detail says what is wrong, as the edit would, and no run is previewed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "name is given and no recurring job with this name is stored. The detail never quotes the name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
+    "/recurring/history": {
+      "get": {
+        "operationId": "recurringJobHistory",
+        "summary": "A recurring job's last 50 occurrences, with their outcome and duration",
+        "description": "The newest 50 occurrences of the recurring job with this name, newest first, or fewer when it has fewer, each with what its job did. Occurrences belong to the name and are kept when the job is removed, so the job need not be stored any more; a name that never had one answers an empty list. A started occurrence's job may be gone, removed by retention or a delete: its outcome is then jobRemoved, without a job state, times or duration. The parameter may be given once. The store is read for each request.",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "description": "The recurring job's name, matched exactly and case-sensitively.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The occurrences; empty when there are none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecurringHistory"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The query has a parameter this operation does not take or a parameter more than once, lacks the name, or has a name that is not a recurring job name a store keeps; the detail says which, without quoting the value.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/ShowFailed"
+          },
+          "503": {
+            "$ref": "#/components/responses/StoreUnavailable"
+          }
+        }
+      }
+    },
     "/recurring/trigger": {
       "post": {
         "operationId": "triggerRecurringJob",
@@ -2945,6 +3095,12 @@
           "timeMode",
           "timeZone",
           "editable",
+          "misfirePolicy",
+          "maxRunAllOccurrences",
+          "overlapPolicy",
+          "maxQueuedOccurrences",
+          "activeFrom",
+          "activeUntil",
           "nextRunAt",
           "nextRuns",
           "nextRunsProblem",
@@ -2996,6 +3152,51 @@
           "editable": {
             "type": "boolean",
             "description": "Whether its schedule can be edited: a job defined at runtime, or in code and marked AllowRuntimeOverride, that is not orphaned."
+          },
+          "misfirePolicy": {
+            "type": "string",
+            "enum": [
+              "runOnce",
+              "skip",
+              "runAll"
+            ],
+            "description": "What the trigger does with due instants it missed: runOnce, the default, makes one catch-up run for all of them; skip drops them; runAll makes one run per missed instant, the most recent of them, up to maxRunAllOccurrences."
+          },
+          "maxRunAllOccurrences": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The most occurrences one trigger creates under runAll; 1 when the job sets none."
+          },
+          "overlapPolicy": {
+            "type": "string",
+            "enum": [
+              "skip",
+              "queue",
+              "allow",
+              "cancelPrevious"
+            ],
+            "description": "What happens when an occurrence falls due before the earlier one finished: skip, the default, records it as skipped; queue lets it wait, up to maxQueuedOccurrences; allow starts it beside the earlier ones; cancelPrevious cancels the earlier occurrence's job and starts it."
+          },
+          "maxQueuedOccurrences": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many occurrences may wait at once under queue; 1 when the job sets none."
+          },
+          "activeFrom": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The start of the job's validity window, the earliest instant it runs for, included, in UTC; null for no start."
+          },
+          "activeUntil": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The end of the job's validity window, the latest instant it runs for, included, in UTC; null for no end."
           },
           "nextRunAt": {
             "type": [
@@ -3091,6 +3292,168 @@
             "type": "string",
             "format": "date-time",
             "description": "When the outcome was recorded, in UTC by the store's clock."
+          }
+        }
+      },
+      "SchedulePreview": {
+        "type": "object",
+        "description": "A schedule's next runs, before it is saved.",
+        "additionalProperties": false,
+        "required": [
+          "timeZone",
+          "occurrences",
+          "problem"
+        ],
+        "properties": {
+          "timeZone": {
+            "type": "string",
+            "description": "The zone the runs are in: UTC in utc mode, else the IANA time zone id given."
+          },
+          "occurrences": {
+            "type": "array",
+            "maxItems": 5,
+            "description": "Up to 5 next runs after the store's time, each with the offset of the zone at that instant, so a daylight-saving change shows. Empty when the schedule or the window has none, or problem says why they cannot be computed.",
+            "items": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the dashboard's node cannot compute the runs of a schedule it reads, such as one that does not move on; null when it can."
+          }
+        }
+      },
+      "RecurringHistory": {
+        "type": "object",
+        "description": "A recurring job's latest occurrences.",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "occurrences"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The recurring job's name."
+          },
+          "occurrences": {
+            "type": "array",
+            "maxItems": 50,
+            "description": "Its newest 50 occurrences, or fewer, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/RecurringHistoryOccurrence"
+            }
+          }
+        }
+      },
+      "RecurringHistoryOccurrence": {
+        "type": "object",
+        "description": "An occurrence of a recurring job, with what its job did.",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "state",
+          "scheduledFor",
+          "jobId",
+          "skipReason",
+          "jobState",
+          "outcome",
+          "startedAt",
+          "endedAt",
+          "durationSeconds"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The occurrence's id."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "started",
+              "waiting",
+              "skipped"
+            ],
+            "description": "started: its job was enqueued; waiting: it waits for earlier occurrences to finish; skipped: it created no job."
+          },
+          "scheduledFor": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The instant the occurrence is for, in UTC."
+          },
+          "jobId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The occurrence's job once it started, which may be gone since; null otherwise."
+          },
+          "skipReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "overlap",
+              "queueFull",
+              "paused",
+              "orphaned",
+              "removed",
+              null
+            ],
+            "description": "Why the occurrence was skipped; null when it was not."
+          },
+          "jobState": {
+            "description": "The state of the occurrence's job when it was read; null when it has no job, or its job is no longer stored.",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "deadLettered",
+              "cancelled",
+              "unfinished",
+              "jobRemoved",
+              "waiting",
+              "skipped"
+            ],
+            "description": "succeeded, deadLettered or cancelled: it started and its job finished so; unfinished: its job has not finished yet; jobRemoved: it started, but its job is no longer stored, removed by retention or a delete, so what it did is not known; waiting and skipped: as its state says."
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its job's latest attempt started, in UTC by the store's clock; null when no attempt started or the job is no longer stored."
+          },
+          "endedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When that attempt ended, in UTC by the store's clock; null while it runs, when no attempt started, or the job is no longer stored."
+          },
+          "durationSeconds": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "The run time of its job's latest attempt, the one that produced the outcome, in seconds: endedAt less startedAt. A retried job's earlier attempts and its waits between them are not counted. Null unless the outcome is succeeded, deadLettered or cancelled and both times are known."
           }
         }
       },

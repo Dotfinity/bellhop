@@ -38,6 +38,22 @@ internal sealed class DashboardRecurring(
     /// <summary>What a problem with a read's query says it is in.</summary>
     internal const string Query = "The query";
 
+    /// <summary>How many of a recurring job's latest occurrences its history shows.</summary>
+    public const int HistoryCount = 50;
+
+    /// <summary>The <c>problem</c> of a preview whose schedule this node cannot evaluate.</summary>
+    public const string PreviewUnavailable =
+        "This node cannot evaluate the schedule in this time zone, so it shows no run. See the server's log at Debug.";
+
+    /// <summary>Every query parameter the schedule preview takes, as the OpenAPI document names them.</summary>
+    public static readonly ImmutableArray<string> PreviewParameters = ["schedule", "timeMode", "timeZone", "name"];
+
+    /// <summary>Every query parameter the recurring history takes, as the OpenAPI document names them.</summary>
+    public static readonly ImmutableArray<string> HistoryParameters = ["name"];
+
+    // The log's name for a previewed schedule that is not a stored job's.
+    private const string NotSaved = "(not saved)";
+
     private static readonly ImmutableArray<string> NameOnly = ["name"];
     private static readonly ImmutableArray<string> EditProperties = ["name", "schedule", "timeMode", "timeZone"];
 
@@ -47,10 +63,7 @@ internal sealed class DashboardRecurring(
     public Task WriteListAsync(HttpContext context) =>
         reads.ServeAsync(context, async (store, ct) =>
         {
-            var stored = await reads.ReadAsync(
-                async ct => await store.GetRecurringJobsAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
-                    $"The store {store.GetType().FullName} returned no list from GetRecurringJobsAsync."),
-                ct).ConfigureAwait(false);
+            var stored = await ReadRecurringJobsAsync(store, ct).ConfigureAwait(false);
             var now = await reads.ReadAsync(store.GetUtcNowAsync, ct).ConfigureAwait(false);
             var views = new List<RecurringJobView>(stored.Count);
             foreach (var job in stored)
@@ -61,6 +74,83 @@ internal sealed class DashboardRecurring(
 
             await reads.RespondAsync(context, writer => RecurringJson.WriteList(writer, views)).ConfigureAwait(false);
         });
+
+    /// <summary>
+    /// <c>GET {path}/api/recurring/preview</c>: the next runs of a schedule that is not saved yet, from the store's
+    /// time, as adding or editing the job would compute them, so the preview equals what saving stores. Given a stored
+    /// job's name, its validity window trims them, as the scheduler does.
+    /// </summary>
+    public async Task WritePreviewAsync(HttpContext context)
+    {
+        if (FindPreviewProblem(context.Request.QueryString.Value, out var schedule, out var timeMode, out var timeZone, out var name) is { } problem)
+        {
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status400BadRequest, problem).ConfigureAwait(false);
+            return;
+        }
+
+        await reads.ServeAsync(context, async (store, ct) =>
+        {
+            RecurringJobRecord? stored = null;
+            if (name is not null)
+            {
+                stored = (await ReadRecurringJobsAsync(store, ct).ConfigureAwait(false))
+                    .FirstOrDefault(j => string.Equals(j.Name, name, StringComparison.Ordinal));
+                if (stored is null)
+                {
+                    await DashboardResponses.ProblemAsync(context, StatusCodes.Status404NotFound, DashboardActions.UnknownRecurringJob)
+                        .ConfigureAwait(false);
+                    return;
+                }
+            }
+
+            var now = await reads.ReadAsync(store.GetUtcNowAsync, ct).ConfigureAwait(false);
+            var zoneName = timeMode == TimeMode.Utc ? "UTC" : timeZone ?? string.Empty;
+            IReadOnlyList<DateTimeOffset> occurrences;
+            string? unavailable = null;
+            try
+            {
+                var zone = ScheduleTimeZone.Resolve(timeMode, timeZone);
+                occurrences = [.. SchedulePreview
+                    .NextOccurrences(Schedule.Parse(schedule), zone, stored?.ActiveFrom, stored?.ActiveUntil, now, NextRunCount)
+                    .Select(o => TimeZoneInfo.ConvertTime(o, zone))];
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                // The schedule and zone were checked, so this is a schedule that does not move on, or a time past the
+                // calendar's end; neither is the viewer's to read.
+                DashboardLog.NextRunsUnavailable(logger, _display, name ?? NotSaved, exception);
+                occurrences = [];
+                unavailable = PreviewUnavailable;
+            }
+
+            await reads.RespondAsync(context, writer => RecurringJson.WritePreview(writer, zoneName, occurrences, unavailable))
+                .ConfigureAwait(false);
+        });
+    }
+
+    /// <summary>
+    /// <c>GET {path}/api/recurring/history</c>: a recurring job's latest occurrences with what their jobs did, newest
+    /// first. Occurrences belong to the name, so a job that is no longer stored still has them.
+    /// </summary>
+    public async Task WriteHistoryAsync(HttpContext context)
+    {
+        var name = string.Empty;
+        if ((DashboardQuery.FindProblem(context.Request.QueryString.Value, HistoryParameters, "the recurring history", out var values)
+            ?? FindNameProblem(values, Query, out name)) is { } problem)
+        {
+            await DashboardResponses.ProblemAsync(context, StatusCodes.Status400BadRequest, problem).ConfigureAwait(false);
+            return;
+        }
+
+        await reads.ServeAsync(context, async (store, ct) =>
+        {
+            var runs = await reads.ReadAsync(
+                async ct => await store.GetLatestOccurrencesAsync(name, HistoryCount, ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                    $"The store {store.GetType().FullName} returned no list from GetLatestOccurrencesAsync."),
+                ct).ConfigureAwait(false);
+            await reads.RespondAsync(context, writer => RecurringJson.WriteHistory(writer, name, runs)).ConfigureAwait(false);
+        });
+    }
 
     /// <summary><c>POST {path}/api/recurring/trigger</c>.</summary>
     public Task TriggerAsync(HttpContext context) =>
@@ -114,6 +204,43 @@ internal sealed class DashboardRecurring(
                     var changed = await manager.EditScheduleAsync(name, schedule, timeMode, timeZone, ct).ConfigureAwait(false);
                     return DashboardActionResult.Changed(changed, "schedule edited", "already had this schedule");
                 }));
+
+    private Task<IReadOnlyList<RecurringJobRecord>> ReadRecurringJobsAsync(IJobStore store, CancellationToken ct) =>
+        reads.ReadAsync(
+            async ct => await store.GetRecurringJobsAsync(ct).ConfigureAwait(false) ?? throw new InvalidOperationException(
+                $"The store {store.GetType().FullName} returned no list from GetRecurringJobsAsync."),
+            ct);
+
+    /// <summary>
+    /// Why the preview's query is refused: it is checked as the jobs list checks its query, its schedule as the edit
+    /// checks one, and its optional name as a recurring job's name; null when it is not refused.
+    /// </summary>
+    private static string? FindPreviewProblem(
+        string? queryString, out string schedule, out TimeMode timeMode, out string? timeZone, out string? name)
+    {
+        schedule = string.Empty;
+        timeMode = TimeMode.Utc;
+        timeZone = null;
+        name = null;
+        if (DashboardQuery.FindProblem(queryString, PreviewParameters, "the schedule preview", out var values) is { } queryProblem)
+        {
+            return queryProblem;
+        }
+
+        if (FindScheduleProblem(values, Query, out schedule, out timeMode, out timeZone) is { } scheduleProblem)
+        {
+            return scheduleProblem;
+        }
+
+        if (!values.ContainsKey("name"))
+        {
+            return null;
+        }
+
+        var problem = FindNameProblem(values, Query, out var given);
+        name = given;
+        return problem;
+    }
 
     private static string Target(string name) => $"recurring job {DashboardActions.Quote(name)}";
 

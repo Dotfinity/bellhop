@@ -77,6 +77,8 @@ internal static class DashboardApi
         endpoints.Map(HttpMethods.Get, $"{Prefix}/jobs/{{{DashboardJobs.IdParameter}}}", DashboardPermission.View, jobs.WriteJobAsync);
         endpoints.Map(HttpMethods.Get, $"{Prefix}/jobs/{{{DashboardJobs.IdParameter}}}/events", DashboardPermission.View, jobEvents.StreamAsync);
         endpoints.Map(HttpMethods.Get, Prefix + "/recurring", DashboardPermission.View, recurring.WriteListAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/recurring/preview", DashboardPermission.View, recurring.WritePreviewAsync);
+        endpoints.Map(HttpMethods.Get, Prefix + "/recurring/history", DashboardPermission.View, recurring.WriteHistoryAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/recurring/trigger", DashboardPermission.Operate, recurring.TriggerAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/recurring/pause", DashboardPermission.Operate, recurring.PauseAsync);
         endpoints.Map(HttpMethods.Post, Prefix + "/recurring/resume", DashboardPermission.Operate, recurring.ResumeAsync);

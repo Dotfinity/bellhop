@@ -1,10 +1,12 @@
 using System.Text.Json;
+using Bellhop.Jobs;
 using Bellhop.Scheduling;
 
 namespace Bellhop.Dashboard;
 
 /// <summary>
-/// Writes the recurring jobs list and a trigger's occurrence as the OpenAPI document describes them. Every property is
+/// Writes the recurring jobs list, a schedule's preview, a job's history and a trigger's occurrence as the OpenAPI
+/// document describes them. Every property is
 /// always written, null included; each name is camel case and written without reflection.
 /// </summary>
 internal static class RecurringJson
@@ -24,6 +26,61 @@ internal static class RecurringJson
         foreach (var view in jobs)
         {
             WriteJob(writer, view);
+        }
+
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+    }
+
+    /// <summary>A schedule's preview: its next runs, each in the zone's offset at that instant, or why there are none.</summary>
+    public static void WritePreview(Utf8JsonWriter writer, string timeZone, IReadOnlyList<DateTimeOffset> occurrences, string? problem)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("timeZone", timeZone);
+        writer.WriteStartArray("occurrences");
+        foreach (var occurrence in occurrences)
+        {
+            writer.WriteStringValue(occurrence);
+        }
+
+        writer.WriteEndArray();
+        WriteNullable(writer, "problem", problem);
+        writer.WriteEndObject();
+    }
+
+    /// <summary>
+    /// A recurring job's history: its latest occurrences, newest first, each with its outcome and, once its job has
+    /// finished, the run time of the job's latest attempt, the one that produced that outcome.
+    /// </summary>
+    public static void WriteHistory(Utf8JsonWriter writer, string name, IReadOnlyList<RecurringOccurrenceRun> runs)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("name", name);
+        writer.WriteStartArray("occurrences");
+        foreach (var run in runs)
+        {
+            var occurrence = run.Occurrence;
+            var outcome = HistoryOutcomeText(occurrence.State, run.JobState);
+            writer.WriteStartObject();
+            writer.WriteNumber("id", occurrence.Id);
+            writer.WriteString("state", OccurrenceStateText(occurrence.State));
+            writer.WriteString("scheduledFor", occurrence.ScheduledFor.ToUniversalTime());
+            WriteNullable(writer, "jobId", occurrence.JobId?.Value);
+            WriteNullable(writer, "skipReason", occurrence.SkipReason is { } reason ? SkipReasonText(reason) : null);
+            WriteNullable(writer, "jobState", run.JobState is { } state ? JobStateText.ToText(state) : null);
+            writer.WriteString("outcome", outcome);
+            WriteNullable(writer, "startedAt", run.AttemptStartedAt);
+            WriteNullable(writer, "endedAt", run.AttemptEndedAt);
+            if (IsFinished(outcome) && run.AttemptStartedAt is { } started && run.AttemptEndedAt is { } ended && ended >= started)
+            {
+                writer.WriteNumber("durationSeconds", (ended - started).TotalSeconds);
+            }
+            else
+            {
+                writer.WriteNull("durationSeconds");
+            }
+
+            writer.WriteEndObject();
         }
 
         writer.WriteEndArray();
@@ -61,6 +118,12 @@ internal static class RecurringJson
         writer.WriteString("timeMode", TimeModeText(job.TimeMode));
         writer.WriteString("timeZone", job.TimeMode == TimeMode.Utc ? "UTC" : job.TimeZone ?? string.Empty);
         writer.WriteBoolean("editable", IsEditable(job));
+        writer.WriteString("misfirePolicy", MisfirePolicyText(job.MisfirePolicy));
+        writer.WriteNumber("maxRunAllOccurrences", job.MaxRunAllOccurrences);
+        writer.WriteString("overlapPolicy", OverlapPolicyText(job.OverlapPolicy));
+        writer.WriteNumber("maxQueuedOccurrences", job.MaxQueuedOccurrences);
+        WriteNullable(writer, "activeFrom", job.ActiveFrom);
+        WriteNullable(writer, "activeUntil", job.ActiveUntil);
         if (job.NextRunAt is { } nextRunAt)
         {
             writer.WriteString("nextRunAt", nextRunAt.ToUniversalTime());
@@ -120,6 +183,41 @@ internal static class RecurringJson
         _ => throw new ArgumentOutOfRangeException(nameof(timeMode), timeMode, "The dashboard has no name for this time mode."),
     };
 
+    private static string MisfirePolicyText(MisfirePolicy policy) => policy switch
+    {
+        MisfirePolicy.RunOnce => "runOnce",
+        MisfirePolicy.Skip => "skip",
+        MisfirePolicy.RunAll => "runAll",
+        _ => throw new ArgumentOutOfRangeException(nameof(policy), policy, "The dashboard has no name for this misfire policy."),
+    };
+
+    private static string OverlapPolicyText(OverlapPolicy policy) => policy switch
+    {
+        OverlapPolicy.Skip => "skip",
+        OverlapPolicy.Queue => "queue",
+        OverlapPolicy.Allow => "allow",
+        OverlapPolicy.CancelPrevious => "cancelPrevious",
+        _ => throw new ArgumentOutOfRangeException(nameof(policy), policy, "The dashboard has no name for this overlap policy."),
+    };
+
+    // A started occurrence's job may be gone: retention or a delete removes a job, never its occurrence.
+    private static string HistoryOutcomeText(RecurringOccurrenceState state, JobState? jobState) => state switch
+    {
+        RecurringOccurrenceState.Skipped => "skipped",
+        RecurringOccurrenceState.Waiting => "waiting",
+        RecurringOccurrenceState.Started => jobState switch
+        {
+            null => "jobRemoved",
+            JobState.Succeeded => "succeeded",
+            JobState.DeadLettered => "deadLettered",
+            JobState.Cancelled => "cancelled",
+            _ => "unfinished",
+        },
+        _ => throw new ArgumentOutOfRangeException(nameof(state), state, "The dashboard has no name for this occurrence state."),
+    };
+
+    private static bool IsFinished(string outcome) => outcome is "succeeded" or "deadLettered" or "cancelled";
+
     private static string OutcomeKindText(RecurringJobOutcomeKind kind) => kind switch
     {
         RecurringJobOutcomeKind.Succeeded => "succeeded",
@@ -146,6 +244,18 @@ internal static class RecurringJson
         RecurringOccurrenceSkipReason.Removed => "removed",
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, "The dashboard has no name for this skip reason."),
     };
+
+    private static void WriteNullable(Utf8JsonWriter writer, string name, DateTimeOffset? value)
+    {
+        if (value is { } at)
+        {
+            writer.WriteString(name, at.ToUniversalTime());
+        }
+        else
+        {
+            writer.WriteNull(name);
+        }
+    }
 
     private static void WriteNullable(Utf8JsonWriter writer, string name, string? value)
     {

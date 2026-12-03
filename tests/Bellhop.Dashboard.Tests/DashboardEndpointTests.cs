@@ -191,7 +191,15 @@ public sealed class DashboardEndpointTests
             parameters.Where(p => p.GetProperty("in").GetString() == "path").Select(p => p.GetProperty("name").GetString())
                 .Should().BeEquivalentTo(endpoint.RoutePattern.Parameters.Select(p => p.Name), path);
             parameters.Where(p => p.GetProperty("in").GetString() == "query").Select(p => p.GetProperty("name").GetString())
-                .Should().BeEquivalentTo(path == "/jobs" ? JobListRequest.Parameters : [], path);
+                .Should().BeEquivalentTo(
+                    path switch
+                    {
+                        "/jobs" => JobListRequest.Parameters,
+                        "/recurring/preview" => DashboardRecurring.PreviewParameters,
+                        "/recurring/history" => DashboardRecurring.HistoryParameters,
+                        _ => [],
+                    },
+                    path);
         }
 
         // Every endpoint the dashboard maps is under its path, so the JSON API is too.
@@ -273,7 +281,7 @@ public sealed class DashboardEndpointTests
             }
 
             mediaType.Name.Should().Be("application/json", path.Name);
-            var response = await Json.ReadAsync(await app.GetAsync("/jobs/api" + requestPath));
+            var response = await Json.ReadAsync(await app.GetAsync("/jobs/api" + requestPath + DashboardAccessTests.SampleQuery(requestPath)));
             ShouldMatch(response, Resolve(mediaType.Value.GetProperty("schema"), schemas), schemas, path.Name);
         }
     }
@@ -509,7 +517,8 @@ public sealed class DashboardEndpointTests
                 continue;
             }
 
-            answered.Add((routeValues.Aggregate(path.Name, (p, v) => p.Replace("{" + v.Key + "}", v.Value, StringComparison.Ordinal)), HttpStatusCode.OK));
+            var requestPath = routeValues.Aggregate(path.Name, (p, v) => p.Replace("{" + v.Key + "}", v.Value, StringComparison.Ordinal));
+            answered.Add((requestPath + DashboardAccessTests.SampleQuery(requestPath), HttpStatusCode.OK));
         }
 
         answered.Select(a => a.Path).Should().Contain(
