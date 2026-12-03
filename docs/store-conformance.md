@@ -161,6 +161,8 @@ Derive one for each of the 27 suites, also those whose capability the store leav
 | `ResultConformance` | Results are stored by the success write, read back as written, and removed with the job. |
 | `SchemaConformance` | The schema is at the version the store expects, migrating again applies nothing however many nodes migrate at once, and the capabilities read the same every time. |
 | `TagConformance` | Tags, correlation ids and parameters are stored by every creating member, filed in the job index, added while a run holds the job, and removed with it. |
+| `TagSummaryConformance` | The tags in use are listed per namespace with their jobs, succeeded and dead-lettered counted apart when the call is made, and only while they have an index entry; paging by the store's own cursor gives each tag in use once, in one order whatever the page size. |
+| `ThrottleKeyConformance` | Every key with a setting or a processing holder is listed ordinally by key with its settings, its holders of every namespace counted, the namespace's own listed by id, and the namespace's enqueued jobs waiting for it and since when the longest has. |
 | `UniqueKeyConformance` | Creates, reschedules and requeues with one key from several nodes at once leave exactly one active job holding it, and the key is free again once that job finishes. |
 
 xUnit runs the classes in parallel, and each test opens its own store, with `OpenNodeAsync`'s stores beside it. A store whose server allows few connections limits that with `maxParallelThreads` in the project's `xunit.runner.json`; Bellhop's own run of the packages on PostgreSQL runs eight classes at a time.

@@ -104,6 +104,18 @@ public sealed class ConformanceMutationTests
     public Task ALatestOccurrencesReadThatGivesOtherNamespacesOccurrences_FailsTheRecurringHistorySuite() =>
         BrokenStoreFailsAsync(inner => new OtherNamespacesOccurrenceReadStore(inner), typeof(RecurringHistoryConformance));
 
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-325")]
+    public Task TagCountsWithTheOutcomesSwapped_FailTheTagSummarySuite() =>
+        BrokenStoreFailsAsync(inner => new SwappedOutcomeTagStore(inner), typeof(TagSummaryConformance));
+
+    [Fact]
+    [Trait("Req", "TECH-105")]
+    [Trait("Req", "REQ-327")]
+    public Task RunningCountedInOneNamespaceOnly_FailsTheThrottleKeySuite() =>
+        BrokenStoreFailsAsync(inner => new NamespaceRunningStore(inner), typeof(ThrottleKeyConformance));
+
     private static async Task BrokenStoreFailsAsync(Func<IJobStore, IJobStore> broken, params Type[] suites)
     {
         var sound = await ConformanceRun.RunAsync(suites, inner => new ForwardingJobStore(inner));

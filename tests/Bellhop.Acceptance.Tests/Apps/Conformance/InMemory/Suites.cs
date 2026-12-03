@@ -31,4 +31,6 @@ public sealed class RecurringTriggerTests : RecurringTriggerConformance { protec
 public sealed class ResultTests : ResultConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
 public sealed class SchemaTests : SchemaConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
 public sealed class TagTests : TagConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
+public sealed class TagSummaryTests : TagSummaryConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
+public sealed class ThrottleKeyTests : ThrottleKeyConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
 public sealed class UniqueKeyTests : UniqueKeyConformance { protected override Task<ConformanceStore> CreateStoreAsync(CancellationToken ct) => Task.FromResult<ConformanceStore>(new InMemoryConformanceStore()); }
