@@ -58,7 +58,7 @@ function NodesContent({ list }: { list: NodeList }) {
         </TableHeader>
         <TableBody>
           {list.nodes.map((node) => (
-            <NodeRow key={node.node} node={node} />
+            <NodeRow key={node.node} node={node} list={list} />
           ))}
         </TableBody>
       </Table>
@@ -81,12 +81,25 @@ const heartbeatStyle: Record<NodeHeartbeatState, string> = {
   stopped: "border-border text-muted-foreground",
 };
 
-function NodeRow({ node }: { node: NodeStatus }) {
+// Figures older than this many sample intervals are shown as the node's last, not as current: a node without the
+// worker sends no heartbeat to say it went away.
+const staleIntervals = 3;
+
+function NodeRow({ node, list }: { node: NodeStatus; list: NodeList }) {
   const latest = node.latest;
+  const stale = latest !== null && Date.parse(list.at) - Date.parse(latest.takenAt) > staleIntervals * list.sampleIntervalSeconds * 1000;
   return (
-    <TableRow data-node={node.node} data-worker={node.worker ? "yes" : "no"}>
+    <TableRow data-node={node.node} data-worker={node.worker ? "yes" : "no"} data-stale={stale ? "yes" : "no"} className={stale ? "text-muted-foreground" : undefined}>
       <TableHead scope="row" className="font-medium break-all whitespace-normal">
-        {node.node}
+        <span className="flex flex-col gap-1">
+          {node.node}
+          {latest !== null && (
+            <span className="text-xs font-normal text-muted-foreground">
+              {stale ? "Last sample " : "Sampled "}
+              <time dateTime={latest.takenAt}>{formatUtc(latest.takenAt)}</time>
+            </span>
+          )}
+        </span>
       </TableHead>
       <TableCell data-heartbeat={node.heartbeat?.state ?? "none"}>
         {node.heartbeat === null ? (
@@ -195,25 +208,26 @@ const height = 80;
 function Chart({ metric, node, list }: { metric: Metric; node: NodeStatus; list: NodeList }) {
   const end = Date.parse(list.at);
   const start = end - list.historySeconds * 1000;
+  const stepMs = list.stepSeconds * 1000;
+  // A node's clock may run a little ahead of the serving node's, so a point past the end is drawn at the end.
   const points = node.history
-    .map((point) => ({ at: Date.parse(point.at), value: metric.value(point) }))
-    .filter((point): point is { at: number; value: number } => point.value !== null && point.at >= start && point.at <= end);
+    .map((point) => ({ at: Math.min(Date.parse(point.at), end), value: metric.value(point) }))
+    .filter((point): point is { at: number; value: number } => point.value !== null && point.at >= start);
   const highest = points.reduce((max, point) => Math.max(max, point.value), 0);
   const top = metric.share ? 1 : highest > 0 ? highest : 1;
   const x = (at: number) => ((at - start) / (end - start)) * width;
   const y = (value: number) => height - (value / top) * height;
 
-  const lines: string[] = [];
-  let line: string[] = [];
+  // Steps a sample interval apart, or more when samples are rarer than steps, are joined; a longer gap breaks the line.
+  const joined = Math.max(1, Math.ceil((list.sampleIntervalSeconds * 1000) / stepMs));
+  const segments: { x: number; y: number }[][] = [];
   points.forEach((point, i) => {
-    if (i > 0 && point.at - points[i - 1].at > 2 * list.stepSeconds * 1000) {
-      lines.push(line.join(" "));
-      line = [];
+    if (i === 0 || Math.floor(point.at / stepMs) - Math.floor(points[i - 1].at / stepMs) > joined) {
+      segments.push([]);
     }
 
-    line.push(`${x(point.at).toFixed(1)},${y(point.value).toFixed(1)}`);
+    segments[segments.length - 1].push({ x: x(point.at), y: y(point.value) });
   });
-  lines.push(line.join(" "));
 
   const latest = node.latest === null ? null : metric.latest(node.latest);
   const summary =
@@ -229,11 +243,20 @@ function Chart({ metric, node, list }: { metric: Metric; node: NodeStatus; list:
       </figcaption>
       <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={summary} className="h-20 w-full text-primary">
         <line x1={0} y1={height} x2={width} y2={height} className="stroke-border" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-        {lines
-          .filter((segment) => segment !== "")
-          .map((segment, i) => (
-            <polyline key={i} points={segment} fill="none" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-          ))}
+        {segments.map((segment, i) =>
+          segment.length === 1 ? (
+            <circle key={i} cx={segment[0].x} cy={segment[0].y} r={1.5} fill="currentColor" />
+          ) : (
+            <polyline
+              key={i}
+              points={segment.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={1.5}
+              vectorEffect="non-scaling-stroke"
+            />
+          ),
+        )}
       </svg>
       <p className="flex justify-between text-xs text-muted-foreground">
         <span>24 h ago</span>

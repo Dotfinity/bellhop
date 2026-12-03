@@ -59,6 +59,10 @@ public sealed class NodesPageBrowserTests(BrowserFixture browser)
         await Expect(own.Locator("[data-heartbeat]")).ToHaveAttributeAsync("data-heartbeat", "none");
         await Expect(own.Locator("[data-figure=concurrency]")).ToHaveAttributeAsync("data-value", "");
 
+        // A minute is many one-second intervals: those figures are the node's last, not current. The host's own are fresh.
+        await Expect(page.Locator("tr[data-node='worker-b']")).ToHaveAttributeAsync("data-stale", "yes");
+        await Expect(own).ToHaveAttributeAsync("data-stale", "no", DashboardPages.Attribute);
+
         await WriteAsync(host, "worker-a", host.Clock.GetUtcNow(), inFlight: 3, concurrency: 4, utilisation: 0.75);
 
         await Expect(DashboardPages.Figure(page, "worker-a", "in-flight")).ToHaveAttributeAsync("data-value", "3", DashboardPages.Attribute);
