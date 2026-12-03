@@ -55,7 +55,7 @@ public sealed class LaunchRecordTests(RedisServer server) : RedisTest(server)
         var list = CallRecording.Sent(await CallRecording.RecordAsync(Scope, () => store.GetLaunchesAsync(10, Ct)));
 
         CallRecording.ScriptCalls(CallRecording.Sent(record)).Should().Equal(["record-launch"]);
-        record.Where(l => l.Line.IsLua).Select(l => l.Line.Command).Should().Equal("INCR", "ZADD", "ZREMRANGEBYSCORE");
+        record.Where(l => l.Line.IsLua).Select(l => l.Line.Command).Should().Equal("INCR", "ZADD", "ZRANGE", "ZREMRANGEBYSCORE");
         list.Select(l => l.Command).Should().Equal(["ZRANGE"]);
         list[0].Arguments.Skip(1).Should().Equal(store.Keys.Launches.ToString(), "+inf", "-inf", "BYSCORE", "REV", "LIMIT", "0", "10");
         (await store.GetLaunchesAsync(10, Ct)).Select(l => (l.Id, l.RecurringJobName)).Should().Equal((4L, "kept"), (3L, "recurring-2"));
