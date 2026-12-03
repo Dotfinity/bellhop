@@ -38,7 +38,7 @@ internal sealed class NodeSampler(IOptions<BellhopOptions> options, NodeIdentity
         }
 
         var stopping = _stopping = new StopSignal();
-        _loop = Task.Run(() => RunAsync(store, worker, stopping.Token), CancellationToken.None);
+        _loop = Task.Run(() => SampleAsync(store, worker, stopping.Token), CancellationToken.None);
     }
 
     /// <summary>Stops sampling and waits for a write under way, which is cancelled, to end.</summary>
@@ -61,6 +61,19 @@ internal sealed class NodeSampler(IOptions<BellhopOptions> options, NodeIdentity
     /// <summary>Ends sampling the host disposes without stopping it first.</summary>
     public void Dispose() => Volatile.Read(ref _stopping)?.Dispose();
 
+    // The loop never faults: a stop that awaits it must not throw in place of the drain's own outcome.
+    private async Task SampleAsync(IJobStore store, BellhopWorker? worker, CancellationToken stopping)
+    {
+        try
+        {
+            await RunAsync(store, worker, stopping).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (!(exception is OperationCanceledException && stopping.IsCancellationRequested))
+        {
+            BellhopLog.NodeSamplingEnded(logger, exception);
+        }
+    }
+
     private async Task RunAsync(IJobStore store, BellhopWorker? worker, CancellationToken stopping)
     {
         var interval = options.Value.NodeSampleInterval;
@@ -81,11 +94,12 @@ internal sealed class NodeSampler(IOptions<BellhopOptions> options, NodeIdentity
                 return;
             }
 
-            var current = Reading.Take(time, worker);
-            var sample = current.Since(previous, time, node.Id, worker?.ConcurrencyLimit);
-            previous = current;
             try
             {
+                // Read inside the try, so a counter that throws is logged like a failed write rather than ending sampling.
+                var current = Reading.Take(time, worker);
+                var sample = current.Since(previous, time, node.Id, worker?.ConcurrencyLimit);
+                previous = current;
                 await store.WriteNodeSampleAsync(sample, stopping).ConfigureAwait(false);
                 if (failures.Succeeded() is > 0 and var failed)
                 {
@@ -130,7 +144,8 @@ internal sealed class NodeSampler(IOptions<BellhopOptions> options, NodeIdentity
                 WorkingSet = Environment.WorkingSet,
                 GcHeap = GC.GetGCMemoryInfo().HeapSizeBytes,
                 ThreadPoolQueue = ThreadPool.PendingWorkItemCount,
-                InFlight = Running,
+                // A run's end is counted just after its slot is given back, so a new run can be counted first for a moment.
+                InFlight = concurrency is { } limit ? Math.Min(Running, limit) : Running,
                 Concurrency = concurrency,
                 WorkerUtilisation = concurrency is { } slots ? Share(Held - previous.Held, elapsed * slots) : null,
             };

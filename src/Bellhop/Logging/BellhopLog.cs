@@ -341,6 +341,11 @@ internal static partial class BellhopLog
             "({Retention}) ago.")]
     public static partial void NodeSamplesRemoved(ILogger logger, int removed, TimeSpan retention);
 
+    [LoggerMessage(EventId = 1153, EventName = "NodeSamplingEnded", Level = LogLevel.Error,
+        Message = "Bellhop stopped taking this node's metrics samples after an unexpected failure; the dashboard's nodes page " +
+            "shows no new figures for this node until it restarts. Jobs are not affected.")]
+    public static partial void NodeSamplingEnded(ILogger logger, Exception exception);
+
     [LoggerMessage(EventId = 2000, EventName = "PayloadAboveSoftLimit", Level = LogLevel.Warning,
         Message = "The payload of job {JobId} (\"{JobName}\") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. " +
             "The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job.")]

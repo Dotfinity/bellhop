@@ -88,6 +88,7 @@ The catalogue below is checked against the code by a test: an event added, remov
 | 1150 | NodeSampleWriteStillFailing | Debug | Bellhop still could not write this node's metrics sample (failed in a row: {FailedSamples}); the next is taken in {Interval}. |
 | 1151 | NodeSampleWriteRecovered | Information | Bellhop writes this node's metrics samples again, after {FailedSamples} samples in a row could not be written. |
 | 1152 | NodeSamplesRemoved | Debug | Retention cleanup on this node removed {Removed} node metrics samples taken more than NodeSampleRetention ({Retention}) ago. |
+| 1153 | NodeSamplingEnded | Error | Bellhop stopped taking this node's metrics samples after an unexpected failure; the dashboard's nodes page shows no new figures for this node until it restarts. Jobs are not affected. |
 | 2000 | PayloadAboveSoftLimit | Warning | The payload of job {JobId} ("{JobName}") is {Size} bytes, larger than the payload soft limit of {Limit} bytes. The job was stored; large payloads slow the store down, so keep large data elsewhere and put a reference to it in the job. |
 | 2001 | JobCreationFailed | Error | Bellhop could not create a job "{JobName}" in queue "{Queue}". The failure is thrown to the caller. When the store failed or did not answer, the job may still have been stored, and calling again can create a second one. |
 | 2002 | JobReadFailed | Error | Bellhop could not read job {JobId} from the store. The failure is thrown to the caller. |
