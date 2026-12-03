@@ -1,6 +1,6 @@
 name: Benchmarks
 
-# The performance measures (NFR-5 to NFR-9) on demand, through the same script a developer runs: PostgreSQL, Redis and
+# The performance measures on demand, through the same script a developer runs: PostgreSQL, Redis and
 # the harness in containers confined to 2 CPUs and the harness to 8 GB, the reference machine. Never on a push or a
 # pull request, so a miss fails only this run, never CI.
 on:
@@ -51,6 +51,15 @@ jobs:
         run: |
           read -r -a measures <<< "$MEASURES"
           bash eng/benchmark.sh "$MODE" "${measures[@]}"
+
+      - name: Show the summary on the run's page
+        if: always()
+        run: |
+          for summary in artifacts/benchmarks/*/summary.md; do
+            if [[ -f "$summary" ]]; then
+              cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
 
       - name: Upload results
         if: always()

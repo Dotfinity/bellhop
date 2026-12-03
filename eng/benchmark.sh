@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs the benchmark harness (tests/Bellhop.Benchmarks.Tests) the same way on a developer machine and on a GitHub runner:
 # PostgreSQL, Redis and the harness each in a Docker container on a network of their own, all three confined to the
-# same CPUs (two by default) and the harness to 8 GB, the size of the reference machine (NFR-5's notes). Nothing is
+# same CPUs (two by default) and the harness to 8 GB, the size of the owner's reference machine. Nothing is
 # published to the host, and every container is removed on exit.
 #
 # Usage: eng/benchmark.sh [short|full] [NFR-5 NFR-6 ...]   (default: full, every measure, one at a time)
@@ -90,7 +90,7 @@ docker run --detach --name "$redis" --network "$network" --cpuset-cpus "$cpus" \
 
 host="$(uname -srm), $(getconf _NPROCESSORS_ONLN 2> /dev/null || echo '?') CPUs"
 docker_host="$(docker info --format '{{.OperatingSystem}}, {{.NCPU}} CPUs, {{.MemTotal}} bytes' 2> /dev/null || echo unknown)"
-description="host: $host; Docker: $docker_host; harness and servers share cpuset $cpus, harness memory limit $memory"
+description="host: $host; Docker: $docker_host; harness and servers share cpuset $cpus; harness memory limit $memory, servers unlimited"
 
 user_args=()
 if [[ "$(uname -s)" == Linux ]]; then
