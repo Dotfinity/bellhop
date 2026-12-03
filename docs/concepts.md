@@ -243,7 +243,7 @@ public sealed record HourlyRollup : IJob;
 
 Every miss is recorded, with the instants missed and dropped, logged (events 2127 to 2130) and raised as `IJobEvents.OnRecurringMissed`.
 
-Proved by `MisfireTests.RunOnce_CatchesUpOnceAfterDowntime_LogsWhy_RaisesTheEventOnce_AndRecordsTheMiss`, `MisfireTests.Skip_AfterDowntime_CreatesNothing_DropsTheMissedInstants_AndSaysSo`, `MisfireTests.RunAll_KeepsTheMostRecentInstantsUpToItsMaximum_OldestFirst_AndLogsTheOlderOnesItDropped` and `MisfireTests.OnAScheduleMoreFrequentThanTheThreshold_OnlyTheNewestDueInstantIsOnTime_AndTheOlderOnesAreMissed`.
+Proved by `MisfireTests.RunOnce_CatchesUpOnceAfterDowntime_LogsWhy_RaisesTheEventOnce_AndRecordsTheMiss`, `MisfireTests.Skip_AfterDowntime_CreatesNothing_DropsTheMissedInstants_AndSaysSo`, `MisfireTests.RunAll_KeepsTheMostRecentInstantsUpToItsMaximum_OldestFirst_AndLogsTheOlderOnesItDropped` and `MisfireTests.OnAScheduleMoreFrequentThanTheThreshold_EveryDueInstantWithinTheThresholdIsOnTime_AndNoneIsMissed`.
 
 ## Overlap
 
