@@ -1,3 +1,4 @@
+using System.Net;
 using Bellhop.Storage;
 using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
@@ -482,7 +483,17 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
     /// <exception cref="RedisConnectionException">The client knows no connected primary that owns the slot.</exception>
     private IServer SlotOwner(IConnectionMultiplexer multiplexer)
     {
-        var routed = multiplexer.GetServer(_route, flags: CommandFlags.DemandMaster);
+        IServer routed;
+        try
+        {
+            routed = multiplexer.GetServer(_route, flags: CommandFlags.DemandMaster);
+        }
+        catch (InvalidOperationException exception)
+        {
+            // The client throws when it can select no server at all for the slot.
+            throw NoPrimary("found no server the client can route its hash slot to on the Cluster", exception);
+        }
+
         return IsConnectedPrimary(routed) && IsNamedSlotOwner(multiplexer, routed)
             ? routed
             : throw NoPrimary(
@@ -532,8 +543,20 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
     private bool StillServes(CheckedConnection ready) =>
         IsConnectedPrimary(ready.Server)
         && (!ready.Clustered
-            || (Equals(ready.Multiplexer.GetServer(_route, flags: CommandFlags.DemandMaster).EndPoint, ready.Server.EndPoint)
-                && IsNamedSlotOwner(ready.Multiplexer, ready.Server)));
+            || (Equals(RoutedEndPoint(ready.Multiplexer), ready.Server.EndPoint) && IsNamedSlotOwner(ready.Multiplexer, ready.Server)));
+
+    /// <summary>The server the client routes the store's slot to; null when it can select none, which it throws for.</summary>
+    private EndPoint? RoutedEndPoint(IConnectionMultiplexer multiplexer)
+    {
+        try
+        {
+            return multiplexer.GetServer(_route, flags: CommandFlags.DemandMaster).EndPoint;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>Throws the outage of <see cref="NoPrimary"/> when the server answered with a role other than a primary's.</summary>
     private static void RequirePrimary(string? role)
@@ -545,12 +568,12 @@ internal sealed class RedisReadiness : IReconcilingState, IDisposable
     }
 
     // An outage, not a refusal: a starting node keeps trying, and the next call looks for the primary again.
-    private static RedisConnectionException NoPrimary(string what) =>
+    private static RedisConnectionException NoPrimary(string what, Exception? inner = null) =>
         new(
             ConnectionFailureType.UnableToConnect,
             CommandFlags.None,
             $"The Redis store {what}, so it cannot check the server or send a call; the next call looks for the primary again.",
-            null,
+            inner,
             CommandStatus.Unknown);
 
     private static bool IsConnectedPrimary(IServer server) => !server.IsReplica && server.IsConnected;
