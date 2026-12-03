@@ -1,5 +1,6 @@
 import { LeftNotice } from "@/components/left-notice";
 import { StoreResetBanner } from "@/components/store-reset-banner";
+import { TextLink } from "@/components/text-link";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { fetchStoreReset, jobStates, storeResetUrl, type Overview } from "@/lib/api";
@@ -8,6 +9,7 @@ import { canOperate } from "@/lib/operate";
 import { useRefreshed } from "@/lib/refreshed";
 import { useAccess } from "@/lib/use-access";
 import { useLastAction } from "@/lib/use-last-action";
+import { nodesHash } from "@/lib/routes";
 import { useReread } from "@/lib/use-reread";
 
 // Job counts by state, throughput, failures and worker nodes, as the store last reported them, under a warning while
@@ -124,6 +126,12 @@ function OverviewContent({ overview }: { overview: Overview }) {
               </li>
             ))}
           </ul>
+        )}
+        {overview.moreNodes && (
+          <p className="text-sm" data-testid="more-nodes">
+            Only the first {formatCount(overview.nodes.length)} worker nodes by id are shown here. The{" "}
+            <TextLink href={nodesHash()}>nodes page</TextLink> lists those that ran in the last 24 hours, a page at a time.
+          </p>
         )}
       </section>
     </>

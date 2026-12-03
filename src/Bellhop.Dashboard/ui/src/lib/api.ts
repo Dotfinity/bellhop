@@ -29,7 +29,9 @@ export interface WorkerStatus {
 export interface Overview {
   counts: Record<JobStateName, number>;
   recent: { seconds: number; succeeded: number; failedAttempts: number };
+  // The first worker nodes by id; moreNodes says whether the store has others, which the nodes page lists.
   nodes: WorkerNode[];
+  moreNodes: boolean;
   worker: WorkerStatus;
 }
 
@@ -529,13 +531,24 @@ export interface NodeList {
   historySeconds: number;
   stepSeconds: number;
   nodes: NodeStatus[];
+  // The last node id of the store's page, which may not be listed: the next page's after; null when no more follow.
+  next: string | null;
 }
 
-export const nodesUrl = "api/nodes";
-export const nodeEventsUrl = "api/nodes/events";
+function pageQuery(after: string | undefined): string {
+  return after === undefined ? "" : `?${new URLSearchParams({ after }).toString()}`;
+}
 
-export function fetchNodes(signal?: AbortSignal): Promise<NodeList> {
-  return fetchJson<NodeList>(nodesUrl, signal, false);
+export function nodesUrl(after: string | undefined): string {
+  return `api/nodes${pageQuery(after)}`;
+}
+
+export function nodeEventsUrl(after: string | undefined): string {
+  return `api/nodes/events${pageQuery(after)}`;
+}
+
+export function fetchNodes(url: string, signal?: AbortSignal): Promise<NodeList> {
+  return fetchJson<NodeList>(url, signal, false);
 }
 
 export type Permission = "none" | "view" | "operate";

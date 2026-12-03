@@ -12,7 +12,7 @@ export type Route =
   | { page: "tags"; after?: string }
   | { page: "queues"; after?: string }
   | { page: "throttles"; after?: string }
-  | { page: "nodes" }
+  | { page: "nodes"; after?: string }
   | { page: "notifications" }
   | { page: "apiKeys"; after?: string }
   | { page: "launch" }
@@ -61,7 +61,7 @@ export function parseRoute(hash: string): Route {
       case "throttles":
         return { page: "throttles", after: readAfter(query) };
       case "nodes":
-        return { page: "nodes" };
+        return { page: "nodes", after: readAfter(query) };
       case "notifications":
         return { page: "notifications" };
       case "api-keys":
@@ -116,6 +116,10 @@ export function tagsHash(after?: string): string {
 
 export function throttlesHash(after?: string): string {
   return after === undefined ? "#/throttles" : `#/throttles?${new URLSearchParams({ after }).toString()}`;
+}
+
+export function nodesHash(after?: string): string {
+  return after === undefined ? "#/nodes" : `#/nodes?${new URLSearchParams({ after }).toString()}`;
 }
 
 export function queuesHash(after?: string): string {

@@ -1,13 +1,16 @@
+import { TextLink } from "@/components/text-link";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { NodeHeartbeatState, NodeHistoryPoint, NodeList, NodeSample, NodeStatus } from "@/lib/api";
 import { formatBytes, formatCount, formatPercent, formatUtc } from "@/lib/format";
+import { nodesHash } from "@/lib/routes";
 import { useLiveNodes } from "@/lib/use-live-nodes";
 
-// Every node with its heartbeat, its latest metrics sample and a chart of its last 24 hours, kept live while the page
-// is open. Only worker nodes send heartbeats and have a concurrency; every running node samples itself.
-export function NodesPage() {
-  const { nodes: data, error, loading } = useLiveNodes();
+// A page of the worker nodes, each with its heartbeat, its latest metrics sample and a chart of its last 24 hours,
+// kept live while the page is open. Only worker nodes send heartbeats and have a concurrency. The pages are the
+// store's node records, kept after their nodes stop, so a page can list few nodes, none even, while more follow.
+export function NodesPage({ after }: { after: string | undefined }) {
+  const { nodes: data, error, loading } = useLiveNodes(after);
 
   return (
     <>
@@ -23,12 +26,30 @@ export function NodesPage() {
             Loading…
           </p>
         )
-      ) : data.nodes.length === 0 ? (
-        <p role="status" data-testid="nodes-empty" className="text-sm text-muted-foreground">
-          No node has sent a heartbeat or a metrics sample in the last 24 hours.
-        </p>
       ) : (
-        <NodesContent list={data} />
+        <>
+          {data.nodes.length === 0 ? (
+            <p role="status" data-testid="nodes-empty" className="text-sm text-muted-foreground">
+              {data.next !== null
+                ? "No node of this page has sent a heartbeat or a metrics sample in the last 24 hours; the next page may hold some."
+                : after === undefined
+                  ? "No node has sent a heartbeat or a metrics sample in the last 24 hours."
+                  : "No more nodes follow."}
+            </p>
+          ) : (
+            <NodesContent list={data} />
+          )}
+          {(after !== undefined || data.next !== null) && (
+            <div role="group" aria-label="Pages of nodes" className="flex flex-wrap gap-4 text-sm">
+              {after !== undefined && <TextLink href={nodesHash()}>First page</TextLink>}
+              {data.next !== null && (
+                <TextLink href={nodesHash(data.next)} data-testid="nodes-next">
+                  Next page
+                </TextLink>
+              )}
+            </div>
+          )}
+        </>
       )}
     </>
   );

@@ -130,7 +130,7 @@ function App() {
       ) : route.page === "throttles" ? (
         <ThrottlesPage after={route.after} refresh={refresh} />
       ) : route.page === "nodes" ? (
-        <NodesPage />
+        <NodesPage key={route.after ?? ""} after={route.after} />
       ) : route.page === "notifications" ? (
         <NotificationsPage refresh={refresh} />
       ) : route.page === "apiKeys" ? (
