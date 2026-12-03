@@ -459,6 +459,16 @@ internal sealed partial class RedisJobStore
             {
                 call.Add(call.Key(place.Set));
             }
+
+            // A tag whose set the removal empties leaves the namespace's tags.
+            var tagged = entries.Select((entry, e) => (Tag: RedisKeys.TagOfEntry(entry), places[e].Set)).Where(t => t.Tag is not null).ToList();
+            call.Add(tagged.Count);
+            call.Add(tagged.Count == 0 ? 0 : call.Key(_keys.Tags));
+            foreach (var (tag, set) in tagged)
+            {
+                call.Add(call.Key(set));
+                call.Add(tag);
+            }
         }
 
         call.Set(block, RedisText.Integer(plan.Write(call, now, node, ExpirySeconds(_retention.Cancelled))));

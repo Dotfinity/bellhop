@@ -42,6 +42,40 @@ internal static class RedisText
         return encoded.ToString();
     }
 
+    /// <summary>The text a key part encoded by <see cref="Part"/> stands for.</summary>
+    public static string Unpart(string part)
+    {
+        if (!part.Contains('%', StringComparison.Ordinal))
+        {
+            return part;
+        }
+
+        var decoded = new StringBuilder(part.Length);
+        for (var i = 0; i < part.Length; i++)
+        {
+            var escape = part[i] == '%' && i + 2 < part.Length ? part.Substring(i, 3) : null;
+            var c = escape switch
+            {
+                "%25" => '%',
+                "%3A" => ':',
+                "%7B" => '{',
+                "%7D" => '}',
+                _ => (char?)null,
+            };
+            if (c is { } plain)
+            {
+                decoded.Append(plain);
+                i += 2;
+            }
+            else
+            {
+                decoded.Append(part[i]);
+            }
+        }
+
+        return decoded.ToString();
+    }
+
     /// <summary>Packs texts, null ones included, into one value.</summary>
     public static string Pack(params IEnumerable<string?> texts)
     {

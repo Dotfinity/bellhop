@@ -17,7 +17,9 @@
 -- block's parents and batches ('0' when it is no member of a stored batch, and always in 'batch'); r+14 the KEYS position
 -- of the set of awaiting continuations that lists it, or '0'; r+15 the number n of its entries the store read, then each
 -- entry as its entries set records it, then the member it is in that entry's set (the id, or a run's lease token), then
--- the KEYS position of that set.
+-- the KEYS position of that set; then the number m of those entries that are of the tag index, the KEYS position of the
+-- namespace's tags ('0' when m is 0), and for each such entry the KEYS position of its set and its tag, which leaves the
+-- namespace's tags once its set is empty.
 -- Returns 'STALE', having changed nothing, when an entries set, the members of the batch, or the continuations or
 -- batches the store read have changed. 'delete' returns nil when there is no such job, otherwise {'DELETED' or
 -- 'PROCESSING', its fields and values as the call found them, the jobs and batches the removal resolved}. 'expired'
@@ -75,6 +77,14 @@ local function remove(r, state)
   for e = 1, n do
     local ik = tonumber(ARGV[r + 15 + 2 * n + e])
     redis.call('ZREM', KEYS[ik], ARGV[r + 15 + n + e])
+  end
+  local t = r + 16 + 3 * n
+  local tk = tonumber(ARGV[t + 1])
+  for e = 1, tonumber(ARGV[t]) do
+    local tagged = tonumber(ARGV[t + 2 * e])
+    if redis.call('ZCARD', KEYS[tagged]) == 0 then
+      redis.call('ZREM', KEYS[tk], ARGV[t + 2 * e + 1])
+    end
   end
   if state == '1' and rk > 0 then
     redis.call('LREM', KEYS[rk], 1, id)

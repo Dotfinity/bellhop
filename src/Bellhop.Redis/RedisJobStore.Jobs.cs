@@ -421,12 +421,15 @@ internal sealed partial class RedisJobStore
 
     /// <summary>
     /// Adds the index entries a job is filed under when it is created, as Scripts/Parts/create.lua reads them: their
-    /// number, then each one's KEYS position and its name in the job's entries set.
+    /// number, then each one's KEYS position and its name in the job's entries set; then its tags, which enter the
+    /// namespace's tags: their number, the KEYS positions of the namespace's tags and of its tag counter (0 twice for a
+    /// job with no tag), and each tag.
     /// </summary>
     private void AddIndexEntries(ScriptCall call, string queue, string name, IEnumerable<string> tags, string? correlation)
     {
+        var tagged = tags.ToList();
         var entries = new List<string> { RedisKeys.AllJobsEntry, RedisKeys.QueueJobsEntry(queue), RedisKeys.NameJobsEntry(name) };
-        entries.AddRange(tags.Select(tag => RedisKeys.IndexEntry(IJobIndex.TagIndex, tag)));
+        entries.AddRange(tagged.Select(tag => RedisKeys.IndexEntry(IJobIndex.TagIndex, tag)));
         if (correlation is not null)
         {
             entries.Add(RedisKeys.IndexEntry(IJobIndex.CorrelationIdIndex, correlation));
@@ -437,6 +440,14 @@ internal sealed partial class RedisJobStore
         {
             call.Add(call.Key(_keys.Namespace(entry)));
             call.Add(entry);
+        }
+
+        call.Add(tagged.Count);
+        call.Add(tagged.Count == 0 ? 0 : call.Key(_keys.Tags));
+        call.Add(tagged.Count == 0 ? 0 : call.Key(_keys.TagSequence));
+        foreach (var tag in tagged)
+        {
+            call.Add(tag);
         }
     }
 

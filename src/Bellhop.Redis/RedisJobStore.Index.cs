@@ -108,7 +108,7 @@ internal sealed partial class RedisJobStore
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var entry = RedisKeys.IndexEntry(IJobIndex.TagIndex, tag);
-        RedisKey[] keys = [_keys.Job(jobId), _keys.Namespace(entry), _keys.Entries(jobId.Value)];
+        RedisKey[] keys = [_keys.Job(jobId), _keys.Namespace(entry), _keys.Entries(jobId.Value), _keys.Tags, _keys.TagSequence];
         for (var read = 1; ; read++)
         {
             ct.ThrowIfCancellationRequested();
@@ -132,7 +132,7 @@ internal sealed partial class RedisJobStore
             }
 
             var reply = await RedisScripts.AddJobTag.EvaluateAsync(
-                database, keys, now, leaseToken, stored ?? "", RedisText.Pack([.. tags, tag]), jobId.Value, entry).ConfigureAwait(false);
+                database, keys, now, leaseToken, stored ?? "", RedisText.Pack([.. tags, tag]), jobId.Value, entry, tag).ConfigureAwait(false);
             if (IsStale(reply))
             {
                 RequireAnotherRead(read, "add the tag");
@@ -152,14 +152,20 @@ internal sealed partial class RedisJobStore
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
         var entry = RedisKeys.IndexEntry(index, value);
+        var isTag = string.Equals(index, IJobIndex.TagIndex, StringComparison.Ordinal);
+        RedisKey[] keys = isTag
+            ? [_keys.Namespace(entry), _keys.Entries(jobId.Value), _keys.Tags, _keys.TagSequence]
+            : [_keys.Namespace(entry), _keys.Entries(jobId.Value)];
         var reply = await RedisScripts.SetIndexEntry.EvaluateAsync(
             database,
-            [_keys.Namespace(entry), _keys.Entries(jobId.Value)],
+            keys,
             now,
             change,
             jobId.Value,
             RedisText.Integer(_ids.IndexScore(jobId.Value)),
-            entry).ConfigureAwait(false);
+            entry,
+            isTag ? "1" : "",
+            value).ConfigureAwait(false);
         return (long)reply == 1;
     }
 

@@ -1,5 +1,6 @@
 using Bellhop.Jobs;
 using Bellhop.Notifications;
+using Bellhop.Storage;
 using StackExchange.Redis;
 
 namespace Bellhop.Redis;
@@ -203,6 +204,15 @@ internal sealed class RedisKeys
     /// <summary>The namespace's dashboard launches, the newest a record keeps, each as its id and its record, scored by its id.</summary>
     public RedisKey Launches => Namespace("launches");
 
+    /// <summary>
+    /// The namespace's tags in use, each scored by the number the tag counter gave it as it came into use, which the tag
+    /// summaries page by.
+    /// </summary>
+    public RedisKey Tags => Namespace("tags");
+
+    /// <summary>The string counter whose value is the last number a tag of the namespace was given as it came into use.</summary>
+    public RedisKey TagSequence => Namespace("tag-sequence");
+
     /// <summary>The store-wide register of recurring job names: the namespace that holds each.</summary>
     public RedisKey RecurringNames => Shared("recurring-names");
 
@@ -346,8 +356,15 @@ internal sealed class RedisKeys
     /// <summary>The rest of the name of a job name's index, as the job's entries set records it.</summary>
     public static string NameJobsEntry(string name) => $"name:{RedisText.Part(name)}:jobs";
 
+    // What every entry of the tag index starts with, as the job's entries set records it.
+    private static readonly string TagEntryPrefix = IndexEntry(IJobIndex.TagIndex, "");
+
     /// <summary>The rest of the name of a secondary index entry's set, as the job's entries set records it.</summary>
     public static string IndexEntry(string index, string value) => $"index:{RedisText.Part(index)}:{RedisText.Part(value)}";
+
+    /// <summary>The tag an entry of a job's entries set files it under, or null for an entry of no tag.</summary>
+    public static string? TagOfEntry(string entry) =>
+        entry.StartsWith(TagEntryPrefix, StringComparison.Ordinal) ? RedisText.Unpart(entry[TagEntryPrefix.Length..]) : null;
 
     /// <summary>The name a state goes by in key names.</summary>
     public static string StateName(JobState state) => state switch

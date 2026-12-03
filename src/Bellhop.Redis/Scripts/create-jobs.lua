@@ -28,13 +28,14 @@
 -- duplicate policy: 'i' leaves the holder, 'e' fails the whole call, 'r' moves a scheduled holder's time; r+11 the
 -- middle of the Created transition; r+12 the queue's wake channel; r+13 to r+18 the name, queue, payload, max attempts,
 -- retry delays and timeout; r+19 the number of further fields, then each field and its value; then the number of index
--- entries, then for each the KEYS position of its set and the member the entries set records; then the KEYS position of
--- the namespace's queues; then, when the call has the extension, t the continuation condition, or ''; t+1 what the job
--- continues: '' nothing, 'k' a stored job, or the number of the record before it, a chain's step; t+2 and t+3 the KEYS
--- positions of the stored job's hash and continuations; t+4 the KEYS position of the continuations of the holder the
--- store read, or '0'; t+5 '1' when the job it continues had a correlation id as the store read it, and t+6 that id;
--- t+7 '1' when the store read the job's key held by an active job; t+8 'm' for a batch member, 'c' for a batch
--- continuation, '' otherwise.
+-- entries, then for each the KEYS position of its set and the member the entries set records; then the number of its
+-- tags, the KEYS positions of the namespace's tags and of its tag counter ('0' twice for a job with no tag), and each
+-- tag; then the KEYS position of the namespace's queues; then, when the call has the extension, t the continuation
+-- condition, or ''; t+1 what the job continues: '' nothing, 'k' a stored job, or the number of the record before it, a
+-- chain's step; t+2 and t+3 the KEYS positions of the stored job's hash and continuations; t+4 the KEYS position of the
+-- continuations of the holder the store read, or '0'; t+5 '1' when the job it continues had a correlation id as the
+-- store read it, and t+6 that id; t+7 '1' when the store read the job's key held by an active job; t+8 'm' for a
+-- batch member, 'c' for a batch continuation, '' otherwise.
 -- Returns 'STALE' when what the store read has changed, so it reads again; 'NOPARENT' when the job a continuation
 -- continues is not stored, having written nothing; {'ERROR', j, holder, then the outcome of each job before j} when the
 -- policy of job j is 'e' and an active job, or an earlier job of the call, holds its key, having written nothing;
@@ -60,10 +61,11 @@ local function idOf(seq)
   return string.format('%019d', seq) .. ARGV[6]
 end
 
--- The ARGV position of the extension of record r: after its fields, its entries and its queues' position.
+-- The ARGV position of the extension of record r: after its fields, its entries, its tags and its queues' position.
 local function tail(r)
   local e = r + 20 + 2 * tonumber(ARGV[r + 19])
-  return e + 2 + 2 * tonumber(ARGV[e])
+  local g = e + 1 + 2 * tonumber(ARGV[e])
+  return g + 4 + tonumber(ARGV[g])
 end
 
 -- Whether the correlation id of the hash at KEYS position k is the one the store read.

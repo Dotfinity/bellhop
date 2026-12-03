@@ -5,8 +5,9 @@
 -- renewed, and enters every structure a Processing job is in, so queue limits, concurrency keys, unique keys and
 -- recurring overlap count the run again: the lease set, the Processing index, the node's working list for its queue,
 -- the queue's running count, its concurrency counter, the node's LongRunning count, its occurrence's record and active
--- set, the namespace's queues, and its index entries. The job and occurrence counters need nothing: a counter a reset
--- erased starts again above the time of every number given before it (create-jobs, Parts/occur.lua).
+-- set, the namespace's queues, its index entries, and its tags among the namespace's tags. The job and occurrence
+-- counters need nothing: a counter a reset erased starts again above the time of every number given before it
+-- (create-jobs, Parts/occur.lua); the tag counter starts again from 1 with the tags it erased.
 -- The run's unique key: a job that took it during the pause, Scheduled, Enqueued, Awaiting or Unroutable, is cancelled
 -- with reason DuplicateAfterReset (Parts/cancel.lua, after Parts/resolve.lua and Parts/outcome.lua, both coming before
 -- it) and the run takes the key; a holder that is finished or gone gives it up; a Processing or Failed holder, still
@@ -31,8 +32,9 @@
 -- reconciliation since the claim, '' otherwise; ARGV[7] to ARGV[9] the KEYS positions of the job's hash, history and
 -- entries set; ARGV[10] the ARGV position f of the fields: f the number of fields, then each field and its value, the
 -- claim's minus those the script writes or does not re-create; ARGV[11] the ARGV position e of the index entries: e the
--- number of entries, then for each the KEYS position of its index and its name in the entries set; ARGV[12] the ARGV
--- position b of the mode's block. Last, the arguments of the generation part (Parts/generation.lua), which runs first.
+-- number of entries, then for each the KEYS position of its index and its name in the entries set, then its tags as
+-- create-jobs lays out a record's; ARGV[12] the ARGV position b of the mode's block. Last, the arguments of the
+-- generation part (Parts/generation.lua), which runs first.
 -- The 'run' block: b the run's lease deadline as the node remembers it; b+1 the lease duration in microseconds, '0' to
 -- keep the deadline; b+2 to b+5 the KEYS positions of the lease set, the Processing index, the node's working list for
 -- the job's queue and the running counts; b+6 the queue; b+7 the KEYS position of the concurrency counter, or '0'
@@ -63,7 +65,8 @@ local jk = tonumber(ARGV[7])
 local ek = tonumber(ARGV[9])
 local b = tonumber(ARGV[12])
 
--- Writes the fields given and files the job in its index entries, by its sequence number; returns that number.
+-- Writes the fields given and files the job in its index entries, by its sequence number, and its tags among the
+-- namespace's tags; returns that number.
 local function restore()
   local f = tonumber(ARGV[10])
   for i = 1, tonumber(ARGV[f]) do
@@ -71,10 +74,19 @@ local function restore()
   end
   local seq = redis.call('HGET', KEYS[jk], 'seq')
   local e = tonumber(ARGV[11])
-  for i = 1, tonumber(ARGV[e]) do
+  local n = tonumber(ARGV[e])
+  for i = 1, n do
     local ik = tonumber(ARGV[e + 2 * i - 1])
     redis.call('ZADD', KEYS[ik], seq, id)
     redis.call('SADD', KEYS[ek], ARGV[e + 2 * i])
+  end
+  local tags = e + 2 * n + 1
+  local tk = tonumber(ARGV[tags + 1])
+  local ck = tonumber(ARGV[tags + 2])
+  for t = 1, tonumber(ARGV[tags]) do
+    if not redis.call('ZSCORE', KEYS[tk], ARGV[tags + 2 + t]) then
+      redis.call('ZADD', KEYS[tk], int(redis.call('INCR', KEYS[ck])), ARGV[tags + 2 + t])
+    end
   end
   return seq
 end

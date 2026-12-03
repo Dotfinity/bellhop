@@ -61,6 +61,8 @@ public sealed class KeyLayoutTests
     [InlineData("<prefix>{_shared}{<namespace>}:node-samples:by-time", "sorted set", "score: when each was taken")]
     [InlineData("<prefix>{_shared}{<namespace>}:launch-sequence", "string", "changed only by INCR in the record-launch script")]
     [InlineData("<prefix>{_shared}{<namespace>}:launches", "sorted set", "score: the launch's id")]
+    [InlineData("<prefix>{_shared}{<namespace>}:tag-sequence", "string", "changed only by INCR in the scripts that enter a tag")]
+    [InlineData("<prefix>{_shared}{<namespace>}:tags", "sorted set", "score: the number the tag counter gave it")]
     public void Document_LaysOutEveryStructureOfTheDataModel_WithItsTypeAndScore(string pattern, string type, string holds)
     {
         var row = Layout.Patterns.Should().ContainSingle(p => p.Pattern == pattern).Subject;
@@ -102,6 +104,8 @@ public sealed class KeyLayoutTests
         Layout.Match(keys.NodeSampleTimes.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:node-samples:by-time");
         Layout.Match(keys.LaunchSequence.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:launch-sequence");
         Layout.Match(keys.Launches.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:launches");
+        Layout.Match(keys.TagSequence.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:tag-sequence");
+        Layout.Match(keys.Tags.ToString(), "orders:").Select(p => p.Pattern).Should().Equal("<prefix>{_shared}{<namespace>}:tags");
     }
 
     [Theory]
