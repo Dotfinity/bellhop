@@ -1985,12 +1985,79 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
-    public Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct) =>
-        throw new NotSupportedException("The SQLite store does not read tag summaries yet.");
+    /// <remarks>
+    /// One statement. Tags are in the order of their UTF-8 bytes (SQLite's BINARY collation), and a page's cursor is its
+    /// last tag. A page reads each of its tags' entries and probes each entry's job, so its cost follows its tags'
+    /// entries, however many jobs the store holds.
+    /// </remarks>
+    public async Task<TagSummaryList> GetTagSummariesAsync(TagSummaryPage page, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(page);
+        ct.ThrowIfCancellationRequested();
+        var rows = await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetTagSummaries, connection);
+            Add(command.Parameters, "after", SqliteType.Text, page.After);
+            Add(command.Parameters, "size", SqliteType.Integer, page.Size);
+            return await ReadAllAsync(
+                command,
+                static r => new TagSummary
+                {
+                    Tag = r.GetString(0),
+                    Jobs = r.GetInt64(1),
+                    Succeeded = r.GetInt64(2),
+                    DeadLettered = r.GetInt64(3),
+                },
+                ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+
+        // The statement adds the tag after the page, uncounted, when one follows.
+        var tags = rows.Count > page.Size ? rows.Take(page.Size).ToArray() : rows;
+        return new TagSummaryList { Tags = tags, Next = rows.Count > page.Size ? tags[^1].Tag : null };
+    }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct) =>
-        throw new NotSupportedException("The SQLite store does not read throttle keys yet.");
+    /// <remarks>
+    /// Two statements in one read transaction, so both see one snapshot: every key, which the settings and the processing
+    /// jobs bound, then the states of the page's keys. The keys are ordered and paged here: SQLite's BINARY order is by
+    /// UTF-8 bytes, which puts a supplementary character before U+E000 to U+FFFF, and ordinal order after them. Waiting
+    /// jobs are counted among every enqueued job of the namespace.
+    /// </remarks>
+    public Task<IReadOnlyList<ThrottleKeyState>> GetThrottleKeysAsync(string? after, int maxCount, CancellationToken ct)
+    {
+        ThrottleKeyState.ValidateRead(after, maxCount);
+        ct.ThrowIfCancellationRequested();
+        return ReadSnapshotAsync<IReadOnlyList<ThrottleKeyState>>(async (connection, transaction) =>
+        {
+            string[] keys;
+            await using (var command = Command(_sql.GetThrottleKeyNames, connection, transaction))
+            {
+                var all = await ReadAllAsync(command, static r => r.GetString(0), ct).ConfigureAwait(false);
+                keys = [.. all.Where(key => after is null || string.CompareOrdinal(key, after) > 0).Order(StringComparer.Ordinal).Take(maxCount)];
+            }
+
+            if (keys.Length == 0)
+            {
+                return [];
+            }
+
+            await using var states = Command(_sql.GetThrottleKeys, connection, transaction);
+            Add(states.Parameters, "keys", SqliteType.Text, SqliteJson.Strings(keys));
+            return await ReadAllAsync(
+                states,
+                static r => new ThrottleKeyState
+                {
+                    Key = r.GetString(0),
+                    ConcurrencyKeyMax = r.IsDBNull(1) ? null : r.GetInt32(1),
+                    RateLimit = ReadRateLimit(r, 2),
+                    Running = r.GetInt64(5),
+                    Holders = Array.ConvertAll(SqliteJson.ReadRequiredNumbers(r.GetString(6)), ToJobId),
+                    Waiting = r.GetInt64(7),
+                    WaitingSince = ReadOptionalTime(r, 8),
+                },
+                ct).ConfigureAwait(false);
+        }, ct);
+    }
 
     /// <inheritdoc/>
     /// <remarks>

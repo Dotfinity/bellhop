@@ -2,6 +2,7 @@ using System.Globalization;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
+using Bellhop.Throttling;
 
 namespace Bellhop.Sqlite;
 
@@ -1126,6 +1127,75 @@ internal sealed class SqliteStoreSql
             ORDER BY id DESC
             LIMIT @max_count
             """;
+
+        // The namespace's first tag past the one given, found through job_index's key, which skips the given tag's entries.
+        string NextTag(string previous) => $"""
+            SELECT x.value FROM {JobIndex} AS x
+            WHERE x.index_name = '{IJobIndex.TagIndex}' AND x.value > {previous} AND x.namespace = @namespace
+            ORDER BY x.value
+            LIMIT 1
+            """;
+
+        // The page's tags are found one at a time, each by NextTag from the one before, so the page reads no entry of a tag
+        // outside it; one more tells whether a tag follows, and is not counted. The counts walk the page's tags' entries
+        // through the key, in tag order so the grouping needs no sort, and probe each entry's job by its id. Entries are
+        // the namespace's by their own column, as CountIndex counts them; an entry whose job is gone counts in jobs alone.
+        GetTagSummaries = $"""
+            WITH RECURSIVE tags (tag, position) AS (
+                SELECT ({NextTag("coalesce(@after, '')")}), 1
+                UNION ALL
+                SELECT ({NextTag("tags.tag")}), tags.position + 1
+                FROM tags
+                WHERE tags.tag IS NOT NULL AND tags.position <= @size
+            )
+            SELECT tags.tag, coalesce(counts.jobs, 0), coalesce(counts.succeeded, 0), coalesce(counts.dead_lettered, 0)
+            FROM tags
+            LEFT JOIN (
+                SELECT x.value AS tag, count(*) AS jobs,
+                    coalesce(sum(j.state = {succeeded}), 0) AS succeeded,
+                    coalesce(sum(j.state = {deadLettered}), 0) AS dead_lettered
+                FROM {JobIndex} AS x
+                LEFT JOIN {jobs} AS j ON j.id = {StoreIdOf("x.job_id")} AND j.namespace = @namespace
+                WHERE x.index_name = '{IJobIndex.TagIndex}' AND x.namespace = @namespace
+                    AND x.value IN (SELECT p.tag FROM tags AS p WHERE p.position <= @size)
+                GROUP BY x.value
+            ) AS counts ON counts.tag = tags.tag
+            WHERE tags.tag IS NOT NULL
+            ORDER BY tags.position
+            """;
+
+        // Bounded by the settings and the processing jobs, read whole so the store can order them ordinally.
+        GetThrottleKeyNames = $"""
+            SELECT t.key FROM {Throttles} AS t
+            UNION
+            SELECT j.concurrency_key FROM {jobs} AS j WHERE j.state = {processing} AND j.concurrency_key IS NOT NULL
+            """;
+
+        // Each key's own seeks: a join over the page's keys would read the waiting jobs of every key. Running counts every
+        // namespace's holders, as a claim judges the Max; holders and waiting are the namespace's. The waiting jobs are
+        // found through jobs_enqueued_concurrency_key, which leads with the key: a key's waiting jobs of every namespace
+        // are read.
+        var waitingFor = $"""
+            FROM {jobs} AS e
+            WHERE e.state = {enqueued} AND e.concurrency_key IS NOT NULL AND e.concurrency_key = keys.key AND e.namespace = @namespace
+            """;
+        GetThrottleKeys = $"""
+            WITH keys AS MATERIALIZED (SELECT k.key AS position, k.value AS key FROM json_each(@keys) AS k)
+            SELECT keys.key, t.concurrency_key_max, t.rate_limit, t.window_ticks, t.sliding,
+                (SELECT count(*) FROM {jobs} AS r
+                    WHERE r.state = {processing} AND r.concurrency_key IS NOT NULL AND r.concurrency_key = keys.key) AS running,
+                (SELECT json_group_array(h.id ORDER BY h.id) FROM (
+                    SELECT h.id FROM {jobs} AS h
+                    WHERE h.state = {processing} AND h.concurrency_key IS NOT NULL AND h.concurrency_key = keys.key
+                        AND h.namespace = @namespace
+                    ORDER BY h.id
+                    LIMIT {ThrottleKeyState.MaxListedHolders}) AS h) AS holders,
+                (SELECT count(*) {waitingFor}) AS waiting,
+                (SELECT e.enqueued_at {waitingFor} ORDER BY e.enqueued_at LIMIT 1) AS waiting_since
+            FROM keys
+            LEFT JOIN {Throttles} AS t ON t.key = keys.key
+            ORDER BY keys.position
+            """;
     }
 
     /// <summary>The version table's name as SQLite's catalog keeps it, for <see cref="TableExists"/>.</summary>
@@ -1447,6 +1517,22 @@ internal sealed class SqliteStoreSql
 
     /// <summary>The namespace's newest <c>@max_count</c> launches, newest first, in the order <see cref="SqliteJobStore"/> reads them.</summary>
     public string GetLaunches { get; }
+
+    /// <summary>
+    /// The namespace's tags after <c>@after</c> (null for the first), in byte order: up to <c>@size</c> rows of tag,
+    /// entries, succeeded and dead-lettered jobs, then one more tag, whose counts are not read, when another follows.
+    /// </summary>
+    public string GetTagSummaries { get; }
+
+    /// <summary>Every throttle key: those with a setting and those a processing job of any namespace holds, unordered.</summary>
+    public string GetThrottleKeyNames { get; }
+
+    /// <summary>
+    /// The state of each key in the JSON array <c>@keys</c>, in its order: the key, its settings, how many processing jobs
+    /// of every namespace hold it, a JSON array of the namespace's first holders' ids, and how many of the namespace's
+    /// enqueued jobs wait for it and since when.
+    /// </summary>
+    public string GetThrottleKeys { get; }
 
     /// <summary>
     /// A rate-limit key's throttle row is exhausted while as many starts as its limit lie in its window at <c>@now</c>:

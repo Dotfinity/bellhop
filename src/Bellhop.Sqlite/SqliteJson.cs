@@ -108,6 +108,10 @@ internal static class SqliteJson
         return values;
     }
 
+    /// <summary>Reads a JSON array of integers none of which is null.</summary>
+    public static long[] ReadRequiredNumbers(string json) =>
+        Array.ConvertAll(ReadNumbers(json), static value => value ?? throw Corrupt());
+
     /// <summary>Reads a JSON array of durations, as ticks.</summary>
     public static TimeSpan[] ReadTicks(string json) =>
         Array.ConvertAll(ReadNumbers(json), static value => TimeSpan.FromTicks(value ?? throw Corrupt()));
