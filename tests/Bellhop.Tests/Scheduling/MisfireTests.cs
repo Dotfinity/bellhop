@@ -509,14 +509,19 @@ public sealed class MisfireTests
             MaxRunAllOccurrences = max,
             NextRunAt = Two,
         });
-        var trigger = new Release().Writers(store, bellhop: new BellhopOptions { MisfireThreshold = TimeSpan.FromMinutes(20) }).Trigger;
+        var logs = new CapturingLoggerProvider();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs).SetMinimumLevel(LogLevel.Trace));
+        var trigger = new Release().Writers(store, factory, bellhop: new BellhopOptions { MisfireThreshold = TimeSpan.FromMinutes(20) }).Trigger;
         var ct = TestContext.Current.CancellationToken;
+        LogEntry[] MissWarnings() => [.. logs.Entries.Where(e => MissLogs.Contains(e.EventId.Name))];
 
         (await trigger.TriggerDueAsync(store, ct)).RunAgain.Should().BeTrue("the write left on-time instants due");
         (await store.GetOccurrencesAsync(Job, ct)).Select(o => o.ScheduledFor).Should().Equal(Seconds(300, 1299), "one write creates at most 1000");
         (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(Two.AddSeconds(1300), "the next run is the first instant the write left");
+        var warned = MissWarnings().Should().ContainSingle("the first write covered the late instants").Subject;
 
         (await trigger.TriggerDueAsync(store, ct)).RunAgain.Should().BeFalse("the second write left nothing due");
+        MissWarnings().Should().Equal([warned], "the second write covered on-time instants only");
         (await store.GetOccurrencesAsync(Job, ct)).Select(o => o.ScheduledFor).Should().Equal(Seconds(300, 1500), "each on-time instant has one occurrence");
         (await store.RecurringAsync(Job))!.NextRunAt.Should().Be(Two.AddSeconds(1501));
 
