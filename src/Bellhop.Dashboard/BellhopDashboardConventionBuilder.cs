@@ -93,6 +93,12 @@ public sealed class BellhopDashboardConventionBuilder : IEndpointConventionBuild
     /// they trust. A key's name is still unique across every dashboard of the store's namespace. A read-only dashboard
     /// refuses every operate action, whatever a key's scope.
     /// </para>
+    /// <para>
+    /// So that a script with only its key gets past the host's authorization middleware, the dashboard's endpoints then
+    /// carry <see cref="Microsoft.AspNetCore.Authorization.IAllowAnonymous"/>: the middleware skips them, and the
+    /// dashboard's own check enforces each endpoint's authorization requirement instead, for every request without a
+    /// key. A middleware of the host's own that skips endpoints carrying IAllowAnonymous skips the dashboard too.
+    /// </para>
     /// </remarks>
     /// <example><c>app.MapBellhopDashboard("/jobs").RequireAuthorization("Operators").RequireApiKey()</c></example>
     /// <returns>This builder.</returns>
