@@ -201,6 +201,35 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
     }
 
     [Fact]
+    [Trait("Req", "TECH-95")]
+    [Trait("Req", "REQ-320")]
+    public async Task ADateTimeFieldAtATimeTheZoneSkips_IsLaunchedAsTheGapsEnd_AsScheduleForReadsIt()
+    {
+        var host = await StartAsync(register: b => b.AddJob<ZonedReport, NoopHandler<ZonedReport>>());
+        try
+        {
+            await using var context = await browser.NewContextAsync(Berlin);
+            var page = await OpenAsync(context, host, ZonedReport.Name);
+            var form = page.GetByTestId("launch-form");
+
+            // Berlin's clocks go from 02:00 to 03:00 on 28 March 2027, so 02:30 does not happen there.
+            await Field(form, "at").Locator("input[type=date]").FillAsync("2027-03-28");
+            await Field(form, "at").Locator("input[type=time]").FillAsync("02:30");
+            await Field(form, "at").Locator("select").SelectOptionAsync("Europe/Berlin");
+            await page.GetByTestId("launch-submit").ClickAsync();
+
+            var job = await LaunchedJobAsync(page, "now");
+            var stored = (await host.Store.GetJobAsync(job, Ct))!;
+            Read<ZonedReport>(stored.Payload).At.Should().Be(
+                new DateTimeOffset(2027, 3, 28, 1, 0, 0, TimeSpan.Zero), "a skipped time is the gap's end, 03:00 in Berlin, as Schedule for reads it");
+        }
+        finally
+        {
+            await host.DisposeAsync();
+        }
+    }
+
+    [Fact]
     [Trait("Req", "REQ-320")]
     [Trait("Req", "REQ-321")]
     [Trait("Req", "REQ-322")]
@@ -428,9 +457,10 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
 
     /// <summary>
     /// An open Development host with the conformance record and the report job registered besides the welcome job, a
-    /// serializer writing camel case, and the editor module served at <see cref="EditorPath"/>.
+    /// serializer writing camel case, and the editor module served at <see cref="EditorPath"/>; with what
+    /// <paramref name="register"/> adds to Bellhop.
     /// </summary>
-    private static Task<BrowserHost> StartAsync(Action<BellhopDashboardConventionBuilder>? dashboard = null) =>
+    private static Task<BrowserHost> StartAsync(Action<BellhopDashboardConventionBuilder>? dashboard = null, Action<BellhopBuilder>? register = null) =>
         BrowserHost.StartAsync(
             front: app => app.Use(async (context, next) =>
             {
@@ -448,6 +478,7 @@ public sealed class LaunchPageBrowserTests(BrowserFixture browser)
             {
                 b.Services.AddSingleton<IJobSerializer>(LaunchMetadata.Serializer(LaunchMetadata.Reflection));
                 b.AddJob<LaunchForm, NoopHandler<LaunchForm>>().AddJob<SendReport, NoopHandler<SendReport>>();
+                register?.Invoke(b);
             });
 
     /// <summary>Opens the launch page with <paramref name="jobType"/> chosen, once its job types have arrived.</summary>

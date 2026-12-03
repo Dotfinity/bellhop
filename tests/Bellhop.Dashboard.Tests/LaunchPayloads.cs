@@ -111,6 +111,13 @@ public sealed record LaunchForm(
         """;
 }
 
+/// <summary>A job of one instant, which the form takes as a date, a time and a time zone.</summary>
+[JobName(Name)]
+public sealed record ZonedReport(DateTimeOffset At) : IJob
+{
+    public const string Name = "reports.zoned";
+}
+
 /// <summary>A job whose [Sensitive] member and open member both carry a rule that quotes the value it refuses.</summary>
 public sealed record QuotedSecret([Sensitive][Quoting] string Token, [Quoting] string Open) : IJob;
 

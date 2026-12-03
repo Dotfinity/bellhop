@@ -89,11 +89,29 @@ function offsetMinutes(ms: number, zone: string): number {
   return Math.round((utcMs(wallAt(whole, zone)) - whole) / 60_000);
 }
 
+// The first whole second after `from` whose offset is no longer `offset`, the zone's offset at `from`: the instant of
+// the one change of offset before `to`, found by halving the span between them.
+function changeAfter(from: number, to: number, offset: number, zone: string): number {
+  let lo = from;
+  let hi = to;
+  while (hi - lo > 1000) {
+    const mid = lo + Math.floor((hi - lo) / 2000) * 1000;
+    if (offsetMinutes(mid, zone) === offset) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+
+  return hi;
+}
+
 const pad = (n: number, width = 2) => String(Math.abs(n)).padStart(width, "0");
 
 // The instant a date ("yyyy-MM-dd") and a time ("HH:mm" or "HH:mm:ss") name in a zone, as ISO 8601 with the zone's
 // offset at that instant, or null when they are not a date and a time. A time the zone repeats at a daylight-saving
-// change is its first instance; one it skips is moved on by the gap, as JavaScript's Temporal does by default.
+// change is its first instance; one it skips is the end of the gap, the first second after the change, as the server
+// reads Schedule for's wall-clock time and a recurring job's.
 export function zonedInstant(date: string, time: string, zone: string): string | null {
   const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   const t = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(time);
@@ -121,12 +139,20 @@ export function zonedInstant(date: string, time: string, zone: string): string |
 
   let instant: number;
   try {
-    const before = offsetMinutes(local - 86_400_000, zone);
-    const after = offsetMinutes(local + 86_400_000, zone);
+    const from = local - 86_400_000;
+    const to = local + 86_400_000;
+    const before = offsetMinutes(from, zone);
+    const after = offsetMinutes(to, zone);
     const matching = [...new Set([before, after])]
       .map((offset) => local - offset * 60_000)
       .filter((candidate) => utcMs(wallAt(candidate, zone)) === local);
-    instant = matching.length > 0 ? Math.min(...matching) : local - before * 60_000;
+    if (matching.length > 0) {
+      instant = Math.min(...matching);
+    } else if (before === after) {
+      instant = local - before * 60_000;
+    } else {
+      instant = changeAfter(from, to, before, zone);
+    }
   } catch {
     return null;
   }
