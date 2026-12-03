@@ -189,7 +189,7 @@ Package Bellhop.Redis, set in `UseRedis`. Read [the Redis store](redis.md) first
 | Option | Default | When to change it |
 |---|---|---|
 | `KeyPrefix` | `bellhop:` | When two applications share one Redis server and must not see each other's jobs, or the prefix clashes with your own keys. Every node that shares the store sets the same. |
-| `StaleNodeAge` | `null` (three heartbeat intervals, 3 × `LeaseDuration`) | Rarely: when nodes miss heartbeats for longer than this in normal operation, such as during long pauses, raise it. |
+| `StaleNodeAge` | `null` (one `LeaseDuration`, three heartbeat intervals: 60 seconds) | Rarely: when nodes miss heartbeats for longer than this in normal operation, such as during long pauses, raise it. |
 | `MemoryDegradedShare` | `0.8` (80% of maxmemory) | When the server runs near maxmemory by design, raise it; to be warned earlier, lower it. |
 | `RecurringReconcileInterval` | `00:05:00` (5 minutes) | Lower it to detect rollbacks to more recent copies of the data, at one write per interval; raise it to write less. |
 
