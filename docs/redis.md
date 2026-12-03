@@ -53,7 +53,7 @@ services.AddBellhop(bellhop => bellhop
     .AddWorker());
 ```
 
-A worker renews its lease every `LeaseDuration` / 3, so keep the test's handlers short enough to renew in time. Leave `LeaseDuration` at its default in production: it is also how long a crashed node's jobs wait before they run again.
+A worker renews a running job's lease every `LeaseDuration` / 3, so with a 2-second lease a renewal delayed by more than about a second, as on a test machine whose threads are all blocked, can lose the lease and let the job run again. Leave `LeaseDuration` at its default in production: it is also how long a crashed node's jobs wait before they run again.
 
 ## Durable servers
 
