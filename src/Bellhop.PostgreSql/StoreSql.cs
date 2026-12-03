@@ -1148,6 +1148,32 @@ internal sealed class StoreSql
             ORDER BY id
             """;
 
+        // The newest occurrences first, by the (name, id) index, then each one's job and its latest attempt by
+        // job_transitions (job_id, id): the latest transition into Processing and the first out of it after that.
+        GetLatestOccurrences = $"""
+            SELECT o.id, o.state, o.scheduled_for, o.job_id, o.skip_reason, j.state, attempt.started_at, attempt.ended_at
+            FROM (
+                SELECT id, state, scheduled_for, job_id, skip_reason
+                FROM {s}.recurring_occurrences
+                WHERE name = @name AND namespace = @namespace
+                ORDER BY id DESC
+                LIMIT @max_count
+            ) AS o
+            LEFT JOIN {s}.jobs AS j ON j.id = o.job_id AND j.namespace = @namespace
+            LEFT JOIN LATERAL (
+                SELECT started.at AS started_at, (
+                    SELECT ended.at FROM {s}.job_transitions AS ended
+                    WHERE ended.job_id = j.id AND ended.id > started.id AND ended.from_state = {processing}
+                    ORDER BY ended.id
+                    LIMIT 1) AS ended_at
+                FROM {s}.job_transitions AS started
+                WHERE started.job_id = j.id AND started.to_state = {processing}
+                ORDER BY started.id DESC
+                LIMIT 1
+            ) AS attempt ON true
+            ORDER BY o.id DESC
+            """;
+
         GetLastOutcome = $"""
             SELECT kind, occurrence_id, scheduled_for, job_id, skip_reason, at
             FROM {s}.recurring_outcomes
@@ -1963,6 +1989,8 @@ internal sealed class StoreSql
     public string RecurringJobExists { get; }
 
     public string GetOccurrences { get; }
+
+    public string GetLatestOccurrences { get; }
 
     public string GetLastOutcome { get; }
 

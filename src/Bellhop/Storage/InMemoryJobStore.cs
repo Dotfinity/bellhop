@@ -1166,6 +1166,32 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
+    public Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(recurringJobName);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        lock (_shared.Gate)
+        {
+            if (!_occurrences.TryGetValue(recurringJobName, out var occurrences))
+            {
+                return Task.FromResult<IReadOnlyList<RecurringOccurrenceRun>>([]);
+            }
+
+            var latest = new List<RecurringOccurrenceRun>(Math.Min(maxCount, occurrences.Count));
+            for (var index = occurrences.Count - 1; index >= 0 && latest.Count < maxCount; index--)
+            {
+                var occurrence = occurrences[index].ToRecord();
+                var job = occurrence.JobId is { } jobId ? _jobs.GetValueOrDefault(jobId) : null;
+                latest.Add(RecurringOccurrenceRun.Of(occurrence, job?.State, job?.History));
+            }
+
+            return Task.FromResult<IReadOnlyList<RecurringOccurrenceRun>>(latest);
+        }
+    }
+
+    /// <inheritdoc/>
     /// <remarks>This store scans its jobs for each call, and removes the expired ones in ascending id order.</remarks>
     public Task<JobRemoval> RemoveExpiredJobsAsync(
         TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct)

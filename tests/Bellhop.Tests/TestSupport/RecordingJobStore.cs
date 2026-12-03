@@ -238,6 +238,9 @@ public sealed class RecordingJobStore : IJobStore
     public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
         Record<IReadOnlyList<RecurringOccurrence>>(nameof(GetOccurrencesAsync));
 
+    public Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct) =>
+        Record<IReadOnlyList<RecurringOccurrenceRun>>(nameof(GetLatestOccurrencesAsync));
+
     // A background call, so it is not recorded, as StartWaitingOccurrencesAsync is not.
     public Task<JobRemoval> RemoveExpiredJobsAsync(
         TimeSpan succeededRetention, TimeSpan cancelledRetention, TimeSpan deadLetteredRetention, int maxCount, string node, CancellationToken ct) =>

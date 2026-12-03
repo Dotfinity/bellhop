@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Bellhop.Jobs;
 using Bellhop.Scheduling;
 using Bellhop.Storage;
@@ -152,6 +153,50 @@ internal sealed partial class RedisJobStore
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         return RedisOccurrences.All(recurringJobName, await database.HashGetAllAsync(_keys.Occurrences(recurringJobName)).ConfigureAwait(false));
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// <para>
+    /// Two round trips, not one consistent read: the name's occurrences hash, as <see cref="GetOccurrencesAsync"/> reads
+    /// it, then, pipelined, the state and the history list of each kept occurrence's job. A job that changes between the
+    /// two reads shows as the second read finds it.
+    /// </para>
+    /// <para>
+    /// The first read takes the whole hash, every occurrence the name has, and keeps the newest; it grows with the
+    /// job's occurrences.
+    /// </para>
+    /// </remarks>
+    public async Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(recurringJobName);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
+        var all = RedisOccurrences.All(recurringJobName, await database.HashGetAllAsync(_keys.Occurrences(recurringJobName)).ConfigureAwait(false));
+        var latest = all.Reverse().Take(maxCount).ToList();
+        var reads = latest
+            .Select(o => o.JobId is { } jobId
+                ? (State: database.HashGetAsync(_keys.Job(jobId), RedisJobFields.State), History: database.ListRangeAsync(_keys.History(jobId.Value)))
+                : (State: null, History: null))
+            .ToList();
+
+        var runs = new List<RecurringOccurrenceRun>(latest.Count);
+        for (var i = 0; i < latest.Count; i++)
+        {
+            var (stateRead, historyRead) = reads[i];
+            var state = stateRead is null ? RedisValue.Null : await stateRead.ConfigureAwait(false);
+            var history = historyRead is null ? [] : await historyRead.ConfigureAwait(false);
+            runs.Add(state.IsNull
+                ? RecurringOccurrenceRun.Of(latest[i], null, null)
+                : RecurringOccurrenceRun.Of(
+                    latest[i],
+                    (JobState)RedisText.ParseInteger((string)state!),
+                    RedisHistory.Read(history.Select(e => (string)e!), ImmutableDictionary<string, AttemptDetachment>.Empty)));
+        }
+
+        return runs;
     }
 
     /// <inheritdoc/>

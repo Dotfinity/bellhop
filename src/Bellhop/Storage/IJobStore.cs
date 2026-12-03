@@ -949,6 +949,27 @@ public interface IJobStore : IJobIndex
     Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct);
 
     /// <summary>
+    /// Reads the latest occurrences of the recurring job with the given name, newest first by id, each with its job's
+    /// state and the start and end of the job's latest attempt (<see cref="RecurringOccurrenceRun"/>). Changes nothing.
+    /// </summary>
+    /// <remarks>
+    /// Only occurrences of the name in the store's namespace are read, as <see cref="GetOccurrencesAsync"/> reads them;
+    /// another name's never appear. A started occurrence whose job retention or a delete removed has no job state and no
+    /// attempt times.
+    /// </remarks>
+    /// <param name="recurringJobName">The recurring job's name; it need not be stored any more.</param>
+    /// <param name="maxCount">The most occurrences to read, at least 1.</param>
+    /// <param name="ct">Cancels the call.</param>
+    /// <returns>
+    /// The newest <paramref name="maxCount"/> occurrences, or fewer; empty when there are none, also from a store that
+    /// keeps none.
+    /// </returns>
+    /// <exception cref="ArgumentNullException"><paramref name="recurringJobName"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct);
+
+    /// <summary>
     /// Removes up to <paramref name="maxCount"/> finished jobs whose state's retention has passed: a
     /// <see cref="JobState.Succeeded"/>, <see cref="JobState.Cancelled"/> or <see cref="JobState.DeadLettered"/> job that
     /// has been in that state for longer than the retention given for it. Each is removed as <see cref="DeleteJobAsync"/>

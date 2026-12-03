@@ -1425,6 +1425,37 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
+    /// <remarks>One statement, so one consistent read of the occurrences, their jobs and the jobs' histories.</remarks>
+    public async Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(recurringJobName);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+
+        await using var command = Command(_sql.GetLatestOccurrences);
+        Add(command.Parameters, "name", NpgsqlDbType.Text, recurringJobName);
+        Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        return await ReadAllAsync(
+            command,
+            reader => new RecurringOccurrenceRun
+            {
+                Occurrence = new RecurringOccurrence
+                {
+                    Id = reader.GetInt64(0),
+                    RecurringJobName = recurringJobName,
+                    State = (RecurringOccurrenceState)reader.GetInt32(1),
+                    ScheduledFor = reader.GetFieldValue<DateTimeOffset>(2),
+                    JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+                    SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
+                },
+                JobState = reader.IsDBNull(5) ? null : (JobState)reader.GetInt32(5),
+                AttemptStartedAt = reader.IsDBNull(6) ? null : reader.GetFieldValue<DateTimeOffset>(6),
+                AttemptEndedAt = reader.IsDBNull(7) ? null : reader.GetFieldValue<DateTimeOffset>(7),
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One transaction of three statements: the first locks the expired jobs with <c>FOR UPDATE SKIP LOCKED</c>, so a job
     /// another session holds, such as one being requeued, claimed or removed by another node, or getting a continuation,

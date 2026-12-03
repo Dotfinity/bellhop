@@ -283,6 +283,12 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.GetOccurrencesAsync(recurringJobName, ct);
     }
 
+    public virtual Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    {
+        Called(nameof(GetLatestOccurrencesAsync));
+        return Inner.GetLatestOccurrencesAsync(recurringJobName, maxCount, ct);
+    }
+
     public virtual Task<JobRemoval> RemoveExpiredJobsAsync(
         TimeSpan succeededRetention,
         TimeSpan cancelledRetention,

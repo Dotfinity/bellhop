@@ -1366,6 +1366,37 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
+    /// <remarks>One statement, so one consistent read of the occurrences, their jobs and the jobs' histories.</remarks>
+    public async Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(recurringJobName);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+        return await ReadAsync(async connection =>
+        {
+            await using var command = Command(_sql.GetLatestOccurrences, connection);
+            Add(command.Parameters, "name", SqliteType.Text, recurringJobName);
+            Add(command.Parameters, "max_count", SqliteType.Integer, maxCount);
+            return await ReadAllAsync(
+                command,
+                r => new RecurringOccurrenceRun
+                {
+                    Occurrence = Occurrence(
+                        r.GetInt64(0),
+                        recurringJobName,
+                        (RecurringOccurrenceState)r.GetInt32(1),
+                        ReadTime(r, 2),
+                        r.IsDBNull(3) ? null : ToJobId(r.GetInt64(3)),
+                        r.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)r.GetInt32(4)),
+                    JobState = r.IsDBNull(5) ? null : (JobState)r.GetInt32(5),
+                    AttemptStartedAt = ReadOptionalTime(r, 6),
+                    AttemptEndedAt = ReadOptionalTime(r, 7),
+                },
+                ct).ConfigureAwait(false);
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One write transaction: the expired jobs, lowest id first, are removed with their history, log lines and index
     /// entries, and their awaiting continuations cancelled.

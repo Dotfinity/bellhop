@@ -1105,6 +1105,9 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
     public Task<IReadOnlyList<RecurringOccurrence>> GetOccurrencesAsync(string recurringJobName, CancellationToken ct) =>
         inner.GetOccurrencesAsync(recurringJobName, ct);
 
+    public Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct) =>
+        inner.GetLatestOccurrencesAsync(recurringJobName, maxCount, ct);
+
     /// <summary>The RemoveExpiredJobsAsync calls that have answered or thrown.</summary>
     public int CleanupCalls => Volatile.Read(ref _cleanupCalls);
 

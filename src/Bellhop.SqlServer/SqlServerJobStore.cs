@@ -1640,6 +1640,48 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
+    /// <remarks>One statement, so one read of the occurrences, their jobs and the jobs' histories.</remarks>
+    public async Task<IReadOnlyList<RecurringOccurrenceRun>> GetLatestOccurrencesAsync(string recurringJobName, int maxCount, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(recurringJobName);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ct.ThrowIfCancellationRequested();
+        if (recurringJobName.Length > NewJob.MaxNameLength)
+        {
+            // No such name is stored, and a longer parameter would be cut to the column's length.
+            return [];
+        }
+
+        return await OnConnectionAsync(
+            "latest occurrences read",
+            async connection =>
+            {
+                await using var command = Command(_sql.GetLatestOccurrences, connection);
+                Add(command.Parameters, "name", SqlDbType.NVarChar, recurringJobName, NewJob.MaxNameLength);
+                Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                return await ReadAllAsync(
+                    command,
+                    reader => new RecurringOccurrenceRun
+                    {
+                        Occurrence = new RecurringOccurrence
+                        {
+                            Id = reader.GetInt64(0),
+                            RecurringJobName = recurringJobName,
+                            State = (RecurringOccurrenceState)reader.GetInt32(1),
+                            ScheduledFor = ReadTime(reader, 2),
+                            JobId = reader.IsDBNull(3) ? null : ToJobId(reader.GetInt64(3)),
+                            SkipReason = reader.IsDBNull(4) ? null : (RecurringOccurrenceSkipReason)reader.GetInt32(4),
+                        },
+                        JobState = reader.IsDBNull(5) ? null : (JobState)reader.GetInt32(5),
+                        AttemptStartedAt = ReadOptionalTime(reader, 6),
+                        AttemptEndedAt = ReadOptionalTime(reader, 7),
+                    },
+                    ct).ConfigureAwait(false);
+            },
+            ct).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
     /// <remarks>
     /// One batch in one transaction: it finds the expired jobs, passing over rows another session holds, locks them, and
     /// removes those still expired by their latest committed versions once locked, then cancels the awaiting

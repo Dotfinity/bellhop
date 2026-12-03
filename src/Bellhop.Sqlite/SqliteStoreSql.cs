@@ -734,6 +734,35 @@ internal sealed class SqliteStoreSql
             ORDER BY id
             """;
 
+        // The newest occurrences first, by the (name, id) index, then each one's job and its latest attempt by
+        // job_transitions (job_id, id): the latest transition into Processing and the first out of it after that.
+        // Materialized, so the start's correlated seek runs once per occurrence.
+        GetLatestOccurrences = $"""
+            WITH latest AS MATERIALIZED (
+                SELECT o.id, o.state, o.scheduled_for, o.job_id, o.skip_reason, j.state AS job_state, (
+                    SELECT started.id FROM {JobTransitions} AS started
+                    WHERE started.job_id = j.id AND started.to_state = {processing}
+                    ORDER BY started.id DESC
+                    LIMIT 1) AS started_id
+                FROM (
+                    SELECT id, state, scheduled_for, job_id, skip_reason
+                    FROM {RecurringOccurrences}
+                    WHERE name = @name AND namespace = @namespace
+                    ORDER BY id DESC
+                    LIMIT @max_count
+                ) AS o
+                LEFT JOIN {jobs} AS j ON j.id = o.job_id AND j.namespace = @namespace
+            )
+            SELECT latest.id, latest.state, latest.scheduled_for, latest.job_id, latest.skip_reason, latest.job_state, started.at, (
+                SELECT ended.at FROM {JobTransitions} AS ended
+                WHERE ended.job_id = started.job_id AND ended.id > started.id AND ended.from_state = {processing}
+                ORDER BY ended.id
+                LIMIT 1)
+            FROM latest
+            LEFT JOIN {JobTransitions} AS started ON started.id = latest.started_id
+            ORDER BY latest.id DESC
+            """;
+
         GetLastOutcome = $"""
             SELECT kind, occurrence_id, scheduled_for, job_id, skip_reason, at
             FROM {RecurringOutcomes}
@@ -1314,6 +1343,8 @@ internal sealed class SqliteStoreSql
     public string RecurringJobExists { get; }
 
     public string GetOccurrences { get; }
+
+    public string GetLatestOccurrences { get; }
 
     public string GetLastOutcome { get; }
 
