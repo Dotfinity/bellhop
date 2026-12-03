@@ -586,7 +586,7 @@ internal sealed class MappedDashboard : IMappedDashboard
         RequestDelegate next,
         DashboardPermission needs)
     {
-        var user = basicAuth.SignIn(context, out var presented, out var refusal);
+        var (user, presented, refusal) = await basicAuth.SignInAsync(context).ConfigureAwait(false);
         if (user is null)
         {
             var anonymous = DashboardAccessRules.For(protection, settings).AnonymousGrant;

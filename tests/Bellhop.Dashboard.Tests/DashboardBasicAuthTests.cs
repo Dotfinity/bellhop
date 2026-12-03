@@ -232,7 +232,7 @@ public sealed class DashboardBasicAuthTests
 
     [Fact]
     [Trait("Req", "REQ-304")]
-    public void SignIn_UnreadableCredentialsFromMoreAddressesThanTheTableHolds_ReportTheTableFullOnce_AsEvent3024()
+    public async Task SignIn_UnreadableCredentialsFromMoreAddressesThanTheTableHolds_ReportTheTableFullOnce_AsEvent3024()
     {
         var logs = new CapturingLoggerProvider();
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 9, 0, 0, TimeSpan.Zero));
@@ -244,8 +244,9 @@ public sealed class DashboardBasicAuthTests
         for (var i = 0; i <= BasicAuthLockout.DefaultCapacity + 1; i++)
         {
             context.Connection.RemoteIpAddress = new IPAddress(0x0A000000u + (uint)i);
-            basicAuth.SignIn(context, out var presented, out _).Should().BeNull();
-            presented.Should().BeTrue();
+            var signIn = await basicAuth.SignInAsync(context);
+            signIn.User.Should().BeNull();
+            signIn.Presented.Should().BeTrue();
         }
 
         var full = logs.Entries.Should().ContainSingle(e => e.EventId.Id == 3024).Subject;

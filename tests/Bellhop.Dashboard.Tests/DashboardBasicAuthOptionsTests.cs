@@ -48,7 +48,7 @@ public sealed class DashboardBasicAuthOptionsTests
     [MemberData(nameof(Limits))]
     [Trait("Req", "REQ-335")]
     [Trait("Req", "REQ-304")]
-    public void AUserWhoFailsOneLessThanTheLimit_StillSignsIn_AndAtTheLimit_IsRefusedFromAnyAddress(int? configured, int limit)
+    public async Task AUserWhoFailsOneLessThanTheLimit_StillSignsIn_AndAtTheLimit_IsRefusedFromAnyAddress(int? configured, int limit)
     {
         var basicAuth = Create(o =>
         {
@@ -59,24 +59,25 @@ public sealed class DashboardBasicAuthOptionsTests
         });
         for (var i = 0; i < limit - 1; i++)
         {
-            SignIn(basicAuth, BasicAuthUser.WrongPassword).Should().BeNull();
+            (await SignInAsync(basicAuth, BasicAuthUser.WrongPassword)).User.Should().BeNull();
             _clock.Advance(TimeSpan.FromSeconds(10));
         }
 
-        SignIn(basicAuth, BasicAuthUser.Alice.Password).Should().NotBeNull("{0} failures are fewer than {1}", limit - 1, limit);
+        (await SignInAsync(basicAuth, BasicAuthUser.Alice.Password)).User.Should().NotBeNull("{0} failures are fewer than {1}", limit - 1, limit);
 
-        SignIn(basicAuth, BasicAuthUser.WrongPassword).Should().BeNull();
+        (await SignInAsync(basicAuth, BasicAuthUser.WrongPassword)).User.Should().BeNull();
 
-        SignIn(basicAuth, BasicAuthUser.Alice.Password, out var refusal).Should().BeNull("the user failed {0} times within the window", limit);
-        refusal.Should().Contain("locked");
-        SignIn(basicAuth, BasicAuthUser.Alice.Password, OtherAddress).Should().BeNull("the user is locked out from every address");
+        var locked = await SignInAsync(basicAuth, BasicAuthUser.Alice.Password);
+        locked.User.Should().BeNull("the user failed {0} times within the window", limit);
+        locked.Refusal.Should().Contain("locked");
+        (await SignInAsync(basicAuth, BasicAuthUser.Alice.Password, OtherAddress)).User.Should().BeNull("the user is locked out from every address");
     }
 
     [Theory]
     [MemberData(nameof(Windows))]
     [Trait("Req", "REQ-336")]
     [Trait("Req", "REQ-304")]
-    public void FiveFailuresWithinAMinute_RefuseTheRightPassword_UntilMoreThanTheWindowHasPassedSinceTheFifth(int? configured, int minutes)
+    public async Task FiveFailuresWithinAMinute_RefuseTheRightPassword_UntilMoreThanTheWindowHasPassedSinceTheFifth(int? configured, int minutes)
     {
         var window = TimeSpan.FromMinutes(minutes);
         var basicAuth = Create(o =>
@@ -93,33 +94,33 @@ public sealed class DashboardBasicAuthOptionsTests
                 _clock.Advance(TimeSpan.FromSeconds(12));
             }
 
-            SignIn(basicAuth, BasicAuthUser.WrongPassword).Should().BeNull();
+            (await SignInAsync(basicAuth, BasicAuthUser.WrongPassword)).User.Should().BeNull();
         }
 
         var fifth = _clock.GetUtcNow();
 
         _clock.SetUtcNow(T0 + window - TimeSpan.FromSeconds(1));
-        SignIn(basicAuth, BasicAuthUser.Alice.Password).Should().BeNull("less than {0} has passed since the first failure", window);
+        (await SignInAsync(basicAuth, BasicAuthUser.Alice.Password)).User.Should().BeNull("less than {0} has passed since the first failure", window);
 
         _clock.SetUtcNow(fifth + window + TimeSpan.FromSeconds(1));
-        SignIn(basicAuth, BasicAuthUser.Alice.Password).Should().NotBeNull("more than {0} has passed since the fifth failure", window);
+        (await SignInAsync(basicAuth, BasicAuthUser.Alice.Password)).User.Should().NotBeNull("more than {0} has passed since the fifth failure", window);
     }
 
     [Fact]
     [Trait("Req", "REQ-336")]
     [Trait("Req", "REQ-304")]
-    public void FourFailures_ThenMoreThanTheWindow_ThenOneMore_TheRightPasswordSignsIn()
+    public async Task FourFailures_ThenMoreThanTheWindow_ThenOneMore_TheRightPasswordSignsIn()
     {
         var basicAuth = Create();
         for (var i = 0; i < 4; i++)
         {
-            SignIn(basicAuth, BasicAuthUser.WrongPassword).Should().BeNull();
+            (await SignInAsync(basicAuth, BasicAuthUser.WrongPassword)).User.Should().BeNull();
         }
 
         _clock.Advance(TimeSpan.FromMinutes(15) + TimeSpan.FromSeconds(1));
-        SignIn(basicAuth, BasicAuthUser.WrongPassword).Should().BeNull();
+        (await SignInAsync(basicAuth, BasicAuthUser.WrongPassword)).User.Should().BeNull();
 
-        SignIn(basicAuth, BasicAuthUser.Alice.Password).Should().NotBeNull("the four earlier failures are out of the window");
+        (await SignInAsync(basicAuth, BasicAuthUser.Alice.Password)).User.Should().NotBeNull("the four earlier failures are out of the window");
     }
 
     private DashboardBasicAuth Create(Action<DashboardBasicAuthOptions>? change = null)
@@ -130,14 +131,11 @@ public sealed class DashboardBasicAuthOptionsTests
         return DashboardBasicAuth.Create(options, "/jobs", _clock, NullLogger.Instance);
     }
 
-    private static ConfiguredBasicAuthUser? SignIn(DashboardBasicAuth basicAuth, string password, string address = Address) =>
-        SignIn(basicAuth, password, out _, address);
-
-    private static ConfiguredBasicAuthUser? SignIn(DashboardBasicAuth basicAuth, string password, out string refusal, string address = Address)
+    private static async Task<BasicAuthSignIn> SignInAsync(DashboardBasicAuth basicAuth, string password, string address = Address)
     {
         var context = new DefaultHttpContext();
         context.Connection.RemoteIpAddress = IPAddress.Parse(address);
         context.Request.Headers.Authorization = "Basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes($"{BasicAuthUser.Alice.Name}:{password}"));
-        return basicAuth.SignIn(context, out _, out refusal);
+        return await basicAuth.SignInAsync(context);
     }
 }

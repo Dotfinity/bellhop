@@ -44,6 +44,9 @@ internal sealed class DashboardBasicAuth
     private readonly FrozenDictionary<string, ConfiguredBasicAuthUser> _users;
     private readonly StoredPasswordHash _unknownUserHash;
     private readonly byte[] _digestKey = RandomNumberGenerator.GetBytes(HMACSHA256.HashSizeInBytes);
+    private readonly Lock _checksLock = new();
+    private int _checksRun;
+    private readonly Dictionary<CheckKey, Task<CheckResult>> _checks = [];
     private readonly BasicAuthLockout _names;
     private readonly BasicAuthLockout _addresses;
     private readonly int _maxFailedLogins;
@@ -77,6 +80,9 @@ internal sealed class DashboardBasicAuth
     public int UserCount { get; }
 
     public int OperatorCount { get; }
+
+    /// <summary>How many PBKDF2 checks of a password have started, so tests can see identical sign-ins share one.</summary>
+    internal int ChecksRun => Volatile.Read(ref _checksRun);
 
     /// <summary>
     /// Checks the options and makes the dashboard's basic authentication from them.
@@ -164,16 +170,34 @@ internal sealed class DashboardBasicAuth
         $"{(OperatorCount == 0 ? "none" : OperatorCount)} can operate";
 
     /// <summary>
-    /// Signs the request in with its Basic credentials: the configured user it signed in as, or null. Where it is null,
-    /// <paramref name="presented"/> says whether the request sent Basic credentials at all, and
-    /// <paramref name="refusal"/> says why for the Debug log, naming no password and no name that is not a user's.
+    /// Signs the request in with its Basic credentials. A request whose name and password are those of a check already
+    /// in flight waits for that check's answer rather than starting another.
     /// </summary>
-    public ConfiguredBasicAuthUser? SignIn(HttpContext context, out bool presented, out string refusal)
+    public ValueTask<BasicAuthSignIn> SignInAsync(HttpContext context)
     {
+        var signIn = Start(context, out var joined);
+        return joined is null ? ValueTask.FromResult(signIn) : JoinAsync(signIn.User, joined);
+    }
+
+    private static async ValueTask<BasicAuthSignIn> JoinAsync(ConfiguredBasicAuthUser? user, Task<CheckResult> joined)
+    {
+        // Counted once, by the check that ran: the same name and password from many requests are one guess.
+        var result = await joined.ConfigureAwait(false);
+        return result.Matched
+            ? new BasicAuthSignIn(user, Presented: true, string.Empty)
+            : new BasicAuthSignIn(null, Presented: true, $"{result.Refusal}, in the identical sign-in checked at the same time");
+    }
+
+    /// <summary>
+    /// Judges the request as far as it can without waiting: its answer, or, in <paramref name="joined"/>, the check in
+    /// flight for the same name and password, with the user it would sign in as.
+    /// </summary>
+    private BasicAuthSignIn Start(HttpContext context, out Task<CheckResult>? joined)
+    {
+        joined = null;
         var now = _time.GetUtcNow();
         var address = AddressKey(context.Connection.RemoteIpAddress);
         using var credentials = BasicAuthCredentials.Read(context.Request.Headers.Authorization, out var malformed);
-        presented = credentials is not null || malformed;
         if (credentials is null)
         {
             if (malformed)
@@ -181,38 +205,88 @@ internal sealed class DashboardBasicAuth
                 Fail(_addresses, address, AddressSubject(address), now);
             }
 
-            refusal = malformed ? "the request's Basic credentials cannot be read" : "the request sends no Basic credentials";
-            return null;
+            return new BasicAuthSignIn(
+                null, malformed, malformed ? "the request's Basic credentials cannot be read" : "the request sends no Basic credentials");
         }
 
         // A locked name or address costs no derivation, and the attempt is not counted, so a lockout is never extended.
         if (_addresses.IsLocked(address, now))
         {
-            refusal = $"basic authentication is locked for {AddressSubject(address)}";
-            return null;
+            return Refused($"basic authentication is locked for {AddressSubject(address)}");
         }
 
         _users.TryGetValue(credentials.Name, out var user);
         if (_names.IsLocked(credentials.Name, now))
         {
-            refusal = user is null
+            return Refused(user is null
                 ? "basic authentication is locked for the request's user name, which is no user's"
-                : $"basic authentication is locked for the user \"{user.Name}\"";
-            return null;
+                : $"basic authentication is locked for the user \"{user.Name}\"");
         }
 
-        if (user is not null && IsVerified(user, credentials.Password, now))
+        Span<byte> digest = stackalloc byte[HMACSHA256.HashSizeInBytes];
+        HMACSHA256.HashData(_digestKey, credentials.Password, digest);
+        if (IsVerified(user, digest, now))
         {
-            refusal = string.Empty;
-            return user;
+            return new BasicAuthSignIn(user, Presented: true, string.Empty);
         }
 
+        // The keyed digest, never the password, names the check, and only while it runs.
+        var key = new CheckKey(credentials.Name, Convert.ToHexString(digest));
+        CryptographicOperations.ZeroMemory(digest);
+        TaskCompletionSource<CheckResult> mine;
+        lock (_checksLock)
+        {
+            if (_checks.TryGetValue(key, out var running))
+            {
+                joined = running;
+                return new BasicAuthSignIn(user, Presented: true, string.Empty);
+            }
+
+            // A check that just ended verified the password before it left the table.
+            if (IsVerified(user, Convert.FromHexString(key.Digest), now))
+            {
+                return new BasicAuthSignIn(user, Presented: true, string.Empty);
+            }
+
+            mine = new TaskCompletionSource<CheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _checks.Add(key, mine.Task);
+        }
+
+        CheckResult result;
+        try
+        {
+            result = Check(user, credentials, address, now);
+        }
+        catch (Exception exception)
+        {
+            Leave(key);
+            mine.SetException(exception);
+            throw;
+        }
+
+        Leave(key);
+        mine.SetResult(result);
+        return result.Matched ? new BasicAuthSignIn(user, Presented: true, string.Empty) : Refused(result.Refusal);
+
+        static BasicAuthSignIn Refused(string refusal) => new(null, Presented: true, refusal);
+    }
+
+    private void Leave(CheckKey key)
+    {
+        lock (_checksLock)
+        {
+            _checks.Remove(key);
+        }
+    }
+
+    /// <summary>The one PBKDF2 check of a name and password, reserved against the lockout of both its keys.</summary>
+    private CheckResult Check(ConfiguredBasicAuthUser? user, BasicAuthCredentials credentials, string address, DateTimeOffset now)
+    {
         // Reserved before the slow check, so parallel requests cannot all pass an unlocked name or address before one of
         // them fails. A request turned away here is not counted, as a locked one is not.
         if (!Begin(_addresses, address, now, out var addressTracked))
         {
-            refusal = $"the sign-ins already being checked for {AddressSubject(address)} reach the failures it may have";
-            return null;
+            return new CheckResult(false, $"the sign-ins already being checked for {AddressSubject(address)} reach the failures it may have");
         }
 
         // Whether the check ran and failed: only then is the address counted.
@@ -222,14 +296,14 @@ internal sealed class DashboardBasicAuth
         {
             if (!Begin(_names, credentials.Name, now, out var nameTracked))
             {
-                refusal = user is null
+                return new CheckResult(false, user is null
                     ? "the sign-ins already being checked for the request's user name, which is no user's, reach the failures it may have"
-                    : $"the sign-ins already being checked for the user \"{user.Name}\" reach the failures it may have";
-                return null;
+                    : $"the sign-ins already being checked for the user \"{user.Name}\" reach the failures it may have");
             }
 
             // Pessimistic until the check returns, so a check that throws still counts as a failure.
             failed = true;
+            Interlocked.Increment(ref _checksRun);
             try
             {
                 matches = Verify(user, credentials.Password, now);
@@ -246,14 +320,8 @@ internal sealed class DashboardBasicAuth
             End(_addresses, address, addressTracked, failed, AddressSubject(address));
         }
 
-        if (matches)
-        {
-            refusal = string.Empty;
-            return user;
-        }
-
-        refusal = user is null ? "the request's user name is no user's" : $"the password of the user \"{user.Name}\" is wrong";
-        return null;
+        return matches ? new CheckResult(true, string.Empty)
+            : new CheckResult(false, user is null ? "the request's user name is no user's" : $"the password of the user \"{user.Name}\" is wrong");
     }
 
     /// <summary>
@@ -297,27 +365,13 @@ internal sealed class DashboardBasicAuth
         : null;
 
     /// <summary>
-    /// Whether <paramref name="password"/> is the one <paramref name="user"/> last signed in with, verified within
-    /// <see cref="VerificationLifetime"/>: a match is a success, so it needs no reservation against the lockout.
+    /// Whether the password whose keyed digest is <paramref name="digest"/> is the one <paramref name="user"/> last signed
+    /// in with, verified within <see cref="VerificationLifetime"/>: a match is a success, so it needs no check.
     /// </summary>
-    private bool IsVerified(ConfiguredBasicAuthUser user, ReadOnlySpan<byte> password, DateTimeOffset now)
-    {
-        if (user.Verified is not { } verified || now - verified.VerifiedAt >= VerificationLifetime)
-        {
-            return false;
-        }
-
-        Span<byte> digest = stackalloc byte[HMACSHA256.HashSizeInBytes];
-        try
-        {
-            HMACSHA256.HashData(_digestKey, password, digest);
-            return CryptographicOperations.FixedTimeEquals(verified.Digest, digest);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(digest);
-        }
-    }
+    private static bool IsVerified(ConfiguredBasicAuthUser? user, ReadOnlySpan<byte> digest, DateTimeOffset now) =>
+        user?.Verified is { } verified
+        && now - verified.VerifiedAt < VerificationLifetime
+        && CryptographicOperations.FixedTimeEquals(verified.Digest, digest);
 
     /// <summary>
     /// Whether <paramref name="password"/> is <paramref name="user"/>'s, by PBKDF2. Every miss costs one derivation at the
@@ -381,4 +435,10 @@ internal sealed class DashboardBasicAuth
             DashboardLog.BasicAuthTrackingFull(_logger, _path, BasicAuthLockout.DefaultCapacity, tracked, _window, other);
         }
     }
+
+    /// <summary>A name and the keyed digest of a password, which name one check in flight.</summary>
+    private readonly record struct CheckKey(string Name, string Digest);
+
+    /// <summary>What a check found: the password matched, or why it did not, for the Debug log.</summary>
+    private sealed record CheckResult(bool Matched, string Refusal);
 }
