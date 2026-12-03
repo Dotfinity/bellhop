@@ -56,7 +56,7 @@ public sealed class ClaimOrderTests
         var b = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         var c = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
         clock.Now = JobNode.Start.AddSeconds(1);
-        (await store.PromoteDueJobsAsync(10, "node", Ct)).Should().HaveCount(2);
+        (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node", Ct)).Promoted.Should().HaveCount(2);
         var d = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default"), "client", Ct)).JobId;
 
         var claim = new JobClaim("node", ["default"], ["PlainJob"], Lease);

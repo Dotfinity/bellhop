@@ -697,7 +697,7 @@ public sealed class RetryTests
             {
                 // Before the repeat arrives, the zero delay has passed and another node claims the next attempt. This
                 // node's own promotion may already have enqueued the job; its single slot is still held by the run.
-                store.Inner.PromoteDueJobsAsync(10, "other-node", CancellationToken.None).GetAwaiter().GetResult();
+                store.Inner.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "other-node", CancellationToken.None).GetAwaiter().GetResult();
                 store.Inner.ClaimJobAsync(new JobClaim("other-node", ["default"], ["RetryJob"], TimeSpan.FromMinutes(1)), CancellationToken.None)
                     .GetAwaiter().GetResult();
             }

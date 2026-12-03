@@ -14,17 +14,24 @@ internal sealed partial class RedisJobStore
     /// <inheritdoc/>
     /// <remarks>
     /// The store reads the earliest due jobs from the scheduled and retry sets by score, up to 500 per script call; the
-    /// script moves each one still in the state it was read in and still due.
+    /// script moves each one still in the state it was read in and still due. The next due time is read from the same
+    /// sets, by score, in the same pipeline as the first read.
     /// </remarks>
-    public async Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
+    public async Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lookAhead, TimeSpan.Zero);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
         var database = await _readiness.GetDatabaseAsync(ct).ConfigureAwait(false);
         var now = await ReadServerTimeAsync(ct).ConfigureAwait(false);
+        var ahead = RedisText.Microseconds(lookAhead);
+        var latest = RedisText.Microseconds(DateTimeOffset.MaxValue);
+        var until = ahead >= latest - now ? latest : now + ahead;
         var promoted = new List<JobId>();
+        Task<SortedSetEntry[]>? nextScheduled = null;
+        Task<SortedSetEntry[]>? nextRetried = null;
         for (var pass = 1; promoted.Count < maxCount; pass++)
         {
             // Once jobs are promoted the call goes on, as its caller must learn of them.
@@ -36,6 +43,12 @@ internal sealed partial class RedisJobStore
             var take = Math.Min(maxCount - promoted.Count, MaxJobsPerScript);
             var scheduled = database.SortedSetRangeByScoreWithScoresAsync(_keys.Scheduled, double.NegativeInfinity, now, skip: 0, take: take);
             var retried = database.SortedSetRangeByScoreWithScoresAsync(_keys.Retry, double.NegativeInfinity, now, skip: 0, take: take);
+            if (pass == 1)
+            {
+                nextScheduled = database.SortedSetRangeByScoreWithScoresAsync(_keys.Scheduled, now, until, Exclude.Start, skip: 0, take: 1);
+                nextRetried = database.SortedSetRangeByScoreWithScoresAsync(_keys.Retry, now, until, Exclude.Start, skip: 0, take: 1);
+            }
+
             var due = (await scheduled.ConfigureAwait(false)).Select(e => (Due: e.Score, Id: (string)e.Element!, From: JobState.Scheduled))
                 .Concat((await retried.ConfigureAwait(false)).Select(e => (Due: e.Score, Id: (string)e.Element!, From: JobState.Failed)))
                 .OrderBy(e => e.Due)
@@ -68,7 +81,23 @@ internal sealed partial class RedisJobStore
             }
         }
 
-        return promoted;
+        return new JobPromotion(promoted, await NextDueInAsync(now, nextScheduled, nextRetried).ConfigureAwait(false));
+    }
+
+    /// <summary>How long after <paramref name="now"/> the earlier of the two reads' first entries falls due, if either has one.</summary>
+    private static async Task<TimeSpan?> NextDueInAsync(long now, Task<SortedSetEntry[]>? scheduled, Task<SortedSetEntry[]>? retried)
+    {
+        double? next = null;
+        foreach (var read in new[] { scheduled, retried })
+        {
+            if (read is not null && await read.ConfigureAwait(false) is [var first, ..] && (next is null || first.Score < next))
+            {
+                next = first.Score;
+            }
+        }
+
+        // Scores are whole microseconds; one past now is at least a microsecond later.
+        return next is { } due ? TimeSpan.FromTicks(((long)Math.Ceiling(due) - now) * TimeSpan.TicksPerMicrosecond) : null;
     }
 
     /// <inheritdoc/>

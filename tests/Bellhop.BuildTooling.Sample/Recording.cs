@@ -81,10 +81,10 @@ public sealed class RecordingJobStore : IJobStore
 
     public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => Task.FromResult<JobInfo?>(null);
 
-    public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
+    public Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct)
     {
         _recorder.Write($"store {nameof(PromoteDueJobsAsync)}");
-        return Task.FromResult<IReadOnlyList<JobId>>([]);
+        return Task.FromResult(new JobPromotion([], null));
     }
 
     public Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct)

@@ -101,7 +101,7 @@ public sealed class WakeupTests(RedisServer server) : RedisTest(server)
             var second = (await store.ClaimJobAsync(claim, Ct))!;
             (await store.MarkJobFailedAsync(second.Job.Id, second.LeaseToken, "node-a", failure, TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
             Scope.PassTime(TimeSpan.FromSeconds(20));
-            (await store.PromoteDueJobsAsync(10, "node-a", Ct)).Should().Equal(second.Job.Id);
+            (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().Equal(second.Job.Id);
             (await store.ClaimJobAsync(claim, Ct))!.Job.Id.Should().Be(second.Job.Id);
             Scope.PassTime(TimeSpan.FromMinutes(1));
             (await store.RecoverExpiredLeasesAsync(10, "node-a", Ct)).Select(j => j.Id).Should().Equal(second.Job.Id);

@@ -263,7 +263,7 @@ public sealed class RequeueAndDeleteStoreTests(PostgresServer server)
         (await store.DeleteJobAsync(id, "operator", Ct)).Should().BeNull("repeating the delete finds no job");
 
         await db.ExecuteAsync("UPDATE bellhop.jobs SET scheduled_at = scheduled_at - interval '2 days', retry_at = retry_at - interval '2 days'");
-        (await store.PromoteDueJobsAsync(10, "node-a", Ct)).Should().BeEmpty("nothing is left to promote");
+        (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().BeEmpty("nothing is left to promote");
         (await store.ReturnUnroutableJobsAsync(new NodeHeartbeat("node-b", ["PlainJob", "NobodyHandlesThis"]), 10, Ct)).Should().BeEmpty();
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull("nothing is left to claim");
         (await store.CreateJobAsync(Plain(), "client", Ct)).JobId.Should().NotBe(id, "a deleted job's id is never given to another job");

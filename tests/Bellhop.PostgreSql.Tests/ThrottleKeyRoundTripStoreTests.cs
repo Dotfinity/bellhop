@@ -81,7 +81,7 @@ public sealed class ThrottleKeyRoundTripStoreTests(PostgresServer server)
             case "scheduled create":
                 var scheduled = (await store.CreateJobAsync(Job(throttled, delay: TimeSpan.FromHours(1)), "client", Ct)).JobId;
                 await db.MoveBackAsync(scheduled, "scheduled_at", 7200);
-                (await store.PromoteDueJobsAsync(10, "node-a", Ct)).Should().Equal(scheduled);
+                (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().Equal(scheduled);
                 return scheduled;
             case "continuation":
                 var parent = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "parents"), "client", Ct)).JobId;

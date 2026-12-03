@@ -498,7 +498,7 @@ public sealed class SchemaStartupTests
 
         public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => Task.FromResult<JobInfo?>(null);
 
-        public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct) => Task.FromResult<IReadOnlyList<JobId>>([]);
+        public Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct) => Task.FromResult(new JobPromotion([], null));
 
         public Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct) => Task.FromResult<ClaimedJob?>(null);
 

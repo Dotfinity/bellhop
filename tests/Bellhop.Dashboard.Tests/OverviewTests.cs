@@ -269,7 +269,7 @@ public sealed class OverviewTests
                 return $"recover {job.Id}";
             case JobState.Scheduled or JobState.Failed:
                 app.Clock.Advance(TimeSpan.FromDays(1));
-                await store.PromoteDueJobsAsync(100, "promoter", Ct);
+                await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct);
                 return "promote";
             case JobState.Succeeded or JobState.DeadLettered or JobState.Cancelled when random.Chance():
                 (await store.RequeueJobAsync(job.Id, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);

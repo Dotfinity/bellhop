@@ -602,9 +602,10 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
+    public Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lookAhead, TimeSpan.Zero);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
@@ -612,16 +613,28 @@ internal sealed class SqlServerJobStore : IJobStore, IAsyncDisposable, IDisposab
             "due job promotion",
             async (connection, transaction) =>
             {
-                IReadOnlyList<JobId> promoted;
+                var promoted = new List<JobId>();
+                TimeSpan? nextDueIn = null;
                 await using (var command = Command(_sql.PromoteDueJobs, connection, transaction))
                 {
                     Add(command.Parameters, "max_count", SqlDbType.Int, maxCount);
+                    Add(command.Parameters, "look_ahead", SqlDbType.BigInt, lookAhead.Ticks);
                     Add(command.Parameters, "node", SqlDbType.NVarChar, node, JobTransition.MaxNodeLength);
-                    promoted = await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+                    await using var reader = await command.ExecuteReaderOrCancelAsync(ct).ConfigureAwait(false);
+                    while (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false))
+                    {
+                        promoted.Add(ToJobId(reader.GetInt64(0)));
+                    }
+
+                    await reader.NextResultOrCancelAsync(ct).ConfigureAwait(false);
+                    if (await reader.ReadOrCancelAsync(ct).ConfigureAwait(false) && !reader.IsDBNull(0))
+                    {
+                        nextDueIn = TimeSpan.FromTicks(reader.GetInt64(0));
+                    }
                 }
 
                 await transaction.CommitAsync(ct).ConfigureAwait(false);
-                return promoted;
+                return new JobPromotion(promoted, nextDueIn);
             },
             ct);
     }

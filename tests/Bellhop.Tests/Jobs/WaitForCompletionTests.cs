@@ -339,7 +339,7 @@ public sealed class WaitForCompletionTests
         await waiter.RunNextWaitAsync(wait, async () =>
         {
             waiter.StoreClock.Now += TimeSpan.FromSeconds(10);
-            (await waiter.Store.PromoteDueJobsAsync(10, "node-b", Ct)).Should().Equal(id);
+            (await waiter.Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-b", Ct)).Promoted.Should().Equal(id);
             var retry = (await waiter.Store.ClaimJobByIdAsync(id, "node-b", Lease, Ct)).Claimed!;
             (await waiter.Store.MarkJobFailedAsync(id, retry.LeaseToken, "node-b", Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct))
                 .Should().NotBeNull();

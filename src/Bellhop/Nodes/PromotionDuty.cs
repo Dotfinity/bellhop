@@ -93,7 +93,7 @@ internal sealed class PromotionDuty(
             var fullBatch = false;
             try
             {
-                fullBatch = await PromoteAsync(store, stopping).ConfigureAwait(false);
+                fullBatch = await PromoteAsync(store, interval, stopping).ConfigureAwait(false);
                 health.Promotion.PassSucceeded();
                 if (failures.Succeeded() is > 0 and var failedPasses)
                 {
@@ -158,11 +158,12 @@ internal sealed class PromotionDuty(
     }
 
     /// <returns>Whether a full batch moved, so more jobs may be due now.</returns>
-    private async Task<bool> PromoteAsync(IJobStore store, CancellationToken stopping)
+    private async Task<bool> PromoteAsync(IJobStore store, TimeSpan interval, CancellationToken stopping)
     {
-        var promoted = await store.PromoteDueJobsAsync(BatchSize, node.Id, stopping).ConfigureAwait(false)
+        var promotion = await store.PromoteDueJobsAsync(BatchSize, interval, node.Id, stopping).ConfigureAwait(false)
             ?? throw new InvalidOperationException(
-                $"The store {store.GetType().FullName} returned no list from PromoteDueJobsAsync; it must return the jobs it moved.");
+                $"The store {store.GetType().FullName} returned no result from PromoteDueJobsAsync; it must return the jobs it moved.");
+        var promoted = promotion.Promoted;
         if (promoted.Count > 0)
         {
             BellhopLog.JobsPromoted(logger, promoted.Count);

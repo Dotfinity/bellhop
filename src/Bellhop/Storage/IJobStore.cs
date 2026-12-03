@@ -227,16 +227,31 @@ public interface IJobStore : IJobIndex
     /// The earliest due jobs move first. Each job moves in one atomic step that first checks it is still in the state
     /// it was found in, so callers on any number of nodes at once move each due job exactly once and never copy it; no
     /// caller has to be chosen to promote. A call that fails or is cancelled after it started may have moved some jobs.
+    /// <para>
+    /// In the same call, against the same reading of its clock, the store reports how soon the next job falls due: the
+    /// earliest scheduledAt of a Scheduled job, or retryAt of a Failed job, of its namespace that is later than that
+    /// time and not later than that time plus <paramref name="lookAhead"/>. The caller can wait that long without
+    /// comparing its own clock with the store's. The look-ahead bounds how far the store reads: its indexes of due times
+    /// do not lead with the namespace, so an unbounded read could pass every other namespace's future jobs. The time
+    /// plus <paramref name="lookAhead"/> is capped at the latest time the store represents.
+    /// </para>
     /// </remarks>
     /// <param name="maxCount">The most jobs to move, at least 1.</param>
+    /// <param name="lookAhead">How far past its time the store looks for the next due job; greater than zero.</param>
     /// <param name="node">The id of the node that promotes them.</param>
     /// <param name="ct">Cancels the call.</param>
-    /// <returns>The ids of the jobs this call moved; fewer than <paramref name="maxCount"/>, possibly none, when no more were due.</returns>
+    /// <returns>
+    /// The ids of the jobs this call moved, the earliest due first; fewer than <paramref name="maxCount"/>, possibly none,
+    /// when no more were due. With them, how long after the store's time the next job falls due, or null when none falls
+    /// due within <paramref name="lookAhead"/>.
+    /// </returns>
     /// <exception cref="ArgumentNullException"><paramref name="node"/> is null.</exception>
     /// <exception cref="ArgumentException"><paramref name="node"/> is not a valid node id.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxCount"/> is less than 1.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="maxCount"/> is less than 1, or <paramref name="lookAhead"/> is zero or negative.
+    /// </exception>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
-    Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct);
+    Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct);
 
     /// <summary>
     /// Claims the next <see cref="JobState.Enqueued"/> job in one of the claim's queues whose name is one of the claim's

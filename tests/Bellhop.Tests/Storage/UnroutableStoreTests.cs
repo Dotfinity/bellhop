@@ -176,7 +176,7 @@ public sealed class UnroutableStoreTests
         IJobStore store = new InMemoryJobStore(clock);
         var scheduled = (await store.CreateJobAsync(new NewJob("old-report", "{}", "default", delay: TimeSpan.FromDays(1)), "client", Ct)).JobId;
         clock.Advance(TimeSpan.FromDays(1));
-        await store.PromoteDueJobsAsync(10, "promoter", Ct);
+        await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct);
 
         clock.Advance(FiveMinutes);
         (await store.MarkUnroutableJobsAsync(FiveMinutes, FiveMinutes, 10, "n", Ct)).Should().BeEmpty(

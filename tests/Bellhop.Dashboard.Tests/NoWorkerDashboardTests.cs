@@ -119,8 +119,8 @@ public sealed class NoWorkerDashboardTests
 
         public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => inner.GetJobAsync(jobId, ct);
 
-        public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct) =>
-            inner.PromoteDueJobsAsync(maxCount, node, ct);
+        public Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct) =>
+            inner.PromoteDueJobsAsync(maxCount, lookAhead, node, ct);
 
         public Task<DateTimeOffset?> RenewLeaseAsync(JobId jobId, string leaseToken, TimeSpan leaseDuration, CancellationToken ct) =>
             inner.RenewLeaseAsync(jobId, leaseToken, leaseDuration, ct);

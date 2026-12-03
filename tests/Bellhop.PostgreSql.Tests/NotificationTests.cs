@@ -238,11 +238,11 @@ public sealed class NotificationTests(PostgresServer server)
             case "promotion of a scheduled job":
                 id = await PostgresJobs.InStateAsync(db, store, JobState.Scheduled);
                 await db.MoveBackAsync(id, "scheduled_at", 2 * 24 * 3600);
-                return async () => (await store.PromoteDueJobsAsync(10, "node-a", Ct)).Should().Equal(id);
+                return async () => (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().Equal(id);
             case "promotion of a failed job":
                 id = await PostgresJobs.InStateAsync(db, store, JobState.Failed);
                 await db.MoveBackAsync(id, "retry_at", 2 * 3600);
-                return async () => (await store.PromoteDueJobsAsync(10, "node-a", Ct)).Should().Equal(id);
+                return async () => (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().Equal(id);
             case "requeue":
                 id = await PostgresJobs.InStateAsync(db, store, JobState.DeadLettered);
                 return async () => (await store.RequeueJobAsync(id, "operator", null, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);

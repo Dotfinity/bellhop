@@ -316,7 +316,7 @@ public sealed class UniqueKeyPropertyTests
             {
                 case 0:
                     _clock.Now += TimeSpan.FromMinutes(random.Next(1, 20));
-                    await _store.PromoteDueJobsAsync(100, "node-a", Ct);
+                    await _store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct);
                     break;
                 case 1 or 2:
                     if (await _store.ClaimJobAsync(new JobClaim("node-a", ["default"], ["PlainJob"], Lease), Ct) is { } claimed)

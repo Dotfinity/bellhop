@@ -50,6 +50,9 @@ public sealed class BellhopTestHarness : IAsyncDisposable
 
     private const int PromotionBatchSize = 1000;
 
+    // Any positive span: the harness moves its clock by the store's own next due time, not by the promotion's.
+    private static readonly TimeSpan PromotionLookAhead = TimeSpan.FromSeconds(1);
+
     private readonly ServiceProvider _provider;
     private readonly BellhopHostedService _node;
     private readonly JobRegistry _jobs;
@@ -360,7 +363,7 @@ public sealed class BellhopTestHarness : IAsyncDisposable
         bool more;
         do
         {
-            more = (await Store.PromoteDueJobsAsync(PromotionBatchSize, _nodeId, ct).ConfigureAwait(false)).Count == PromotionBatchSize;
+            more = (await Store.PromoteDueJobsAsync(PromotionBatchSize, PromotionLookAhead, _nodeId, ct).ConfigureAwait(false)).Promoted.Count == PromotionBatchSize;
         }
         while (more);
 

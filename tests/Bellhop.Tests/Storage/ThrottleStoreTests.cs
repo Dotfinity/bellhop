@@ -133,7 +133,7 @@ public sealed class ThrottleStoreTests
         foreach (var days in new[] { 1, 7, 30, 300 })
         {
             _clock.Now = JobNode.Start.AddDays(days);
-            (await Store.PromoteDueJobsAsync(100, "node-a", Ct)).Should().BeEmpty();
+            (await Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().BeEmpty();
             (await Store.RecoverExpiredLeasesAsync(100, "node-a", Ct)).Should().BeEmpty();
             (await ClaimAsync("node-b")).Should().BeNull();
             AssertUntouched(waiting);
@@ -325,7 +325,7 @@ public sealed class ThrottleStoreTests
         (await Store.MarkJobFailedAsync(
             retried, first.LeaseToken, "node-a", new JobFailure("E", "m", "s"), TimeSpan.Zero, JobTransitionReason.Failed, null, Ct))
             .Should().NotBeNull();
-        (await Store.PromoteDueJobsAsync(10, "node-a", Ct)).Should().Equal(retried);
+        (await Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().Equal(retried);
 
         // The retry re-entered Enqueued after other, so other's claim is the second start.
         (await ClaimAsync("node-b"))!.Job.Id.Should().Be(other);
@@ -344,7 +344,7 @@ public sealed class ThrottleStoreTests
         (await Store.MarkJobFailedAsync(
             job, first!.LeaseToken, "node-a", new JobFailure("E", "m", "s"), TimeSpan.Zero, JobTransitionReason.Failed, null, Ct))
             .Should().NotBeNull();
-        await Store.PromoteDueJobsAsync(10, "node-a", Ct);
+        await Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct);
 
         (await ClaimAsync("node-a")).Should().BeNull("its first attempt was the window's one start");
         AssertUntouched(job, attempt: 1);

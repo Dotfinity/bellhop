@@ -49,7 +49,7 @@ public sealed class CancellationStoreTests(PostgresServer server)
             (state, JobState.Cancelled, JobTransitionReason.Cancelled, "operator", (JobFailure?)null, (AttemptDetachment?)null));
 
         await db.ExecuteAsync("UPDATE bellhop.jobs SET scheduled_at = scheduled_at - interval '2 days', retry_at = retry_at - interval '2 days'");
-        (await store.PromoteDueJobsAsync(10, "node-a", Ct)).Should().BeEmpty();
+        (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().BeEmpty();
         (await store.ReturnUnroutableJobsAsync(new NodeHeartbeat("node-b", ["PlainJob"]), 10, Ct)).Should().BeEmpty();
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull("a cancelled job is never claimed");
 

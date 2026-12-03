@@ -84,7 +84,7 @@ public sealed class InlineTelemetryTests
 
         (await runner.RunAsync(node.Store, (await node.Store.ClaimJobAsync(claim, Ct))!, retry: true, Ct)).Should().NotBeNull();
         storeClock.Now += TimeSpan.FromMinutes(1);
-        (await node.Store.PromoteDueJobsAsync(10, node.Id, Ct)).Should().Equal([id], "the retry, jittered, is due within a minute");
+        (await node.Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), node.Id, Ct)).Promoted.Should().Equal([id], "the retry, jittered, is due within a minute");
         (await runner.RunAsync(node.Store, (await node.Store.ClaimJobAsync(claim, Ct))!, retry: true, Ct)).Should().NotBeNull();
 
         (metrics.Sum("bellhop.jobs.started"), metrics.Sum("bellhop.jobs.failed"), metrics.Sum("bellhop.jobs.retried"), metrics.Sum("bellhop.jobs.dead_lettered"))

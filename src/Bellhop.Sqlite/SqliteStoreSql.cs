@@ -213,6 +213,18 @@ internal sealed class SqliteStoreSql
             LIMIT @max_count
             """;
 
+        // The earliest later due time of each kind, each one seek of its partial index, bounded by the look-ahead's end
+        // as the index does not lead with the namespace.
+        GetNextDueTimes = $"""
+            SELECT
+                (SELECT scheduled_at FROM {jobs}
+                    WHERE state = {scheduled} AND scheduled_at > @now AND scheduled_at <= @until AND namespace = @namespace
+                    ORDER BY scheduled_at LIMIT 1),
+                (SELECT retry_at FROM {jobs}
+                    WHERE state = {failed} AND retry_at > @now AND retry_at <= @until AND namespace = @namespace
+                    ORDER BY retry_at LIMIT 1)
+            """;
+
         // Moves a job from the state it was read in; one entering Enqueued takes the enqueue order drawn for it.
         MoveJob = $"""
             UPDATE {jobs}
@@ -1177,6 +1189,8 @@ internal sealed class SqliteStoreSql
     public string InsertJobs { get; }
 
     public string GetDueJobs { get; }
+
+    public string GetNextDueTimes { get; }
 
     public string MoveJob { get; }
 

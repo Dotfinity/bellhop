@@ -280,7 +280,7 @@ internal sealed class BrowserHost : IAsyncDisposable
             .Should().Be(JobLogAppendOutcome.Appended);
         var parameters = new Dictionary<string, string> { ["step"] = "1" };
         (await Store.MarkJobFailedAsync(job, first.LeaseToken, "node-a", FamilyFailure, TimeSpan.Zero, JobTransitionReason.Failed, parameters, ct)).Should().NotBeNull();
-        (await Store.PromoteDueJobsAsync(100, "promoter", ct)).Should().Contain(job);
+        (await Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", ct)).Promoted.Should().Contain(job);
         var second = (await Store.ClaimJobByIdAsync(job, "node-b", Lease, ct)).Claimed!;
         var cut = new JobLogAppend { Lines = FamilyLog.Where(l => l.Attempt == 2).ToList(), Truncated = true, Limit = LogLimit };
         (await Store.AppendJobLogAsync(job, second.LeaseToken, cut, ct)).Should().Be(JobLogAppendOutcome.Truncated);

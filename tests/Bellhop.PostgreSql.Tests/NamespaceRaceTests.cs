@@ -316,7 +316,7 @@ public sealed class NamespaceRaceTests(PostgresServer server)
             {
                 try
                 {
-                    await store.PromoteDueJobsAsync(100, $"{ns}-maintainer", ct);
+                    await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), $"{ns}-maintainer", ct);
                     await store.RecoverExpiredLeasesAsync(100, $"{ns}-maintainer", ct);
                     await Task.Delay(5, ct);
                 }

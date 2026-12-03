@@ -132,7 +132,7 @@ public sealed class NamespaceClaimRaceTests
             }
             else if (move < 95)
             {
-                if ((await store.PromoteDueJobsAsync(5, node, Ct)).Count > 0)
+                if ((await store.PromoteDueJobsAsync(5, TimeSpan.FromSeconds(1), node, Ct)).Promoted.Count > 0)
                 {
                     Count(seen, "promote");
                 }
@@ -186,7 +186,7 @@ public sealed class NamespaceClaimRaceTests
         var node = $"{side.Name}-drain";
         while (true)
         {
-            await store.PromoteDueJobsAsync(1000, node, Ct);
+            await store.PromoteDueJobsAsync(1000, TimeSpan.FromSeconds(1), node, Ct);
             if (await store.ClaimJobAsync(NamespaceStoreChecks.Claim(node), Ct) is not { } claimed)
             {
                 return;

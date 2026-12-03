@@ -278,7 +278,7 @@ public sealed class ContinuationPropertyTests
                     await Store.RecoverExpiredLeasesAsync(100, "sweeper", Ct);
                     return "recover";
                 case 1:
-                    await Store.PromoteDueJobsAsync(100, "promoter", Ct);
+                    await Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct);
                     return "promote";
                 case 2:
                     await Store.RemoveExpiredJobsAsync(Retention, Retention, Retention, 100, "cleaner", Ct);

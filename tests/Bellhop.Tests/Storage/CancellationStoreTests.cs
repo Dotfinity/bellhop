@@ -67,7 +67,7 @@ public sealed class CancellationStoreTests
         await store.CancelJobAsync(id, "operator", Ct);
 
         clock.Now = JobNode.Start.AddDays(2);
-        var promoted = await store.PromoteDueJobsAsync(100, "node-a", Ct);
+        var promoted = (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted;
 
         promoted.Should().BeEmpty("a cancelled scheduled job is never promoted");
         store.Job(id).State.Should().Be(JobState.Cancelled);
@@ -86,7 +86,7 @@ public sealed class CancellationStoreTests
 
         clock.Now = JobNode.Start.AddMinutes(5);
 
-        (await store.PromoteDueJobsAsync(100, "node-a", Ct)).Should().BeEmpty();
+        (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().BeEmpty();
         store.Job(id).State.Should().Be(JobState.Cancelled);
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull();
     }
@@ -525,13 +525,13 @@ public sealed class CancellationStoreTests
             clock.Now = JobNode.Start.AddSeconds(2);
             using var start = new ManualResetEventSlim();
 
-            var promote = Task.Run(() => { start.Wait(Ct); return store.PromoteDueJobsAsync(10, "node-a", Ct); }, Ct);
+            var promote = Task.Run(() => { start.Wait(Ct); return store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct); }, Ct);
             var cancel = Task.Run(() => { start.Wait(Ct); return store.CancelJobAsync(id, "operator", Ct); }, Ct);
             start.Set();
             var (promoted, cancellation) = (await promote, await cancel);
 
             store.Job(id).State.Should().Be(JobState.Cancelled, $"round {round}");
-            cancellation!.PreviousState.Should().Be(promoted.Count == 1 ? JobState.Enqueued : state, $"round {round}");
+            cancellation!.PreviousState.Should().Be(promoted.Promoted.Count == 1 ? JobState.Enqueued : state, $"round {round}");
             previous.Add(cancellation.PreviousState);
             (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull($"round {round}");
         }

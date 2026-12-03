@@ -85,10 +85,10 @@ internal class ForwardingJobStore(IJobStore inner) : IJobStore
         return Inner.GetJobAsync(jobId, ct);
     }
 
-    public virtual Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
+    public virtual Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct)
     {
         Called(nameof(PromoteDueJobsAsync));
-        return Inner.PromoteDueJobsAsync(maxCount, node, ct);
+        return Inner.PromoteDueJobsAsync(maxCount, lookAhead, node, ct);
     }
 
     public virtual Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct)

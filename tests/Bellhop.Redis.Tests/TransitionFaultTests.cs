@@ -144,7 +144,7 @@ public sealed class TransitionFaultTests(RedisServer server) : RedisTest(server)
                 break;
             case 8:
                 Scope.PassTime(TimeSpan.FromMinutes(2));
-                await store.PromoteDueJobsAsync(10, node, Ct);
+                await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), node, Ct);
                 await store.RecoverExpiredLeasesAsync(10, node, Ct);
                 break;
             case 9 when Pick(JobState.Succeeded, JobState.DeadLettered, JobState.Cancelled) is { } job:

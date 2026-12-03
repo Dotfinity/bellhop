@@ -57,7 +57,7 @@ public sealed class FailureStoreTests
             .Should().NotBeNull();
         clock.Now = JobNode.Start.AddYears(1);
 
-        (await store.PromoteDueJobsAsync(100, "promoter", Ct)).Should().BeEmpty();
+        (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().BeEmpty();
         (await store.ClaimJobAsync(new JobClaim("other", ["default"], ["PlainJob"], Lease), Ct)).Should().BeNull();
         var job = store.Job(claimed.Job.Id);
         (job.State, job.RetryAt, job.Attempt).Should().Be((JobState.DeadLettered, (DateTimeOffset?)null, 1));
@@ -73,9 +73,9 @@ public sealed class FailureStoreTests
         await store.MarkJobFailedAsync(claimed.Job.Id, claimed.LeaseToken, "runner", Failure(), TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct);
 
         clock.Now = JobNode.Start.AddSeconds(9);
-        (await store.PromoteDueJobsAsync(100, "promoter", Ct)).Should().BeEmpty();
+        (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().BeEmpty();
         clock.Now = JobNode.Start.AddSeconds(10);
-        (await store.PromoteDueJobsAsync(100, "promoter", Ct)).Should().Equal(claimed.Job.Id);
+        (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Equal(claimed.Job.Id);
 
         var job = store.Job(claimed.Job.Id);
         (job.State, job.Attempt, job.RetryAt).Should().Be((JobState.Enqueued, 1, (DateTimeOffset?)null));
@@ -94,7 +94,7 @@ public sealed class FailureStoreTests
         var (store, _, claimed) = await ClaimedAsync();
         await store.MarkJobFailedAsync(
             claimed.Job.Id, claimed.LeaseToken, "runner", Failure(), TimeSpan.Zero, JobTransitionReason.Failed, new Dictionary<string, string> { ["cursor"] = "41" }, Ct);
-        await store.PromoteDueJobsAsync(1, "promoter", Ct);
+        await store.PromoteDueJobsAsync(1, TimeSpan.FromSeconds(1), "promoter", Ct);
         var again = (await store.ClaimJobAsync(new JobClaim("runner", ["default"], ["PlainJob"], Lease), Ct))!;
         again.Job.Parameters.Should().Equal(new Dictionary<string, string> { ["cursor"] = "41" });
 

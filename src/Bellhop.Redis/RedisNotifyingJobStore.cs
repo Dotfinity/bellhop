@@ -166,8 +166,8 @@ internal sealed class RedisNotifyingJobStore : IJobStore, IAsyncDisposable, IDis
     public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => _inner.GetJobAsync(jobId, ct);
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct) =>
-        WakeAfterAsync(_inner.PromoteDueJobsAsync(maxCount, node, ct), static promoted => promoted.Count > 0);
+    public Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct) =>
+        WakeAfterAsync(_inner.PromoteDueJobsAsync(maxCount, lookAhead, node, ct), static promotion => promotion.Promoted.Count > 0);
 
     /// <inheritdoc/>
     public Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct) => _inner.ClaimJobAsync(claim, ct);

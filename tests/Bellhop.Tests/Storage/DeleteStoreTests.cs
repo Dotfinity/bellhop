@@ -79,7 +79,7 @@ public sealed class DeleteStoreTests
         await store.DeleteJobAsync(id, "operator", Ct);
         clock.Now = JobNode.Start.AddDays(2);
 
-        (await store.PromoteDueJobsAsync(100, "node-a", Ct)).Should().BeEmpty("nothing is left to promote");
+        (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().BeEmpty("nothing is left to promote");
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull();
         (await store.GetJobAsync(id, Ct)).Should().BeNull("the job is not recreated");
     }
@@ -269,7 +269,7 @@ public sealed class DeleteStoreTests
                     case 7:
                         clock.Now += DeadLetters.Lease + TimeSpan.FromSeconds(1);
                         await store.RecoverExpiredLeasesAsync(100, "node-b", Ct);
-                        await store.PromoteDueJobsAsync(100, "node-b", Ct);
+                        await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-b", Ct);
                         break;
                     default:
                         if (Pick() is { } target)

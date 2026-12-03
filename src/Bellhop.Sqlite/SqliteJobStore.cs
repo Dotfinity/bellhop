@@ -511,12 +511,13 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
+    public Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lookAhead, TimeSpan.Zero);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
-        return WriteAsync<IReadOnlyList<JobId>>(async scope =>
+        return WriteAsync(async scope =>
         {
             IReadOnlyList<(long Id, JobState State)> due;
             await using (var command = scope.Command(_sql.GetDueJobs))
@@ -534,7 +535,18 @@ internal sealed class SqliteJobStore : IJobStore, IAsyncDisposable, IDisposable
                 }
             }
 
-            return promoted;
+            (long? Scheduled, long? Retry) next;
+            await using (var command = scope.Command(_sql.GetNextDueTimes))
+            {
+                var now = scope.Now;
+                AddTime(command.Parameters, "until", lookAhead >= DateTimeOffset.MaxValue - now ? DateTimeOffset.MaxValue : now + lookAhead);
+                next = await ReadSingleAsync(
+                    command, static r => (r.IsDBNull(0) ? (long?)null : r.GetInt64(0), r.IsDBNull(1) ? (long?)null : r.GetInt64(1)), ct)
+                    .ConfigureAwait(false);
+            }
+
+            long? nextDue = next.Retry is null || next.Scheduled < next.Retry ? next.Scheduled : next.Retry;
+            return new JobPromotion(promoted, nextDue is { } ticks ? TimeSpan.FromTicks(ticks - scope.Now.UtcTicks) : null);
         }, ct);
     }
 

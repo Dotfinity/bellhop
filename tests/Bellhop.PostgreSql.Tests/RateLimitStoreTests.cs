@@ -124,7 +124,7 @@ public sealed class RateLimitStoreTests(PostgresServer server)
         (await StartsAsync(db)).Should().Be(1);
         (await store.MarkJobFailedAsync(job, first.LeaseToken, "node-a", Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         await db.MoveBackAsync(job, "retry_at", 10);
-        (await store.PromoteDueJobsAsync(10, "node-a", Ct)).Should().Equal(job);
+        (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().Equal(job);
         (await store.ClaimJobAsync(Claim(), Ct))!.Job.Attempt.Should().Be(2);
         (await StartsAsync(db)).Should().Be(2, "the retry's claim is a start like the first");
 

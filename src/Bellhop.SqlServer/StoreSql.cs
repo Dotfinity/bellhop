@@ -366,6 +366,7 @@ internal sealed class StoreSql
         PromoteDueJobs = $"""
             DECLARE @now datetime2(7) = SYSUTCDATETIME();
             DECLARE @count int, @range_first sql_variant, @first_order bigint;
+            DECLARE @now_ticks bigint, @until datetime2(7), @next_scheduled datetime2(7), @next_retry datetime2(7), @next_due datetime2(7);
             DECLARE @due TABLE (id bigint NOT NULL PRIMARY KEY, from_state int NOT NULL, due_at datetime2(7) NOT NULL, position bigint NOT NULL);
             BEGIN TRY
                 INSERT INTO @due (id, from_state, due_at, position)
@@ -396,11 +397,25 @@ internal sealed class StoreSql
                     INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
                     SELECT d.id, d.from_state, {enqueued}, @now, @node, {Number(JobTransitionReason.Promoted)} FROM @due AS d;
                 END
+
+                -- Only a hint for pacing the next pass: a row another transaction holds is passed over, not waited for.
+                SET @now_ticks = {Ticks("@now")};
+                SET @until = {FromTicks($"CASE WHEN @look_ahead >= {MaxTicks} - @now_ticks THEN {MaxTicks} ELSE @now_ticks + @look_ahead END")};
+                SET @next_scheduled = (
+                    SELECT TOP (1) j.scheduled_at FROM {s}.jobs AS j WITH (READPAST)
+                    WHERE j.state = {scheduled} AND j.scheduled_at > @now AND j.scheduled_at <= @until AND j.namespace = @namespace
+                    ORDER BY j.scheduled_at);
+                SET @next_retry = (
+                    SELECT TOP (1) j.retry_at FROM {s}.jobs AS j WITH (READPAST)
+                    WHERE j.state = {failed} AND j.retry_at > @now AND j.retry_at <= @until AND j.namespace = @namespace
+                    ORDER BY j.retry_at);
+                SET @next_due = CASE WHEN @next_retry IS NULL OR @next_scheduled < @next_retry THEN @next_scheduled ELSE @next_retry END;
             END TRY
             BEGIN CATCH
                 THROW;
             END CATCH;
             SELECT d.id FROM @due AS d ORDER BY d.position;
+            SELECT {Ticks("@next_due")} - @now_ticks AS next_due_in;
             """;
 
         TakeControlsExclusive = $"""

@@ -93,7 +93,7 @@ public sealed class ReplaceScheduleTests
         (test.Store.Job(holder).State, test.Store.Job(holder).ScheduledAt).Should().Be((JobState.Scheduled, (DateTimeOffset?)requested));
         test.Node.Logged("DuplicateJobRescheduled").Should().ContainSingle();
 
-        var promoted = await test.Store.PromoteDueJobsAsync(100, "node-a", Ct);
+        var promoted = (await test.Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted;
 
         promoted.Should().Equal(holder);
         (test.Store.Job(holder).State, test.Store.Job(holder).ScheduledAt).Should().Be((JobState.Enqueued, (DateTimeOffset?)requested));
@@ -111,10 +111,10 @@ public sealed class ReplaceScheduleTests
         await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), t1.AddHours(2), Replace, Ct);
 
         test.Clock.Now = t1.AddHours(1);
-        var atOldTime = await test.Store.PromoteDueJobsAsync(100, "node-a", Ct);
+        var atOldTime = (await test.Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted;
         test.Clock.Now = t1.AddHours(2);
-        var atNewTime = await test.Store.PromoteDueJobsAsync(100, "node-a", Ct);
-        var after = await test.Store.PromoteDueJobsAsync(100, "node-a", Ct);
+        var atNewTime = (await test.Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted;
+        var after = (await test.Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted;
 
         atOldTime.Should().BeEmpty("the holder is no longer due at its old time");
         atNewTime.Should().Equal(holder);
@@ -133,9 +133,9 @@ public sealed class ReplaceScheduleTests
         await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), t1.AddHours(-2), Replace, Ct);
 
         test.Clock.Now = t1.AddHours(-2);
-        var atNewTime = await test.Store.PromoteDueJobsAsync(100, "node-a", Ct);
+        var atNewTime = (await test.Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted;
         test.Clock.Now = t1.AddHours(1);
-        var atOldTime = await test.Store.PromoteDueJobsAsync(100, "node-a", Ct);
+        var atOldTime = (await test.Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted;
 
         atNewTime.Should().Equal(holder);
         atOldTime.Should().BeEmpty("the old due time was dropped when the time moved");
@@ -193,7 +193,7 @@ public sealed class ReplaceScheduleTests
         await using var test = await KeyTest.StartAsync();
         var holder = await test.HolderAsync(JobState.Scheduled);
         test.Clock.Now = test.Store.Job(holder).ScheduledAt!.Value;
-        (await test.Store.PromoteDueJobsAsync(100, "node-a", Ct)).Should().Equal(holder);
+        (await test.Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted.Should().Equal(holder);
         var before = test.Snapshot(holder);
 
         var result = await test.Node.Client.ScheduleAsync(new PlainJob("p2", 2), test.Clock.Now.AddHours(1), Replace, Ct);
@@ -230,7 +230,7 @@ public sealed class ReplaceScheduleTests
                 {
                     start.SignalAndWait(Ct);
                     Thread.SpinWait(jitter);
-                    return store.PromoteDueJobsAsync(100, "node-a", Ct);
+                    return store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct);
                 },
                 Ct);
             var replace = Task.Run(
@@ -240,7 +240,7 @@ public sealed class ReplaceScheduleTests
                     return node.Client.ScheduleAsync(new PlainJob("p2", 2), t2, new EnqueueOptions { UniqueKey = key, DuplicatePolicy = DuplicatePolicy.ReplaceSchedule }, Ct);
                 },
                 Ct);
-            var promoted = await promotion;
+            var promoted = (await promotion).Promoted;
             var result = await replace;
 
             result.Should().Be(new EnqueueResult(holder, WasDuplicate: true), $"round {round}");
@@ -295,9 +295,9 @@ public sealed class ReplaceScheduleTests
             var final = store.Job(holder).ScheduledAt;
             final.Should().BeOneOf([t2, t3], $"round {round}: one of the two calls moved it last");
             clock.Now = t2;
-            var atT2 = await store.PromoteDueJobsAsync(100, "node-a", Ct);
+            var atT2 = (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted;
             clock.Now = t3;
-            var atT3 = await store.PromoteDueJobsAsync(100, "node-a", Ct);
+            var atT3 = (await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted;
             (atT2.Contains(holder), atT3.Contains(holder)).Should().Be((final == t2, final == t3), $"round {round}: it is due only at its final time");
         }
 

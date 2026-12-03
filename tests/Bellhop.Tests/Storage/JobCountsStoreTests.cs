@@ -155,7 +155,7 @@ public sealed class JobCountsStoreTests
         await InStateAsync(memory, clock, JobState.Cancelled);
         var promoted = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "b", delay: TimeSpan.FromSeconds(1)), "client", Ct)).JobId;
         clock.Now += TimeSpan.FromSeconds(1);
-        (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().Equal(promoted);
+        (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Equal(promoted);
         (await store.RequeueJobAsync(shutdown, "operator", JobState.Cancelled, Ct))!.Outcome.Should().Be(JobRequeueOutcome.Requeued);
         var parked = await InStateAsync(memory, clock, JobState.Unroutable);
         (await store.ReturnUnroutableJobsAsync(new NodeHeartbeat("node-b", ["Orphan"]), 10, Ct)).Should().Equal(parked);

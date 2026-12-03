@@ -322,7 +322,7 @@ internal static class QueryJobsChecks
         (await s.Store.MarkJobFailedAsync(
             retried, run.LeaseToken, QueryStore.Node, Failure, TimeSpan.Zero, JobTransitionReason.Failed, null, Ct)).Should().NotBeNull();
         await s.PassTimeAsync(TimeSpan.FromSeconds(1));
-        (await s.Store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().Contain(retried, "its retry is due once time passes");
+        (await s.Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Contain(retried, "its retry is due once time passes");
         run = await ClaimAsync(s, retried);
         (await s.Store.SetJobProgressAsync(retried, run.LeaseToken, 0.1, "attempt 2", Ct)).Should().BeTrue();
 

@@ -288,6 +288,9 @@ internal sealed class StoreSql
 
         GetJob = $"SELECT {JobColumns("j")} FROM {s}.jobs AS j WHERE j.id = @id AND j.namespace = @namespace";
 
+        // One row per job moved, then a last row with a null id that carries the time until the next due job, so it comes
+        // back when nothing moved. Each seek goes through the partial index of its state, bounded by the look-ahead, as
+        // the index does not lead with the namespace.
         PromoteDueJobs = $"""
             WITH due AS (
                 SELECT id, state, CASE WHEN state = {scheduled} THEN scheduled_at ELSE retry_at END AS due_at
@@ -306,8 +309,24 @@ internal sealed class StoreSql
             ), recorded AS (
                 INSERT INTO {s}.job_transitions (job_id, from_state, to_state, at, node, reason)
                 SELECT id, from_state, {enqueued}, now(), @node, {Number(JobTransitionReason.Promoted)} FROM moved
+            ), next_due AS (
+                SELECT least(
+                    (SELECT scheduled_at FROM {s}.jobs
+                        WHERE state = {scheduled} AND scheduled_at > now() AND scheduled_at <= least(now() + @look_ahead, {MaxTime})
+                            AND namespace = @namespace
+                        ORDER BY scheduled_at LIMIT 1),
+                    (SELECT retry_at FROM {s}.jobs
+                        WHERE state = {failed} AND retry_at > now() AND retry_at <= least(now() + @look_ahead, {MaxTime})
+                            AND namespace = @namespace
+                        ORDER BY retry_at LIMIT 1)) - now() AS next_due_in
             )
-            SELECT id, {Notify} FROM moved ORDER BY due_at, id
+            SELECT id, CASE WHEN id IS NOT NULL THEN pg_notify(@channel, '')::text END AS notified, next_due_in
+            FROM (
+                SELECT id, due_at, NULL::interval AS next_due_in FROM moved
+                UNION ALL
+                SELECT NULL, NULL, next_due_in FROM next_due
+            ) AS result
+            ORDER BY due_at, id
             """;
 
         TakeControlsShared = "SELECT pg_advisory_xact_lock_shared(@controls_key)";

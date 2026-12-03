@@ -448,7 +448,7 @@ public sealed class OccurrenceStoreTests
             .Should().Be((state, JobState.Cancelled, JobTransitionReason.Cancelled, Trigger, store.Clock.Now));
         store.Memory.Job(earlier).RetryAt.Should().BeNull();
         store.Clock.Now += TimeSpan.FromHours(2);
-        (await store.Store.PromoteDueJobsAsync(10, Worker, Ct)).Should().BeEmpty("a cancelled job is never retried");
+        (await store.Store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), Worker, Ct)).Promoted.Should().BeEmpty("a cancelled job is never retried");
         (await store.Store.ClaimJobAsync(new JobClaim(Worker, [Name], ["PlainJob"], Lease), Ct))!.Job.Id
             .Should().Be(decision.Job!.Id, "only the new occurrence's job can be claimed");
     }

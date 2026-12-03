@@ -308,7 +308,7 @@ internal static class NamespaceStoreChecks
 
         (await a.GetSchedulingLagAsync(ct)).Should().Be(TimeSpan.Zero, "a has no job waiting");
         (await b.GetSchedulingLagAsync(ct)).Should().BeGreaterThanOrEqualTo(TimeSpan.FromMinutes(2), "b's job has waited");
-        (await a.PromoteDueJobsAsync(100, "sweeper-a", ct)).Should().BeEmpty("the due jobs are b's");
+        (await a.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "sweeper-a", ct)).Promoted.Should().BeEmpty("the due jobs are b's");
         (await a.RecoverExpiredLeasesAsync(100, "sweeper-a", ct)).Should().BeEmpty("the expired lease is b's");
         (await b.GetJobAsync(bScheduled, ct))!.State.Should().Be(JobState.Scheduled);
         (await b.GetJobAsync(bFailed, ct))!.State.Should().Be(JobState.Failed);
@@ -316,7 +316,7 @@ internal static class NamespaceStoreChecks
         (stillRunning.State, stillRunning.LeaseOwner).Should().Be((JobState.Processing, "runner"));
         (await b.GetJobAsync(bWaiting, ct))!.State.Should().Be(JobState.Enqueued);
 
-        (await b.PromoteDueJobsAsync(100, "sweeper-b", ct)).Should().BeEquivalentTo([bScheduled, bFailed]);
+        (await b.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "sweeper-b", ct)).Promoted.Should().BeEquivalentTo([bScheduled, bFailed]);
         (await b.RecoverExpiredLeasesAsync(100, "sweeper-b", ct)).Select(j => j.Id).Should().Equal(bRunning);
         (await a.QueryJobsAsync(new JobQuery(), new JobIndexPage(JobIndexPage.MaxSize), ct)).Should().BeEmpty();
     }

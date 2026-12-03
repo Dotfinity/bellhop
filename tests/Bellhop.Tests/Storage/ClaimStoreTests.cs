@@ -68,7 +68,7 @@ public sealed class ClaimStoreTests
         await FluentActions.Awaiting(() => store.RenewLeaseAsync(id, null!, Lease, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(id, "t", "bad\nnode", null, Ct)).Should().ThrowAsync<ArgumentException>();
         await FluentActions.Awaiting(() => store.CreateJobAsync(new NewJob("a", "{}", "default"), "", Ct)).Should().ThrowAsync<ArgumentException>();
-        await FluentActions.Awaiting(() => store.PromoteDueJobsAsync(1, null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
+        await FluentActions.Awaiting(() => store.PromoteDueJobsAsync(1, TimeSpan.FromSeconds(1), null!, Ct)).Should().ThrowAsync<ArgumentNullException>();
         await FluentActions.Awaiting(() => store.ClaimJobAsync(new JobClaim("n", ["default"], ["a"], Lease), cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.RenewLeaseAsync(id, "t", Lease, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.MarkJobSucceededAsync(id, "t", "n", null, cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();

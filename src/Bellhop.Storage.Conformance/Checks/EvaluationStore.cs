@@ -138,7 +138,7 @@ internal abstract class EvaluationStore : IAsyncDisposable
     public async Task PromoteAsync(IJobStore store, JobId id)
     {
         await PassTimeAsync(TimeSpan.FromSeconds(1));
-        (await store.PromoteDueJobsAsync(1000, Runner, Ct)).Should().Contain(id, "job {0}'s retry is due", id);
+        (await store.PromoteDueJobsAsync(1000, TimeSpan.FromSeconds(1), Runner, Ct)).Promoted.Should().Contain(id, "job {0}'s retry is due", id);
     }
 
     /// <summary>Claims the enqueued job under a short lease, lets it end, and recovers it: the attempt is interrupted.</summary>

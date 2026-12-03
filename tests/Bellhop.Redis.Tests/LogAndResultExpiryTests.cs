@@ -231,7 +231,7 @@ public sealed class LogAndResultExpiryTests(RedisServer server) : RedisTest(serv
                 break;
             case Step.Retry:
                 Scope.PassTime(TimeSpan.FromMinutes(2));
-                await store.PromoteDueJobsAsync(100, Node, Ct);
+                await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), Node, Ct);
                 break;
             case Step.DeadLetter when Pick(JobState.Processing) is { } job:
                 await store.MarkJobFailedAsync(job.Id, TokenOf(job), Node, Failure, null, JobTransitionReason.AttemptsExhausted, null, Ct);

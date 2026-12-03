@@ -226,7 +226,7 @@ public sealed class ThrottlePropertyTests
         {
             var now = _clock.Now;
             var due = _jobs.Values.Where(j => j.State == JobState.Failed && j.RetryAt <= now).Select(j => j.Id).ToList();
-            var promoted = Sync(_store.PromoteDueJobsAsync(1_000, "node-a", Ct));
+            var promoted = Sync(_store.PromoteDueJobsAsync(1_000, TimeSpan.FromSeconds(1), "node-a", Ct)).Promoted;
             promoted.Should().BeEquivalentTo(due);
             foreach (var id in promoted)
             {

@@ -94,11 +94,11 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
         (marked.From, marked.To, marked.Reason, marked.Node).Should().Be((JobState.Processing, JobState.Failed, JobTransitionReason.Failed, "runner"));
         marked.Failure.Should().BeEquivalentTo(failure);
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull("a failed job waits for its retryAt");
-        (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().BeEmpty("its retryAt has not passed");
+        (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().BeEmpty("its retryAt has not passed");
 
         await db.MoveBackAsync(id, "retry_at", 11);
 
-        (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().Equal(id);
+        (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Equal(id);
         var promoted = (await store.GetJobAsync(id, Ct))!;
         (promoted.State, promoted.RetryAt, promoted.Attempt).Should().Be((JobState.Enqueued, (DateTimeOffset?)null, 1));
         var promotion = (await store.GetJobHistoryAsync(id, Ct))![^1];
@@ -126,7 +126,7 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
 
         (await store.MarkJobFailedAsync(id, claimed.LeaseToken, "runner", Failure(), null, reason, null, Ct)).Should().NotBeNull();
 
-        (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().BeEmpty();
+        (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().BeEmpty();
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull();
         var job = (await store.GetJobAsync(id, Ct))!;
         (job.State, job.RetryAt, job.Attempt).Should().Be((JobState.DeadLettered, (DateTimeOffset?)null, 1));
@@ -301,13 +301,13 @@ public sealed class JobLifecycleStoreTests(PostgresServer server)
         var sooner = (await store.CreateJobAsync(new NewJob("PlainJob", "{}", "default", delay: TimeSpan.FromHours(1)), "client", Ct)).JobId;
 
         (await store.GetJobAsync(later, Ct))!.State.Should().Be(JobState.Scheduled);
-        (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().BeEmpty();
+        (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().BeEmpty();
         (await store.ClaimJobAsync(Claim(), Ct)).Should().BeNull("a scheduled job is never claimed");
         await db.MoveBackAsync(later, "scheduled_at", 3 * 3600);
         await db.MoveBackAsync(sooner, "scheduled_at", 3 * 3600);
 
-        (await store.PromoteDueJobsAsync(1, "promoter", Ct)).Should().Equal([sooner], "the earliest due job moves first");
-        (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().Equal(later);
+        (await store.PromoteDueJobsAsync(1, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Equal([sooner], "the earliest due job moves first");
+        (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().Equal(later);
 
         (await store.GetJobHistoryAsync(later, Ct))!.Select(t => (t.From, t.To, t.Reason, t.Node)).Should().Equal(
             (null, JobState.Scheduled, JobTransitionReason.Created, "client"),

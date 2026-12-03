@@ -754,7 +754,7 @@ public sealed class EnqueueTests
 
         public Task<JobInfo?> GetJobAsync(JobId jobId, CancellationToken ct) => _inner.GetJobAsync(jobId, ct);
 
-        public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct) => _inner.PromoteDueJobsAsync(maxCount, node, ct);
+        public Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct) => _inner.PromoteDueJobsAsync(maxCount, lookAhead, node, ct);
 
         public Task<ClaimedJob?> ClaimJobAsync(JobClaim claim, CancellationToken ct) => _inner.ClaimJobAsync(claim, ct);
 

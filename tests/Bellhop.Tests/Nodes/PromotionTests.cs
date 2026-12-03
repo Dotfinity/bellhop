@@ -346,7 +346,7 @@ public sealed class PromotionTests
                 start.SignalAndWait(Ct);
                 while (true)
                 {
-                    var moved = await store.PromoteDueJobsAsync(batches.Next(1, 40), $"node-{worker}", Ct);
+                    var moved = (await store.PromoteDueJobsAsync(batches.Next(1, 40), TimeSpan.FromSeconds(1), $"node-{worker}", Ct)).Promoted;
                     if (moved.Count == 0)
                     {
                         return;
@@ -436,10 +436,10 @@ public sealed class PromotionTests
     {
         IJobStore store = new InMemoryJobStore(new ManualClock(T));
 
-        await FluentActions.Awaiting(() => store.PromoteDueJobsAsync(0, "test-node", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
+        await FluentActions.Awaiting(() => store.PromoteDueJobsAsync(0, TimeSpan.FromSeconds(1), "test-node", Ct)).Should().ThrowAsync<ArgumentOutOfRangeException>();
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
-        await FluentActions.Awaiting(() => store.PromoteDueJobsAsync(1, "test-node", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
+        await FluentActions.Awaiting(() => store.PromoteDueJobsAsync(1, TimeSpan.FromSeconds(1), "test-node", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.CreateJobAsync(new NewJob("a", "{}", "default"), "test-node", cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         await FluentActions.Awaiting(() => store.GetJobAsync(Payloads.NthId(1), cancelled.Token)).Should().ThrowAsync<OperationCanceledException>();
         (await store.GetJobAsync(Payloads.NthId(1), Ct)).Should().BeNull("a cancelled call changes nothing");
@@ -453,8 +453,8 @@ public sealed class PromotionTests
         var late = store.InsertForTest(new NewJob("a", "{}", "default"), JobState.Scheduled, scheduledAt: T.AddMinutes(-1));
         var early = store.InsertForTest(new NewJob("a", "{}", "default"), JobState.Failed, retryAt: T.AddMinutes(-10));
 
-        (await store.PromoteDueJobsAsync(1, "test-node", Ct)).Should().Equal(early);
-        (await store.PromoteDueJobsAsync(5, "test-node", Ct)).Should().Equal(late);
-        (await store.PromoteDueJobsAsync(5, "test-node", Ct)).Should().BeEmpty();
+        (await store.PromoteDueJobsAsync(1, TimeSpan.FromSeconds(1), "test-node", Ct)).Promoted.Should().Equal(early);
+        (await store.PromoteDueJobsAsync(5, TimeSpan.FromSeconds(1), "test-node", Ct)).Promoted.Should().Equal(late);
+        (await store.PromoteDueJobsAsync(5, TimeSpan.FromSeconds(1), "test-node", Ct)).Promoted.Should().BeEmpty();
     }
 }

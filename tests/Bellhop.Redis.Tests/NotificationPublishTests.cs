@@ -63,8 +63,8 @@ public sealed class NotificationPublishTests : IAsyncDisposable
         ["batch, a continuation enqueued"] = new(nameof(IJobStore.CreateBatchAsync), new BatchCreation("b1", BatchState.Open, [Created(JobState.Scheduled)], [Created(JobState.Enqueued)]), s => s.CreateBatchAsync(null!, "node-a", Ct), Wake),
         ["batch, nothing enqueued"] = new(nameof(IJobStore.CreateBatchAsync), new BatchCreation("b1", BatchState.Open, [Created(JobState.Scheduled)], [Created(JobState.Awaiting)]), s => s.CreateBatchAsync(null!, "node-a", Ct), null),
         ["batch refused"] = new(nameof(IJobStore.CreateBatchAsync), new BatchCreation(null, null, [Duplicate], []), s => s.CreateBatchAsync(null!, "node-a", Ct), null),
-        ["promote some"] = new(nameof(IJobStore.PromoteDueJobsAsync), new[] { Id }, s => s.PromoteDueJobsAsync(10, "node-a", Ct), Wake),
-        ["promote none"] = new(nameof(IJobStore.PromoteDueJobsAsync), Array.Empty<JobId>(), s => s.PromoteDueJobsAsync(10, "node-a", Ct), null),
+        ["promote some"] = new(nameof(IJobStore.PromoteDueJobsAsync), new JobPromotion([Id], null), s => s.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct), Wake),
+        ["promote none"] = new(nameof(IJobStore.PromoteDueJobsAsync), new JobPromotion([], null), s => s.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "node-a", Ct), null),
         ["return unroutable some"] = new(nameof(IJobStore.ReturnUnroutableJobsAsync), new[] { Id }, s => s.ReturnUnroutableJobsAsync(null!, 10, Ct), Wake),
         ["return unroutable none"] = new(nameof(IJobStore.ReturnUnroutableJobsAsync), Array.Empty<JobId>(), s => s.ReturnUnroutableJobsAsync(null!, 10, Ct), null),
         ["recover, a job enqueued"] = new(nameof(IJobStore.RecoverExpiredLeasesAsync), new LeaseRecovery([Job(JobState.DeadLettered), Job(JobState.Enqueued)], ResolvedContinuations.None), s => s.RecoverExpiredLeasesAsync(10, "node-a", Ct), Wake),
@@ -197,9 +197,9 @@ public sealed class NotificationPublishTests : IAsyncDisposable
     /// </summary>
     private async Task<(int Wake, int Controls)> PublishedAfterAsync()
     {
-        _script.Answer(nameof(IJobStore.PromoteDueJobsAsync), new[] { Id });
+        _script.Answer(nameof(IJobStore.PromoteDueJobsAsync), new JobPromotion([Id], null));
         _script.Answer(nameof(IJobStore.SetRateLimitAsync), true);
-        await _store.PromoteDueJobsAsync(1, "sentinel", Ct);
+        await _store.PromoteDueJobsAsync(1, TimeSpan.FromSeconds(1), "sentinel", Ct);
         await _store.SetRateLimitAsync("sentinel", null, Ct);
 
         await Polling.UntilAsync(

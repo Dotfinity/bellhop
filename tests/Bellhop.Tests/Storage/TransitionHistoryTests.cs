@@ -77,7 +77,7 @@ public sealed class TransitionHistoryTests
 
                         break;
                     case 2:
-                        foreach (var promoted in await store.PromoteDueJobsAsync(random.Next(1, 4), node, Ct))
+                        foreach (var promoted in (await store.PromoteDueJobsAsync(random.Next(1, 4), TimeSpan.FromSeconds(1), node, Ct)).Promoted)
                         {
                             Current(promoted).Should().Be(JobState.Scheduled);
                             due[promoted].Should().BeOnOrBefore(now);

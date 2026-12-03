@@ -303,9 +303,10 @@ public sealed class InMemoryJobStore : IJobStore
     }
 
     /// <inheritdoc/>
-    public Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
+    public Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lookAhead, TimeSpan.Zero);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
@@ -326,8 +327,25 @@ public sealed class InMemoryJobStore : IJobStore
                 promoted.Add(entry.Id);
             }
 
-            return Task.FromResult<IReadOnlyList<JobId>>(promoted);
+            return Task.FromResult(new JobPromotion(promoted, NextDueIn(now, lookAhead)));
         }
+    }
+
+    /// <summary>How long after <paramref name="now"/> the earliest later due time comes, if within the look-ahead.</summary>
+    private TimeSpan? NextDueIn(DateTimeOffset now, TimeSpan lookAhead)
+    {
+        var until = lookAhead >= DateTimeOffset.MaxValue - now ? DateTimeOffset.MaxValue : now + lookAhead;
+
+        // In due order: entries due already, which a full batch leaves, come first and are passed over.
+        foreach (var (due, _) in _due)
+        {
+            if (due > now)
+            {
+                return due <= until ? due - now : null;
+            }
+        }
+
+        return null;
     }
 
     /// <inheritdoc/>

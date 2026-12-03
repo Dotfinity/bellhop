@@ -307,7 +307,7 @@ public sealed class ThrottleRaceTests(PostgresServer server)
     /// <summary>A pass of promotion and lease recovery, as the worker duties of some node run them.</summary>
     private static async Task MaintainAsync(PostgreSqlJobStore store, CancellationToken ct)
     {
-        await store.PromoteDueJobsAsync(100, "maintainer", ct);
+        await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "maintainer", ct);
         await store.RecoverExpiredLeasesAsync(100, "maintainer", ct);
         await Task.Delay(5, ct);
     }

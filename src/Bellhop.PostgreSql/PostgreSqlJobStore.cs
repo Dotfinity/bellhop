@@ -525,17 +525,34 @@ internal sealed class PostgreSqlJobStore : IJobStore, IAsyncDisposable, IDisposa
     }
 
     /// <inheritdoc/>
-    public async Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
+    public async Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxCount, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(lookAhead, TimeSpan.Zero);
         JobTransition.RequireNode(node, nameof(node));
         ct.ThrowIfCancellationRequested();
 
         await using var command = Command(_sql.PromoteDueJobs);
         Add(command.Parameters, "max_count", NpgsqlDbType.Integer, maxCount);
+        Add(command.Parameters, "look_ahead", NpgsqlDbType.Interval, lookAhead);
         Add(command.Parameters, "node", NpgsqlDbType.Text, node);
         AddChannel(command.Parameters);
-        return await ReadAllAsync(command, static reader => ToJobId(reader.GetInt64(0)), ct).ConfigureAwait(false);
+        var promoted = new List<JobId>();
+        TimeSpan? nextDueIn = null;
+        await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            if (!reader.IsDBNull(0))
+            {
+                promoted.Add(ToJobId(reader.GetInt64(0)));
+            }
+            else if (!reader.IsDBNull(2))
+            {
+                nextDueIn = reader.GetFieldValue<TimeSpan>(2);
+            }
+        }
+
+        return new JobPromotion(promoted, nextDueIn);
     }
 
     /// <inheritdoc/>

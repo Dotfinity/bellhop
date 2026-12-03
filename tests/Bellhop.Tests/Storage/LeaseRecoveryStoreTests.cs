@@ -374,7 +374,7 @@ public sealed class LeaseRecoveryStoreTests
                         break;
 
                     case 5:
-                        await store.PromoteDueJobsAsync(10, random.Pick(nodes), Ct);
+                        await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), random.Pick(nodes), Ct);
                         break;
 
                     default:

@@ -432,7 +432,7 @@ public sealed class OccurrenceStoreTests(PostgresServer server)
             .Should().Be((state, JobState.Cancelled, JobTransitionReason.Cancelled, Trigger, (await occurrences.HistoryAsync(decision.Job!.Id))[0].At));
         (await occurrences.JobAsync(earlier)).RetryAt.Should().BeNull();
         await db.ExecuteAsync("UPDATE bellhop.jobs SET retry_at = retry_at - interval '2 hours'");
-        (await store.PromoteDueJobsAsync(10, Worker, Ct)).Should().BeEmpty("a cancelled job is never retried");
+        (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), Worker, Ct)).Promoted.Should().BeEmpty("a cancelled job is never retried");
         (await store.ClaimJobAsync(new JobClaim(Worker, [Name], ["PlainJob"], Lease), Ct))!.Job.Id
             .Should().Be(decision.Job.Id, "only the new occurrence's job can be claimed");
     }

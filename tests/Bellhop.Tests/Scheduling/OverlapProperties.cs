@@ -275,7 +275,7 @@ public sealed class OverlapProperties
                     break;
                 case 14:
                     _store.Clock.Now += TimeSpan.FromMinutes(random.Next(1, 6));
-                    await Store.PromoteDueJobsAsync(100, node, Ct);
+                    await Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), node, Ct);
                     break;
                 case 15 or 16:
                     return await StartWaitingAsync(node, what);

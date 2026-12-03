@@ -552,7 +552,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
         return job is not null && ChangeJob is { } change ? change(job) : job;
     }
 
-    public async Task<IReadOnlyList<JobId>> PromoteDueJobsAsync(int maxCount, string node, CancellationToken ct)
+    public async Task<JobPromotion> PromoteDueJobsAsync(int maxCount, TimeSpan lookAhead, string node, CancellationToken ct)
     {
         try
         {
@@ -562,7 +562,7 @@ internal sealed class ObservedStore(IJobStore inner) : IJobStore
                 throw failure;
             }
 
-            return await inner.PromoteDueJobsAsync(maxCount, node, ct);
+            return await inner.PromoteDueJobsAsync(maxCount, lookAhead, node, ct);
         }
         finally
         {

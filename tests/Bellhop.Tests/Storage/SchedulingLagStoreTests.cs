@@ -66,7 +66,7 @@ public sealed class SchedulingLagStoreTests
         clock.Now += TimeSpan.FromMinutes(20);
         var scheduledOnly = await store.GetSchedulingLagAsync(Ct);
 
-        await store.PromoteDueJobsAsync(100, "promoter", Ct);
+        await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct);
         clock.Now += TimeSpan.FromSeconds(3);
 
         scheduledOnly.Should().Be(TimeSpan.Zero, "a scheduled job is not waiting to be claimed, even past its due time");
@@ -86,7 +86,7 @@ public sealed class SchedulingLagStoreTests
             claimed.Job.Id, claimed.LeaseToken, "node", new JobFailure("System.InvalidOperationException", "it failed", "trace"),
             TimeSpan.FromSeconds(10), JobTransitionReason.Failed, null, Ct);
         clock.Now += TimeSpan.FromSeconds(10);
-        await store.PromoteDueJobsAsync(100, "promoter", Ct);
+        await store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "promoter", Ct);
         clock.Now += TimeSpan.FromSeconds(2);
 
         (await store.GetSchedulingLagAsync(Ct)).Should().Be(TimeSpan.FromSeconds(2), "the wait before its first claim is over");

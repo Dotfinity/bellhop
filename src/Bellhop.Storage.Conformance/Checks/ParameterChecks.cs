@@ -77,7 +77,7 @@ internal static class ParameterChecks
         if (outcome == "retried")
         {
             await conformance.PassTimeAsync(TimeSpan.FromSeconds(1), Ct);
-            (await store.PromoteDueJobsAsync(10, "promoter", Ct)).Should().HaveCount(3, "each retry is due once time passes");
+            (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), "promoter", Ct)).Promoted.Should().HaveCount(3, "each retry is due once time passes");
             var next = await store.ClaimJobByIdAsync(replaced, "runner", Lease, Ct);
             next.Claimed!.Job.Parameters.Should().BeEquivalentTo(Left, "the retry's claim carries the parameters the failed attempt left");
         }

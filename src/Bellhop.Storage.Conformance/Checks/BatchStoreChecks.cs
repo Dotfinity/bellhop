@@ -142,7 +142,7 @@ internal static class BatchStoreChecks
         }
 
         (await s.Store.ClaimJobAsync(ContinuationStore.ChildClaim(), Ct)).Should().BeNull();
-        (await s.Store.PromoteDueJobsAsync(100, "node-b", Ct)).Should().BeEmpty();
+        (await s.Store.PromoteDueJobsAsync(100, TimeSpan.FromSeconds(1), "node-b", Ct)).Promoted.Should().BeEmpty();
         var claimed = await s.Store.ClaimJobAsync(MemberClaim(), Ct);
         creation.Members.Select(c => c.JobId).Should().Contain(claimed!.Job.Id, "a member is enqueued, so a worker can claim it at once");
 

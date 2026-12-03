@@ -79,7 +79,7 @@ public sealed class TransitionScriptTests(RedisServer server) : RedisTest(server
             var (id, token) = await ClaimedAsync(store);
             await store.MarkJobFailedAsync(id, token, Node, Failure, TimeSpan.FromMinutes(1), JobTransitionReason.Failed, null, Ct);
             scope.PassTime(TimeSpan.FromMinutes(2));
-            return async () => (await store.PromoteDueJobsAsync(10, Node, Ct)).Should().Equal(id);
+            return async () => (await store.PromoteDueJobsAsync(10, TimeSpan.FromSeconds(1), Node, Ct)).Promoted.Should().Equal(id);
         },
         ["dead-letter"] = async (_, store) =>
         {
