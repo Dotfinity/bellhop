@@ -103,7 +103,7 @@ function App() {
       ) : route.page === "notifications" ? (
         <NotificationsPage refresh={refresh} />
       ) : route.page === "apiKeys" ? (
-        <ApiKeysPage refresh={refresh} />
+        <ApiKeysPage />
       ) : (
         <>
           <h1 className="text-2xl font-semibold tracking-tight">Page not found</h1>

@@ -19,8 +19,10 @@ import { cn } from "@/lib/utils";
 
 // The dashboard's API keys, in the order the server lists them, with the create and revoke actions. A new key is
 // shown once, from this page's state only: nothing stores it, and leaving the page or dismissing it drops it.
-export function ApiKeysPage({ refresh }: { refresh: string }) {
-  const [key, reread] = useReread(refresh);
+// The list is read on entry and after each action, not as the overview changes: reading it marks expired keys, a
+// write to the store.
+export function ApiKeysPage() {
+  const [key, reread] = useReread("");
   const access = useAccess();
   const { data, error, loading } = useRefreshed(apiKeysUrl, fetchApiKeys, key);
   const manage = canManageApiKeys(access);
