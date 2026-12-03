@@ -95,7 +95,7 @@ internal sealed class DashboardApiKeys(MappedDashboard dashboard, DashboardStore
         }
 
         // Operate always names its principal; the fallback only keeps the store's rule that a creator is never empty.
-        var createdBy = access.Principal ?? "unnamed";
+        var createdBy = access.Principal ?? DashboardActions.Unnamed;
         return actions.RunAsync(context, CreateAction, CreateProperties, values => PrepareCreate(values, createdBy));
     }
 

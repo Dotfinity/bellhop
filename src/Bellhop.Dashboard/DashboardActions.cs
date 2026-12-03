@@ -32,7 +32,7 @@ internal sealed class DashboardActions(DashboardStoreReads reads, NodeStore node
     public const string UnknownRecurringJob = "No recurring job with this name is stored, so nothing was changed.";
 
     // Operate needs a principal, so this is only for a request the guard did not name.
-    private const string Unnamed = "unnamed";
+    public const string Unnamed = "unnamed";
 
     private const string BodyUnreadable = "The request's body could not be read.";
 
