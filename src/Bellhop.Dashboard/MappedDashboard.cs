@@ -334,6 +334,9 @@ internal sealed class MappedDashboard : IMappedDashboard
         AuthorizationPolicy? requirement = null;
         PolicyAuthorizationResult? failed = null;
 
+        // Whether the requirement itself refused the request, as the host's authorization middleware would have.
+        var requirementRefused = false;
+
         // Evaluated here as well as by the authorization middleware, which AllowAnonymous() skips and which may not be
         // in the pipeline for a fallback policy: a permission is only granted for a requirement this check saw pass.
         if (rules.HasRequirement)
@@ -361,10 +364,13 @@ internal sealed class MappedDashboard : IMappedDashboard
             else
             {
                 failed = result;
+                requirementRefused = true;
             }
         }
 
-        if (needs == DashboardPermission.Operate && settings.ReadOnly && failed is null)
+        // Reached only where the read-only refusal was deferred: it still answers every request the middleware would
+        // have passed, an anonymous one that the requirement passes included, as without API keys.
+        if (needs == DashboardPermission.Operate && settings.ReadOnly && !requirementRefused)
         {
             await RefuseAsync(context, ReadOnlyRefusal).ConfigureAwait(false);
             return;

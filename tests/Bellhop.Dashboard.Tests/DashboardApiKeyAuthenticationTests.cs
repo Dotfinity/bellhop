@@ -193,6 +193,30 @@ public sealed class DashboardApiKeyAuthenticationTests
 
     [Fact]
     [Trait("Req", "REQ-305")]
+    [Trait("Req", "INV-301")]
+    [Trait("Req", "INV-302")]
+    public async Task OnAReadOnlyDashboard_AnAnonymousActionWithoutAKey_ThatTheRequirementPasses_IsRefusedAsReadOnly_AsWithoutApiKeys()
+    {
+        await using var without = TestApp.Create("Production", a => a.MapBellhopDashboard(TestApp.Path)
+            .RequireAuthorization(TestAuth.AnyonePolicy).ReadOnly().WithOperateProbe(), recordingStore: false);
+        await using var with = TestApp.Create("Production", a => a.MapBellhopDashboard(TestApp.Path)
+            .RequireAuthorization(TestAuth.AnyonePolicy).RequireApiKey().ReadOnly().WithOperateProbe(), recordingStore: false);
+        await without.StartAsync();
+        await with.StartAsync();
+
+        using var before = await without.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute);
+        using var after = await with.SendAsync(HttpMethod.Post, "/jobs" + Probes.OperateRoute);
+
+        before.StatusCode.Should().Be(HttpStatusCode.Forbidden, "the host's middleware passes the request, and the dashboard is read-only");
+        ApiKeyApp.Detail(await before.Content.ReadAsStringAsync(Ct)).Should().Be(MappedDashboard.ReadOnlyRefusal);
+        after.StatusCode.Should().Be(before.StatusCode, "a request without a key is judged as without RequireApiKey(), not challenged");
+        (await after.Content.ReadAsStringAsync(Ct)).Should().Be(await before.Content.ReadAsStringAsync(Ct));
+        after.Headers.WwwAuthenticate.Should().BeEmpty();
+        (await with.WrittenAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-305")]
     [Trait("Req", "REQ-301")]
     [Trait("Req", "INV-301")]
     public async Task WithOnlyTheHostsFallbackPolicy_RequestsWithoutAKeyAreStillJudgedByIt_WithApiKeysOn()
